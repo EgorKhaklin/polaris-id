@@ -270,6 +270,12 @@ certificates are test material from public seeds, as above.
 
 ## Versions
 
+- Version 0.7.1: `disclosed-status-sub-claim` and `status-sd-withheld`, whose credentials name a status list,
+  carry `status_list` (the list `accept-status-list` serves) and `policy` `status-required`, as
+  `status-list-index-past-end` does. Their twins take both from the vector. Under `status-required`, both twins
+  are accepted and both vectors are refused, each for its digest, as before. A verifier that checks status on
+  every credential can now reach those verdicts; reported by LimogiAI (VerySafe EUDI Verifier), 2026-11-29.
+  Every other vector, and every presentation, is unchanged.
 - Version 0.7.0: three vectors added, last in the file so that no vector is renumbered, each a digest inside a
   claim SD-JWT VC draft-19 s2.2.2.3 keeps out of Disclosures. `disclosed-status-sub-claim` presents the
   Disclosure of `status.status_list.idx`, committed inside `status_list` (class `spec-implied`, as
