@@ -721,6 +721,29 @@ def _jwt_payload(token):
     return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
 
 
+def unserved_status_problems(doc):
+    """0.7.1: every row the runner judges (each vector, and each twin with its vector's fields under it) whose
+    credential names a Token Status List must carry `status_list` for that uri, or a verifier that checks status
+    on every credential cannot reach the row's verdict. Rows that name no list are skipped; a document in which
+    no row names one is a problem too."""
+    problems, naming = [], 0
+    for vector in doc["vectors"]:
+        rows = [vector] + ([twin_row(vector)] if "repaired" in vector else [])
+        for row in rows:
+            payload = _jwt_payload(row["presentation"].split("~")[0])
+            uri = ((payload.get("status") or {}).get("status_list") or {}).get("uri")
+            if uri is None:
+                continue
+            naming += 1
+            rid = row["id"] if row is not vector else vector["id"]
+            if "status_list" not in row:
+                problems.append("%s: its credential names the status list %s, and none is served" % (rid, uri))
+            elif row["status_list"].get("uri") != uri:
+                problems.append("%s: its credential names %s, and the list served is for %s"
+                                % (rid, uri, row["status_list"].get("uri")))
+    return problems + ([] if naming else ["no row names a status list"])
+
+
 class RepairedTwins(unittest.TestCase):
     """Every negative has its repaired twin, polaris-oid4vp accepts each under every binding, and a broken twin
     fails the run."""
@@ -743,6 +766,38 @@ class RepairedTwins(unittest.TestCase):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = rv.main([path, "--adapter", "polaris-oid4vp"])
         return code, out.getvalue(), err.getvalue()
+
+    # 0.7.1 (LimogiAI, 2026-11-29): a twin whose credential names a status list is served that list
+    def test_every_row_whose_credential_names_a_status_list_is_served_it(self):
+        self.assertEqual(unserved_status_problems(self.doc), [])
+        for vid in ("disclosed-status-sub-claim", "status-sd-withheld"):
+            vector = self.by_id[vid]
+            self.assertEqual(vector["status_list"], self.by_id["accept-status-list"]["status_list"], vid)
+            self.assertEqual(vector["policy"], "status-required", vid)
+            self.assertNotIn("status_list", vector["repaired"], vid)
+            got, why = self.rv.polaris_oid4vp(twin_row(vector), self.doc["settings"])
+            self.assertEqual((got, why), ("accept", "checked: VALID"), vid)
+            got, why = self.rv.polaris_oid4vp(vector, self.doc["settings"])
+            self.assertEqual(got, "reject", vid)
+            self.assertNotIn("checked", why, vid)
+
+    def test_a_list_left_out_or_for_another_uri_and_a_document_naming_none_are_problems(self):
+        def edited(vid, change):
+            return dict(self.doc, vectors=[change(dict(v)) if v["id"] == vid else v for v in self.doc["vectors"]])
+
+        def drop(v):
+            v.pop("status_list")
+            return v
+        self.assertEqual(unserved_status_problems(edited("status-sd-withheld", drop)), [
+            "status-sd-withheld: its credential names the status list %s, and none is served" % self.mv.STATUS_URI,
+            "status-sd-withheld+repaired: its credential names the status list %s, and none is served"
+            % self.mv.STATUS_URI])
+        other = "https://other-issuer.example/statuslists/1"
+        moved = edited("disclosed-status-sub-claim", lambda v: dict(v, status_list=dict(v["status_list"], uri=other)))
+        self.assertEqual(len(unserved_status_problems(moved)), 2)
+        self.assertIn("the list served is for %s" % other, unserved_status_problems(moved)[0])
+        nothing = dict(self.doc, vectors=[v for v in self.doc["vectors"] if v["id"] in SDJWT_CONTROLS])
+        self.assertEqual(unserved_status_problems(nothing), ["no row names a status list"])
 
     # 1. every negative carries a twin or a reason, never both; the controls neither
     def test_every_negative_carries_a_twin_or_a_reason_never_both(self):
@@ -2498,7 +2553,9 @@ class Detection(unittest.TestCase):
             cls.md = json.load(fh)
         import polaris_oid4vp.sdjwt as sdjwt
         cls.sdjwt_path = sdjwt.__file__
-        cls.sd_vectors = [v for v in cls.sd["vectors"] if "status_list" not in v]  # StatusGoesDark holds those
+        # StatusGoesDark holds the status-list family. 0.7.1: two sd-jwt-vc vectors carry a list too; their
+        # refusal is the digest's, which needs no status resolver, so they stay in this family.
+        cls.sd_vectors = [v for v in cls.sd["vectors"] if v["layer"] != "status-list"]
         cls.sd_expected = {v["id"]: "accept" if v["expected"] == "accept" else "reject:" + cls.rv.POLARIS_OID4VP_CODES[v["id"]]
                            for v in cls.sd_vectors}
         cls.md_expected = {v["id"]: "accept" if v["expected"] == "accept" else "reject:" + cls.rv.VERIFY_MDOC_CHECKS[v["id"]]

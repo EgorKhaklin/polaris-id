@@ -629,13 +629,17 @@ def _make_vectors():
         # 0.7.0, last in the file so that no vector is renumbered. The first presents the Disclosure s2.2.2.3 forbids,
         # inside status. The other two carry a digest no presented Disclosure matches, which a verifier cannot tell
         # from a decoy or a Disclosure the holder withheld; refusing them is a verifier's policy, so their class.
+        # 0.7.1 (LimogiAI, 2026-11-29): the two whose credential names a status list carry the control's list, as
+        # status-list-index-past-end does, so a verifier that checks status on every credential accepts their twins.
         ("disclosed-status-sub-claim", "the status claim's idx travels in a Disclosure committed inside "
          "status.status_list", "spec-implied", "sd-jwt-vc", (SDJWTVC_REGISTERED,),
-         {"payload": _set(status=STATUS_IDX_INSIDE), "unreferenced": (STATUS_IDX_DISCLOSURE,)}, "reject",
+         {"payload": _set(status=STATUS_IDX_INSIDE), "unreferenced": (STATUS_IDX_DISCLOSURE,),
+          "policy": "status-required", "status_list": {"uri": STATUS_URI, "response": _status_list_token()}}, "reject",
          dict(_undo("unreferenced"), payload=_status())),
         ("status-sd-withheld", "status.status_list commits to its idx by digest, and no Disclosure for it is "
          "presented", "policy", "sd-jwt-vc", (SDJWTVC_REGISTERED,),
-         {"payload": _set(status=STATUS_IDX_INSIDE)}, "reject",
+         {"payload": _set(status=STATUS_IDX_INSIDE), "policy": "status-required",
+          "status_list": {"uri": STATUS_URI, "response": _status_list_token()}}, "reject",
          {"payload": _status()}),
         ("aka-vcts-element-withheld", "an element of aka_vcts is an array-element digest, and no Disclosure for it "
          "is presented", "policy", "sd-jwt-vc", (SDJWTVC_REGISTERED,),
@@ -671,7 +675,7 @@ def build():
         vectors.append(vector)
     return {
         "name": "Negative test vectors for SD-JWT VC presentations under OpenID4VP 1.0 and HAIP 1.0",
-        "version": "0.7.0",
+        "version": "0.7.1",
         "warning": "TEST KEYS AND CERTIFICATES, derived from public seeds by make_vectors.py. Never trust them."
                    + "".join(" The %s key came from %s." % kv for kv in _SUPPLIED),
         "settings": {"now": NOW, "nonce": NONCE, "audience": AUDIENCE, "vct": VCT, "max_skew_seconds": 300,
@@ -835,7 +839,7 @@ def _eudi_readme(doc):
         "- `NN-<id>-vpToken.json`: `{\"pid\": [<presentation>]}`.",
         "- `INDEX.json`: per vector, `expected` (`accept` or `reject`), `clauses` (the spec text), `trust` and "
         "`files` (its pair).",
-        "- A `status-list` vector also needs `status_list.response` served at `status_list.uri` (null: no answer) "
+        "- A vector that carries `status_list` also needs `status_list.response` served at `status_list.uri` (null: no answer) "
         "and the verifier held to the `policy` its entry names; without both, run the others.",
         "",
         "%d vectors, numbered %02d to %s in `vectors.json`'s order. The %d `accept-*` vectors are the controls: "
