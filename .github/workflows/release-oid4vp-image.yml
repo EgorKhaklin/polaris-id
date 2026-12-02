@@ -278,7 +278,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       # `imagetools create -t` moves a tag that already exists, and the registry does not refuse.
       # The tag must be absent, or name exactly this run's two digests ("Re-run failed jobs" in
@@ -374,7 +374,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       # The commands packages/polaris-oid4vp/image/README.md gives, run on the published digest,
       # each beside a negative control that must be refused: the index under another branch's
