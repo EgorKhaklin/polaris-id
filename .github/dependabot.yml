@@ -410,6 +410,12 @@ updates:
       lab-npm:
         patterns:
           - "*"
+    ignore:
+      # @owf/mdoc is the mdoc witness in lab/interop/mdoc/witness-eudi, and its recorded
+      # run is at 0.9.3 (results.md, results/run.json; test_witness_eudi pins the version).
+      # A new version is a re-run of the witness with its results restated, not a bump.
+      # Remove this block in the change that re-runs the witness at the new version.
+      - dependency-name: "@owf/mdoc"
 
   # The interop harnesses' own manifests: Go (the irmago wallet and the OID4VCgo mdoc witness),
   # Gradle (the Kotlin wallets and Axle's harness) and Swift (the EUDI iOS wallet). Each pins the
