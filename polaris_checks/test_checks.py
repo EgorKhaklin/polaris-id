@@ -3535,7 +3535,7 @@ def test_supply_chain_pins_holds_a_run_step_to_the_dependabot_pin(tmp_path):
     _supply_chain_workflow(tmp_path, f"      - run: docker run --rm postgres:16-alpine@sha256:{'a' * 64} true\n")
     found = checks.check_supply_chain_pins(tmp_path)[0]
     assert found.level == "FAIL" and ("zz-fixture.yml:8 runs postgres:16-alpine at aaaaaaaaaaaa, but "
-                                      "polaris_web/Dockerfile.postgres pins it at f2f98726820d") in found.message, \
+                                      "polaris_web/Dockerfile.postgres pins it at 721873c34ceb") in found.message, \
         f"must FAIL, naming both files, when a run step's digest is not the one Dependabot refreshes: {found.message}"
 
 
@@ -3545,7 +3545,7 @@ def test_supply_chain_pins_holds_a_service_image_to_the_dependabot_pin(tmp_path)
     assert base.level == "OK", f"must PASS on the real tree's copy: {base.message}"
     ci = tmp_path / ".github/workflows/ci.yml"
     good = ci.read_text()
-    pin = "image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d"
+    pin = "image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea"
     assert pin in good, "the fixture drifted: ci.yml no longer names the Dockerfile's postgres pin in an image: line"
     ci.write_text(good.replace(pin, f"image: postgres:16-alpine@sha256:{'b' * 64}", 1))
     found = checks.check_supply_chain_pins(tmp_path)[0]
@@ -3623,7 +3623,7 @@ def test_supply_chain_pins_fails_closed_on_an_unresolved_variable(tmp_path):
     found = checks.check_supply_chain_pins(tmp_path)[0]
     assert found.level == "FAIL" and "zz-fixture.yml:11 runs postgres:16-alpine by tag (docker run)" in found.message, \
         f"must FAIL on a tag an env block hands the run step: {found.message}"
-    _supply_chain_workflow(tmp_path, step % "@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d")
+    _supply_chain_workflow(tmp_path, step % "@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea")
     found = checks.check_supply_chain_pins(tmp_path)[0]
     assert found.level == "OK", f"must PASS when the env block names the pinned image: {found.message}"
 
