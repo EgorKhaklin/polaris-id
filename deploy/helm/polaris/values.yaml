@@ -7,7 +7,7 @@ images:
   caddy: polaris-caddy:prod
   pgbouncer: polaris-pgbouncer:prod
   postgres: polaris-postgres:prod
-  redis: redis:8-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+  redis: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
   # The database router (v9.244): the same HAProxy as the compose HA profile.
   haproxy: haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7
   # For the four self-built images. The drill sets Never (nothing pulled).
