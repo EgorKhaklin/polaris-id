@@ -217,6 +217,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - REUSE.toml records the licence and copyright of the fonts, MapLibre GL JS (its stylesheet, and its script with the 17 packages it bundles), Lucide, Lenis and the Code of Conduct, with each licence's text in LICENSES/. NOTICE, TRADEMARKS.md and the four package NOTICEs say the Code of Conduct keeps its own licence, and the package NOTICEs carry the root NOTICE's sentence on what the Apache License covers.
 - README.md shows the card (site/og.png) as its banner; docs/assets/hero.svg, the October sky only it showed, is removed.
 - `check_mdoc_dc_api_claims_are_gated` lets a surface call the Digital Credentials API path and ISO/IEC 18013-7 Annex C experimental, each while a gate of its own holds (`--dc-api`'s refusal without `--experimental` and its test; no module of polaris-oid4vp but `annexc.py` naming `annexc`), holds the mdoc path to the refusals of `serve --format` and `verdict` and the tests of each, and reads "Annex C" and `annexc` as Annex C.
+- The polaris-oid4vp container image installs polaris-oid4vp 1.4.0 from PyPI, by hash (it installed 1.2.0), so its next tag is v1.4.0.
 
 ## v1.0.0 — 2026-10-11 (an operator who is not the author runs the verifier)
 
