@@ -466,7 +466,7 @@ joins the experimental half.
   returns cbor2's value, type for type, with the same tag-24 bytes, and the encoder writes the value back as cbor2
   does; any other exception, or a value cbor2 reads differently, fails. The verdict on a DeviceResponse never raises,
   and nothing authentic differs from what the document signer signed. It is in `.github/workflows/fuzz.yml`'s target
-  list and `fuzz/requirements.in` (cbor2 6.2.1, hash-pinned, as the oracle, in the strict mode the target's controls
+  list and `fuzz/requirements.in` (cbor2 6.3.0, hash-pinned, as the oracle, in the strict mode the target's controls
   hold at every start), and like the other targets its README row records a guard removed and found: with the refusal
   of a repeated map key removed, the target failed within seconds (2026-11-16, emulated x86-64).
 - Dependencies unchanged: `cryptography>=50.0.0`, the package's floor since 023636a9 (2026-10-15). M2 needs no
