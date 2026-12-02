@@ -1371,6 +1371,21 @@ FLAKE_SIGNATURES.append(
 # raw.githubusercontent.com was answered 429 Too Many Requests, a limit on the runner's address;
 # the rerun passed. Keyed on the host, which the lab fetch names in its message: a 429 from any
 # other host, the verifier under test among them, is not this.
+# 2026-12-02, runs 46782916451 (job 143125439829, 00:55Z) and 46802535269 (job 143192315007, 03:27Z), the
+# wallet canary's EUDI OpenID4VP library lane both times: Gradle resolved the Kotlin plugin through the
+# plugin portal's Maven mirror, which served the plugin's POM and then not the BOM that POM names ("Could
+# not find org.jetbrains.kotlin:kotlin-gradle-plugins-bom:2.4.21", searched at plugins.gradle.org/m2 only).
+# The same URL answered 200 within the hour and each run's attempt 2 passed. Keyed on that BOM with the
+# portal as the one location searched: another artifact the portal lacks, or the BOM missing from a
+# repository the build itself names, is not this.
+FLAKE_SIGNATURES.append(
+    ("gradle-portal-kotlin-bom",
+     r"Could not find org\.jetbrains\.kotlin:kotlin-gradle-plugins-bom:[0-9][^\s]*\.\n"
+     r"[^\n]*Searched in the following locations:\n"
+     r"[^\n]*- https://plugins\.gradle\.org/m2/org/jetbrains/kotlin/kotlin-gradle-plugins-bom/[^\n]*\n"
+     r"(?![^\n]*- https?://)",
+     "the Gradle plugin portal's Maven mirror served the Kotlin plugin's POM but not the "
+     "kotlin-gradle-plugins-bom it names, a lag of the mirror; rerun the failed jobs"))
 FLAKE_SIGNATURES.append(
     ("github-raw-rate-limit",
      r"could not fetch https://raw\.githubusercontent\.com/\S+: HTTP Error 429",
