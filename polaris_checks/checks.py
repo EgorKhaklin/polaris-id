@@ -11684,6 +11684,7 @@ def check_ha_automation(root: pathlib.Path) -> list[Finding]:
     ci = _read(root, ".github/workflows/ci.yml")
     doc = _read(root, "docs/operator/FAILOVER.md")
     build = _read(root, "scripts/polaris-image-build.sh")
+    values = _read(root, "deploy/helm/polaris/values.yaml")
     if not all((overlay, entry, post, init, df, reqs, reqs_in, etcd, hap, drill, ci, doc, build)):
         return _fail("ha_automation", "an HA-profile file is missing (docker-compose.ha.yml, patroni-entrypoint.sh, "
                      "patroni-post-init.sh, docker-init.sh, Dockerfile.postgres, requirements-patroni.in/.txt, "
@@ -11694,8 +11695,20 @@ def check_ha_automation(root: pathlib.Path) -> list[Finding]:
         if needle not in overlay:
             return _fail("ha_automation", f"docker-compose.ha.yml lacks {needle!r}: two Patroni members, a three-member "
                          "etcd on an internal network, HAProxy as the pooler's target")
-    if not re.search(r"image:\s*haproxy:[^\s@]+@sha256:[0-9a-f]{64}", overlay):
+    hap_image = re.search(r"image:\s*(haproxy:[^\s@]+@sha256:[0-9a-f]{64})", overlay)
+    if not hap_image:
         return _fail("ha_automation", "docker-compose.ha.yml must pin the haproxy image by digest")
+    # 2026-12-02: the chart's database router runs "the same HAProxy as the compose HA profile", as
+    # values.yaml says, and nothing held it there: values.yaml put back alone after a pin move passed
+    # every check. The two pins are one image, tag and digest.
+    # The block ends at the next top-level key: _read leaves an indented comment as "#" at column 0.
+    images = re.search(r"(?ms)^images:\n(.*?)(?=^[^\s#]|\Z)", values)
+    chart_hap = re.search(r"(?m)^\s+haproxy:\s*(\S+)\s*$", images.group(1)) if images else None
+    if not chart_hap:
+        return _fail("ha_automation", "deploy/helm/polaris/values.yaml must name the router's image as images.haproxy")
+    if chart_hap.group(1) != hap_image.group(1):
+        return _fail("ha_automation", f"the chart's images.haproxy ({chart_hap.group(1)}) must be the HA profile's "
+                     f"haproxy image ({hap_image.group(1)}), tag and digest: the router is one HAProxy in both profiles")
     if not re.search(r"(?m)^\s*failsafe_mode:\s*false", entry):
         return _fail("ha_automation", "patroni-entrypoint.sh must set failsafe_mode: false: a leader that cannot renew "
                      "its lease must demote itself, or the split-brain guard FAILOVER.md describes does not exist")
@@ -11747,7 +11760,8 @@ def check_ha_automation(root: pathlib.Path) -> list[Finding]:
                "P2.7: the HA profile runs the database under Patroni with a leader lease in a three-member etcd and "
                "HAProxy routing on the role endpoints; a leader without its lease demotes itself (failsafe off); the "
                "drill crashes the leader, partitions it from the lease store, switches over and crashes an etcd member "
-               "under a live write stream against ceilings on every push; FAILOVER.md carries the split-brain analysis")
+               "under a live write stream against ceilings on every push; FAILOVER.md carries the split-brain analysis; "
+               "the chart's router runs the same HAProxy image, tag and digest")
 
 
 def check_event_table_partitioning(root: pathlib.Path) -> list[Finding]:
@@ -16693,6 +16707,67 @@ _BARE_NAMES = ("Polaris", "Polaris ID")
 _CARD_OVERCLAIMS = ((r"\bdeployed\b", "deployed"), (r"\bpiloted\b", "piloted"),
                     (r"\bproduction[- ]ready\b", "production-ready"))
 
+#: The readiness ledger's word, in either order, on an outward surface or a published README. Between its two
+#: words: a hyphen, a dash or a minus sign, white space around it or not, or white space alone, so a no-break
+#: hyphen or a no-break space is still the word. "Ready in PRODUCTION-READINESS.md" names the ledger, not the claim.
+_READY_CLAIM = re.compile(r"(?i:\bproduction(?:\s*[-\u2010-\u2015\u2212]\s*|\s+)ready\b"
+                          r"|\bready\s+(?:for|in)\s+production\b(?![-\u2010-\u2015\u2212]readiness))")
+#: The word right before the term that takes it back; "yet" alone may stand between.
+_READY_CLAIM_NEGATED = re.compile(r"(?i:\b(?:not|never|nor|(?:is|are|was|were)n['’]t)\s+(?:yet\s+)?\Z)")
+#: A tag, read out of the text; each of its attribute values, quoted or not, is read on its own, on the tag's line.
+_READY_CLAIM_TAG = re.compile(r"<[^<>]*>")
+_READY_CLAIM_TAG_NAME = re.compile(r"<\s*/?\s*([A-Za-z][A-Za-z0-9-]*)")
+_READY_CLAIM_ATTRIBUTE = re.compile(r"""=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
+#: The tags a word may run through ("<strong>production</strong>-ready" is one word). A line break inside a
+#: paragraph is white space. Every other tag (a paragraph, an item, a cell, an image) ends what came before it,
+#: as a new block does: the words on its two sides are two words, and a negation on one side takes nothing
+#: back on the other.
+_READY_CLAIM_INLINE_TAGS = frozenset(("a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "i",
+                                      "kbd", "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup",
+                                      "time", "u", "var", "wbr"))
+#: The one sentence that says the term and passes without a negation right before it: the constitution's own,
+#: exactly as the block reader joins it. It holds while MISSION.md says it; when the
+#: sentence changes, the check fails until the pin is restated. No other sentence is admitted by its grammar,
+#: and the pin only as a sentence of its own: nothing before it in its block but other whole sentences.
+_READY_CLAIM_PINNED = (
+    ("MISSION.md", '"Production ready" is not a phrase this project applies to itself until the decisions listed '
+                   "there are recorded as made for a named deployment."),
+)
+#: What may stand before the pinned sentence in its block: nothing, or a sentence's end and white space.
+_READY_CLAIM_PIN_AFTER = re.compile(r"(?:\A|[.!?:])\s*\Z")
+
+
+def _ready_claim_reads(text: str, markdown: bool):
+    """(the line an offset falls on, the text read) for each read the readiness rule makes of a surface.
+
+    A Markdown surface is read block by block, as check_mdoc_dc_api_claims_are_gated reads it. Any other surface
+    (a page, CITATION.cff, NOTICE) is read whole, so a sentence its lines fold is one sentence. Each tag is read
+    out of the text as _READY_CLAIM_INLINE_TAGS says, entities are decoded, invisible format characters are
+    dropped, and each attribute value, quoted or not, is read on its own, on its tag's line.
+    """
+    import unicodedata
+    from html import unescape
+
+    def seen(text):
+        # Entities decoded, then every invisible format character dropped (Unicode category Cf: a soft hyphen, a
+        # word joiner, a zero-width space or joiner, a direction mark), as a reader never sees one.
+        return "".join(ch for ch in unescape(text) if unicodedata.category(ch) != "Cf")
+
+    def gap(tag):
+        name = _READY_CLAIM_TAG_NAME.match(tag.group(0))
+        name = name.group(1).lower() if name else ""
+        said = "" if name in _READY_CLAIM_INLINE_TAGS else " " if name == "br" else " | "
+        return said + "\n" * tag.group(0).count("\n")
+
+    parts = [(start, block) for start, _, block in _mdoc_claim_blocks(text, False)] if markdown else [(1, text)]
+    for start, part in parts:
+        said = seen(_READY_CLAIM_TAG.sub(gap, part))
+        yield (lambda offset, start=start, said=said: start + said.count("\n", 0, offset)), said
+        for tag in _READY_CLAIM_TAG.finditer(part):
+            line = start + part.count("\n", 0, tag.start())
+            for value in _READY_CLAIM_ATTRIBUTE.findall(tag.group(0)):
+                yield (lambda offset, line=line: line), seen("".join(value))
+
 
 # What a description or a card may say of the certification: this sentence, whole, at its opening, or nothing.
 _SITE_CERTIFIED_SENTENCE = ("polaris-oid4vp 1.0.0rc7 is OpenID Certified to the OpenID4VP 1.0 + HAIP 1.0 Verifier "
@@ -16707,7 +16782,10 @@ def check_public_claims_honest(root: pathlib.Path) -> list[Finding]:
     never "certified"; an h1 named by an aria-label is named by exactly its own text; no field of the card, descriptions and image text included,
     calls Polaris national, deployed, piloted or production-ready, or unlinkable
     without its issuer qualifier (each occurrence), in any tag of that field, however it is quoted or
-    cased; the README must not carry the retired overclaims; a README comparison with a
+    cased; the README must not carry the retired overclaims; no outward surface or published
+    README says production-ready (or production ready, ready for production, ready in
+    production) unless the word right before it takes it back (not, never, nor, isn't; "yet"
+    alone may stand between); a README comparison with a
     row whose first cell begins with Polaris must keep the honest 'Deployed to a real population' column
     that marks Polaris the one system NOT deployed, so its design ticks are not read
     as a deployment; and a README that speaks of unlinkability or correlation must give
@@ -16720,7 +16798,10 @@ def check_public_claims_honest(root: pathlib.Path) -> list[Finding]:
     title and og:title that are "Polaris ID: " and the h1, which pass, one word, the period or the
     case off it, another tagline, the shorter name, the h1 alone, og:site_name in that form, two
     h1s, none, the text in a drawing, and a refused word in the h1 itself; and an h1 or an h2 whose
-    aria-label is another sentence, an empty one, or one carrying a refused word its letters do not."""
+    aria-label is another sentence, an empty one, or one carrying a refused word its letters do not;
+    and, in a test of its own, each form of the readiness term on every surface it reads, negated
+    and not, across a line, in a table cell, after another clause's negation, split by a tag and
+    in an alt text."""
     readme = _read(root, "README.md")
     site = _read(root, "site/index.html")
     if not readme or not site:
@@ -16837,11 +16918,50 @@ def check_public_claims_honest(root: pathlib.Path) -> list[Finding]:
                      "the comparison awards Polaris a deployment/national-scope tick; Polaris is not deployed and "
                      "does not issue at national scale, so both leading columns must be a negative (the paragraph "
                      "and the table must not argue)")
+    # "production-ready" is the readiness ledger's word: docs/PRODUCTION-READINESS.md and MISSION.md bound
+    # the readiness claim, so a surface that says it, or "ready for production", outruns the ledger. A
+    # mention passes only when the word right before it takes it back ("not", "never", "nor" or a negative
+    # contraction such as "isn't"). Only white space, or "yet", may stand between, so a negation anywhere
+    # else takes nothing back ("not audited but production-ready", "never been more production-ready",
+    # "| not | production-ready |", "Not a toy! Production-ready."). The one sentence that passes otherwise
+    # is pinned: MISSION.md's, word for word and as a sentence of its own (_READY_CLAIM_PINNED), and it must
+    # still be there. Each surface is read as a reader sees it (_ready_claim_reads): a Markdown file block by
+    # block, any other file whole, entities decoded, tags read out of the text, attribute values each apart.
+    ready_mentions, ready_read, pinned_seen = 0, 0, set()
+    for rel in _OUTWARD_SURFACES + _PUBLISHED_READMES + ("polaris_cli/README.md",):
+        text = _read_raw(root, rel)
+        if not text:
+            continue
+        ready_read += 1
+        for line_at, said in _ready_claim_reads(text, rel.endswith(".md")):
+            for found in _READY_CLAIM.finditer(said):
+                ready_mentions += 1
+                if _READY_CLAIM_NEGATED.search(said[:found.start()]):
+                    continue
+                pins = [pin for pin in _READY_CLAIM_PINNED if pin[0] == rel
+                        for at in re.finditer(re.escape(pin[1]), said)
+                        if _READY_CLAIM_PIN_AFTER.search(said[:at.start()])
+                        and at.start() <= found.start() and found.end() <= at.end()]
+                if pins:
+                    pinned_seen.update(pins)
+                    continue
+                around = " ".join(said[max(0, found.start() - 60):found.end() + 60].split())
+                return _fail("public_claims",
+                             f"{rel}:{line_at(found.start())} says {found.group(0)!r} ({around!r}); the readiness ledger "
+                             "(docs/PRODUCTION-READINESS.md) says Polaris is not, so the sentence says what "
+                             "it is instead")
+    for rel, sentence in _READY_CLAIM_PINNED:
+        if (rel, sentence) not in pinned_seen and _read_raw(root, rel):
+            return _fail("public_claims",
+                         f"{rel} no longer says the pinned sentence {sentence!r}; restate _READY_CLAIM_PINNED "
+                         "to what it says now, or drop the pin")
     return _ok("public_claims",
                "the title and social card do not overstate Polaris (each name field the bare name or 'pre-pilot', "
                "none 'certified'; no field national, deployed, piloted, production-ready or bare 'unlinkable'), "
-               "the README carries no retired overclaim, and any comparison marks Polaris neither deployed "
-               "nor issuing at national scale so its design ticks are not read as a deployment")
+               "the README carries no retired overclaim, the %d outward surfaces and published READMEs read say "
+               "production-ready %d time(s), each negated by the word before it or MISSION.md's pinned sentence, "
+               "and any comparison marks Polaris neither deployed nor issuing at national scale so its design "
+               "ticks are not read as a deployment" % (ready_read, ready_mentions))
 
 
 # ---------------------------------------------------------------------------
@@ -27371,7 +27491,10 @@ _MDOC_CLAIM_PATHS = (
      re.compile(r"(?i:apple\s+wallet|google\s+wallet|state-issued|\bstate\s+IDs?\b)|\bUS\s+(?:mobile\s+)?IDs?\b"),
      False, None),
     ("age verification",
-     re.compile(r"(?i:age[- ]verification|proof[- ]of[- ]age|\bage\s+attestations?\b)"),
+     # The verb form says it too ("verifies the holder's age"): at most two words between, none of
+     # them ending a sentence, and the noun is "age" or "ages", not a word that begins with it.
+     re.compile(r"(?i:age[- ]verification|proof[- ]of[- ]age|\bage\s+attestations?\b"
+                r"|\bverif(?:y|ies|ied|ying)\s+(?:[^\s.;:!?]+\s+){0,2}?ages?\b)"),
      False, None),
 )
 

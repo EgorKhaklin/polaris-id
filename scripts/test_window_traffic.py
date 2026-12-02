@@ -274,7 +274,7 @@ class Judge(unittest.TestCase):
         return s
 
     def test_traffic_that_served_under_the_floor_is_refused(self):
-        """Lynceus 04:01:28Z: all-429 traffic, no traffic, or one short of the floor measured no reload."""
+        """All-429 traffic, no traffic, or one short of the floor measured no reload."""
         self.assertEqual(wt.SERVED_FLOOR, 40)
         for kw in ({"served": 0, "by": {"http_429": 116}}, {"requests": 0, "served": 0}, {"served": 39},
                    {"served": "40"}, {"served": None}):
