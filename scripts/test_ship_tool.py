@@ -207,6 +207,23 @@ GITHUB_RAW_RATE_LIMIT = (
     'HTTP Error 429: Too Many Requests\n'
     '2026-11-19T16:21:41.6324557Z ##[error]Process completed with exit code 1.')
 
+#: Run 46782916451, job 143125439829 (2026-12-02, the wallet canary's EUDI OpenID4VP library lane), the
+#: end of its Gradle failure as the job's log gives it; the run's attempt 2 passed.
+GRADLE_PORTAL_KOTLIN_BOM = (
+    "2026-12-02T00:55:49.7139366Z > Could not resolve all artifacts for configuration 'classpath'.\n"
+    "2026-12-02T00:55:49.7142839Z    > Could not resolve org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21.\n"
+    "2026-12-02T00:55:49.7149069Z       > Could not resolve org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21.\n"
+    "2026-12-02T00:55:49.7153027Z          > Could not parse POM https://plugins.gradle.org/m2/org/jetbrains/"
+    "kotlin/kotlin-gradle-plugin/2.4.21/kotlin-gradle-plugin-2.4.21.pom\n"
+    "2026-12-02T00:55:49.7154061Z             > Could not find org.jetbrains.kotlin:kotlin-gradle-plugins-bom:2.4.21.\n"
+    "2026-12-02T00:55:49.7154666Z               Searched in the following locations:\n"
+    "2026-12-02T00:55:49.7155343Z                 - https://plugins.gradle.org/m2/org/jetbrains/kotlin/"
+    "kotlin-gradle-plugins-bom/2.4.21/kotlin-gradle-plugins-bom-2.4.21.pom\n"
+    "2026-12-02T00:55:49.7155827Z \n"
+    "2026-12-02T00:55:49.7155939Z * Try:\n"
+    "2026-12-02T00:55:49.7159333Z BUILD FAILED in 14s\n"
+    "2026-12-02T00:55:49.9314842Z ##[error]Process completed with exit code 1.")
+
 #: Run 44569876571 (2026-11-19, Pages on main), its deploy step as gh run view --log-failed gives it:
 #: attempt 1, the artifact not listed yet, and attempt 2, the re-run that then held two.
 _PAGES_STEP = ('Redirect the old GitHub Pages address to the project site\tRun actions/deploy-pages@'
@@ -513,6 +530,34 @@ class FlakeClassifierTests(unittest.TestCase):
                 ("404 from the same host", GITHUB_RAW_RATE_LIMIT.replace("HTTP Error 429: Too Many Requests",
                                                                           "HTTP Error 404: Not Found")),
                 ("traceback without the URL", "urllib.error.HTTPError: HTTP Error 429: Too Many Requests")):
+            with self.subTest(label):
+                self.assertEqual(ship.classify_failure_log(log), ("investigate", None, None))
+
+    def test_the_plugin_portal_missing_the_kotlin_bom_is_a_known_flake(self):
+        """As the job's log gives it, and as gh run view --log-failed gives it (job and step first)."""
+        failed = "\n".join("The EUDI OpenID4VP library presents to polaris-oid4vp from PyPI\tRun the lane\t" + line
+                           for line in GRADLE_PORTAL_KOTLIN_BOM.split("\n"))
+        for label, log in (("job log", GRADLE_PORTAL_KOTLIN_BOM), ("--log-failed", failed)):
+            with self.subTest(label):
+                verdict, name, advice = ship.classify_failure_log(log)
+                self.assertEqual((verdict, name), ("flake", "gradle-portal-kotlin-bom"))
+                self.assertIn("rerun", advice)
+
+    def test_another_artifact_or_another_repository_is_investigated(self):
+        """Another artifact the portal lacks may not exist at all; the BOM missing from a repository the
+        build names, alone or beside the portal, is not the portal's lag; and the miss without the
+        locations Gradle searched says nothing about where it looked."""
+        portal = "https://plugins.gradle.org/m2/org/jetbrains/kotlin/kotlin-gradle-plugins-bom/"
+        central = "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugins-bom/"
+        location = ("2026-12-02T00:55:49.7155343Z                 - " + portal
+                    + "2.4.21/kotlin-gradle-plugins-bom-2.4.21.pom\n")
+        for label, log in (
+                ("another artifact", GRADLE_PORTAL_KOTLIN_BOM.replace("kotlin-gradle-plugins-bom", "kotlin-stdlib-bom")),
+                ("another repository", GRADLE_PORTAL_KOTLIN_BOM.replace(portal, central)),
+                ("the portal and another repository", GRADLE_PORTAL_KOTLIN_BOM.replace(
+                    location, location + location.replace(portal, central))),
+                ("no locations", GRADLE_PORTAL_KOTLIN_BOM.replace(
+                    "2026-12-02T00:55:49.7154666Z               Searched in the following locations:\n" + location, ""))):
             with self.subTest(label):
                 self.assertEqual(ship.classify_failure_log(log), ("investigate", None, None))
 
