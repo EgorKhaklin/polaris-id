@@ -9231,8 +9231,12 @@ def test_ha_automation_check_discriminates(tmp_path):
              "no_lost_write() { :; }\nreplica_current() { :; }\n")
     CI = ("run: docker compose -f docker-compose.ha.yml up -d\nrun: bash scripts/polaris-failover-drill.sh\n"
           "for img in polaris-postgres:cve polaris-etcd:cve; do\n")
+    HAP = "  haproxy: haproxy:3.1-alpine@sha256:" + "a" * 64 + "\n"
+    VALUES = ("# The chart's images.\nimages:\n  app: polaris-app:prod\n  # The router: the HA profile's HAProxy.\n" + HAP
+              + "  haproxyPullPolicy: IfNotPresent\n\ndomain: polaris.example.org\n")
     good = {
         "polaris_web/docker-compose.ha.yml": OVERLAY,
+        "deploy/helm/polaris/values.yaml": VALUES,
         "polaris_web/patroni-entrypoint.sh": ENTRY,
         "polaris_web/patroni-post-init.sh": "export POLARIS_INIT_MANAGED_BY=patroni\nexec bash /docker-entrypoint-initdb.d/00-init.sh\n",
         "polaris_web/docker-init.sh": "MANAGED=\"${POLARIS_INIT_MANAGED_BY:-}\"\n",
@@ -9265,6 +9269,17 @@ def test_ha_automation_check_discriminates(tmp_path):
     # An unpinned HAProxy image.
     write({"polaris_web/docker-compose.ha.yml": OVERLAY.replace("@sha256:" + "a" * 64, "")})
     assert checks.check_ha_automation(tmp_path)[0].level == "FAIL", "must FAIL when the haproxy image is not digest-pinned"
+    # The chart's router on another image than the HA profile's (2026-12-02): one HAProxy in both profiles.
+    for label, values in (("on another digest", VALUES.replace("a" * 64, "c" * 64)),
+                          ("on another tag", VALUES.replace("haproxy:3.1-alpine", "haproxy:3.2-alpine")),
+                          ("not named", VALUES.replace(HAP, "")),
+                          ("named outside images", VALUES.replace(HAP, "") + "router:\n" + HAP),
+                          ("in a values.yaml that is empty", "")):
+        write({"deploy/helm/polaris/values.yaml": values})
+        assert checks.check_ha_automation(tmp_path)[0].level == "FAIL", f"must FAIL when the chart's haproxy is {label}"
+    write({"deploy/helm/polaris/values.yaml": VALUES.replace("  haproxyPullPolicy", "  redis: redis:8@sha256:" + "d" * 64
+                                                             + "\n  haproxyPullPolicy")})
+    assert checks.check_ha_automation(tmp_path)[0].level == "OK", "must PASS with other images beside the same haproxy"
     # A drill that never cuts the leader from the lease store.
     write({"scripts/polaris-failover-drill.sh": DRILL.replace("docker network disconnect\n", "")})
     assert checks.check_ha_automation(tmp_path)[0].level == "FAIL", "must FAIL when the split-brain guard is not exercised"

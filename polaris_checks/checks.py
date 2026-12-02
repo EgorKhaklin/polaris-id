@@ -11684,6 +11684,7 @@ def check_ha_automation(root: pathlib.Path) -> list[Finding]:
     ci = _read(root, ".github/workflows/ci.yml")
     doc = _read(root, "docs/operator/FAILOVER.md")
     build = _read(root, "scripts/polaris-image-build.sh")
+    values = _read(root, "deploy/helm/polaris/values.yaml")
     if not all((overlay, entry, post, init, df, reqs, reqs_in, etcd, hap, drill, ci, doc, build)):
         return _fail("ha_automation", "an HA-profile file is missing (docker-compose.ha.yml, patroni-entrypoint.sh, "
                      "patroni-post-init.sh, docker-init.sh, Dockerfile.postgres, requirements-patroni.in/.txt, "
@@ -11694,8 +11695,20 @@ def check_ha_automation(root: pathlib.Path) -> list[Finding]:
         if needle not in overlay:
             return _fail("ha_automation", f"docker-compose.ha.yml lacks {needle!r}: two Patroni members, a three-member "
                          "etcd on an internal network, HAProxy as the pooler's target")
-    if not re.search(r"image:\s*haproxy:[^\s@]+@sha256:[0-9a-f]{64}", overlay):
+    hap_image = re.search(r"image:\s*(haproxy:[^\s@]+@sha256:[0-9a-f]{64})", overlay)
+    if not hap_image:
         return _fail("ha_automation", "docker-compose.ha.yml must pin the haproxy image by digest")
+    # 2026-12-02: the chart's database router runs "the same HAProxy as the compose HA profile", as
+    # values.yaml says, and nothing held it there: values.yaml put back alone after a pin move passed
+    # every check. The two pins are one image, tag and digest.
+    # The block ends at the next top-level key: _read leaves an indented comment as "#" at column 0.
+    images = re.search(r"(?ms)^images:\n(.*?)(?=^[^\s#]|\Z)", values)
+    chart_hap = re.search(r"(?m)^\s+haproxy:\s*(\S+)\s*$", images.group(1)) if images else None
+    if not chart_hap:
+        return _fail("ha_automation", "deploy/helm/polaris/values.yaml must name the router's image as images.haproxy")
+    if chart_hap.group(1) != hap_image.group(1):
+        return _fail("ha_automation", f"the chart's images.haproxy ({chart_hap.group(1)}) must be the HA profile's "
+                     f"haproxy image ({hap_image.group(1)}), tag and digest: the router is one HAProxy in both profiles")
     if not re.search(r"(?m)^\s*failsafe_mode:\s*false", entry):
         return _fail("ha_automation", "patroni-entrypoint.sh must set failsafe_mode: false: a leader that cannot renew "
                      "its lease must demote itself, or the split-brain guard FAILOVER.md describes does not exist")
@@ -11747,7 +11760,8 @@ def check_ha_automation(root: pathlib.Path) -> list[Finding]:
                "P2.7: the HA profile runs the database under Patroni with a leader lease in a three-member etcd and "
                "HAProxy routing on the role endpoints; a leader without its lease demotes itself (failsafe off); the "
                "drill crashes the leader, partitions it from the lease store, switches over and crashes an etcd member "
-               "under a live write stream against ceilings on every push; FAILOVER.md carries the split-brain analysis")
+               "under a live write stream against ceilings on every push; FAILOVER.md carries the split-brain analysis; "
+               "the chart's router runs the same HAProxy image, tag and digest")
 
 
 def check_event_table_partitioning(root: pathlib.Path) -> list[Finding]:
