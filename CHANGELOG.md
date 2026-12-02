@@ -130,6 +130,8 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - `check_vendor_files_match_their_pins` holds each row of VENDOR.md's pin table to the bytes and SHA-256 of the vendored file it names, and fails on a vendored file no row pins.
 - The checks that list tracked files read `git ls-files -z`, so a tracked path whose name is not ASCII is read as its own name instead of git's quoted spelling.
 - docs/reference/API-CLIENTS.md, empty since it was added, is the quickstart its links name. It generates the TypeScript types, the Python client and the explorer from openapi.yaml, then shows a verification call in TypeScript and in Python. Each command was run from an empty directory, and each type check was shown to refuse a wrong field. scripts/README.md and the generator's comments call the explorer what it is: one HTML page.
+- `check_public_claims_honest` refuses "production-ready", "production ready", "ready for production" and "ready in production" on the outward surfaces and the published READMEs, with a hyphen, a dash or white space between the words and each surface read as its reader sees it, unless the word right before it takes it back ("not", "never", "nor" or a negative contraction such as "isn't", with "yet" alone between); MISSION.md's own sentence on the phrase is pinned word for word, as a sentence of its own.
+- `check_mdoc_dc_api_claims_are_gated` reads the age path in its verb form too: the verb, at most two words, then "age" or "ages".
 
 ### Added
 
@@ -219,6 +221,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - REUSE.toml records the licence and copyright of the fonts, MapLibre GL JS (its stylesheet, and its script with the 17 packages it bundles), Lucide, Lenis and the Code of Conduct, with each licence's text in LICENSES/. NOTICE, TRADEMARKS.md and the four package NOTICEs say the Code of Conduct keeps its own licence, and the package NOTICEs carry the root NOTICE's sentence on what the Apache License covers.
 - README.md shows the card (site/og.png) as its banner; docs/assets/hero.svg, the October sky only it showed, is removed.
 - `check_mdoc_dc_api_claims_are_gated` lets a surface call the Digital Credentials API path and ISO/IEC 18013-7 Annex C experimental, each while a gate of its own holds (`--dc-api`'s refusal without `--experimental` and its test; no module of polaris-oid4vp but `annexc.py` naming `annexc`), holds the mdoc path to the refusals of `serve --format` and `verdict` and the tests of each, and reads "Annex C" and `annexc` as Annex C.
+- The polaris-oid4vp container image installs polaris-oid4vp 1.4.0 from PyPI, by hash (it installed 1.2.0), so its next tag is v1.4.0.
 
 ## v1.0.0 — 2026-10-11 (an operator who is not the author runs the verifier)
 

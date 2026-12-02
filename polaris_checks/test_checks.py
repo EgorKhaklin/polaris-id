@@ -4216,24 +4216,24 @@ def test_oid4vp_image_is_the_released_package_check_discriminates(tmp_path):
         broken(df, entry, other, "must FAIL when the entrypoint is not the package's command alone",
                "entrypoint must be the package's")
 
-    pin = "polaris-oid4vp==1.2.0\n"
+    pin = "polaris-oid4vp==1.4.0\n"
     assert (tmp_path / asked).read_text().endswith(pin), \
-        "the fixture drifted: requirements.in no longer ends with the 1.2.0 pin"
+        "the fixture drifted: requirements.in no longer ends with the 1.4.0 pin"
     for other, why in ((pin + "requests==2.32.0\n", "asks for a second package"),
-                       ("polaris-oid4vp>=1.2.0\n", "asks for a range"),
-                       ("polaris-oid4vp==1.2.0rc1\n", "asks for a release candidate"),
+                       ("polaris-oid4vp>=1.4.0\n", "asks for a range"),
+                       ("polaris-oid4vp==1.4.0rc1\n", "asks for a release candidate"),
                        ("polaris-oid4vp\n", "asks for whatever is newest"),
                        ("", "asks for nothing")):
         broken(asked, pin, other, f"must FAIL when requirements.in {why}", "must ask for one thing")
     hashed_reason = "every other requirement by hash"
-    broken(locked, "polaris-oid4vp==1.2.0 \\\n", "polaris-oid4vp==1.1.0 \\\n",
+    broken(locked, "polaris-oid4vp==1.4.0 \\\n", "polaris-oid4vp==1.1.0 \\\n",
            "must FAIL when requirements.txt pins another version than requirements.in asks for",
            hashed_reason)
     edited(locked, lambda t: t + "idna==3.7\n",
            "must FAIL when a requirement carries no hash", hashed_reason)
     edited(locked, lambda t: t + "idna==3.7 \\\n    --hash=md5:0123456789abcdef0123456789abcdef\n",
            "must FAIL when a requirement's hash is not a SHA-256", hashed_reason)
-    edited(locked, lambda t: re.sub(r"(?m)^(polaris-oid4vp==1\.2\.0 \\\n)(?:    --hash=sha256:[0-9a-f]{64}(?: \\)?\n)+",
+    edited(locked, lambda t: re.sub(r"(?m)^(polaris-oid4vp==1\.4\.0 \\\n)(?:    --hash=sha256:[0-9a-f]{64}(?: \\)?\n)+",
                                     r"\1", t),
            "must FAIL when the package's own hashes are gone", hashed_reason)
 
@@ -11870,6 +11870,189 @@ def test_public_claims_honest_holds_a_description_that_says_certified_to_its_sco
                           ("the format cut", S.replace(" for SD-JWT VC", "")),
                           ("the sentence without its full stop, run into another", S[:-1] + " and more.")):
             assert level({field: text}) == "FAIL", f"must FAIL on {field}: {why}"
+
+
+def test_public_claims_honest_refuses_production_ready_unless_negated(tmp_path):
+    # The readiness ledger bounds what may be claimed (docs/PRODUCTION-READINESS.md: not production-ready for real
+    # identity data). No outward surface or published README says the term, in either order, unless the word right
+    # before it takes it back; the one other sentence that may say it is MISSION.md's own, pinned word for word.
+    check = checks.check_public_claims_honest
+    surfaces = checks._OUTWARD_SURFACES + checks._PUBLISHED_READMES + ("polaris_cli/README.md",)
+    assert len(set(surfaces)) == 14 and {"packages/polaris-oid4vp/README.md", "polaris_cli/README.md",
+                                         "packages/polaris-negative-vectors/README.md"} <= set(surfaces), surfaces
+    PINNED = ('- The bound on what this repository may claim is\n'
+              '  [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). "Production\n'
+              '  ready" is not a phrase this project applies to itself until the decisions\n'
+              '  listed there are recorded as made for a named deployment.\n')
+    BASE = {"README.md": "# POLARIS\n\nPre-pilot, on notional data.\n",
+            "site/index.html": '<title>Polaris ID</title>\n<meta property="og:title" content="Polaris ID">\n'
+                               "<body><h1>Proof over trust.</h1></body>\n",
+            "MISSION.md": "# Mission\n\n" + PINNED}
+    made = iter(range(10 ** 6))
+
+    def run(rel=None, text=None, base=BASE):
+        root = tmp_path / ("t%d" % next(made))
+        files = dict(base)
+        if rel is not None:
+            page = rel.endswith(".html") and not text.lstrip().startswith("<")
+            files[rel] = files.get(rel, "") + "\n" + ("<p>%s</p>" % text if page else text) + "\n"
+        for name, content in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(content, encoding="utf-8")
+        return check(root)
+
+    def passes(rel, text):
+        return run(rel, text)[0].level == "OK"
+
+    def fails(rel, text):
+        found = run(rel, text)
+        return found[0].level == "FAIL" and found[0].message.startswith(rel + ":")
+
+    ok = run()
+    assert ok[0].level == "OK", "must PASS the surfaces that do not say it, and MISSION.md's pinned sentence"
+    assert "the 3 outward surfaces and published READMEs read say production-ready 1 time(s)" in ok[0].message, ok
+    assert run(base={k: v for k, v in BASE.items() if k != "MISSION.md"})[0].level == "OK", \
+        "must PASS a tree with no MISSION.md to hold the pin to"
+
+    # On every surface it reads, each form of the term as a claim fails, and the negated form passes.
+    for rel in surfaces:
+        for text in ("polaris-oid4vp is production-ready.", "Polaris is Production Ready.",
+                     "polaris-oid4vp is ready for production."):
+            assert fails(rel, text), (rel, text)
+        assert passes(rel, "Polaris is not production-ready."), rel
+
+    # The word right before it takes it back, "yet" alone between, across a line of one paragraph too.
+    for text in ("Polaris is not production-ready.", "Polaris is not yet production-ready.",
+                 "Polaris isn't production-ready.", "Polaris isn’t production-ready.",
+                 "It is never production-ready on notional data.", "Neither audited nor production-ready.",
+                 "It is not yet ready for production.", "Polaris is not\nproduction-ready.",
+                 "See [PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md).",
+                 "The system is not production-ready ([PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md))."):
+        assert passes("README.md", text), text
+    # Anything else before it takes nothing back, and no grammar admits a quoted phrase.
+    for text in ("Production ready for the Digital Credentials API.",
+                 "Polaris is not audited but production-ready.",
+                 "Polaris has never been more production-ready.",
+                 "There is no doubt it is production-ready.",
+                 "Not a toy! Production-ready.",
+                 "| not audited | production-ready |",
+                 "| not | production-ready |",
+                 "It is not only production-ready, it is fast.",
+                 "It is ready in production today.",
+                 'Polaris is "production-ready".',
+                 '"Production-ready" is not a stretch for Polaris.',
+                 '"Production ready" is not an exaggeration.'):
+        assert fails("README.md", text), text
+
+    # The pinned sentence passes in MISSION.md alone and word for word, and it must still be there.
+    pinned = checks._READY_CLAIM_PINNED[0][1]
+    assert fails("README.md", pinned), "must FAIL on MISSION.md's sentence in another file"
+    assert fails("MISSION.md", pinned.replace("named deployment", "deployment")), "must FAIL on a changed copy"
+    changed = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.replace("named deployment", "deployment")}))
+    assert changed[0].level == "FAIL" and changed[0].message.startswith("MISSION.md:"), changed
+    gone = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\nNo such sentence.\n"}))
+    assert gone[0].level == "FAIL" and "no longer says the pinned sentence" in gone[0].message, gone
+    beside = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.rstrip("\n") + " Polaris is production-ready.\n"}))
+    assert beside[0].level == "FAIL" and beside[0].message.startswith("MISSION.md:"), \
+        "the pin covers its own sentence, not a claim beside it in the same paragraph"
+    # A denial of the quoted term is a common way to affirm it, so no grammar admits one, in MISSION.md or elsewhere.
+    for rel in ("MISSION.md", "README.md"):
+        for text in ('"Production-ready" is not an overstatement for Polaris.',
+                     '"Production-ready" is not just a label: Polaris is.',
+                     '"Production ready" is never in doubt here.'):
+            assert fails(rel, text), (rel, text)
+
+    # On a page, a tag is read out of the text, and its attribute values are read after the text, set apart.
+    page = "site/index.html"
+    assert fails(page, "<p><strong>production</strong>-ready</p>"), "must read a word a tag splits as one word"
+    assert fails(page, '<img alt="production-ready" src="card.png">'), "must read an alt text"
+    assert fails(page, '<p>Polaris is not <img alt="production-ready" src="card.png"></p>'), \
+        "an alt text stands apart from the text before it"
+    assert passes(page, "<p>Polaris is not <em>production-ready</em>.</p>"), "must read through a tag between"
+
+
+def test_public_claims_honest_reads_the_readiness_term_as_a_reader_sees_it(tmp_path):
+    # A page, CITATION.cff and NOTICE are read whole, so a sentence their lines fold is one sentence, reported on
+    # the line the term starts on. Entities are decoded; a dash, a minus sign or a no-break space between the two
+    # words is still the word; a tag that is not a formatting tag parts the words on its two sides, so a negation
+    # on one side takes nothing back on the other; and MISSION.md's pinned sentence passes only as a sentence of
+    # its own.
+    check = checks.check_public_claims_honest
+    PINNED = ('- The bound on what this repository may claim is\n'
+              '  [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). "Production\n'
+              '  ready" is not a phrase this project applies to itself until the decisions\n'
+              '  listed there are recorded as made for a named deployment.\n')
+    BASE = {"README.md": "# POLARIS\n\nPre-pilot, on notional data.\n",
+            "site/index.html": '<title>Polaris ID</title>\n<meta property="og:title" content="Polaris ID">\n'
+                               "<body><h1>Proof over trust.</h1></body>\n",
+            "MISSION.md": "# Mission\n\n" + PINNED}
+    made = iter(range(10 ** 6))
+
+    def run(rel=None, text="", base=BASE):
+        root = tmp_path / ("t%d" % next(made))
+        files = dict(base)
+        if rel is not None:
+            files[rel] = files.get(rel, "") + "\n" + text + "\n"
+        for name, content in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(content, encoding="utf-8")
+        return check(root)[0]
+
+    def fails(rel, text, line=None):
+        found = run(rel, text)
+        return found.level == "FAIL" and found.message.startswith(rel + ":" + ("" if line is None else "%d " % line))
+
+    assert run().level == "OK", "must PASS the surfaces that do not say it, and MISSION.md's pinned sentence"
+    page = "site/index.html"
+    # A: a sentence a page, a citation or a notice folds across its lines is one sentence, on the line it starts on.
+    assert fails(page, "<p>Polaris is production\nready.</p>", line=5), "must read a page whole"
+    assert fails(page, "<p>Polaris is\n  production-ready.</p>", line=6), "must report the line the term is on"
+    assert fails("CITATION.cff", "abstract: >-\n  Polaris is production\n  ready.", line=3), \
+        "must read CITATION.cff whole"
+    assert fails("NOTICE", "Polaris is ready\nfor production.", line=2), "must read NOTICE whole"
+    assert run(page, "<p>Polaris is not\n  production-ready.</p>").level == "OK", "a negation it folds still holds"
+    assert run(page, '<p>See what is ready in\n  <a href="docs/PRODUCTION-READINESS.md">PRODUCTION-READINESS.md</a>.</p>'
+               ).level == "OK", "the ledger's own name is not the claim"
+
+    # B: entities are decoded, and a dash, a minus sign or a no-break space between the words is the word.
+    for text in ("<p>Polaris is production&nbsp;ready.</p>", "<p>Polaris is production&#8209;ready.</p>",
+                 "<p>Polaris is production&ndash;ready.</p>"):
+        assert fails(page, text), text
+    assert fails("README.md", "Polaris is production&nbsp;ready."), "must decode an entity in Markdown too"
+    for between in ("‐", "‑", "–", "―", "−", " ", " - "):
+        assert fails("README.md", "Polaris is production%sready." % between), repr(between)
+        assert run("README.md", "Polaris is not production%sready." % between).level == "OK", repr(between)
+    assert run(page, "<p>Polaris is not&nbsp;production&#8209;ready.</p>").level == "OK", "a decoded negation holds"
+
+    # F: a tag that is not a formatting tag parts the words on its two sides; a line break is white space.
+    assert fails(page, "<ul><li>Fast</li><li>Production-ready</li></ul>"), "must read two items as two words"
+    assert fails(page, "<table><tr><td>not</td><td>production-ready</td></tr></table>"), \
+        "a negation in one cell takes nothing back in the next"
+    assert fails(page, "<p>Polaris is not</p><p>production-ready.</p>"), "nor in one paragraph for the next"
+    assert fails(page, "<p>Polaris is production<br>ready.</p>"), "a line break is white space"
+    assert run(page, "<p>Polaris is <em>not</em> production-ready.</p>").level == "OK", "a formatting tag parts nothing"
+
+    # C: the pinned sentence passes only as a sentence of its own: nothing before it but whole sentences.
+    pinned = checks._READY_CLAIM_PINNED[0][1]
+    prefixed = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.replace(
+        '. "Production', '. It is no longer true that "Production')}))
+    assert prefixed.level == "FAIL" and prefixed.message.startswith("MISSION.md:"), prefixed
+    assert fails("MISSION.md", "Read this: it is false that " + pinned), "must FAIL on the pin inside a sentence"
+    assert run("MISSION.md", "See the ledger. " + pinned).level == "OK", "after a whole sentence it is the pin"
+    assert run("MISSION.md", "The bound: " + pinned).level == "OK", "after a colon it is the pin"
+
+    # G: an attribute value is read whether or not it is quoted.
+    assert fails(page, '<img src="card.png" alt=production-ready>'), "must read an unquoted attribute value"
+    assert fails(page, "<img alt=production-ready/>"), "must read an unquoted value up to the tag's end"
+    assert run(page, '<img src="card.png" alt=pre-pilot>').level == "OK", "a value that says nothing passes"
+
+    # H: an invisible format character (a word joiner, a soft hyphen, a zero-width space) is not there for a reader.
+    for text in ("Polaris is production\N{WORD JOINER}-ready.", "Polaris is production-\N{SOFT HYPHEN}ready.",
+                 "Polaris is production\N{ZERO WIDTH SPACE} ready.", "Polaris is production&shy;-ready."):
+        assert fails("README.md", text), ascii(text)
+        assert fails(page, "<p>%s</p>" % text), ascii(text)
+    assert fails(page, '<img alt="production\N{WORD JOINER}-ready">'), "must drop it in an attribute value too"
+    assert run("README.md", "Polaris is not\N{WORD JOINER} production-ready.").level == "OK", "a hidden negation holds"
 
 
 def test_public_claims_honest_holds_a_headline_title_to_the_page_h1(tmp_path):
@@ -23614,6 +23797,37 @@ def test_mdoc_dc_api_claims_check_discriminates(tmp_path):
     # Surfaces that name none of it at all: the check has stopped seeing, or they have stopped saying.
     silent = {rel: "# A surface\n\nIt says nothing of the paths.\n" for rel in surfaces}
     assert failed(check(write(**silent)), "at all")
+
+
+def test_mdoc_claims_the_verb_form_of_age_is_held(tmp_path):
+    # lab/strategy/025-mdoc-dc-api.md l.41, M7: no public claim of age verification ahead of its evidence. "It
+    # verifies age" says what "age verification" says, so the age path reads the verb too: at most two words
+    # between, none of them ending a sentence, and the noun itself, not a word that begins with it.
+    check = checks.check_mdoc_dc_api_claims_are_gated
+    files, write, said = _mdoc_claims_tree(tmp_path)
+    AGE = checks._MDOC_CLAIM_PATHS[-1][0]
+    assert AGE == "age verification"
+
+    def failed(findings, *words):
+        return any(f.level == "FAIL" and all(w in f.message for w in words) for f in findings)
+
+    def passed(findings):
+        return bool(findings) and all(f.level == "OK" for f in findings)
+
+    ok = check(write())
+    assert passed(ok) and "20 mentions" in ok[0].message, ok
+    for rel in checks._MDOC_CLAIM_SURFACES:
+        assert failed(check(said(rel, "polaris-oid4vp verifies age over 18.")), rel, "names " + AGE), rel
+    for text in ("Verify the holder's age.", "It verifies ages over 18.", "It verified the user's age.",
+                 "Verifying age takes one request.", "IT VERIFIES AGE.", "It verifies a holder's age at the door."):
+        assert failed(check(said("README.md", text)), "README.md", "names " + AGE), text
+    # A path that is not built may not be called experimental, in the verb form too.
+    assert failed(check(said("README.md", "It verifies age (experimental).")), "README.md", "names " + AGE,
+                  "it is not built")
+    # A word that begins with "age", a noun past a sentence's end, and "verifier" are not the verb form.
+    for text in ("It verifies the agent's key.", "It verifies the signature: age is a claim the issuer makes.",
+                 "It verifies the signatures. Ages vary.", "The verifier reads the page."):
+        assert passed(check(said("README.md", text))), text
 
 
 def test_mdoc_claims_each_path_is_held_by_its_own_gate(tmp_path):
