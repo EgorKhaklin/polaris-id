@@ -117,7 +117,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -713,7 +713,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -923,7 +923,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -1101,7 +1101,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -1243,7 +1243,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -1426,7 +1426,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -1548,7 +1548,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -1727,7 +1727,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -2005,7 +2005,7 @@ jobs:
           docker network create pbci
           docker run -d --name pbci-pg --network pbci \
             -e POSTGRES_PASSWORD=rootpw -e POSTGRES_DB=polaris \
-            postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea -c password_encryption=scram-sha-256
+            postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d -c password_encryption=scram-sha-256
           # Wait for the REAL server, over TCP (v9.188). The official entrypoint
           # first runs a TEMPORARY init-only server bound to the Unix socket
           # alone (listen_addresses='') while POSTGRES_DB and the init scripts
@@ -2028,7 +2028,7 @@ jobs:
             -v /tmp/pbsecret:/run/secrets/polaris_db_password:ro polaris-pgbouncer:ci
           got=""
           for i in $(seq 1 15); do
-            got=$(docker run --rm --network pbci -e PGPASSWORD="$APPPW" postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea \
+            got=$(docker run --rm --network pbci -e PGPASSWORD="$APPPW" postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d \
               psql "host=pbci-pb port=6432 user=polaris_app dbname=polaris" -tAc "SELECT 'PB-OK'" 2>&1 | tr -d '[:space:]')
             [ "$got" = "PB-OK" ] && break
             sleep 1
@@ -2050,7 +2050,7 @@ jobs:
             -v /tmp/pbsecret:/run/secrets/polaris_db_password:ro polaris-pgbouncer:ci
           tlsgot=""
           for i in $(seq 1 15); do
-            tlsgot=$(docker run --rm --network pbci -e PGPASSWORD="$APPPW" postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea \
+            tlsgot=$(docker run --rm --network pbci -e PGPASSWORD="$APPPW" postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d \
               psql "host=pbci-tls port=6432 user=polaris_app dbname=polaris sslmode=require" -tAc "SELECT 'TLS-OK'" 2>&1 | tr -d '[:space:]')
             [ "$tlsgot" = "TLS-OK" ] && break
             sleep 1
@@ -2078,7 +2078,7 @@ jobs:
           openssl req -new -x509 -days 2 -nodes -subj "/CN=pgbouncer" -out /tmp/vca/pgb.crt -keyout /tmp/vca/pgb.key >/dev/null 2>&1
           chmod 644 /tmp/vca/*.crt /tmp/vca/*.key
           docker network create vcanet
-          docker run -d --name vca-pg --network vcanet -e POSTGRES_PASSWORD=rootpw -e POSTGRES_DB=polaris postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+          docker run -d --name vca-pg --network vcanet -e POSTGRES_PASSWORD=rootpw -e POSTGRES_DB=polaris postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
           # TCP: the entrypoint's temporary init server answers the socket only
           # (see the pbci probe above).
           for i in $(seq 1 60); do
@@ -2107,7 +2107,7 @@ jobs:
             polaris-pgbouncer:vca
           got=""
           for i in $(seq 1 20); do
-            got=$(docker run --rm --network vcanet -e PGPASSWORD="$APPPW" -v /tmp/vca/pgb.crt:/c/pgb.crt:ro postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea \
+            got=$(docker run --rm --network vcanet -e PGPASSWORD="$APPPW" -v /tmp/vca/pgb.crt:/c/pgb.crt:ro postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d \
               psql "host=vca-pb port=6432 user=polaris_app dbname=polaris sslmode=verify-ca sslrootcert=/c/pgb.crt" -tAc "SELECT 'VCA-OK'" 2>&1 | tr -d '[:space:]')
             [ "$got" = "VCA-OK" ] && break
             sleep 1
@@ -2125,7 +2125,7 @@ jobs:
           [ "$got" = "VCA-OK" ] || { echo "::error::verify-ca pinned connection failed"; exit 1; }
           [ "$backend" = "t" ] || { echo "::error::pgbouncer->postgres hop is not SSL (or no polaris_app backend visible)"; exit 1; }
           # The WRONG cert (postgres's, not pgbouncer's) must be rejected by verify-ca.
-          wrong=$(docker run --rm --network vcanet -e PGPASSWORD="$APPPW" -v /tmp/vca/pg.crt:/c/w.crt:ro postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea \
+          wrong=$(docker run --rm --network vcanet -e PGPASSWORD="$APPPW" -v /tmp/vca/pg.crt:/c/w.crt:ro postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d \
             psql "host=vca-pb port=6432 user=polaris_app dbname=polaris sslmode=verify-ca sslrootcert=/c/w.crt" -tAc "SELECT 'NO'" 2>&1 || true)
           echo "wrong-pin result: $wrong"
           echo "$wrong" | grep -q "certificate verify failed" || { echo "::error::a WRONG pinned cert was NOT rejected (verify-ca not enforced)"; exit 1; }
@@ -2159,7 +2159,7 @@ jobs:
           docker network create repci
           docker run -d --name repci-primary --network repci \
             -e POSTGRES_PASSWORD=rootpw -e POSTGRES_DB=polaris \
-            postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea \
+            postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d \
             -c wal_level=replica -c max_wal_senders=10 -c max_replication_slots=10 -c hot_standby=on
           # TCP: the entrypoint's temporary init server answers the socket only
           # (see the pbci probe above).
@@ -2178,7 +2178,7 @@ jobs:
           # Standby: pg_basebackup -R writes standby.signal + primary_conninfo (the
           # FAILOVER runbook's bootstrap). chmod 0700 so postgres accepts the dir.
           docker run -d --name repci-standby --network repci --user postgres -e PGPASSWORD=reppw \
-            postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea sh -c \
+            postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d sh -c \
             'rm -rf /var/lib/postgresql/data/* && pg_basebackup -h repci-primary -p 5432 -U polaris_replicator -D /var/lib/postgresql/data -R -X stream && chmod 0700 /var/lib/postgresql/data && exec postgres'
           # The standby runs postgres directly (no entrypoint init, no temporary
           # server); probed over TCP anyway so every probe has one shape.
@@ -3164,7 +3164,7 @@ jobs:
     # service is only a server to create it in.
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_password
         ports:
@@ -3694,7 +3694,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_password
         ports:
@@ -3801,7 +3801,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -4690,7 +4690,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: ci_superuser_password
         ports:
