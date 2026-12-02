@@ -17,6 +17,9 @@
   "devDependencies": {
     "typescript": "7.0.2"
   },
+  "overrides": {
+    "tar": "8.0.2"
+  },
   "engines": {
     "node": ">=22.18"
   }
