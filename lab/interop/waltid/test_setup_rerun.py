@@ -16,10 +16,16 @@ config/network-fetch-guard.conf, read at startup, and the verifier the walk reac
 host.docker.internal, a private address. Step 5 copies in the opt-in walt.id's own docker-compose
 uses for that address, before the restart that loads it, and loopback stays refused.
 
+walt.id's images have moved their JDK between releases (1.3.0 runs another JDK, installed at
+another path, than 1.2.1), so step 4 names the trust store as `-cacerts`, the store of the JDK
+that runs, never a path. And keytool reports a store that is not there in words close to an
+absent alias's ("Keystore file does not exist: PATH"), so step 4 lets pass only the alias's own
+message: a wrong store stops the run instead of reading as a first run.
+
 The tests run setup.sh's own lines under /bin/bash (3.2.57 on macOS, 5.2 on the Linux CI
 runners): step 4 against a `docker` whose keytool answers as keytool does (an alias that exists
-is refused on import, an absent one on delete), step 1 against a `curl` that records what it is
-asked to create.
+is refused on import, an absent one on delete, a store path that is not its JDK's on both),
+step 1 against a `curl` that records what it is asked to create.
 """
 import json
 import pathlib
@@ -40,12 +46,32 @@ case "$1" in
   exec)
     shift 2
     [ "$1" = keytool ] || exit 2
-    op=$2; shift 2; alias=""
-    while [ $# -gt 0 ]; do [ "$1" = -alias ] && alias=$2; shift; done
-    echo "Warning: use -cacerts option to access cacerts keystore" >&2
-    # FAKE_BROKEN names the one operation that fails with an error other than the alias's.
+    op=$2; shift 2; alias=""; keystore=""; cacerts=""
+    while [ $# -gt 0 ]; do
+      [ "$1" = -alias ] && alias=$2
+      [ "$1" = -keystore ] && keystore=$2
+      [ "$1" = -cacerts ] && cacerts=yes
+      shift
+    done
+    # FAKE_BROKEN names the one operation that fails with an error other than the alias's;
+    # FAKE_BROKEN_MESSAGE is what keytool says then.
     if [ "${FAKE_BROKEN:-}" = "$op" ]; then
-      echo "keytool error: java.io.IOException: keystore password was incorrect"; exit 1
+      echo "${FAKE_BROKEN_MESSAGE:-keytool error: java.io.IOException: keystore password was incorrect}"; exit 1
+    fi
+    # This JDK's trust store is at FAKE_JAVA_HOME; another -keystore path is one whose JDK is not
+    # installed. keytool's words then, on wallet-api2 1.1.1 and 1.3.0: the delete cannot open it,
+    # and the import reports the certificate added, then cannot write the store.
+    if [ -n "$keystore" ]; then
+      if [ "$keystore" = "$FAKE_JAVA_HOME/lib/security/cacerts" ]; then
+        echo "Warning: use -cacerts option to access cacerts keystore" >&2
+      elif [ "$op" = -importcert ]; then
+        echo "Certificate was added to keystore" >&2
+        echo "keytool error: java.io.FileNotFoundException: $keystore (No such file or directory)"; exit 1
+      else
+        echo "keytool error: java.lang.Exception: Keystore file does not exist: $keystore"; exit 1
+      fi
+    elif [ -z "$cacerts" ]; then
+      echo "fake keytool: setup.sh named no store"; exit 1
     fi
     case "$op" in
       -delete)
@@ -105,7 +131,8 @@ class TrustImport(unittest.TestCase):
         return subprocess.run(
             ["/bin/bash", str(self.root / "step4.sh"), str(self.root / "pki")],
             capture_output=True, text=True, timeout=30,
-            env={"PATH": "%s:/usr/bin:/bin" % (self.root / "bin"), "FAKE_ROOT": str(self.root), **env})
+            env={"PATH": "%s:/usr/bin:/bin" % (self.root / "bin"), "FAKE_ROOT": str(self.root),
+                 "FAKE_JAVA_HOME": "/usr/lib/jvm/some-other-jdk", **env})
 
     def trusted(self):
         return (self.root / "cacerts" / "polaris-stranger").read_text()
@@ -129,6 +156,23 @@ class TrustImport(unittest.TestCase):
                 r = self.run_step4("a certificate", FAKE_BROKEN=op)
                 self.assertNotEqual(r.returncode, 0, "a keytool error other than an absent alias must fail the run")
                 self.assertIn("keystore password was incorrect", r.stderr)
+
+    def test_a_store_that_is_not_there_is_not_taken_for_a_first_run(self):
+        # keytool's words for a missing store also hold "does not exist"; only the alias's may pass.
+        message = "keytool error: java.lang.Exception: Keystore file does not exist: /no/such/jdk/lib/security/cacerts"
+        r = self.run_step4("a certificate", FAKE_BROKEN="-delete", FAKE_BROKEN_MESSAGE=message)
+        self.assertNotEqual(r.returncode, 0, "a missing trust store must stop the run at the delete")
+        self.assertIn("Keystore file does not exist", r.stderr)
+        self.assertFalse((self.root / "cacerts" / "polaris-stranger").exists(), "nothing is imported after it")
+
+    def test_the_certificate_reaches_the_store_of_whichever_jdk_the_image_runs(self):
+        # The JDK's home differs between walt.id releases: a fixed path reaches one of them only.
+        for home in ("/opt/java/openjdk", "/usr/lib/jvm/java-25-amazon-corretto"):
+            with self.subTest(java_home=home):
+                (self.root / "cacerts" / "polaris-stranger").unlink(missing_ok=True)
+                r = self.run_step4("a certificate", FAKE_JAVA_HOME=home)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.trusted(), "a certificate")
 
 
 class StoresPerRun(unittest.TestCase):

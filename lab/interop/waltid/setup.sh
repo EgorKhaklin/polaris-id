@@ -74,13 +74,15 @@ curl -sf -X POST "$WALTID/wallet/$WID/credentials/import" -H 'Content-Type: appl
 #    the request object. The second is the registration `keygen` already tells you to do.
 #    keytool refuses an alias that exists, so a second run (after `keygen` made a new
 #    certificate) deletes the first one; only its absence, on a first run, is not an error.
-#    keytool's output is shown only when it fails.
+#    `-cacerts` is the trust store of the JDK the image runs, wherever that JDK is installed
+#    (walt.id's images have moved it between releases). keytool's output is shown only when
+#    it fails.
 docker cp "$PKI/tls.pem" "$CONTAINER:/tmp/polaris-tls.pem" >/dev/null
 gone=$(docker exec "$CONTAINER" keytool -delete -alias polaris-stranger \
-  -keystore /opt/java/openjdk/lib/security/cacerts -storepass changeit 2>&1) \
-  || case "$gone" in *"does not exist"*) ;; *) echo "$gone" >&2; exit 1 ;; esac
+  -cacerts -storepass changeit 2>&1) \
+  || case "$gone" in *"Alias <polaris-stranger> does not exist"*) ;; *) echo "$gone" >&2; exit 1 ;; esac
 added=$(docker exec "$CONTAINER" keytool -importcert -noprompt -trustcacerts -alias polaris-stranger \
-  -file /tmp/polaris-tls.pem -keystore /opt/java/openjdk/lib/security/cacerts \
+  -file /tmp/polaris-tls.pem -cacerts \
   -storepass changeit 2>&1) || { echo "$added" >&2; exit 1; }
 "$PY" -c '
 pem = open("'"$PKI"'/anchor.pem").read().strip().replace(chr(10), "\\n")
