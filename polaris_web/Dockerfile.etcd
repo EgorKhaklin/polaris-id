@@ -168,10 +168,18 @@ LABEL org.opencontainers.image.licenses="Apache-2.0"
 ARG POLARIS_VERSION=0.0-unstamped
 LABEL org.opencontainers.image.version="${POLARIS_VERSION}"
 # The etcd user keeps the uid and gid Alpine's etcd package gave it (100 and 101), so a data
-# volume an earlier image wrote stays readable.
-RUN apk upgrade --no-cache \
+# volume an earlier image wrote stays readable. busybox 1.37.0-r32's install script adds a klogd
+# account at the first free system ids, which are those two, so the etcd account is made before the
+# upgrade: a base that already carries klogd gives those ids back first, and klogd is made again
+# after the upgrade, with busybox's own commands, at the next free ids if the upgrade did not make it.
+RUN if grep -q '^klogd:' /etc/passwd; then deluser klogd; fi \
+    && if grep -q '^klogd:' /etc/group; then delgroup klogd; fi \
     && addgroup -S -g 101 etcd \
     && adduser -S -D -H -h /dev/null -s /sbin/nologin -u 100 -G etcd -g etcd etcd \
+    && apk upgrade --no-cache \
+    && { grep -q '^klogd:' /etc/passwd \
+         || { addgroup -S klogd && adduser -S -D -H -h /dev/null -s /sbin/nologin -G klogd -g klogd klogd; }; } \
+    && [ "$(id -u etcd):$(id -g etcd)" = 100:101 ] \
     && mkdir -p /var/lib/etcd \
     && chown etcd:etcd /var/lib/etcd \
     && chmod 0700 /var/lib/etcd \

@@ -61,8 +61,8 @@ Three configuration steps on the walt.id side, all legitimate registration rathe
 workarounds:
 
   * **TLS.** The listener's certificate is self-signed, and walt.id is right to refuse it.
-    `keytool -importcert -file pki/tls.pem -keystore /opt/java/openjdk/lib/security/cacerts
-    -storepass changeit` inside the container.
+    `keytool -importcert -file pki/tls.pem -cacerts -storepass changeit` inside the container
+    (`-cacerts` is the trust store of the JDK the image runs).
   * **The request-object trust anchor**, which is the registration `keygen` already tells
     you to perform. In `/waltid-wallet-api2/config/wallet-service.conf`:
 
