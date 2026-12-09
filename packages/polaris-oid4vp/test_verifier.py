@@ -1536,7 +1536,7 @@ class RequireStatusTests(unittest.TestCase):
     V-20: "If the status cannot be determined, the PID is rejected")."""
 
     STATUS = RevocationReachesTheOperatorTests.STATUS
-    FRESH = {"checked": True, "status": 0, "stale": False, "meaning": "VALID"}
+    FRESH = {"checked": True, "status": 0, "stale": False, "fresh": True, "meaning": "VALID"}
 
     def _verifier(self, **kw):
         return RevocationReachesTheOperatorTests._verifier(self, **kw)
@@ -1557,6 +1557,11 @@ class RequireStatusTests(unittest.TestCase):
              400, "but stale"),
             ("checked, VALID, no freshness", lambda **_: {"checked": True, "status": 0},
              self.STATUS, 400, "with no freshness stated"),
+            ("checked, VALID, not stale, freshness not stated",
+             lambda **_: {"checked": True, "status": 0, "stale": False}, self.STATUS, 400,
+             "with no freshness stated"),
+            ("checked, VALID, no bound at all", lambda **_: dict(self.FRESH, fresh=False),
+             self.STATUS, 400, "but unbounded"),
             ("checked, status False", lambda **_: dict(self.FRESH, status=False), self.STATUS,
              400, "status_required"),
             ("unreachable", self._unreachable, self.STATUS, 400, sdjwt.UNREACHABLE),
@@ -1584,6 +1589,28 @@ class RequireStatusTests(unittest.TestCase):
                 code, verdict = self._answer(self._verifier(status_resolver=resolver),
                                              status=claim)
                 self.assertEqual(code, 200, getattr(verdict, "reason", verdict))
+
+    def test_a_list_that_states_no_bound_is_refused_under_the_rule_and_reported_without_it(self):
+        """F3 (2026-12-09), end to end through `status.decide`: a VALID list signed ten years ago
+        that states neither `ttl` nor `exp` was accepted as fresh under require_status."""
+        from polaris_oid4vp import status as S
+        uri = self.STATUS["status_list"]["uri"]
+        claims = {"sub": uri, "iat": int(time.time()) - 315_360_000,
+                  "status_list": {"bits": 1, "lst": S.encode_status_list([0] * 8, 1)}}
+        token = ".".join(base64.urlsafe_b64encode(json.dumps(part).encode()).decode().rstrip("=")
+                         for part in ({"alg": "ES256", "typ": "statuslist+jwt"}, claims, "sig"))
+
+        def resolver(**_):
+            return S.decide(token, index=5, expected_uri=uri, now=int(time.time()),
+                            authority=lambda **_: (lambda *a: True, "stated", "a test grant"))
+        code, verdict = self._answer(self._verifier(status_resolver=resolver,
+                                                    require_status=True))
+        self.assertEqual((code, verdict.code), (400, "status_required"), verdict.reason)
+        self.assertIn("but unbounded", verdict.reason)
+        code, verdict = self._answer(self._verifier(status_resolver=resolver))
+        self.assertEqual(code, 200, getattr(verdict, "reason", verdict))
+        self.assertEqual((verdict.revocation["state"], verdict.revocation["fresh"]),
+                         ("checked", False))
 
     def test_a_revoked_credential_is_refused_as_revoked_under_the_rule_too(self):
         code, verdict = self._answer(self._verifier(
@@ -3367,7 +3394,7 @@ class VerifyResponseStatusTests(unittest.TestCase):
     entry although both transaction_data readings are judged, a revoked credential refused, and
     the rule holding every presentation to a checked, VALID, fresh status."""
 
-    FRESH = {"checked": True, "status": 0, "stale": False, "meaning": "VALID"}
+    FRESH = {"checked": True, "status": 0, "stale": False, "fresh": True, "meaning": "VALID"}
 
     def setUp(self):
         self.creds = _StatusCredentials()

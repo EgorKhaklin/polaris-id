@@ -412,17 +412,42 @@ def _load_status_anchors(path):
 
 
 def _status_options(args):
-    """(status_resolver, require_status, entries) for `--status-anchor` and `--require-status`:
-    (None, False, 0) without either. ValueError for a requirement nothing can meet."""
+    """(status_resolver, require_status, entries, max_age) for `--status-anchor`,
+    `--require-status` and `--status-max-age`: (None, False, 0, None) without them. ValueError
+    for a requirement nothing can meet, for --status-anchor beside --issuer-jwks with no
+    --issuer-trust-anchor (an issuer trusted by a bare key has no anchor for an entry to name, so
+    no status would ever be checked) or with --require-status (every presentation from such an
+    issuer would be refused), and for a maximum age that is not a whole number of seconds above
+    0."""
     if args.require_status and not args.status_anchor:
         raise ValueError("--require-status needs --status-anchor: without a stated status anchor "
                          "no status list is read, and every presentation would be refused")
+    if args.status_max_age is not None and not args.status_anchor:
+        raise ValueError("--status-max-age needs --status-anchor: without a stated status anchor "
+                         "no status list is read")
     if not args.status_anchor:
-        return None, False, 0
+        return None, False, 0, None
+    if args.issuer_jwks and not args.issuer_trust_anchor:
+        raise ValueError("--status-anchor beside --issuer-jwks needs --issuer-trust-anchor: an "
+                         "entry names the anchor an issuer's x5c chain ends at, and an issuer "
+                         "trusted by a bare key has none, so no status would ever be checked")
+    if args.issuer_jwks and args.require_status:
+        raise ValueError("--require-status with --issuer-jwks would refuse every presentation "
+                         "from an issuer trusted by a bare key: an entry names an x5c anchor, so "
+                         "that issuer's status is never read. Trust it with --issuer-trust-anchor, "
+                         "or leave out --require-status")
+    max_age = None
+    if args.status_max_age is not None:
+        given = args.status_max_age
+        if not (given.isascii() and given.isdigit() and int(given) > 0):
+            raise ValueError("--status-max-age is %r; it takes a whole number of seconds above 0"
+                             % given)
+        max_age = int(given)
     from .status import make_resolver
     from .status_fetch import fetch_status_list
     authority, entries = _load_status_anchors(args.status_anchor)
-    return make_resolver(authority, fetch_status_list), bool(args.require_status), entries
+    return (make_resolver(authority, fetch_status_list, max_age_seconds=max_age),
+            bool(args.require_status), entries, max_age)
 
 
 def _load_iaca_roots(paths, doctypes):
@@ -530,18 +555,105 @@ def _wallet_error_reason(verdict, ended_by=None, named=False):
 _MDOC_CHECKED = "issuer signature chained to a configured root, element digests, validity window, device signature"
 
 
+#: The members of a verdict's revocation state every output names (F1, 2026-12-09): the state,
+#: the check that refused a list, the value and freshness of a checked one and its authority
+#: basis, and a reason from `_revocation_phrase`. Not the status URI or index, which single out
+#: one credential, and so not the library's reason either, which quotes both.
+_REVOCATION_MEMBERS = ("state", "code", "status", "fresh", "stale", "authority")
+
+#: What each state that is not `checked` means, as the command says it.
+_REVOCATION_PHRASES = {
+    "no_status_claim": "the credential names no status list",
+    "not_evaluated": "the credential names a status list and none was read; whether it is "
+                     "revoked is unknown",
+    "unsupported_status": "the credential's status claim is in a form this verifier does not "
+                          "read; whether it is revoked is unknown",
+    "unreachable": "a status list was to be read and no answer came; whether it is revoked is "
+                   "unknown",
+    "no_authority": "no key is stated as entitled to publish this issuer's status, so nothing "
+                    "was fetched",
+    "list_refused": "a status list was obtained and failed a check, so it is not evidence",
+}
+
+
+def _revocation_phrase(revocation):
+    """A fixed sentence for a revocation state, written here and never taken from the verdict's
+    own reason: that quotes the status URI and the credential's index in the list."""
+    state = revocation.get("state")
+    if state != "checked":
+        return _REVOCATION_PHRASES.get(state, "the verdict's revocation state is not one this "
+                                              "command describes")
+    status = revocation.get("status")
+    if status != 0 or status is False:
+        return "the issuer's status list gives this credential the value %r, not VALID (0)" % (
+            status if isinstance(status, int) else None,)
+    if revocation.get("stale") is True:
+        return "the issuer's status list says VALID, and is past the bound its issuer or the " \
+               "caller set"
+    if revocation.get("fresh") is True:
+        return "the issuer's status list was read and says VALID"
+    if revocation.get("stale") is False and revocation.get("fresh") is False:
+        return "the issuer's status list says VALID, and states no ttl or exp with no caller " \
+               "bound, so its age is not judged"
+    return "the issuer's status list says VALID, with no freshness stated"
+
+
+def _revocation_said(revocation):
+    """A verdict's revocation state as `--result`, the control read and `verdict` write it, or
+    None for a verdict that carries none."""
+    if not isinstance(revocation, dict):
+        return None
+    said = {member: revocation.get(member) for member in _REVOCATION_MEMBERS}
+    said["reason"] = _revocation_phrase(revocation)
+    return said
+
+
+def _revocation_words(revocation):
+    """A revocation state as `serve`'s line says it: the state, and for a checked status its value,
+    its freshness and the authority it was read on; for a refused list, the check that refused it.
+    A checked status that is VALID and fresh reads differently from every state that was not."""
+    state = str(revocation.get("state"))
+    code = revocation.get("code")
+    if state != "checked":
+        return state if not code or code == state else "%s (%s)" % (state, code)
+    status = revocation.get("status")
+    words = ["checked", "VALID" if status == 0 and status is not False else "status %r" % (status,)]
+    if revocation.get("stale") is True:
+        words.append("stale")
+    elif revocation.get("fresh") is True:
+        words.append("fresh")
+    elif revocation.get("stale") is False and revocation.get("fresh") is False:
+        words.append("unbounded")
+    if revocation.get("authority"):
+        words.append("on %s authority" % revocation["authority"])
+    return ", ".join(words)
+
+
+def _revocation_tail(verdict):
+    """What an accepted presentation's line says after its claims: the revocation state and what
+    it means (`_revocation_phrase`); "" for a verdict that carries none."""
+    revocation = getattr(verdict, "revocation", None)
+    if not isinstance(revocation, dict):
+        return ""
+    return "; revocation %s: %s" % (_revocation_words(revocation), _revocation_phrase(revocation))
+
+
 def _operator_line(verdict, ended_by=None, named=False, *, credential_format=SD_JWT_FORMAT):
     """What `serve` prints after `<- STATUS` for one answer at the response URI. Only an
     authentic presentation reads `authentic`: the lab walks grep `<- 200 authentic` for an
     acceptance, and a wallet's error response is answered 200 too (OpenID4VP 1.0 section 8.2).
-    An accepted mso_mdoc's line lists what was checked after `authentic`. A wallet's error
-    response is said as _wallet_error_reason says it."""
+    An accepted mso_mdoc's line lists what was checked after `authentic`. An accepted line ends
+    with the revocation state and its reason (`_revocation_tail`). A wallet's error response is
+    said as _wallet_error_reason says it."""
     if verdict is None:
         return "refused"
     if verdict.authentic and credential_format == MDOC_FORMAT:
-        return "authentic (%s), claims %s" % (_MDOC_CHECKED, _claim_names(verdict, credential_format))
+        return "authentic (%s), claims %s%s" % (_MDOC_CHECKED,
+                                                _claim_names(verdict, credential_format),
+                                                _revocation_tail(verdict))
     if verdict.authentic:
-        return "authentic, claims %s" % _claim_names(verdict, credential_format)
+        return "authentic, claims %s%s" % (_claim_names(verdict, credential_format),
+                                           _revocation_tail(verdict))
     if getattr(verdict, "wallet_error", None) is not None:
         return "wallet error: %s" % written_reason(_wallet_error_reason(verdict, ended_by, named))
     return "refused: %s: %s" % (operator_text(verdict.code), written_reason(verdict.reason))
@@ -553,7 +665,8 @@ def _result_of(status, verdict, ended_by=None, *, credential_format=SD_JWT_FORMA
     acceptance the check that refused (the verdict's code) and its reason, a wallet error's as
     _wallet_error_reason says it, `ended_by` the rule that ended the request if one did. Claim
     names only, as the line prints them; never the response_code a redirect carries, which
-    redeems the result."""
+    redeems the result. A verdict carrying a revocation state adds it as `revocation`
+    (`_revocation_said`), accepted or refused."""
     out = {"response": {"status_code": status}}
     if verdict is None:
         out.update(outcome="refused", check=None, reason=None)
@@ -564,6 +677,9 @@ def _result_of(status, verdict, ended_by=None, *, credential_format=SD_JWT_FORMA
                    reason=written_reason(_wallet_error_reason(verdict, ended_by)))
     else:
         out.update(outcome="refused", check=verdict.code, reason=written_reason(verdict.reason))
+    said = _revocation_said(getattr(verdict, "revocation", None))
+    if said is not None:
+        out["revocation"] = said
     return out
 
 
@@ -1105,6 +1221,7 @@ def _age_options(args):
         ("--control-token-file", args.control_token_file), ("--cors-origin", args.cors_origin),
         ("--issuer-jwks", args.issuer_jwks), ("--issuer-trust-anchor", args.issuer_trust_anchor),
         ("--status-anchor", args.status_anchor), ("--require-status", args.require_status),
+        ("--status-max-age", args.status_max_age is not None),
         ("--verifier-info", args.verifier_info), ("--verifier-info-profile", args.verifier_info_profile),
         ("--credential-query-id", args.credential_query_id), ("--transaction-data", args.transaction_data))
                if given]
@@ -1252,7 +1369,9 @@ def _cmd_serve(args) -> int:
                                            ("--vct", args.vct),
                                            ("--transaction-data", args.transaction_data),
                                            ("--status-anchor", args.status_anchor),
-                                           ("--require-status", args.require_status)) if given]
+                                           ("--require-status", args.require_status),
+                                           ("--status-max-age", args.status_max_age is not None))
+                  if given]
         why = None
         if not args.experimental:
             why = ("--format %s is experimental and off by default; add --experimental to turn it "
@@ -1287,7 +1406,7 @@ def _cmd_serve(args) -> int:
         return 2
     try:
         claims = [parse_claim(c, args.format) for c in args.claim]
-        status_resolver, require_status, status_entries = _status_options(args)
+        status_resolver, require_status, status_entries, status_max_age = _status_options(args)
     except ValueError as exc:
         print("polaris-oid4vp: %s" % exc, file=sys.stderr)
         return 2
@@ -1458,11 +1577,17 @@ def _cmd_serve(args) -> int:
     if cors_origins:
         print("  cors origins  %s" % " ".join(cors_origins))
     if status_resolver is not None:
-        print("  status lists  %d anchored entr%s from %s; %s"
+        print("  status lists  %d anchored entr%s from %s; %s; %s"
               % (status_entries, "y" if status_entries == 1 else "ies", args.status_anchor,
                  "only a checked, VALID, fresh status is accepted" if require_status
                  else "the revocation state is reported, and a checked status that is not VALID "
-                      "is refused"))
+                      "is refused",
+                 "a list older than %d s is stale" % status_max_age if status_max_age
+                 else "a list is stale only past the ttl it states, and one stating neither ttl "
+                      "nor exp is not fresh"))
+        if issuer_jwks:
+            print("  status lists  an issuer trusted by --issuer-jwks gets no status check: an "
+                  "entry names an x5c anchor, and a bare key has none (no_authority)")
     if control_token:
         print("  control       POST %s, bearer token from %s, at most %d outstanding requests"
               % (CONTROL_PATH, args.control_token_file, CONTROL_OUTSTANDING_LIMIT))
@@ -1515,6 +1640,9 @@ def _verdict_json(verdict, credential_format=SD_JWT_FORMAT):
     out = {"authentic": verdict.authentic, "code": verdict.code,
            "reason": written_reason(verdict.reason),
            "claims": _claim_names(verdict, credential_format)}
+    said = _revocation_said(getattr(verdict, "revocation", None))
+    if said is not None:
+        out["revocation"] = said
     if verdict.transaction_data is not None:
         out["transaction_data"] = verdict.transaction_data
     return out
@@ -1556,7 +1684,8 @@ def _cmd_verdict(args) -> int:
         unread = [flag for flag, given in (("--issuer-jwks", args.issuer_jwks),
                                            ("--issuer-trust-anchor", args.issuer_trust_anchor),
                                            ("--status-anchor", args.status_anchor),
-                                           ("--require-status", args.require_status))
+                                           ("--require-status", args.require_status),
+                                           ("--status-max-age", args.status_max_age is not None))
                   if given]
         if unread and MDOC_FORMAT in asked and SD_JWT_FORMAT not in asked:
             raise ValueError("%s belong%s to a %s query, and the request has none; an mdoc's "
@@ -1570,7 +1699,7 @@ def _cmd_verdict(args) -> int:
         anchors = _load_trust_anchors(args.issuer_trust_anchor)
         # Each root is trusted for the docTypes the request's mso_mdoc queries name.
         iaca_roots = _load_iaca_roots(args.iaca_root, doctypes) if doctypes else None
-        status_resolver, require_status, _ = _status_options(args)
+        status_resolver, require_status, _, _ = _status_options(args)
         result = verify_response(request, token, transaction_data_scope=args.transaction_data_scope,
                                  issuer_jwks=issuer_jwks, trust_anchors=anchors, now=args.now,
                                  iaca_roots=iaca_roots, status_resolver=status_resolver,
@@ -1678,6 +1807,10 @@ and one that judges a response already captured:
     s.add_argument("--require-status", action="store_true",
                    help="refuse every presentation whose status is not checked, VALID and fresh "
                         "(needs --status-anchor; not for --format mso_mdoc)")
+    s.add_argument("--status-max-age", default=None, metavar="SECONDS",
+                   help="a status list older than SECONDS is stale, whatever ttl it states; "
+                        "without it a list that states neither ttl nor exp is never fresh "
+                        "(needs --status-anchor)")
     s.add_argument("--claim", action="append", default=[], metavar="PATH[=VALUE]",
                    help="a claim to ask for (repeatable; default given_name and family_name): a "
                         "name, a dotted path of object keys such as age_equal_or_over.18, or a "
@@ -1811,6 +1944,8 @@ and one that judges a response already captured:
     d.add_argument("--require-status", action="store_true",
                    help="refuse every presentation whose status is not checked, VALID and fresh "
                         "(needs --status-anchor; not for a request that asks for mso_mdoc)")
+    d.add_argument("--status-max-age", default=None, metavar="SECONDS",
+                   help="as for serve: a status list older than SECONDS is stale")
     d.add_argument("--transaction-data-scope", choices=TRANSACTION_DATA_SCOPES, default=None,
                    help="which entries each key binding JWT must bind: per_credential, those "
                         "naming its credential query; all_entries, every one. Needed when the "

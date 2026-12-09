@@ -279,6 +279,14 @@ def _https_parts(uri, what):
     only when they are written alike, and anything that could be read two ways is refused."""
     if not isinstance(uri, str) or not uri or not uri.isascii():
         raise ValueError("%s is not a non-empty ASCII string" % what)
+    # Before the parse: urlsplit drops a tab, a newline or a carriage return anywhere and strips
+    # leading controls and spaces, so a URI holding one would be compared as a host and path it
+    # is not written as, and handed to `fetch` with those bytes still in it (2026-12-09).
+    for character in uri:
+        if ord(character) <= 0x20 or ord(character) == 0x7F:
+            raise ValueError("%s holds the character 0x%02x, a control character or a space, "
+                             "which a URL reader may drop or read as something else"
+                             % (what, ord(character)))
     if "\\" in uri:
         raise ValueError("%s carries a backslash, which some readers take for a slash" % what)
     if "#" in uri:
@@ -698,6 +706,10 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
     age = max(0, now - iat)
     bound = min([b for b in (ttl, max_age_seconds) if b is not None], default=None)
     stale = bound is not None and age > bound
+    # A list that states neither `ttl` nor `exp`, with no caller bound, has an age nothing
+    # bounds: an old one served again un-revokes a credential (lab/strategy/001's rollback), and
+    # no rule here can show it. Such a list is not `fresh`, and the reason says why (2026-12-09).
+    bounded = bound is not None or exp is not None
 
     # THE LIST ITSELF.
     sl = payload.get("status_list")
@@ -726,14 +738,16 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
         return _refuse("index", str(exc))
 
     return Verdict(checked=True, status=value, meaning=_MEANING.get(value),
-                   fresh=not stale, stale=stale, age_seconds=age,
+                   fresh=bounded and not stale, stale=stale, age_seconds=age,
                    authority=basis,
                    code=None,
                    reason=("status %d (%s) published %ds ago on %s authority (%s)%s"
                            % (value, _MEANING.get(value, "application-specific or reserved"),
                               age, basis, why,
                               "; past the %ds bound the issuer or caller set" % bound
-                              if stale else "")))
+                              if stale else "" if bounded else
+                              "; the list states no ttl or exp and no caller bound applies, so "
+                              "its age is unbounded and it is not fresh")))
 
 
 # --------------------------------------------------------------------------- fetching
