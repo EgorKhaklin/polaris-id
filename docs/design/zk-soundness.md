@@ -2,7 +2,7 @@
 
 **Reader:** an engineer or an assessor. **Job:** What the words proof and zero-knowledge mean here, precisely.
 
-The `polaris_zk` crate uses the words proof, zero-knowledge and post-quantum.
+The `polaris_zk` crate uses the words proof and zero-knowledge.
 This is the ledger that says what each of those words means here. A layer that
 cannot state precisely what its claims mean should not be trusted with the thing
 it protects.

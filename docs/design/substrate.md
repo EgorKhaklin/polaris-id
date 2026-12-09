@@ -340,8 +340,8 @@ Each row records:
 - **Role:** Real ZK-SNARK for ZERO_KNOWLEDGE verifications. The
   Plonky2 circuit (`polaris_zk/src/lib.rs`) proves Merkle inclusion
   in `TokenStateEpoch.merkle_root` bound to `(epoch_id, context_id,
-  nonce)` public inputs. FRI-based, hash-only: post-quantum-
-  comfortable. The C3+A4+B3 pick from the alignment-exploration
+  nonce)` public inputs. FRI-based, hash-only (Poseidon), no trusted
+  setup. The C3+A4+B3 pick from the alignment-exploration
   decision. Closes Substrate-D arc to 5/5.
 - **Fail mode:** A circuit soundness bug accepts invalid witnesses
   silently. A breaking change in upstream Plonky2 forces a re-port

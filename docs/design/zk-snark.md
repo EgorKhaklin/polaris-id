@@ -15,9 +15,9 @@ What was chosen, and why:
 
 - **Transparent setup.** No ceremony at all, rather than a ceremony documented
   or outsourced. It removes a trust assumption instead of managing one.
-- **Plonky2.** FRI-based, hash-only commitments, comfortable in a
-  post-quantum threat model. It is the family that matches a system whose
-  signing is already post-quantum.
+- **Plonky2.** FRI-based, hash-only commitments (Poseidon over the
+  Goldilocks field), with no pairing or discrete-log assumption at the
+  SNARK layer.
 - **Merkle membership over a per-epoch root.** The issuer publishes a Merkle
   root over the active-token set for an epoch, and the proof shows membership
   in that root, bound to the epoch, the context and a nonce.
