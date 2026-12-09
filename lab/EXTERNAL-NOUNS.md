@@ -184,6 +184,19 @@ reporter. The fix is upstream commit
 [0ac2a5db](https://github.com/openwallet-foundation/multipaz/commit/0ac2a5db612b6f71b44d4d46e3bd8b9d158745fd),
 merged the same day.
 
+**walt.id changed after a report from here, 2026-11-24.** walt.id merged
+[PR 2436](https://github.com/walt-id/waltid-identity/pull/2436) (de2fc598) on 2026-11-24, and
+[waltid-identity v1.3.0](https://github.com/walt-id/waltid-identity/releases/tag/v1.3.0), published
+2026-11-30, carries it. Its release notes read: "Verifiers reject reserved SD-JWT VC claims supplied
+as disclosures and enforce clear-text issuer validity dates. Reported by Egor Khaklin."
+
+**Keycloak changed after a report from here, 2026-11-27.** Keycloak's public issue
+[55380](https://github.com/keycloak/keycloak/issues/55380), "org.keycloak.sdjwt 26.8.2: a JWS crit
+header naming an unknown extension is accepted", opened 2026-11-19 for the experimental `OID4VC_VP`
+feature, reads: "Thank you to Egor Khaklin (Khaklin Technologies) for reporting this issue." The fix,
+[PR 55523](https://github.com/keycloak/keycloak/pull/55523) (068da009), was merged to main on
+2026-11-27, for Keycloak 27.0.0.
+
 draft-ietf-oauth-status-list-21: the byte arrays of Section 4.2, the four Appendix C test vectors (1, 2, 4 and 8 bits, 2^20 entries) and the signed example of Section 8.2 under the example key the draft's authors publish, decided by `polaris_oid4vp.status.decide`, with tokens signed by the OpenWallet Foundation's `@sd-jwt/jwt-status-list` 0.19.0 beside them (2026-10-04, [lab/interop/status-list](interop/status-list/README.md); run by the author, not every push). Every status matched. The library's 2^20-entry list at 10% revoked was refused by 1.0.0rc15 (payload over 64 KiB); the bound is fixed in the tree.
 
 ### Public distribution
