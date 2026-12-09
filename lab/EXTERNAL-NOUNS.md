@@ -13,7 +13,7 @@ Anything the author ran against the author's own code belongs in the last sectio
 | Outside test corpus | Wycheproof ML-DSA-65 verify vectors, 58 of 58, every push; the Token Status List draft's vectors and signed example, all decided (lab walk, 2026-10-04) |
 | Public distribution | all four packages on PyPI and npm since 2026-09-15 |
 | External relying party / operator | Operator, in test: IDFoundry/OID4VCgo's CI runs polaris-oid4vp, daily and per release, since 2026-10-11; four national wallet sandboxes, 2026-11-02 to 2026-11-12 (below). |
-| Use | 7 outside projects: OID4VCgo's CI runs polaris-oid4vp since 2026-10-11, and this repository's negative vectors against its own verifier since 2026-10-16; since 2026-10-28, 20 of this repository's SD-JWT VC negative vectors are externally exercised in vouchkit's CI, against its verifier; since 2026-11-13, 25 are in openwallet-foundation-labs/identity-common-ts's CI, against its `@sd-jwt/sd-jwt-vc` verifier; since 2026-11-15, 54 of this repository's negative vectors (SD-JWT VC and mdoc) are externally exercised in openeudi/openid4vp's CI, against its verifier, and 55 since 2026-11-24; since 2026-11-17, Iya CyberSecurity Solutions' id-proto-debugger runs polaris-oid4vp v1.1.0's published image, copied into their own registry mirror, as the verifier in its scheduled test workflow; LimogiAI's VerySafe EUDI Verifier runs the negative vectors in its CI on every change, pinned to commit bc00d68d (moved from afa39e9d on 2026-11-29; LimogiAI's written confirmation, 2026-11-29); on 2026-11-13, Neil Berkman (Xuku LLC) reported that Attesto 2.17.0 refuses all 66 negative vectors of 0.4.0, the seven status-list cases by its status-list check; since 2026-11-22, cre8/rp-conformance's relying-party test catalogue carries 16 faults made from this repository's negative vectors |
+| Use | 8 outside projects: OID4VCgo's CI runs polaris-oid4vp since 2026-10-11, and this repository's negative vectors against its own verifier since 2026-10-16; since 2026-10-28, 20 of this repository's SD-JWT VC negative vectors are externally exercised in vouchkit's CI, against its verifier; since 2026-11-13, 25 are in openwallet-foundation-labs/identity-common-ts's CI, against its `@sd-jwt/sd-jwt-vc` verifier; since 2026-11-15, 54 of this repository's negative vectors (SD-JWT VC and mdoc) are externally exercised in openeudi/openid4vp's CI, against its verifier, and 55 since 2026-11-24; since 2026-11-17, Iya CyberSecurity Solutions' id-proto-debugger runs polaris-oid4vp v1.1.0's published image, copied into their own registry mirror, as the verifier in its scheduled test workflow; LimogiAI's VerySafe EUDI Verifier runs the negative vectors in its CI on every change, pinned to commit b690d210 (moved from bc00d68d on 2026-12-02; LimogiAI's written confirmation, 2026-12-02); on 2026-11-13, Neil Berkman (Xuku LLC) reported that Attesto 2.17.0 refuses all 66 negative vectors of 0.4.0, the seven status-list cases by its status-list check; since 2026-11-22, cre8/rp-conformance's relying-party test catalogue carries 16 faults made from this repository's negative vectors; since 2026-11-30, 30 of this repository's SD-JWT VC negative vectors are externally exercised in credo-ts's CI, against its SD-JWT VC verifier |
 | Findings from outside | 3, all fixed |
 
 ## External nouns
@@ -184,6 +184,19 @@ reporter. The fix is upstream commit
 [0ac2a5db](https://github.com/openwallet-foundation/multipaz/commit/0ac2a5db612b6f71b44d4d46e3bd8b9d158745fd),
 merged the same day.
 
+**walt.id changed after a report from here, 2026-11-24.** walt.id merged
+[PR 2436](https://github.com/walt-id/waltid-identity/pull/2436) (de2fc598) on 2026-11-24, and
+[waltid-identity v1.3.0](https://github.com/walt-id/waltid-identity/releases/tag/v1.3.0), published
+2026-11-30, carries it. Its release notes read: "Verifiers reject reserved SD-JWT VC claims supplied
+as disclosures and enforce clear-text issuer validity dates. Reported by Egor Khaklin."
+
+**Keycloak changed after a report from here, 2026-11-27.** Keycloak's public issue
+[55380](https://github.com/keycloak/keycloak/issues/55380), "org.keycloak.sdjwt 26.8.2: a JWS crit
+header naming an unknown extension is accepted", opened 2026-11-19 for the experimental `OID4VC_VP`
+feature, reads: "Thank you to Egor Khaklin (Khaklin Technologies) for reporting this issue." The fix,
+[PR 55523](https://github.com/keycloak/keycloak/pull/55523) (068da009), was merged to main on
+2026-11-27, for Keycloak 27.0.0.
+
 draft-ietf-oauth-status-list-21: the byte arrays of Section 4.2, the four Appendix C test vectors (1, 2, 4 and 8 bits, 2^20 entries) and the signed example of Section 8.2 under the example key the draft's authors publish, decided by `polaris_oid4vp.status.decide`, with tokens signed by the OpenWallet Foundation's `@sd-jwt/jwt-status-list` 0.19.0 beside them (2026-10-04, [lab/interop/status-list](interop/status-list/README.md); run by the author, not every push). Every status matched. The library's 2^20-entry list at 10% revoked was refused by 1.0.0rc15 (payload over 64 KiB); the bound is fixed in the tree.
 
 ### Public distribution
@@ -237,7 +250,7 @@ the words it agreed to.
 
 ### Use
 
-    Outside projects running it:   7 (IDFoundry/OID4VCgo's CI, since 2026-10-11; vouchkit/vouchkit's CI, since 2026-10-28; openwallet-foundation-labs/identity-common-ts's CI, since 2026-11-13; openeudi/openid4vp's CI, since 2026-11-15; rcbj/id-proto-debugger's CI, since 2026-11-17; LimogiAI's VerySafe EUDI Verifier's CI, confirmed 2026-11-21; cre8/rp-conformance's CI, since 2026-11-22)
+    Outside projects running it:   8 (IDFoundry/OID4VCgo's CI, since 2026-10-11; vouchkit/vouchkit's CI, since 2026-10-28; openwallet-foundation-labs/identity-common-ts's CI, since 2026-11-13; openeudi/openid4vp's CI, since 2026-11-15; rcbj/id-proto-debugger's CI, since 2026-11-17; LimogiAI's VerySafe EUDI Verifier's CI, confirmed 2026-11-21; cre8/rp-conformance's CI, since 2026-11-22; digital-credential-frameworks/credo-ts's CI, since 2026-11-30)
 
 1. 2026-10-11: IDFoundry/OID4VCgo (maintainer osanderson) added
    [polaris-interop.yml](https://github.com/IDFoundry/OID4VCgo/blob/main/.github/workflows/polaris-interop.yml):
@@ -315,8 +328,8 @@ the words it agreed to.
    passed: a complete HAIP SD-JWT VC presentation accepted, one withholding a requested claim
    refused on claims, and one through their api route accepted.
 8. 2026-11-21: LimogiAI's [VerySafe EUDI Verifier](https://verysafe.id) runs the negative vectors in
-   its CI on every change, pinned to commit bc00d68d (moved from afa39e9d on 2026-11-29). Source:
-   LimogiAI's written confirmation, 2026-11-29.
+   its CI on every change, pinned to commit b690d210 (moved from afa39e9d to bc00d68d on 2026-11-29, and
+   to b690d210 on 2026-12-02). Source: LimogiAI's written confirmations, 2026-11-29 and 2026-12-02.
 9. 2026-11-22: [cre8/rp-conformance](https://github.com/cre8/rp-conformance), functional conformance tests
    for EUDI Wallet relying parties, carries 16 faults made from this repository's negative vectors, one per
    stimulus, built by its forge from a valid artifact, in the rows of its relying-party test catalogue. Its
@@ -328,6 +341,16 @@ the words it agreed to.
    closed [issue 10](https://github.com/cre8/eudi-pcaf/issues/10) with "Closing this since the PR got merged"; both
    were opened from here. The CI run on that merge commit
    ([46031235798](https://github.com/cre8/eudi-pcaf/actions/runs/46031235798)) passed.
+10. 2026-11-30: 30 of this repository's SD-JWT VC negative vectors are externally exercised in
+   [credo-ts](https://github.com/digital-credential-frameworks/credo-ts)'s CI, against its SD-JWT VC
+   verifier, on each push to main and on pull requests: the unit tests of its
+   [continuous-integration.yml](https://github.com/digital-credential-frameworks/credo-ts/blob/ae25b18b05d11362662bea91f7eb037073d4522b/.github/workflows/continuous-integration.yml)
+   run a test that reads its copy of `vectors.json` (0.6.0), taken from this repository at `727e9ee5`,
+   verifies the two controls whose issuer key comes from an x5c chain and requires each of the 30 to be
+   refused with its reason, since [PR 3323](https://github.com/digital-credential-frameworks/credo-ts/pull/3323),
+   opened from here and merged by the maintainer on 2026-11-30 (ae25b18b). The run on that merge commit
+   ([46395519908](https://github.com/digital-credential-frameworks/credo-ts/actions/runs/46395519908))
+   passed on Node 22, 24 and 26.
 
 ### Findings from outside
 
