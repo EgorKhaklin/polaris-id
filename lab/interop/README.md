@@ -191,11 +191,11 @@ verification must be uploaded; the test finishes as REVIEW."* On a negative test
 response the test passes immediately; on a success response a screenshot of the verifier's
 error must be uploaded and the test finishes as REVIEW."*
 
-So **the seven negative tests pass automatically for a verifier that refuses with a 4xx**, and
-the four positive ones end in REVIEW with a human screenshot. Most of this plan is a refusal
-test, machine scored, no human in the loop. That is the same shape as every mutation drill in
-this repository, run by somebody else's code, and it is the closest thing to an external
-adversary Polaris has ever been offered.
+So **the nine negative tests the drill runs pass automatically for a verifier that refuses with
+a 4xx**, and the five positive ones end in REVIEW with a human screenshot. Most of this plan
+is a refusal test, machine scored, no human in the loop. That is the same shape as every
+mutation drill in this repository, run by somebody else's code, and it is the closest thing
+to an external adversary Polaris has ever been offered.
 
 It also names the one structural thing `polaris-verify` cannot do: a 4xx is an HTTP response,
 and the product artifact is a CLI that opens no socket.
