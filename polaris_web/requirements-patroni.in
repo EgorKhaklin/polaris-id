@@ -13,7 +13,7 @@ psycopg-binary==3.3.6
 # package scan installs this lock with 3.12, so it is pinned here for both.
 typing-extensions==4.16.0
 certifi==2026.11.20
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
 click==8.5.1
 dnspython==2.9.2
 idna==3.20
