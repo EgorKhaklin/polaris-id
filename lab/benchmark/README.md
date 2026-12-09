@@ -125,7 +125,7 @@ Named properties, measured, not adjectives.
   carries digests, and the birthdate string does not appear in the transcript bytes.
 - **Refusal behaviour is externally scored.** Nine of the fourteen HAIP verifier modules the
   conformance drill runs are negative and machine-scored on a 4xx; all nine pass, under a
-  control that proves a verifier accepting everything fails all nine.
+  control that proves a verifier accepting everything gets the automatic pass on none of the nine.
 - **The native ZK path has a measured unlinkability result** with a positive control, which
   the interop path does not.
 
