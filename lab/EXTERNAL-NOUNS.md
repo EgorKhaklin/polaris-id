@@ -197,6 +197,21 @@ feature, reads: "Thank you to Egor Khaklin (Khaklin Technologies) for reporting 
 [PR 55523](https://github.com/keycloak/keycloak/pull/55523) (068da009), was merged to main on
 2026-11-27, for Keycloak 27.0.0.
 
+**ERICA changed after a report from here, 2026-12-08.** ERICA, the German EUDI Wallet programme's
+verifier testing tool, has a public issue,
+[2](https://gitlab.opencode.de/bmi/eudi-wallet/erica/-/work_items/2), "SD-JWT VC x5c includes the trust
+anchor, which HAIP 1.0 6.1.1 forbids". It was opened from here on 2026-10-11. Merge request
+[!47](https://gitlab.opencode.de/bmi/eudi-wallet/erica/-/merge_requests/47), "fix: omit SD-JWT trust
+anchor and repair test root CA", was merged to develop on 2026-12-08 (0ff0bfdf), and the issue was
+closed the same day.
+
+**sd-jwt-dotnet changed after a report from here, 2026-12-09.** The OpenWallet Foundation Labs
+project sd-jwt-dotnet's public issue
+[56](https://github.com/openwallet-foundation-labs/sd-jwt-dotnet/issues/56), "Lifetime check misses
+an exp or nbf carried in a Disclosure; crit is not enforced", was opened from here on 2026-11-04. The
+fix, [PR 63](https://github.com/openwallet-foundation-labs/sd-jwt-dotnet/pull/63) (c51d04ef), whose
+author line reads Egor Khaklin, was merged to main on 2026-12-09 by thomas-tran.
+
 draft-ietf-oauth-status-list-21: the byte arrays of Section 4.2, the four Appendix C test vectors (1, 2, 4 and 8 bits, 2^20 entries) and the signed example of Section 8.2 under the example key the draft's authors publish, decided by `polaris_oid4vp.status.decide`, with tokens signed by the OpenWallet Foundation's `@sd-jwt/jwt-status-list` 0.19.0 beside them (2026-10-04, [lab/interop/status-list](interop/status-list/README.md); run by the author, not every push). Every status matched. The library's 2^20-entry list at 10% revoked was refused by 1.0.0rc15 (payload over 64 KiB); the bound is fixed in the tree.
 
 ### Public distribution
