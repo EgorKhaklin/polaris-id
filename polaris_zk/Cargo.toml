@@ -3,13 +3,13 @@ name = "polaris_zk"
 version = "0.1.0"
 edition = "2021"
 authors = ["Egor Khaklin <EgorKhaklin@users.noreply.github.com>"]
-description = "ZK-SNARK Merkle-inclusion prover/verifier for the Polaris Identity Token System (M2-1 / R10-1). Plonky2 + Poseidon. Post-quantum-comfortable; no trusted setup; FRI-based."
+description = "ZK-SNARK Merkle-inclusion prover/verifier for the Polaris Identity Token System (M2-1 / R10-1). Plonky2 with FRI and Poseidon: hash-based, no trusted setup."
 license = "Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/EgorKhaklin/polaris"
 homepage = "https://github.com/EgorKhaklin/polaris"
 documentation = "https://docs.rs/polaris_zk"
-keywords = ["zk-snark", "plonky2", "merkle", "identity", "post-quantum"]
+keywords = ["zk-snark", "plonky2", "merkle", "identity", "poseidon"]
 categories = ["cryptography"]
 # Plonky2 currently requires nightly Rust (uses feature(specialization)).
 # The crate's rust-toolchain.toml pins nightly. Downstream consumers

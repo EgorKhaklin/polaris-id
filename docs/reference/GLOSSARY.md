@@ -179,8 +179,8 @@ consistency model is documented in
 **Plonky2**: a FRI-based ZK-SNARK family (Polygon's
 `mir-protocol/plonky2`). Chosen for R10-1 / M2-1 (v8.23) because:
 (a) no trusted-setup ceremony required (transparent setup, C3
-axis); (b) hash-only commitments (Poseidon over Goldilocks field)
-align with Polaris's post-quantum mission at the SNARK layer.
+axis); (b) hash-only commitments (Poseidon over the Goldilocks field),
+with no pairing or discrete-log assumption at the SNARK layer.
 Implemented in the in-tree `polaris_zk/` Rust crate. See
 `docs/design/zk-snark.md`.
 

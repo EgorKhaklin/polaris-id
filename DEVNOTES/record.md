@@ -64,7 +64,7 @@ open problems).
 
 M2-1. ✅ **Real ZK-SNARK for ZERO_KNOWLEDGE verifications** (achieved
        v8.23 / R10-1 — `TokenStateEpoch` table is the 7th audit-of-record;
-       Plonky2 SNARK (FRI-based, post-quantum-comfortable) proves Merkle
+       Plonky2 SNARK (FRI-based, hash-only: Poseidon) proves Merkle
        inclusion bound to `(epoch_id, context_id, nonce)` public inputs;
        Rust crate `polaris_zk/` provides the prover/verifier CLI;
        `polaris_web/zk.py` is the subprocess wrapper; `uc11_close_epoch`

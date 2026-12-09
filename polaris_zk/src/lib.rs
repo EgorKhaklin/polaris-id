@@ -4,9 +4,9 @@
 //
 // Implements the C3+A4+B3 ship picked in the M2-1 alignment-exploration
 // Sanctum:
-//   C3 — transparent setup (no ceremony; Plonky2 is FRI-based)
-//   A4 — Plonky2 SNARK family (post-quantum-comfortable hash commitments)
-//   B3 — hybrid-Merkle circuit (the issuer commits the valid-token set
+//   C3: transparent setup (no ceremony; Plonky2 is FRI-based)
+//   A4: Plonky2 SNARK family (hash-based commitments: FRI, Poseidon)
+//   B3: hybrid-Merkle circuit (the issuer commits the valid-token set
 //        per epoch to a Merkle root; the SNARK proves membership)
 //
 // The circuit proves: "I know a secret S whose commitment

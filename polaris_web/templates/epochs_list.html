@@ -94,7 +94,7 @@
     <ol>
         <li><strong>Closure:</strong> <code>uc11_close_epoch</code> takes a list of <code>(token_id, leaf_hash, proof_path)</code> tuples and a precomputed <code>merkle_root</code>, then writes one <code>TokenStateEpoch</code> + N <code>TokenStateEpochLeaf</code> rows under a per-procedure <code>pg_advisory_xact_lock</code>.</li>
         <li><strong>Public inputs:</strong> the Plonky2 circuit binds the proof to <code>(epoch_id, context_id, nonce)</code>. Replay with a different nonce fails verification. Cross-epoch substitution fails verification.</li>
-        <li><strong>Substrate:</strong> Plonky2 is FRI-based (post-quantum-comfortable). The Rust crate <code>polaris_zk/</code> is the prover/verifier; <code>polaris_web/zk.py</code> is the Python subprocess wrapper.</li>
+        <li><strong>Substrate:</strong> Plonky2 is FRI-based and hash-only (Poseidon). The Rust crate <code>polaris_zk/</code> is the prover/verifier; <code>polaris_web/zk.py</code> is the Python subprocess wrapper.</li>
     </ol>
     <p class="footnote">
         Mechanism design: <code>docs/design/zk-snark.md</code>.
