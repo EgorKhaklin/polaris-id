@@ -2187,20 +2187,25 @@ def _asked_once(resolver):
 
 
 def _status_established(revocation):
-    """True only for a status a resolver checked, VALID (0), and not past the bound its issuer or
-    the caller set."""
+    """True only for a status a resolver checked, VALID (0), not past the bound its issuer or the
+    caller set, and stated `fresh`: a list that states neither `ttl` nor `exp`, with no caller
+    bound, is not (`status.decide`), and neither is an answer that does not say (2026-12-09)."""
     status = revocation.get("status")
     return (revocation.get("state") == "checked" and isinstance(status, int)
-            and not isinstance(status, bool) and status == 0 and revocation.get("stale") is False)
+            and not isinstance(status, bool) and status == 0 and revocation.get("stale") is False
+            and revocation.get("fresh") is True)
 
 
 def _state_said(revocation):
     """A revocation state as a refusal names it: the state, and the check that refused a list."""
     state = str(revocation.get("state"))
     if state == "checked":
-        return "checked, VALID, %s" % ("but stale: past the bound its issuer or the caller set"
-                                       if revocation.get("stale") is True
-                                       else "with no freshness stated")
+        if revocation.get("stale") is True:
+            return "checked, VALID, but stale: past the bound its issuer or the caller set"
+        if revocation.get("stale") is False and revocation.get("fresh") is False:
+            return ("checked, VALID, but unbounded: the list states no ttl or exp and no caller "
+                    "bound applies, so its age cannot be judged")
+        return "checked, VALID, with no freshness stated"
     code = revocation.get("code")
     return state if not code or code == state else "%s (%s)" % (state, code)
 
@@ -2213,7 +2218,8 @@ def _status_refusal(revocation, require_status):
     it got 200). The states that are not a fact (unreachable, no_authority, list_refused,
     unsupported_status, no_status_claim, not_evaluated) stay in the verdict for the relying
     party's own policy, unless `require_status` is that policy: then every state but a checked,
-    VALID, fresh one is refused as `status_required`, its reason naming the state (the German
+    VALID, fresh one (`_status_established`) is refused as `status_required`, its reason naming
+    the state (the German
     PID verifier guidelines, V-20: "If the status cannot be determined, the PID is rejected").
     Each refusal keeps the resolver's answer in `revocation`, so the operator sees why."""
     rev = revocation if isinstance(revocation, dict) else {}

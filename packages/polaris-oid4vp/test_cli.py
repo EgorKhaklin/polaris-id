@@ -14,6 +14,7 @@ five files appeared.
 """
 import base64
 import io
+import re
 import os
 import pathlib
 import shutil
@@ -1132,7 +1133,12 @@ class ServeResultFileTests(unittest.TestCase):
         doc = self._read()
         self.assertEqual(doc, {"outcome": "accepted", "response": {"status_code": 200},
                                "claims": sorted(verdict.claims), "state": session.state,
-                               "request_object": {"served": 1, "refused": 0}, "responses": 1})
+                               "request_object": {"served": 1, "refused": 0}, "responses": 1,
+                               "revocation": {"state": "no_status_claim", "code": None,
+                                              "status": None, "fresh": None, "stale": None,
+                                              "authority": None,
+                                              "reason": "the credential names no status "
+                                                        "list"}})
         self.assertIn("given_name", doc["claims"])
         self.assertTrue(line.startswith("  <- 200 authentic, claims "), line)
         # The redirect's response_code redeems the result once; it is not the file's to give.
@@ -1782,7 +1788,8 @@ class MdocServeCommandTests(_MdocServeCase):
         self.assertEqual(line.getvalue(),
                          "  <- 200 authentic (issuer signature chained to a configured root, element "
                          "digests, validity window, device signature), claims "
-                         "[['org.iso.18013.5.1', 'age_over_21']]\n")
+                         "[['org.iso.18013.5.1', 'age_over_21']]; revocation no_status_claim: "
+                         "the credential names no status list\n")
         doc = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual((doc["outcome"], doc["claims"]),
                          ("accepted", [["org.iso.18013.5.1", "age_over_21"]]))
@@ -2047,6 +2054,25 @@ class VerdictCommandTests(unittest.TestCase):
             rc = main(["verdict", "--request", request or self.request, "--vp-token", token,
                        "--issuer-jwks", self.issuers, "--now", str(self.v["at"]), *extra])
         return rc, (json.loads(out.getvalue()) if out.getvalue() else None), err.getvalue()
+
+    def test_a_status_anchor_file_naming_no_trusted_anchor_stops_it(self):
+        """`verdict` reads serve's status options: a file none of whose entries names an
+        --issuer-trust-anchor stops it as it stops serve (review, 2026-12-09). The positive
+        control trusts the anchor the entry names and judges the response."""
+        from cryptography.hazmat.primitives import serialization
+        path, _ = _status_anchor_file(self.tmp)
+        other = self._write("other.pem", _self_signed_ca("Another Issuer CA").public_bytes(
+            serialization.Encoding.PEM).decode())
+        rc, result, err = self._verdict("per_credential", "--issuer-trust-anchor", other,
+                                        "--status-anchor", path)
+        self.assertEqual((rc, result), (2, None), err)
+        self.assertIn("no entry names an --issuer-trust-anchor, so no status would ever be "
+                      "checked", err)
+        rc, result, err = self._verdict("per_credential", "--issuer-trust-anchor",
+                                        str(pathlib.Path(path).parent / "a.pem"),
+                                        "--status-anchor", path,
+                                        "--transaction-data-scope", "per_credential")
+        self.assertEqual((rc, result["accepted"]), (0, True), err)
 
     def test_each_response_under_each_reading(self):
         for response, outcomes in self.v["outcomes"].items():
@@ -3587,6 +3613,31 @@ class ControlReadCommandTests(_RunningCase):
             for number in finished[1:] + [newest]:
                 self.assertEqual(run.read(number)[0], 200, number)
 
+    def test_one_over_the_limit_started_at_once_is_answered_64_and_one_429(self):
+        """The README: at most 64 requests are outstanding at once, and the next is 429. Started
+        in one burst of 65, 64 are answered 201 and exactly one 429, never a reset connection.
+        With the listener's default backlog of 5 a burst of 16 lost 3 to 11 to 'Connection reset
+        by peer' on macOS (2026-12-10)."""
+        import threading
+        from polaris_oid4vp.cli import CONTROL_OUTSTANDING_LIMIT
+        burst = CONTROL_OUTSTANDING_LIMIT + 1
+        with self.serve_control() as run:
+            barrier = threading.Barrier(burst)
+            got = []
+
+            def start():
+                barrier.wait()
+                try:
+                    got.append(run.control({})[0])
+                except Exception as exc:  # noqa: BLE001 a reset connection is the failure
+                    got.append("%s: %s" % (type(exc).__name__, exc))
+            threads = [threading.Thread(target=start) for _ in range(burst)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(60)
+            self.assertEqual(sorted(got, key=str), [201] * CONTROL_OUTSTANDING_LIMIT + [429])
+
     def test_of_reads_at_once_exactly_one_gets_the_claims(self):
         import threading
         with self.serve_control() as run:
@@ -4292,9 +4343,17 @@ class StatusAnchorServeTests(unittest.TestCase):
 
     setUp = ServeCommandHeldOutTests.setUp
     _serve = ServeCommandHeldOutTests._serve
+    _jwks_file = ServeCommandHeldOutTests._jwks_file
 
     def stopped(self, result, *says):
         _MdocServeCase.stopped(self, result, *says)
+
+    @staticmethod
+    def _trusted(path):
+        """The flags that trust the issuer anchor `_status_anchor_file`'s entry names, then name
+        the file: an entry applies only to an issuer whose chain ends at a trusted anchor."""
+        return ("--issuer-trust-anchor", str(pathlib.Path(path).parent / "a.pem"),
+                "--status-anchor", path)
 
     def test_the_entries_reach_the_verifier_over_the_bounded_fetch(self):
         from unittest import mock
@@ -4311,7 +4370,7 @@ class StatusAnchorServeTests(unittest.TestCase):
             with self.subTest(flags=flags):
                 del fetched[:]
                 with mock.patch.object(status_fetch, "fetch_status_list", fetch):
-                    rc, seen, out, err = self._serve("--status-anchor", path, *flags)
+                    rc, seen, out, err = self._serve(*self._trusted(path), *flags)
                 self.assertEqual(rc, 0, err)
                 verifier = seen["verifier"]
                 self.assertIs(verifier.require_status, require)
@@ -4324,6 +4383,122 @@ class StatusAnchorServeTests(unittest.TestCase):
 
     def test_require_status_without_an_anchor_stops_it_starting(self):
         self.stopped(self._serve("--require-status"), "--require-status needs --status-anchor")
+        self.stopped(self._serve("--status-max-age", "60"),
+                     "--status-max-age needs --status-anchor")
+
+    def test_issuer_jwks_with_a_status_anchor_stops_it_only_where_nothing_can_be_checked(self):
+        """F2 (2026-12-09): `--issuer-jwks` with `--status-anchor` printed "status lists 1
+        anchored entry" and then checked nothing: an issuer trusted by a bare key has no anchor
+        for an entry to name. It stops with no --issuer-trust-anchor, and with --require-status
+        (which would refuse every bare-key issuer's presentation); with an anchor and without the
+        requirement it starts, as 1.4.0 did, and says which issuers get no status check."""
+        path, _ = _status_anchor_file(self.tmp)
+        anchor = str(pathlib.Path(path).parent / "a.pem")
+        jwks = self._jwks_file({"keys": [self.jwk]})
+        self.stopped(self._serve("--issuer-jwks", jwks, "--status-anchor", path),
+                     "--status-anchor beside --issuer-jwks needs --issuer-trust-anchor")
+        for anchors in ((), ("--issuer-trust-anchor", anchor)):
+            with self.subTest(require_status=True, anchors=anchors):
+                self.stopped(self._serve("--issuer-jwks", jwks, *anchors, "--status-anchor",
+                                         path, "--require-status"),
+                             "--status-anchor beside --issuer-jwks needs --issuer-trust-anchor"
+                             if not anchors else
+                             "--require-status with --issuer-jwks would refuse every "
+                             "presentation from an issuer trusted by a bare key")
+        said = ("status lists  an issuer trusted by --issuer-jwks gets no status check: an "
+                "entry names an x5c anchor, and a bare key has none (no_authority)")
+        rc, seen, out, err = self._serve("--issuer-jwks", jwks, "--issuer-trust-anchor", anchor,
+                                         "--status-anchor", path)
+        self.assertEqual(rc, 0, err)
+        self.assertIsNotNone(seen["verifier"].status_resolver)
+        self.assertIn(said, out)
+        # The positive controls: either flag alone starts, and says nothing of bare keys.
+        for flags in (("--issuer-jwks", jwks), self._trusted(path),
+                      self._trusted(path) + ("--require-status",)):
+            with self.subTest(alone=flags):
+                rc, _, out, err = self._serve(*flags)
+                self.assertEqual(rc, 0, err)
+                self.assertNotIn(said, out)
+
+    def test_an_issuer_anchor_no_entry_names_stops_it_only_where_nothing_can_be_checked(self):
+        """F2 again, for x5c issuers (review, 2026-12-09): an entry applies only to an issuer
+        whose chain ends at an --issuer-trust-anchor, and status reaches no other credential, so
+        a file whose entries name none of them printed "1 anchored entry" and checked nothing,
+        and --require-status beside an anchor no entry names refused every presentation from
+        that issuer. Both stop; an anchor or an entry left without the other starts and is
+        named."""
+        from cryptography.hazmat.primitives import serialization
+        path, _ = _status_anchor_file(self.tmp)
+        named = str(pathlib.Path(path).parent / "a.pem")
+        other_ca = _self_signed_ca("Another Issuer CA")
+        other = self.tmp / "other.pem"
+        other.write_bytes(other_ca.public_bytes(serialization.Encoding.PEM))
+        other = str(other)
+        dead = "no entry names an --issuer-trust-anchor, so no status would ever be checked"
+        for flags in ((), ("--require-status",), ("--issuer-trust-anchor", other),
+                      ("--issuer-trust-anchor", other, "--require-status")):
+            with self.subTest(stops=flags):
+                self.stopped(self._serve("--status-anchor", path, *flags), dead)
+        subject = other_ca.subject.rfc4514_string()
+        self.stopped(self._serve("--issuer-trust-anchor", named, "--issuer-trust-anchor", other,
+                                 "--status-anchor", path, "--require-status"),
+                     "--require-status would refuse every presentation from an issuer whose "
+                     "chain ends at %s: no --status-anchor entry names it" % subject)
+        unnamed = ("status lists  an issuer whose chain ends at %s gets no status check: no "
+                   "entry names that anchor (no_authority)" % subject)
+        rc, seen, out, err = self._serve("--issuer-trust-anchor", named, "--issuer-trust-anchor",
+                                         other, "--status-anchor", path)
+        self.assertEqual(rc, 0, err)
+        self.assertIsNotNone(seen["verifier"].status_resolver)
+        self.assertIn(unnamed, out)
+        # A file with one entry that applies and one that never can starts, and says so.
+        home = pathlib.Path(path).parent
+        (home / "c.pem").write_bytes(other_ca.public_bytes(serialization.Encoding.PEM))
+        entry = {"credential_anchor": "a.pem", "status_uri_prefix": STATUS_PREFIX,
+                 "status_anchor": "b.pem", "why": "the trust list names both anchors"}
+        two = home / "two-entries.json"
+        import json
+        two.write_text(json.dumps([entry, dict(entry, credential_anchor="c.pem")]))
+        rc, _, out, err = self._serve("--issuer-trust-anchor", named, "--status-anchor", str(two),
+                                      "--require-status")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("status lists  1 entry names no --issuer-trust-anchor and never applies", out)
+        # The positive control: every trusted anchor named, every entry live, nothing said.
+        rc, _, out, err = self._serve(*self._trusted(path), "--require-status")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("gets no status check", out)
+        self.assertNotIn("never applies", out)
+
+    def test_status_max_age_reaches_the_resolver_and_the_startup_line(self):
+        """F3 (2026-12-09): `make_resolver`'s max_age_seconds had no flag, so a list stating
+        neither ttl nor exp was never judged old from the command line."""
+        from unittest import mock
+        from polaris_oid4vp import status
+        path, _ = _status_anchor_file(self.tmp)
+        made = []
+        real = status.make_resolver
+
+        def spy(authority, fetch, **kwargs):
+            made.append(kwargs)
+            return real(authority, fetch, **kwargs)
+        for flags, bound, said in (
+                (("--status-max-age", "300"), 300, "; a list older than 300 s is stale"),
+                ((), None, "; a list is stale only past the ttl it states")):
+            with self.subTest(flags=flags):
+                del made[:]
+                with mock.patch.object(status, "make_resolver", spy):
+                    rc, seen, out, err = self._serve(*self._trusted(path), *flags)
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(made, [{"max_age_seconds": bound}])
+                self.assertIn(said, out)
+
+    def test_a_status_max_age_that_is_not_a_positive_whole_number_stops_it_starting(self):
+        path, _ = _status_anchor_file(self.tmp)
+        for given in ("0", "-5", "1.5", "abc", "", "1e3", " 60"):
+            with self.subTest(given=given):
+                self.stopped(self._serve("--status-anchor", path, "--status-max-age", given),
+                             "--status-max-age is %r" % given,
+                             "a whole number of seconds above 0")
 
     def test_a_status_anchor_file_it_cannot_use_stops_it_starting(self):
         good = {"credential_anchor": "a.pem", "status_uri_prefix": STATUS_PREFIX,
@@ -4362,7 +4537,8 @@ class StatusAnchorServeTests(unittest.TestCase):
         from cryptography.hazmat.primitives import serialization
         self.root.write_bytes(_self_signed_ca("IACA Test Root").public_bytes(
             serialization.Encoding.PEM))
-        for flags in (("--status-anchor", path), ("--require-status",)):
+        for flags in (("--status-anchor", path), ("--require-status",),
+                      ("--status-max-age", "60")):
             with self.subTest(flag=flags[0]):
                 self.stopped(_MdocServeCase.mdoc(self, *flags), flags[0], "dc+sd-jwt")
 
@@ -4375,25 +4551,184 @@ class StatusAnchorVerdictTests(unittest.TestCase):
     _write = VerdictCommandTests._write
     _verdict = VerdictCommandTests._verdict
 
-    def test_a_credential_naming_no_list_is_refused_only_under_the_requirement(self):
+    def test_issuer_jwks_with_a_status_anchor_is_refused_with_the_reason(self):
+        """F2 (2026-12-09): an issuer trusted by a bare key has no anchor for an entry to name,
+        so with no --issuer-trust-anchor --status-anchor could never check anything; the
+        vector's issuers are bare keys, and the pair stops the command before anything is
+        judged."""
         path, _ = _status_anchor_file(self.tmp)
         scope = ("--transaction-data-scope", "per_credential")
-        rc, result, err = self._verdict("per_credential", *scope, "--status-anchor", path)
+        for flags in ((), ("--require-status",), ("--status-max-age", "300")):
+            with self.subTest(flags=flags):
+                rc, result, err = self._verdict("per_credential", *scope, "--status-anchor",
+                                                path, *flags)
+                self.assertEqual((rc, result), (2, None), err)
+                self.assertIn("--status-anchor beside --issuer-jwks needs --issuer-trust-anchor",
+                              err)
+        # The positive control: without --status-anchor the same response is judged.
+        rc, result, err = self._verdict("per_credential", *scope)
         self.assertEqual((rc, result["accepted"]), (0, True), err)
-        rc, result, err = self._verdict("per_credential", *scope, "--status-anchor", path,
-                                        "--require-status")
-        self.assertEqual((rc, result["accepted"]), (1, False), err)
-        self.assertEqual(result["verdicts"]["pid"]["code"], "status_required")
-        self.assertIn("the revocation state is no_status_claim", result["verdicts"]["pid"]["reason"])
 
     def test_a_requirement_or_a_file_it_cannot_use_is_refused(self):
         for flags, said in ((("--require-status",), "--require-status needs --status-anchor"),
+                            (("--status-max-age", "60"), "--status-max-age needs --status-anchor"),
                             (("--status-anchor", self._write("bad.json", "{")), "--status-anchor")):
             with self.subTest(flag=flags[0]):
                 rc, result, err = self._verdict("per_credential", *flags)
                 self.assertEqual((rc, result), (2, None))
                 self.assertIn(said, err)
 
+
+class RevocationStateInEveryOutputTests(unittest.TestCase):
+    """F1 (2026-12-09): `serve`'s line, its --result file (and so the control read) and
+    `verdict`'s JSON were byte-identical for a status read VALID and one never read. Each now
+    names the revocation state and a fixed sentence for it, one case per state, built from real
+    verdicts: the library's own reasons quote the status URI and the credential's index in the
+    list, and neither may reach an output (review, 2026-12-09)."""
+
+    URI = "https://status.example/lists/L-7f3a9"
+    IDX = 48213
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        import time
+        from polaris_oid4vp import sdjwt
+        from polaris_oid4vp import status as S
+        now = int(time.time())
+        claim = {"status": {"status_list": {"uri": cls.URI, "idx": cls.IDX}}}
+
+        def token(statuses=None, **over):
+            claims = {"sub": cls.URI, "iat": now - 30, "exp": now + 3600, "ttl": 600,
+                      "status_list": {"bits": 1, "lst": S.encode_status_list(
+                          statuses or [0] * (cls.IDX + 1), 1)}}
+            claims.update(over)
+            claims = {k: v for k, v in claims.items() if v is not None}
+            return ".".join(base64.urlsafe_b64encode(json.dumps(part).encode()).decode()
+                            .rstrip("=") for part in ({"alg": "ES256", "typ": "statuslist+jwt"},
+                                                      claims, "sig"))
+
+        def deciding(tok):
+            return lambda *, uri, idx, issuer: S.decide(
+                tok, index=idx, expected_uri=uri, now=now,
+                authority=lambda **_: (lambda *a: True, "stated", "a test grant"))
+
+        def unreachable(*, uri, idx, issuer):
+            raise OSError("no answer from %s" % uri)
+
+        def no_authority(*, uri, idx, issuer):
+            return S.decide_by_fetching(index=idx, expected_uri=uri, fetch=lambda u: b"",
+                                        authority=S.StatedAuthority(),
+                                        credential_issuer="https://issuer.example")
+        revoked = [0] * (cls.IDX + 1)
+        revoked[cls.IDX] = 1
+        state = sdjwt._revocation_state
+        cls.STATES = (
+            ("no_status_claim", state({}), "no_status_claim",
+             "the credential names no status list"),
+            ("not_evaluated", state(claim), "not_evaluated",
+             "the credential names a status list and none was read; whether it is revoked is "
+             "unknown"),
+            ("unsupported_status", state({"status": {"other": 1}}), "unsupported_status",
+             "the credential's status claim is in a form this verifier does not read; whether "
+             "it is revoked is unknown"),
+            ("checked, fresh", state(claim, deciding(token())),
+             "checked, VALID, fresh, on stated authority",
+             "the issuer's status list was read and says VALID"),
+            ("checked, stale", state(claim, deciding(token(iat=now - 7200))),
+             "checked, VALID, stale, on stated authority",
+             "the issuer's status list says VALID, and is past the bound its issuer or the "
+             "caller set"),
+            ("checked, unbounded", state(claim, deciding(token(exp=None, ttl=None))),
+             "checked, VALID, unbounded, on stated authority",
+             "the issuer's status list says VALID, and states no ttl or exp with no caller "
+             "bound, so its age is not judged"),
+            ("checked, revoked", state(claim, deciding(token(revoked))),
+             "checked, status 1, fresh, on stated authority",
+             "the issuer's status list gives this credential the value 1, not VALID (0)"),
+            ("unreachable", state(claim, unreachable), "unreachable",
+             "a status list was to be read and no answer came; whether it is revoked is "
+             "unknown"),
+            ("no_authority", state(claim, no_authority), "no_authority",
+             "no key is stated as entitled to publish this issuer's status, so nothing was "
+             "fetched"),
+            ("list_refused", state(claim, deciding(token(sub=cls.URI + "-other"))),
+             "list_refused (sub_mismatch)",
+             "a status list was obtained and failed a check, so it is not evidence"))
+
+    def verdict(self, revocation):
+        from polaris_oid4vp import sdjwt
+        return sdjwt.Verdict(True, claims={"given_name": "Erika"}, revocation=revocation)
+
+    def leaks(self, text):
+        """The status URI or the index, anywhere in `text`."""
+        return self.URI in text or re.search(r"(?<![0-9])%d(?![0-9])" % self.IDX, text)
+
+    def test_the_library_reasons_carry_the_handle_these_outputs_must_not(self):
+        """The positive control: without it a test of the outputs could pass on reasons that
+        never named the URI or the index."""
+        quoted = [label for label, revocation, _, _ in self.STATES
+                  if self.leaks(str(revocation.get("reason")))]
+        for label in ("not_evaluated", "unreachable", "list_refused", "no_authority"):
+            self.assertIn(label, quoted)
+
+    def test_the_line_names_each_state_and_no_handle(self):
+        from polaris_oid4vp.cli import _operator_line
+        lines = []
+        for label, revocation, words, phrase in self.STATES:
+            with self.subTest(state=label):
+                line = _operator_line(self.verdict(revocation))
+                self.assertEqual(line, "authentic, claims ['given_name']; revocation %s: %s"
+                                 % (words, phrase))
+                self.assertFalse(self.leaks(line), line)
+                lines.append(line)
+        self.assertEqual(len(set(lines)), len(self.STATES))
+
+    def test_the_result_file_and_the_verdict_json_name_each_state_and_no_handle(self):
+        import json
+        from polaris_oid4vp.cli import _result_of, _verdict_json
+        seen = {"result": [], "verdict": []}
+        for label, revocation, _, phrase in self.STATES:
+            v = self.verdict(revocation)
+            for where, document in (("result", _result_of(200, v)), ("verdict", _verdict_json(v))):
+                with self.subTest(state=label, output=where):
+                    said = document["revocation"]
+                    self.assertEqual(said, {"state": revocation["state"],
+                                            "code": revocation.get("code"),
+                                            "status": revocation.get("status"),
+                                            "fresh": revocation.get("fresh"),
+                                            "stale": revocation.get("stale"),
+                                            "authority": revocation.get("authority"),
+                                            "reason": phrase})
+                    written = json.dumps(document, sort_keys=True)
+                    self.assertFalse(self.leaks(written), written)
+                    seen[where].append(written)
+        for where, documents in seen.items():
+            self.assertEqual(len(set(documents)), len(self.STATES), where)
+
+    def test_a_refusal_for_its_status_carries_the_state_too(self):
+        from polaris_oid4vp import sdjwt
+        from polaris_oid4vp.cli import _result_of, _verdict_json
+        revocation = dict(self.STATES[6][1])
+        refused = sdjwt.Verdict(False, "revoked", "the issuer's list says 1", revocation=revocation)
+        for document in (_result_of(400, refused), _verdict_json(refused)):
+            self.assertEqual((document["revocation"]["state"], document["revocation"]["status"]),
+                             ("checked", 1))
+
+    def test_the_verdict_command_names_the_state(self):
+        """End to end: the vector's credentials name no status list."""
+        rc, result, err = VerdictCommandTests._verdict(self, "per_credential",
+                                                       "--transaction-data-scope",
+                                                       "per_credential")
+        self.assertEqual((rc, result["accepted"]), (0, True), err)
+        said = result["verdicts"]["pid"]["revocation"]
+        self.assertEqual((said["state"], said["reason"]),
+                         ("no_status_claim", "the credential names no status list"))
+
+    def setUp(self):
+        VerdictCommandTests.setUp(self)
+
+    _write = VerdictCommandTests._write
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

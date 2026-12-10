@@ -378,6 +378,58 @@ class RollbackTests(unittest.TestCase):
         self.assertFalse(v["stale"])
         self.assertTrue(v["fresh"])
 
+    def test_a_max_age_that_bounds_nothing_is_misconfigured(self):
+        """NaN and infinity compared as a bound no age exceeds, so a list ten years old that
+        states neither ttl nor exp read as fresh, and require_status accepted it (review,
+        2026-12-09). decide refuses any max_age_seconds but None or a whole number of seconds
+        above 0, and make_resolver will not be built with one."""
+        old = payload(statuses=(0, 0, 0, 0), iat=NOW - 315_360_000)
+        old.pop("ttl")
+        old.pop("exp")
+        for wrong in (float("nan"), float("inf"), 0, -5, 2.5, True, "60"):
+            with self.subTest(max_age_seconds=wrong):
+                v = decide(token(old), max_age_seconds=wrong)
+                self.assertEqual((v["checked"], v["code"]), (False, "misconfigured"))
+                self.assertIsNot(v["fresh"], True)
+                with self.assertRaisesRegex(ValueError, "max_age_seconds must be None or a "
+                                                        "whole number of seconds above 0"):
+                    S.make_resolver(AUTHORITY, lambda uri: None, max_age_seconds=wrong)
+        # The positive controls: a whole bound judges the old list stale, and none leaves it
+        # checked but not fresh.
+        v = decide(token(old), max_age_seconds=60)
+        self.assertEqual((v["checked"], v["stale"], v["fresh"]), (True, True, False))
+        v = decide(token(old))
+        self.assertEqual((v["checked"], v["stale"], v["fresh"]), (True, False, False))
+        S.make_resolver(AUTHORITY, lambda uri: None, max_age_seconds=60)
+
+    def test_a_list_that_states_no_bound_is_not_fresh_and_says_so(self):
+        """F3 (2026-12-09): a list signed ten years ago with neither `ttl` nor `exp`, and no
+        caller bound, was `fresh`. Nothing bounds its age, so nothing can call it fresh."""
+        old = payload(statuses=(0, 0, 0, 0), iat=NOW - 315_360_000)
+        del old["exp"], old["ttl"]
+        v = decide(token(old), issuer_key_verify=accept)
+        self.assertEqual((v["checked"], v["status"], v["stale"], v["fresh"]),
+                         (True, S.VALID, False, False), v["reason"])
+        self.assertEqual(v["age_seconds"], 315_360_000)
+        self.assertIn("states no ttl or exp and no caller bound applies", v["reason"])
+
+    def test_each_bound_alone_makes_a_list_judgeable(self):
+        """The positive controls for the rule above: any one bound decides freshness."""
+        for label, extra, kwargs, fresh, stale in (
+                ("the caller's bound, passed", {}, {"max_age_seconds": 86_400}, False, True),
+                ("the caller's bound, within", {}, {"max_age_seconds": 400_000_000}, True, False),
+                ("an exp still ahead", {"exp": NOW + 60}, {}, True, False),
+                ("a ttl, passed", {"ttl": 3600}, {}, False, True),
+                ("a ttl, within", {"ttl": 400_000_000}, {}, True, False)):
+            old = payload(statuses=(0, 0, 0, 0), iat=NOW - 315_360_000)
+            del old["exp"], old["ttl"]
+            old.update(extra)
+            with self.subTest(case=label):
+                v = decide(token(old), issuer_key_verify=accept, **kwargs)
+                self.assertEqual((v["checked"], v["fresh"], v["stale"]), (True, fresh, stale),
+                                 v["reason"])
+                self.assertNotIn("no caller bound applies", v["reason"])
+
 
 class FetchTests(unittest.TestCase):
     """The states a network call adds, and the one that must never read as "fine"."""
@@ -982,6 +1034,33 @@ class AnchoredAuthorityTests(unittest.TestCase):
                 self.no_authority(verdict, text)
                 self.assertEqual(asked, [])
 
+    #: F5 (2026-12-09): spellings that passed every rule above and compared as under the prefix,
+    #: each of which a server of some class reads as a step out of it (a path parameter after
+    #: "..", an encoded backslash, a double encoding, an overlong UTF-8 dot), and the two
+    #: characters they rest on. A path is held to the unreserved characters and "/".
+    TWO_READINGS = (
+        ("a path parameter after ..", PREFIX + "..;/x", "%r" % ";"),
+        ("an encoded backslash", PREFIX + "..%5cx", "%r" % "%"),
+        ("a double encoding", PREFIX + "%252e%252e/x", "%r" % "%"),
+        ("an overlong UTF-8 dot", PREFIX + "%c0%ae%c0%ae/x", "%r" % "%"),
+        ("a semicolon", PREFIX + "a;b", "%r" % ";"),
+        ("an escaped letter", PREFIX + "%41", "%r" % "%"))
+
+    def test_d_a_path_that_could_be_read_two_ways_is_never_fetched(self):
+        for label, uri, character in self.TWO_READINGS:
+            with self.subTest(case=label):
+                verdict, asked = self.fetching(self.authority(), self.signed(uri=uri), uri=uri)
+                self.no_authority(verdict, "holds %s in its path" % character)
+                self.assertEqual(asked, [])
+
+    def test_d_every_unreserved_character_is_still_a_path(self):
+        """The positive control for the path rule: letters, digits, '-', '.', '_' and '~'."""
+        uri = PREFIX + "Az09-._~/x"
+        verdict, asked = self.fetching(self.authority(), self.signed(uri=uri), uri=uri)
+        self.assertEqual((verdict["checked"], verdict["status"]), (True, S.VALID),
+                         verdict["reason"])
+        self.assertEqual(asked, [uri])
+
     def test_d_the_host_is_compared_in_lowercase(self):
         """The positive control for the URI rules: the same host in capitals is the same host."""
         uri = "https://TSL.Provider.example/tsl/x"
@@ -996,9 +1075,40 @@ class AnchoredAuthorityTests(unittest.TestCase):
                 ("a query", PREFIX + "?a=1", "carries a query"),
                 ("not a DNS host", "https://tsl_provider.example/tsl/", "names no DNS host"),
                 ("not ASCII", "https://tsl.prövider.example/tsl/", "ASCII"),
-                ("http", "http://tsl.provider.example/tsl/", "is not https")):
+                ("http", "http://tsl.provider.example/tsl/", "is not https"),
+                ("a path parameter", "https://tsl.provider.example/tsl;v=1/", "holds ';'"),
+                ("an escape", "https://tsl.provider.example/t%73l/", "holds '%'")):
             with self.subTest(case=label):
                 self.refused_with(lambda: _anchored(self.pki.a, self.pki.b, prefix), text)
+
+    # F4 (2026-12-09): urlsplit drops a tab, a newline and a carriage return anywhere and strips
+    # leading spaces and controls, so a URI holding one compared as a host it is not written as
+    # and reached `fetch` with the bytes still in it. Each spelling is refused before the parse.
+    CONTROL_SPELLINGS = (
+        ("a tab in the host", "https://tsl.provider\t.example/tsl/x", "0x09"),
+        ("a newline in the host", "https://tsl.provider.\nexample/tsl/x", "0x0a"),
+        ("a carriage return in the scheme", "ht\rtps://tsl.provider.example/tsl/x", "0x0d"),
+        ("a tab in the path", PREFIX + "a\tb", "0x09"),
+        ("a leading space", " " + PREFIX + "x", "0x20"),
+        ("a newline hiding a second host", "https://tsl.provider.example\n.evil.example/tsl/x",
+         "0x0a"),
+        ("a trailing space", PREFIX + "x ", "0x20"),
+        ("a delete in the path", PREFIX + "a\x7fb", "0x7f"),
+        ("a NUL in the host", "https://tsl.provider\x00.example/tsl/x", "0x00"))
+
+    def test_d_a_status_uri_holding_a_control_character_or_a_space_is_never_fetched(self):
+        for label, uri, code in self.CONTROL_SPELLINGS:
+            with self.subTest(case=label):
+                verdict, asked = self.fetching(self.authority(), self.signed(uri=uri), uri=uri)
+                self.no_authority(verdict, "holds the character %s" % code)
+                self.assertEqual(asked, [])
+
+    def test_d_a_prefix_holding_a_control_character_or_a_space_is_refused_when_stated(self):
+        for label, uri, code in self.CONTROL_SPELLINGS:
+            prefix = uri + "/"
+            with self.subTest(case=label):
+                self.refused_with(lambda: _anchored(self.pki.a, self.pki.b, prefix),
+                                  "holds the character %s" % code)
 
     def test_an_entry_missing_a_part_or_holding_no_certificate_is_refused(self):
         for label, kwargs, text in (

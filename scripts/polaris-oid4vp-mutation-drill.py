@@ -435,8 +435,8 @@ NAMED_MUTANTS = (
      "        out.update(outcome=\"accepted\", claims=_claim_names(verdict, credential_format),  # MUTANT\n"
      "                   released=verdict.claims)\n"),
     ("cli:claims-in-the-answer-line", "polaris_oid4vp/cli.py",
-     "        return \"authentic, claims %s\" % _claim_names(verdict, credential_format)\n",
-     "        return \"authentic, claims %s\" % (verdict.claims,)  # MUTANT\n"),
+     "        return \"authentic, claims %s%s\" % (_claim_names(verdict, credential_format),\n",
+     "        return \"authentic, claims %s%s\" % ((verdict.claims,),  # MUTANT\n"),
     ("cli:control-read-without-the-lock", "polaris_oid4vp/cli.py",
      "        with self._lock:\n            record = self._records.get(number)\n",
      "        with threading.Lock():  # MUTANT\n            record = self._records.get(number)\n"),
@@ -644,12 +644,20 @@ NAMED_MUTANTS = (
      "        if not (isinstance(named, list) and all(isinstance(n, str) for n in named)\n"
      "                and expected_audience in named):\n",
      "        if not (isinstance(aud, (str, list)) and expected_audience in aud):  # MUTANT\n"),
+    # `status.decide` never answers stale and fresh together (fresh is bounded and not stale), so
+    # on its path the fresh clause below also refuses a stale list. This one guards a resolver
+    # that does answer both, which an API caller's own resolver can.
     ("verifier:require-status-accepts-stale", "polaris_oid4vp/verifier.py",
-     "            and not isinstance(status, bool) and status == 0 and revocation.get(\"stale\") is False)\n",
-     "            and not isinstance(status, bool) and status == 0)  # MUTANT\n"),
+     "            and not isinstance(status, bool) and status == 0 and revocation.get(\"stale\") is False\n",
+     "            and not isinstance(status, bool) and status == 0  # MUTANT\n"),
+    # The fresh clause dropped: a list that states neither `ttl` nor `exp`, under no caller bound,
+    # established as if it were bounded (2026-12-09).
+    ("verifier:require-status-accepts-unbounded", "polaris_oid4vp/verifier.py",
+     "            and revocation.get(\"fresh\") is True)\n",
+     "            )  # MUTANT\n"),
     ("verifier:require-status-accepts-a-bool", "polaris_oid4vp/verifier.py",
-     "            and not isinstance(status, bool) and status == 0 and revocation.get(\"stale\") is False)\n",
-     "            and status == 0 and revocation.get(\"stale\") is False)  # MUTANT\n"),
+     "            and not isinstance(status, bool) and status == 0 and revocation.get(\"stale\") is False\n",
+     "            and status == 0 and revocation.get(\"stale\") is False  # MUTANT\n"),
     ("verifier:require-status-accepts-unreachable", "polaris_oid4vp/verifier.py",
      "    if require_status and not _status_established(rev):\n",
      "    if require_status and not _status_established(rev) and rev.get(\"state\") != \"unreachable\":  # MUTANT\n"),
@@ -674,8 +682,8 @@ NAMED_MUTANTS = (
      "        asked[qid] = vct if isinstance(vct, list) else None\n"
      "    if False:  # MUTANT\n"),
     ("cli:require-status-dropped", "polaris_oid4vp/cli.py",
-     "    return make_resolver(authority, fetch_status_list), bool(args.require_status), entries\n",
-     "    return make_resolver(authority, fetch_status_list), False, entries  # MUTANT\n"),
+     "            bool(args.require_status), entries, max_age, (dead, unnamed))\n",
+     "            False, entries, max_age, (dead, unnamed))  # MUTANT\n"),
     ("status_fetch:an-address-of-any-kind", "polaris_oid4vp/status_fetch.py",
      "        if matches:\n",
      "        if False:  # MUTANT\n"),
