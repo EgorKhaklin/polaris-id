@@ -556,7 +556,8 @@ The approach follows EUDIPLO's `registration_cert` configuration and ERICA's req
   certifies the other. The signer's chain is held to the rules an issuer's is, its certificate
   states the digitalSignature key usage, names the credential signer's organization, and neither
   it nor any certificate sent with it carries the credential anchor's key or a signature made
-  with it. The status URI is https, on the prefix's host and port as written, under its path;
+  with it. The status URI is https, on the prefix's host and port as written, under its path,
+  and its path holds only letters, digits, `-`, `.`, `_`, `~` and `/` (no escape, no `;`);
   any other is `no_authority` and is not fetched. `make_resolver(authority, fetch)` hands the
   authority the credential's anchor and signer.
 - **Unbound iss:** the resolver is given `issuer=None` for a credential whose `iss` nothing binds
@@ -638,7 +639,7 @@ cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verif
     test_age_page
 ```
 
-- 1310 tests in ten files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
+- 1312 tests in ten files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
   OpenID Foundation suite's wallet (Nimbus JOSE), so this package's ECDH-ES, KDF, AAD binding and
   digests are checked against an independent implementation.
 - `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 422 refusals accept and requires a

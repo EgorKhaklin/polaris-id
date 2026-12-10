@@ -267,6 +267,9 @@ class StatedAuthority:
         return (verify, STATED, why)
 
 
+#: The characters a status URI's path may hold: RFC 3986's unreserved set, and "/".
+_PATH_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
+
 #: A DNS host as an https URI's authority names it, held to ASCII lowercase: an internationalized
 #: name is compared as the A-label it is written as, and a trailing dot is part of the name.
 _DNS_HOST = re.compile(r"[a-z0-9.-]+\Z")
@@ -310,6 +313,15 @@ def _https_parts(uri, what):
         raise ValueError("%s has a dot segment in its path" % what)
     if "%2f" in split.path.lower() or "%2e" in split.path.lower():
         raise ValueError("%s percent-encodes a slash or a dot in its path" % what)
+    # A path is held to RFC 3986's unreserved characters and "/" (2026-12-09). An escape or a
+    # parameter can be read two ways: "..;/", "..%5c", "%252e%252e" and "%c0%ae%c0%ae" each
+    # passed the rules above and compared as under a prefix, and a server of some class reads
+    # each as a step out of it.
+    for character in split.path:
+        if character not in _PATH_CHARACTERS:
+            raise ValueError("%s holds %r in its path; a path here is letters, digits, '-', '.', "
+                             "'_', '~' and '/' only, because an escape or a parameter may be read "
+                             "two ways" % (what, character))
     return host, port, split.path
 
 

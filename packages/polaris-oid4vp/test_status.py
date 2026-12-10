@@ -1010,6 +1010,33 @@ class AnchoredAuthorityTests(unittest.TestCase):
                 self.no_authority(verdict, text)
                 self.assertEqual(asked, [])
 
+    #: F5 (2026-12-09): spellings that passed every rule above and compared as under the prefix,
+    #: each of which a server of some class reads as a step out of it (a path parameter after
+    #: "..", an encoded backslash, a double encoding, an overlong UTF-8 dot), and the two
+    #: characters they rest on. A path is held to the unreserved characters and "/".
+    TWO_READINGS = (
+        ("a path parameter after ..", PREFIX + "..;/x", "%r" % ";"),
+        ("an encoded backslash", PREFIX + "..%5cx", "%r" % "%"),
+        ("a double encoding", PREFIX + "%252e%252e/x", "%r" % "%"),
+        ("an overlong UTF-8 dot", PREFIX + "%c0%ae%c0%ae/x", "%r" % "%"),
+        ("a semicolon", PREFIX + "a;b", "%r" % ";"),
+        ("an escaped letter", PREFIX + "%41", "%r" % "%"))
+
+    def test_d_a_path_that_could_be_read_two_ways_is_never_fetched(self):
+        for label, uri, character in self.TWO_READINGS:
+            with self.subTest(case=label):
+                verdict, asked = self.fetching(self.authority(), self.signed(uri=uri), uri=uri)
+                self.no_authority(verdict, "holds %s in its path" % character)
+                self.assertEqual(asked, [])
+
+    def test_d_every_unreserved_character_is_still_a_path(self):
+        """The positive control for the path rule: letters, digits, '-', '.', '_' and '~'."""
+        uri = PREFIX + "Az09-._~/x"
+        verdict, asked = self.fetching(self.authority(), self.signed(uri=uri), uri=uri)
+        self.assertEqual((verdict["checked"], verdict["status"]), (True, S.VALID),
+                         verdict["reason"])
+        self.assertEqual(asked, [uri])
+
     def test_d_the_host_is_compared_in_lowercase(self):
         """The positive control for the URI rules: the same host in capitals is the same host."""
         uri = "https://TSL.Provider.example/tsl/x"
@@ -1024,7 +1051,9 @@ class AnchoredAuthorityTests(unittest.TestCase):
                 ("a query", PREFIX + "?a=1", "carries a query"),
                 ("not a DNS host", "https://tsl_provider.example/tsl/", "names no DNS host"),
                 ("not ASCII", "https://tsl.prövider.example/tsl/", "ASCII"),
-                ("http", "http://tsl.provider.example/tsl/", "is not https")):
+                ("http", "http://tsl.provider.example/tsl/", "is not https"),
+                ("a path parameter", "https://tsl.provider.example/tsl;v=1/", "holds ';'"),
+                ("an escape", "https://tsl.provider.example/t%73l/", "holds '%'")):
             with self.subTest(case=label):
                 self.refused_with(lambda: _anchored(self.pki.a, self.pki.b, prefix), text)
 
