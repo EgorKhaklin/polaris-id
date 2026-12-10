@@ -3,18 +3,18 @@
 // A wallet on the EU reference libraries: OpenID4VCI (eudi-lib-jvm-openid4vci-kt) to obtain a PID from
 // the EU reference issuer, OpenID4VP (eudi-lib-jvm-openid4vp-kt) to present it to polaris-oid4vp.
 plugins {
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
     application
 }
 
 repositories { mavenCentral() }
 
 dependencies {
-    implementation("eu.europa.ec.eudi:eudi-lib-jvm-openid4vci-kt:0.16.0")
-    implementation("eu.europa.ec.eudi:eudi-lib-jvm-openid4vp-kt:0.17.0")
-    implementation("io.ktor:ktor-client-okhttp:3.6.1")
-    implementation("io.ktor:ktor-client-content-negotiation:3.6.1")
-    implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.1")
+    implementation("eu.europa.ec.eudi:eudi-lib-jvm-openid4vci-kt:0.16.1")
+    implementation("eu.europa.ec.eudi:eudi-lib-jvm-openid4vp-kt:0.17.1")
+    implementation("io.ktor:ktor-client-okhttp:3.6.2")
+    implementation("io.ktor:ktor-client-content-negotiation:3.6.2")
+    implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.2")
     // Both EU libraries bring Bouncy Castle 1.83 transitively, which OSV lists advisories against
     // (fixed in 1.85); this lifts it, as an operator would, rather than ignore the advisories.
     constraints {

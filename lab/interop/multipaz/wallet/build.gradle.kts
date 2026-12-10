@@ -3,7 +3,7 @@
 // A wallet on Multipaz, the OpenWallet Foundation's identity credential library (Kotlin
 // Multiplatform, its JVM target), to present to polaris-oid4vp.
 plugins {
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
     application
 }
 
@@ -16,7 +16,7 @@ dependencies {
     implementation("org.multipaz:multipaz:0.102.0")
     // Multipaz's own HTTP engine on the JVM (a runtime dependency of it); the wallet names it to
     // hand it to uriSchemePresentment().
-    implementation("io.ktor:ktor-client-java:3.6.1")
+    implementation("io.ktor:ktor-client-java:3.6.2")
     // The key attestation verifier Multipaz 0.102.0 adds pulls these in; they resolve at the releases
     // scripts/polaris-osv-gradle.sh accepts.
     constraints {
