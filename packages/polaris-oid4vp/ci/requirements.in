@@ -1,6 +1,8 @@
 # The cryptography CI tests polaris-oid4vp under: the release `pip install polaris-oid4vp` gives a
 # stranger today (pyproject.toml floors it at 50.0.0 with no ceiling). CI installs the product's
-# pin first and this over it, so the package's suites and drills run on the release users get.
+# pin first and this over it in the two Python 3.12 jobs that run the package's own suites and its
+# mutation drill (product-boundary, test-oid4vp-drill); the Python 3.9 job takes the same release
+# from py39/requirements.txt.
 # requirements.txt is compiled from this with hashes:
 #   pip-compile --generate-hashes --allow-unsafe --strip-extras requirements.in
 cryptography==51.0.0
