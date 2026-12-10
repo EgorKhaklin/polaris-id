@@ -4150,8 +4150,10 @@ jobs:
   # it makes the same call (test_serve's test_an_options_that_is_not_a_preflight_is_501 is red on
   # 3.9 otherwise). ubuntu-latest is Ubuntu 26.04, which has no Python 3.9 build, so this runs on
   # ubuntu-24.04 as the plug-and-play matrix does. cryptography's own dependencies come from
-  # lab/interop/requirements.txt, the hashed set compiled under 3.9 that Dependabot keeps; that
-  # path is on the changes allowlist, so this runs on every change. The package's one dependency,
+  # lab/interop/requirements.txt, the hashed set compiled under 3.9. A bump of that file is
+  # recompiled under 3.9 by hand, because Dependabot recompiles it on another Python and drops
+  # what only 3.9 needs (typing-extensions). That path is on the changes allowlist, so this runs
+  # on every change. The package's one dependency,
   # cryptography 51.0.1 (the release pip gives on 3.9 today), and test_mdoc's cbor2 come from
   # packages/polaris-oid4vp/py39/requirements.txt, cbor2 at 5.9.0, the newest release that installs
   # on 3.9 (cbor2 6 requires 3.10; without cbor2 four suites fail to import test_mdoc's fixtures).
