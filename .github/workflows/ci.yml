@@ -3912,6 +3912,10 @@ jobs:
       # and it takes 0.03 seconds.
       - name: Install cryptography (polaris-oid4vp checks ES256, which is HAIP's floor)
         run: python -m pip install --quiet --require-hashes -r polaris_web/requirements.txt
+      - name: The cryptography a stranger's pip install gets (polaris-oid4vp's own test pin)
+        run: python -m pip install --quiet --require-hashes -r packages/polaris-oid4vp/ci/requirements.txt
+      - name: The installed set is consistent (pip exits 0 on a conflict it reports; pip check does not)
+        run: python -m pip check
       - name: SD-JWT VC verification — the seven conformance refusals
         run: cd packages/polaris-oid4vp && python -m unittest test_sdjwt
       # HAIP pins direct_post.jwt, so the response arrives encrypted and has to be opened
@@ -3993,8 +3997,8 @@ jobs:
           cd packages/polaris-oid4vp/examples/yivi-checkin && CHECKIN_REQUIRED=1 "$RUNNER_TEMP/checkin/bin/python" -m unittest test_checkin
       # lab/interop/mdoc/witness-eudi (record 025, M1b): M1's three mdoc captures, judged by
       # verify_mdoc.py here and compared stage by stage with the two outside witnesses' recorded
-      # verdicts (run.sh produces them in containers; this replays them). cbor2 and cryptography
-      # come from polaris_web/requirements.txt, installed above.
+      # verdicts (run.sh produces them in containers; this replays them). cbor2 comes from
+      # polaris_web/requirements.txt and cryptography from packages/polaris-oid4vp/ci, installed above.
       - name: The mdoc captures against their two witnesses (lab/interop/mdoc/witness-eudi), every stage classified
         run: python -m unittest lab/interop/mdoc/witness-eudi/test_witness_eudi.py
       # lab/interop/mdoc/witness-oid4vcgo/check.py holds the OID4VCgo witness's rows to the
@@ -4094,6 +4098,10 @@ jobs:
           python-version: "3.12"
       - name: Install cryptography (polaris-oid4vp checks ES256, which is HAIP's floor)
         run: python -m pip install --quiet --require-hashes -r polaris_web/requirements.txt
+      - name: The cryptography a stranger's pip install gets (polaris-oid4vp's own test pin)
+        run: python -m pip install --quiet --require-hashes -r packages/polaris-oid4vp/ci/requirements.txt
+      - name: The installed set is consistent (pip exits 0 on a conflict it reports; pip check does not)
+        run: python -m pip check
       # 99% line coverage says every line RAN. It does not say a test would fail if a line
       # stopped refusing, and those are different questions. Nine of the fourteen conformance
       # modules the drill runs pass only on a 4xx, so each is a refusal in this package,
@@ -4141,11 +4149,12 @@ jobs:
   # HTTPStatus by its name in an error page, so serve.py's own 501 matches the stdlib's only when
   # it makes the same call (test_serve's test_an_options_that_is_not_a_preflight_is_501 is red on
   # 3.9 otherwise). ubuntu-latest is Ubuntu 26.04, which has no Python 3.9 build, so this runs on
-  # ubuntu-24.04 as the plug-and-play matrix does. The package's one dependency comes from
+  # ubuntu-24.04 as the plug-and-play matrix does. cryptography's own dependencies come from
   # lab/interop/requirements.txt, the hashed set compiled under 3.9 that Dependabot keeps; that
-  # path is on the changes allowlist, so this runs on every change. test_mdoc's cbor2 comes from
-  # packages/polaris-oid4vp/py39/requirements.txt at 5.9.0, the newest release that installs on
-  # 3.9 (cbor2 6 requires 3.10; without cbor2 four suites fail to import test_mdoc's fixtures).
+  # path is on the changes allowlist, so this runs on every change. The package's one dependency,
+  # cryptography 51.0.1 (the release pip gives on 3.9 today), and test_mdoc's cbor2 come from
+  # packages/polaris-oid4vp/py39/requirements.txt, cbor2 at 5.9.0, the newest release that installs
+  # on 3.9 (cbor2 6 requires 3.10; without cbor2 four suites fail to import test_mdoc's fixtures).
   test-oid4vp-py39:
     name: polaris-oid4vp's suites under Python 3.9, the oldest it declares
     runs-on: ubuntu-24.04
@@ -4159,10 +4168,12 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.9"
-      - name: Install cryptography and cbor2 (two sets for Python 3.9, by hash)
-        run: >-
-          python -m pip install --quiet --require-hashes -r lab/interop/requirements.txt
-          -r packages/polaris-oid4vp/py39/requirements.txt
+      - name: Install cryptography's dependencies (lab/interop's set, by hash)
+        run: python -m pip install --quiet --require-hashes -r lab/interop/requirements.txt
+      - name: cbor2, and the cryptography a stranger's pip install gets on Python 3.9 (by hash)
+        run: python -m pip install --quiet --require-hashes -r packages/polaris-oid4vp/py39/requirements.txt
+      - name: The installed set is consistent (pip exits 0 on a conflict it reports; pip check does not)
+        run: python -m pip check
       - name: The package's nine suites under Python 3.9
         run: >-
           cd packages/polaris-oid4vp && python -m unittest
