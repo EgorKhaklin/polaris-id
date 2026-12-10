@@ -627,10 +627,10 @@ cd conformance-suite && docker compose -f docker-compose-prebuilt.yml up -d
 python3 scripts/polaris-oid4vp-conformance-drill.py
 ```
 
-Seven negative modules PASS; four positive modules end in REVIEW (the suite wants a screenshot
+Nine negative modules PASS; five positive modules end in REVIEW (the suite wants a screenshot
 of a displayed result). The drill carries two negative controls: a verifier that refuses
-everything must fail the positive modules, and one that accepts everything must fail all seven
-negative ones.
+everything must fail happy-flow, and one that accepts everything must get the automatic pass
+on none of the nine negative ones.
 
 The wallet canary runs the drill weekly against the newest release on PyPI, with the suite's
 prebuilt images at their newest (`POLARIS_OID4VP_INSTALLED=1` makes it import the installed

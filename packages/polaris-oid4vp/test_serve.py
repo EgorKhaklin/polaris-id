@@ -4,9 +4,10 @@
 
 `test_verifier.py` drives `handle_direct_post` in process and asserts it returns 400. That is
 the decision. **This file asserts the decision becomes an HTTP response**, which is the only
-form the conformance plan can score: seven of its eleven modules pass on a 4xx and nothing
-else, and a listener that answered 200 while the verifier said 400 would fail all seven while
-every other test in this package stayed green.
+form the conformance plan can score: nine of the fourteen modules the conformance drill runs
+pass on a 4xx and nothing else, and a listener that answered 200 while the verifier said 400
+would get the automatic pass on none of the nine while every other test in this package
+stayed green.
 
 Found by measuring rather than by thinking: `serve.py` was at 0% line coverage. The conformance
 drill exercises it, and the conformance drill needs Docker and a running suite, so nothing in

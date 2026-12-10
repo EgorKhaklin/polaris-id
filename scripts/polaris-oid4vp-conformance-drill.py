@@ -33,11 +33,11 @@ presentation. A run here is not a certification and is not published: see
 TWO NEGATIVE CONTROLS, one per direction, because the two halves of this plan fail in
 opposite ways and a control for one says nothing about the other.
 
-A verifier that always answers **400** must break the five positive modules. A verifier that
-always answers **200** must break all nine negative ones, and that is the control that
-matters: the negative modules pass on a 4xx and nothing else, so nine green modules and a
-suite that had quietly stopped sending anything look exactly alike without it. The run is VOID
-if either control goes unnoticed, and says which.
+A verifier that always answers **400** must fail happy-flow. A verifier that always answers
+**200** must get the automatic pass on none of the nine negative modules, and that is the
+control that matters: the negative modules pass on a 4xx and nothing else, so nine green
+modules and a suite that had quietly stopped sending anything look exactly alike without it.
+The run is VOID if either control goes unnoticed, and says which.
 
 THE STATUS LISTS ARE READ BY A HARNESS RESOLVER, NOT THE SHIPPED PATH. The suite signs each
 Token Status List with the credential signing JWK this drill configures (its
@@ -557,7 +557,7 @@ def main() -> int:
     original = verifier.handle_direct_post
     controls = []
 
-    # 1. Always 400. If the suite does not notice, the four POSITIVE modules above are
+    # 1. Always 400. If the suite does not notice, the POSITIVE modules above are
     #    reporting on a harness rather than on a verifier.
     verifier.handle_direct_post = lambda form: (400, {"error": "invalid_request",
                                                       "error_description": "control"}, None)
@@ -569,11 +569,12 @@ def main() -> int:
     controls.append(("always 400, against happy-flow", tally.get("FAILURE", 0)))
 
     # 2. Always 200, which is the control that matters. The nine negative modules PASS on a
-    #    4xx and nothing else, so a verifier that accepts every forgery must FAIL every one
-    #    of them. Without this leg, nine green modules and a suite that had stopped sending
-    #    anything look exactly alike, and the nine are the automatically scored half: they
-    #    are the claim. The first version of this drill controlled only direction 1, which
-    #    is to say it validated the half that needs a human anyway.
+    #    4xx and nothing else, so a verifier that accepts every forgery must be denied the
+    #    automatic pass on every one of them. Without this leg, nine green modules and a
+    #    suite that had stopped sending anything look exactly alike, and the nine are the
+    #    automatically scored half: they are the claim. The first version of this drill
+    #    controlled only direction 1, which is to say it validated the half that needs a
+    #    human anyway.
     verifier.handle_direct_post = lambda form: (200, {"redirect_uri": verifier.redirect_uri},
                                                None)
     accepted_everything = []
