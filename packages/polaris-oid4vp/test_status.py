@@ -1847,10 +1847,80 @@ class SameKeyTests(unittest.TestCase):
                                 ("https://h.example:8443/lists/", False),
                                 ("https://g.example/lists/", False),
                                 ("https://h.example/other/", False),
-                                ("https://h.example/lists-other/", False)):
+                                ("https://h.example/lists-other/", False),
+                                ("https://h.example/Lists/", True),
+                                ("https://h.example/LISTS/same/", True),
+                                ("https://h.example/Lists-Other/", False)):
             with self.subTest(other=other):
                 self.assertIs(S.same_place(parts(other, "s"), anchored), overlaps)
                 self.assertIs(S.same_place(anchored, parts(other, "s")), overlaps)
+
+    def test_every_other_spelling_of_one_place_is_refused_or_read_as_one(self):
+        """The class behind the overlap stop: two spellings of one place. Each spelling of
+        https://h.example/lists/ a URL reader or a server may read as that place is either
+        refused when the prefix is read, or read by same_place as the same place."""
+        anchored = S._prefix_parts("https://h.example/lists/", "a")
+        refused = ("https://h.example//lists/", "https://h.example/lists//",
+                   "https://h.example/./lists/", "https://h.example/x/../lists/",
+                   "https://h.example/%2flists/", "https://h.example/%6cists/",
+                   "https://h.example/lists;x/", "https://user@h.example/lists/",
+                   "https://h.example:/lists/", "https://h.example:0443/lists/",
+                   "https://h.example:00443/lists/", "https://h.example:08443/lists/",
+                   "https://h.example:0/lists/", "https://h.example:65979/lists/",
+                   "https://h.example:65536/lists/", "https://h.example:99999/lists/",
+                   "https://h.example/lists/?q",
+                   "https://h.example/lists/#f", "https://h.example\\lists/",
+                   "https://h.example/lists/\t", "http://h.example/lists/",
+                   "https://h.ex\u00e4mple/lists/")
+        for spelling in refused:
+            with self.subTest(spelling=spelling, read="refused"):
+                with self.assertRaises(ValueError):
+                    S._prefix_parts(spelling, "s")
+        one = ("https://H.EXAMPLE/lists/", "https://h.example./lists/",
+               "https://h.example:443/lists/", "https://h.example/Lists/",
+               "https://h.example/lists/", "https://h.example/", "https://h.example/a/lists/x/")
+        for spelling in one[:-1]:
+            with self.subTest(spelling=spelling, read="one place"):
+                self.assertIs(S.same_place(S._prefix_parts(spelling, "s"), anchored), True)
+        # The negative control: a prefix that names another place still parses and is apart.
+        self.assertIs(S.same_place(S._prefix_parts(one[-1], "s"), anchored), False)
+        with self.assertRaisesRegex(ValueError, "leading zero"):
+            S._https_parts("https://h.example:0443/lists/1", "the status URI")
+        with self.assertRaisesRegex(ValueError, "above 65535"):
+            S._https_parts("https://h.example:65979/lists/1", "the status URI")
+        self.assertEqual(S._https_parts("https://h.example:65535/lists/1", "u")[1], "65535")
+        self.assertEqual(S._https_parts("https://h.example:1/lists/1", "u")[1], "1")
+
+    def test_a_uri_with_an_empty_segment_is_never_fetched(self):
+        """'//' in a status URI's path is refused like a dot segment, before any fetch."""
+        from cryptography.hazmat.primitives.asymmetric import ec
+        fetched = []
+        resolver = S.make_resolver(S.SameKeyAuthority("https://h.example/lists/", SAME_WHY),
+                                   fetched.append, same_key=True)
+        with self.assertRaisesRegex(ValueError, "empty segment"):
+            S._https_parts("https://h.example/lists//1", "the status URI")
+        key = ec.generate_private_key(ec.SECP256R1()).public_key()
+        verdict = resolver(uri="https://h.example/lists//1", idx=0,
+                           issuer="https://issuer.example", credential_key=key)
+        self.assertEqual((verdict["checked"], verdict["code"]), (False, "no_authority"))
+        self.assertIn("empty segment", verdict["reason"])
+        self.assertEqual(fetched, [])
+
+    def test_same_key_is_refused_with_any_other_authority(self):
+        """An authority handed the credential's key may grant on it: a StatedAuthority grants
+        same_key for any URI once it holds one, so make_resolver hands the key only to a
+        SameKeyAuthority, and nothing is fetched for the others."""
+        fetched = []
+        for authority in (S.StatedAuthority(), S.AnchoredAuthority(), lambda **kw: None):
+            with self.subTest(authority=type(authority).__name__):
+                with self.assertRaisesRegex(ValueError, "only a SameKeyAuthority"):
+                    S.make_resolver(authority, fetched.append, same_key=True)
+                plain = S.make_resolver(authority, fetched.append)
+                self.assertFalse(hasattr(plain, "takes_credential_key"))
+        self.assertEqual(fetched, [])
+        same = S.make_resolver(S.SameKeyAuthority("https://h.example/lists/", SAME_WHY),
+                               fetched.append, same_key=True)
+        self.assertIs(same.takes_credential_key, True)
 
 
 if __name__ == "__main__":

@@ -4653,11 +4653,15 @@ class SameKeyPrefixServeTests(unittest.TestCase):
         path, _ = _status_anchor_file(self.tmp)
         host = "https://tsl.provider.example"
         for prefix in (STATUS_PREFIX, STATUS_PREFIX + "deeper/", host + "/",
-                       host + ":443/tsl/", "https://tsl.provider.example./tsl/"):
+                       host + ":443/tsl/", host + "/TSL/",
+                       "https://tsl.provider.example./tsl/"):
             with self.subTest(prefix=prefix):
                 self.stopped(self._serve(*self._trusted(path), "--status-same-key-prefix", prefix),
                              "--status-same-key-prefix %s overlaps the status_uri_prefix of "
                              "--status-anchor %s entry 1" % (prefix, path))
+        self.stopped(self._serve(*self._trusted(path), "--status-same-key-prefix",
+                                 host + ":0443/tsl/"),
+                     "--status-same-key-prefix %s:0443/tsl/: " % host, "leading zero")
         for prefix in ("https://other.provider.example/tsl/", host + ":8443/tsl/",
                        host + "/other/", host + "/tsl-other/"):
             with self.subTest(prefix=prefix, overlaps=False):

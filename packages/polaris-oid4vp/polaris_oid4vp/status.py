@@ -323,12 +323,20 @@ def _https_parts(uri, what):
     host, colon, port = authority.partition(":")
     if colon and not port.isdigit():
         raise ValueError("%s names an empty or non-numeric port" % what)
+    # A port is 1 to 65535 with no leading zero (2026-12-10): "0443" is port 443 to a URL reader,
+    # written another way, and a reader that wraps a port above 65535 reads 65979 as 443.
+    if colon and (port.startswith("0") or int(port) > 65535):
+        raise ValueError("%s writes its port with a leading zero or above 65535" % what)
     host = host.lower()
     if not _DNS_HOST.match(host):
         raise ValueError("%s names no DNS host" % what)
     segments = split.path.split("/")
     if "." in segments or ".." in segments:
         raise ValueError("%s has a dot segment in its path" % what)
+    # An empty segment (2026-12-10): a server that merges slashes reads "//lists/" as "/lists/",
+    # so a path holding "//" names a place it is not written as.
+    if "//" in split.path:
+        raise ValueError("%s has an empty segment ('//') in its path" % what)
     if "%2f" in split.path.lower() or "%2e" in split.path.lower():
         raise ValueError("%s percent-encodes a slash or a dot in its path" % what)
     # A path is held to RFC 3986's unreserved characters and "/" (2026-12-09). An escape or a
@@ -360,12 +368,17 @@ def _under(parts, prefix):
 
 def same_place(first, second):
     """True when two prefixes' (host, port, path) name overlapping places: one host (a trailing
-    dot dropped), one port (an empty one read as 443), and either path a prefix of the other.
-    Only a startup comparison reads them this way; a URI is still compared as written."""
+    dot dropped), one port (an empty one read as 443; `_https_parts` refuses a leading zero), and
+    either path a prefix of the other compared without case (a server that ignores case reads
+    "/Lists/" as "/lists/"). Only a startup comparison reads them this way; a URI is still
+    compared as written."""
     def where(parts):
         return parts[0].rstrip("."), parts[1] or "443"
-    return where(first) == where(second) and (first[2].startswith(second[2])
-                                              or second[2].startswith(first[2]))
+
+    def path(parts):
+        return parts[2].lower()
+    return where(first) == where(second) and (path(first).startswith(path(second))
+                                              or path(second).startswith(path(first)))
 
 
 class SameKeyAuthority:
@@ -975,11 +988,17 @@ def make_resolver(authority, fetch, *, max_age_seconds=None, same_key=False):
     issuer signature, and it hands `decide_by_fetching` an `issuer_key_verify` under that key.
     Without it no key is passed on, whatever the authority would do with one.
 
-    ValueError for a `max_age_seconds` that is not None or a whole number of seconds above 0."""
+    ValueError for a `max_age_seconds` that is not None or a whole number of seconds above 0, and
+    for `same_key=True` with an authority that is not a `SameKeyAuthority`: an authority handed a
+    key may grant on it for any URI (`StatedAuthority` does), and only a `SameKeyAuthority`
+    holds its grants to a stated prefix."""
     wrong = _max_age_wrong(max_age_seconds)
     if wrong:
         raise ValueError(wrong)
     same_key = same_key is True
+    if same_key and not isinstance(authority, SameKeyAuthority):
+        raise ValueError("same_key=True hands the authority the credential's key, and only a "
+                         "SameKeyAuthority holds what it grants on it to a stated prefix")
 
     def resolve(*, uri, idx, issuer, credential_anchor=None, credential_leaf=None,
                 credential_key=None):
