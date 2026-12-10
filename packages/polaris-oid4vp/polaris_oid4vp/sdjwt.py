@@ -7,12 +7,12 @@ configuration file and knows nothing about HTTP: give it the `~`-separated prese
 wallet sent, the nonce and audience the request asked for, and the keys the issuer is trusted
 under, and it returns a verdict. Everything about transport lives next door in `verifier.py`.
 
-WHY THE REFUSALS ARE THE POINT. The OpenID Foundation conformance suite's HAIP verifier plan
-is eleven modules for SD-JWT VC, and SEVEN of them are negative: the wallet sends a
-presentation that is broken in one specific way and the verifier has to reject it. Those seven
-are scored automatically, on a 4xx, with no human in the loop. So this file is written as a
-list of the ways a presentation can be wrong, each with its own reason string, and every one
-of them has a test that builds exactly that breakage and watches it get caught.
+WHY THE REFUSALS ARE THE POINT. Of the fourteen SD-JWT VC modules of the OpenID Foundation
+conformance suite's HAIP verifier plan that the conformance drill runs, NINE are negative: the
+wallet sends a presentation that is broken in one specific way and the verifier has to reject
+it. Those nine are scored automatically, on a 4xx, with no human in the loop. So this file is
+written as a list of the ways a presentation can be wrong, each with its own reason string,
+and every one of them has a test that builds exactly that breakage and watches it get caught.
 
 The seven, and where each is caught:
 

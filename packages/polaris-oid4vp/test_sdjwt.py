@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Egor Khaklin and the Polaris contributors
-"""test_sdjwt.py -- the seven refusals the conformance suite scores, each built and caught.
+"""test_sdjwt.py -- seven of the refusals the conformance suite scores, each built and caught.
 
 ANTI-VACUITY. A verifier that refuses everything passes every negative test in this file and
 is worthless. So the first test is the positive control: this module's own wallet mints a
@@ -1287,7 +1287,7 @@ class RefusalsCoverageFoundTests(unittest.TestCase):
     """Refusals that existed with nothing exercising them, found by measuring coverage.
 
     Every one of these is a way a presentation can be wrong that the conformance plan does
-    NOT send. The plan is eleven modules; the refusal surface is wider than eleven, and the
+    NOT send. The plan is fourteen modules; the refusal surface is wider than fourteen, and the
     parts it does not reach are exactly the parts that rot unnoticed.
     """
 

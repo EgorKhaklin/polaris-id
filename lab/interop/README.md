@@ -224,7 +224,7 @@ spec section it cites:
   JSON**, and under HAIP **a `redirect_uri` in that response body** (HAIP-5.1). For
   `direct_post.jwt` the POST body is an encrypted JWT that has to be decrypted first.
 - Then the actual verification: SD-JWT VC issuer signature, disclosure digests, and the key
-  binding JWT's signature, `nonce`, `aud` and `iat`, which is what the seven negative tests
+  binding JWT's signature, `nonce`, `aud` and `iat`, which is what seven of the negative tests
   attack one at a time.
 
 The happy flow issues an SD-JWT VC with `vct` of `urn:eudi:pid:1`, the EUDI ARF 1.8 PID
@@ -330,8 +330,9 @@ because the bridge, the drill and the design doc exist and SD-JWT VC is zero fil
 
 `packages/polaris-oid4vp` is the verifier this assessment was scoping: SD-JWT VC verification,
 ECDH-ES response decryption, the signed request object, and a two-endpoint HTTPS listener that
-answers 200 or 4xx. It runs the whole plan clean, 11 of 11 modules, with the seven negative ones
-scored automatically by the suite. The result is in [`lab/EXTERNAL-NOUNS.md`](../EXTERNAL-NOUNS.md),
+answers 200 or 4xx. It ran the whole plan as it stood on 2026-09-14 clean, 11 of 11 modules,
+with the seven negative ones scored automatically by the suite. The result is in
+[`lab/EXTERNAL-NOUNS.md`](../EXTERNAL-NOUNS.md),
 where it belongs; it is a local unpublished run against the OpenID Foundation's own software.
 
 The certification run (2026-09-24) used the hosted instance, one plan (`7hXWngaA7f0QO`), and the

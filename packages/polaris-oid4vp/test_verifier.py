@@ -2,11 +2,11 @@
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 """test_verifier.py -- the seven refusals as HTTP status codes, which is how they are scored.
 
-`test_sdjwt.py` proves the verifier NOTICES each of the conformance plan's seven negative
-cases. This file proves the noticing reaches the wire, because that is what the plan actually
+`test_sdjwt.py` proves the verifier NOTICES seven of the conformance plan's negative cases.
+This file proves the noticing reaches the wire, because that is what the plan actually
 measures: a negative module passes when the verifier answers **4xx**, and a verifier that
-notices a forged presentation and returns 200 anyway fails all seven at once while every unit
-test stays green.
+notices a forged presentation and returns 200 anyway gets the automatic pass on none of them
+while every unit test stays green.
 
 So the wallet here is a full one. It fetches the request object, reads the nonce and the
 encryption key out of it the way a real wallet does, mints a presentation, encrypts it to
