@@ -4,19 +4,16 @@
 # OID4VCgo's own OpenID4VP wallet harness presents an x5c-signed SD-JWT VC to polaris-oid4vp,
 # then three controls.
 #
-# The wallet is cmd/conformance-wallet-vp from github.com/idfoundry/oid4vcgo, the binary its
-# author certified with against the OpenID Foundation's wallet test plan. It is built here, at a
-# pinned version, inside the official Go image, and run in a container given no trust for the
+# The wallet is cmd/conformance-wallet-vp from OID4VCgo, the binary its author certified with
+# against the OpenID Foundation's wallet test plan. It is built here, at a release this script
+# lists with its checksum, inside the official Go image, and run in a container given no trust for the
 # verifier's TLS listener: keygen's listener certificate is self-signed, and the wallet presents
 # without it (measured 2026-09-30), so it does not validate it; from v0.22.0 it says so when it
 # starts. It issues its own fixture credential with an x5c chain under a CA this script
 # generates, and polaris-oid4vp is told to trust that CA (--issuer-trust-anchor).
 #
 #   lab/interop/oid4vcgo/run.sh                                  # OID4VCgo v0.12.0
-#   OID4VCGO_VERSION=v0.19.0 lab/interop/oid4vcgo/run.sh
-#   OID4VCGO_VERSION=v0.22.0 lab/interop/oid4vcgo/run.sh         # also checks the verifier's chain
-#   OID4VCGO_VERSION=v0.23.0 lab/interop/oid4vcgo/run.sh         # and holds its leaf to HAIP
-#   OID4VCGO_VERSION=latest lab/interop/oid4vcgo/run.sh          # the newest release
+#   OID4VCGO_VERSION=v0.100.0 lab/interop/oid4vcgo/run.sh        # also checks the verifier's chain
 #   OID4VCGO_BIN=/path/to/conformance-wallet-vp lab/interop/oid4vcgo/run.sh   # a prebuilt binary
 #   OID4VCGO_SRC=/path/to/a/checkout lab/interop/oid4vcgo/run.sh  # built from that module
 #
@@ -52,12 +49,50 @@ elif [ -n "$WALLET_SRC" ]; then
     echo "OID4VCGO_SRC=$WALLET_SRC: no cmd/conformance-wallet-vp in it" >&2; exit 2; }
   WALLET_SRC="$(cd "$WALLET_SRC" && pwd)"
 fi
-PY_FOR_LATEST="${PYTHON:-python3}"
+# The releases this walk installs: version, module path, and the two lines sum.golang.org records
+# for it (read 2026-12-10, log records 65008195 and 73210094). v0.12.0 is the release the OpenID
+# Foundation lists, under the path it was published at; from v0.99.0 the module's path is
+# go.idfoundry.dev/oid4vcgo. Any other version or a branch is refused before anything is
+# fetched, and the download's own checksums must equal these before the wallet is built.
+#
+# One exception, for OID4VCgo's own CI, which runs this script with OID4VCGO_VERSION=latest to test
+# its newest release: `latest` is read from the Go module proxy at go.idfoundry.dev/oid4vcgo only
+# (the module path is fixed, never read from the answer), and is used only when the proxy names the project's own repository,
+# https://gitlab.com/idfoundry/oid4vcgo.git, and a plain vX.Y.Z. A version so resolved that the
+# table does not list is said to be unlisted, and the checksum database alone checks it.
+LATEST_ORIGIN=https://gitlab.com/idfoundry/oid4vcgo.git
+UNLISTED=""
 if [ -z "$WALLET_BIN$WALLET_SRC" ] && [ "$VERSION" = latest ]; then
-  # The newest release as the Go module proxy states it, so the rest of the walk, which reads the
-  # version, sees a real one.
-  VERSION="$(curl -fsSL https://proxy.golang.org/github.com/idfoundry/oid4vcgo/@latest \
-    | "$PY_FOR_LATEST" -c 'import json, sys; print(json.load(sys.stdin)["Version"])')"
+  latest=$(curl -fsSL https://proxy.golang.org/go.idfoundry.dev/oid4vcgo/@latest) || {
+    echo "OID4VCGO_VERSION=latest: the Go module proxy's latest for go.idfoundry.dev/oid4vcgo could not be read" >&2
+    exit 2; }
+  resolved=$(printf '%s' "$latest" | sed -n 's/^{"Version":"\([^"]*\)".*/\1/p')
+  origin=$(printf '%s' "$latest" | sed -n 's/.*"Origin":{[^}]*"URL":"\([^"]*\)".*/\1/p')
+  vcs=$(printf '%s' "$latest" | sed -n 's/.*"Origin":{[^}]*"VCS":"\([^"]*\)".*/\1/p')
+  if [ "$vcs" != git ] || [ "$origin" != "$LATEST_ORIGIN" ] || ! [[ "$resolved" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+    echo "OID4VCGO_VERSION=latest: the proxy names version '$resolved' from $vcs '$origin', not a release from $LATEST_ORIGIN" >&2
+    exit 2
+  fi
+  VERSION="$resolved" UNLISTED="$resolved"
+fi
+RELEASES='v0.12.0 github.com/idfoundry/oid4vcgo h1:0S48shym0HCNkh95aBA9W+v3r5daoOVG858PX3B7RrQ= h1:owtYyCKR0Wo0KgGkgeljY5F1u1P50/dpadwlFCRe9bk=
+v0.100.0 go.idfoundry.dev/oid4vcgo h1:206f6Pb/H3B1vdtJGCK7SxHDDyBPBQ7GnPVKdks7LO8= h1:QMylf2Q/BYBqc69cnG55SI+DnNpYlm5sQsfoTy3IUdg='
+MODULE="" SUM="" GOMOD_SUM=""
+while read -r v m s g; do
+  if [ "$v" = "$VERSION" ]; then MODULE="$m" SUM="$s" GOMOD_SUM="$g"; fi
+done <<EOF
+$RELEASES
+EOF
+if [ -n "$UNLISTED" ] && [ -z "$MODULE" ]; then
+  MODULE=go.idfoundry.dev/oid4vcgo
+  echo "unlisted version $UNLISTED, resolved from latest; sum.golang.org alone checks it"
+elif [ -n "$UNLISTED" ]; then
+  echo "listed version $UNLISTED, resolved from latest; its checksums are compared with the table's"
+  UNLISTED=""
+fi
+if [ -z "$WALLET_BIN$WALLET_SRC" ] && [ -z "$MODULE" ]; then
+  echo "OID4VCGO_VERSION=$VERSION: name a release this walk lists (v0.12.0 or v0.100.0)" >&2
+  exit 2
 fi
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # A clone's own package is the default, so a run tests the tree; POLARIS_OID4VP overrides it, and
@@ -90,7 +125,7 @@ elif [ -n "$WALLET_SRC" ]; then
   [ -n "$(git -C "$WALLET_SRC" status --porcelain 2>/dev/null || true)" ] && SRC_COMMIT="$SRC_COMMIT, with uncommitted changes"
   echo "wallet     source $WALLET_SRC, commit $SRC_COMMIT, cmd/conformance-wallet-vp built with go build"
 else
-  echo "wallet     github.com/idfoundry/oid4vcgo $VERSION, cmd/conformance-wallet-vp"
+  echo "wallet     $MODULE $VERSION, cmd/conformance-wallet-vp"
 fi
 echo "verifier   $PKG, built as a wheel; its dependencies by hash"
 mkdir -p "$WORK" && cd "$WORK"
@@ -122,7 +157,10 @@ case "$RESULT_HELP" in  # captured: grep -q at the end of a pipe can trip pipefa
 esac
 
 # The wallet, built at exactly $VERSION for the container's own architecture inside the official
-# Go image. `go install pkg@version` pins the module version with no go.mod of our own.
+# Go image. `go install pkg@version` pins the module version with no go.mod of our own. The module
+# is read from the Go module proxy only (GOPROXY without `direct`), the checksum database stays on,
+# and `go mod download` must report the two checksums listed above before `go install` runs. Both
+# share one module cache ($WORK/gomodcache), so the install builds the download that was checked.
 # GOTOOLCHAIN=auto: a release needing a newer Go than a cached image holds (v0.39.0: 1.26.9) fetches it.
 # OID4VCGO_BIN is copied in as is; it runs in alpine, so it must be a static Linux binary.
 # OID4VCGO_SRC is built the same way from the checkout, mounted read-only; -buildvcs=false, since
@@ -134,8 +172,19 @@ elif [ -n "$WALLET_SRC" ]; then
     "$GO_IMAGE" go build -buildvcs=false -o /out/conformance-wallet-vp ./cmd/conformance-wallet-vp
   mv "$WORK/conformance-wallet-vp" "$WORK/wallet"
 else
-  docker run --rm -v "$WORK:/out" -e CGO_ENABLED=0 -e GOBIN=/out -e GOTOOLCHAIN=auto "$GO_IMAGE" \
-    go install "github.com/idfoundry/oid4vcgo/cmd/conformance-wallet-vp@$VERSION"
+  mkdir -p "$WORK/gomodcache"
+  GO_ENV=(-v "$WORK/gomodcache:/go/pkg/mod" -e CGO_ENABLED=0 -e GOTOOLCHAIN=auto
+          -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org
+          -e "GOFLAGS=-mod=readonly -modcacherw")
+  docker run --rm "${GO_ENV[@]}" "$GO_IMAGE" go mod download -json "$MODULE@$VERSION" > "$WORK/download.json"
+  got_sum=$(sed -n 's/^[[:space:]]*"Sum": "\(.*\)",*$/\1/p' "$WORK/download.json")
+  got_gomod=$(sed -n 's/^[[:space:]]*"GoModSum": "\(.*\)",*$/\1/p' "$WORK/download.json")
+  if [ -z "$UNLISTED" ] && { [ "$got_sum" != "$SUM" ] || [ "$got_gomod" != "$GOMOD_SUM" ]; }; then
+    echo "$MODULE@$VERSION: the download's checksums ($got_sum, $got_gomod) are not the ones listed ($SUM, $GOMOD_SUM)" >&2
+    exit 2
+  fi
+  docker run --rm -v "$WORK:/out" -e GOBIN=/out "${GO_ENV[@]}" "$GO_IMAGE" \
+    go install "$MODULE/cmd/conformance-wallet-vp@$VERSION"
   mv "$WORK/conformance-wallet-vp" "$WORK/wallet"
 fi
 

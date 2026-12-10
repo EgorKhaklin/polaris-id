@@ -12,8 +12,10 @@ records every call, "builds" a wallet that carries a token from what it was buil
 records its token and arguments, then exits 3, so the harness stops at the wallet's start.
 """
 import hashlib
+import json
 import os
 import pathlib
+import re
 import shutil
 import socket
 import stat
@@ -30,7 +32,7 @@ REAL_PY = sys.executable
 # Records its argv (one call per line, fields split by \x1f); emulates the two builds and the
 # wallet container.
 FAKE_DOCKER = r'''#!%(py)s
-import os, re, sys
+import json, os, re, sys
 args = sys.argv[1:]
 work = os.environ["WORK"]
 with open(os.path.join(work, "docker.argv"), "a") as f:
@@ -46,10 +48,15 @@ def wallet(token):
         f.write(WALLET %% token)
     os.chmod(p, 0o755)
 WALLET = %(wallet)r
+SUMS = %(sums)r
 if args[:1] == ["run"] and "go" in args:
     assert any(a.startswith("golang:1.26@sha256:") for a in args), args  # the Go image, by digest
     go = args[args.index("go"):]
-    if go[1] == "install":
+    if go[1] == "mod":
+        sums = json.loads(os.environ.get("FAKE_GO_SUMS") or "null") or SUMS
+        path, _, version = go[-1].partition("@")
+        print(json.dumps(dict({"Path": path, "Version": version}, **sums.get(go[-1], {})), indent="\t"))
+    elif go[1] == "install":
         wallet("INSTALLED " + go[-1])
     elif go[1] == "build":
         wd = args[args.index("-w") + 1]
@@ -62,6 +69,17 @@ if args[:2] == ["run", "-d"]:
     os.execv(os.path.join(mounts["/w"], "wallet"), [args[i + 1]] + args[i + 2:])
 sys.exit(0)
 '''
+
+# The two lines sum.golang.org records for each release run.sh lists, read independently of run.sh
+# (2026-12-10, log records 65008195 and 73210094).
+SUMS = {
+    "github.com/idfoundry/oid4vcgo@v0.12.0": {
+        "Sum": "h1:0S48shym0HCNkh95aBA9W+v3r5daoOVG858PX3B7RrQ=",
+        "GoModSum": "h1:owtYyCKR0Wo0KgGkgeljY5F1u1P50/dpadwlFCRe9bk="},
+    "go.idfoundry.dev/oid4vcgo@v0.100.0": {
+        "Sum": "h1:206f6Pb/H3B1vdtJGCK7SxHDDyBPBQ7GnPVKdks7LO8=",
+        "GoModSum": "h1:QMylf2Q/BYBqc69cnG55SI+DnNpYlm5sQsfoTy3IUdg="},
+}
 
 # A wallet: writes its token and argv to $WORK/wallet.ran, then exits 3.
 WALLET = '#!/bin/sh\nprintf "%%s\\n" "%s" "$@" > "$WORK/wallet.ran"\nexit 3\n'
@@ -116,8 +134,11 @@ class WalletInputs(unittest.TestCase):
             "Metadata-Version: 2.1\nName: polaris-oid4vp\nVersion: 0.0.0\n")
         bindir = self.tmp / "bin"
         bindir.mkdir()
-        write_exec(bindir / "docker", FAKE_DOCKER % {"py": REAL_PY, "wallet": WALLET})
-        write_exec(bindir / "curl", "#!/bin/sh\nexit 99\n")  # no network: `latest` would fetch
+        write_exec(bindir / "docker", FAKE_DOCKER % {"py": REAL_PY, "wallet": WALLET, "sums": SUMS})
+        # No network: curl answers FAKE_LATEST as the proxy's @latest, records its arguments, and
+        # fails (exit 99) when the test gives no answer.
+        write_exec(bindir / "curl", '#!/bin/sh\nprintf "%s\\n" "$*" >> "$WORK/curl.argv"\n'
+                                    '[ -n "$FAKE_LATEST" ] || exit 99\nprintf "%s" "$FAKE_LATEST"\n')
         write_exec(stubs / "python", FAKE_PYTHON % {"stubs": stubs})
         write_exec(stubs / "vpython", VPYTHON % {"stubs": stubs, "py": REAL_PY})
         write_exec(stubs / "pip", "#!/bin/sh\nexit 0\n")
@@ -132,6 +153,11 @@ class WalletInputs(unittest.TestCase):
                    PYTHON=str(stubs / "python"), POLARIS_OID4VP="polaris-oid4vp",
                    PORT=str(free_port()), WALLET_PORT=str(free_port()))
         self.env = env
+
+    def fresh_work(self):
+        """An empty $WORK, so each subtest's run starts as a first run does."""
+        shutil.rmtree(self.work)
+        self.work.mkdir()
 
     def run_sh(self, **extra):
         r = subprocess.run(["bash", str(RUN)], env=dict(self.env, **extra), capture_output=True,
@@ -185,16 +211,20 @@ class WalletInputs(unittest.TestCase):
         r = self.run_sh()
         self.stopped_at_the_wallet(r)
         pkg = "github.com/idfoundry/oid4vcgo/cmd/conformance-wallet-vp@v0.12.0"
-        self.assertEqual([c[c.index("go"):] for c in self.builds()], [["go", "install", pkg]])
+        self.assertEqual([c[c.index("go"):] for c in self.builds()],
+                         [["go", "mod", "download", "-json", "github.com/idfoundry/oid4vcgo@v0.12.0"],
+                          ["go", "install", pkg]])
         self.assertEqual(self.wallet_ran(), "INSTALLED " + pkg)
         self.assertIn("\nwallet     github.com/idfoundry/oid4vcgo v0.12.0, "
                       "cmd/conformance-wallet-vp\n", r.stdout)
 
     def test_version_is_the_one_installed(self):
-        r = self.run_sh(OID4VCGO_VERSION="v0.19.0")
+        r = self.run_sh(OID4VCGO_VERSION="v0.100.0")
         self.stopped_at_the_wallet(r)
-        pkg = "github.com/idfoundry/oid4vcgo/cmd/conformance-wallet-vp@v0.19.0"
+        pkg = "go.idfoundry.dev/oid4vcgo/cmd/conformance-wallet-vp@v0.100.0"
         self.assertEqual(self.wallet_ran(), "INSTALLED " + pkg)
+        self.assertIn("\nwallet     go.idfoundry.dev/oid4vcgo v0.100.0, "
+                      "cmd/conformance-wallet-vp\n", r.stdout)
 
     def test_bin_is_the_wallet_that_runs(self):
         token = uuid.uuid4().hex
@@ -264,6 +294,167 @@ class WalletInputs(unittest.TestCase):
         shutil.rmtree(src / "cmd")
         self.refused("OID4VCGO_SRC=%s: no cmd/conformance-wallet-vp in it" % src,
                      OID4VCGO_SRC=str(src))
+
+    # -- the wallet is a named release, read from the module proxy only
+
+    def test_a_version_that_is_not_a_named_release_is_refused(self):
+        """`latest`, a branch, a partial version or a release run.sh does not list would install
+        whatever the module's host serves that day; each stops the run (exit 2) before anything is
+        fetched, built or run."""
+        for version in ("LATEST", "main", "master", "v0.98", "0.98.0", "v0.98.0-rc.1", "v0.98.0",
+                        "v0.19.0", "v0.100.1", "v0.12.0 github.com/idfoundry/oid4vcgo",
+                        "v0.98.0 ", " v0.98.0", "v0.98.0\nv0.12.0", "v0.98.0\n"):
+            with self.subTest(version=version):
+                self.refused("OID4VCGO_VERSION=%s: name a release this walk lists" % version,
+                             OID4VCGO_VERSION=version)
+
+    def test_the_install_reads_the_module_proxy_only_with_the_checksum_database_on(self):
+        for version in ("v0.12.0", "v0.100.0"):
+            with self.subTest(version=version):
+                self.fresh_work()
+                r = self.run_sh(OID4VCGO_VERSION=version)
+                self.stopped_at_the_wallet(r)
+                calls = self.builds()
+                self.assertEqual(len(calls), 2, calls)
+                for call in calls:
+                    env = [call[i + 1] for i, a in enumerate(call[:-1]) if a == "-e"]
+                    self.assertEqual([e for e in env if e.startswith("GOPROXY=")],
+                                     ["GOPROXY=https://proxy.golang.org"], "one GOPROXY, no direct")
+                    self.assertIn("GOSUMDB=sum.golang.org", env)
+                    for name in ("GONOSUMDB", "GOPRIVATE", "GOINSECURE", "GONOPROXY", "GONOSUMCHECK"):
+                        self.assertFalse([e for e in env if e.startswith(name + "=")], name)
+                    self.assertFalse([e for e in env if "insecure" in e.lower()], env)
+                mounts = [[c[i + 1] for i, a in enumerate(c[:-1]) if a == "-v" and c[i + 1].endswith(":/go/pkg/mod")]
+                          for c in calls]
+                self.assertEqual(mounts[0], ["%s/gomodcache:/go/pkg/mod" % self.work], calls)
+                self.assertEqual(mounts[0], mounts[1], "the install builds the download that was checked")
+
+    # -- OID4VCgo's own CI: `latest`, from the project's own repository only
+
+    LATEST_URL = "https://proxy.golang.org/go.idfoundry.dev/oid4vcgo/@latest"
+
+    def latest(self, version="v0.101.0", vcs="git", url="https://gitlab.com/idfoundry/oid4vcgo.git"):
+        return json.dumps({"Version": version, "Time": "2026-12-10T00:00:00Z",
+                           "Origin": {"VCS": vcs, "URL": url, "Hash": "0" * 40,
+                                      "Ref": "refs/tags/" + version}}, separators=(",", ":"))
+
+    def curl_calls(self):
+        p = self.work / "curl.argv"
+        return p.read_text().splitlines() if p.exists() else []
+
+    def test_latest_from_the_projects_own_repository_runs_and_says_it_is_unlisted(self):
+        r = self.run_sh(OID4VCGO_VERSION="latest", FAKE_LATEST=self.latest())
+        self.stopped_at_the_wallet(r)
+        self.assertEqual(self.curl_calls(), ["-fsSL " + self.LATEST_URL])
+        pkg = "go.idfoundry.dev/oid4vcgo/cmd/conformance-wallet-vp@v0.101.0"
+        self.assertEqual(self.wallet_ran(), "INSTALLED " + pkg)
+        self.assertIn("unlisted version v0.101.0, resolved from latest; sum.golang.org alone checks it\n",
+                      r.stdout)
+        self.assertIn("\nwallet     go.idfoundry.dev/oid4vcgo v0.101.0, cmd/conformance-wallet-vp\n", r.stdout)
+
+    def test_latest_that_the_table_lists_is_compared_with_the_table(self):
+        r = self.run_sh(OID4VCGO_VERSION="latest", FAKE_LATEST=self.latest("v0.100.0"))
+        self.stopped_at_the_wallet(r)
+        self.assertIn("listed version v0.100.0, resolved from latest", r.stdout)
+        self.assertNotIn("unlisted", r.stdout)
+        self.fresh_work()
+        changed = dict(SUMS["go.idfoundry.dev/oid4vcgo@v0.100.0"],
+                       Sum="h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+        r = self.run_sh(OID4VCGO_VERSION="latest", FAKE_LATEST=self.latest("v0.100.0"),
+                        FAKE_GO_SUMS=json.dumps({"go.idfoundry.dev/oid4vcgo@v0.100.0": changed}))
+        self.assertEqual(r.returncode, 2, self.out)
+        self.assertEqual([c[c.index("go") + 1] for c in self.builds()], ["mod"])
+
+    def test_latest_is_refused_unless_the_projects_own_repository_names_a_release(self):
+        cases = {
+            "another host": self.latest(url="https://example.org/idfoundry/oid4vcgo.git"),
+            "a trailing slash": self.latest(url="https://gitlab.com/idfoundry/oid4vcgo.git/"),
+            "a longer URL": self.latest(url="https://gitlab.com/idfoundry/oid4vcgo.git.example"),
+            "no .git": self.latest(url="https://gitlab.com/idfoundry/oid4vcgo"),
+            "another VCS": self.latest(vcs="hg"),
+            "no Origin": json.dumps({"Version": "v0.101.0"}, separators=(",", ":")),
+            "a pre-release": self.latest(version="v0.101.0-rc.1"),
+            "a pseudo-version": self.latest(version="v0.0.0-20261210000000-000000000000"),
+            "no Version": json.dumps({"Origin": {"VCS": "git",
+                                     "URL": "https://gitlab.com/idfoundry/oid4vcgo.git"}}),
+            "no answer": "",
+        }
+        for label, answer in cases.items():
+            with self.subTest(answer=label):
+                self.fresh_work()
+                self.refused("OID4VCGO_VERSION=latest: the", OID4VCGO_VERSION="latest",
+                             FAKE_LATEST=answer)
+                self.assertEqual(self.curl_calls(), ["-fsSL " + self.LATEST_URL])
+
+    def test_a_download_whose_checksums_differ_stops_before_the_build(self):
+        good = SUMS["github.com/idfoundry/oid4vcgo@v0.12.0"]
+        other = "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        for label, sums in (("the module's", dict(good, Sum=other)),
+                            ("its go.mod's", dict(good, GoModSum=other)),
+                            ("none", {})):
+            with self.subTest(changed=label):
+                self.fresh_work()
+                r = self.run_sh(FAKE_GO_SUMS=json.dumps(
+                    {"github.com/idfoundry/oid4vcgo@v0.12.0": sums}))
+                self.assertEqual(r.returncode, 2, self.out)
+                self.assertIn("github.com/idfoundry/oid4vcgo@v0.12.0: the download's checksums", r.stderr)
+                self.assertEqual([c[c.index("go") + 1] for c in self.builds()], ["mod"],
+                                 "go install ran after a checksum that is not the listed one")
+                self.assertFalse((self.work / "wallet.ran").exists(), self.out)
+
+
+class PinnedElsewhere(unittest.TestCase):
+    """The other places an OID4VCgo module is chosen: the canary's matrix and Dependabot."""
+
+    ROOT = HERE.parent.parent.parent
+
+    def releases(self):
+        text = (self.ROOT / "lab/interop/oid4vcgo/run.sh").read_text()
+        found = re.findall(r"(?ms)^RELEASES='(.*?)'$", text)
+        self.assertEqual(len(found), 1, "run.sh's RELEASES table moved")
+        rows = [ln.split() for ln in found[0].splitlines()]
+        self.assertTrue(rows and all(len(r) == 4 for r in rows), rows)
+        return rows
+
+    def test_the_table_is_the_checksum_logs(self):
+        rows = self.releases()
+        self.assertEqual({"%s@%s" % (m, v): {"Sum": s, "GoModSum": g} for v, m, s, g in rows}, SUMS)
+
+    def test_the_canary_runs_exactly_the_tables_releases(self):
+        text = (self.ROOT / ".github/workflows/wallet-canary.yml").read_text()
+        job = text.split("\n  oid4vcgo:\n", 1)
+        self.assertEqual(len(job), 2, "no oid4vcgo job in wallet-canary.yml")
+        block = re.split(r"\n  [A-Za-z0-9_-]+:\n", job[1], maxsplit=1)[0]
+        found = re.findall(r"(?m)^\s+version:\s*\[([^\]]*)\]\s*$", block)
+        self.assertEqual(len(found), 1, "the oid4vcgo job's version list moved: " + block[:400])
+        versions = [v.strip() for v in found[0].split(",")]
+        self.assertEqual(sorted(versions), sorted(r[0] for r in self.releases()))
+        self.assertNotIn("OID4VCGO_BIN", block)
+        self.assertNotIn("OID4VCGO_SRC", block)
+
+    def test_no_workflow_of_ours_runs_latest(self):
+        """`latest` is for OID4VCgo's own CI; every workflow here runs a release the table lists."""
+        flows = sorted((self.ROOT / ".github" / "workflows").glob("*.yml"))
+        self.assertTrue(flows)
+        for flow in flows:
+            text = flow.read_text()
+            for line in text.splitlines():
+                if "OID4VCGO_VERSION" in line:
+                    self.assertFalse("latest" in line, "%s: %s" % (flow.name, line))
+
+    def test_dependabot_moves_no_idfoundry_module(self):
+        text = (self.ROOT / ".github/dependabot.yml").read_text()
+        entries = re.split(r"(?m)^  - (?=package-ecosystem:)", text)[1:]
+        gomod = [e for e in entries if re.match(r"package-ecosystem:\s*gomod\b", e)]
+        self.assertEqual(len(gomod), 1, "expected one gomod entry")
+        ignored = re.findall(r'(?m)^\s+- dependency-name:\s*"([^"]+)"', gomod[0])
+        self.assertIn("github.com/idfoundry/*", ignored)
+        self.assertIn("go.idfoundry.dev/*", ignored)
+        witness = (self.ROOT / "lab/interop/mdoc/witness-oid4vcgo/go.mod").read_text()
+        pins = re.findall(r"(?m)^\s*github\.com/idfoundry/(\S+)\s+(\S+)", witness)
+        self.assertTrue(pins, "the witness requires no idfoundry module")
+        for module, version in pins:
+            self.assertRegex(version, r"^v[0-9]+[.][0-9]+[.][0-9]+$", module)
 
 
 if __name__ == "__main__":

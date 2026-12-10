@@ -82,10 +82,13 @@ through intermediate CAs, gives the same with v0.23.0.
 ## Run it
 
     lab/interop/oid4vcgo/run.sh                                   # v0.12.0, the certified release
-    OID4VCGO_VERSION=v0.19.0 lab/interop/oid4vcgo/run.sh
-    OID4VCGO_VERSION=v0.22.0 lab/interop/oid4vcgo/run.sh          # adds control (d)
-    OID4VCGO_VERSION=latest lab/interop/oid4vcgo/run.sh           # the newest release
+    OID4VCGO_VERSION=v0.100.0 lab/interop/oid4vcgo/run.sh         # adds control (d)
     POLARIS_OID4VP=polaris-oid4vp lab/interop/oid4vcgo/run.sh     # the newest PyPI release
+
+`run.sh` installs the releases it lists, each with the checksums sum.golang.org records for it; a
+release is added there, by hand, before this repository's workflows run it. For OID4VCgo's own CI,
+`OID4VCGO_VERSION=latest` takes the newest release the Go module proxy names from
+`gitlab.com/idfoundry/oid4vcgo`, and says when it is not one the table lists.
 
 It installs the verifier from this repository into a fresh venv, its dependencies by hash from
 [`../requirements.txt`](../requirements.txt) and, since it builds the verifier from the tree, the
