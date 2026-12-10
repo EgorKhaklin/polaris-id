@@ -71,8 +71,9 @@ updates:
           - "minor"
           - "patch"
 
-  # The package's Python 3.9 job's cbor2 (py39/requirements.txt, hash-pinned by hand: cbor2 has no
-  # dependencies), which test_mdoc builds its fixtures with. The job runs the suites on the oldest
+  # The package's Python 3.9 job's cbor2, which test_mdoc builds its fixtures with, and cryptography
+  # (py39/requirements.txt, hash-pinned by hand: cbor2 has no dependencies, and cryptography's come
+  # from lab/interop/requirements.txt, installed first). The job runs the suites on the oldest
   # Python the package declares, so this set stays on releases that install there.
   - package-ecosystem: pip
     directory: /packages/polaris-oid4vp/py39
@@ -113,6 +114,25 @@ updates:
       prefix: deps
     groups:
       pip-packages-polaris-oid4vp-examples-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # The cryptography CI tests polaris-oid4vp under (packages/polaris-oid4vp/ci), compiled by
+  # pip-compile from requirements.in: the release a stranger's pip install gets.
+  - package-ecosystem: pip
+    directory: /packages/polaris-oid4vp/ci
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    groups:
+      pip-packages-polaris-oid4vp-ci-minor-patch:
         update-types:
           - "minor"
           - "patch"
