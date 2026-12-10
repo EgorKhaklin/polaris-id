@@ -1238,6 +1238,23 @@ class OnlyRefuseTests(unittest.TestCase):
             self.assertEqual(self.lab_record["checks"]["L7"]["outcome"], "refused")
 
 
+class CredentialKeyTests(Base):
+    def test_the_parent_holding_a_credential_key_still_reaches_the_labs_resolver(self):
+        """The parent hands the credential's own key only to a resolver that declares takes_credential_key. The lab's
+        resolver does not, so with a key in hand the parent still calls it with uri, idx and issuer, and the lab's own
+        refusal is the answer (no credential judged under a pinned DID here), not a resolver error."""
+        verifier = self.w.verifier
+        for name in ("l13", "l13_answer", "credential"):
+            if hasattr(verifier._local, name):
+                delattr(verifier._local, name)
+        payload = {"status": {"status_list": {"uri": "https://%s/statuslist/1" % F.STATUS_HOST, "idx": 3}}}
+        answer = sdjwt._revocation_answer(payload, verifier._status_resolver, "did:example:issuer", None,
+                                          F.new_key().public_key())
+        self.assertNotEqual(answer.get("state"), sdjwt.UNREACHABLE, answer)
+        self.assertEqual(verifier._local.l13_answer["code"], "no_authority", answer)
+        self.assertEqual(verifier._local.l13["outcome"], "refused", answer)
+
+
 class PinTests(unittest.TestCase):
     """The members of the package the subclass leans on, and the one thing it must not change."""
 
@@ -1279,8 +1296,14 @@ class PinTests(unittest.TestCase):
         answer_source = inspect.getsource(sdjwt._revocation_answer)
         self.assertIn('resolver(uri=ref["uri"], idx=ref["idx"], issuer=issuer, **extra)', answer_source)
         self.assertIn('if getattr(resolver, "takes_credential_anchor", False) is True else {})', answer_source)
-        self.assertIn("_revocation_answer(payload, resolver, issuer, certified)", inspect.getsource(sdjwt._revocation_state))
+        # the credential's own key goes only to a resolver that declares takes_credential_key, which the
+        # lab's does not: it judges a status list by the pinned DID's keys, never by the credential's
+        self.assertIn('if getattr(resolver, "takes_credential_key", False) is True:', answer_source)
+        self.assertIn('extra["credential_key"] = credential_key', answer_source)
+        self.assertIn("_revocation_answer(payload, resolver, issuer, certified, credential_key)",
+                      inspect.getsource(sdjwt._revocation_state))
         self.assertFalse(hasattr(sv.SwiyuVerifier._status_resolver, "takes_credential_anchor"))
+        self.assertFalse(hasattr(sv.SwiyuVerifier._status_resolver, "takes_credential_key"))
         self.assertEqual(names(sv.SwiyuVerifier._status_resolver), ["self", "uri", "idx", "issuer"])
         # the response path the lab sits in front of: it decrypts, then asks _single_presentation
         source = inspect.getsource(Verifier.handle_direct_post)
