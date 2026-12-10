@@ -236,6 +236,24 @@ def _takes_credential_anchor(callable_):
     return getattr(callable_, "takes_credential_anchor", False) is True
 
 
+def _takes_credential_key(callable_):
+    """True only when `callable_` declares `takes_credential_key = True`: the resolver that is
+    handed the key that verified the credential's issuer signature. Any other is never handed it,
+    because an authority given a key grants on it (`StatedAuthority` grants SAME_KEY for any URI
+    once it holds one), so handing it by default would widen every existing deployment."""
+    return getattr(callable_, "takes_credential_key", False) is True
+
+
+def _same_key_verify(credential_key):
+    """The verify callable of a same-key grant: ES256 under `credential_key`, the one key that
+    verified the credential's issuer signature, and no key the status list token brings in its
+    own header (`x5c`, `jwk`, `kid`)."""
+    def verify(signing_input, signature, header):
+        return (isinstance(header, dict) and header.get("alg") == "ES256"
+                and sdjwt._verify_es256(credential_key, signing_input, signature))
+    return verify
+
+
 class StatedAuthority:
     """An explicit table: who may publish status for whom, and on whose say-so.
 
@@ -323,6 +341,71 @@ def _https_parts(uri, what):
                              "'_', '~' and '/' only, because an escape or a parameter may be read "
                              "two ways" % (what, character))
     return host, port, split.path
+
+
+def _prefix_parts(status_uri_prefix, what):
+    """`_https_parts` of a stated prefix, whose path must also end in "/" (so "/lists" cannot
+    admit "/lists-other"). ValueError naming the rule it breaks."""
+    prefix = _https_parts(status_uri_prefix, what)
+    if not prefix[2].endswith("/"):
+        raise ValueError("%s's path does not end in /" % what)
+    return prefix
+
+
+def _under(parts, prefix):
+    """True when a status URI's (host, port, path) is under a prefix's: the same host and port,
+    written alike, and a path that begins with the prefix's."""
+    return parts[0] == prefix[0] and parts[1] == prefix[1] and parts[2].startswith(prefix[2])
+
+
+def same_place(first, second):
+    """True when two prefixes' (host, port, path) name overlapping places: one host (a trailing
+    dot dropped), one port (an empty one read as 443), and either path a prefix of the other.
+    Only a startup comparison reads them this way; a URI is still compared as written."""
+    def where(parts):
+        return parts[0].rstrip("."), parts[1] or "443"
+    return where(first) == where(second) and (first[2].startswith(second[2])
+                                              or second[2].startswith(first[2]))
+
+
+class SameKeyAuthority:
+    """Status lists under one stated https prefix, each counted only when it verifies under the
+    exact key that verified the credential's issuer signature (the status-list draft, 11.3: the
+    Status Issuer MAY reuse the credential issuer's key when they are one entity).
+
+    An operator opts into it by stating the prefix and why. The prefix is the trust anchor: a
+    holder of the issuer's key can sign any list, and can put a `uri` anywhere in a credential,
+    but cannot make a URI fall under this prefix. A URI that `_https_parts` refuses, or that is
+    under another host, another port or another path, is refused before anything is fetched, and
+    so is any URI when no credential key reached the authority.
+    """
+
+    def __init__(self, status_uri_prefix, why):
+        if not why:
+            raise ValueError("a same-key prefix needs a reason; an entry nobody can explain is "
+                             "not a trust decision")
+        self.prefix = _prefix_parts(status_uri_prefix, "the status URI prefix")
+        self.why = why
+
+    def covers(self, status_uri):
+        """True when `status_uri` passes `_https_parts` and is under the prefix."""
+        try:
+            return _under(_https_parts(status_uri, "the status URI"), self.prefix)
+        except ValueError:
+            return False
+
+    def __call__(self, *, credential_issuer, status_uri, header, issuer_key_verify=None):
+        """(issuer_key_verify, SAME_KEY, why), or an Unauthorized saying why there is no grant."""
+        if issuer_key_verify is None:
+            return Unauthorized("no credential key reached this authority, and a same-key list "
+                                "is judged under nothing else")
+        try:
+            parts = _https_parts(status_uri, "the status URI")
+        except ValueError as exc:
+            return Unauthorized(str(exc))
+        if not _under(parts, self.prefix):
+            return Unauthorized("the status URI %s is not under the same-key prefix" % status_uri)
+        return (issuer_key_verify, SAME_KEY, self.why)
 
 
 def _der_sha256(cert):
@@ -881,22 +964,35 @@ def decide_by_fetching(*, index, expected_uri, authority, fetch, now=None,
                   credential_anchor=credential_anchor, credential_leaf=credential_leaf)
 
 
-def make_resolver(authority, fetch, *, max_age_seconds=None):
+def make_resolver(authority, fetch, *, max_age_seconds=None, same_key=False):
     """A `status_resolver` for `Verifier` or `sdjwt.verify_presentation` that fetches with
     `fetch` and decides under `authority`. It declares `takes_credential_anchor = True`, so the
     verifier hands it the credential's trust anchor and signer certificate, and it hands them on
-    only to an authority that declares the same. ValueError for a `max_age_seconds` that is not
-    None or a whole number of seconds above 0."""
+    only to an authority that declares the same.
+
+    With `same_key=True` (an opt-in; `SameKeyAuthority` is the authority for it) it also declares
+    `takes_credential_key = True`, so the verifier hands it the key that verified the credential's
+    issuer signature, and it hands `decide_by_fetching` an `issuer_key_verify` under that key.
+    Without it no key is passed on, whatever the authority would do with one.
+
+    ValueError for a `max_age_seconds` that is not None or a whole number of seconds above 0."""
     wrong = _max_age_wrong(max_age_seconds)
     if wrong:
         raise ValueError(wrong)
+    same_key = same_key is True
 
-    def resolve(*, uri, idx, issuer, credential_anchor=None, credential_leaf=None):
+    def resolve(*, uri, idx, issuer, credential_anchor=None, credential_leaf=None,
+                credential_key=None):
+        key_verify = (_same_key_verify(credential_key)
+                      if same_key and credential_key is not None else None)
         return decide_by_fetching(index=idx, expected_uri=uri, authority=authority, fetch=fetch,
                                   credential_issuer=issuer, max_age_seconds=max_age_seconds,
+                                  issuer_key_verify=key_verify,
                                   credential_anchor=credential_anchor,
                                   credential_leaf=credential_leaf)
     resolve.takes_credential_anchor = True
+    if same_key:
+        resolve.takes_credential_key = True
     return resolve
 
 

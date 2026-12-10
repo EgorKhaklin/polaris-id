@@ -40,7 +40,7 @@ from cryptography.x509.oid import NameOID
 from polaris_oid4vp import status as S
 from polaris_oid4vp import status_fetch
 from polaris_oid4vp.sdjwt import verify_presentation
-from test_sdjwt import AUDIENCE, NONCE, _x5c_presentation
+from test_sdjwt import AUDIENCE, NONCE, Wallet, _public_jwk, _x5c_presentation
 
 NOW = 1_800_000_000
 URI = "https://issuer.example/statuslists/1"
@@ -1651,6 +1651,206 @@ class StatusFetchTests(unittest.TestCase):
         asked = len(self.listener.agents)
         self.assertEqual(self.fetch("/ok"), _LIST_BODY)
         self.assertEqual(self.listener.agents[asked:], [["polaris-oid4vp"]])
+
+
+SAME_PREFIX = "https://issuer.example/lists/"
+SAME_URI = SAME_PREFIX + "1"
+SAME_WHY = "the operator stated the prefix"
+
+
+def _same_key_resolver(spy, prefix=SAME_PREFIX, **kw):
+    return S.make_resolver(S.SameKeyAuthority(prefix, SAME_WHY), spy, same_key=True, **kw)
+
+
+class SameKeyTests(unittest.TestCase):
+    """The same-key basis (2026-12-10): a status list under the stated prefix counts only when it
+    verifies under the exact key that verified the credential's issuer signature."""
+
+    def setUp(self):
+        self.wallet = Wallet()
+        self.other_key = _key()
+        # No kid on either side, so both JWKS keys are candidates and only one of them verifies.
+        self.jwks = [_public_jwk(self.other_key), _public_jwk(self.wallet.issuer_key)]
+
+    def _present(self, uri=SAME_URI, idx=0):
+        return self.wallet.present(
+            issuer_header={"alg": "ES256", "typ": "dc+sd-jwt"},
+            payload_extra={"status": {"status_list": {"uri": uri, "idx": idx}}})
+
+    def _verify(self, resolver, presentation=None, jwks=None):
+        return verify_presentation(presentation or self._present(), expected_nonce=NONCE,
+                                   expected_audience=AUDIENCE,
+                                   issuer_jwks=self.jwks if jwks is None else jwks,
+                                   status_resolver=resolver)
+
+    def test_a_list_counts_only_under_the_key_that_verified_the_credential(self):
+        for signer, state, status in ((self.wallet.issuer_key, "checked", 0),
+                                      (self.other_key, "list_refused", None)):
+            with self.subTest(signed_by="the credential's key" if status == 0 else
+                              "the other key of the same JWKS"):
+                spy = _Spy(_list_token(signer, None, uri=SAME_URI))
+                revocation = self._verify(_same_key_resolver(spy)).revocation
+                self.assertEqual(spy.asked, [SAME_URI])
+                self.assertEqual(revocation["state"], state, revocation.get("reason"))
+                if status is None:
+                    self.assertEqual(revocation["code"], "signature")
+                else:
+                    self.assertEqual((revocation["status"], revocation["authority"]),
+                                     (0, S.SAME_KEY))
+
+    def test_without_key_binding_the_same_key_reaches_the_list(self):
+        """The no-key-binding path returns the verdict by its own `return`."""
+        tok = _list_token(self.wallet.issuer_key, None, uri=SAME_URI)
+        presentation = self.wallet.present(
+            issuer_header={"alg": "ES256", "typ": "dc+sd-jwt"}, drop_key_binding=True,
+            payload_extra={"status": {"status_list": {"uri": SAME_URI, "idx": 0}}})
+        verdict = verify_presentation(presentation, expected_nonce=NONCE,
+                                      expected_audience=AUDIENCE, issuer_jwks=self.jwks,
+                                      require_key_binding=False,
+                                      status_resolver=_same_key_resolver(_Spy(tok)))
+        self.assertIs(verdict.authentic, True, verdict.reason)
+        self.assertEqual(verdict.revocation["state"], "checked",
+                         verdict.revocation.get("reason"))
+
+    def test_an_x5c_credential_s_list_signed_by_its_ca_is_refused(self):
+        pki = _Pki()
+        presentation = _x5c_presentation(pki.leaf, pki.leaf_key,
+                                         status={"status_list": {"uri": SAME_URI, "idx": 0}})
+        for signer, state in ((pki.leaf_key, "checked"), (pki.a_key, "list_refused")):
+            with self.subTest(signer="leaf" if signer is pki.leaf_key else "issuing CA"):
+                spy = _Spy(_list_token(signer, None, uri=SAME_URI))
+                revocation = verify_presentation(
+                    presentation, expected_nonce=NONCE, expected_audience=AUDIENCE,
+                    trust_anchors=[pki.a], status_resolver=_same_key_resolver(spy)).revocation
+                self.assertEqual(revocation["state"], state, revocation.get("reason"))
+
+    def test_a_key_the_list_brings_in_its_own_header_does_not_count(self):
+        for header_key in ("x5c", "jwk"):
+            with self.subTest(header=header_key):
+                header = {"alg": "ES256", "typ": "statuslist+jwt"}
+                header.update({"x5c": _x5c(_cert(_name("someone"), self.other_key))}
+                              if header_key == "x5c" else {"jwk": _public_jwk(self.other_key)})
+                now = int(time.time())
+                tok = _es256(self.other_key, header, {
+                    "sub": SAME_URI, "iat": now - 60, "exp": now + 3600, "ttl": 600,
+                    "status_list": {"bits": 1, "lst": S.encode_status_list([0, 1], 1)}})
+                revocation = self._verify(_same_key_resolver(_Spy(tok))).revocation
+                self.assertEqual((revocation["state"], revocation["code"]),
+                                 ("list_refused", "signature"))
+
+    def test_a_list_whose_header_names_another_alg_is_refused(self):
+        now = int(time.time())
+        for alg in ("ES256", "ES384", "none", None):
+            with self.subTest(alg=alg):
+                header = {"typ": "statuslist+jwt"}
+                if alg is not None:
+                    header["alg"] = alg
+                tok = _es256(self.wallet.issuer_key, header, {
+                    "sub": SAME_URI, "iat": now - 60, "exp": now + 3600, "ttl": 600,
+                    "status_list": {"bits": 1, "lst": S.encode_status_list([0, 1], 1)}})
+                revocation = self._verify(_same_key_resolver(_Spy(tok))).revocation
+                self.assertEqual(revocation["state"],
+                                 "checked" if alg == "ES256" else "list_refused")
+
+    def test_a_uri_outside_the_prefix_is_no_authority_and_never_fetched(self):
+        good = _list_token(self.wallet.issuer_key, None, uri=SAME_URI)
+        spy = _Spy(good)
+        self.assertEqual(self._verify(_same_key_resolver(spy)).revocation["state"], "checked")
+        for uri in ("https://other.example/lists/1", "https://issuer.example:8443/lists/1",
+                    "https://issuer.example:443/lists/1", "https://issuer.example/other/1",
+                    "https://issuer.example/lists-other/1", "https://issuer.example/lists",
+                    "http://issuer.example/lists/1", "https://issuer.example/lists/../x",
+                    "https://issuer.example/lists/%2e%2e/x", "https://issuer.example/lists/..;/x",
+                    "https://issuer.example/lists/1\t", "https://issuer.example/lists/ 1",
+                    "https://issuer.example/lists/1\x7f", "https://issuer.example/lists/\n1",
+                    "https://u@issuer.example/lists/1", "https://issuer.example/lists/1?q",
+                    "https://issuer.example/lists/1#f"):
+            with self.subTest(uri=uri):
+                spy = _Spy(good)
+                revocation = self._verify(_same_key_resolver(spy),
+                                          self._present(uri=uri)).revocation
+                self.assertEqual(revocation["state"], "no_authority", revocation.get("reason"))
+                self.assertEqual(spy.asked, [])
+
+    def test_no_key_no_grant(self):
+        authority = S.SameKeyAuthority(SAME_PREFIX, SAME_WHY)
+        refused = authority(credential_issuer=None, status_uri=SAME_URI, header=None)
+        self.assertFalse(refused)
+        self.assertIn("no credential key reached this authority", refused.reason)
+        granted = authority(credential_issuer=None, status_uri=SAME_URI, header=None,
+                            issuer_key_verify=accept)
+        self.assertEqual(granted, (accept, S.SAME_KEY, SAME_WHY))
+
+    def test_a_prefix_it_cannot_hold_is_refused_when_stated(self):
+        for prefix, says in (("http://issuer.example/lists/", "is not https"),
+                             ("https://issuer.example/lists", "does not end in /"),
+                             ("https://issuer.example/a/../lists/", "dot segment"),
+                             ("https://issuer.example/%2e/lists/", "percent-encodes"),
+                             ("https://issuer.example/lists;x/", "holds ';'"),
+                             ("https://issuer.example/li\tsts/", "control character"),
+                             ("https://u@issuer.example/lists/", "userinfo")):
+            with self.subTest(prefix=prefix):
+                with self.assertRaises(ValueError) as caught:
+                    S.SameKeyAuthority(prefix, SAME_WHY)
+                self.assertIn(says, str(caught.exception))
+        with self.assertRaises(ValueError):
+            S.SameKeyAuthority(SAME_PREFIX, "")
+        self.assertEqual(S.SameKeyAuthority(SAME_PREFIX, SAME_WHY).prefix,
+                         ("issuer.example", "", "/lists/"))
+
+    def test_without_the_opt_in_no_key_is_handed_on(self):
+        """`StatedAuthority` grants SAME_KEY for ANY URI once it holds a key, so a resolver that
+        handed it the credential's key by default would widen every existing deployment."""
+        tok = _list_token(self.wallet.issuer_key, None, uri=SAME_URI)
+        resolver = S.make_resolver(S.StatedAuthority(), _Spy(tok))
+        self.assertIs(getattr(resolver, "takes_credential_key", False), False)
+        revocation = self._verify(resolver).revocation
+        self.assertEqual(revocation["state"], "no_authority", revocation.get("reason"))
+        # Handed a key directly, it still passes none on.
+        direct = resolver(uri=SAME_URI, idx=0, issuer="https://issuer.example",
+                          credential_key=self.wallet.issuer_key.public_key())
+        self.assertEqual(direct["code"], "no_authority", direct.get("reason"))
+        # A stated entry still governs, on its own basis.
+        stated = S.StatedAuthority().state(
+            credential_issuer="https://issuer.example", status_uri=SAME_URI,
+            verify=lambda si, sig, header: S.sdjwt._verify_es256(
+                self.wallet.issuer_key.public_key(), si, sig), why="stated")
+        revocation = self._verify(S.make_resolver(stated, _Spy(tok))).revocation
+        self.assertEqual((revocation["state"], revocation["authority"]), ("checked", S.STATED))
+        self.assertIs(_same_key_resolver(_Spy(tok)).takes_credential_key, True)
+        for given in (1, "yes", None):
+            with self.subTest(same_key=given):
+                resolver = S.make_resolver(S.StatedAuthority(), _Spy(tok), same_key=given)
+                self.assertIs(getattr(resolver, "takes_credential_key", False), False)
+
+    def test_the_no_bound_rule_and_the_max_age_hold_on_this_basis(self):
+        now = int(time.time())
+        unbounded = _es256(self.wallet.issuer_key, {"alg": "ES256", "typ": "statuslist+jwt"},
+                           {"sub": SAME_URI, "iat": now - 60,
+                            "status_list": {"bits": 1, "lst": S.encode_status_list([0], 1)}})
+        revocation = self._verify(_same_key_resolver(_Spy(unbounded))).revocation
+        self.assertEqual((revocation["state"], revocation["fresh"]), ("checked", False))
+        bounded = self._verify(_same_key_resolver(_Spy(unbounded), max_age_seconds=3600))
+        self.assertIs(bounded.revocation["fresh"], True)
+        old = _list_token(self.wallet.issuer_key, None, uri=SAME_URI, iat=now - 7200, ttl=None)
+        stale = self._verify(_same_key_resolver(_Spy(old), max_age_seconds=3600)).revocation
+        self.assertEqual((stale["stale"], stale["fresh"]), (True, False))
+
+    def test_overlap_reads_one_place_as_one(self):
+        parts = S._prefix_parts
+        anchored = parts("https://h.example/lists/", "a")
+        for other, overlaps in (("https://h.example/lists/", True),
+                                ("https://h.example/lists/same/", True),
+                                ("https://h.example/", True),
+                                ("https://h.example:443/lists/", True),
+                                ("https://h.example./lists/", True),
+                                ("https://h.example:8443/lists/", False),
+                                ("https://g.example/lists/", False),
+                                ("https://h.example/other/", False),
+                                ("https://h.example/lists-other/", False)):
+            with self.subTest(other=other):
+                self.assertIs(S.same_place(parts(other, "s"), anchored), overlaps)
+                self.assertIs(S.same_place(anchored, parts(other, "s")), overlaps)
 
 
 if __name__ == "__main__":

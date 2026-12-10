@@ -562,6 +562,15 @@ The approach follows EUDIPLO's `registration_cert` configuration and ERICA's req
   and its path holds only letters, digits, `-`, `.`, `_`, `~` and `/` (no escape, no `;`);
   any other is `no_authority` and is not fetched. `make_resolver(authority, fetch)` hands the
   authority the credential's anchor and signer.
+- **A list signed with the credential's own key:** an issuer may sign its status lists with the
+  key that signs its credentials (the status-list draft, 11.3). `SameKeyAuthority(
+  status_uri_prefix, why)` with `make_resolver(authority, fetch, same_key=True)` counts a list
+  under the prefix only when it verifies, ES256, under the exact key that verified that
+  credential, never a key the list brings in its own header (`authority` is `same_key`). So an
+  issuer that signs lists with a newer key than older credentials' gets `list_refused` for
+  those. The URI rules are the anchored entry's above, and a URI outside the prefix is
+  `no_authority` and is not fetched. Only a resolver made with `same_key=True` is handed the
+  credential's key.
 - **Unbound iss:** the resolver is given `issuer=None` for a credential whose `iss` nothing binds
   to its signing key, so a `StatedAuthority` entry, keyed by issuer, is never found for it. An
   `AnchoredAuthority` entry is keyed by the credential anchor and is.
@@ -574,7 +583,10 @@ The approach follows EUDIPLO's `registration_cert` configuration and ERICA's req
   or with `--require-status`. A FILE none of whose entries names an `--issuer-trust-anchor`
   stops it too, as does `--require-status` with an `--issuer-trust-anchor` no entry names;
   without `--require-status`, `serve` names that anchor and counts the entries that never
-  apply. The `<-` line, the `--result` file and `verdict`'s JSON name each
+  apply. `--status-same-key-prefix PREFIX` adds the same-key basis for lists under PREFIX, for
+  issuers trusted either way, and lifts the two `--require-status` stops above; it stops the
+  command when PREFIX and an entry's `status_uri_prefix` name overlapping places (one host
+  name, the default port and a trailing dot read alike, one path under the other). The `<-` line, the `--result` file and `verdict`'s JSON name each
   presentation's revocation state and a fixed sentence for it, never the status URI or the
   index. FILE is a JSON array of entries with exactly these members, each PEM file
   holding one certificate and named relative to FILE:
@@ -644,12 +656,12 @@ cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verif
     test_age_page
 ```
 
-- 1316 tests in ten files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
+- 1335 tests in ten files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
   OpenID Foundation suite's wallet (Nimbus JOSE), so this package's ECDH-ES, KDF, AAD binding and
   digests are checked against an independent implementation.
-- `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 422 refusals accept and requires a
-  test to fail: 418 are caught, and the 4 survivors are declared with their reasons. It also makes
-  162 named changes, among them (the redirect's `response_code` and its redemption, the posted `wallet_nonce`,
+- `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 425 refusals accept and requires a
+  test to fail: 421 are caught, and the 4 survivors are declared with their reasons. It also makes
+  177 named changes, among them (the redirect's `response_code` and its redemption, the posted `wallet_nonce`,
   the x5c leaf and name constraints, the JWE bounds, when a request closes, which origin, path
   and cache key a CORS answer names, the control endpoint waiting on a body it will not read, and
   the control read: its token, its cache header, its log line, the claims returned once, under

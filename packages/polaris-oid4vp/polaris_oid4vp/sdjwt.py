@@ -339,7 +339,7 @@ LIST_REFUSED = "list_refused"              # a list was obtained and is not usab
 #: publishes none.
 
 
-def _revocation_answer(payload, resolver=None, issuer=None, certified=None):
+def _revocation_answer(payload, resolver=None, issuer=None, certified=None, credential_key=None):
     """What this verifier can say about revocation.
 
     `issuer` is what the resolver is told the issuer is: the credential's `iss` when something
@@ -350,6 +350,10 @@ def _revocation_answer(payload, resolver=None, issuer=None, certified=None):
     that declares `takes_credential_anchor = True` (`status.make_resolver`'s does) is also handed
     `credential_anchor` and `credential_leaf` from it, each None for a key from a configured JWK;
     any other resolver is called with the three keywords it always was (2026-11-21).
+
+    `credential_key` is the key that verified the credential's issuer signature. Only a resolver
+    that declares `takes_credential_key = True` (`status.make_resolver(..., same_key=True)`'s
+    does) is handed it, as `credential_key`; any other never is (2026-12-10).
 
     Reads the credential's own issuer-signed `status` claim. With no resolver it opens no
     socket and never answers "not revoked", and the state it returns says so, because a
@@ -387,6 +391,8 @@ def _revocation_answer(payload, resolver=None, issuer=None, certified=None):
         leaf, anchor = certified or (None, None)
         extra = ({"credential_anchor": anchor, "credential_leaf": leaf}
                  if getattr(resolver, "takes_credential_anchor", False) is True else {})
+        if getattr(resolver, "takes_credential_key", False) is True:
+            extra["credential_key"] = credential_key
         try:
             answer = resolver(uri=ref["uri"], idx=ref["idx"], issuer=issuer, **extra)
         except Exception as exc:
@@ -418,10 +424,10 @@ def _revocation_answer(payload, resolver=None, issuer=None, certified=None):
                       "recognise, so its revocation state is unknown"}
 
 
-def _revocation_state(payload, resolver=None, issuer=None, certified=None):
+def _revocation_state(payload, resolver=None, issuer=None, certified=None, credential_key=None):
     """_revocation_answer, its reason at most REASON_MAX characters: it can quote the status URI
     the credential names, a resolver's answer and what the resolver raised."""
-    state = _revocation_answer(payload, resolver, issuer, certified)
+    state = _revocation_answer(payload, resolver, issuer, certified, credential_key)
     if "reason" in state:
         state["reason"] = bounded_reason(state["reason"])
     return state
@@ -1822,7 +1828,10 @@ def verify_presentation(presentation, *, expected_nonce, expected_audience,
     keys, why, certified = _issuer_public_keys(header, issuer_jwks, trust_anchors, now)
     if not keys:
         return _refuse("issuer_key", why)
-    if not any(_verify_es256(key, signing_input, signature) for key in keys):
+    # The one key that verified, kept: a resolver that declares `takes_credential_key` judges a
+    # same-key status list under it, and under no other key of the JWKS or the chain (2026-12-10).
+    verified = next((key for key in keys if _verify_es256(key, signing_input, signature)), None)
+    if verified is None:
         return _refuse("issuer_signature", "the issuer signature over the credential does "
                                            "not verify under any trusted issuer key")
     leaf, anchor = certified or (None, None)
@@ -2019,7 +2028,8 @@ def verify_presentation(presentation, *, expected_nonce, expected_audience,
                            "the presentation carries no key binding JWT, and the request asked it "
                            "to bind %s" % transaction_data.describe())
         return Verdict(True, claims=claims,
-                       revocation=_revocation_state(payload, status_resolver, issuer, certified),
+                       revocation=_revocation_state(payload, status_resolver, issuer, certified,
+                                                    verified),
                        disclosed=disclosed,
                        transaction_data=None if transaction_data is None else transaction_data.report(),
                        **signer)
@@ -2128,5 +2138,6 @@ def verify_presentation(presentation, *, expected_nonce, expected_audience,
             return bound
 
     return Verdict(True, claims=claims,
-                   revocation=_revocation_state(payload, status_resolver, issuer, certified),
+                   revocation=_revocation_state(payload, status_resolver, issuer, certified,
+                                                verified),
                    disclosed=disclosed, transaction_data=bound, **signer)

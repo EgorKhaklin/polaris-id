@@ -798,6 +798,7 @@ class AgeServeCommandTests(unittest.TestCase):
                    ("--control-token-file", str(token)), ("--cors-origin", "*"),
                    ("--issuer-jwks", str(self.tmp / "j.json")), ("--issuer-trust-anchor", str(self.tmp / "a.pem")),
                    ("--status-anchor", str(self.tmp / "s.pem")), ("--require-status",),
+                   ("--status-same-key-prefix", "https://issuer.example/lists/"),
                    ("--verifier-info", str(self.tmp / "vi.json")), ("--verifier-info-profile", "etsi-119472-2"),
                    ("--credential-query-id", "q"), ("--transaction-data", str(self.tmp / "td.json")))
         for flags in refused:
