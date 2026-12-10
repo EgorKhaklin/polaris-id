@@ -1340,6 +1340,71 @@ class VerificationSelectionTests(unittest.TestCase):
             self.assertIn("polaris-oid4vp-mutation-drill.py", runs(path), path)
 
 
+class TheOid4vpRowFindsTheLabTestsThatReachThePackage(unittest.TestCase):
+    """2026-12-10: a polaris-oid4vp change went red in CI on lab/interop/swiyu's pin test, and about twenty
+    lab files import the package. The row for a package change finds, when the plan is made, every lab
+    test that imports polaris_oid4vp or names a module beside it that does, and the status-list attack
+    harness; an empty search fails, it never reads as "none"."""
+
+    @staticmethod
+    def _write(root, rel, text):
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def test_a_package_change_names_every_lab_test_that_imports_the_package(self):
+        import pathlib
+        import re
+        root = pathlib.Path(ship.ROOT)
+        listed = sorted(path.relative_to(root).as_posix() for path in (root / "lab").rglob("test_*.py"))
+        self.assertTrue(listed, "the premise: lab holds tests")
+        direct = [rel for rel in listed
+                  if re.search(r"^\s*(?:from|import)\s+polaris_oid4vp\b", (root / rel).read_text(encoding="utf-8"), re.M)]
+        self.assertIn("lab/interop/swiyu/test_swiyu.py", direct, "the premise: the test that went red imports it")
+        self.assertGreaterEqual(len(direct), 7, direct)
+        rows = ship.verification_for(["packages/polaris-oid4vp/polaris_oid4vp/sdjwt.py"])
+        runs = [cmd for row in rows for cmd in row["run"]]
+        for rel in direct + ["lab/interop/mdoc/witness-oid4vcgo/test_agree.py"]:
+            self.assertEqual(runs.count("python3 -m unittest " + rel), 1, rel)
+        self.assertEqual(runs.count("python3 lab/strategy/attack_status_list.py"), 1)
+        # the drill row, which shares the pattern, still names only its drill
+        self.assertIn(["python3 scripts/polaris-oid4vp-mutation-drill.py"], [row["run"] for row in rows])
+
+    def test_the_search_takes_a_test_that_reaches_the_package_and_no_other(self):
+        import tempfile
+        root = tempfile.mkdtemp(prefix="polaris-ship-oid4vp-")
+        self._write(root, "lab/a/test_direct.py", "import unittest\nfrom polaris_oid4vp import sdjwt\n")
+        self._write(root, "lab/a/test_unrelated.py", "import unittest\n# polaris_oid4vp is only named here\n")
+        self._write(root, "lab/b/helper.py", "import polaris_oid4vp\n")
+        self._write(root, "lab/b/test_via_string.py", "spec = load(os.path.join(HERE, 'helper.py'))\n")
+        self._write(root, "lab/b/test_via_import.py", "import helper\n")
+        self._write(root, "lab/c/test_other_dir.py", "spec = load(os.path.join(HERE, 'helper.py'))\nimport helper\n")
+        self._write(root, "lab/strategy/attack_status_list.py", "from polaris_oid4vp.status import SAME_KEY\n")
+        self.assertEqual(ship.oid4vp_lab_runs(root), [
+            "python3 -m unittest lab/a/test_direct.py",
+            "python3 -m unittest lab/b/test_via_import.py",
+            "python3 -m unittest lab/b/test_via_string.py",
+            "python3 lab/strategy/attack_status_list.py",
+        ])
+
+    def test_an_empty_search_or_a_missing_harness_fails(self):
+        import tempfile
+        root = tempfile.mkdtemp(prefix="polaris-ship-oid4vp-")
+        self._write(root, "lab/a/test_none.py", "import unittest\n")
+        self._write(root, "lab/strategy/attack_status_list.py", "from polaris_oid4vp.status import SAME_KEY\n")
+        with self.assertRaises(RuntimeError) as caught:
+            ship.oid4vp_lab_runs(root)
+        self.assertIn("the search is broken", str(caught.exception))
+        with self.assertRaises(RuntimeError):
+            ship.oid4vp_lab_runs(os.path.join(root, "nowhere"))
+        self._write(root, "lab/a/test_direct.py", "from polaris_oid4vp import sdjwt\n")
+        os.remove(os.path.join(root, "lab/strategy/attack_status_list.py"))
+        with self.assertRaises(RuntimeError) as caught:
+            ship.oid4vp_lab_runs(root)
+        self.assertIn("attack_status_list.py is gone", str(caught.exception))
+
+
 class PlanReadsEveryChangedPath(unittest.TestCase):
     """2026-11-13: `plan` matched VERIFICATION against the product paths only, so a lab path's rows
     were dropped before they were read. #547 changed lab/interop/swiyu/run.sh, whose row names

@@ -188,6 +188,11 @@ updates:
         versions: [">=2.1"]
       - dependency-name: "pycparser"
         versions: [">=3"]
+      # Dependabot recompiles ../requirements.txt on another Python and drops what only 3.9 needs
+      # (typing-extensions), so its cryptography bump is red on ci.yml's test-oid4vp-py39 job by
+      # construction. Both sets here are recompiled by hand under Python 3.9 when cryptography
+      # moves (mdoc's pins it as ../requirements.txt does). Proposed and closed on 2026-12-10 (#708, #709).
+      - dependency-name: "cryptography"
 
   # The lab's other hash-pinned sets, both on Python 3.12: the access gate image's
   # (lab/strategy/007) and the OpenTimestamps tools' (lab/strategy/013, compiled by pip-compile
