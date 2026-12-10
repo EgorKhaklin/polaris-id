@@ -1886,10 +1886,57 @@ class SameKeyTests(unittest.TestCase):
         self.assertIs(S.same_place(S._prefix_parts(one[-1], "s"), anchored), False)
         with self.assertRaisesRegex(ValueError, "leading zero"):
             S._https_parts("https://h.example:0443/lists/1", "the status URI")
+        # A port of thousands of digits is refused in the package's own words, never the
+        # interpreter's integer-length error.
+        with self.assertRaisesRegex(ValueError, "^the status URI writes its port with a leading zero or above 65535$"):
+            S._https_parts("https://h.example:%s/lists/1" % ("9" * 5000), "the status URI")
         with self.assertRaisesRegex(ValueError, "above 65535"):
             S._https_parts("https://h.example:65979/lists/1", "the status URI")
         self.assertEqual(S._https_parts("https://h.example:65535/lists/1", "u")[1], "65535")
         self.assertEqual(S._https_parts("https://h.example:1/lists/1", "u")[1], "1")
+
+    def test_one_ipv4_address_is_admitted_in_one_spelling(self):
+        """A URL reader and getaddrinfo read each of these as 127.0.0.1; each is refused, as a
+        prefix and as a status URI, so same_place never meets two spellings of one address."""
+        for spelling in ("127.1", "2130706433", "0x7f.0.0.1", "0177.0.0.1", "127.0.0.01",
+                         "127.0.0.1.", "0x7f000001", "127.0.1", "example.123", "0x"):
+            with self.subTest(host=spelling):
+                with self.assertRaisesRegex(ValueError, "other than as plain dotted decimal"):
+                    S._prefix_parts("https://%s/lists/" % spelling, "the prefix")
+                with self.assertRaisesRegex(ValueError, "other than as plain dotted decimal"):
+                    S._https_parts("https://%s/lists/1" % spelling, "the status URI")
+        self.assertEqual(S._https_parts("https://127.0.0.1:8443/lists/1", "u")[:2], ("127.0.0.1", "8443"))
+        self.assertEqual(S._https_parts("https://h.example.com/lists/1", "u")[0], "h.example.com")
+        self.assertEqual(S._https_parts("https://h1.example/lists/1", "u")[0], "h1.example")
+
+    def test_an_address_a_lenient_parser_reads_back_otherwise_is_refused(self):
+        """CPython's ipaddress refuses leading zeros only from 3.9.5; 3.9.0 to 3.9.4, which
+        requires-python admits, read 127.0.0.01 as 127.0.0.1. Under such a parser only the
+        read-back compare refuses the spelling."""
+        real = ipaddress.IPv4Address
+
+        def lenient(host):
+            parts = str(host).split(".")
+            if len(parts) != 4 or not all(p.isdigit() for p in parts):
+                raise ipaddress.AddressValueError(host)
+            return real(".".join(str(int(p)) for p in parts))
+
+        with mock.patch.object(S.ipaddress, "IPv4Address", lenient):
+            self.assertEqual(str(S.ipaddress.IPv4Address("127.0.0.01")), "127.0.0.1")
+            for spelling in ("127.0.0.01", "010.0.0.1", "127.000.0.1"):
+                with self.subTest(host=spelling):
+                    with self.assertRaisesRegex(ValueError, "other than as plain dotted decimal"):
+                        S._https_parts("https://%s/lists/1" % spelling, "the status URI")
+                    with self.assertRaisesRegex(ValueError, "other than as plain dotted decimal"):
+                        S._prefix_parts("https://%s/lists/" % spelling, "the prefix")
+            self.assertEqual(S._https_parts("https://127.0.0.1/lists/1", "u")[0], "127.0.0.1")
+
+    def test_a_subclass_of_same_key_authority_is_refused(self):
+        class Wider(S.SameKeyAuthority):
+            def __call__(self, **kwargs):
+                return S.SAME_KEY, "a grant outside the prefix"
+        with self.assertRaisesRegex(ValueError, "only a SameKeyAuthority"):
+            S.make_resolver(Wider.__new__(Wider), lambda uri: b"", same_key=True)
 
     def test_a_uri_with_an_empty_segment_is_never_fetched(self):
         """'//' in a status URI's path is refused like a dot segment, before any fetch."""

@@ -175,6 +175,9 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - The scoreboard (lab/EXTERNAL-NOUNS.md) records ProtocolSoup's hosted wallet, run by its maintainer, presenting to polaris-oid4vp at main `cee2821b` on 2026-11-21: accepted, with an unrelated issuer CA refused; the interop page lists that run beneath its table, beside ProtocolSoup's 2026-10-04 walk.
 
 ### Changed
+- polaris-oid4vp: a status URI with an empty segment (`//`) in its path is `no_authority` and is not fetched, and a status prefix written so is refused when it is read; a status host may read `/lists//1` as another path than the one compared.
+- polaris-oid4vp: a status URI whose port is written with a leading zero or is above 65535 is `no_authority` and is not fetched, and a status prefix written so is refused when it is read; a URL reader takes `:0443` as port 443, and one that wraps the port reads `:65979` as 443.
+- polaris-oid4vp: a status URI whose host ends in a number is `no_authority` and is not fetched unless the host is an IPv4 address in plain dotted decimal, and a status prefix written otherwise is refused when it is read; a URL reader and `getaddrinfo` read `127.1`, `2130706433` and `0x7f.0.0.1` as `127.0.0.1`.
 
 - The five packages name https://polaris-id.org/ as their homepage (it was the repository); each registry page shows it from the package's next release. Their source, documentation and issue links still point at the repository.
 - polaris-negative-vectors moves to 0.1.1: it carries `mdoc-vectors.json` 0.3.1, whose ISO/IEC 18013-5 clause numbers are checked against the 2021 edition; `vectors.json` stays 0.7.0.

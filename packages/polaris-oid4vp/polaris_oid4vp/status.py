@@ -43,6 +43,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import ipaddress
 import json
 import re
 import time
@@ -292,6 +293,18 @@ _PATH_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 #: name is compared as the A-label it is written as, and a trailing dot is part of the name.
 _DNS_HOST = re.compile(r"[a-z0-9.-]+\Z")
 
+#: The last label of a host a URL reader takes as an IPv4 address: digits, or 0x and hex digits.
+_ENDS_IN_NUMBER = re.compile(r"(?:[0-9]+|0x[0-9a-f]*)\Z")
+
+
+def _dotted_decimal(host):
+    """True when `host` is an IPv4 address written exactly as it reads back (four decimal parts,
+    no leading zero), the one spelling of that address this module admits."""
+    try:
+        return str(ipaddress.IPv4Address(host)) == host
+    except ValueError:
+        return False
+
 
 def _https_parts(uri, what):
     """(host, port, path) of an https URI in the one form an anchored entry compares, or
@@ -324,12 +337,18 @@ def _https_parts(uri, what):
     if colon and not port.isdigit():
         raise ValueError("%s names an empty or non-numeric port" % what)
     # A port is 1 to 65535 with no leading zero (2026-12-10): "0443" is port 443 to a URL reader,
-    # written another way, and a reader that wraps a port above 65535 reads 65979 as 443.
-    if colon and (port.startswith("0") or int(port) > 65535):
+    # written another way, and a reader that wraps a port above 65535 reads 65979 as 443. More than
+    # five digits is refused before int(), so this sentence, not the interpreter's, names it.
+    if colon and (len(port) > 5 or port.startswith("0") or int(port) > 65535):
         raise ValueError("%s writes its port with a leading zero or above 65535" % what)
     host = host.lower()
     if not _DNS_HOST.match(host):
         raise ValueError("%s names no DNS host" % what)
+    # A host ending in a number (2026-12-10) is an IPv4 address to a URL reader and to getaddrinfo,
+    # which read 127.1, 2130706433, 0x7f.0.0.1 and 0177.0.0.1 as 127.0.0.1: such a host is admitted
+    # only as dotted decimal written the way the address reads back, so one address is one spelling.
+    if _ENDS_IN_NUMBER.match(host.rstrip(".").rpartition(".")[2]) and not _dotted_decimal(host):
+        raise ValueError("%s writes an IPv4 address other than as plain dotted decimal" % what)
     segments = split.path.split("/")
     if "." in segments or ".." in segments:
         raise ValueError("%s has a dot segment in its path" % what)
@@ -996,7 +1015,9 @@ def make_resolver(authority, fetch, *, max_age_seconds=None, same_key=False):
     if wrong:
         raise ValueError(wrong)
     same_key = same_key is True
-    if same_key and not isinstance(authority, SameKeyAuthority):
+    # The class itself, not a subclass (2026-12-10): a subclass may override __call__ and grant
+    # SAME_KEY for a URI outside its prefix.
+    if same_key and type(authority) is not SameKeyAuthority:
         raise ValueError("same_key=True hands the authority the credential's key, and only a "
                          "SameKeyAuthority holds what it grants on it to a stated prefix")
 
