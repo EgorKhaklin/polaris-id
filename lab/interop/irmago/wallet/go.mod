@@ -5,7 +5,7 @@ go 1.27
 toolchain go1.27.1
 
 require (
-	github.com/lestrrat-go/jwx/v4 v4.6.0
+	github.com/lestrrat-go/jwx/v4 v4.7.1
 	github.com/ncruces/go-sqlite3/gormlite v0.34.0
 	github.com/privacybydesign/irmago v1.4.3
 	github.com/sirupsen/logrus v1.10.2
