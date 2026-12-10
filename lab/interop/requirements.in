@@ -4,4 +4,4 @@
 # (under the oldest Python a run supports, 3.9) and installed with
 # pip install --require-hashes -r requirements.txt. A run that installs a release from PyPI needs
 # nothing else: pip fetches the published wheel and builds nothing.
-cryptography>=42
+cryptography>=51.0.0
