@@ -15,12 +15,12 @@ and runs the whole suite. A refusal the suite still passes with is unprotected.
   caught   = a test FAILED on the inverted refusal. A suite red with ERRORs only crashed on the
              mutant, asserted nothing, and is reported as crashed, NOT caught (2026-11-18)
 
-WHY IT MATTERS MORE HERE THAN ELSEWHERE. Seven of the eleven modules in the OpenID
-Foundation's HAIP verifier plan are negative: the wallet sends a presentation broken in one
-specific way and the module passes only on a 4xx. Every one of those is a refusal in this
-package. A refusal that quietly stopped refusing would turn seven automatic passes into
-seven REVIEWs, and the conformance drill needs Docker and a running suite, so nothing in CI
-would say a word about it.
+WHY IT MATTERS MORE HERE THAN ELSEWHERE. Nine of the fourteen modules of the OpenID
+Foundation's HAIP verifier plan that the conformance drill runs are negative: the wallet
+sends a presentation broken in one specific way and the module passes only on a 4xx. Every
+one of those is a refusal in this package. A refusal that quietly stopped refusing would
+turn an automatic pass into a REVIEW, and the conformance drill needs Docker and a running
+suite, so nothing in CI would say a word about it.
 
 NEGATIVE CONTROL, and the run is VOID without it. A drill whose harness cannot produce a
 failure reports zero survivors from an empty room. Before trusting any result, every refusal
@@ -1298,7 +1298,7 @@ def main(argv=None) -> int:
         crashed = [label for label, _text, kind in undeclared if kind == "crashed"]
         if accepted:
             print("\n== OID4VP MUTATION DRILL FAILED: %d refusal(s) can be made to ACCEPT what "
-                  "they refuse with every test still green. Seven of the conformance plan's "
+                  "they refuse with every test still green. Nine of the conformance plan's "
                   "modules pass only on a 4xx, and a refusal nothing asserts on is one the plan "
                   "will find first ==" % len(accepted), file=sys.stderr)
         if crashed:
