@@ -1,8 +1,8 @@
 github.com/fxamacker/cbor/v2 v2.10.0 h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6uWE=
 github.com/fxamacker/cbor/v2 v2.10.0/go.mod h1:uSwlToFuT9BZAKRxxVm3qQC8DR4tlWl7D6pf20iRYH4=
-github.com/idfoundry/fapigo v0.85.0 h1:WfGnwG18Z8xH5eqn/QsHuqI50USPyPEMMKtGRr2K9gQ=
-github.com/idfoundry/fapigo v0.85.0/go.mod h1:qXytU/tj1YOk8x2rneS++NghF+EyjWP3cnajLZHKe1A=
-github.com/idfoundry/oid4vcgo v0.89.0 h1:tsv69ob/NWuWGB4ibFO8x5Zz0A7uFnys//7UGQKdVEc=
-github.com/idfoundry/oid4vcgo v0.89.0/go.mod h1:DCWq9DjCT1elcv5BgteU4pwpsHjBJqV8OhdIsVgQYWo=
+github.com/idfoundry/fapigo v0.89.0 h1:/V2dw30eIBibl8Z9h0mze5LBvZeVRcpd+J7Sn9QCLso=
+github.com/idfoundry/fapigo v0.89.0/go.mod h1:qXytU/tj1YOk8x2rneS++NghF+EyjWP3cnajLZHKe1A=
+github.com/idfoundry/oid4vcgo v0.96.0 h1:64W+26zJQyItxuWfubUawpt/mxMt8Gz1AP3yiQWkrKI=
+github.com/idfoundry/oid4vcgo v0.96.0/go.mod h1:ZYFPa50UikQGICMck7jl+78d7kFIgZoqSP1KSUDE54A=
 github.com/x448/float16 v0.8.4 h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=
 github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcYsOfg=
