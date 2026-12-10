@@ -169,8 +169,18 @@ cryptography==51.0.0 \
     --hash=sha256:fcaa9b98387a833007393c001d9700111350e923585c791f2bf49d3fe666981c \
     --hash=sha256:fd40a5dd73f51d1e9ffb9dde628ea03390b184ab13189cd48f1c97299ae9f9be \
     --hash=sha256:febadd893784b9d2039eeda1454424775927a5b0b0615f9230c0b0fda08405ca
-    # via -r requirements.in
+    # via
+    #   -r requirements.in
+    #   pyopenssl
 pycparser==3.12 \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
     # via cffi
+pyopenssl==26.5.1 \
+    --hash=sha256:390635a570ced549027a8cad18315b2a08c6c6fa06a71d6ad0cd3bb40bb1fcaa \
+    --hash=sha256:4bac4bdf7c4a8004318afbf6291b0a67da0ac5c83c70a277215cd7a846f5df1c
+    # via -r requirements.in
+typing-extensions==4.16.0 \
+    --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
+    --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
+    # via pyopenssl
