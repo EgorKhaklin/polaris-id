@@ -128,6 +128,16 @@ class TheLists(unittest.TestCase):
         self.assertEqual(drill.module_problems(_modules(), _sited()), [])
         self.assertEqual(set(_modules()), set(drill.SOURCES) | set(drill.NO_REFUSALS))
 
+    def test_every_named_mutant_matches_its_code_exactly_once(self):
+        # The drill stops on a named mutant whose code has moved, but only a drill shard runs
+        # that, after about fifteen minutes: on 2026-12-10 four anchors went stale in one change
+        # and every fast suite stayed green. This is the same count, in seconds.
+        self.assertTrue(drill.NAMED_MUTANTS)
+        moved = [(label, (drill.PKG / source).read_text(encoding="utf-8").count(old))
+                 for label, source, old, _new in drill.NAMED_MUTANTS
+                 if (drill.PKG / source).read_text(encoding="utf-8").count(old) != 1]
+        self.assertEqual(moved, [])
+
     def test_a_module_in_neither_list_is_a_problem(self):
         # mdoc.py as it stood before it joined SOURCES, and a module added tomorrow.
         mdoc = "polaris_oid4vp/mdoc.py"
