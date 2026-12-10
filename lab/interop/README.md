@@ -165,8 +165,8 @@ encrypted JWT response is not a choice. It is the profile.
 
 ### The format choice is decided by where the tests are
 
-Twelve modules are defined. **How many apply depends entirely on the format**, and the two
-answers are not close. Measured by creating both plans:
+Twelve modules were defined on 2026-09-14. **How many apply depends entirely on the format**,
+and the two answers are not close. Measured that day by creating both plans:
 
 | | Modules | Positive | Negative |
 |---|---|---|---|
@@ -176,11 +176,13 @@ answers are not close. Measured by creating both plans:
 Eight modules carry `@VariantNotApplicable(..., "iso_mdl")`: `minimal-cnf-jwk`,
 `invalid-credential-signature`, `invalid-sd-hash`, `invalid-kb-jwt-signature`,
 `invalid-kb-jwt-nonce`, `invalid-kb-jwt-aud`, `kb-jwt-iat-in-past`, `kb-jwt-iat-in-future`.
-One, `invalid-session-transcript`, is mdoc only and drops out of the SD-JWT plan.
+One, `invalid-session-transcript`, is mdoc only and drops out of the SD-JWT plan. The plan has
+grown since: the conformance drill now runs fourteen `sd_jwt_vc` modules (five positive, nine
+negative) and five `iso_mdl` modules (four and one).
 
 This inverts the format argument in the first version of this file. Polaris has an mdoc bridge
-and zero SD-JWT, so mdoc looked cheaper. **Against this plan mdoc buys one negative test and
-SD-JWT VC buys seven.** Choosing the format Polaris already has would mean certifying against
+and zero SD-JWT, so mdoc looked cheaper. **Against that plan mdoc bought one negative test and
+SD-JWT VC bought seven.** Choosing the format Polaris already has would mean certifying against
 a quarter of the plan, and the six tests it would skip are exactly the holder-binding and
 disclosure-integrity refusals that are worth being tested on.
 

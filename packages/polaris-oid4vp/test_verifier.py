@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Egor Khaklin and the Polaris contributors
-"""test_verifier.py -- the seven refusals as HTTP status codes, which is how they are scored.
+"""test_verifier.py -- the refusals as HTTP status codes, which is how they are scored.
 
-`test_sdjwt.py` proves the verifier NOTICES seven of the conformance plan's negative cases.
+`test_sdjwt.py` proves the verifier NOTICES eight of the conformance plan's negative cases.
 This file proves the noticing reaches the wire, because that is what the plan actually
 measures: a negative module passes when the verifier answers **4xx**, and a verifier that
 notices a forged presentation and returns 200 anyway gets the automatic pass on none of them

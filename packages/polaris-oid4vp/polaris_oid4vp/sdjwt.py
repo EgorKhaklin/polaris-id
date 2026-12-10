@@ -14,7 +14,8 @@ it. Those nine are scored automatically, on a 4xx, with no human in the loop. So
 written as a list of the ways a presentation can be wrong, each with its own reason string,
 and every one of them has a test that builds exactly that breakage and watches it get caught.
 
-The seven, and where each is caught:
+Eight of the nine are caught here; the ninth, present-revoked-credential, is the status
+check in `verifier.py` (`revoked`):
 
     invalid-credential-signature   the issuer JWS does not verify           -> issuer_signature
     invalid-sd-hash                sd_hash != SHA-256 of what was presented -> sd_hash
@@ -23,6 +24,7 @@ The seven, and where each is caught:
     invalid-kb-jwt-aud             aud is not us                            -> audience
     kb-jwt-iat-in-past             KB-JWT minted 365 days ago               -> kb_freshness
     kb-jwt-iat-in-future           KB-JWT minted 365 days ahead             -> kb_freshness
+    wrong-vct                      vct is not one the request asked for     -> vct
 
 Reference: RFC 9901 (SD-JWT), draft-ietf-oauth-sd-jwt-vc, and
 OpenID4VP 1.0 section 8. Measured against the suite rather than read off them alone: the

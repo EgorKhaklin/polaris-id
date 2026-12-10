@@ -10,7 +10,7 @@ serves it at a `request_uri`, receives the wallet's `direct_post.jwt` POST, and 
 `oid4vp-1final-verifier-haip-test-plan` that the conformance drill runs are negative: the
 wallet sends a presentation broken in one specific way, and the module passes automatically
 if the verifier responds 4xx. So every refusal `sdjwt` or `jwe` can produce has to become a
-4xx here, and a verifier that swallows a bad presentation and returns 200 is not merely
+4xx here, and a verifier that swallows bad presentations and returns 200 is not merely
 wrong, it gets the automatic pass on none of the nine, in a way that looks like nothing
 happening.
 
