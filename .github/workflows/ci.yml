@@ -4152,7 +4152,7 @@ jobs:
   # ubuntu-24.04 as the plug-and-play matrix does. cryptography's own dependencies come from
   # lab/interop/requirements.txt, the hashed set compiled under 3.9 that Dependabot keeps; that
   # path is on the changes allowlist, so this runs on every change. The package's one dependency,
-  # cryptography 51.0.0 (the release pip gives on 3.9 today), and test_mdoc's cbor2 come from
+  # cryptography 51.0.1 (the release pip gives on 3.9 today), and test_mdoc's cbor2 come from
   # packages/polaris-oid4vp/py39/requirements.txt, cbor2 at 5.9.0, the newest release that installs
   # on 3.9 (cbor2 6 requires 3.10; without cbor2 four suites fail to import test_mdoc's fixtures).
   test-oid4vp-py39:

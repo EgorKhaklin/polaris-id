@@ -5,6 +5,6 @@
 # from py39/requirements.txt.
 # requirements.txt is compiled from this with hashes:
 #   pip-compile --generate-hashes --allow-unsafe --strip-extras requirements.in
-cryptography==51.0.0
+cryptography==51.0.1
 # pyopenssl rides along: the product pins 26.4.0, which caps cryptography <51; 26.5.1 allows <52.
 pyopenssl==26.5.1
