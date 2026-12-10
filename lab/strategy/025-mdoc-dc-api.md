@@ -694,22 +694,24 @@ path, so the two could not both hold. The corpus 0.4.0 notes state the new rows,
 ### Amendment, 2026-12-09: the target is mdoc without the experimental flag
 
 The owner's direction (2026-12-09): mdoc verification in `polaris-oid4vp` is to work in full and leave the
-experimental flag. Today one flag gates three paths: `mso_mdoc` (cli.py l.1401, l.1711), `--dc-api` (l.1198) and
-`--age-check` (l.1240), at commit 73434770. The release that acts on this amendment first splits the flag, with a test that each path
-still refuses without its own; each path then leaves the flag on its own evidence. M7 stays the gate.
+experimental flag. Today two flags, each named `--experimental` (`serve`'s, cli.py l.1865, and `verdict`'s, l.1991),
+gate three paths: `mso_mdoc` (`serve` at l.1401, `verdict` at l.1711), `--dc-api` (l.1198) and `--age-check`
+(l.1240), at commit 73434770. The release that acts on this amendment first splits both flags, `verdict`'s included,
+with a test that each path still refuses without its own; each path then leaves the flag on its own evidence. M7 stays
+the gate.
 
 Each path leaves the flag on the lines that apply to it. Lines:
 1. Revocation: the MSO `status` is read (status list and identifier list), so a revoked mdoc is refused and a valid
    one accepted. On 1.4.0, with no status policy, both HAIP iso_mdl revocation modules get 200 authentic with
    `unsupported_status` (mdoc.py l.483-486 leaves the status unread); with `require_status`, every status-bearing
-   mdoc is refused as `status_required`, valid ones too (verifier.py l.2212, at commit 73434770).
+   mdoc is refused as `status_required`, valid ones too (verifier.py `_status_refusal`, l.2212 to 2229, at commit 73434770).
 2. The HAIP iso_mdl verifier modules pass locally: revocation modules FINISHED PASSED, positive modules REVIEW with
    0 FAILURE, controls noticed. (The plan runs over `direct_post.jwt` only.)
 3. A presentation that can still fail: an operator who is not the author reaches a verified result, or an outside
    wallet presents to the release candidate that drops the flag. The author-operated rows of 2026-11-22 and
    2026-11-27 do not count.
 4. Two witnesses re-run against `polaris_oid4vp.mdoc` itself at the candidate on new captures; one-witness stages
-   named as one-witness in the private record. New captures are planned (the Multipaz capture is not in the tree).
+   named as one-witness in the private record. New captures are planned (the 2026-11-22 Multipaz Wallet capture is not in the tree).
 5. Every refusal of the path in the verifier mutation drill, red when removed; a fuzz target for the COSE and status
    parsing beside the CBOR one.
 
@@ -717,7 +719,7 @@ Each path leaves the flag on the lines that apply to it. Lines:
 |---|---|---|---|
 | mdoc over the redirect flow (`direct_post.jwt`) | 1 to 5 | (line 2 applies) | two witnesses on the stages M1b counted, re-run on shipped code |
 | mdoc over the DC API (`dc_api.jwt` only) | 1, 3, 4, 5 | a DC API response replayed in CI and refused when its origin is changed (no Foundation verifier module exists for it); none is committed today; the CI replay uses a captured response from a wallet whose terms allow publishing it, or a response Polaris builds itself, labelled as such | no second witness builds a DC API transcript today: wire one (work) or name the transcript stage one-witness |
-| ISO/IEC 18013-7 Annex C (`org-iso-mdoc`) | not yet: library only (annexc.py: "Nothing here is wired into serve yet"), behind no flag and in no CLI path | (M4 wires it first) | its witness is named in 025 l.276 (Credo's mdoc module on @owf/mdoc), vectors testdata/annex-c; no public claim until M4 wires it and its lines 1, 3, 4 and 5 hold |
+| ISO/IEC 18013-7 Annex C (`org-iso-mdoc`) | not yet: library only (annexc.py: "Nothing here is wired into serve yet"), behind no flag and in no CLI path | (M4 wires it first) | its witness is named in this record's fallback list (Credo's mdoc module on @owf/mdoc), vectors testdata/annex-c; no public claim until M4 wires it and its lines 1, 3, 4 and 5 hold |
 | the age check (`--age-check`, M5) | 1, 3, 4 (inherited), 5, plus M5's own rows | M5's rows (no module judges an age page) | inherits its format path's line 4 |
 
 Falsifier, written before the work: if by 2027-03-12 no candidate has met line 3 for a path, that path keeps the
