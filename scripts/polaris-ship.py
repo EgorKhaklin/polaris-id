@@ -493,7 +493,7 @@ UNSHARDED_SUITES = {
     "lab/interop/swiyu": ["test_swiyu"],
     "lab/interop/status-list/revoked": ["test_fixture"],
     "lab/interop/fixtures/ed25519-holder": ["test_fixture"],
-    "lab/interop": ["test_exit_trap"],
+    "lab/interop": ["test_exit_trap", "test_cryptography_pin"],
     "lab/interop/oid4vcgo": ["test_wallet_inputs"],
     "lab/interop/yivi": ["test_public_capture"],
     "lab/interop/waltid": ["test_setup_rerun"],

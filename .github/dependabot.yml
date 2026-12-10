@@ -192,6 +192,9 @@ updates:
       # (typing-extensions), so its cryptography bump is red on ci.yml's test-oid4vp-py39 job by
       # construction. Both sets here are recompiled by hand under Python 3.9 when cryptography
       # moves (mdoc's pins it as ../requirements.txt does). Proposed and closed on 2026-12-10 (#708, #709).
+      # GitHub's options reference says of dependency-name: "Ignore updates for dependencies with
+      # matching names". lab/interop/test_cryptography_pin.py holds both sets to the pin in
+      # packages/polaris-oid4vp/py39/requirements.txt, which this file does not ignore.
       - dependency-name: "cryptography"
 
   # The lab's other hash-pinned sets, both on Python 3.12: the access gate image's
