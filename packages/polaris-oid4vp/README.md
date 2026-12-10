@@ -24,8 +24,7 @@ are trademarks of the OpenID Foundation, used under its [certification terms](ht
 **Status:** This release, 1.4.0, builds on 1.0.0rc7, the certified version, with the fixes and additions made since.
 It adds mdoc (ISO/IEC 18013-5) verification, experimental and off by default (`--experimental --format mso_mdoc`).
 The newest release runs against the OpenID Foundation's conformance suite every week in CI. It is re-run weekly against the outside implementations in the table
-below. One outside project, IDFoundry/OID4VCgo, runs it in its CI, daily and on each of its
-releases, since 2026-10-11.
+below. One outside project, IDFoundry/OID4VCgo, runs it in its CI, daily, since 2026-10-11.
 Details: [the scoreboard](https://github.com/EgorKhaklin/polaris-id/blob/main/lab/EXTERNAL-NOUNS.md).
 
 **Try it in ten minutes, without cloning anything:**

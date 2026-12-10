@@ -503,7 +503,7 @@
       ],
       "evidence": [
         "file:lab/EXTERNAL-NOUNS.md",
-        "url:https://github.com/IDFoundry/OID4VCgo/issues/312",
+        "url:https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/issues/312",
         "url:https://github.com/eudi-dev/eudi-dev/issues/21"
       ],
       "reproduce": "Read the notes below the Wallets table of lab/EXTERNAL-NOUNS.md (OID4VCgo and eudi-dev changed after a report from here) and the two linked issues."
@@ -727,7 +727,7 @@
       ],
       "evidence": [
         "file:lab/EXTERNAL-NOUNS.md",
-        "url:https://github.com/IDFoundry/OID4VCgo/pull/624",
+        "url:https://gitlab.com/idfoundry/oid4vcgo/-/pipelines/3178606291",
         "url:https://github.com/vouchkit/vouchkit/pull/17",
         "url:https://github.com/openwallet-foundation-labs/identity-common-ts/pull/455",
         "url:https://github.com/openeudi/openid4vp/pull/82"
@@ -794,15 +794,15 @@
     {
       "id": "llms-outside-ci",
       "kind": "statement",
-      "claim": "Since 2026-10-11, OID4VCgo runs polaris-oid4vp in its own CI, every day and on each of its releases, and four outside projects have merged Polaris's refusal tests into their own CI.",
+      "claim": "Since 2026-10-11, OID4VCgo runs polaris-oid4vp in its own CI, every day, and four outside projects have merged Polaris's refusal tests into their own CI.",
       "surfaces": [
         "site/llms.txt"
       ],
       "evidence": [
         "file:lab/EXTERNAL-NOUNS.md",
-        "url:https://github.com/IDFoundry/OID4VCgo/blob/main/.github/workflows/polaris-interop.yml"
+        "url:https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/blob/main/.github/workflows/polaris-interop.yml"
       ],
-      "reproduce": "The Use section of lab/EXTERNAL-NOUNS.md: item 1 dates polaris-interop.yml (daily and on each release) 2026-10-11, and its count line names the four projects whose CI runs the negative vectors, each since a merged pull request."
+      "reproduce": "The Use section of lab/EXTERNAL-NOUNS.md: item 1 dates polaris-interop.yml (daily) 2026-10-11, and its count line names the four projects whose CI runs the negative vectors, each since a merged pull request."
     }
   ]
 }
