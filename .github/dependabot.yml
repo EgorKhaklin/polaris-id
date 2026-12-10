@@ -117,6 +117,25 @@ updates:
           - "minor"
           - "patch"
 
+  # The cryptography CI tests polaris-oid4vp under (packages/polaris-oid4vp/ci), compiled by
+  # pip-compile from requirements.in: the release a stranger's pip install gets.
+  - package-ecosystem: pip
+    directory: /packages/polaris-oid4vp/ci
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    groups:
+      pip-packages-polaris-oid4vp-ci-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
   # The polaris-oid4vp image's hash-pinned set (the released package and its dependencies),
   # compiled by pip-compile from requirements.in. A newer polaris-oid4vp here is a new image tag.
   - package-ecosystem: pip
