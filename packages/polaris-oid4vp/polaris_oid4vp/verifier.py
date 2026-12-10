@@ -6,12 +6,13 @@
 OpenID4VP 1.0 authorization request the High Assurance Interoperability Profile requires,
 serves it at a `request_uri`, receives the wallet's `direct_post.jwt` POST, and answers.
 
-**The answer IS the result.** Seven of the eleven modules in
-`oid4vp-1final-verifier-haip-test-plan` are negative: the wallet sends a presentation broken
-in one specific way, and the module passes automatically if the verifier responds 4xx. So
-every refusal `sdjwt` or `jwe` can produce has to become a 4xx here, and a verifier that
-swallows a bad presentation and returns 200 is not merely wrong, it fails seven tests at once
-in a way that looks like nothing happening.
+**The answer IS the result.** Nine of the fourteen modules of
+`oid4vp-1final-verifier-haip-test-plan` that the conformance drill runs are negative: the
+wallet sends a presentation broken in one specific way, and the module passes automatically
+if the verifier responds 4xx. So every refusal `sdjwt` or `jwe` can produce has to become a
+4xx here, and a verifier that swallows bad presentations and returns 200 is not merely
+wrong, it gets the automatic pass on none of the nine, in a way that looks like nothing
+happening.
 
 WHAT THE PROFILE PINS, none of it optional, all of it measured against the running suite
 rather than read off the specification (see `lab/interop/`):
@@ -1101,7 +1102,7 @@ class Verifier:
     """Builds requests and judges responses. Holds no socket: see `serve()` for that.
 
     Split this way so the decision path can be tested without a network, which is also how
-    the seven refusals get regression tests that do not need the conformance suite running.
+    the refusals get regression tests that do not need the conformance suite running.
     """
 
     def __init__(self, *, client_cert_pem, client_key_pem, request_uri, response_uri,

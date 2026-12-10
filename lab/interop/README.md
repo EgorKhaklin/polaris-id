@@ -165,8 +165,8 @@ encrypted JWT response is not a choice. It is the profile.
 
 ### The format choice is decided by where the tests are
 
-Twelve modules are defined. **How many apply depends entirely on the format**, and the two
-answers are not close. Measured by creating both plans:
+Twelve modules were defined on 2026-09-14. **How many apply depends entirely on the format**,
+and the two answers are not close. Measured that day by creating both plans:
 
 | | Modules | Positive | Negative |
 |---|---|---|---|
@@ -176,11 +176,13 @@ answers are not close. Measured by creating both plans:
 Eight modules carry `@VariantNotApplicable(..., "iso_mdl")`: `minimal-cnf-jwk`,
 `invalid-credential-signature`, `invalid-sd-hash`, `invalid-kb-jwt-signature`,
 `invalid-kb-jwt-nonce`, `invalid-kb-jwt-aud`, `kb-jwt-iat-in-past`, `kb-jwt-iat-in-future`.
-One, `invalid-session-transcript`, is mdoc only and drops out of the SD-JWT plan.
+One, `invalid-session-transcript`, is mdoc only and drops out of the SD-JWT plan. The plan has
+grown since: the conformance drill now runs fourteen `sd_jwt_vc` modules (five positive, nine
+negative) and five `iso_mdl` modules (four and one).
 
 This inverts the format argument in the first version of this file. Polaris has an mdoc bridge
-and zero SD-JWT, so mdoc looked cheaper. **Against this plan mdoc buys one negative test and
-SD-JWT VC buys seven.** Choosing the format Polaris already has would mean certifying against
+and zero SD-JWT, so mdoc looked cheaper. **Against that plan mdoc bought one negative test and
+SD-JWT VC bought seven.** Choosing the format Polaris already has would mean certifying against
 a quarter of the plan, and the six tests it would skip are exactly the holder-binding and
 disclosure-integrity refusals that are worth being tested on.
 
@@ -224,7 +226,7 @@ spec section it cites:
   JSON**, and under HAIP **a `redirect_uri` in that response body** (HAIP-5.1). For
   `direct_post.jwt` the POST body is an encrypted JWT that has to be decrypted first.
 - Then the actual verification: SD-JWT VC issuer signature, disclosure digests, and the key
-  binding JWT's signature, `nonce`, `aud` and `iat`, which is what the seven negative tests
+  binding JWT's signature, `nonce`, `aud` and `iat`, which is what seven of the negative tests
   attack one at a time.
 
 The happy flow issues an SD-JWT VC with `vct` of `urn:eudi:pid:1`, the EUDI ARF 1.8 PID
@@ -330,8 +332,9 @@ because the bridge, the drill and the design doc exist and SD-JWT VC is zero fil
 
 `packages/polaris-oid4vp` is the verifier this assessment was scoping: SD-JWT VC verification,
 ECDH-ES response decryption, the signed request object, and a two-endpoint HTTPS listener that
-answers 200 or 4xx. It runs the whole plan clean, 11 of 11 modules, with the seven negative ones
-scored automatically by the suite. The result is in [`lab/EXTERNAL-NOUNS.md`](../EXTERNAL-NOUNS.md),
+answers 200 or 4xx. It ran the whole plan as it stood on 2026-09-14 clean, 11 of 11 modules,
+with the seven negative ones scored automatically by the suite. The result is in
+[`lab/EXTERNAL-NOUNS.md`](../EXTERNAL-NOUNS.md),
 where it belongs; it is a local unpublished run against the OpenID Foundation's own software.
 
 The certification run (2026-09-24) used the hosted instance, one plan (`7hXWngaA7f0QO`), and the
