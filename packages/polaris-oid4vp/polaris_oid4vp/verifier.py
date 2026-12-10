@@ -2163,15 +2163,20 @@ def _bounded_result(out):
 def _asked_once(resolver):
     """`resolver`, asked once per status list reference and the answer, or what it raised, given
     again after: `verify_response` judges each presentation under both transaction_data readings,
-    and one status list is one fetch. It declares `takes_credential_anchor` as `resolver` does,
-    and the anchor and signer certificates it is handed are part of the reference, since an
-    anchored authority's answer depends on them."""
+    and one status list is one fetch. It declares `takes_credential_anchor` and
+    `takes_credential_key` as `resolver` does, and the anchor and signer certificates and the
+    credential key it is handed are part of the reference, since an anchored or a same-key
+    answer depends on them: two credentials naming one list under two keys are asked twice
+    (2026-12-10)."""
     answers = {}
 
     def ask(*, uri, idx, issuer, **certified):
+        credential_key = certified.get("credential_key")
         key = (uri, idx, issuer) + tuple(
             None if cert is None else cert.public_bytes(serialization.Encoding.DER)
-            for cert in (certified.get("credential_anchor"), certified.get("credential_leaf")))
+            for cert in (certified.get("credential_anchor"), certified.get("credential_leaf"))) + (
+            None if credential_key is None else credential_key.public_bytes(
+                serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo),)
         if key not in answers:
             try:
                 answers[key] = (True, resolver(uri=uri, idx=idx, issuer=issuer, **certified))
@@ -2183,6 +2188,8 @@ def _asked_once(resolver):
         return value
     if getattr(resolver, "takes_credential_anchor", False) is True:
         ask.takes_credential_anchor = True
+    if getattr(resolver, "takes_credential_key", False) is True:
+        ask.takes_credential_key = True
     return ask
 
 

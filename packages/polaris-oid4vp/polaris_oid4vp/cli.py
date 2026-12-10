@@ -412,35 +412,75 @@ def _load_status_anchors(path):
         except ValueError as exc:
             raise ValueError("%s: %s" % (where, exc)) from None
         named.append(_der_sha256(anchors["credential_anchor"]))
-    return authority, len(entries), named
+    prefixes = [entry[1] for entry in authority._entries]
+    return authority, len(entries), named, prefixes
+
+
+#: What a same-key grant says it rests on, in the verdict and the startup line.
+SAME_KEY_WHY = ("the operator stated this prefix with --status-same-key-prefix, and the list "
+                "verifies under the exact key that verified the credential")
+
+
+def _routed(same_key_authority, same_key_resolver, other_resolver):
+    """One resolver over two: a status URI under the same-key prefix goes to `same_key_resolver`,
+    any other to `other_resolver`. With no prefix overlapping an anchored entry's (a startup
+    stop), a URI is under at most one of them, so the route decides nothing the authorities
+    would not. Declares, and hands on, what each declares."""
+    def resolve(*, uri, idx, issuer, credential_anchor=None, credential_leaf=None,
+                credential_key=None):
+        chosen = same_key_resolver if same_key_authority.covers(uri) else other_resolver
+        extra = {}
+        if getattr(chosen, "takes_credential_anchor", False) is True:
+            extra.update(credential_anchor=credential_anchor, credential_leaf=credential_leaf)
+        if getattr(chosen, "takes_credential_key", False) is True:
+            extra["credential_key"] = credential_key
+        return chosen(uri=uri, idx=idx, issuer=issuer, **extra)
+    resolve.takes_credential_anchor = True
+    resolve.takes_credential_key = True
+    return resolve
 
 
 def _status_options(args, trust_anchors=()):
     """(status_resolver, require_status, entries, max_age, unchecked) for `--status-anchor`,
-    `--require-status` and `--status-max-age`: (None, False, 0, None, (0, [])) without them.
-    `trust_anchors` are the --issuer-trust-anchor certificates. ValueError for a requirement
-    nothing can meet, for --status-anchor beside --issuer-jwks with no --issuer-trust-anchor (an
-    issuer trusted by a bare key has no anchor for an entry to name, so no status would ever be
-    checked) or with --require-status (every presentation from such an issuer would be refused),
-    for a file none of whose entries names an --issuer-trust-anchor (status reaches only an
-    issuer whose x5c chain ends at one, so none would ever be checked), for --require-status
-    with an --issuer-trust-anchor no entry names (every presentation from that issuer would be
-    refused), and for a maximum age that is not a whole number of seconds above 0. `unchecked`
-    is (the entries that name no --issuer-trust-anchor, the subjects of the anchors no entry
-    names), for the caller to say."""
-    if args.require_status and not args.status_anchor:
-        raise ValueError("--require-status needs --status-anchor: without a stated status anchor "
-                         "no status list is read, and every presentation would be refused")
-    if args.status_max_age is not None and not args.status_anchor:
-        raise ValueError("--status-max-age needs --status-anchor: without a stated status anchor "
-                         "no status list is read")
-    if not args.status_anchor:
+    `--status-same-key-prefix`, `--require-status` and `--status-max-age`: (None, False, 0, None,
+    (0, [])) without them. `trust_anchors` are the --issuer-trust-anchor certificates.
+
+    ValueError for a requirement nothing can meet: --require-status or --status-max-age with
+    neither status flag; a same-key prefix `status.SameKeyAuthority` refuses, or one that
+    overlaps an anchored entry's prefix (a list signed with the credential's own key must not
+    pass around a revocation CA the operator stated there); --status-anchor beside --issuer-jwks
+    with no --issuer-trust-anchor (an issuer trusted by a bare key has no anchor for an entry to
+    name, so those entries would never be checked); a file none of whose entries names an
+    --issuer-trust-anchor; a maximum age that is not a whole number of seconds above 0. Without
+    a same-key prefix also --require-status beside --issuer-jwks, or beside an
+    --issuer-trust-anchor no entry names (every presentation from such an issuer would be
+    refused); with one, that issuer's status can be checked on the same-key basis.
+
+    `unchecked` is (the entries that name no --issuer-trust-anchor, the subjects of the anchors
+    no entry names, or [] with a same-key prefix), for the caller to say."""
+    same_key_prefix = getattr(args, "status_same_key_prefix", None)
+    if args.require_status and not (args.status_anchor or same_key_prefix):
+        raise ValueError("--require-status needs --status-anchor or --status-same-key-prefix: "
+                         "without one no status list is read, and every presentation would be "
+                         "refused")
+    if args.status_max_age is not None and not (args.status_anchor or same_key_prefix):
+        raise ValueError("--status-max-age needs --status-anchor or --status-same-key-prefix: "
+                         "without one no status list is read")
+    if not (args.status_anchor or same_key_prefix):
         return None, False, 0, None, (0, [])
-    if args.issuer_jwks and not args.issuer_trust_anchor:
+    from .status import SameKeyAuthority, _der_sha256, make_resolver, same_place
+    from .status_fetch import fetch_status_list
+    same_key = None
+    if same_key_prefix:
+        try:
+            same_key = SameKeyAuthority(same_key_prefix, SAME_KEY_WHY)
+        except ValueError as exc:
+            raise ValueError("--status-same-key-prefix %s: %s" % (same_key_prefix, exc)) from None
+    if args.status_anchor and args.issuer_jwks and not args.issuer_trust_anchor:
         raise ValueError("--status-anchor beside --issuer-jwks needs --issuer-trust-anchor: an "
                          "entry names the anchor an issuer's x5c chain ends at, and an issuer "
                          "trusted by a bare key has none, so no status would ever be checked")
-    if args.issuer_jwks and args.require_status:
+    if args.issuer_jwks and args.require_status and same_key is None:
         raise ValueError("--require-status with --issuer-jwks would refuse every presentation "
                          "from an issuer trusted by a bare key: an entry names an x5c anchor, so "
                          "that issuer's status is never read. Trust it with --issuer-trust-anchor, "
@@ -452,9 +492,20 @@ def _status_options(args, trust_anchors=()):
             raise ValueError("--status-max-age is %r; it takes a whole number of seconds above 0"
                              % given)
         max_age = int(given)
-    from .status import _der_sha256, make_resolver
-    from .status_fetch import fetch_status_list
-    authority, entries, named = _load_status_anchors(args.status_anchor)
+    same_key_resolver = (None if same_key is None else
+                         make_resolver(same_key, fetch_status_list, max_age_seconds=max_age,
+                                       same_key=True))
+    if not args.status_anchor:
+        return same_key_resolver, bool(args.require_status), 0, max_age, (0, [])
+    authority, entries, named, prefixes = _load_status_anchors(args.status_anchor)
+    if same_key is not None:
+        for number, prefix in enumerate(prefixes, start=1):
+            if same_place(same_key.prefix, prefix):
+                raise ValueError("--status-same-key-prefix %s overlaps the status_uri_prefix of "
+                                 "--status-anchor %s entry %d: a list there must be signed under "
+                                 "that entry's status anchor, and a list signed with the "
+                                 "credential's own key would pass around it"
+                                 % (same_key_prefix, args.status_anchor, number))
     trusted = [(_der_sha256(cert), cert) for cert in trust_anchors]
     trusted_ids = {anchor_id for anchor_id, _ in trusted}
     dead = sum(1 for anchor_id in named if anchor_id not in trusted_ids)
@@ -464,14 +515,17 @@ def _status_options(args, trust_anchors=()):
                          "chain ends at its credential_anchor, and that anchor must be one this "
                          "command trusts" % args.status_anchor)
     unnamed = [cert.subject.rfc4514_string() for anchor_id, cert in trusted
-               if anchor_id not in set(named)]
+               if anchor_id not in set(named)] if same_key is None else []
     if unnamed and args.require_status:
         raise ValueError("--require-status would refuse every presentation from an issuer whose "
                          "chain ends at %s: no --status-anchor entry names %s. Name %s in an "
                          "entry, or leave out --require-status"
                          % ("; ".join(unnamed), "it" if len(unnamed) == 1 else "them",
                             "it" if len(unnamed) == 1 else "each"))
-    return (make_resolver(authority, fetch_status_list, max_age_seconds=max_age),
+    anchored = make_resolver(authority, fetch_status_list, max_age_seconds=max_age)
+    resolver = (anchored if same_key is None
+                else _routed(same_key, same_key_resolver, anchored))
+    return (resolver,
             bool(args.require_status), entries, max_age, (dead, unnamed))
 
 
@@ -1247,6 +1301,7 @@ def _age_options(args):
         ("--issuer-jwks", args.issuer_jwks), ("--issuer-trust-anchor", args.issuer_trust_anchor),
         ("--status-anchor", args.status_anchor), ("--require-status", args.require_status),
         ("--status-max-age", args.status_max_age is not None),
+        ("--status-same-key-prefix", args.status_same_key_prefix),
         ("--verifier-info", args.verifier_info), ("--verifier-info-profile", args.verifier_info_profile),
         ("--credential-query-id", args.credential_query_id), ("--transaction-data", args.transaction_data))
                if given]
@@ -1395,7 +1450,9 @@ def _cmd_serve(args) -> int:
                                            ("--transaction-data", args.transaction_data),
                                            ("--status-anchor", args.status_anchor),
                                            ("--require-status", args.require_status),
-                                           ("--status-max-age", args.status_max_age is not None))
+                                           ("--status-max-age", args.status_max_age is not None),
+                                           ("--status-same-key-prefix",
+                                            args.status_same_key_prefix))
                   if given]
         why = None
         if not args.experimental:
@@ -1603,15 +1660,24 @@ def _cmd_serve(args) -> int:
     if cors_origins:
         print("  cors origins  %s" % " ".join(cors_origins))
     if status_resolver is not None:
-        print("  status lists  %d anchored entr%s from %s; %s; %s"
-              % (status_entries, "y" if status_entries == 1 else "ies", args.status_anchor,
+        sources = (["%d anchored entr%s from %s" % (status_entries, "y" if status_entries == 1
+                                                    else "ies", args.status_anchor)]
+                   if args.status_anchor else [])
+        if args.status_same_key_prefix:
+            sources.append("same_key under %s" % args.status_same_key_prefix)
+        print("  status lists  %s; %s; %s"
+              % (" and ".join(sources),
                  "only a checked, VALID, fresh status is accepted" if require_status
                  else "the revocation state is reported, and a checked status that is not VALID "
                       "is refused",
                  "a list older than %d s is stale" % status_max_age if status_max_age
                  else "a list is stale only past the ttl it states, and one stating neither ttl "
                       "nor exp is not fresh"))
-        if issuer_jwks:
+        if args.status_same_key_prefix:
+            print("  status lists  a list under %s counts only when it verifies under the exact "
+                  "key that verified that credential, so one an issuer signs with a newer key "
+                  "than an older credential's is list_refused" % args.status_same_key_prefix)
+        if issuer_jwks and not args.status_same_key_prefix:
             print("  status lists  an issuer trusted by --issuer-jwks gets no status check: an "
                   "entry names an x5c anchor, and a bare key has none (no_authority)")
         dead, unnamed = status_unchecked
@@ -1719,7 +1785,9 @@ def _cmd_verdict(args) -> int:
                                            ("--issuer-trust-anchor", args.issuer_trust_anchor),
                                            ("--status-anchor", args.status_anchor),
                                            ("--require-status", args.require_status),
-                                           ("--status-max-age", args.status_max_age is not None))
+                                           ("--status-max-age", args.status_max_age is not None),
+                                           ("--status-same-key-prefix",
+                                            args.status_same_key_prefix))
                   if given]
         if unread and MDOC_FORMAT in asked and SD_JWT_FORMAT not in asked:
             raise ValueError("%s belong%s to a %s query, and the request has none; an mdoc's "
@@ -1838,13 +1906,19 @@ and one that judges a response already captured:
                         "why}: for a credential whose x5c chain ended at credential_anchor, a "
                         "Token Status List under the prefix is fetched and believed when its "
                         "signer's x5c chains to status_anchor. PEM files are read relative to FILE")
+    s.add_argument("--status-same-key-prefix", default=None, metavar="PREFIX",
+                   help="an https URI ending in /: a Token Status List under it is fetched and "
+                        "counted only when it verifies under the exact key that verified "
+                        "that credential (the same_key basis); it may not overlap a "
+                        "--status-anchor entry's prefix")
     s.add_argument("--require-status", action="store_true",
                    help="refuse every presentation whose status is not checked, VALID and fresh "
-                        "(needs --status-anchor; not for --format mso_mdoc)")
+                        "(needs --status-anchor or --status-same-key-prefix; not for --format "
+                        "mso_mdoc)")
     s.add_argument("--status-max-age", default=None, metavar="SECONDS",
                    help="a status list older than SECONDS is stale, whatever ttl it states; "
                         "without it a list that states neither ttl nor exp is never fresh "
-                        "(needs --status-anchor)")
+                        "(needs --status-anchor or --status-same-key-prefix)")
     s.add_argument("--claim", action="append", default=[], metavar="PATH[=VALUE]",
                    help="a claim to ask for (repeatable; default given_name and family_name): a "
                         "name, a dotted path of object keys such as age_equal_or_over.18, or a "
@@ -1975,9 +2049,13 @@ and one that judges a response already captured:
     d.add_argument("--status-anchor", default=None, metavar="FILE",
                    help="as for serve: anchored status entries; each status list is fetched and "
                         "judged as it is now, whatever --now says")
+    d.add_argument("--status-same-key-prefix", default=None, metavar="PREFIX",
+                   help="as for serve: a status list under PREFIX counts only under the exact "
+                        "key that verified that credential")
     d.add_argument("--require-status", action="store_true",
                    help="refuse every presentation whose status is not checked, VALID and fresh "
-                        "(needs --status-anchor; not for a request that asks for mso_mdoc)")
+                        "(needs --status-anchor or --status-same-key-prefix; not for a request "
+                        "that asks for mso_mdoc)")
     d.add_argument("--status-max-age", default=None, metavar="SECONDS",
                    help="as for serve: a status list older than SECONDS is stale")
     d.add_argument("--transaction-data-scope", choices=TRANSACTION_DATA_SCOPES, default=None,

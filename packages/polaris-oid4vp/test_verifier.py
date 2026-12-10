@@ -3467,6 +3467,61 @@ class VerifyResponseStatusTests(unittest.TestCase):
                     self.fail("require_status was not refused: " + label)
 
 
+class _SameKeyCredentials(_StatusCredentials):
+    """_StatusCredentials whose two credentials name ONE status reference (index 3) and are
+    signed by two keys of one JWKS, pid by the first and pay by the second; neither header names
+    a kid, so each key is a candidate for both."""
+
+    def __init__(self):
+        super().__init__()
+        self.second = ec.generate_private_key(ec.SECP256R1())
+        self.issuer_jwks = [_public_jwk(self.issuer), _public_jwk(self.second)]
+
+    def _presentation(self, qid, kb_extra):
+        disclosure = b64u_encode(json.dumps(["salt-" + qid, "name", "Jean"],
+                                            separators=(",", ":")).encode())
+        payload = {"iss": "https://issuer.example", "vct": "urn:test:" + qid, "iat": self.at,
+                   "_sd": [b64u_encode(hashlib.sha256(disclosure.encode("ascii")).digest())],
+                   "cnf": {"jwk": _public_jwk(self.holders[qid])},
+                   "status": {"status_list": {"uri": self.URI, "idx": 3}}}
+        signer = self.issuer if qid == "pid" else self.second
+        presented = (_jws(signer, {"alg": "ES256", "typ": "dc+sd-jwt"}, payload)
+                     + "~" + disclosure + "~")
+        kb = dict({"iat": self.at, "aud": self.request["client_id"], "nonce": self.request["nonce"],
+                   "sd_hash": b64u_encode(hashlib.sha256(presented.encode("ascii")).digest())},
+                  **kb_extra)
+        return presented + _jws(self.holders[qid], {"alg": "ES256", "typ": "kb+jwt"}, kb)
+
+
+class SameKeyAnswerIsAskedPerKeyTests(unittest.TestCase):
+    """The answer cache keys on the credential's key (2026-12-10): asked for one status reference
+    under two keys, the resolver is asked twice, and each credential gets its own key's answer."""
+
+    def test_one_reference_two_keys_two_answers(self):
+        from polaris_oid4vp import status as S
+        creds = _SameKeyCredentials()
+        now = int(time.time())
+        token = _jws(creds.issuer, {"alg": "ES256", "typ": "statuslist+jwt"},
+                     {"sub": creds.URI, "iat": now - 60, "exp": now + 3600, "ttl": 600,
+                      "status_list": {"bits": 1, "lst": S.encode_status_list([0] * 8, 1)}})
+        fetched = []
+
+        def fetch(uri):
+            fetched.append(uri)
+            return token
+        resolver = S.make_resolver(S.SameKeyAuthority("https://issuer.example/sl/", "stated"),
+                                   fetch, same_key=True)
+        result = creds.judged(resolver)
+        reading = result["readings"]["per_credential"]
+        self.assertEqual(reading["pid"].revocation["state"], "checked",
+                         reading["pid"].revocation.get("reason"))
+        self.assertEqual(reading["pay"].revocation["state"], "list_refused",
+                         reading["pay"].revocation.get("reason"))
+        self.assertEqual(reading["pay"].revocation["code"], "signature")
+        # Once per key, although pay is judged under both readings.
+        self.assertEqual(fetched, [creds.URI, creds.URI])
+
+
 class TheResultIsCutAtEachReturnTests(unittest.TestCase):
     """What verify_response returns names what a sender or the request chose: the members of the
     vp_token and query ids. Its problem and each response refusal are at most REASON_MAX
