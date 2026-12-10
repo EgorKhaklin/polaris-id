@@ -4538,9 +4538,194 @@ class StatusAnchorServeTests(unittest.TestCase):
         self.root.write_bytes(_self_signed_ca("IACA Test Root").public_bytes(
             serialization.Encoding.PEM))
         for flags in (("--status-anchor", path), ("--require-status",),
-                      ("--status-max-age", "60")):
+                      ("--status-max-age", "60"),
+                      ("--status-same-key-prefix", "https://issuer.example/lists/")):
             with self.subTest(flag=flags[0]):
                 self.stopped(_MdocServeCase.mdoc(self, *flags), flags[0], "dc+sd-jwt")
+
+
+SAME_KEY_PREFIX = "https://issuer.example/lists/"
+
+
+class SameKeyPrefixServeTests(unittest.TestCase):
+    """`serve --status-same-key-prefix PREFIX` (2026-12-10): a status list under the prefix is
+    fetched and counted only under the key that verified the credential; a prefix it cannot hold,
+    or one overlapping an anchored entry's, stops it starting."""
+
+    setUp = ServeCommandHeldOutTests.setUp
+    _serve = ServeCommandHeldOutTests._serve
+    _jwks_file = ServeCommandHeldOutTests._jwks_file
+    _trusted = staticmethod(StatusAnchorServeTests._trusted)
+
+    def stopped(self, result, *says):
+        _MdocServeCase.stopped(self, result, *says)
+
+    def _key(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        return ec.generate_private_key(ec.SECP256R1()).public_key()
+
+    def test_the_prefix_reaches_the_verifier_and_bare_keys_are_checked(self):
+        from unittest import mock
+        from polaris_oid4vp import status_fetch
+        jwks = self._jwks_file({"keys": [self.jwk]})
+        fetched = []
+
+        def fetch(uri):
+            fetched.append(uri)
+            raise OSError("not fetched in a test")
+        for flags, require in (((), False), (("--require-status",), True)):
+            with self.subTest(flags=flags):
+                del fetched[:]
+                with mock.patch.object(status_fetch, "fetch_status_list", fetch):
+                    rc, seen, out, err = self._serve("--issuer-jwks", jwks,
+                                                     "--status-same-key-prefix", SAME_KEY_PREFIX,
+                                                     *flags)
+                self.assertEqual(rc, 0, err)
+                verifier = seen["verifier"]
+                self.assertIs(verifier.require_status, require)
+                self.assertIs(verifier.status_resolver.takes_credential_key, True)
+                self.assertIn("status lists  same_key under %s; " % SAME_KEY_PREFIX, out)
+                self.assertIn("status lists  a list under %s counts only when it verifies under "
+                              "the exact key that verified that credential, so one an issuer "
+                              "signs with a newer key than an older credential's is "
+                              "list_refused" % SAME_KEY_PREFIX, out)
+                self.assertNotIn("gets no status check", out)
+                under = verifier.status_resolver(uri=SAME_KEY_PREFIX + "1", idx=0, issuer=None,
+                                                 credential_key=self._key())
+                self.assertEqual((fetched, under["code"]), ([SAME_KEY_PREFIX + "1"], "unreachable"))
+                outside = verifier.status_resolver(uri="https://issuer.example/other/1", idx=0,
+                                                   issuer=None, credential_key=self._key())
+                self.assertEqual((fetched, outside["code"]),
+                                 ([SAME_KEY_PREFIX + "1"], "no_authority"))
+                keyless = verifier.status_resolver(uri=SAME_KEY_PREFIX + "2", idx=0, issuer=None)
+                self.assertEqual((fetched, keyless["code"]),
+                                 ([SAME_KEY_PREFIX + "1"], "no_authority"))
+
+    def test_the_maximum_age_reaches_the_same_key_resolver(self):
+        """A list with no ttl or exp is fresh only under a caller's bound: --status-max-age."""
+        import json
+        import time
+        from unittest import mock
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec, utils as asym_utils
+        from polaris_oid4vp import status as S
+        from polaris_oid4vp import status_fetch
+        key = ec.generate_private_key(ec.SECP256R1())
+
+        def b64(raw):
+            return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+        uri = SAME_KEY_PREFIX + "1"
+        signing_input = ".".join(b64(json.dumps(part).encode()) for part in (
+            {"alg": "ES256", "typ": "statuslist+jwt"},
+            {"sub": uri, "iat": int(time.time()) - 30,
+             "status_list": {"bits": 1, "lst": S.encode_status_list([0], 1)}}))
+        r, s = asym_utils.decode_dss_signature(
+            key.sign(signing_input.encode("ascii"), ec.ECDSA(hashes.SHA256())))
+        token = signing_input + "." + b64(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+        jwks = self._jwks_file({"keys": [self.jwk]})
+        for flags, fresh in (((), False), (("--status-max-age", "60"), True)):
+            with self.subTest(flags=flags):
+                with mock.patch.object(status_fetch, "fetch_status_list", lambda u: token):
+                    rc, seen, out, err = self._serve("--issuer-jwks", jwks,
+                                                     "--status-same-key-prefix",
+                                                     SAME_KEY_PREFIX, *flags)
+                    self.assertEqual(rc, 0, err)
+                    answer = seen["verifier"].status_resolver(
+                        uri=uri, idx=0, issuer=None, credential_key=key.public_key())
+                self.assertEqual((answer["checked"], answer["fresh"]), (True, fresh), answer)
+
+    def test_a_prefix_it_cannot_hold_stops_it_starting(self):
+        jwks = self._jwks_file({"keys": [self.jwk]})
+        for prefix, says in (("http://issuer.example/lists/", "is not https"),
+                             ("https://issuer.example/lists", "does not end in /"),
+                             ("https://issuer.example/a/../lists/", "dot segment"),
+                             ("https://issuer.example/lists;x/", "holds ';'"),
+                             ("https://issuer.example/lists/?q", "carries a query")):
+            with self.subTest(prefix=prefix):
+                self.stopped(self._serve("--issuer-jwks", jwks, "--status-same-key-prefix",
+                                         prefix),
+                             "--status-same-key-prefix %s: " % prefix, says)
+
+    def test_a_prefix_overlapping_an_anchored_entry_stops_it_starting(self):
+        """MUST 2 and M2 of the pre-reads: a same-key list must not pass around a revocation CA
+        the operator stated for an overlapping place; the default port and a trailing dot name
+        one place, compared at startup only."""
+        path, _ = _status_anchor_file(self.tmp)
+        host = "https://tsl.provider.example"
+        for prefix in (STATUS_PREFIX, STATUS_PREFIX + "deeper/", host + "/",
+                       host + ":443/tsl/", host + "/TSL/",
+                       "https://tsl.provider.example./tsl/"):
+            with self.subTest(prefix=prefix):
+                self.stopped(self._serve(*self._trusted(path), "--status-same-key-prefix", prefix),
+                             "--status-same-key-prefix %s overlaps the status_uri_prefix of "
+                             "--status-anchor %s entry 1" % (prefix, path))
+        self.stopped(self._serve(*self._trusted(path), "--status-same-key-prefix",
+                                 host + ":0443/tsl/"),
+                     "--status-same-key-prefix %s:0443/tsl/: " % host, "leading zero")
+        for prefix in ("https://other.provider.example/tsl/", host + ":8443/tsl/",
+                       host + "/other/", host + "/tsl-other/"):
+            with self.subTest(prefix=prefix, overlaps=False):
+                rc, seen, out, err = self._serve(*self._trusted(path),
+                                                 "--status-same-key-prefix", prefix)
+                self.assertEqual(rc, 0, err)
+                self.assertIn("status lists  1 anchored entry from %s and same_key under %s; "
+                              % (path, prefix), out)
+
+    def test_beside_anchored_entries_each_uri_goes_to_its_own_basis(self):
+        from unittest import mock
+        from polaris_oid4vp import status_fetch
+        path, anchor = _status_anchor_file(self.tmp)
+        asked = []
+
+        def fetch(uri):
+            asked.append(uri)
+            raise OSError("not fetched in a test")
+        with mock.patch.object(status_fetch, "fetch_status_list", fetch):
+            rc, seen, out, err = self._serve(*self._trusted(path),
+                                             "--status-same-key-prefix", SAME_KEY_PREFIX)
+        self.assertEqual(rc, 0, err)
+        resolver = seen["verifier"].status_resolver
+        self.assertIs(resolver.takes_credential_anchor, True)
+        self.assertIs(resolver.takes_credential_key, True)
+        # Under the same-key prefix: fetched with a credential key and no anchor at all.
+        same = resolver(uri=SAME_KEY_PREFIX + "1", idx=0, issuer=None, credential_anchor=None,
+                        credential_leaf=None, credential_key=self._key())
+        # Under the anchored prefix: fetched for the entry's anchor, with no credential key.
+        anchored = resolver(uri=STATUS_PREFIX + "1", idx=0, issuer=None, credential_anchor=anchor,
+                            credential_leaf=None, credential_key=None)
+        self.assertEqual(asked, [SAME_KEY_PREFIX + "1", STATUS_PREFIX + "1"])
+        self.assertEqual((same["code"], anchored["code"]), ("unreachable", "unreachable"))
+        # The anchored prefix with only a credential key: no anchor, so nothing is fetched.
+        keyed = resolver(uri=STATUS_PREFIX + "2", idx=0, issuer=None, credential_anchor=None,
+                         credential_leaf=None, credential_key=self._key())
+        self.assertEqual((keyed["code"], len(asked)), ("no_authority", 2))
+
+    def test_it_lifts_only_the_two_require_status_stops(self):
+        """Spec v3, mechanism 4: with the prefix, an issuer trusted by a bare key or by an anchor
+        no entry names can be checked, so --require-status beside either starts; the stops for
+        anchored entries that never apply stay."""
+        from cryptography.hazmat.primitives import serialization
+        path, _ = _status_anchor_file(self.tmp)
+        jwks = self._jwks_file({"keys": [self.jwk]})
+        other = self.tmp / "other.pem"
+        other.write_bytes(_self_signed_ca("Another Issuer CA").public_bytes(
+            serialization.Encoding.PEM))
+        same = ("--status-same-key-prefix", SAME_KEY_PREFIX)
+        lifted = (("--issuer-jwks", jwks, *self._trusted(path), "--require-status"),
+                  ("--issuer-trust-anchor", str(other), *self._trusted(path), "--require-status"))
+        for flags in lifted:
+            with self.subTest(flags=flags, same_key=False):
+                self.stopped(self._serve(*flags), "--require-status")
+            with self.subTest(flags=flags, same_key=True):
+                rc, seen, out, err = self._serve(*flags, *same)
+                self.assertEqual(rc, 0, err)
+                self.assertIs(seen["verifier"].require_status, True)
+                self.assertNotIn("gets no status check", out)
+        self.stopped(self._serve("--issuer-jwks", jwks, "--status-anchor", path, *same),
+                     "--status-anchor beside --issuer-jwks needs --issuer-trust-anchor")
+        self.stopped(self._serve("--issuer-trust-anchor", str(other), "--status-anchor", path,
+                                 *same),
+                     "no entry names an --issuer-trust-anchor, so no status would ever be checked")
 
 
 class StatusAnchorVerdictTests(unittest.TestCase):
@@ -4568,6 +4753,23 @@ class StatusAnchorVerdictTests(unittest.TestCase):
         # The positive control: without --status-anchor the same response is judged.
         rc, result, err = self._verdict("per_credential", *scope)
         self.assertEqual((rc, result["accepted"]), (0, True), err)
+
+    def test_a_same_key_prefix_beside_bare_keys_judges_and_the_rule_holds(self):
+        """`verdict --status-same-key-prefix` (2026-12-10): the vector's issuers are bare keys,
+        which the prefix can check, so it starts; its credentials name no status list, so the
+        response is accepted without the rule and refused for status under it."""
+        scope = ("--transaction-data-scope", "per_credential")
+        same = ("--status-same-key-prefix", SAME_KEY_PREFIX)
+        rc, result, err = self._verdict("per_credential", *scope, *same)
+        self.assertEqual((rc, result["accepted"]), (0, True), err)
+        self.assertEqual(result["verdicts"]["pid"]["revocation"]["state"], "no_status_claim")
+        rc, result, err = self._verdict("per_credential", *scope, *same, "--require-status")
+        self.assertEqual((rc, result["accepted"]), (1, False), err)
+        self.assertIn("status_required", result["problem"])
+        rc, result, err = self._verdict("per_credential", *scope,
+                                        "--status-same-key-prefix", "http://issuer.example/l/")
+        self.assertEqual((rc, result), (2, None))
+        self.assertIn("--status-same-key-prefix http://issuer.example/l/: ", err)
 
     def test_a_requirement_or_a_file_it_cannot_use_is_refused(self):
         for flags, said in ((("--require-status",), "--require-status needs --status-anchor"),
@@ -4623,6 +4825,28 @@ class RevocationStateInEveryOutputTests(unittest.TestCase):
         revoked = [0] * (cls.IDX + 1)
         revoked[cls.IDX] = 1
         state = sdjwt._revocation_state
+
+        def same_key_state():
+            """A real same-key read: a list signed with ES256 under the credential's own key,
+            under the stated prefix, through the resolver the CLI builds (2026-12-10)."""
+            from cryptography.hazmat.primitives import hashes
+            from cryptography.hazmat.primitives.asymmetric import ec, utils as asym_utils
+            key = ec.generate_private_key(ec.SECP256R1())
+
+            def b64(raw):
+                return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+            signing_input = ".".join(b64(json.dumps(part).encode()) for part in (
+                {"alg": "ES256", "typ": "statuslist+jwt"},
+                {"sub": cls.URI, "iat": now - 30, "exp": now + 3600, "ttl": 600,
+                 "status_list": {"bits": 1, "lst": S.encode_status_list([0] * (cls.IDX + 1),
+                                                                        1)}}))
+            r, s = asym_utils.decode_dss_signature(
+                key.sign(signing_input.encode("ascii"), ec.ECDSA(hashes.SHA256())))
+            signed = signing_input + "." + b64(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+            resolver = S.make_resolver(S.SameKeyAuthority("https://status.example/lists/",
+                                                          "stated"),
+                                       lambda uri: signed, same_key=True)
+            return state(claim, resolver, None, None, key.public_key())
         cls.STATES = (
             ("no_status_claim", state({}), "no_status_claim",
              "the credential names no status list"),
@@ -4634,6 +4858,9 @@ class RevocationStateInEveryOutputTests(unittest.TestCase):
              "it is revoked is unknown"),
             ("checked, fresh", state(claim, deciding(token())),
              "checked, VALID, fresh, on stated authority",
+             "the issuer's status list was read and says VALID"),
+            ("checked, fresh, same key", same_key_state(),
+             "checked, VALID, fresh, on same_key authority",
              "the issuer's status list was read and says VALID"),
             ("checked, stale", state(claim, deciding(token(iat=now - 7200))),
              "checked, VALID, stale, on stated authority",
@@ -4709,7 +4936,8 @@ class RevocationStateInEveryOutputTests(unittest.TestCase):
     def test_a_refusal_for_its_status_carries_the_state_too(self):
         from polaris_oid4vp import sdjwt
         from polaris_oid4vp.cli import _result_of, _verdict_json
-        revocation = dict(self.STATES[6][1])
+        revocation = dict(next(revocation for label, revocation, _, _ in self.STATES
+                               if label == "checked, revoked"))
         refused = sdjwt.Verdict(False, "revoked", "the issuer's list says 1", revocation=revocation)
         for document in (_result_of(400, refused), _verdict_json(refused)):
             self.assertEqual((document["revocation"]["state"], document["revocation"]["status"]),

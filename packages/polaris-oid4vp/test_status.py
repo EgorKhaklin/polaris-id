@@ -40,7 +40,7 @@ from cryptography.x509.oid import NameOID
 from polaris_oid4vp import status as S
 from polaris_oid4vp import status_fetch
 from polaris_oid4vp.sdjwt import verify_presentation
-from test_sdjwt import AUDIENCE, NONCE, _x5c_presentation
+from test_sdjwt import AUDIENCE, NONCE, Wallet, _public_jwk, _x5c_presentation
 
 NOW = 1_800_000_000
 URI = "https://issuer.example/statuslists/1"
@@ -1651,6 +1651,323 @@ class StatusFetchTests(unittest.TestCase):
         asked = len(self.listener.agents)
         self.assertEqual(self.fetch("/ok"), _LIST_BODY)
         self.assertEqual(self.listener.agents[asked:], [["polaris-oid4vp"]])
+
+
+SAME_PREFIX = "https://issuer.example/lists/"
+SAME_URI = SAME_PREFIX + "1"
+SAME_WHY = "the operator stated the prefix"
+
+
+def _same_key_resolver(spy, prefix=SAME_PREFIX, **kw):
+    return S.make_resolver(S.SameKeyAuthority(prefix, SAME_WHY), spy, same_key=True, **kw)
+
+
+class SameKeyTests(unittest.TestCase):
+    """The same-key basis (2026-12-10): a status list under the stated prefix counts only when it
+    verifies under the exact key that verified the credential's issuer signature."""
+
+    def setUp(self):
+        self.wallet = Wallet()
+        self.other_key = _key()
+        # No kid on either side, so both JWKS keys are candidates and only one of them verifies.
+        self.jwks = [_public_jwk(self.other_key), _public_jwk(self.wallet.issuer_key)]
+
+    def _present(self, uri=SAME_URI, idx=0):
+        return self.wallet.present(
+            issuer_header={"alg": "ES256", "typ": "dc+sd-jwt"},
+            payload_extra={"status": {"status_list": {"uri": uri, "idx": idx}}})
+
+    def _verify(self, resolver, presentation=None, jwks=None):
+        return verify_presentation(presentation or self._present(), expected_nonce=NONCE,
+                                   expected_audience=AUDIENCE,
+                                   issuer_jwks=self.jwks if jwks is None else jwks,
+                                   status_resolver=resolver)
+
+    def test_a_list_counts_only_under_the_key_that_verified_the_credential(self):
+        for signer, state, status in ((self.wallet.issuer_key, "checked", 0),
+                                      (self.other_key, "list_refused", None)):
+            with self.subTest(signed_by="the credential's key" if status == 0 else
+                              "the other key of the same JWKS"):
+                spy = _Spy(_list_token(signer, None, uri=SAME_URI))
+                revocation = self._verify(_same_key_resolver(spy)).revocation
+                self.assertEqual(spy.asked, [SAME_URI])
+                self.assertEqual(revocation["state"], state, revocation.get("reason"))
+                if status is None:
+                    self.assertEqual(revocation["code"], "signature")
+                else:
+                    self.assertEqual((revocation["status"], revocation["authority"]),
+                                     (0, S.SAME_KEY))
+
+    def test_without_key_binding_the_same_key_reaches_the_list(self):
+        """The no-key-binding path returns the verdict by its own `return`."""
+        tok = _list_token(self.wallet.issuer_key, None, uri=SAME_URI)
+        presentation = self.wallet.present(
+            issuer_header={"alg": "ES256", "typ": "dc+sd-jwt"}, drop_key_binding=True,
+            payload_extra={"status": {"status_list": {"uri": SAME_URI, "idx": 0}}})
+        verdict = verify_presentation(presentation, expected_nonce=NONCE,
+                                      expected_audience=AUDIENCE, issuer_jwks=self.jwks,
+                                      require_key_binding=False,
+                                      status_resolver=_same_key_resolver(_Spy(tok)))
+        self.assertIs(verdict.authentic, True, verdict.reason)
+        self.assertEqual(verdict.revocation["state"], "checked",
+                         verdict.revocation.get("reason"))
+
+    def test_an_x5c_credential_s_list_signed_by_its_ca_is_refused(self):
+        pki = _Pki()
+        presentation = _x5c_presentation(pki.leaf, pki.leaf_key,
+                                         status={"status_list": {"uri": SAME_URI, "idx": 0}})
+        for signer, state in ((pki.leaf_key, "checked"), (pki.a_key, "list_refused")):
+            with self.subTest(signer="leaf" if signer is pki.leaf_key else "issuing CA"):
+                spy = _Spy(_list_token(signer, None, uri=SAME_URI))
+                revocation = verify_presentation(
+                    presentation, expected_nonce=NONCE, expected_audience=AUDIENCE,
+                    trust_anchors=[pki.a], status_resolver=_same_key_resolver(spy)).revocation
+                self.assertEqual(revocation["state"], state, revocation.get("reason"))
+
+    def test_a_key_the_list_brings_in_its_own_header_does_not_count(self):
+        for header_key in ("x5c", "jwk"):
+            with self.subTest(header=header_key):
+                header = {"alg": "ES256", "typ": "statuslist+jwt"}
+                header.update({"x5c": _x5c(_cert(_name("someone"), self.other_key))}
+                              if header_key == "x5c" else {"jwk": _public_jwk(self.other_key)})
+                now = int(time.time())
+                tok = _es256(self.other_key, header, {
+                    "sub": SAME_URI, "iat": now - 60, "exp": now + 3600, "ttl": 600,
+                    "status_list": {"bits": 1, "lst": S.encode_status_list([0, 1], 1)}})
+                revocation = self._verify(_same_key_resolver(_Spy(tok))).revocation
+                self.assertEqual((revocation["state"], revocation["code"]),
+                                 ("list_refused", "signature"))
+
+    def test_a_list_whose_header_names_another_alg_is_refused(self):
+        now = int(time.time())
+        for alg in ("ES256", "ES384", "none", None):
+            with self.subTest(alg=alg):
+                header = {"typ": "statuslist+jwt"}
+                if alg is not None:
+                    header["alg"] = alg
+                tok = _es256(self.wallet.issuer_key, header, {
+                    "sub": SAME_URI, "iat": now - 60, "exp": now + 3600, "ttl": 600,
+                    "status_list": {"bits": 1, "lst": S.encode_status_list([0, 1], 1)}})
+                revocation = self._verify(_same_key_resolver(_Spy(tok))).revocation
+                self.assertEqual(revocation["state"],
+                                 "checked" if alg == "ES256" else "list_refused")
+
+    def test_a_uri_outside_the_prefix_is_no_authority_and_never_fetched(self):
+        good = _list_token(self.wallet.issuer_key, None, uri=SAME_URI)
+        spy = _Spy(good)
+        self.assertEqual(self._verify(_same_key_resolver(spy)).revocation["state"], "checked")
+        for uri in ("https://other.example/lists/1", "https://issuer.example:8443/lists/1",
+                    "https://issuer.example:443/lists/1", "https://issuer.example/other/1",
+                    "https://issuer.example/lists-other/1", "https://issuer.example/lists",
+                    "http://issuer.example/lists/1", "https://issuer.example/lists/../x",
+                    "https://issuer.example/lists/%2e%2e/x", "https://issuer.example/lists/..;/x",
+                    "https://issuer.example/lists/1\t", "https://issuer.example/lists/ 1",
+                    "https://issuer.example/lists/1\x7f", "https://issuer.example/lists/\n1",
+                    "https://u@issuer.example/lists/1", "https://issuer.example/lists/1?q",
+                    "https://issuer.example/lists/1#f"):
+            with self.subTest(uri=uri):
+                spy = _Spy(good)
+                revocation = self._verify(_same_key_resolver(spy),
+                                          self._present(uri=uri)).revocation
+                self.assertEqual(revocation["state"], "no_authority", revocation.get("reason"))
+                self.assertEqual(spy.asked, [])
+
+    def test_no_key_no_grant(self):
+        authority = S.SameKeyAuthority(SAME_PREFIX, SAME_WHY)
+        refused = authority(credential_issuer=None, status_uri=SAME_URI, header=None)
+        self.assertFalse(refused)
+        self.assertIn("no credential key reached this authority", refused.reason)
+        granted = authority(credential_issuer=None, status_uri=SAME_URI, header=None,
+                            issuer_key_verify=accept)
+        self.assertEqual(granted, (accept, S.SAME_KEY, SAME_WHY))
+
+    def test_a_prefix_it_cannot_hold_is_refused_when_stated(self):
+        for prefix, says in (("http://issuer.example/lists/", "is not https"),
+                             ("https://issuer.example/lists", "does not end in /"),
+                             ("https://issuer.example/a/../lists/", "dot segment"),
+                             ("https://issuer.example/%2e/lists/", "percent-encodes"),
+                             ("https://issuer.example/lists;x/", "holds ';'"),
+                             ("https://issuer.example/li\tsts/", "control character"),
+                             ("https://u@issuer.example/lists/", "userinfo")):
+            with self.subTest(prefix=prefix):
+                with self.assertRaises(ValueError) as caught:
+                    S.SameKeyAuthority(prefix, SAME_WHY)
+                self.assertIn(says, str(caught.exception))
+        with self.assertRaises(ValueError):
+            S.SameKeyAuthority(SAME_PREFIX, "")
+        self.assertEqual(S.SameKeyAuthority(SAME_PREFIX, SAME_WHY).prefix,
+                         ("issuer.example", "", "/lists/"))
+
+    def test_without_the_opt_in_no_key_is_handed_on(self):
+        """`StatedAuthority` grants SAME_KEY for ANY URI once it holds a key, so a resolver that
+        handed it the credential's key by default would widen every existing deployment."""
+        tok = _list_token(self.wallet.issuer_key, None, uri=SAME_URI)
+        resolver = S.make_resolver(S.StatedAuthority(), _Spy(tok))
+        self.assertIs(getattr(resolver, "takes_credential_key", False), False)
+        revocation = self._verify(resolver).revocation
+        self.assertEqual(revocation["state"], "no_authority", revocation.get("reason"))
+        # Handed a key directly, it still passes none on.
+        direct = resolver(uri=SAME_URI, idx=0, issuer="https://issuer.example",
+                          credential_key=self.wallet.issuer_key.public_key())
+        self.assertEqual(direct["code"], "no_authority", direct.get("reason"))
+        # A stated entry still governs, on its own basis.
+        stated = S.StatedAuthority().state(
+            credential_issuer="https://issuer.example", status_uri=SAME_URI,
+            verify=lambda si, sig, header: S.sdjwt._verify_es256(
+                self.wallet.issuer_key.public_key(), si, sig), why="stated")
+        revocation = self._verify(S.make_resolver(stated, _Spy(tok))).revocation
+        self.assertEqual((revocation["state"], revocation["authority"]), ("checked", S.STATED))
+        self.assertIs(_same_key_resolver(_Spy(tok)).takes_credential_key, True)
+        for given in (1, "yes", None):
+            with self.subTest(same_key=given):
+                resolver = S.make_resolver(S.StatedAuthority(), _Spy(tok), same_key=given)
+                self.assertIs(getattr(resolver, "takes_credential_key", False), False)
+
+    def test_the_no_bound_rule_and_the_max_age_hold_on_this_basis(self):
+        now = int(time.time())
+        unbounded = _es256(self.wallet.issuer_key, {"alg": "ES256", "typ": "statuslist+jwt"},
+                           {"sub": SAME_URI, "iat": now - 60,
+                            "status_list": {"bits": 1, "lst": S.encode_status_list([0], 1)}})
+        revocation = self._verify(_same_key_resolver(_Spy(unbounded))).revocation
+        self.assertEqual((revocation["state"], revocation["fresh"]), ("checked", False))
+        bounded = self._verify(_same_key_resolver(_Spy(unbounded), max_age_seconds=3600))
+        self.assertIs(bounded.revocation["fresh"], True)
+        old = _list_token(self.wallet.issuer_key, None, uri=SAME_URI, iat=now - 7200, ttl=None)
+        stale = self._verify(_same_key_resolver(_Spy(old), max_age_seconds=3600)).revocation
+        self.assertEqual((stale["stale"], stale["fresh"]), (True, False))
+
+    def test_overlap_reads_one_place_as_one(self):
+        parts = S._prefix_parts
+        anchored = parts("https://h.example/lists/", "a")
+        for other, overlaps in (("https://h.example/lists/", True),
+                                ("https://h.example/lists/same/", True),
+                                ("https://h.example/", True),
+                                ("https://h.example:443/lists/", True),
+                                ("https://h.example./lists/", True),
+                                ("https://h.example:8443/lists/", False),
+                                ("https://g.example/lists/", False),
+                                ("https://h.example/other/", False),
+                                ("https://h.example/lists-other/", False),
+                                ("https://h.example/Lists/", True),
+                                ("https://h.example/LISTS/same/", True),
+                                ("https://h.example/Lists-Other/", False)):
+            with self.subTest(other=other):
+                self.assertIs(S.same_place(parts(other, "s"), anchored), overlaps)
+                self.assertIs(S.same_place(anchored, parts(other, "s")), overlaps)
+
+    def test_every_other_spelling_of_one_place_is_refused_or_read_as_one(self):
+        """The class behind the overlap stop: two spellings of one place. Each spelling of
+        https://h.example/lists/ a URL reader or a server may read as that place is either
+        refused when the prefix is read, or read by same_place as the same place."""
+        anchored = S._prefix_parts("https://h.example/lists/", "a")
+        refused = ("https://h.example//lists/", "https://h.example/lists//",
+                   "https://h.example/./lists/", "https://h.example/x/../lists/",
+                   "https://h.example/%2flists/", "https://h.example/%6cists/",
+                   "https://h.example/lists;x/", "https://user@h.example/lists/",
+                   "https://h.example:/lists/", "https://h.example:0443/lists/",
+                   "https://h.example:00443/lists/", "https://h.example:08443/lists/",
+                   "https://h.example:0/lists/", "https://h.example:65979/lists/",
+                   "https://h.example:65536/lists/", "https://h.example:99999/lists/",
+                   "https://h.example/lists/?q",
+                   "https://h.example/lists/#f", "https://h.example\\lists/",
+                   "https://h.example/lists/\t", "http://h.example/lists/",
+                   "https://h.ex\u00e4mple/lists/")
+        for spelling in refused:
+            with self.subTest(spelling=spelling, read="refused"):
+                with self.assertRaises(ValueError):
+                    S._prefix_parts(spelling, "s")
+        one = ("https://H.EXAMPLE/lists/", "https://h.example./lists/",
+               "https://h.example:443/lists/", "https://h.example/Lists/",
+               "https://h.example/lists/", "https://h.example/", "https://h.example/a/lists/x/")
+        for spelling in one[:-1]:
+            with self.subTest(spelling=spelling, read="one place"):
+                self.assertIs(S.same_place(S._prefix_parts(spelling, "s"), anchored), True)
+        # The negative control: a prefix that names another place still parses and is apart.
+        self.assertIs(S.same_place(S._prefix_parts(one[-1], "s"), anchored), False)
+        with self.assertRaisesRegex(ValueError, "leading zero"):
+            S._https_parts("https://h.example:0443/lists/1", "the status URI")
+        # A port of thousands of digits is refused in the package's own words, never the
+        # interpreter's integer-length error.
+        with self.assertRaisesRegex(ValueError, "^the status URI writes its port with a leading zero or above 65535$"):
+            S._https_parts("https://h.example:%s/lists/1" % ("9" * 5000), "the status URI")
+        with self.assertRaisesRegex(ValueError, "above 65535"):
+            S._https_parts("https://h.example:65979/lists/1", "the status URI")
+        self.assertEqual(S._https_parts("https://h.example:65535/lists/1", "u")[1], "65535")
+        self.assertEqual(S._https_parts("https://h.example:1/lists/1", "u")[1], "1")
+
+    def test_one_ipv4_address_is_admitted_in_one_spelling(self):
+        """A URL reader and getaddrinfo read each of these as 127.0.0.1; each is refused, as a
+        prefix and as a status URI, so same_place never meets two spellings of one address."""
+        for spelling in ("127.1", "2130706433", "0x7f.0.0.1", "0177.0.0.1", "127.0.0.01",
+                         "127.0.0.1.", "0x7f000001", "127.0.1", "example.123", "0x"):
+            with self.subTest(host=spelling):
+                with self.assertRaisesRegex(ValueError, "other than as plain dotted decimal"):
+                    S._prefix_parts("https://%s/lists/" % spelling, "the prefix")
+                with self.assertRaisesRegex(ValueError, "other than as plain dotted decimal"):
+                    S._https_parts("https://%s/lists/1" % spelling, "the status URI")
+        self.assertEqual(S._https_parts("https://127.0.0.1:8443/lists/1", "u")[:2], ("127.0.0.1", "8443"))
+        self.assertEqual(S._https_parts("https://h.example.com/lists/1", "u")[0], "h.example.com")
+        self.assertEqual(S._https_parts("https://h1.example/lists/1", "u")[0], "h1.example")
+
+    def test_an_address_a_lenient_parser_reads_back_otherwise_is_refused(self):
+        """CPython's ipaddress refuses leading zeros only from 3.9.5; 3.9.0 to 3.9.4, which
+        requires-python admits, read 127.0.0.01 as 127.0.0.1. Under such a parser only the
+        read-back compare refuses the spelling."""
+        real = ipaddress.IPv4Address
+
+        def lenient(host):
+            parts = str(host).split(".")
+            if len(parts) != 4 or not all(p.isdigit() for p in parts):
+                raise ipaddress.AddressValueError(host)
+            return real(".".join(str(int(p)) for p in parts))
+
+        with mock.patch.object(S.ipaddress, "IPv4Address", lenient):
+            self.assertEqual(str(S.ipaddress.IPv4Address("127.0.0.01")), "127.0.0.1")
+            for spelling in ("127.0.0.01", "010.0.0.1", "127.000.0.1"):
+                with self.subTest(host=spelling):
+                    with self.assertRaisesRegex(ValueError, "other than as plain dotted decimal"):
+                        S._https_parts("https://%s/lists/1" % spelling, "the status URI")
+                    with self.assertRaisesRegex(ValueError, "other than as plain dotted decimal"):
+                        S._prefix_parts("https://%s/lists/" % spelling, "the prefix")
+            self.assertEqual(S._https_parts("https://127.0.0.1/lists/1", "u")[0], "127.0.0.1")
+
+    def test_a_subclass_of_same_key_authority_is_refused(self):
+        class Wider(S.SameKeyAuthority):
+            def __call__(self, **kwargs):
+                return S.SAME_KEY, "a grant outside the prefix"
+        with self.assertRaisesRegex(ValueError, "only a SameKeyAuthority"):
+            S.make_resolver(Wider.__new__(Wider), lambda uri: b"", same_key=True)
+
+    def test_a_uri_with_an_empty_segment_is_never_fetched(self):
+        """'//' in a status URI's path is refused like a dot segment, before any fetch."""
+        from cryptography.hazmat.primitives.asymmetric import ec
+        fetched = []
+        resolver = S.make_resolver(S.SameKeyAuthority("https://h.example/lists/", SAME_WHY),
+                                   fetched.append, same_key=True)
+        with self.assertRaisesRegex(ValueError, "empty segment"):
+            S._https_parts("https://h.example/lists//1", "the status URI")
+        key = ec.generate_private_key(ec.SECP256R1()).public_key()
+        verdict = resolver(uri="https://h.example/lists//1", idx=0,
+                           issuer="https://issuer.example", credential_key=key)
+        self.assertEqual((verdict["checked"], verdict["code"]), (False, "no_authority"))
+        self.assertIn("empty segment", verdict["reason"])
+        self.assertEqual(fetched, [])
+
+    def test_same_key_is_refused_with_any_other_authority(self):
+        """An authority handed the credential's key may grant on it: a StatedAuthority grants
+        same_key for any URI once it holds one, so make_resolver hands the key only to a
+        SameKeyAuthority, and nothing is fetched for the others."""
+        fetched = []
+        for authority in (S.StatedAuthority(), S.AnchoredAuthority(), lambda **kw: None):
+            with self.subTest(authority=type(authority).__name__):
+                with self.assertRaisesRegex(ValueError, "only a SameKeyAuthority"):
+                    S.make_resolver(authority, fetched.append, same_key=True)
+                plain = S.make_resolver(authority, fetched.append)
+                self.assertFalse(hasattr(plain, "takes_credential_key"))
+        self.assertEqual(fetched, [])
+        same = S.make_resolver(S.SameKeyAuthority("https://h.example/lists/", SAME_WHY),
+                               fetched.append, same_key=True)
+        self.assertIs(same.takes_credential_key, True)
 
 
 if __name__ == "__main__":
