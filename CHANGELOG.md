@@ -72,6 +72,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Fixed
 
+- polaris-oid4vp: `serve` listens with a backlog of 128, not socketserver's 5, so a burst of control starts up to the 64 outstanding it promises to answer is answered (`201`, then `429`); on macOS a burst of 16 lost 3 to 11 to a reset connection.
 - The HA profile's etcd image (`polaris-etcd`) builds again. busybox 1.37.0-r32, which its package upgrade installs, adds a `klogd` account at uid 100 and gid 101, the ids the etcd account keeps so data volumes earlier images wrote stay readable; the etcd account is now made before the upgrade, `klogd` takes the next free ids, and a base that already carries `klogd` gives those two back first.
 - Negative vectors 0.7.1 (lab/interop/negative-vectors/vectors.json): `disclosed-status-sub-claim` and `status-sd-withheld`, whose credentials name a status list, now carry that list (`accept-status-list`'s) and the `status-required` policy, so a verifier that checks status on every credential accepts their repaired twins; every other vector and every presentation is unchanged. A test requires a served list wherever a credential names one. Reported by LimogiAI.
 - polaris-oid4vp: a response whose request's lifetime ends while it is judged or decrypted is refused, an encrypted error response included, and the log names the lifetime rather than a replay; the answer compares the request's age with its lifetime, as the expiry sweep does.

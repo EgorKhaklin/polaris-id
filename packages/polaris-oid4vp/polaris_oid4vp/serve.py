@@ -946,6 +946,12 @@ class _Server(http.server.ThreadingHTTPServer):
 
     daemon_threads = True
     tls_context = None
+    # socketserver listens with a backlog of 5, and macOS resets a connection that arrives with
+    # the queue full: a burst of 16 control starts lost 3 to 11 to "Connection reset by peer",
+    # under the 64 outstanding the control path promises to answer (2026-12-10). 128 is
+    # macOS's default kern.ipc.somaxconn; the kernel caps the backlog asked at its somaxconn
+    # (net.core.somaxconn on Linux).
+    request_queue_size = 128
 
     def handle_error(self, request, client_address):
         # socketserver's own prints a banner and the traceback whole (traceback.print_exc), as
