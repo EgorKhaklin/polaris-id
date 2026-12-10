@@ -16,14 +16,55 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+DEPENDABOT = ".github/dependabot.yml"
 REFERENCE = "packages/polaris-oid4vp/py39/requirements.txt"
 FOLLOWERS = ("lab/interop/requirements.txt", "lab/interop/mdoc/requirements.txt")
 PIN = re.compile(r"^cryptography==([^\s\\;]+)", re.M)
+ENTRY = re.compile(r"^  - package-ecosystem:\s*(\S+)\s*$", re.M)
 
 
 def pins(text):
     """Every version cryptography is pinned at in a requirements text."""
     return PIN.findall(text)
+
+
+def _directories(block):
+    """The directories one dependabot entry covers: its `directory:` or its `directories:` list."""
+    one = re.findall(r"^    directory:[ \t]*([^\s#]+)", block, re.M)
+    # The list runs over item lines, comment lines and blank lines; a commented-out item is not one.
+    many = re.search(r"^    directories:[ \t]*\n((?:      - .*\n|[ \t]*#.*\n|[ \t]*\n)+)", block, re.M)
+    listed = re.findall(r"^      - ([^\s#]+)", many.group(1), re.M) if many else []
+    return one + listed
+
+
+def _ignores_every_version(block, name):
+    """True when the entry's ignore list names the package with no versions or update-types,
+    so every update of it is ignored."""
+    ignore = re.search(r"^    ignore:\s*\n((?:      .*\n|\s*\n)+)", block, re.M)
+    if not ignore:
+        return False
+    items = re.split(r"^      - ", ignore.group(1), flags=re.M)
+    for item in items:
+        first = re.match(r'dependency-name:\s*"?([^"\s]+)"?', item)
+        if first and first.group(1) == name:
+            return not re.search(r"^\s*(versions|update-types):", item, re.M)
+    return False
+
+
+def ignoring_directories(dependabot_text, name="cryptography"):
+    """Every pip directory whose dependabot entry ignores every version of `name`."""
+    starts = [(m.start(), m.group(1)) for m in ENTRY.finditer(dependabot_text)]
+    out = []
+    for i, (start, ecosystem) in enumerate(starts):
+        end = starts[i + 1][0] if i + 1 < len(starts) else len(dependabot_text)
+        block = dependabot_text[start:end]
+        if ecosystem == "pip" and _ignores_every_version(block, name):
+            out.extend(_directories(block))
+    return out
+
+
+def follower_directories(followers=FOLLOWERS):
+    return sorted("/" + str(pathlib.PurePosixPath(f).parent) for f in followers)
 
 
 def mismatches(reference_text, followers):
@@ -95,9 +136,75 @@ class TheRuleRefuses(unittest.TestCase):
     def test_a_pin_named_in_a_comment_is_not_a_pin(self):
         self.assertEqual(pins("    # was cryptography==50.0.2 before\n" + line("51.0.1")), ["51.0.1"])
 
-    def test_both_sets_the_ignore_covers_are_followers(self):
-        # dependabot.yml's lab/interop entry covers /lab/interop and /lab/interop/mdoc.
-        self.assertEqual(FOLLOWERS, ("lab/interop/requirements.txt", "lab/interop/mdoc/requirements.txt"))
+
+class TheFollowersAreWhatTheIgnoreCovers(unittest.TestCase):
+    """The followers are read against .github/dependabot.yml: exactly the directories whose entry
+    ignores cryptography, and never the reference's own directory. A directory the entry gains
+    is then a follower, whose requirements.txt the pin tests read (a missing file is an error)."""
+
+    ENTRY_TEXT = (
+        "version: 2\nupdates:\n"
+        "  - package-ecosystem: pip\n    directory: /packages/polaris-oid4vp/py39\n"
+        "    schedule:\n      interval: monthly\n\n"
+        "  - package-ecosystem: pip\n    directories:\n      - /lab/interop\n      - /lab/interop/mdoc\n"
+        "    ignore:\n      - dependency-name: \"cffi\"\n        versions: [\">=2.1\"]\n"
+        "      # a comment\n      - dependency-name: \"cryptography\"\n\n"
+        "  - package-ecosystem: github-actions\n    directory: /\n"
+    )
+
+    def test_the_tree_ignores_cryptography_exactly_where_the_followers_are(self):
+        found = ignoring_directories((ROOT / DEPENDABOT).read_text())
+        self.assertTrue(found, "no dependabot entry ignores cryptography: the search found nothing")
+        self.assertEqual(sorted(found), follower_directories())
+
+    def test_a_comment_inside_the_list_ends_nothing(self):
+        text = self.ENTRY_TEXT.replace("      - /lab/interop\n",
+                                       "      - /lab/interop\n      # the mdoc set shares the pin\n\n")
+        self.assertEqual(ignoring_directories(text), ["/lab/interop", "/lab/interop/mdoc"])
+
+    def test_a_commented_out_directory_is_not_one(self):
+        text = self.ENTRY_TEXT.replace("      - /lab/interop/mdoc\n",
+                                       "      - /lab/interop/mdoc\n      # - /lab/interop/old\n")
+        self.assertEqual(ignoring_directories(text), ["/lab/interop", "/lab/interop/mdoc"])
+
+    def test_a_second_ignoring_entry_is_read_too(self):
+        text = self.ENTRY_TEXT + ("  - package-ecosystem: pip\n    directory: /lab/other\n"
+                                  "    ignore:\n      - dependency-name: cryptography\n")
+        self.assertEqual(ignoring_directories(text), ["/lab/interop", "/lab/interop/mdoc", "/lab/other"])
+
+    def test_an_entry_with_no_directories_finds_none(self):
+        text = self.ENTRY_TEXT.replace("    directories:\n      - /lab/interop\n      - /lab/interop/mdoc\n", "")
+        self.assertEqual(ignoring_directories(text), [])
+
+    def test_the_reference_is_not_ignored(self):
+        found = ignoring_directories((ROOT / DEPENDABOT).read_text())
+        self.assertNotIn("/" + str(pathlib.PurePosixPath(REFERENCE).parent), found)
+
+    def test_the_planted_entry_is_read(self):
+        self.assertEqual(ignoring_directories(self.ENTRY_TEXT), ["/lab/interop", "/lab/interop/mdoc"])
+
+    def test_a_third_directory_in_the_entry_is_not_a_follower(self):
+        text = self.ENTRY_TEXT.replace("      - /lab/interop/mdoc\n",
+                                       "      - /lab/interop/mdoc\n      - /lab/interop/eudi\n")
+        self.assertNotEqual(sorted(ignoring_directories(text)), follower_directories())
+
+    def test_a_follower_dropped_is_seen(self):
+        self.assertNotEqual(["/lab/interop", "/lab/interop/mdoc"],
+                            follower_directories(("lab/interop/requirements.txt",)))
+
+    def test_an_ignore_with_versions_is_not_an_ignore_of_every_version(self):
+        text = self.ENTRY_TEXT.replace('- dependency-name: "cryptography"\n',
+                                       '- dependency-name: "cryptography"\n        versions: [">=52"]\n')
+        self.assertEqual(ignoring_directories(text), [])
+
+    def test_no_ignore_reads_as_none(self):
+        self.assertEqual(ignoring_directories(self.ENTRY_TEXT.replace('"cryptography"', '"cbor2"')), [])
+
+    def test_the_reference_ignoring_it_is_seen(self):
+        text = self.ENTRY_TEXT.replace(
+            "    directory: /packages/polaris-oid4vp/py39\n",
+            "    directory: /packages/polaris-oid4vp/py39\n    ignore:\n      - dependency-name: cryptography\n")
+        self.assertIn("/packages/polaris-oid4vp/py39", ignoring_directories(text))
 
 
 if __name__ == "__main__":
