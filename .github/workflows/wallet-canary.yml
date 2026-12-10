@@ -3,7 +3,7 @@
 #
 # lab/interop/eudi-dev/run.sh installs polaris-oid4vp from PyPI into a fresh venv (the
 # newest release, as `pip install --pre` gives a stranger; its dependencies by hash from
-# lab/interop/requirements.txt, which Dependabot keeps current), lets the eudi-dev wallet
+# lab/interop/requirements.txt, recompiled under Python 3.9 on each bump), lets the eudi-dev wallet
 # generate its own key, mints one credential bound to it, has the wallet present it
 # with HAIP enforced in strict mode, and runs three controls that must each be refused, four when
 # the wallet checks the verifier's TLS (eudi-dev v2.5.0 and later). It exits non-zero if any

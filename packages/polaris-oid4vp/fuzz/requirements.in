@@ -2,7 +2,7 @@
 #   pip-compile --generate-hashes --allow-unsafe --strip-extras requirements.in
 # and installed with pip install --require-hashes -r requirements.txt.
 atheris==3.1.0
-cryptography>=50.0.2
+cryptography>=51.0.1
 # fuzz_mdoc.py's oracle, a CBOR decoder this project did not write. Pinned exactly: the target
 # sets its strict options by name, and its controls fail at start if a release reads them otherwise.
 cbor2==6.3.0
