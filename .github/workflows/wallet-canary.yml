@@ -208,8 +208,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # v0.12.0 is the release the OpenID Foundation lists as a certified wallet.
-        version: [v0.12.0, latest]
+        # The releases lab/interop/oid4vcgo/run.sh lists with their checksums: v0.12.0, the one the
+        # OpenID Foundation lists as a certified wallet, and v0.100.0. Each is moved by hand there.
+        version: [v0.12.0, v0.100.0]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
