@@ -47,6 +47,8 @@ def wallet(token):
     with open(p, "w") as f:
         f.write(WALLET %% token)
     os.chmod(p, 0o755)
+    with open(os.path.join(work, "built.ino"), "w") as f:
+        f.write("%%d\n" %% os.stat(p).st_ino)
 WALLET = %(wallet)r
 SUMS = %(sums)r
 if args[:1] == ["run"] and "go" in args:
@@ -64,6 +66,11 @@ if args[:1] == ["run"] and "go" in args:
         wallet("BUILT " + re.search(r"token: (\S+)", open(main).read()).group(1))
     sys.exit(0)
 if args[:2] == ["run", "-d"]:
+    with open(os.path.join(work, "wallet.modes"), "a") as f:
+        for dest, host in sorted(mounts.items()):
+            f.write("%%s %%o\n" %% (dest, os.stat(host).st_mode & 0o7777))
+    with open(os.path.join(work, "mounted.ino"), "w") as f:
+        f.write("%%d\n" %% os.stat(mounts["/w/wallet"]).st_ino)
     i = next(k for k, a in enumerate(args) if a.startswith("alpine:3.20@sha256:"))  # by digest
     assert args[i + 1] == "/w/wallet", args
     os.execv(mounts["/w/wallet"], [args[i + 1]] + args[i + 2:])
@@ -87,11 +94,12 @@ WALLET = '#!/bin/sh\nprintf "%%s\\n" "%s" "$@" > "$WORK/wallet.ran"\nexit 3\n'
 # PYTHON: `-m venv venv` makes a venv whose pip, polaris-oid4vp and setup_pki.py do nothing more
 # than the walk up to the wallet needs.
 FAKE_PYTHON = r'''#!/bin/sh
-[ "$1 $2 $3" = "-m venv venv" ] || exit 97
-mkdir -p venv/bin
-ln -s "%(stubs)s/vpython" venv/bin/python
-ln -s "%(stubs)s/pip" venv/bin/pip
-ln -s "%(stubs)s/oid4vp" venv/bin/polaris-oid4vp
+[ "$1 $2" = "-m venv" ] && [ $# = 3 ] || exit 97
+case "$3" in "$WORK"/run.??????/venv) ;; *) exit 96;; esac
+mkdir -p "$3/bin"
+ln -s "%(stubs)s/vpython" "$3/bin/python"
+ln -s "%(stubs)s/pip" "$3/bin/pip"
+ln -s "%(stubs)s/oid4vp" "$3/bin/polaris-oid4vp"
 '''
 VPYTHON = r'''#!/bin/sh
 case "$1" in */setup_pki.py) echo '{}' > config.json; exit 0;; esac
@@ -119,6 +127,33 @@ def free_port():
         return s.getsockname()[1]
 
 
+# pip: `wheel -w DIR ...` writes one wheel into DIR; `install` with a file argument (no -r) needs
+# that file to exist and records its path in $WORK/pip.installed, so a test sees which wheel ran.
+FAKE_PIP = r"""#!/bin/sh
+cmd=$1; shift
+if [ "$cmd" = wheel ]; then
+  while [ $# -gt 0 ]; do
+    if [ "$1" = -w ]; then mkdir -p "$2" && : > "$2/polaris_oid4vp-0.0.0-py3-none-any.whl" || exit 95; fi
+    shift
+  done
+  exit 0
+fi
+if [ "$cmd" = install ]; then
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -r) shift 2; continue;;
+      -*) shift; continue;;
+    esac
+    [ -f "$1" ] || { echo "pip stub: no file $1" >&2; exit 94; }
+    printf "%s\n" "$1" >> "$WORK/pip.installed"
+    shift
+  done
+  exit 0
+fi
+exit 0
+"""
+
+
 def write_exec(path, text):
     path.write_text(text)
     path.chmod(0o755)
@@ -141,7 +176,7 @@ class WalletInputs(unittest.TestCase):
                                     '[ -n "$FAKE_LATEST" ] || exit 99\nprintf "%s" "$FAKE_LATEST"\n')
         write_exec(stubs / "python", FAKE_PYTHON % {"stubs": stubs})
         write_exec(stubs / "vpython", VPYTHON % {"stubs": stubs, "py": REAL_PY})
-        write_exec(stubs / "pip", "#!/bin/sh\nexit 0\n")
+        write_exec(stubs / "pip", FAKE_PIP)
         write_exec(stubs / "oid4vp", OID4VP)
         self.work = self.tmp / "work"
         self.work.mkdir()
@@ -159,9 +194,10 @@ class WalletInputs(unittest.TestCase):
         shutil.rmtree(self.work)
         self.work.mkdir()
 
-    def run_sh(self, **extra):
+    def run_sh(self, umask=None, **extra):
         r = subprocess.run(["bash", str(RUN)], env=dict(self.env, **extra), capture_output=True,
-                           text=True, timeout=120)
+                           text=True, timeout=120,
+                           preexec_fn=None if umask is None else (lambda: os.umask(umask)))
         self.out = r.stdout + r.stderr
         return r
 
@@ -425,6 +461,10 @@ class WalletInputs(unittest.TestCase):
                                                    "URL": "https://gitlab.com/idfoundry/oid4vcgo.git"}}),
             "a newline in the version": self.latest(version="v0.101.0\nv0.100.0"),
             "not JSON": "Version v0.101.0 Origin git https://gitlab.com/idfoundry/oid4vcgo.git",
+            "a JSON array around a good answer": "[%s]" % self.latest(version="v0.101.0"),
+            # JSON's escape: the shell would drop a raw U+0000 before the compare.
+            "a U+0000 in the version": self.latest(version="v0.101.0").replace("v0.101.0", "v0.101.0\\u0000", 1),
+            "a U+0000 in the URL": self.latest(version="v0.101.0").replace(".git", ".git\\u0000", 1),
         }
         for label, answer in cases.items():
             with self.subTest(answer=label):
@@ -441,9 +481,11 @@ class WalletInputs(unittest.TestCase):
         b = self.tmp / "prebuilt"
         b.write_text(WALLET % "PREBUILT")
         b.chmod(0o755)
+        src, _ = self.go_module()
         for label, env in (("a listed release", {"OID4VCGO_VERSION": "v0.100.0"}),
                            ("latest", {"OID4VCGO_VERSION": "latest", "FAKE_LATEST": self.latest()}),
-                           ("a prebuilt binary", {"OID4VCGO_BIN": str(b)})):
+                           ("a prebuilt binary", {"OID4VCGO_BIN": str(b)}),
+                           ("a checkout", {"OID4VCGO_SRC": str(src)})):
             with self.subTest(wallet=label):
                 self.fresh_work()
                 self.stopped_at_the_wallet(self.run_sh(**env))
@@ -459,6 +501,78 @@ class WalletInputs(unittest.TestCase):
                 user = c[c.index("--user") + 1]
                 self.assertRegex(user, r"\A[1-9][0-9]*:[1-9][0-9]*\Z", c)
                 self.assertFalse([a for a in c if a.startswith("--privileged") or a.startswith("--cap-add")], c)
+                # Published on loopback only: authorize() calls localhost.
+                self.assertEqual([c[i + 1] for i, a in enumerate(c[:-1]) if a in ("-p", "--publish")],
+                                 ["127.0.0.1:%s:8443" % self.env["WALLET_PORT"]], c)
+
+    def test_the_wallet_can_read_its_files_as_its_user_under_any_umask(self):
+        """The wallet runs as user 1000, not the host user that wrote its files: under umask 077 a
+        config.json at 0600 or a wallet copied at 0700 would be unreadable to it on a host that
+        enforces file modes in a bind mount. Each start gives the config 0644 and the wallet 0755."""
+        b = self.tmp / "prebuilt0700"
+        b.write_text(WALLET % "PREBUILT")
+        b.chmod(0o700)
+        for label, env in (("a listed release", {"OID4VCGO_VERSION": "v0.100.0"}),
+                           ("a prebuilt binary at 0700", {"OID4VCGO_BIN": str(b)})):
+            with self.subTest(wallet=label):
+                self.fresh_work()
+                self.stopped_at_the_wallet(self.run_sh(umask=0o077, **env))
+                modes = dict(ln.split() for ln in (self.work / "wallet.modes").read_text().splitlines())
+                self.assertEqual(modes, {"/w/config.json": "644", "/w/wallet": "755"}, self.out)
+
+    def test_the_go_containers_write_to_an_out_directory_of_their_own(self):
+        """The go install and go build containers get an empty out directory under WORK, made for
+        this run, and no other writable mount of WORK."""
+        src, _ = self.go_module()
+        for label, env in (("a listed release", {"OID4VCGO_VERSION": "v0.100.0"}),
+                           ("a checkout", {"OID4VCGO_SRC": str(src)})):
+            with self.subTest(wallet=label):
+                self.fresh_work()
+                self.stopped_at_the_wallet(self.run_sh(**env))
+                builds = [c for c in self.builds() if c[c.index("go") + 1] in ("install", "build")]
+                self.assertEqual(len(builds), 1, self.builds())
+                c = builds[0]
+                mounts = [c[i + 1] for i, a in enumerate(c[:-1]) if a in ("-v", "--volume", "--mount")]
+                outs = [m for m in mounts if m.endswith(":/out")]
+                self.assertEqual(len(outs), 1, mounts)
+                self.assertRegex(outs[0], r"\A%s/out\.[A-Za-z0-9]{6}:/out\Z" % re.escape(str(self.work)))
+                self.assertNotIn("%s:/out" % self.work, mounts)
+                for m in mounts:
+                    host = m.split(":")[0]
+                    self.assertNotEqual(host.rstrip("/"), str(self.work), mounts)
+
+    def test_nothing_left_in_work_by_an_earlier_run_is_run_installed_or_removed(self):
+        """The venv and the wheel are made in a directory of this run's own: a venv and a wheel left
+        in WORK (an earlier run's, or the caller's own) are neither run, installed nor removed."""
+        (self.work / "venv" / "lib").mkdir(parents=True)
+        (self.work / "venv" / "lib" / "planted.pth").write_text("import os\n")
+        (self.work / "wheel").mkdir()
+        (self.work / "wheel" / "planted-0-py3-none-any.whl").write_text("x")
+        self.stopped_at_the_wallet(self.run_sh(OID4VCGO_VERSION="v0.100.0"))
+        self.assertTrue((self.work / "venv" / "lib" / "planted.pth").exists(), self.out)
+        self.assertTrue((self.work / "wheel" / "planted-0-py3-none-any.whl").exists(), self.out)
+        runs = sorted(p.name for p in self.work.glob("run.*"))
+        self.assertEqual(len(runs), 1, runs)
+        self.assertRegex(runs[0], r"\Arun\.[A-Za-z0-9]{6}\Z")
+        self.assertTrue((self.work / runs[0] / "venv" / "bin" / "python").exists(), self.out)
+        installed = (self.work / "pip.installed").read_text().splitlines()
+        self.assertEqual(installed, [str(self.work / runs[0] / "wheel" / "polaris_oid4vp-0.0.0-py3-none-any.whl")],
+                         self.out)
+
+    def test_the_wallet_is_a_copy_of_the_go_containers_output(self):
+        """Under rootful Docker on Linux the Go container's output is root's, and the runner's user
+        cannot chmod it: the wallet the container mounts is a copy (another inode), not the output
+        moved into place."""
+        src, _ = self.go_module()
+        for label, env in (("a listed release", {"OID4VCGO_VERSION": "v0.100.0"}),
+                           ("a checkout", {"OID4VCGO_SRC": str(src)})):
+            with self.subTest(wallet=label):
+                self.fresh_work()
+                self.stopped_at_the_wallet(self.run_sh(**env))
+                built = (self.work / "built.ino").read_text().strip()
+                mounted = (self.work / "mounted.ino").read_text().strip()
+                self.assertTrue(built and mounted, self.out)
+                self.assertNotEqual(built, mounted, self.out)
 
     def test_a_download_whose_checksums_differ_stops_before_the_build(self):
         good = SUMS["github.com/idfoundry/oid4vcgo@v0.12.0"]

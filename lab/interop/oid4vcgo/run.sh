@@ -77,7 +77,7 @@ except ValueError:
 d = d if isinstance(d, dict) else {}
 o = d.get("Origin") if isinstance(d.get("Origin"), dict) else {}
 def s(x):
-    return x if isinstance(x, str) and x and not any(c.isspace() or c == "|" for c in x) else ""
+    return x if isinstance(x, str) and x.isprintable() and not any(c.isspace() or c == "|" for c in x) and x else ""
 print("%s|%s|%s" % (s(d.get("Version")), s(o.get("VCS")), s(o.get("URL"))))') || parsed=""
   IFS='|' read -r resolved vcs origin <<<"$parsed" || true
   if [ "$vcs" != git ] || [ "$origin" != "$LATEST_ORIGIN" ] || ! [[ "$resolved" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
@@ -143,28 +143,32 @@ else
 fi
 echo "verifier   $PKG, built as a wheel; its dependencies by hash"
 mkdir -p "$WORK" && cd "$WORK"
-"$PY" -m venv venv
+# The venv and the wheel go in a directory made for this run, so nothing an earlier run (or the
+# caller) left in WORK is run, installed or removed.
+RUN=$(mktemp -d "$WORK/run.XXXXXX") || exit 2
+V="$RUN/venv"
+"$PY" -m venv "$V"
 # Every third-party package by hash (../requirements.txt); then polaris-oid4vp itself, built from
 # $PKG with nothing else fetched and installed as that one wheel. A release from PyPI arrives as
 # its published wheel and builds nothing; a path is built here, with the build backend by hash
 # (../requirements-build.txt), whose setuptools supports Python 3.10 or newer.
-venv/bin/pip install -q --require-hashes -r "$HERE/../requirements.txt"
+"$V/bin/pip" install -q --require-hashes -r "$HERE/../requirements.txt"
 if [ -e "$PKG" ]; then
-  venv/bin/python -c 'import sys; sys.exit(sys.version_info < (3, 10))' || {
+  "$V/bin/python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' || {
     echo "building $PKG from the tree needs Python 3.10 or newer; set PYTHON to one, or set" >&2
     echo "POLARIS_OID4VP to a release on PyPI, which installs its wheel on any supported Python" >&2
     exit 2
   }
-  venv/bin/pip install -q --require-hashes -r "$HERE/../requirements-build.txt"
+  "$V/bin/pip" install -q --require-hashes -r "$HERE/../requirements-build.txt"
 fi
-venv/bin/pip wheel -q --pre --no-deps --no-build-isolation -w wheel "$PKG"
-venv/bin/pip install -q --no-deps wheel/*.whl
-echo "installed  polaris-oid4vp $(venv/bin/python -c 'import importlib.metadata as m; print(m.version("polaris-oid4vp"))')"
-venv/bin/polaris-oid4vp serve --help | grep -- --issuer-trust-anchor >/dev/null || {
+"$V/bin/pip" wheel -q --pre --no-deps --no-build-isolation -w "$RUN/wheel" "$PKG"
+"$V/bin/pip" install -q --no-deps "$RUN"/wheel/*.whl
+echo "installed  polaris-oid4vp $("$V/bin/python" -c 'import importlib.metadata as m; print(m.version("polaris-oid4vp"))')"
+"$V/bin/polaris-oid4vp" serve --help | grep -- --issuer-trust-anchor >/dev/null || {
   echo "this polaris-oid4vp has no --issuer-trust-anchor; set POLARIS_OID4VP to one that does" >&2
   exit 2
 }
-RESULT_HELP="$(venv/bin/polaris-oid4vp serve --help 2>&1)" || { echo "polaris-oid4vp serve --help failed: $RESULT_HELP" >&2; exit 2; }
+RESULT_HELP="$("$V/bin/polaris-oid4vp" serve --help 2>&1)" || { echo "polaris-oid4vp serve --help failed: $RESULT_HELP" >&2; exit 2; }
 case "$RESULT_HELP" in  # captured: grep -q at the end of a pipe can trip pipefail
   *--result*) ;;
   *) echo "this walk reads the verifier's verdict from serve --result, which polaris-oid4vp 1.1.0 and later have; set POLARIS_OID4VP to such a release" >&2; exit 2 ;;
@@ -179,12 +183,16 @@ esac
 # OID4VCGO_BIN is copied in as is; it runs in alpine, so it must be a static Linux binary.
 # OID4VCGO_SRC is built the same way from the checkout, mounted read-only; -buildvcs=false, since
 # git in the container refuses a checkout another user owns (its commit is printed above).
+# The Go containers write to an empty out directory of their own, never to WORK. The wallet is
+# copied out of it, not moved: under rootful Docker on Linux the container's output is root's, and
+# start_wallet's chmod by the runner's user would be refused on a file it does not own.
 if [ -n "$WALLET_BIN" ]; then
   cp "$WALLET_BIN" "$WORK/wallet"
 elif [ -n "$WALLET_SRC" ]; then
-  docker run --rm -v "$WALLET_SRC:/src:ro" -v "$WORK:/out" -w /src -e CGO_ENABLED=0 -e GOTOOLCHAIN=auto \
+  OUT=$(mktemp -d "$WORK/out.XXXXXX") || exit 2
+  docker run --rm -v "$WALLET_SRC:/src:ro" -v "$OUT:/out" -w /src -e CGO_ENABLED=0 -e GOTOOLCHAIN=auto \
     "$GO_IMAGE" go build -buildvcs=false -o /out/conformance-wallet-vp ./cmd/conformance-wallet-vp
-  mv "$WORK/conformance-wallet-vp" "$WORK/wallet"
+  install -m 0755 "$OUT/conformance-wallet-vp" "$WORK/wallet" || exit 2
 else
   # A fresh module cache for each run: the checksum covers the module's zip, not a tree already
   # extracted in a cache, so a cache an earlier run left in WORK is never read.
@@ -199,13 +207,14 @@ else
     echo "$MODULE@$VERSION: the download's checksums ($got_sum, $got_gomod) are not the ones listed ($SUM, $GOMOD_SUM)" >&2
     exit 2
   fi
-  docker run --rm -v "$WORK:/out" -e GOBIN=/out "${GO_ENV[@]}" "$GO_IMAGE" \
+  OUT=$(mktemp -d "$WORK/out.XXXXXX") || exit 2
+  docker run --rm -v "$OUT:/out" -e GOBIN=/out "${GO_ENV[@]}" "$GO_IMAGE" \
     go install "$MODULE/cmd/conformance-wallet-vp@$VERSION"
-  mv "$WORK/conformance-wallet-vp" "$WORK/wallet"
+  install -m 0755 "$OUT/conformance-wallet-vp" "$WORK/wallet" || exit 2
 fi
 
-venv/bin/python "$HERE/setup_pki.py" "$WORK" >/dev/null
-venv/bin/polaris-oid4vp keygen --out pki --host host.docker.internal --port "$PORT" >/dev/null
+"$V/bin/python" "$HERE/setup_pki.py" "$WORK" >/dev/null
+"$V/bin/polaris-oid4vp" keygen --out pki --host host.docker.internal --port "$PORT" >/dev/null
 
 # From v0.22.0 the wallet checks the request object's x5c leaf against `verifier_trust_anchors_pem`
 # (OpenID4VP 5.9.3, HAIP 5), added after our report (idfoundry/oid4vcgo#312, #314). From that
@@ -213,9 +222,9 @@ venv/bin/polaris-oid4vp keygen --out pki --host host.docker.internal --port "$PO
 # (d) tells it an unrelated one instead.
 # A binary or a checkout is taken as v0.22.0 or newer: it is tested before its release.
 CHECKS_VERIFIER=1
-[ -n "$WALLET_BIN$WALLET_SRC" ] || CHECKS_VERIFIER=$(venv/bin/python -c 'import sys; v = tuple(int(x) for x in sys.argv[1].lstrip("v").split(".")); print(int(v >= (0, 22, 0)))' "$VERSION")
+[ -n "$WALLET_BIN$WALLET_SRC" ] || CHECKS_VERIFIER=$("$V/bin/python" -c 'import sys; v = tuple(int(x) for x in sys.argv[1].lstrip("v").split(".")); print(int(v >= (0, 22, 0)))' "$VERSION")
 set_verifier_anchor() {  # $1 the CA the wallet trusts for the verifier's request object
-  venv/bin/python - "$1" <<'EOF'
+  "$V/bin/python" - "$1" <<'EOF'
 import json, pathlib, sys
 cfg = pathlib.Path("config.json")
 c = json.loads(cfg.read_text())
@@ -237,7 +246,7 @@ stop_all() { stop_verifier; docker rm -f polaris-oid4vcgo-wallet >/dev/null 2>&1
 trap 'exit_rc=$?; stop_all; exit_trap "$exit_rc"' EXIT
 
 start_verifier() {  # $1 issuer trust anchor, $2 log file
-  PYTHONUNBUFFERED=1 venv/bin/polaris-oid4vp serve --pki pki --host host.docker.internal \
+  PYTHONUNBUFFERED=1 "$V/bin/polaris-oid4vp" serve --pki pki --host host.docker.internal \
     --bind 0.0.0.0 --port "$PORT" --issuer-trust-anchor "$1" --once \
     --result "${2%.log}.result.json" > "$2" 2> "${2%.log}.err" &
   VERIFIER_PID=$!
@@ -248,10 +257,13 @@ start_verifier() {  # $1 issuer trust anchor, $2 log file
 
 # The wallet's container gets the wallet and its config, read-only, and nothing else of WORK (which
 # holds the venv the host runs next), with a read-only root, no capabilities, no new privileges and
-# a user other than root.
+# a user other than root. That user is not the one that wrote the files, so each start makes them
+# readable to it whatever the umask (config.json 0644, the wallet 0755; WORK itself stays the host
+# user's own).
 start_wallet() {
   docker rm -f polaris-oid4vcgo-wallet >/dev/null 2>&1 || true
-  docker run -d --name polaris-oid4vcgo-wallet ${ADD_HOST[@]+"${ADD_HOST[@]}"} -p "$WALLET_PORT:8443" \
+  chmod 0644 "$WORK/config.json" && chmod 0755 "$WORK/wallet" || exit 2
+  docker run -d --name polaris-oid4vcgo-wallet ${ADD_HOST[@]+"${ADD_HOST[@]}"} -p "127.0.0.1:$WALLET_PORT:8443" \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
     -v "$WORK/wallet:/w/wallet:ro" -v "$WORK/config.json:/w/config.json:ro" \
     "$ALPINE_IMAGE" /w/wallet -config /w/config.json >/dev/null
@@ -262,7 +274,7 @@ docker logs polaris-oid4vcgo-wallet 2>&1 | grep -i "warning" | sed 's/^/wallet s
 
 authorize() {  # $1 log to read the request from, $2 optional client_id, $3 output file
   local q
-  q=$(venv/bin/python - "$1" "${2:-}" <<'EOF'
+  q=$("$V/bin/python" - "$1" "${2:-}" <<'EOF'
 import re, sys, urllib.parse
 log = open(sys.argv[1]).read()
 cid = sys.argv[2] or re.search(r"x509_hash:[A-Za-z0-9_-]+", log).group(0)
@@ -275,7 +287,7 @@ EOF
 
 fail=0
 verdict() {  # $1 label, $2 the --result file, $3 a Python expression over doc that must be True
-  if venv/bin/python - "$2" "$3" <<'EOF'
+  if "$V/bin/python" - "$2" "$3" <<'EOF'
 import json, sys
 try:
     doc = json.load(open(sys.argv[1]))
