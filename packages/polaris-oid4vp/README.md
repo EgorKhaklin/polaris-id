@@ -527,7 +527,9 @@ The approach follows EUDIPLO's `registration_cert` configuration and ERICA's req
 - **Freshness:** a checked list is `stale` once its age passes the `ttl` it states or the
   `max_age_seconds` you pass to `make_resolver` (or `decide`), whichever is smaller, and `fresh`
   only when it is not stale and a `ttl`, an `exp` or that bound applies; a list stating neither
-  `ttl` nor `exp`, judged with no `max_age_seconds`, is `fresh` false.
+  `ttl` nor `exp`, judged with no `max_age_seconds`, is `fresh` false. `max_age_seconds` is None
+  or a whole number of seconds above 0: `decide` refuses anything else as `misconfigured`, and
+  `make_resolver` raises `ValueError`.
 - **Opt-in:** pass `status_resolver=` to `Verifier(...)`, `verify_response` or
   `verify_presentation`. Without one nothing is fetched and the state is `not_evaluated`.
 - `status.py` decides a Token Status List (`draft-ietf-oauth-status-list`) without opening a
@@ -569,7 +571,10 @@ The approach follows EUDIPLO's `registration_cert` configuration and ERICA's req
   entry names an issuer's trust anchor, so the issuers it reads are trusted with
   `--issuer-trust-anchor`; an issuer trusted by `--issuer-jwks` gets no status check, and
   `--issuer-jwks` beside `--status-anchor` stops the command with no `--issuer-trust-anchor`
-  or with `--require-status`. The `<-` line, the `--result` file and `verdict`'s JSON name each
+  or with `--require-status`. A FILE none of whose entries names an `--issuer-trust-anchor`
+  stops it too, as does `--require-status` with an `--issuer-trust-anchor` no entry names;
+  without `--require-status`, `serve` names that anchor and counts the entries that never
+  apply. The `<-` line, the `--result` file and `verdict`'s JSON name each
   presentation's revocation state and a fixed sentence for it, never the status URI or the
   index. FILE is a JSON array of entries with exactly these members, each PEM file
   holding one certificate and named relative to FILE:
@@ -639,7 +644,7 @@ cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verif
     test_age_page
 ```
 
-- 1312 tests in ten files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
+- 1315 tests in ten files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
   OpenID Foundation suite's wallet (Nimbus JOSE), so this package's ECDH-ES, KDF, AAD binding and
   digests are checked against an independent implementation.
 - `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 422 refusals accept and requires a

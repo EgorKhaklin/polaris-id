@@ -378,6 +378,30 @@ class RollbackTests(unittest.TestCase):
         self.assertFalse(v["stale"])
         self.assertTrue(v["fresh"])
 
+    def test_a_max_age_that_bounds_nothing_is_misconfigured(self):
+        """NaN and infinity compared as a bound no age exceeds, so a list ten years old that
+        states neither ttl nor exp read as fresh, and require_status accepted it (review,
+        2026-12-09). decide refuses any max_age_seconds but None or a whole number of seconds
+        above 0, and make_resolver will not be built with one."""
+        old = payload(statuses=(0, 0, 0, 0), iat=NOW - 315_360_000)
+        old.pop("ttl")
+        old.pop("exp")
+        for wrong in (float("nan"), float("inf"), 0, -5, 2.5, True, "60"):
+            with self.subTest(max_age_seconds=wrong):
+                v = decide(token(old), max_age_seconds=wrong)
+                self.assertEqual((v["checked"], v["code"]), (False, "misconfigured"))
+                self.assertIsNot(v["fresh"], True)
+                with self.assertRaisesRegex(ValueError, "max_age_seconds must be None or a "
+                                                        "whole number of seconds above 0"):
+                    S.make_resolver(AUTHORITY, lambda uri: None, max_age_seconds=wrong)
+        # The positive controls: a whole bound judges the old list stale, and none leaves it
+        # checked but not fresh.
+        v = decide(token(old), max_age_seconds=60)
+        self.assertEqual((v["checked"], v["stale"], v["fresh"]), (True, True, False))
+        v = decide(token(old))
+        self.assertEqual((v["checked"], v["stale"], v["fresh"]), (True, False, False))
+        S.make_resolver(AUTHORITY, lambda uri: None, max_age_seconds=60)
+
     def test_a_list_that_states_no_bound_is_not_fresh_and_says_so(self):
         """F3 (2026-12-09): a list signed ten years ago with neither `ttl` nor `exp`, and no
         caller bound, was `fresh`. Nothing bounds its age, so nothing can call it fresh."""

@@ -372,9 +372,11 @@ def _load_status_anchors(path):
     """`--status-anchor FILE`: a JSON array of entries, each {"credential_anchor": PEM path,
     "status_uri_prefix": https URI ending in /, "status_anchor": PEM path, "why": text}, as a
     `status.AnchoredAuthority`. A PEM path is read relative to FILE's directory and holds exactly
-    one certificate. ValueError says which entry and what is wrong with it."""
+    one certificate. ValueError says which entry and what is wrong with it. (authority, the
+    number of entries, each entry's credential anchor as the authority matches it: the SHA-256
+    of its DER.)"""
     from cryptography.x509 import load_pem_x509_certificates
-    from .status import AnchoredAuthority
+    from .status import AnchoredAuthority, _der_sha256
     folder = pathlib.Path(path).parent
     try:
         entries = _loads_depth_bounded(pathlib.Path(path).read_text(encoding="utf-8"),
@@ -384,6 +386,7 @@ def _load_status_anchors(path):
     if not isinstance(entries, list) or not entries:
         raise ValueError("--status-anchor %s is not a non-empty JSON array of entries" % path)
     authority = AnchoredAuthority()
+    named = []
     for number, entry in enumerate(entries, start=1):
         where = "--status-anchor %s entry %d" % (path, number)
         if not isinstance(entry, dict) or set(entry) != set(STATUS_ANCHOR_MEMBERS):
@@ -408,17 +411,23 @@ def _load_status_anchors(path):
                             status_anchor=anchors["status_anchor"], why=entry["why"])
         except ValueError as exc:
             raise ValueError("%s: %s" % (where, exc)) from None
-    return authority, len(entries)
+        named.append(_der_sha256(anchors["credential_anchor"]))
+    return authority, len(entries), named
 
 
-def _status_options(args):
-    """(status_resolver, require_status, entries, max_age) for `--status-anchor`,
-    `--require-status` and `--status-max-age`: (None, False, 0, None) without them. ValueError
-    for a requirement nothing can meet, for --status-anchor beside --issuer-jwks with no
-    --issuer-trust-anchor (an issuer trusted by a bare key has no anchor for an entry to name, so
-    no status would ever be checked) or with --require-status (every presentation from such an
-    issuer would be refused), and for a maximum age that is not a whole number of seconds above
-    0."""
+def _status_options(args, trust_anchors=()):
+    """(status_resolver, require_status, entries, max_age, unchecked) for `--status-anchor`,
+    `--require-status` and `--status-max-age`: (None, False, 0, None, (0, [])) without them.
+    `trust_anchors` are the --issuer-trust-anchor certificates. ValueError for a requirement
+    nothing can meet, for --status-anchor beside --issuer-jwks with no --issuer-trust-anchor (an
+    issuer trusted by a bare key has no anchor for an entry to name, so no status would ever be
+    checked) or with --require-status (every presentation from such an issuer would be refused),
+    for a file none of whose entries names an --issuer-trust-anchor (status reaches only an
+    issuer whose x5c chain ends at one, so none would ever be checked), for --require-status
+    with an --issuer-trust-anchor no entry names (every presentation from that issuer would be
+    refused), and for a maximum age that is not a whole number of seconds above 0. `unchecked`
+    is (the entries that name no --issuer-trust-anchor, the subjects of the anchors no entry
+    names), for the caller to say."""
     if args.require_status and not args.status_anchor:
         raise ValueError("--require-status needs --status-anchor: without a stated status anchor "
                          "no status list is read, and every presentation would be refused")
@@ -426,7 +435,7 @@ def _status_options(args):
         raise ValueError("--status-max-age needs --status-anchor: without a stated status anchor "
                          "no status list is read")
     if not args.status_anchor:
-        return None, False, 0, None
+        return None, False, 0, None, (0, [])
     if args.issuer_jwks and not args.issuer_trust_anchor:
         raise ValueError("--status-anchor beside --issuer-jwks needs --issuer-trust-anchor: an "
                          "entry names the anchor an issuer's x5c chain ends at, and an issuer "
@@ -443,11 +452,27 @@ def _status_options(args):
             raise ValueError("--status-max-age is %r; it takes a whole number of seconds above 0"
                              % given)
         max_age = int(given)
-    from .status import make_resolver
+    from .status import _der_sha256, make_resolver
     from .status_fetch import fetch_status_list
-    authority, entries = _load_status_anchors(args.status_anchor)
+    authority, entries, named = _load_status_anchors(args.status_anchor)
+    trusted = [(_der_sha256(cert), cert) for cert in trust_anchors]
+    trusted_ids = {anchor_id for anchor_id, _ in trusted}
+    dead = sum(1 for anchor_id in named if anchor_id not in trusted_ids)
+    if dead == len(named):
+        raise ValueError("--status-anchor %s: no entry names an --issuer-trust-anchor, so no "
+                         "status would ever be checked: an entry applies to an issuer whose x5c "
+                         "chain ends at its credential_anchor, and that anchor must be one this "
+                         "command trusts" % args.status_anchor)
+    unnamed = [cert.subject.rfc4514_string() for anchor_id, cert in trusted
+               if anchor_id not in set(named)]
+    if unnamed and args.require_status:
+        raise ValueError("--require-status would refuse every presentation from an issuer whose "
+                         "chain ends at %s: no --status-anchor entry names %s. Name %s in an "
+                         "entry, or leave out --require-status"
+                         % ("; ".join(unnamed), "it" if len(unnamed) == 1 else "them",
+                            "it" if len(unnamed) == 1 else "each"))
     return (make_resolver(authority, fetch_status_list, max_age_seconds=max_age),
-            bool(args.require_status), entries, max_age)
+            bool(args.require_status), entries, max_age, (dead, unnamed))
 
 
 def _load_iaca_roots(paths, doctypes):
@@ -1406,7 +1431,8 @@ def _cmd_serve(args) -> int:
         return 2
     try:
         claims = [parse_claim(c, args.format) for c in args.claim]
-        status_resolver, require_status, status_entries, status_max_age = _status_options(args)
+        status_resolver, require_status, status_entries, status_max_age, status_unchecked = (
+            _status_options(args, anchors))
     except ValueError as exc:
         print("polaris-oid4vp: %s" % exc, file=sys.stderr)
         return 2
@@ -1588,6 +1614,14 @@ def _cmd_serve(args) -> int:
         if issuer_jwks:
             print("  status lists  an issuer trusted by --issuer-jwks gets no status check: an "
                   "entry names an x5c anchor, and a bare key has none (no_authority)")
+        dead, unnamed = status_unchecked
+        if unnamed:
+            print("  status lists  an issuer whose chain ends at %s gets no status check: no "
+                  "entry names that anchor (no_authority)" % "; ".join(unnamed))
+        if dead:
+            print("  status lists  %d entr%s name%s no --issuer-trust-anchor and never appl%s"
+                  % (dead, "y" if dead == 1 else "ies", "s" if dead == 1 else "",
+                     "ies" if dead == 1 else "y"))
     if control_token:
         print("  control       POST %s, bearer token from %s, at most %d outstanding requests"
               % (CONTROL_PATH, args.control_token_file, CONTROL_OUTSTANDING_LIMIT))
@@ -1699,7 +1733,7 @@ def _cmd_verdict(args) -> int:
         anchors = _load_trust_anchors(args.issuer_trust_anchor)
         # Each root is trusted for the docTypes the request's mso_mdoc queries name.
         iaca_roots = _load_iaca_roots(args.iaca_root, doctypes) if doctypes else None
-        status_resolver, require_status, _, _ = _status_options(args)
+        status_resolver, require_status, _, _, _ = _status_options(args, anchors)
         result = verify_response(request, token, transaction_data_scope=args.transaction_data_scope,
                                  issuer_jwks=issuer_jwks, trust_anchors=anchors, now=args.now,
                                  iaca_roots=iaca_roots, status_resolver=status_resolver,

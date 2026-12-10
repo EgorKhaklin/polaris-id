@@ -2055,6 +2055,25 @@ class VerdictCommandTests(unittest.TestCase):
                        "--issuer-jwks", self.issuers, "--now", str(self.v["at"]), *extra])
         return rc, (json.loads(out.getvalue()) if out.getvalue() else None), err.getvalue()
 
+    def test_a_status_anchor_file_naming_no_trusted_anchor_stops_it(self):
+        """`verdict` reads serve's status options: a file none of whose entries names an
+        --issuer-trust-anchor stops it as it stops serve (review, 2026-12-09). The positive
+        control trusts the anchor the entry names and judges the response."""
+        from cryptography.hazmat.primitives import serialization
+        path, _ = _status_anchor_file(self.tmp)
+        other = self._write("other.pem", _self_signed_ca("Another Issuer CA").public_bytes(
+            serialization.Encoding.PEM).decode())
+        rc, result, err = self._verdict("per_credential", "--issuer-trust-anchor", other,
+                                        "--status-anchor", path)
+        self.assertEqual((rc, result), (2, None), err)
+        self.assertIn("no entry names an --issuer-trust-anchor, so no status would ever be "
+                      "checked", err)
+        rc, result, err = self._verdict("per_credential", "--issuer-trust-anchor",
+                                        str(pathlib.Path(path).parent / "a.pem"),
+                                        "--status-anchor", path,
+                                        "--transaction-data-scope", "per_credential")
+        self.assertEqual((rc, result["accepted"]), (0, True), err)
+
     def test_each_response_under_each_reading(self):
         for response, outcomes in self.v["outcomes"].items():
             for scope, outcome in outcomes.items():
@@ -4304,6 +4323,13 @@ class StatusAnchorServeTests(unittest.TestCase):
     def stopped(self, result, *says):
         _MdocServeCase.stopped(self, result, *says)
 
+    @staticmethod
+    def _trusted(path):
+        """The flags that trust the issuer anchor `_status_anchor_file`'s entry names, then name
+        the file: an entry applies only to an issuer whose chain ends at a trusted anchor."""
+        return ("--issuer-trust-anchor", str(pathlib.Path(path).parent / "a.pem"),
+                "--status-anchor", path)
+
     def test_the_entries_reach_the_verifier_over_the_bounded_fetch(self):
         from unittest import mock
         from polaris_oid4vp import status_fetch
@@ -4319,7 +4345,7 @@ class StatusAnchorServeTests(unittest.TestCase):
             with self.subTest(flags=flags):
                 del fetched[:]
                 with mock.patch.object(status_fetch, "fetch_status_list", fetch):
-                    rc, seen, out, err = self._serve("--status-anchor", path, *flags)
+                    rc, seen, out, err = self._serve(*self._trusted(path), *flags)
                 self.assertEqual(rc, 0, err)
                 verifier = seen["verifier"]
                 self.assertIs(verifier.require_status, require)
@@ -4362,13 +4388,61 @@ class StatusAnchorServeTests(unittest.TestCase):
         self.assertIsNotNone(seen["verifier"].status_resolver)
         self.assertIn(said, out)
         # The positive controls: either flag alone starts, and says nothing of bare keys.
-        for flags in (("--issuer-jwks", jwks), ("--status-anchor", path),
-                      ("--issuer-trust-anchor", anchor, "--status-anchor", path,
-                       "--require-status")):
+        for flags in (("--issuer-jwks", jwks), self._trusted(path),
+                      self._trusted(path) + ("--require-status",)):
             with self.subTest(alone=flags):
                 rc, _, out, err = self._serve(*flags)
                 self.assertEqual(rc, 0, err)
                 self.assertNotIn(said, out)
+
+    def test_an_issuer_anchor_no_entry_names_stops_it_only_where_nothing_can_be_checked(self):
+        """F2 again, for x5c issuers (review, 2026-12-09): an entry applies only to an issuer
+        whose chain ends at an --issuer-trust-anchor, and status reaches no other credential, so
+        a file whose entries name none of them printed "1 anchored entry" and checked nothing,
+        and --require-status beside an anchor no entry names refused every presentation from
+        that issuer. Both stop; an anchor or an entry left without the other starts and is
+        named."""
+        from cryptography.hazmat.primitives import serialization
+        path, _ = _status_anchor_file(self.tmp)
+        named = str(pathlib.Path(path).parent / "a.pem")
+        other_ca = _self_signed_ca("Another Issuer CA")
+        other = self.tmp / "other.pem"
+        other.write_bytes(other_ca.public_bytes(serialization.Encoding.PEM))
+        other = str(other)
+        dead = "no entry names an --issuer-trust-anchor, so no status would ever be checked"
+        for flags in ((), ("--require-status",), ("--issuer-trust-anchor", other),
+                      ("--issuer-trust-anchor", other, "--require-status")):
+            with self.subTest(stops=flags):
+                self.stopped(self._serve("--status-anchor", path, *flags), dead)
+        subject = other_ca.subject.rfc4514_string()
+        self.stopped(self._serve("--issuer-trust-anchor", named, "--issuer-trust-anchor", other,
+                                 "--status-anchor", path, "--require-status"),
+                     "--require-status would refuse every presentation from an issuer whose "
+                     "chain ends at %s: no --status-anchor entry names it" % subject)
+        unnamed = ("status lists  an issuer whose chain ends at %s gets no status check: no "
+                   "entry names that anchor (no_authority)" % subject)
+        rc, seen, out, err = self._serve("--issuer-trust-anchor", named, "--issuer-trust-anchor",
+                                         other, "--status-anchor", path)
+        self.assertEqual(rc, 0, err)
+        self.assertIsNotNone(seen["verifier"].status_resolver)
+        self.assertIn(unnamed, out)
+        # A file with one entry that applies and one that never can starts, and says so.
+        home = pathlib.Path(path).parent
+        (home / "c.pem").write_bytes(other_ca.public_bytes(serialization.Encoding.PEM))
+        entry = {"credential_anchor": "a.pem", "status_uri_prefix": STATUS_PREFIX,
+                 "status_anchor": "b.pem", "why": "the trust list names both anchors"}
+        two = home / "two-entries.json"
+        import json
+        two.write_text(json.dumps([entry, dict(entry, credential_anchor="c.pem")]))
+        rc, _, out, err = self._serve("--issuer-trust-anchor", named, "--status-anchor", str(two),
+                                      "--require-status")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("status lists  1 entry names no --issuer-trust-anchor and never applies", out)
+        # The positive control: every trusted anchor named, every entry live, nothing said.
+        rc, _, out, err = self._serve(*self._trusted(path), "--require-status")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("gets no status check", out)
+        self.assertNotIn("never applies", out)
 
     def test_status_max_age_reaches_the_resolver_and_the_startup_line(self):
         """F3 (2026-12-09): `make_resolver`'s max_age_seconds had no flag, so a list stating
@@ -4388,7 +4462,7 @@ class StatusAnchorServeTests(unittest.TestCase):
             with self.subTest(flags=flags):
                 del made[:]
                 with mock.patch.object(status, "make_resolver", spy):
-                    rc, seen, out, err = self._serve("--status-anchor", path, *flags)
+                    rc, seen, out, err = self._serve(*self._trusted(path), *flags)
                 self.assertEqual(rc, 0, err)
                 self.assertEqual(made, [{"max_age_seconds": bound}])
                 self.assertIn(said, out)

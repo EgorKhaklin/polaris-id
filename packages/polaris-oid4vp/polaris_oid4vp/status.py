@@ -575,6 +575,18 @@ def _ask(authority, *, credential_issuer, status_uri, header, issuer_key_verify,
                      issuer_key_verify=issuer_key_verify, **extra)
 
 
+def _max_age_wrong(max_age_seconds):
+    """Why `max_age_seconds` is not a bound, or None when it is one (or is None). NaN and
+    infinity compared as a bound no age exceeds, so a list nothing bounded read as fresh."""
+    if max_age_seconds is None:
+        return None
+    if (not isinstance(max_age_seconds, int) or isinstance(max_age_seconds, bool)
+            or max_age_seconds <= 0):
+        return ("max_age_seconds must be None or a whole number of seconds above 0, not %r"
+                % (max_age_seconds,))
+    return None
+
+
 def decide(token, *, index, expected_uri, authority, now, credential_issuer=None,
            issuer_key_verify=None, max_age_seconds=None, credential_anchor=None,
            credential_leaf=None):
@@ -594,7 +606,8 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
     issuer_key_verify  the verifier that checked the credential's own issuer signature, when
                        the caller wants the same-key basis considered.
     max_age_seconds    the caller's own staleness bound, applied on top of the token's `ttl`.
-                       A relying party is allowed to be stricter than the issuer.
+                       A relying party is allowed to be stricter than the issuer. None or a
+                       whole number of seconds above 0; anything else is `misconfigured`.
     credential_anchor  the configured trust anchor the credential's issuer x5c chain ended at,
     credential_leaf    and that chain's leaf (`sdjwt._issuer_public_keys` returns the pair).
                        Handed, with `now`, only to an authority that declares
@@ -616,6 +629,9 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
                                     % (len(token), MAX_TOKEN_BYTES))
     if not isinstance(now, int) or isinstance(now, bool):
         return _refuse("misconfigured", "now must be an integer POSIX time")
+    wrong = _max_age_wrong(max_age_seconds)
+    if wrong:
+        return _refuse("misconfigured", wrong)
     # The `sub` binding below is half of a token's provenance, and the docstring says the uri
     # MUST equal it. With None it was skipped, so any status list a trusted key ever signed
     # answered for any credential (2026-10-01).
@@ -869,7 +885,12 @@ def make_resolver(authority, fetch, *, max_age_seconds=None):
     """A `status_resolver` for `Verifier` or `sdjwt.verify_presentation` that fetches with
     `fetch` and decides under `authority`. It declares `takes_credential_anchor = True`, so the
     verifier hands it the credential's trust anchor and signer certificate, and it hands them on
-    only to an authority that declares the same."""
+    only to an authority that declares the same. ValueError for a `max_age_seconds` that is not
+    None or a whole number of seconds above 0."""
+    wrong = _max_age_wrong(max_age_seconds)
+    if wrong:
+        raise ValueError(wrong)
+
     def resolve(*, uri, idx, issuer, credential_anchor=None, credential_leaf=None):
         return decide_by_fetching(index=idx, expected_uri=uri, authority=authority, fetch=fetch,
                                   credential_issuer=issuer, max_age_seconds=max_age_seconds,
