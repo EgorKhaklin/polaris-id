@@ -4,19 +4,16 @@
 # OID4VCgo's own OpenID4VP wallet harness presents an x5c-signed SD-JWT VC to polaris-oid4vp,
 # then three controls.
 #
-# The wallet is cmd/conformance-wallet-vp from github.com/idfoundry/oid4vcgo, the binary its
-# author certified with against the OpenID Foundation's wallet test plan. It is built here, at a
-# pinned version, inside the official Go image, and run in a container given no trust for the
+# The wallet is cmd/conformance-wallet-vp from OID4VCgo, the binary its author certified with
+# against the OpenID Foundation's wallet test plan. It is built here, at a release this script
+# lists with its checksum, inside the official Go image, and run in a container given no trust for the
 # verifier's TLS listener: keygen's listener certificate is self-signed, and the wallet presents
 # without it (measured 2026-09-30), so it does not validate it; from v0.22.0 it says so when it
 # starts. It issues its own fixture credential with an x5c chain under a CA this script
 # generates, and polaris-oid4vp is told to trust that CA (--issuer-trust-anchor).
 #
 #   lab/interop/oid4vcgo/run.sh                                  # OID4VCgo v0.12.0
-#   OID4VCGO_VERSION=v0.19.0 lab/interop/oid4vcgo/run.sh
-#   OID4VCGO_VERSION=v0.22.0 lab/interop/oid4vcgo/run.sh         # also checks the verifier's chain
-#   OID4VCGO_VERSION=v0.23.0 lab/interop/oid4vcgo/run.sh         # and holds its leaf to HAIP
-#   OID4VCGO_VERSION=latest lab/interop/oid4vcgo/run.sh          # the newest release
+#   OID4VCGO_VERSION=v0.100.0 lab/interop/oid4vcgo/run.sh        # also checks the verifier's chain
 #   OID4VCGO_BIN=/path/to/conformance-wallet-vp lab/interop/oid4vcgo/run.sh   # a prebuilt binary
 #   OID4VCGO_SRC=/path/to/a/checkout lab/interop/oid4vcgo/run.sh  # built from that module
 #
@@ -52,12 +49,64 @@ elif [ -n "$WALLET_SRC" ]; then
     echo "OID4VCGO_SRC=$WALLET_SRC: no cmd/conformance-wallet-vp in it" >&2; exit 2; }
   WALLET_SRC="$(cd "$WALLET_SRC" && pwd)"
 fi
-PY_FOR_LATEST="${PYTHON:-python3}"
+# The releases this walk installs: version, module path, and the two lines sum.golang.org records
+# for it (read 2026-12-10, log records 65008195 and 73210094). v0.12.0 is the release the OpenID
+# Foundation lists, under the path it was published at; from v0.99.0 the module's path is
+# go.idfoundry.dev/oid4vcgo. Any other version or a branch is refused before anything is
+# fetched, and the download's own checksums must equal these before the wallet is built.
+#
+# One exception, for OID4VCgo's own CI, which runs this script with OID4VCGO_VERSION=latest to test
+# its newest release: `latest` is read from the Go module proxy at go.idfoundry.dev/oid4vcgo only
+# (the module path is fixed, never read from the answer), and is used only when the proxy names the project's own repository,
+# https://gitlab.com/idfoundry/oid4vcgo.git, and a plain vX.Y.Z. A version so resolved that the
+# table does not list is said to be unlisted, and the checksum database alone checks it.
+LATEST_ORIGIN=https://gitlab.com/idfoundry/oid4vcgo.git
+UNLISTED=""
 if [ -z "$WALLET_BIN$WALLET_SRC" ] && [ "$VERSION" = latest ]; then
-  # The newest release as the Go module proxy states it, so the rest of the walk, which reads the
-  # version, sees a real one.
-  VERSION="$(curl -fsSL https://proxy.golang.org/github.com/idfoundry/oid4vcgo/@latest \
-    | "$PY_FOR_LATEST" -c 'import json, sys; print(json.load(sys.stdin)["Version"])')"
+  latest=$(curl -fsSL https://proxy.golang.org/go.idfoundry.dev/oid4vcgo/@latest) || {
+    echo "OID4VCGO_VERSION=latest: the Go module proxy's latest for go.idfoundry.dev/oid4vcgo could not be read" >&2
+    exit 2; }
+  # The answer is read as JSON, as Go reads it: Version at the top level, VCS and URL inside the
+  # top-level Origin. A value that is not a string, or holds a separator or whitespace, reads empty.
+  parsed=$(printf '%s' "$latest" | python3 -I -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.read())
+except ValueError:
+    d = None
+d = d if isinstance(d, dict) else {}
+o = d.get("Origin") if isinstance(d.get("Origin"), dict) else {}
+def s(x):
+    return x if isinstance(x, str) and x.isprintable() and not any(c.isspace() or c == "|" for c in x) and x else ""
+print("%s|%s|%s" % (s(d.get("Version")), s(o.get("VCS")), s(o.get("URL"))))') || parsed=""
+  IFS='|' read -r resolved vcs origin <<<"$parsed" || true
+  if [ "$vcs" != git ] || [ "$origin" != "$LATEST_ORIGIN" ] || ! [[ "$resolved" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+    echo "OID4VCGO_VERSION=latest: the proxy names version '$resolved' from $vcs '$origin', not a release from $LATEST_ORIGIN" >&2
+    exit 2
+  fi
+  VERSION="$resolved" UNLISTED="$resolved"
+fi
+RELEASES='v0.12.0 github.com/idfoundry/oid4vcgo h1:0S48shym0HCNkh95aBA9W+v3r5daoOVG858PX3B7RrQ= h1:owtYyCKR0Wo0KgGkgeljY5F1u1P50/dpadwlFCRe9bk=
+v0.100.0 go.idfoundry.dev/oid4vcgo h1:206f6Pb/H3B1vdtJGCK7SxHDDyBPBQ7GnPVKdks7LO8= h1:QMylf2Q/BYBqc69cnG55SI+DnNpYlm5sQsfoTy3IUdg='
+MODULE="" SUM="" GOMOD_SUM=""
+# A `latest` is a release at go.idfoundry.dev/oid4vcgo, so it takes only a row at that path.
+while read -r v m s g; do
+  if [ "$v" = "$VERSION" ] && { [ -z "$UNLISTED" ] || [ "$m" = go.idfoundry.dev/oid4vcgo ]; }; then
+    MODULE="$m" SUM="$s" GOMOD_SUM="$g"
+  fi
+done <<EOF
+$RELEASES
+EOF
+if [ -n "$UNLISTED" ] && [ -z "$MODULE" ]; then
+  MODULE=go.idfoundry.dev/oid4vcgo
+  echo "unlisted version $UNLISTED, resolved from latest; sum.golang.org alone checks it"
+elif [ -n "$UNLISTED" ]; then
+  echo "listed version $UNLISTED, resolved from latest; its checksums are compared with the table's"
+  UNLISTED=""
+fi
+if [ -z "$WALLET_BIN$WALLET_SRC" ] && [ -z "$MODULE" ]; then
+  echo "OID4VCGO_VERSION=$VERSION: name a release this walk lists (v0.12.0 or v0.100.0)" >&2
+  exit 2
 fi
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # A clone's own package is the default, so a run tests the tree; POLARIS_OID4VP overrides it, and
@@ -90,57 +139,82 @@ elif [ -n "$WALLET_SRC" ]; then
   [ -n "$(git -C "$WALLET_SRC" status --porcelain 2>/dev/null || true)" ] && SRC_COMMIT="$SRC_COMMIT, with uncommitted changes"
   echo "wallet     source $WALLET_SRC, commit $SRC_COMMIT, cmd/conformance-wallet-vp built with go build"
 else
-  echo "wallet     github.com/idfoundry/oid4vcgo $VERSION, cmd/conformance-wallet-vp"
+  echo "wallet     $MODULE $VERSION, cmd/conformance-wallet-vp"
 fi
 echo "verifier   $PKG, built as a wheel; its dependencies by hash"
 mkdir -p "$WORK" && cd "$WORK"
-"$PY" -m venv venv
+# The venv and the wheel go in a directory made for this run, so nothing an earlier run (or the
+# caller) left in WORK is run, installed or removed.
+RUN=$(mktemp -d "$WORK/run.XXXXXX") || exit 2
+V="$RUN/venv"
+"$PY" -m venv "$V"
 # Every third-party package by hash (../requirements.txt); then polaris-oid4vp itself, built from
 # $PKG with nothing else fetched and installed as that one wheel. A release from PyPI arrives as
 # its published wheel and builds nothing; a path is built here, with the build backend by hash
 # (../requirements-build.txt), whose setuptools supports Python 3.10 or newer.
-venv/bin/pip install -q --require-hashes -r "$HERE/../requirements.txt"
+"$V/bin/pip" install -q --require-hashes -r "$HERE/../requirements.txt"
 if [ -e "$PKG" ]; then
-  venv/bin/python -c 'import sys; sys.exit(sys.version_info < (3, 10))' || {
+  "$V/bin/python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' || {
     echo "building $PKG from the tree needs Python 3.10 or newer; set PYTHON to one, or set" >&2
     echo "POLARIS_OID4VP to a release on PyPI, which installs its wheel on any supported Python" >&2
     exit 2
   }
-  venv/bin/pip install -q --require-hashes -r "$HERE/../requirements-build.txt"
+  "$V/bin/pip" install -q --require-hashes -r "$HERE/../requirements-build.txt"
 fi
-venv/bin/pip wheel -q --pre --no-deps --no-build-isolation -w wheel "$PKG"
-venv/bin/pip install -q --no-deps wheel/*.whl
-echo "installed  polaris-oid4vp $(venv/bin/python -c 'import importlib.metadata as m; print(m.version("polaris-oid4vp"))')"
-venv/bin/polaris-oid4vp serve --help | grep -- --issuer-trust-anchor >/dev/null || {
+"$V/bin/pip" wheel -q --pre --no-deps --no-build-isolation -w "$RUN/wheel" "$PKG"
+"$V/bin/pip" install -q --no-deps "$RUN"/wheel/*.whl
+echo "installed  polaris-oid4vp $("$V/bin/python" -c 'import importlib.metadata as m; print(m.version("polaris-oid4vp"))')"
+"$V/bin/polaris-oid4vp" serve --help | grep -- --issuer-trust-anchor >/dev/null || {
   echo "this polaris-oid4vp has no --issuer-trust-anchor; set POLARIS_OID4VP to one that does" >&2
   exit 2
 }
-RESULT_HELP="$(venv/bin/polaris-oid4vp serve --help 2>&1)" || { echo "polaris-oid4vp serve --help failed: $RESULT_HELP" >&2; exit 2; }
+RESULT_HELP="$("$V/bin/polaris-oid4vp" serve --help 2>&1)" || { echo "polaris-oid4vp serve --help failed: $RESULT_HELP" >&2; exit 2; }
 case "$RESULT_HELP" in  # captured: grep -q at the end of a pipe can trip pipefail
   *--result*) ;;
   *) echo "this walk reads the verifier's verdict from serve --result, which polaris-oid4vp 1.1.0 and later have; set POLARIS_OID4VP to such a release" >&2; exit 2 ;;
 esac
 
 # The wallet, built at exactly $VERSION for the container's own architecture inside the official
-# Go image. `go install pkg@version` pins the module version with no go.mod of our own.
+# Go image. `go install pkg@version` pins the module version with no go.mod of our own. The module
+# is read from the Go module proxy only (GOPROXY without `direct`), the checksum database stays on,
+# and `go mod download` must report the two checksums listed above before `go install` runs. Both
+# share one module cache, fresh for each run, so the install builds the download that was checked.
 # GOTOOLCHAIN=auto: a release needing a newer Go than a cached image holds (v0.39.0: 1.26.9) fetches it.
 # OID4VCGO_BIN is copied in as is; it runs in alpine, so it must be a static Linux binary.
 # OID4VCGO_SRC is built the same way from the checkout, mounted read-only; -buildvcs=false, since
 # git in the container refuses a checkout another user owns (its commit is printed above).
+# The Go containers write to an empty out directory of their own, never to WORK. The wallet is
+# copied out of it, not moved: under rootful Docker on Linux the container's output is root's, and
+# start_wallet's chmod by the runner's user would be refused on a file it does not own.
 if [ -n "$WALLET_BIN" ]; then
   cp "$WALLET_BIN" "$WORK/wallet"
 elif [ -n "$WALLET_SRC" ]; then
-  docker run --rm -v "$WALLET_SRC:/src:ro" -v "$WORK:/out" -w /src -e CGO_ENABLED=0 -e GOTOOLCHAIN=auto \
+  OUT=$(mktemp -d "$WORK/out.XXXXXX") || exit 2
+  docker run --rm -v "$WALLET_SRC:/src:ro" -v "$OUT:/out" -w /src -e CGO_ENABLED=0 -e GOTOOLCHAIN=auto \
     "$GO_IMAGE" go build -buildvcs=false -o /out/conformance-wallet-vp ./cmd/conformance-wallet-vp
-  mv "$WORK/conformance-wallet-vp" "$WORK/wallet"
+  install -m 0755 "$OUT/conformance-wallet-vp" "$WORK/wallet" || exit 2
 else
-  docker run --rm -v "$WORK:/out" -e CGO_ENABLED=0 -e GOBIN=/out -e GOTOOLCHAIN=auto "$GO_IMAGE" \
-    go install "github.com/idfoundry/oid4vcgo/cmd/conformance-wallet-vp@$VERSION"
-  mv "$WORK/conformance-wallet-vp" "$WORK/wallet"
+  # A fresh module cache for each run: the checksum covers the module's zip, not a tree already
+  # extracted in a cache, so a cache an earlier run left in WORK is never read.
+  MODCACHE=$(mktemp -d "$WORK/gomodcache.XXXXXX") || exit 2
+  GO_ENV=(-v "$MODCACHE:/go/pkg/mod" -e CGO_ENABLED=0 -e GOTOOLCHAIN=auto
+          -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org
+          -e "GOFLAGS=-mod=readonly -modcacherw")
+  docker run --rm "${GO_ENV[@]}" "$GO_IMAGE" go mod download -json "$MODULE@$VERSION" > "$WORK/download.json"
+  got_sum=$(sed -n 's/^[[:space:]]*"Sum": "\(.*\)",*$/\1/p' "$WORK/download.json")
+  got_gomod=$(sed -n 's/^[[:space:]]*"GoModSum": "\(.*\)",*$/\1/p' "$WORK/download.json")
+  if [ -z "$UNLISTED" ] && { [ "$got_sum" != "$SUM" ] || [ "$got_gomod" != "$GOMOD_SUM" ]; }; then
+    echo "$MODULE@$VERSION: the download's checksums ($got_sum, $got_gomod) are not the ones listed ($SUM, $GOMOD_SUM)" >&2
+    exit 2
+  fi
+  OUT=$(mktemp -d "$WORK/out.XXXXXX") || exit 2
+  docker run --rm -v "$OUT:/out" -e GOBIN=/out "${GO_ENV[@]}" "$GO_IMAGE" \
+    go install "$MODULE/cmd/conformance-wallet-vp@$VERSION"
+  install -m 0755 "$OUT/conformance-wallet-vp" "$WORK/wallet" || exit 2
 fi
 
-venv/bin/python "$HERE/setup_pki.py" "$WORK" >/dev/null
-venv/bin/polaris-oid4vp keygen --out pki --host host.docker.internal --port "$PORT" >/dev/null
+"$V/bin/python" "$HERE/setup_pki.py" "$WORK" >/dev/null
+"$V/bin/polaris-oid4vp" keygen --out pki --host host.docker.internal --port "$PORT" >/dev/null
 
 # From v0.22.0 the wallet checks the request object's x5c leaf against `verifier_trust_anchors_pem`
 # (OpenID4VP 5.9.3, HAIP 5), added after our report (idfoundry/oid4vcgo#312, #314). From that
@@ -148,9 +222,9 @@ venv/bin/polaris-oid4vp keygen --out pki --host host.docker.internal --port "$PO
 # (d) tells it an unrelated one instead.
 # A binary or a checkout is taken as v0.22.0 or newer: it is tested before its release.
 CHECKS_VERIFIER=1
-[ -n "$WALLET_BIN$WALLET_SRC" ] || CHECKS_VERIFIER=$(venv/bin/python -c 'import sys; v = tuple(int(x) for x in sys.argv[1].lstrip("v").split(".")); print(int(v >= (0, 22, 0)))' "$VERSION")
+[ -n "$WALLET_BIN$WALLET_SRC" ] || CHECKS_VERIFIER=$("$V/bin/python" -c 'import sys; v = tuple(int(x) for x in sys.argv[1].lstrip("v").split(".")); print(int(v >= (0, 22, 0)))' "$VERSION")
 set_verifier_anchor() {  # $1 the CA the wallet trusts for the verifier's request object
-  venv/bin/python - "$1" <<'EOF'
+  "$V/bin/python" - "$1" <<'EOF'
 import json, pathlib, sys
 cfg = pathlib.Path("config.json")
 c = json.loads(cfg.read_text())
@@ -172,7 +246,7 @@ stop_all() { stop_verifier; docker rm -f polaris-oid4vcgo-wallet >/dev/null 2>&1
 trap 'exit_rc=$?; stop_all; exit_trap "$exit_rc"' EXIT
 
 start_verifier() {  # $1 issuer trust anchor, $2 log file
-  PYTHONUNBUFFERED=1 venv/bin/polaris-oid4vp serve --pki pki --host host.docker.internal \
+  PYTHONUNBUFFERED=1 "$V/bin/polaris-oid4vp" serve --pki pki --host host.docker.internal \
     --bind 0.0.0.0 --port "$PORT" --issuer-trust-anchor "$1" --once \
     --result "${2%.log}.result.json" > "$2" 2> "${2%.log}.err" &
   VERIFIER_PID=$!
@@ -181,10 +255,18 @@ start_verifier() {  # $1 issuer trust anchor, $2 log file
   exit 2
 }
 
+# The wallet's container gets the wallet and its config, read-only, and nothing else of WORK (which
+# holds the venv the host runs next), with a read-only root, no capabilities, no new privileges and
+# a user other than root. That user is not the one that wrote the files, so each start makes them
+# readable to it whatever the umask (config.json 0644, the wallet 0755; WORK itself stays the host
+# user's own).
 start_wallet() {
   docker rm -f polaris-oid4vcgo-wallet >/dev/null 2>&1 || true
-  docker run -d --name polaris-oid4vcgo-wallet ${ADD_HOST[@]+"${ADD_HOST[@]}"} -p "$WALLET_PORT:8443" \
-    -v "$WORK:/w" "$ALPINE_IMAGE" /w/wallet -config /w/config.json >/dev/null
+  chmod 0644 "$WORK/config.json" && chmod 0755 "$WORK/wallet" || exit 2
+  docker run -d --name polaris-oid4vcgo-wallet ${ADD_HOST[@]+"${ADD_HOST[@]}"} -p "127.0.0.1:$WALLET_PORT:8443" \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+    -v "$WORK/wallet:/w/wallet:ro" -v "$WORK/config.json:/w/config.json:ro" \
+    "$ALPINE_IMAGE" /w/wallet -config /w/config.json >/dev/null
   for _ in $(seq 1 40); do docker logs polaris-oid4vcgo-wallet 2>&1 | grep "listening" >/dev/null && break; sleep 0.25; done
 }
 start_wallet
@@ -192,7 +274,7 @@ docker logs polaris-oid4vcgo-wallet 2>&1 | grep -i "warning" | sed 's/^/wallet s
 
 authorize() {  # $1 log to read the request from, $2 optional client_id, $3 output file
   local q
-  q=$(venv/bin/python - "$1" "${2:-}" <<'EOF'
+  q=$("$V/bin/python" - "$1" "${2:-}" <<'EOF'
 import re, sys, urllib.parse
 log = open(sys.argv[1]).read()
 cid = sys.argv[2] or re.search(r"x509_hash:[A-Za-z0-9_-]+", log).group(0)
@@ -205,7 +287,7 @@ EOF
 
 fail=0
 verdict() {  # $1 label, $2 the --result file, $3 a Python expression over doc that must be True
-  if venv/bin/python - "$2" "$3" <<'EOF'
+  if "$V/bin/python" - "$2" "$3" <<'EOF'
 import json, sys
 try:
     doc = json.load(open(sys.argv[1]))

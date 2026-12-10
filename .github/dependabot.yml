@@ -456,6 +456,11 @@ updates:
       - dependencies
     commit-message:
       prefix: deps
+    # The OID4VCgo modules (the wallet and fapigo, under either module path) move by hand, each to a
+    # named release.
+    ignore:
+      - dependency-name: "github.com/idfoundry/*"
+      - dependency-name: "go.idfoundry.dev/*"
     groups:
       lab-gomod:
         patterns:
