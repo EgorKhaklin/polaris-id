@@ -66,7 +66,7 @@ if args[:1] == ["run"] and "go" in args:
 if args[:2] == ["run", "-d"]:
     i = next(k for k, a in enumerate(args) if a.startswith("alpine:3.20@sha256:"))  # by digest
     assert args[i + 1] == "/w/wallet", args
-    os.execv(os.path.join(mounts["/w"], "wallet"), [args[i + 1]] + args[i + 2:])
+    os.execv(mounts["/w/wallet"], [args[i + 1]] + args[i + 2:])
 sys.exit(0)
 '''
 
@@ -326,8 +326,25 @@ class WalletInputs(unittest.TestCase):
                     self.assertFalse([e for e in env if "insecure" in e.lower()], env)
                 mounts = [[c[i + 1] for i, a in enumerate(c[:-1]) if a == "-v" and c[i + 1].endswith(":/go/pkg/mod")]
                           for c in calls]
-                self.assertEqual(mounts[0], ["%s/gomodcache:/go/pkg/mod" % self.work], calls)
+                self.assertEqual(len(mounts[0]), 1, calls)
+                self.assertRegex(mounts[0][0], r"\A%s/gomodcache\.[A-Za-z0-9]{6}:/go/pkg/mod\Z" % re.escape(str(self.work)))
                 self.assertEqual(mounts[0], mounts[1], "the install builds the download that was checked")
+
+    def test_a_module_cache_left_in_work_is_never_read(self):
+        """The checksum covers the module's zip, not a tree already extracted in a cache: a cache an
+        earlier run left in WORK (and a wallet that ran then could write) is never mounted."""
+        left = self.work / "gomodcache" / "go.idfoundry.dev" / "oid4vcgo@v0.100.0"
+        left.mkdir(parents=True)
+        (left / "planted.go").write_text("package planted\n")
+        r = self.run_sh(OID4VCGO_VERSION="v0.100.0")
+        self.stopped_at_the_wallet(r)
+        mounted = [c[i + 1].rsplit(":", 1)[0] for c in self.builds() for i, a in enumerate(c[:-1])
+                   if a == "-v" and c[i + 1].endswith(":/go/pkg/mod")]
+        self.assertEqual(len(mounted), 2, mounted)
+        for path in mounted:
+            self.assertNotEqual(path, str(self.work / "gomodcache"))
+            self.assertFalse((pathlib.Path(path) / "go.idfoundry.dev").exists(), path)
+        self.assertEqual(len(set(mounted)), 1)
 
     # -- OID4VCgo's own CI: `latest`, from the project's own repository only
 
@@ -351,6 +368,20 @@ class WalletInputs(unittest.TestCase):
         self.assertIn("unlisted version v0.101.0, resolved from latest; sum.golang.org alone checks it\n",
                       r.stdout)
         self.assertIn("\nwallet     go.idfoundry.dev/oid4vcgo v0.101.0, cmd/conformance-wallet-vp\n", r.stdout)
+
+    def test_latest_takes_a_table_row_only_at_the_new_path(self):
+        """v0.12.0 is listed at the old path; a `latest` of v0.12.0 at go.idfoundry.dev is another
+        module, so it is installed from the new path and named unlisted."""
+        r = self.run_sh(OID4VCGO_VERSION="latest", FAKE_LATEST=self.latest("v0.12.0"))
+        self.stopped_at_the_wallet(r)
+        self.assertEqual(self.wallet_ran(), "INSTALLED go.idfoundry.dev/oid4vcgo/cmd/conformance-wallet-vp@v0.12.0")
+        self.assertIn("unlisted version v0.12.0, resolved from latest", r.stdout)
+
+    def test_a_latest_answer_with_spaces_is_read_as_json(self):
+        r = self.run_sh(OID4VCGO_VERSION="latest", FAKE_LATEST=json.dumps(
+            {"Version": "v0.101.0", "Origin": {"VCS": "git", "URL": "https://gitlab.com/idfoundry/oid4vcgo.git"}}))
+        self.stopped_at_the_wallet(r)
+        self.assertIn("unlisted version v0.101.0, resolved from latest", r.stdout)
 
     def test_latest_that_the_table_lists_is_compared_with_the_table(self):
         r = self.run_sh(OID4VCGO_VERSION="latest", FAKE_LATEST=self.latest("v0.100.0"))
@@ -378,6 +409,22 @@ class WalletInputs(unittest.TestCase):
             "no Version": json.dumps({"Origin": {"VCS": "git",
                                      "URL": "https://gitlab.com/idfoundry/oid4vcgo.git"}}),
             "no answer": "",
+            "the URL outside Origin": json.dumps({"Version": "v0.101.0", "URL": "https://gitlab.com/idfoundry/oid4vcgo.git",
+                                                  "Origin": {"VCS": "git", "URL": "https://example.org/x.git"}},
+                                                 separators=(",", ":")),
+            "the URL only outside Origin": json.dumps({"Version": "v0.101.0", "URL": "https://gitlab.com/idfoundry/oid4vcgo.git",
+                                                       "Origin": {"VCS": "git"}}, separators=(",", ":")),
+            "the VCS only outside Origin": json.dumps({"Version": "v0.101.0", "VCS": "git",
+                                                       "Origin": {"URL": "https://gitlab.com/idfoundry/oid4vcgo.git"}},
+                                                      separators=(",", ":")),
+            "a second Origin nested later": json.dumps(
+                {"Version": "v0.101.0", "Origin": {"VCS": "git", "URL": "https://example.org/x.git"},
+                 "X": {"Origin": {"VCS": "git", "URL": "https://gitlab.com/idfoundry/oid4vcgo.git"}}},
+                separators=(",", ":")),
+            "spaces after the colons": json.dumps({"Version": "v0.101.0", "Origin": {"VCS": "hg",
+                                                   "URL": "https://gitlab.com/idfoundry/oid4vcgo.git"}}),
+            "a newline in the version": self.latest(version="v0.101.0\nv0.100.0"),
+            "not JSON": "Version v0.101.0 Origin git https://gitlab.com/idfoundry/oid4vcgo.git",
         }
         for label, answer in cases.items():
             with self.subTest(answer=label):
@@ -385,6 +432,33 @@ class WalletInputs(unittest.TestCase):
                 self.refused("OID4VCGO_VERSION=latest: the", OID4VCGO_VERSION="latest",
                              FAKE_LATEST=answer)
                 self.assertEqual(self.curl_calls(), ["-fsSL " + self.LATEST_URL])
+
+    def test_the_wallet_gets_its_two_files_read_only(self):
+        """The wallet is the one program the walk runs that it did not build from this repository:
+        its container gets the wallet and its config, read-only, and nothing else of WORK (which
+        holds the venv the host runs next), with a read-only root, no capabilities, no new
+        privileges and a user other than root."""
+        b = self.tmp / "prebuilt"
+        b.write_text(WALLET % "PREBUILT")
+        b.chmod(0o755)
+        for label, env in (("a listed release", {"OID4VCGO_VERSION": "v0.100.0"}),
+                           ("latest", {"OID4VCGO_VERSION": "latest", "FAKE_LATEST": self.latest()}),
+                           ("a prebuilt binary", {"OID4VCGO_BIN": str(b)})):
+            with self.subTest(wallet=label):
+                self.fresh_work()
+                self.stopped_at_the_wallet(self.run_sh(**env))
+                starts = [c for c in self.docker_calls() if c[:2] == ["run", "-d"]]
+                self.assertEqual(len(starts), 1, starts)
+                c = starts[0]
+                mounts = [c[i + 1] for i, a in enumerate(c[:-1]) if a in ("-v", "--volume", "--mount")]
+                self.assertEqual(sorted(mounts), sorted(["%s/wallet:/w/wallet:ro" % self.work,
+                                                         "%s/config.json:/w/config.json:ro" % self.work]), c)
+                self.assertIn("--read-only", c)
+                self.assertEqual(c[c.index("--cap-drop") + 1], "ALL", c)
+                self.assertEqual(c[c.index("--security-opt") + 1], "no-new-privileges", c)
+                user = c[c.index("--user") + 1]
+                self.assertRegex(user, r"\A[1-9][0-9]*:[1-9][0-9]*\Z", c)
+                self.assertFalse([a for a in c if a.startswith("--privileged") or a.startswith("--cap-add")], c)
 
     def test_a_download_whose_checksums_differ_stops_before_the_build(self):
         good = SUMS["github.com/idfoundry/oid4vcgo@v0.12.0"]

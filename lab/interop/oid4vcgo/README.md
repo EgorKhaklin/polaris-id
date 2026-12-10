@@ -97,8 +97,8 @@ Python 3.10 or newer (`POLARIS_OID4VP` overrides the verifier; a release on PyPI
 and a bare name installs the newest one, candidates included: until 2026-10-03 it installed 0.1.0),
 builds the wallet at the pinned version inside the official Go image, writes a test PKI
 ([`setup_pki.py`](setup_pki.py): the issuer CA, the issuer's CA-issued leaf, the holder key, the
-wallet's own TLS pair, and an unrelated CA for control (a)), runs the wallet in a container, and
-drives it through its `/authorize` endpoint. It
+wallet's own TLS pair, and an unrelated CA for control (a)), runs the wallet in a container given
+only the wallet and its config, read-only, as a user other than root, and drives it through its `/authorize` endpoint. It
 exits 0 only if the genuine presentation is accepted and every control is refused. Ports 9443
 and 8443 (`PORT`, `WALLET_PORT`).
 

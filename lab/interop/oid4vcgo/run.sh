@@ -66,9 +66,20 @@ if [ -z "$WALLET_BIN$WALLET_SRC" ] && [ "$VERSION" = latest ]; then
   latest=$(curl -fsSL https://proxy.golang.org/go.idfoundry.dev/oid4vcgo/@latest) || {
     echo "OID4VCGO_VERSION=latest: the Go module proxy's latest for go.idfoundry.dev/oid4vcgo could not be read" >&2
     exit 2; }
-  resolved=$(printf '%s' "$latest" | sed -n 's/^{"Version":"\([^"]*\)".*/\1/p')
-  origin=$(printf '%s' "$latest" | sed -n 's/.*"Origin":{[^}]*"URL":"\([^"]*\)".*/\1/p')
-  vcs=$(printf '%s' "$latest" | sed -n 's/.*"Origin":{[^}]*"VCS":"\([^"]*\)".*/\1/p')
+  # The answer is read as JSON, as Go reads it: Version at the top level, VCS and URL inside the
+  # top-level Origin. A value that is not a string, or holds a separator or whitespace, reads empty.
+  parsed=$(printf '%s' "$latest" | python3 -I -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.read())
+except ValueError:
+    d = None
+d = d if isinstance(d, dict) else {}
+o = d.get("Origin") if isinstance(d.get("Origin"), dict) else {}
+def s(x):
+    return x if isinstance(x, str) and x and not any(c.isspace() or c == "|" for c in x) else ""
+print("%s|%s|%s" % (s(d.get("Version")), s(o.get("VCS")), s(o.get("URL"))))') || parsed=""
+  IFS='|' read -r resolved vcs origin <<<"$parsed" || true
   if [ "$vcs" != git ] || [ "$origin" != "$LATEST_ORIGIN" ] || ! [[ "$resolved" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
     echo "OID4VCGO_VERSION=latest: the proxy names version '$resolved' from $vcs '$origin', not a release from $LATEST_ORIGIN" >&2
     exit 2
@@ -78,8 +89,11 @@ fi
 RELEASES='v0.12.0 github.com/idfoundry/oid4vcgo h1:0S48shym0HCNkh95aBA9W+v3r5daoOVG858PX3B7RrQ= h1:owtYyCKR0Wo0KgGkgeljY5F1u1P50/dpadwlFCRe9bk=
 v0.100.0 go.idfoundry.dev/oid4vcgo h1:206f6Pb/H3B1vdtJGCK7SxHDDyBPBQ7GnPVKdks7LO8= h1:QMylf2Q/BYBqc69cnG55SI+DnNpYlm5sQsfoTy3IUdg='
 MODULE="" SUM="" GOMOD_SUM=""
+# A `latest` is a release at go.idfoundry.dev/oid4vcgo, so it takes only a row at that path.
 while read -r v m s g; do
-  if [ "$v" = "$VERSION" ]; then MODULE="$m" SUM="$s" GOMOD_SUM="$g"; fi
+  if [ "$v" = "$VERSION" ] && { [ -z "$UNLISTED" ] || [ "$m" = go.idfoundry.dev/oid4vcgo ]; }; then
+    MODULE="$m" SUM="$s" GOMOD_SUM="$g"
+  fi
 done <<EOF
 $RELEASES
 EOF
@@ -160,7 +174,7 @@ esac
 # Go image. `go install pkg@version` pins the module version with no go.mod of our own. The module
 # is read from the Go module proxy only (GOPROXY without `direct`), the checksum database stays on,
 # and `go mod download` must report the two checksums listed above before `go install` runs. Both
-# share one module cache ($WORK/gomodcache), so the install builds the download that was checked.
+# share one module cache, fresh for each run, so the install builds the download that was checked.
 # GOTOOLCHAIN=auto: a release needing a newer Go than a cached image holds (v0.39.0: 1.26.9) fetches it.
 # OID4VCGO_BIN is copied in as is; it runs in alpine, so it must be a static Linux binary.
 # OID4VCGO_SRC is built the same way from the checkout, mounted read-only; -buildvcs=false, since
@@ -172,8 +186,10 @@ elif [ -n "$WALLET_SRC" ]; then
     "$GO_IMAGE" go build -buildvcs=false -o /out/conformance-wallet-vp ./cmd/conformance-wallet-vp
   mv "$WORK/conformance-wallet-vp" "$WORK/wallet"
 else
-  mkdir -p "$WORK/gomodcache"
-  GO_ENV=(-v "$WORK/gomodcache:/go/pkg/mod" -e CGO_ENABLED=0 -e GOTOOLCHAIN=auto
+  # A fresh module cache for each run: the checksum covers the module's zip, not a tree already
+  # extracted in a cache, so a cache an earlier run left in WORK is never read.
+  MODCACHE=$(mktemp -d "$WORK/gomodcache.XXXXXX") || exit 2
+  GO_ENV=(-v "$MODCACHE:/go/pkg/mod" -e CGO_ENABLED=0 -e GOTOOLCHAIN=auto
           -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org
           -e "GOFLAGS=-mod=readonly -modcacherw")
   docker run --rm "${GO_ENV[@]}" "$GO_IMAGE" go mod download -json "$MODULE@$VERSION" > "$WORK/download.json"
@@ -230,10 +246,15 @@ start_verifier() {  # $1 issuer trust anchor, $2 log file
   exit 2
 }
 
+# The wallet's container gets the wallet and its config, read-only, and nothing else of WORK (which
+# holds the venv the host runs next), with a read-only root, no capabilities, no new privileges and
+# a user other than root.
 start_wallet() {
   docker rm -f polaris-oid4vcgo-wallet >/dev/null 2>&1 || true
   docker run -d --name polaris-oid4vcgo-wallet ${ADD_HOST[@]+"${ADD_HOST[@]}"} -p "$WALLET_PORT:8443" \
-    -v "$WORK:/w" "$ALPINE_IMAGE" /w/wallet -config /w/config.json >/dev/null
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+    -v "$WORK/wallet:/w/wallet:ro" -v "$WORK/config.json:/w/config.json:ro" \
+    "$ALPINE_IMAGE" /w/wallet -config /w/config.json >/dev/null
   for _ in $(seq 1 40); do docker logs polaris-oid4vcgo-wallet 2>&1 | grep "listening" >/dev/null && break; sleep 0.25; done
 }
 start_wallet
