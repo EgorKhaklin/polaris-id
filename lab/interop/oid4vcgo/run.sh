@@ -143,9 +143,11 @@ else
 fi
 echo "verifier   $PKG, built as a wheel; its dependencies by hash"
 mkdir -p "$WORK" && cd "$WORK"
-# The venv and the wheel go in a directory made for this run, so nothing an earlier run (or the
-# caller) left in WORK is run, installed or removed.
+# Everything the run writes by name (the venv, the wheel, the wallet, config.json, pki, the logs
+# and pages) goes in a directory made for this run, so nothing an earlier run (or the caller) left
+# at those names in WORK is run, installed or written through.
 RUN=$(mktemp -d "$WORK/run.XXXXXX") || exit 2
+cd "$RUN" || exit 2
 V="$RUN/venv"
 "$PY" -m venv "$V"
 # Every third-party package by hash (../requirements.txt); then polaris-oid4vp itself, built from
@@ -187,12 +189,12 @@ esac
 # copied out of it, not moved: under rootful Docker on Linux the container's output is root's, and
 # start_wallet's chmod by the runner's user would be refused on a file it does not own.
 if [ -n "$WALLET_BIN" ]; then
-  cp "$WALLET_BIN" "$WORK/wallet"
+  cp "$WALLET_BIN" "$RUN/wallet"
 elif [ -n "$WALLET_SRC" ]; then
   OUT=$(mktemp -d "$WORK/out.XXXXXX") || exit 2
   docker run --rm -v "$WALLET_SRC:/src:ro" -v "$OUT:/out" -w /src -e CGO_ENABLED=0 -e GOTOOLCHAIN=auto \
     "$GO_IMAGE" go build -buildvcs=false -o /out/conformance-wallet-vp ./cmd/conformance-wallet-vp
-  install -m 0755 "$OUT/conformance-wallet-vp" "$WORK/wallet" || exit 2
+  install -m 0755 "$OUT/conformance-wallet-vp" "$RUN/wallet" || exit 2
 else
   # A fresh module cache for each run: the checksum covers the module's zip, not a tree already
   # extracted in a cache, so a cache an earlier run left in WORK is never read.
@@ -200,9 +202,9 @@ else
   GO_ENV=(-v "$MODCACHE:/go/pkg/mod" -e CGO_ENABLED=0 -e GOTOOLCHAIN=auto
           -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org
           -e "GOFLAGS=-mod=readonly -modcacherw")
-  docker run --rm "${GO_ENV[@]}" "$GO_IMAGE" go mod download -json "$MODULE@$VERSION" > "$WORK/download.json"
-  got_sum=$(sed -n 's/^[[:space:]]*"Sum": "\(.*\)",*$/\1/p' "$WORK/download.json")
-  got_gomod=$(sed -n 's/^[[:space:]]*"GoModSum": "\(.*\)",*$/\1/p' "$WORK/download.json")
+  docker run --rm "${GO_ENV[@]}" "$GO_IMAGE" go mod download -json "$MODULE@$VERSION" > "$RUN/download.json"
+  got_sum=$(sed -n 's/^[[:space:]]*"Sum": "\(.*\)",*$/\1/p' "$RUN/download.json")
+  got_gomod=$(sed -n 's/^[[:space:]]*"GoModSum": "\(.*\)",*$/\1/p' "$RUN/download.json")
   if [ -z "$UNLISTED" ] && { [ "$got_sum" != "$SUM" ] || [ "$got_gomod" != "$GOMOD_SUM" ]; }; then
     echo "$MODULE@$VERSION: the download's checksums ($got_sum, $got_gomod) are not the ones listed ($SUM, $GOMOD_SUM)" >&2
     exit 2
@@ -210,10 +212,10 @@ else
   OUT=$(mktemp -d "$WORK/out.XXXXXX") || exit 2
   docker run --rm -v "$OUT:/out" -e GOBIN=/out "${GO_ENV[@]}" "$GO_IMAGE" \
     go install "$MODULE/cmd/conformance-wallet-vp@$VERSION"
-  install -m 0755 "$OUT/conformance-wallet-vp" "$WORK/wallet" || exit 2
+  install -m 0755 "$OUT/conformance-wallet-vp" "$RUN/wallet" || exit 2
 fi
 
-"$V/bin/python" "$HERE/setup_pki.py" "$WORK" >/dev/null
+"$V/bin/python" "$HERE/setup_pki.py" "$RUN" >/dev/null
 "$V/bin/polaris-oid4vp" keygen --out pki --host host.docker.internal --port "$PORT" >/dev/null
 
 # From v0.22.0 the wallet checks the request object's x5c leaf against `verifier_trust_anchors_pem`
@@ -251,21 +253,21 @@ start_verifier() {  # $1 issuer trust anchor, $2 log file
     --result "${2%.log}.result.json" > "$2" 2> "${2%.log}.err" &
   VERIFIER_PID=$!
   for _ in $(seq 1 40); do grep -q 'state=' "$2" 2>/dev/null && return 0; sleep 0.25; done
-  echo "verifier did not start; see $WORK/$2 and $WORK/${2%.log}.err" >&2
+  echo "verifier did not start; see $RUN/$2 and $RUN/${2%.log}.err" >&2
   exit 2
 }
 
-# The wallet's container gets the wallet and its config, read-only, and nothing else of WORK (which
-# holds the venv the host runs next), with a read-only root, no capabilities, no new privileges and
-# a user other than root. That user is not the one that wrote the files, so each start makes them
-# readable to it whatever the umask (config.json 0644, the wallet 0755; WORK itself stays the host
-# user's own).
+# The wallet's container gets the wallet and its config, read-only, and nothing else of the run's
+# directory (which holds the venv the host runs next), with a read-only root, no capabilities, no
+# new privileges and a user other than root. That user is not the one that wrote the files, so each
+# start makes them readable to it whatever the umask (config.json 0644, the wallet 0755; the
+# directory itself stays the host user's own).
 start_wallet() {
   docker rm -f polaris-oid4vcgo-wallet >/dev/null 2>&1 || true
-  chmod 0644 "$WORK/config.json" && chmod 0755 "$WORK/wallet" || exit 2
+  chmod 0644 "$RUN/config.json" && chmod 0755 "$RUN/wallet" || exit 2
   docker run -d --name polaris-oid4vcgo-wallet ${ADD_HOST[@]+"${ADD_HOST[@]}"} -p "127.0.0.1:$WALLET_PORT:8443" \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
-    -v "$WORK/wallet:/w/wallet:ro" -v "$WORK/config.json:/w/config.json:ro" \
+    -v "$RUN/wallet:/w/wallet:ro" -v "$RUN/config.json:/w/config.json:ro" \
     "$ALPINE_IMAGE" /w/wallet -config /w/config.json >/dev/null
   for _ in $(seq 1 40); do docker logs polaris-oid4vcgo-wallet 2>&1 | grep "listening" >/dev/null && break; sleep 0.25; done
 }

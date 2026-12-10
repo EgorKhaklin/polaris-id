@@ -54,6 +54,9 @@ def _last_tag():
 # plan: the verification a change needs.
 # --------------------------------------------------------------------------------------
 
+#: The polaris-oid4vp row's pattern; verification_for adds the lab tests that reach the package.
+OID4VP_ROW = r"^packages/polaris-oid4vp/"
+
 VERIFICATION = [
     # `polaris-procedure-mutation-drill.py` is named rather than left to the catch-all beside
     # it because CI runs it with `--changed`: it decides for itself whether this ship touched
@@ -140,7 +143,7 @@ VERIFICATION = [
     # change to polaris-verify or polaris-oid4vp a product change at all and named nothing to
     # run for it. `sdk/` and `conformance/` were both listed. This is the external door, and
     # it had no row.
-    (r"^packages/polaris-oid4vp/",
+    (OID4VP_ROW,
      ["cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_verifier test_jwe "
       "test_serve test_cli test_conformance_capture test_status test_mdoc test_annex_c "
       "test_age_page",
@@ -245,13 +248,71 @@ PRODUCT_PREFIXES = ("polaris_web/", "polaris_sql/", "polaris_cli/", "polaris_zk/
 _ROUTE_DECORATOR = re.compile(r'@app\.route\(\s*["\']([^"\']+)["\']')
 
 
-def verification_for(changed_paths):
-    """The entries of VERIFICATION whose path pattern matches any changed path."""
-    out = []
+#: The row for a change to polaris-oid4vp, and what it adds at plan time. 2026-12-10: a change to the
+#: package went red in CI on lab/interop/swiyu's pin test, which the row names but a hand-picked subset
+#: of the row skipped; and about twenty lab files import the package, few of them listed. So the lab
+#: tests that reach the package are found when the plan is made, not kept by hand: every test_*.py
+#: under lab/ that imports polaris_oid4vp, or that names (an import, or "NAME.py" in a string) a module
+#: beside it that does; and the status-list attack harness, a script, not a test.
+OID4VP_LAB_SCRIPTS = ("lab/strategy/attack_status_list.py",)
+_OID4VP_IMPORT = re.compile(r"^\s*(?:from|import)\s+polaris_oid4vp\b", re.M)
+
+
+def oid4vp_lab_runs(root=None):
+    """The commands for every lab test that reaches polaris_oid4vp, and the lab scripts that exercise it.
+    Raises when the search finds no test at all: an empty answer is a broken search, never "none"."""
+    root = root or ROOT
+    lab = os.path.join(root, "lab")
+    texts = {}
+    for dirpath, dirnames, filenames in os.walk(lab):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in ("node_modules", "__pycache__"))
+        for f in sorted(filenames):
+            if f.endswith(".py"):
+                path = os.path.join(dirpath, f)
+                try:
+                    with open(path, encoding="utf-8") as fh:
+                        texts[path] = fh.read()
+                except (OSError, UnicodeDecodeError):
+                    continue
+    importers = {path for path, text in texts.items() if _OID4VP_IMPORT.search(text)}
+    runs = []
+    for path, text in sorted(texts.items()):
+        name = os.path.basename(path)
+        if not (name.startswith("test_") and name.endswith(".py")):
+            continue
+        reaches = path in importers
+        if not reaches:
+            for sibling in importers:
+                if os.path.dirname(sibling) != os.path.dirname(path):
+                    continue
+                stem = os.path.basename(sibling)[:-3]
+                if re.search(r"^\s*(?:import|from)\s+%s\b|[\"']%s\.py[\"']" % (re.escape(stem), re.escape(stem)),
+                             text, re.M):
+                    reaches = True
+                    break
+        if reaches:
+            runs.append("python3 -m unittest " + os.path.relpath(path, root).replace(os.sep, "/"))
+    if not runs:
+        raise RuntimeError("found no lab test that imports polaris_oid4vp under %s: the search is broken" % lab)
+    for script in OID4VP_LAB_SCRIPTS:
+        if not os.path.isfile(os.path.join(root, script)):
+            raise RuntimeError("%s is gone: the plan names it for a polaris-oid4vp change" % script)
+        runs.append("python3 " + script)
+    return runs
+
+
+def verification_for(changed_paths, root=None):
+    """The entries of VERIFICATION whose path pattern matches any changed path. The polaris-oid4vp row
+    also carries every lab test that reaches the package, found now (oid4vp_lab_runs)."""
+    out, found = [], False
     for pattern, what, why in VERIFICATION:
         hits = sorted(p for p in changed_paths if re.search(pattern, p))
         if hits:
-            out.append({"why": why, "run": list(what), "paths": hits})
+            run = list(what)
+            if pattern == OID4VP_ROW and not found:  # the suites row, first; the drill row shares its text
+                found = True
+                run += [cmd for cmd in oid4vp_lab_runs(root) if cmd not in run]
+            out.append({"why": why, "run": run, "paths": hits})
     return out
 
 

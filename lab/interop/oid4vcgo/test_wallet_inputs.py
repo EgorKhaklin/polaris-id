@@ -102,7 +102,7 @@ ln -s "%(stubs)s/pip" "$3/bin/pip"
 ln -s "%(stubs)s/oid4vp" "$3/bin/polaris-oid4vp"
 '''
 VPYTHON = r'''#!/bin/sh
-case "$1" in */setup_pki.py) echo '{}' > config.json; exit 0;; esac
+case "$1" in */setup_pki.py) echo '{}' > "$2/config.json"; exit 0;; esac
 PYTHONPATH="%(stubs)s/site" exec "%(py)s" "$@"
 '''
 OID4VP = r'''#!/bin/sh
@@ -473,11 +473,37 @@ class WalletInputs(unittest.TestCase):
                              FAKE_LATEST=answer)
                 self.assertEqual(self.curl_calls(), ["-fsSL " + self.LATEST_URL])
 
+    def test_a_name_planted_in_work_is_never_written_through(self):
+        """The wallet, config.json, pki and the logs are written in the run's own directory: a link
+        an earlier run or the caller left in WORK at one of those names is never written through,
+        and the wallet that runs is the one this run made."""
+        b = self.tmp / "prebuilt"
+        b.write_text(WALLET % "PREBUILT")
+        b.chmod(0o755)
+        names = ("wallet", "config.json", "download.json", "pki", "verifier.log", "verifier.err")
+        for label, env in (("a listed release", {"OID4VCGO_VERSION": "v0.100.0"}),
+                           ("a prebuilt binary", {"OID4VCGO_BIN": str(b)})):
+            with self.subTest(wallet=label):
+                self.fresh_work()
+                outside = self.tmp / "outside"
+                if outside.exists():
+                    shutil.rmtree(outside)
+                outside.mkdir()
+                for name in names:
+                    (outside / name).write_text("OUTSIDE\n")
+                    os.symlink(outside / name, self.work / name)
+                self.stopped_at_the_wallet(self.run_sh(**env))
+                for name in names:
+                    self.assertEqual((outside / name).read_text(), "OUTSIDE\n", name)
+                    self.assertTrue((self.work / name).is_symlink(), name)
+                ran = (self.work / "wallet.ran").read_text().splitlines()
+                self.assertNotIn("OUTSIDE", ran, self.out)
+
     def test_the_wallet_gets_its_two_files_read_only(self):
         """The wallet is the one program the walk runs that it did not build from this repository:
-        its container gets the wallet and its config, read-only, and nothing else of WORK (which
-        holds the venv the host runs next), with a read-only root, no capabilities, no new
-        privileges and a user other than root."""
+        its container gets the wallet and its config, read-only, and nothing else of the run's
+        directory (which holds the venv the host runs next), with a read-only root, no
+        capabilities, no new privileges and a user other than root."""
         b = self.tmp / "prebuilt"
         b.write_text(WALLET % "PREBUILT")
         b.chmod(0o755)
@@ -493,8 +519,10 @@ class WalletInputs(unittest.TestCase):
                 self.assertEqual(len(starts), 1, starts)
                 c = starts[0]
                 mounts = [c[i + 1] for i, a in enumerate(c[:-1]) if a in ("-v", "--volume", "--mount")]
-                self.assertEqual(sorted(mounts), sorted(["%s/wallet:/w/wallet:ro" % self.work,
-                                                         "%s/config.json:/w/config.json:ro" % self.work]), c)
+                runs = list(self.work.glob("run.??????"))
+                self.assertEqual(len(runs), 1, runs)
+                self.assertEqual(sorted(mounts), sorted(["%s/wallet:/w/wallet:ro" % runs[0],
+                                                         "%s/config.json:/w/config.json:ro" % runs[0]]), c)
                 self.assertIn("--read-only", c)
                 self.assertEqual(c[c.index("--cap-drop") + 1], "ALL", c)
                 self.assertEqual(c[c.index("--security-opt") + 1], "no-new-privileges", c)
