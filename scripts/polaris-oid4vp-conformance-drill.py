@@ -19,10 +19,10 @@ It does not run in the Polaris CI workflow for that reason. The wallet canary
 runs this against the PUBLISHED package: with POLARIS_OID4VP_INSTALLED=1 the verifier is the
 installed `polaris_oid4vp`, not the tree's.
 
-WHAT PASSING MEANS, AND WHAT IT DOES NOT. The seven negative modules are scored
+WHAT PASSING MEANS, AND WHAT IT DOES NOT. The nine negative modules are scored
 automatically: the suite's wallet sends a presentation broken in one specific way and the
 module passes the moment the verifier answers 4xx. Those are real, machine-checked verdicts
-from somebody else's code. The four positive modules end in REVIEW instead, because the suite
+from somebody else's code. The five positive modules end in REVIEW instead, because the suite
 wants a screenshot of a verifier displaying a successful verification, and this drill cannot
 produce one and will not pretend to. The suite runs a module's end-of-test checks after that
 screenshot, so they are outside this drill; the one that asks whether the verifier read the
@@ -33,11 +33,20 @@ presentation. A run here is not a certification and is not published: see
 TWO NEGATIVE CONTROLS, one per direction, because the two halves of this plan fail in
 opposite ways and a control for one says nothing about the other.
 
-A verifier that always answers **400** must break the four positive modules. A verifier that
-always answers **200** must break all seven negative ones, and that is the control that
-matters: the negative modules pass on a 4xx and nothing else, so seven green modules and a
+A verifier that always answers **400** must break the five positive modules. A verifier that
+always answers **200** must break all nine negative ones, and that is the control that
+matters: the negative modules pass on a 4xx and nothing else, so nine green modules and a
 suite that had quietly stopped sending anything look exactly alike without it. The run is VOID
 if either control goes unnoticed, and says which.
+
+THE STATUS LISTS ARE READ BY A HARNESS RESOLVER, NOT THE SHIPPED PATH. The suite signs each
+Token Status List with the credential signing JWK this drill configures (its
+VP1FinalGenerateJwtStatusListToken), so the list's signer is the credential's own key.
+`serve --status-anchor` holds a list to a second anchor that must differ from the credential's,
+and so cannot read these. For sd_jwt_vc the verifier is given `harness_status_resolver`: it
+grants that one key, fetches only a status-list path on the suite under test, and its verdicts
+and every line it prints say HARNESS. What `present-revoked-credential` shows here is that the
+verifier refuses a credential a list it read calls revoked, not that the command line does.
 
 `--credential-format iso_mdl` runs the plan's mdoc variant instead: the suite's wallet presents
 an ISO/IEC 18013-5 mdoc signed under the IACA root the suite serves at `/mdoc-iaca-root.pem`,
@@ -49,6 +58,7 @@ import json
 import secrets
 import os
 import pathlib
+import re
 import ssl
 import sys
 import urllib.error
@@ -85,8 +95,10 @@ PUBLIC_ORIGIN = os.environ.get("POLARIS_PUBLIC_ORIGIN", "")
 ALIAS_BASE = "polaris-verifier"
 PLAN = "oid4vp-1final-verifier-haip-test-plan"
 
-#: The eleven sd_jwt_vc modules this drill runs. The seven marked False are scored
-#: automatically on a 4xx; the four marked True end in REVIEW and need a human screenshot.
+#: The fourteen sd_jwt_vc modules this drill runs. The nine marked False are scored
+#: automatically on a 4xx; the five marked True end in REVIEW and need a human screenshot.
+#: The last three are named as the suite's plan names them at its commit dd82c6d92fab
+#: (2026-12-09): `present-revoked-credential` also fails a verifier that never fetched the list.
 MODULES = [
     ("oid4vp-1final-verifier-happy-flow", True),
     ("oid4vp-1final-verifier-minimal-cnf-jwk", True),
@@ -99,6 +111,9 @@ MODULES = [
     ("oid4vp-1final-verifier-invalid-kb-jwt-aud", False),
     ("oid4vp-1final-verifier-kb-jwt-iat-in-past", False),
     ("oid4vp-1final-verifier-kb-jwt-iat-in-future", False),
+    ("oid4vp-1final-verifier-present-credential-without-status", True),
+    ("oid4vp-1final-verifier-present-revoked-credential", False),
+    ("oid4vp-1final-verifier-wrong-vct", False),
 ]
 
 #: The five iso_mdl modules this drill runs, named as the suite's plan names them (read at its
@@ -178,6 +193,68 @@ def credential_signing_jwk():
             "d": b64u_encode(priv.private_value.to_bytes(32, "big")),
             "x": b64u_encode(pub.x.to_bytes(32, "big")),
             "y": b64u_encode(pub.y.to_bytes(32, "big"))}
+
+
+#: The path the suite serves a test's Token Status List at: <base_url>/statuslists/<20
+#: alphanumerics>, where base_url is the test's own /test/a/<alias> (its RevocationListReference).
+_STATUS_PATH = re.compile(r"/test/a/[A-Za-z0-9._-]+/statuslists/[A-Za-z0-9]+\Z")
+
+#: The most the harness reads of one list: the size `status.decide` refuses above (2 MiB).
+_STATUS_MAX_BYTES = 2 * 1024 * 1024
+
+
+def harness_status_resolver(suite, issuer_jwk):
+    """HARNESS, not the shipped path: a status resolver for the suite's own Token Status Lists.
+
+    The suite signs them with the credential signing JWK this drill configured, so the one
+    authority granted is that key, verified here with `cryptography` rather than with the
+    package under test. The fetch goes only to the suite under test (`--suite`), only for a path
+    of the form the suite serves lists at, with no redirect followed and at most 2 MiB read; the
+    host the credential's URI names is not connected to, because the suite writes its own
+    external name there and the drill reaches it at `--suite`. Every verdict it grants carries
+    the authority basis "HARNESS"."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    from polaris_oid4vp import status as S
+    from polaris_oid4vp.jwe import b64u_decode
+
+    public = ec.EllipticCurvePublicNumbers(
+        int.from_bytes(b64u_decode(issuer_jwk["x"]), "big"),
+        int.from_bytes(b64u_decode(issuer_jwk["y"]), "big"), ec.SECP256R1()).public_key()
+
+    def verify(signing_input, signature, header):
+        if header.get("alg") != "ES256" or len(signature) != 64:
+            return False
+        try:
+            public.verify(encode_dss_signature(int.from_bytes(signature[:32], "big"),
+                                               int.from_bytes(signature[32:], "big")),
+                          bytes(signing_input), ec.ECDSA(hashes.SHA256()))
+        except InvalidSignature:
+            return False
+        return True
+
+    def authority(*, status_uri, **_):
+        if urllib.parse.urlsplit(status_uri).scheme != "https" or \
+                not _STATUS_PATH.match(urllib.parse.urlsplit(status_uri).path):
+            return None
+        return (verify, "HARNESS", "the suite signs its status lists with the credential "
+                                   "signing JWK this drill configured")
+
+    def fetch(uri):
+        path = urllib.parse.urlsplit(uri).path
+        request = urllib.request.Request(suite + path,
+                                         headers={"Accept": "application/statuslist+jwt"})
+        opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=_CTX),
+                                             _NoRedirect)
+        with opener.open(request, timeout=30) as response:
+            body = response.read(_STATUS_MAX_BYTES + 1)
+        if len(body) > _STATUS_MAX_BYTES:
+            raise ValueError("the list is over %d bytes" % _STATUS_MAX_BYTES)
+        print("  HARNESS status fetch %s%s -> %d bytes" % (suite, path, len(body)), flush=True)
+        return body
+
+    return S.make_resolver(authority, fetch)
 
 
 def suite_iaca_root(suite):
@@ -264,7 +341,7 @@ def outcome(tally, needs_screenshot):
     """What the SUITE concluded, not what this drill infers from an absence.
 
     The first version of this drill reported PASS whenever the log held no FAILURE entry.
-    That is a proxy, and on the seven negative modules it is the wrong one: a verifier that
+    That is a proxy, and on the nine negative modules it is the wrong one: a verifier that
     ACCEPTS a forged presentation produces no FAILURE either. The suite marks the difference
     in its terminal entry, measured against a verifier patched to answer 200 to everything:
 
@@ -348,7 +425,7 @@ def main() -> int:
                     help="the plan's credential_format variant (default sd_jwt_vc)")
     ap.add_argument("--certification", action="store_true",
                     help="run every module inside ONE plan, one at a time, waiting for each to "
-                         "finish (and for the screenshot on the four positive ones); no "
+                         "finish (and for the screenshot on the five positive ones); no "
                          "negative controls, so the account holds only the plan to publish")
     args = ap.parse_args()
 
@@ -381,13 +458,16 @@ def main() -> int:
         print("format     iso_mdl: docType %s, trusting the root at %s/mdoc-iaca-root.pem"
               % (MDL_DOCTYPE, args.suite))
     else:
-        trust = {"issuer_jwks": [{k: v for k, v in issuer_jwk.items() if k != "d"}]}
+        trust = {"issuer_jwks": [{k: v for k, v in issuer_jwk.items() if k != "d"}],
+                 "status_resolver": harness_status_resolver(args.suite, issuer_jwk)}
+        print("status     HARNESS resolver: the suite's lists, granted to the credential signing "
+              "JWK, fetched from %s only; not the shipped --status-anchor path" % args.suite)
     verifier = Verifier(
         client_cert_pem=pki["leaf_pem"], client_key_pem=pki["leaf_key_pem"],
         request_uri=(PUBLIC_ORIGIN or "https://%s:%d" % (HOST, PORT)) + "/request.jwt",
         response_uri=(PUBLIC_ORIGIN or "https://%s:%d" % (HOST, PORT)) + "/response",
         **trust)
-    # The four positive modules end by asking a human to "upload a screenshot showing
+    # The five positive modules end by asking a human to "upload a screenshot showing
     # that the verifier successfully verified the presented credential (for example, a
     # page displaying the credential contents)" -- OID4VP-1FINAL-8.2. A verifier that
     # prints nothing gives the human nothing to photograph, so the verdict is displayed
@@ -401,7 +481,9 @@ def main() -> int:
                 print("       %-14s %s" % (name, verdict.claims[name]))
             # What the verifier did about the credential's status, in the verdict's own word.
             revocation = verdict.revocation if isinstance(verdict.revocation, dict) else {}
-            print("       %-14s %s" % ("revocation", revocation.get("state")))
+            print("       %-14s %s%s" % ("revocation", revocation.get("state"),
+                                         ", on %s authority" % revocation["authority"]
+                                         if revocation.get("authority") else ""))
             print("  ================================================================\n",
                   flush=True)
         elif getattr(verdict, "wallet_error", None) is not None:
@@ -468,7 +550,7 @@ def main() -> int:
             print("      %s" % line)
 
     # The negative control. Without it, a suite that stopped sending anything and a verifier
-    # that refuses everything both print seven green modules.
+    # that refuses everything both print nine green modules.
     # TWO controls, one per direction, because the two halves of this plan fail in opposite
     # ways and a control for one says nothing about the other.
     print("\n  negative controls")
@@ -486,10 +568,10 @@ def main() -> int:
         verifier.handle_direct_post = original
     controls.append(("always 400, against happy-flow", tally.get("FAILURE", 0)))
 
-    # 2. Always 200, which is the control that matters. The seven negative modules PASS on a
+    # 2. Always 200, which is the control that matters. The nine negative modules PASS on a
     #    4xx and nothing else, so a verifier that accepts every forgery must FAIL every one
-    #    of them. Without this leg, seven green modules and a suite that had stopped sending
-    #    anything look exactly alike, and the seven are the automatically scored half: they
+    #    of them. Without this leg, nine green modules and a suite that had stopped sending
+    #    anything look exactly alike, and the nine are the automatically scored half: they
     #    are the claim. The first version of this drill controlled only direction 1, which
     #    is to say it validated the half that needs a human anyway.
     verifier.handle_direct_post = lambda form: (200, {"redirect_uri": verifier.redirect_uri},
@@ -499,7 +581,7 @@ def main() -> int:
         for module in negative:
             _, tally, _ = run_module(args.suite, verifier, config, module, credential_format=fmt)
             # Not "did it record a failure": it does not. "Did it withhold the automatic
-            # pass", which is the thing the seven negative modules actually grant.
+            # pass", which is the thing the nine negative modules actually grant.
             accepted_everything.append((module, 0 if tally.get("FINISHED") else 1))
     finally:
         verifier.handle_direct_post = original

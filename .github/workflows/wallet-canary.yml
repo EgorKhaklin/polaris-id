@@ -32,7 +32,7 @@
 # controls. And vck (A-SIT Plus, lab/interop/vck): vck issues the credential and presents it, so the
 # verifier is the only Polaris software in the exchange; three controls.
 #
-# And the OpenID Foundation's own conformance suite (job oidf-suite): its wallet runs the eleven
+# And the OpenID Foundation's own conformance suite (job oidf-suite): its wallet runs the fourteen
 # sd_jwt_vc modules of the HAIP verifier plan against the published package, through
 # scripts/polaris-oid4vp-conformance-drill.py with its two negative controls. The suite's prebuilt
 # images float at their newest, so a change on the Foundation's side shows here first. A run is
@@ -318,7 +318,7 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r lab/interop/requirements.txt
           "$RUNNER_TEMP/venv/bin/pip" wheel -q --pre --no-deps -w "$RUNNER_TEMP/wheel" polaris-oid4vp
           "$RUNNER_TEMP/venv/bin/pip" install -q --no-deps "$RUNNER_TEMP"/wheel/*.whl
-      - name: Eleven modules, then the two negative controls
+      - name: Fourteen modules, then the two negative controls
         env:
           POLARIS_OID4VP_INSTALLED: "1"
         run: |

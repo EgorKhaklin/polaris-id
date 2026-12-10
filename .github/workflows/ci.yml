@@ -4095,8 +4095,8 @@ jobs:
       - name: Install cryptography (polaris-oid4vp checks ES256, which is HAIP's floor)
         run: python -m pip install --quiet --require-hashes -r polaris_web/requirements.txt
       # 99% line coverage says every line RAN. It does not say a test would fail if a line
-      # stopped refusing, and those are different questions. Seven of the conformance plan's
-      # eleven modules pass only on a 4xx, so every one of them is a refusal in this package,
+      # stopped refusing, and those are different questions. Nine of the fourteen conformance
+      # modules the drill runs pass only on a 4xx, so each is a refusal in this package,
       # and the conformance drill that would notice needs Docker and a running suite.
       - name: OID4VP mutation, one shard (every refusal is caught when inverted)
         env:

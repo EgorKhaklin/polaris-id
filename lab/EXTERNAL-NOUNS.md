@@ -146,9 +146,10 @@ or WARNING (7 negative modules PASSED automatically, 4 positive in human REVIEW)
 attempt that used one alias for every module and so interrupted the positive ones, corrected
 with an alias per test; and a self-hosted run of the suite on 2026-09-14, 11 of 11 clean. Both
 runs carried two negative controls: a verifier patched to answer 400 to everything fails the
-happy flow, and one answering 200 to everything fails all seven negative modules. The
-Foundation's signed exports were downloaded and are not committed, because they embed the run's
-throwaway issuer key; their test identifiers let anyone signed in fetch the same logs.
+happy flow, and one answering 200 to everything gets the automatic pass on none of the seven
+negative modules. The Foundation's signed exports were downloaded and are not committed,
+because they embed the run's throwaway issuer key; their test identifiers let anyone signed
+in fetch the same logs.
 
 Weekly since 2026-10-04, the wallet canary runs the suite's newest prebuilt images on a GitHub
 runner against the newest PyPI release: run 37191051451 (suite 9497248, 1.0.0rc15) finished 11 of

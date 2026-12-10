@@ -123,9 +123,9 @@ Named properties, measured, not adjectives.
   band and no state is resolved at verification time.
 - **Withheld attributes are absent from the wire**, not merely unreported: the signed payload
   carries digests, and the birthdate string does not appear in the transcript bytes.
-- **Refusal behaviour is externally scored.** Seven of the eleven HAIP verifier modules are
-  negative and machine-scored on a 4xx; all seven pass, under a control that proves a verifier
-  accepting everything fails all seven.
+- **Refusal behaviour is externally scored.** Nine of the fourteen HAIP verifier modules the
+  conformance drill runs are negative and machine-scored on a 4xx; all nine pass, under a
+  control that proves a verifier accepting everything gets the automatic pass on none of the nine.
 - **The native ZK path has a measured unlinkability result** with a positive control, which
   the interop path does not.
 
