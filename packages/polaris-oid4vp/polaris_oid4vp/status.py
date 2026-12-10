@@ -267,6 +267,9 @@ class StatedAuthority:
         return (verify, STATED, why)
 
 
+#: The characters a status URI's path may hold: RFC 3986's unreserved set, and "/".
+_PATH_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
+
 #: A DNS host as an https URI's authority names it, held to ASCII lowercase: an internationalized
 #: name is compared as the A-label it is written as, and a trailing dot is part of the name.
 _DNS_HOST = re.compile(r"[a-z0-9.-]+\Z")
@@ -279,6 +282,14 @@ def _https_parts(uri, what):
     only when they are written alike, and anything that could be read two ways is refused."""
     if not isinstance(uri, str) or not uri or not uri.isascii():
         raise ValueError("%s is not a non-empty ASCII string" % what)
+    # Before the parse: urlsplit drops a tab, a newline or a carriage return anywhere and strips
+    # leading controls and spaces, so a URI holding one would be compared as a host and path it
+    # is not written as, and handed to `fetch` with those bytes still in it (2026-12-09).
+    for character in uri:
+        if ord(character) <= 0x20 or ord(character) == 0x7F:
+            raise ValueError("%s holds the character 0x%02x, a control character or a space, "
+                             "which a URL reader may drop or read as something else"
+                             % (what, ord(character)))
     if "\\" in uri:
         raise ValueError("%s carries a backslash, which some readers take for a slash" % what)
     if "#" in uri:
@@ -302,6 +313,15 @@ def _https_parts(uri, what):
         raise ValueError("%s has a dot segment in its path" % what)
     if "%2f" in split.path.lower() or "%2e" in split.path.lower():
         raise ValueError("%s percent-encodes a slash or a dot in its path" % what)
+    # A path is held to RFC 3986's unreserved characters and "/" (2026-12-09). An escape or a
+    # parameter can be read two ways: "..;/", "..%5c", "%252e%252e" and "%c0%ae%c0%ae" each
+    # passed the rules above and compared as under a prefix, and a server of some class reads
+    # each as a step out of it.
+    for character in split.path:
+        if character not in _PATH_CHARACTERS:
+            raise ValueError("%s holds %r in its path; a path here is letters, digits, '-', '.', "
+                             "'_', '~' and '/' only, because an escape or a parameter may be read "
+                             "two ways" % (what, character))
     return host, port, split.path
 
 
@@ -555,6 +575,18 @@ def _ask(authority, *, credential_issuer, status_uri, header, issuer_key_verify,
                      issuer_key_verify=issuer_key_verify, **extra)
 
 
+def _max_age_wrong(max_age_seconds):
+    """Why `max_age_seconds` is not a bound, or None when it is one (or is None). NaN and
+    infinity compared as a bound no age exceeds, so a list nothing bounded read as fresh."""
+    if max_age_seconds is None:
+        return None
+    if (not isinstance(max_age_seconds, int) or isinstance(max_age_seconds, bool)
+            or max_age_seconds <= 0):
+        return ("max_age_seconds must be None or a whole number of seconds above 0, not %r"
+                % (max_age_seconds,))
+    return None
+
+
 def decide(token, *, index, expected_uri, authority, now, credential_issuer=None,
            issuer_key_verify=None, max_age_seconds=None, credential_anchor=None,
            credential_leaf=None):
@@ -574,7 +606,8 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
     issuer_key_verify  the verifier that checked the credential's own issuer signature, when
                        the caller wants the same-key basis considered.
     max_age_seconds    the caller's own staleness bound, applied on top of the token's `ttl`.
-                       A relying party is allowed to be stricter than the issuer.
+                       A relying party is allowed to be stricter than the issuer. None or a
+                       whole number of seconds above 0; anything else is `misconfigured`.
     credential_anchor  the configured trust anchor the credential's issuer x5c chain ended at,
     credential_leaf    and that chain's leaf (`sdjwt._issuer_public_keys` returns the pair).
                        Handed, with `now`, only to an authority that declares
@@ -596,6 +629,9 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
                                     % (len(token), MAX_TOKEN_BYTES))
     if not isinstance(now, int) or isinstance(now, bool):
         return _refuse("misconfigured", "now must be an integer POSIX time")
+    wrong = _max_age_wrong(max_age_seconds)
+    if wrong:
+        return _refuse("misconfigured", wrong)
     # The `sub` binding below is half of a token's provenance, and the docstring says the uri
     # MUST equal it. With None it was skipped, so any status list a trusted key ever signed
     # answered for any credential (2026-10-01).
@@ -698,6 +734,10 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
     age = max(0, now - iat)
     bound = min([b for b in (ttl, max_age_seconds) if b is not None], default=None)
     stale = bound is not None and age > bound
+    # A list that states neither `ttl` nor `exp`, with no caller bound, has an age nothing
+    # bounds: an old one served again un-revokes a credential (lab/strategy/001's rollback), and
+    # no rule here can show it. Such a list is not `fresh`, and the reason says why (2026-12-09).
+    bounded = bound is not None or exp is not None
 
     # THE LIST ITSELF.
     sl = payload.get("status_list")
@@ -726,14 +766,16 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
         return _refuse("index", str(exc))
 
     return Verdict(checked=True, status=value, meaning=_MEANING.get(value),
-                   fresh=not stale, stale=stale, age_seconds=age,
+                   fresh=bounded and not stale, stale=stale, age_seconds=age,
                    authority=basis,
                    code=None,
                    reason=("status %d (%s) published %ds ago on %s authority (%s)%s"
                            % (value, _MEANING.get(value, "application-specific or reserved"),
                               age, basis, why,
                               "; past the %ds bound the issuer or caller set" % bound
-                              if stale else "")))
+                              if stale else "" if bounded else
+                              "; the list states no ttl or exp and no caller bound applies, so "
+                              "its age is unbounded and it is not fresh")))
 
 
 # --------------------------------------------------------------------------- fetching
@@ -843,7 +885,12 @@ def make_resolver(authority, fetch, *, max_age_seconds=None):
     """A `status_resolver` for `Verifier` or `sdjwt.verify_presentation` that fetches with
     `fetch` and decides under `authority`. It declares `takes_credential_anchor = True`, so the
     verifier hands it the credential's trust anchor and signer certificate, and it hands them on
-    only to an authority that declares the same."""
+    only to an authority that declares the same. ValueError for a `max_age_seconds` that is not
+    None or a whole number of seconds above 0."""
+    wrong = _max_age_wrong(max_age_seconds)
+    if wrong:
+        raise ValueError(wrong)
+
     def resolve(*, uri, idx, issuer, credential_anchor=None, credential_leaf=None):
         return decide_by_fetching(index=idx, expected_uri=uri, authority=authority, fetch=fetch,
                                   credential_issuer=issuer, max_age_seconds=max_age_seconds,
