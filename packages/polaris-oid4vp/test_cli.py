@@ -3613,6 +3613,31 @@ class ControlReadCommandTests(_RunningCase):
             for number in finished[1:] + [newest]:
                 self.assertEqual(run.read(number)[0], 200, number)
 
+    def test_one_over_the_limit_started_at_once_is_answered_64_and_one_429(self):
+        """The README: at most 64 requests are outstanding at once, and the next is 429. Started
+        in one burst of 65, 64 are answered 201 and exactly one 429, never a reset connection.
+        With the listener's default backlog of 5 a burst of 16 lost 3 to 11 to 'Connection reset
+        by peer' on macOS (2026-12-10)."""
+        import threading
+        from polaris_oid4vp.cli import CONTROL_OUTSTANDING_LIMIT
+        burst = CONTROL_OUTSTANDING_LIMIT + 1
+        with self.serve_control() as run:
+            barrier = threading.Barrier(burst)
+            got = []
+
+            def start():
+                barrier.wait()
+                try:
+                    got.append(run.control({})[0])
+                except Exception as exc:  # noqa: BLE001 a reset connection is the failure
+                    got.append("%s: %s" % (type(exc).__name__, exc))
+            threads = [threading.Thread(target=start) for _ in range(burst)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(60)
+            self.assertEqual(sorted(got, key=str), [201] * CONTROL_OUTSTANDING_LIMIT + [429])
+
     def test_of_reads_at_once_exactly_one_gets_the_claims(self):
         import threading
         with self.serve_control() as run:
