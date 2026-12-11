@@ -142,6 +142,8 @@ jobs:
           --health-retries 5
 
     env:
+      # age is installed by scripts/ci-install-age.sh: test_secretstore fails, not skips, without it.
+      POLARIS_REQUIRE_AGE: '1'
       POLARIS_DB_HOST: localhost
       POLARIS_DB_PORT: '5432'
       POLARIS_DB_NAME: polaris_test
@@ -180,11 +182,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install PostgreSQL client
+      - name: Install PostgreSQL client and age
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client age   # age: test_secretstore's age backend (P1.3)
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+          # age: test_secretstore's age backend (P1.3), from age's release by its pinned SHA-256; the job's
+          # POLARIS_REQUIRE_AGE turns the suite's skip without age into a failure.
+          bash scripts/ci-install-age.sh
 
       - name: Install Python deps
         run: |
@@ -738,6 +744,8 @@ jobs:
           --health-retries 5
 
     env:
+      # age is installed by scripts/ci-install-age.sh: test_secretstore fails, not skips, without it.
+      POLARIS_REQUIRE_AGE: '1'
       POLARIS_DB_HOST: localhost
       POLARIS_DB_PORT: '5432'
       POLARIS_DB_NAME: polaris_test
@@ -776,11 +784,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install PostgreSQL client
+      - name: Install PostgreSQL client and age
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client age   # age: test_secretstore's age backend (P1.3)
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+          # age: test_secretstore's age backend (P1.3), from age's release by its pinned SHA-256; the job's
+          # POLARIS_REQUIRE_AGE turns the suite's skip without age into a failure.
+          bash scripts/ci-install-age.sh
 
       - name: Install Python deps
         run: |
@@ -948,6 +960,8 @@ jobs:
           --health-retries 5
 
     env:
+      # age is installed by scripts/ci-install-age.sh: test_secretstore fails, not skips, without it.
+      POLARIS_REQUIRE_AGE: '1'
       POLARIS_DB_HOST: localhost
       POLARIS_DB_PORT: '5432'
       POLARIS_DB_NAME: polaris_test
@@ -986,11 +1000,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install PostgreSQL client
+      - name: Install PostgreSQL client and age
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client age   # age: test_secretstore's age backend (P1.3)
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+          # age: test_secretstore's age backend (P1.3), from age's release by its pinned SHA-256; the job's
+          # POLARIS_REQUIRE_AGE turns the suite's skip without age into a failure.
+          bash scripts/ci-install-age.sh
 
       - name: Install Python deps
         run: |
@@ -1126,6 +1144,8 @@ jobs:
           --health-retries 5
 
     env:
+      # age is installed by scripts/ci-install-age.sh: test_secretstore fails, not skips, without it.
+      POLARIS_REQUIRE_AGE: '1'
       POLARIS_DB_HOST: localhost
       POLARIS_DB_PORT: '5432'
       POLARIS_DB_NAME: polaris_test
@@ -1164,11 +1184,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install PostgreSQL client
+      - name: Install PostgreSQL client and age
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client age   # age: test_secretstore's age backend (P1.3)
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+          # age: test_secretstore's age backend (P1.3), from age's release by its pinned SHA-256; the job's
+          # POLARIS_REQUIRE_AGE turns the suite's skip without age into a failure.
+          bash scripts/ci-install-age.sh
 
       - name: Install Python deps
         run: |
@@ -1268,6 +1292,8 @@ jobs:
           --health-retries 5
 
     env:
+      # age is installed by scripts/ci-install-age.sh: test_secretstore fails, not skips, without it.
+      POLARIS_REQUIRE_AGE: '1'
       POLARIS_DB_HOST: localhost
       POLARIS_DB_PORT: '5432'
       POLARIS_DB_NAME: polaris_test
@@ -1306,11 +1332,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install PostgreSQL client
+      - name: Install PostgreSQL client and age
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client age   # age: test_secretstore's age backend (P1.3)
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+          # age: test_secretstore's age backend (P1.3), from age's release by its pinned SHA-256; the job's
+          # POLARIS_REQUIRE_AGE turns the suite's skip without age into a failure.
+          bash scripts/ci-install-age.sh
 
       - name: Install Python deps
         run: |
@@ -1451,6 +1481,8 @@ jobs:
           --health-retries 5
 
     env:
+      # age is installed by scripts/ci-install-age.sh: test_secretstore fails, not skips, without it.
+      POLARIS_REQUIRE_AGE: '1'
       POLARIS_DB_HOST: localhost
       POLARIS_DB_PORT: '5432'
       POLARIS_DB_NAME: polaris_test
@@ -1489,11 +1521,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install PostgreSQL client
+      - name: Install PostgreSQL client and age
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client age   # age: test_secretstore's age backend (P1.3)
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+          # age: test_secretstore's age backend (P1.3), from age's release by its pinned SHA-256; the job's
+          # POLARIS_REQUIRE_AGE turns the suite's skip without age into a failure.
+          bash scripts/ci-install-age.sh
 
       - name: Install Python deps
         run: |
@@ -1573,6 +1609,8 @@ jobs:
           --health-retries 5
 
     env:
+      # age is installed by scripts/ci-install-age.sh: test_secretstore fails, not skips, without it.
+      POLARIS_REQUIRE_AGE: '1'
       POLARIS_DB_HOST: localhost
       POLARIS_DB_PORT: '5432'
       POLARIS_DB_NAME: polaris_test
@@ -1611,11 +1649,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install PostgreSQL client
+      - name: Install PostgreSQL client and age
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client age   # age: test_secretstore's age backend (P1.3)
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+          # age: test_secretstore's age backend (P1.3), from age's release by its pinned SHA-256; the job's
+          # POLARIS_REQUIRE_AGE turns the suite's skip without age into a failure.
+          bash scripts/ci-install-age.sh
 
       - name: Install Python deps
         run: |
@@ -1762,8 +1804,9 @@ jobs:
       - name: Install PostgreSQL client
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
 
       - name: Install Python deps (app stack + Playwright)
         # requirements-dev.txt pulls in the full runtime surface (-r requirements.txt)
@@ -2763,7 +2806,10 @@ jobs:
           # pipefail: the evaluation runs through tee, and without it the step would read tee's status.
           set -eo pipefail
           # The offline probes run the published polaris-verify from a venv the evaluation makes.
-          sudo apt-get install -y python3-venv > /dev/null
+          # python3-venv only when the system python (the one sudo runs) cannot make a venv with pip: an
+          # Ubuntu 26.04 runner's apt can reach no Ubuntu archive, so an install of a package dpkg does not
+          # hold fails there.
+          sudo python3 -m venv "$(mktemp -d)/venv-probe" > /dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y python3-venv > /dev/null; }
           sudo scripts/polaris-evaluate.sh --notional --operator ci-admin --password-file /tmp/ci-operator.pw \
             --url https://localhost:8443 --out /tmp/eval-notional | tee /tmp/eval-notional.out
           sudo python3 - /tmp/eval-notional/report.json <<'EOF'
@@ -2832,7 +2878,7 @@ jobs:
             done
             echo "::error::not healthy after $1 (edge $code, app roll-up $app)"; sudo journalctl -u polaris -e --no-pager | tail -30; exit 1
           }
-          sudo apt-get install -y age > /dev/null
+          bash "$GITHUB_WORKSPACE/scripts/ci-install-age.sh"   # age and age-keygen v1.4.0 into /usr/local/bin, on sudo's PATH
           sudo sh -c 'age-keygen -o /root/polaris-age.identity 2> /dev/null && age-keygen -y /root/polaris-age.identity > /root/polaris-age.recipients'
           sudo sed -i -e 's|^POLARIS_SECRETS_BACKEND=.*|POLARIS_SECRETS_BACKEND=age|' \
                       -e 's|^POLARIS_SECRETS_AGE_IDENTITY=.*|POLARIS_SECRETS_AGE_IDENTITY=/root/polaris-age.identity|' \
@@ -3203,11 +3249,14 @@ jobs:
       - name: Install liboqs-python (builds liboqs) + the cryptography witness
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v cmake > /dev/null || { sudo apt-get update && sudo apt-get install -y cmake; }
+          command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y ninja-build; }
           # postgresql-client: the quantum-event drill (v9.365) builds and drops its own
           # database, so it needs psql/createdb/dropdb. Without them it exits 3, which
           # fails this step rather than skipping quietly.
-          sudo apt-get install -y cmake ninja-build postgresql-client
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
           pip install --require-hashes -r polaris_web/requirements-pqc.txt
           # The independent second witness (v9.133): cryptography provides an
           # OpenSSL-backed ML-DSA-65, a DIFFERENT FIPS 204 implementation than liboqs.
@@ -3728,11 +3777,14 @@ jobs:
       - name: Install liboqs-python (builds liboqs) + the cryptography witness
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v cmake > /dev/null || { sudo apt-get update && sudo apt-get install -y cmake; }
+          command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y ninja-build; }
           # postgresql-client: the quantum-event drill (v9.365) builds and drops its own
           # database, so it needs psql/createdb/dropdb. Without them it exits 3, which
           # fails this step rather than skipping quietly.
-          sudo apt-get install -y cmake ninja-build postgresql-client
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
           pip install --require-hashes -r polaris_web/requirements-pqc.txt
           # The independent second witness (v9.133): cryptography provides an
           # OpenSSL-backed ML-DSA-65, a DIFFERENT FIPS 204 implementation than liboqs.
@@ -3834,8 +3886,11 @@ jobs:
       - name: Install PostgreSQL client + build tools
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client cmake ninja-build
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+          command -v cmake > /dev/null || { sudo apt-get update && sudo apt-get install -y cmake; }
+          command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y ninja-build; }
 
       - name: Install the app runtime + liboqs + the cryptography witness
         run: |
@@ -4222,8 +4277,11 @@ jobs:
       - name: Install liboqs-python (builds liboqs) + the cryptography witness
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*.list   # the runner's Chrome apt source is not ours and flakes (index hash mismatch, v9.343)
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build postgresql-client
+          # apt runs only for a tool the runner image lacks: an Ubuntu 26.04 runner's apt can reach no
+          # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+          command -v cmake > /dev/null || { sudo apt-get update && sudo apt-get install -y cmake; }
+          command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y ninja-build; }
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
           pip install --require-hashes -r polaris_web/requirements-pqc.txt
           # The independent second witness (v9.133): cryptography provides an
           # OpenSSL-backed ML-DSA-65, a DIFFERENT FIPS 204 implementation than liboqs.
@@ -4535,7 +4593,7 @@ jobs:
       - name: Seal the secrets (age), delete the plaintext, unseal into a tmpfs
         run: |
           set -e
-          sudo apt-get install -y age >/dev/null
+          bash scripts/ci-install-age.sh
           age-keygen -o /tmp/ci-age.identity 2>/tmp/keygen.out
           grep -i "public key:" /tmp/keygen.out | sed 's/.*: *//' > /tmp/ci-age.recipients
           export POLARIS_SECRETS_BACKEND=age POLARIS_SECRETS_AGE_RECIPIENTS=/tmp/ci-age.recipients \
