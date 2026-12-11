@@ -94,7 +94,7 @@ polaris-verify --pqc-provider auto --issuer-anchor ml-dsa-65-issuer.json --pack 
 
 Polaris is pre-pilot, on test data.
 
-**Run by an outside project.** Since 2026-10-11, OID4VCgo's CI runs the verifier daily and on each of its releases, which met the 1.0.0 condition: an operator who is not the author ([the scoreboard](lab/EXTERNAL-NOUNS.md#use)). Versions: [RELEASING.md](docs/RELEASING.md).
+**Run by an outside project.** Since 2026-10-11, OID4VCgo's CI runs the verifier daily, which met the 1.0.0 condition: an operator who is not the author ([the scoreboard](lab/EXTERNAL-NOUNS.md#use)). Versions: [RELEASING.md](docs/RELEASING.md).
 
 <img src="docs/assets/rule.svg" width="100%" alt="">
 

@@ -93,7 +93,10 @@ jobs:
         run: cargo build --release --bin polaris-zk
 
       - name: Install the postgres client
-        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+        # apt runs only when the runner image lacks psql: an Ubuntu 26.04 runner's apt can reach no
+        # Ubuntu archive, so an install of a package dpkg does not hold fails there.
+        run: |
+          command -v psql > /dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
 
       - name: Load the schema and apply the migrations
         run: |

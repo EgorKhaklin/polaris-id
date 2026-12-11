@@ -79,10 +79,15 @@ case "$(uname -s)" in Darwin) GOOS=darwin ;; Linux) GOOS=linux ;; *) GOOS="$(una
 case "$(uname -m)" in arm64 | aarch64) GOARCH=arm64 ;; x86_64 | amd64) GOARCH=amd64 ;; *) GOARCH="$(uname -m)" ;; esac
 started=$(date +%s)
 if [ "$BUILD" = docker ]; then
-  docker run --rm -v "$HERE/wallet":/src:ro -v "$WORK":/out -w /src \
+  # The build gets the wallet's source read-only, the two cache volumes and an empty directory of
+  # its own for the binary, never WORK; the host copies the binary out. It runs as the image's root
+  # (the cache volumes are root's, and the binary is written by it) and drops every capability but DAC_OVERRIDE (root writes directories the host user owns, which Linux refuses it otherwise); it cannot gain more.
+  OUT=$(mktemp -d "$WORK/out.XXXXXX") || exit 2
+  docker run --rm --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$HERE/wallet":/src:ro -v "$OUT":/out -w /src \
     -v polaris-go-mod:/go/pkg/mod -v polaris-go-build:/root/.cache/go-build \
     -e CGO_ENABLED=0 -e GOOS="$GOOS" -e GOARCH="$GOARCH" -e GOFLAGS=-mod=readonly "$GO_IMAGE" \
     sh -c 'go version && go build -trimpath -o /out/wallet-bin .' | sed 's/^/           /'
+  install -m 0755 "$OUT/wallet-bin" "$WORK/wallet-bin" || exit 2
 else
   (cd "$HERE/wallet" && CGO_ENABLED=0 GOFLAGS=-mod=readonly "$GO" version \
     && CGO_ENABLED=0 GOFLAGS=-mod=readonly "$GO" build -trimpath -o "$WORK/wallet-bin" .) | sed 's/^/           /'

@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/EgorKhaklin/polaris-id/blob/main/vex.openvex.json",
   "author": "Egor Khaklin",
-  "timestamp": "2026-10-28T22:46:05Z",
-  "version": 3,
+  "timestamp": "2026-12-11T01:00:00Z",
+  "version": 4,
   "statements": [
     {
       "vulnerability": {
@@ -47,6 +47,98 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "No golang.org/x/crypto/openpgp package is in the polaris-caddy build: go mod why reports that the main module does not need any openpgp package, and the binary's function names, read from the symbol table the build keeps, include none from openpgp."
+    },
+    {
+      "vulnerability": {
+        "name": "GO-2026-6810",
+        "aliases": [
+          "GHSA-mgcc-cww5-fp2q"
+        ],
+        "description": "Denial of service when parsing JWKs with RSA keys in github.com/go-jose/go-jose"
+      },
+      "timestamp": "2026-12-11T01:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/polaris-caddy?repository_url=ghcr.io/egorkhaklin/polaris-caddy",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/go-jose/go-jose/v3"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "polaris-caddy compiles github.com/go-jose/go-jose/v3 v3.0.5, for which no fixed release exists, through github.com/smallstep/certificates v0.30.2 (Caddy 2.11.9); the binary holds JSONWebEncryption.Decrypt, JSONWebEncryption.DecryptMulti, JSONWebKey.UnmarshalJSON, JSONWebKey.Valid and ParseSigned. In the build's package graph (go list -deps over the Caddy 2.11.9 build), only go.step.sm/crypto/jose imports a go-jose v3 package, and only smallstep's acme, acme/api, acme/db/nosql, authority, authority/config and authority/provisioner packages and go.step.sm/crypto/internal/templates import that; no package of Caddy's ACME client (certmagic, acmez) reaches go-jose v3. The configurations the image ships with are polaris_web/Caddyfile (POLARIS_DOMAIN a hostname, localhost or an IP address), polaris_web/Caddyfile.citest, and deploy/helm/polaris/templates/configmap-caddy.yaml with edge.tls internal (the default), acme and secret. caddy adapt of each, in the image, shows no acme_server handler. At run time four of the seven take their certificate from Caddy's internal CA (Caddyfile.citest, the chart's internal mode, and polaris_web/Caddyfile for localhost or an IP address, where automatic HTTPS chooses it), two use the ACME issuers, and one loads its certificate from files. A build of the same modules with go-jose v3 instrumented for coverage ran each of these seven configurations on an isolated network (the ACME issuers' CA unreachable), issued their internal certificates where they have them, and was sent TLS handshakes, the proxied routes, and JWS, JWK and JWE bodies and headers: no go-jose v3 statement ran in any of them, 0 of 3537, and 0 of the 337 in the functions this advisory names. The same build with acme_server routed ran 496 go-jose v3 statements on the same requests. Re-evaluate when a shipped Caddyfile or Helm template gains acme_server or on_demand, when Caddy or smallstep/certificates is upgraded, or when go-jose v3 publishes a fixed release; scripts/test_caddy_vex_premise.py fails when a shipped configuration gains either directive or the image compiles another Caddy release."
+    },
+    {
+      "vulnerability": {
+        "name": "GO-2026-6811",
+        "aliases": [
+          "GHSA-4w3g-jfj2-cw2q"
+        ],
+        "description": "Panic during CBC-HMAC processing in github.com/go-jose/go-jose"
+      },
+      "timestamp": "2026-12-11T01:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/polaris-caddy?repository_url=ghcr.io/egorkhaklin/polaris-caddy",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/go-jose/go-jose/v3"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "polaris-caddy compiles github.com/go-jose/go-jose/v3 v3.0.5, for which no fixed release exists, through github.com/smallstep/certificates v0.30.2 (Caddy 2.11.9); the binary holds cipher.NewCBCHMAC and cipher.cbcAEAD.Open. In the build's package graph (go list -deps over the Caddy 2.11.9 build), only go.step.sm/crypto/jose imports a go-jose v3 package, and only smallstep's acme, acme/api, acme/db/nosql, authority, authority/config and authority/provisioner packages and go.step.sm/crypto/internal/templates import that; no package of Caddy's ACME client (certmagic, acmez) reaches go-jose v3. The configurations the image ships with are polaris_web/Caddyfile (POLARIS_DOMAIN a hostname, localhost or an IP address), polaris_web/Caddyfile.citest, and deploy/helm/polaris/templates/configmap-caddy.yaml with edge.tls internal (the default), acme and secret. caddy adapt of each, in the image, shows no acme_server handler. At run time four of the seven take their certificate from Caddy's internal CA (Caddyfile.citest, the chart's internal mode, and polaris_web/Caddyfile for localhost or an IP address, where automatic HTTPS chooses it), two use the ACME issuers, and one loads its certificate from files. A build of the same modules with go-jose v3 instrumented for coverage ran each of these seven configurations on an isolated network (the ACME issuers' CA unreachable), issued their internal certificates where they have them, and was sent TLS handshakes, the proxied routes, and JWS, JWK and JWE bodies and headers: no go-jose v3 statement ran in any of them, 0 of 3537, and 0 of the 40 in the functions this advisory names. The same build with acme_server routed ran 496 go-jose v3 statements on the same requests. Re-evaluate when a shipped Caddyfile or Helm template gains acme_server or on_demand, when Caddy or smallstep/certificates is upgraded, or when go-jose v3 publishes a fixed release; scripts/test_caddy_vex_premise.py fails when a shipped configuration gains either directive or the image compiles another Caddy release."
+    },
+    {
+      "vulnerability": {
+        "name": "GO-2026-6812",
+        "aliases": [
+          "GHSA-vvm8-gf78-28g4"
+        ],
+        "description": "Stack exhaustion when parsing deeply nested JSON in github.com/go-jose/go-jose"
+      },
+      "timestamp": "2026-12-11T01:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/polaris-caddy?repository_url=ghcr.io/egorkhaklin/polaris-caddy",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/go-jose/go-jose/v3"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "polaris-caddy compiles github.com/go-jose/go-jose/v3 v3.0.5, for which no fixed release exists, through github.com/smallstep/certificates v0.30.2 (Caddy 2.11.9); the binary holds json.Decoder.Decode, json.Marshal and json.Unmarshal. In the build's package graph (go list -deps over the Caddy 2.11.9 build), only go.step.sm/crypto/jose imports a go-jose v3 package, and only smallstep's acme, acme/api, acme/db/nosql, authority, authority/config and authority/provisioner packages and go.step.sm/crypto/internal/templates import that; no package of Caddy's ACME client (certmagic, acmez) reaches go-jose v3. The configurations the image ships with are polaris_web/Caddyfile (POLARIS_DOMAIN a hostname, localhost or an IP address), polaris_web/Caddyfile.citest, and deploy/helm/polaris/templates/configmap-caddy.yaml with edge.tls internal (the default), acme and secret. caddy adapt of each, in the image, shows no acme_server handler. At run time four of the seven take their certificate from Caddy's internal CA (Caddyfile.citest, the chart's internal mode, and polaris_web/Caddyfile for localhost or an IP address, where automatic HTTPS chooses it), two use the ACME issuers, and one loads its certificate from files. A build of the same modules with go-jose v3 instrumented for coverage ran each of these seven configurations on an isolated network (the ACME issuers' CA unreachable), issued their internal certificates where they have them, and was sent TLS handshakes, the proxied routes, and JWS, JWK and JWE bodies and headers: no go-jose v3 statement ran in any of them, 0 of 3537, and 0 of the 181 in the functions this advisory names. The same build with acme_server routed ran 496 go-jose v3 statements on the same requests. Re-evaluate when a shipped Caddyfile or Helm template gains acme_server or on_demand, when Caddy or smallstep/certificates is upgraded, or when go-jose v3 publishes a fixed release; scripts/test_caddy_vex_premise.py fails when a shipped configuration gains either directive or the image compiles another Caddy release."
+    },
+    {
+      "vulnerability": {
+        "name": "GO-2026-6813",
+        "aliases": [
+          "GHSA-6mp9-8xrw-74r4"
+        ],
+        "description": "Panics in JSON parsing and CBC-HMAC processing in github.com/go-jose/go-jose"
+      },
+      "timestamp": "2026-12-11T01:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/polaris-caddy?repository_url=ghcr.io/egorkhaklin/polaris-caddy",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/go-jose/go-jose/v3"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "polaris-caddy compiles github.com/go-jose/go-jose/v3 v3.0.5, for which no fixed release exists, through github.com/smallstep/certificates v0.30.2 (Caddy 2.11.9); the binary holds cipher.NewCBCHMAC, cipher.cbcAEAD.Open, json.Decoder.Decode, json.Marshal and json.Unmarshal. In the build's package graph (go list -deps over the Caddy 2.11.9 build), only go.step.sm/crypto/jose imports a go-jose v3 package, and only smallstep's acme, acme/api, acme/db/nosql, authority, authority/config and authority/provisioner packages and go.step.sm/crypto/internal/templates import that; no package of Caddy's ACME client (certmagic, acmez) reaches go-jose v3. The configurations the image ships with are polaris_web/Caddyfile (POLARIS_DOMAIN a hostname, localhost or an IP address), polaris_web/Caddyfile.citest, and deploy/helm/polaris/templates/configmap-caddy.yaml with edge.tls internal (the default), acme and secret. caddy adapt of each, in the image, shows no acme_server handler. At run time four of the seven take their certificate from Caddy's internal CA (Caddyfile.citest, the chart's internal mode, and polaris_web/Caddyfile for localhost or an IP address, where automatic HTTPS chooses it), two use the ACME issuers, and one loads its certificate from files. A build of the same modules with go-jose v3 instrumented for coverage ran each of these seven configurations on an isolated network (the ACME issuers' CA unreachable), issued their internal certificates where they have them, and was sent TLS handshakes, the proxied routes, and JWS, JWK and JWE bodies and headers: no go-jose v3 statement ran in any of them, 0 of 3537, and 0 of the 221 in the functions this advisory names. The same build with acme_server routed ran 496 go-jose v3 statements on the same requests. Re-evaluate when a shipped Caddyfile or Helm template gains acme_server or on_demand, when Caddy or smallstep/certificates is upgraded, or when go-jose v3 publishes a fixed release; scripts/test_caddy_vex_premise.py fails when a shipped configuration gains either directive or the image compiles another Caddy release."
     }
   ]
 }
