@@ -3563,22 +3563,22 @@ def test_supply_chain_pins_holds_every_script_pin_to_the_dependabot_pin(tmp_path
     assert base.level == "OK", f"must PASS on the real tree's copy: {base.message}"
     deploy = tmp_path / "scripts/polaris-deploy.sh"
     good = deploy.read_text()
-    pin = "alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
-    assert good.count(pin) == 2, "the fixture drifted: polaris-deploy.sh no longer pins alpine:3.24 twice"
-    deploy.write_text(good.replace(pin, f"alpine:3.24@sha256:{'d' * 64}", 1))
+    pin = "alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
+    assert good.count(pin) == 2, "the fixture drifted: polaris-deploy.sh no longer pins alpine:3.25 twice"
+    deploy.write_text(good.replace(pin, f"alpine:3.25@sha256:{'d' * 64}", 1))
     found = checks.check_supply_chain_pins(tmp_path)[0]
-    assert found.level == "FAIL" and ("scripts/polaris-deploy.sh:289 pins alpine:3.24 at dddddddddddd, but "
-                                      "polaris_web/Dockerfile.etcd pins it at f59abe656b69") in found.message, \
+    assert found.level == "FAIL" and ("scripts/polaris-deploy.sh:289 pins alpine:3.25 at dddddddddddd, but "
+                                      "polaris_web/Dockerfile.etcd pins it at 694479177966") in found.message, \
         f"must FAIL, naming both files, on a script no workflow calls: {found.message}"
     deploy.write_text(good)
     # As a ${VAR:-...} default the same; a comment is not a pin, and a tag no manifest Dependabot
     # reads pins is refreshed by hand.
     script = tmp_path / "lab/zz-fixture.sh"
-    script.write_text('#!/usr/bin/env bash\nIMG="${IMG:-docker.io/library/alpine:3.24@sha256:' + "e" * 64 + '}"\n')
+    script.write_text('#!/usr/bin/env bash\nIMG="${IMG:-docker.io/library/alpine:3.25@sha256:' + "e" * 64 + '}"\n')
     found = checks.check_supply_chain_pins(tmp_path)[0]
-    assert found.level == "FAIL" and "lab/zz-fixture.sh:2 pins alpine:3.24 at eeeeeeeeeeee" in found.message, \
+    assert found.level == "FAIL" and "lab/zz-fixture.sh:2 pins alpine:3.25 at eeeeeeeeeeee" in found.message, \
         f"must FAIL on a pinned default naming the same image another way: {found.message}"
-    script.write_text("#!/usr/bin/env bash\n# alpine:3.24@sha256:" + "e" * 64 + "\nIMG=alpine:3.99@sha256:"
+    script.write_text("#!/usr/bin/env bash\n# alpine:3.25@sha256:" + "e" * 64 + "\nIMG=alpine:3.99@sha256:"
                       + "e" * 64 + "\n")
     found = checks.check_supply_chain_pins(tmp_path)[0]
     assert found.level == "OK", f"must PASS on a commented pin and an untwinned tag: {found.message}"
