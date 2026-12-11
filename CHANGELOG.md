@@ -11,6 +11,8 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Security
 
+- Caddy, etcd, etcdctl and gosu are built with Go 1.27.5, which fixes GO-2026-7037, 7038, 7039, 7049, 7051 and 7052 in the Go standard library (media type and multipart parsing, encoding/json errors, HTTP/2 connections pooled through an HTTPS proxy, IDNA processing, reverse-proxy trailers); the etcd and gosu builds fail unless their binaries report Go 1.27.5 or later. The TLS edge image (`polaris-caddy`) raises golang.org/x/net to v0.64.0 (GO-2026-7051 and 7052) and golang.org/x/crypto to v0.60.0, the release x/net v0.64.0 requires; the etcd image raises x/net to v0.64.0 in etcd and etcdctl.
+- vex.openvex.json states `polaris-caddy` not affected by GO-2026-6810, 6811, 6812 and 6813 (go-jose v3, which has no fixed release): no go-jose v3 code ran in the edge configurations the image ships with under a coverage build, and `scripts/test_caddy_vex_premise.py` fails when a shipped configuration gains `acme_server` or `on_demand`.
 - Caddy, etcd, etcdctl and gosu are built with Go 1.27.4, which fixes CVE-2026-97054 (GO-2026-6859: an HTTP/1 server could crash when a request body limit was exceeded).
 - The exchange gateway forwards only to the upstream its operator configured: it follows no redirect, and a redirect, an answer over the request size limit (refused without being read to its end) or one shorter than its declared length is the documented `502 upstream_unavailable` (rp_api.py).
 - The responder-signed mint and holder-signing routes spend their per-principal rate limits (`exmint:` per authority, `sign:` per credential) only after the caller authenticates, so an unauthenticated caller can no longer fill a named authority's or credential's bucket and deny it the route until the limit resets (rp_api.py).
@@ -142,6 +144,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp: a status URI or an anchored status prefix holding a control character or a space (0x00 to 0x20, or 0x7f) is `no_authority` and is not fetched; the URL parser drops a tab, a newline or a carriage return, so such a URI was compared as a host or path it is not written as.
 - polaris-oid4vp: a status URI or an anchored status prefix whose path holds anything but letters, digits, `-`, `.`, `_`, `~` and `/` is `no_authority` and is not fetched; `..;/`, `..%5c`, `%252e%252e` and `%c0%ae%c0%ae` passed the URI rules and compared as under a prefix, though a status host may read each as a step out of it.
 - polaris-oid4vp: `status.decide` refuses a `max_age_seconds` that is not None or a whole number of seconds above 0 as `misconfigured`, and `make_resolver` raises `ValueError` for one; NaN and infinity bounded nothing, so a list stating neither `ttl` nor `exp` read as `fresh` at any age.
+- README.md, ROADMAP.md, docs/RELEASING.md, docs/OPERATING-CONTRACT.md, the scoreboard, the package README and site/llms.txt said OID4VCgo's CI runs `polaris-oid4vp` on each of its releases; its CI runs it on a schedule and on its merge requests, and the text now says daily. OID4VCgo's links point at its home, gitlab.com/idfoundry/oid4vcgo, and its CI jobs there.
 
 ### Added
 
@@ -173,6 +176,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp as a container image (`packages/polaris-oid4vp/image`): the released 1.2.0 wheel from PyPI, installed by hash on a base pinned by digest, run as a user that is not root, with the package's command as its entrypoint. CI builds it and has the suite's wallet present to it on every pull request, and `release-oid4vp-image.yml` publishes it to `ghcr.io/egorkhaklin/polaris-oid4vp` for amd64 and arm64, signed keyless with SLSA provenance and an SBOM per architecture, on the maintainer's approval.
 - The scoreboard (lab/EXTERNAL-NOUNS.md) records the four national wallet sandboxes that accepted Polaris's use case, registered it, or opened test access for it: Germany's EUDI wallet sandbox (2026-11-02), Norway's Digdir (2026-11-05), Taiwan's Ministry of Digital Affairs (2026-11-06) and Denmark's Agency for Digital Government (2026-11-12).
 - The scoreboard (lab/EXTERNAL-NOUNS.md) records ProtocolSoup's hosted wallet, run by its maintainer, presenting to polaris-oid4vp at main `cee2821b` on 2026-11-21: accepted, with an unrelated issuer CA refused; the interop page lists that run beneath its table, beside ProtocolSoup's 2026-10-04 walk.
+- docs/reference/INTEROP.md lists, beside the SD-JWT VC table, the mdoc presentations (experimental), the outside issuers, the outside libraries that checked a credential Polaris issued, the conformance suites and test corpora, and the outside projects whose CI runs `polaris-oid4vp` or its negative vectors.
 
 ### Changed
 - polaris-oid4vp: a status URI with an empty segment (`//`) in its path is `no_authority` and is not fetched, and a status prefix written so is refused when it is read; a status host may read `/lists//1` as another path than the one compared.
@@ -237,6 +241,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - `check_mdoc_dc_api_claims_are_gated` lets a surface call the Digital Credentials API path and ISO/IEC 18013-7 Annex C experimental, each while a gate of its own holds (`--dc-api`'s refusal without `--experimental` and its test; no module of polaris-oid4vp but `annexc.py` naming `annexc`), holds the mdoc path to the refusals of `serve --format` and `verdict` and the tests of each, and reads "Annex C" and `annexc` as Annex C.
 - The polaris-oid4vp container image installs polaris-oid4vp 1.4.0 from PyPI, by hash (it installed 1.2.0), so its next tag is v1.4.0.
 - The OpenID4VP conformance drill (`scripts/polaris-oid4vp-conformance-drill.py`) runs fourteen modules of the HAIP verifier plan, adding present-credential-without-status, present-revoked-credential and wrong-vct, and reads the suite's status lists with a resolver it labels HARNESS; `ci.yml`, `lab/benchmark/README.md` and `lab/interop/README.md` give its counts (nine negative modules, five positive).
+- `check_public_claims_honest`, `check_duress_claims_are_aware` and `check_post_quantum_claims_are_agility` read docs/reference/INTEROP.md and docs/reference/SPEC-COMPLIANCE.md, the two docs pages that point at the certification.
 
 ## v1.0.0 — 2026-10-11 (an operator who is not the author runs the verifier)
 

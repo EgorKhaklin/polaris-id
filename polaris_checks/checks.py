@@ -16014,7 +16014,9 @@ _OVERCLAIM_PHRASES = (
 #: read it.
 _OUTWARD_SURFACES = ("README.md", "site/index.html", "MISSION.md", "CITATION.cff", "NOTICE",
                      "polaris_web/templates/landing.html", "polaris_web/templates/login.html",
-                     "polaris_web/templates/demo.html")
+                     "polaris_web/templates/demo.html",
+                     # The two docs pages that point at the certification (2026-12-10).
+                     "docs/reference/INTEROP.md", "docs/reference/SPEC-COMPLIANCE.md")
 
 
 #: The readiness ledger is where the limitation lives, so a claim must point at it.
