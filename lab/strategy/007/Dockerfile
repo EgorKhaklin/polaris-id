@@ -9,7 +9,7 @@
 # needs no second backend here, since cryptography is a witness on its own. Lab image, not a
 # product artifact. The base image is pinned by digest and the dependency by hash
 # (requirements.txt), so a rebuild gets exactly these bytes.
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 COPY lab/strategy/007/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt
