@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 import yaml
@@ -48,7 +49,9 @@ GUARDS = {
     # ensurepip, which is what python3-venv provides.
     "python3-venv": 'sudo python3 -m venv "$(mktemp -d)/venv-probe" > /dev/null 2>&1',
 }
-_APT = re.compile(r"\bapt(?:-get)?\b(?:\s+-\S+(?:\s+\S+=\S+)?)*\s+install\b")
+# Each word between apt and install is an option (starts with -) or a Key=Value word (does not), so a
+# line matches one way only and the search takes linear time.
+_APT = re.compile(r"\bapt(?:-get)?\b(?:\s+(?:-\S+|[^\s=-][^\s=]*=\S+))*\s+install\b")
 _GUARDED = re.compile(r"^\s*(?:run:\s*)?(?P<probe>.+?) \|\| \{ sudo apt-get(?: -o \S+)* update(?: -q)?"
                       r" && sudo apt-get(?: -o \S+)* install -y(?: -q)? (?P<pkg>[a-z0-9.+-]+)"
                       r"(?: > /dev/null)?; \}\s*$")
@@ -261,6 +264,20 @@ class WorkflowInstalls(unittest.TestCase):
             self.assertTrue(found[0].startswith("w.yml:3: "), found[0])
         (tmp / "w.yml").write_text("steps:\n" + good + "          # sudo apt-get install -y age\n")
         self.assertEqual(apt_problems(tmp), [])
+
+    def test_the_apt_search_takes_linear_time(self):
+        # A run of words that an option and a Key=Value argument could each claim; the earlier
+        # pattern took about 1 s at 22 repetitions and doubled with each one more.
+        line = "apt" + " -=! -!" * 26 + " x"
+        start = time.perf_counter()
+        self.assertIsNone(_APT.search(line))
+        self.assertLess(time.perf_counter() - start, 0.5)
+        for found in ("sudo apt-get -o Acquire::Retries=3 install -y -q wrk",
+                      "apt-get -q -o Dpkg::Options::=--force-confold install foo",
+                      "sudo apt install -y age"):
+            self.assertTrue(_APT.search(found), found)
+        for missed in ("sudo apt-get update", "apt-cache policy"):
+            self.assertIsNone(_APT.search(missed), missed)
 
     def test_age_is_installed_where_it_is_used_and_required_where_it_is_tested(self):
         self.assertEqual(age_job_problems((WORKFLOWS / "ci.yml").read_text()), [])
