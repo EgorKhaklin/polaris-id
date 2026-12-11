@@ -54,7 +54,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="${WORK:-$(mktemp -d)}"
 PY="${PYTHON:-python3}"
 ISSUER="$HERE/../waltid/issue_sdjwt_vc.py"
-HARNESS_BIN=/in/harness/build/install/polaris-axle-harness/bin/polaris-axle-harness
+HARNESS_BIN=/h/bin/polaris-axle-harness
 ADD_HOST=()
 [ "$(uname)" = Linux ] && ADD_HOST=(--add-host host.docker.internal:host-gateway)
 # A local path (a tree checkout, a wheel) is resolved before the cd below.
@@ -75,6 +75,7 @@ echo "axle       $AXLE_REPO at $AXLE_SHA"
 echo "image      $IMAGE"
 echo "verifier   pip install --pre $PKG"
 mkdir -p "$WORK" && cd "$WORK"
+RUN=$(mktemp -d "$WORK/run.XXXXXX") || exit 2  # what the harness's container is given, copied here
 "$PY" -m venv venv
 venv/bin/pip install -q --require-hashes -r "$HERE/../requirements.txt"
 if [ -e "$PKG" ]; then
@@ -104,7 +105,9 @@ git -C axle -c advice.detachedHead=false checkout -q FETCH_HEAD
 # Gradle's cache is a named volume of its own, so a second run does not download again.
 # lift.init.gradle.kts lifts, in both builds, the dependencies OSV lists advisories against.
 rm -rf harness && cp -R "$HERE/harness" harness
-if ! docker run --rm -v "$WORK/harness":/w -v "$WORK/axle":/axle -w /w -e AXLE_KOTLIN=/axle/kotlin \
+# The build mounts the harness copy, Axle's checkout and the Gradle cache, never WORK. It runs as the
+# image's root (the cache volume and the copies are written by it) and drops every capability but DAC_OVERRIDE (root writes directories the host user owns, which Linux refuses it otherwise); it cannot gain more.
+if ! docker run --rm --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$WORK/harness":/w -v "$WORK/axle":/axle -w /w -e AXLE_KOTLIN=/axle/kotlin \
     -v polaris-axle-gradle-cache:/home/gradle/.gradle "$IMAGE" gradle --no-daemon -q --init-script /w/lift.init.gradle.kts installDist > build.log 2>&1; then
   tail -30 build.log >&2
   echo "the build failed; see $WORK/build.log" >&2
@@ -117,16 +120,32 @@ venv/bin/polaris-oid4vp keygen --out other-pki --host host.docker.internal --por
 
 # The harness starts, makes the holder key in Axle's SoftwareSecureArea, writes its public half,
 # and waits for jobs. It runs in the same image, with the verifier reached as host.docker.internal.
-docker run -d --name "$HARNESS" ${ADD_HOST[@]+"${ADD_HOST[@]}"} -v "$WORK":/in "$IMAGE" "$HARNESS_BIN" /in >/dev/null
-for _ in $(seq 1 240); do [ -f holder-jwk.json ] && break; sleep 0.25; done
-[ -f holder-jwk.json ] || { docker logs "$HARNESS" >&2 || true; echo "the harness did not start" >&2; exit 2; }
+# Its container is given the installed harness and IN, a directory of copies read-only (the
+# listener's certificate, the anchors, and the credentials once they exist), plus JOBS, the one
+# writable mount: the host writes the job files there and the harness writes its answers and the
+# holder's public key. Its root is read-only, it has no capabilities, no new privileges and a user
+# other than root. Nothing of WORK's venv, the verifier's keys or its results is mounted.
+IN="$RUN/in"
+JOBS="$IN/jobs"
+mkdir -p "$IN/pki" "$IN/other-pki" "$JOBS"
+chmod 0755 "$IN" "$IN/pki" "$IN/other-pki"
+chmod 0777 "$JOBS"
+install -m 0644 pki/tls.pem "$IN/pki/tls.pem"
+install -m 0644 pki/anchor.pem "$IN/pki/anchor.pem"
+install -m 0644 other-pki/anchor.pem "$IN/other-pki/anchor.pem"
+docker run -d --name "$HARNESS" ${ADD_HOST[@]+"${ADD_HOST[@]}"} \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+  -v "$WORK/harness/build/install/polaris-axle-harness:/h:ro" -v "$IN:/in:ro" -v "$JOBS:/in/jobs" \
+  "$IMAGE" "$HARNESS_BIN" /in >/dev/null
+for _ in $(seq 1 240); do [ -f "$JOBS/holder-jwk.json" ] && break; sleep 0.25; done
+[ -f "$JOBS/holder-jwk.json" ] || { docker logs "$HARNESS" >&2 || true; echo "the harness did not start" >&2; exit 2; }
 echo "holder     $(docker logs "$HARNESS" 2>&1 | sed -n 1p)"
 
 # The credential, bound to the harness's key, under a CA made for this run (--x5c). Then the
 # material for the controls: (a) a CA under the same name with another key; (e) the same
 # credential with its issuer-signed payload backdated by a day, its signature unchanged; (f) a
 # credential from a second CA, bound to a key the harness does not hold.
-venv/bin/python -c 'import json, sys; json.dump({"holder_jwk": json.load(open("holder-jwk.json"))}, open("holder.json", "w"))'
+venv/bin/python -c 'import json, sys; json.dump({"holder_jwk": json.load(open(sys.argv[1]))}, open("holder.json", "w"))' "$JOBS/holder-jwk.json"
 venv/bin/python "$ISSUER" --holder-jwk holder.json --x5c --out credential.json >/dev/null
 venv/bin/python - <<'EOF'
 import base64, json
@@ -169,6 +188,8 @@ p2 = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode(
 open("credential-altered.txt", "w").write(".".join((h, p2, s)) + "~" + rest)
 EOF
 
+for f in credential.txt credential-other-holder.txt credential-altered.txt; do install -m 0644 "$f" "$IN/$f"; done
+
 start_verifier() {  # $1 the issuer CA the verifier trusts, $2 log
   # --verbose logs each request's method and path, which shows how the wallet fetched the request.
   PYTHONUNBUFFERED=1 venv/bin/polaris-oid4vp serve --pki pki --host host.docker.internal \
@@ -196,11 +217,10 @@ present() {  # $1 launch URI, $2 credential, $3 the CA the wallet trusts for the
   JOB=$((JOB + 1))
   local n
   n=$(printf '%02d' "$JOB")
-  mkdir -p jobs
-  printf '%s\n%s\n%s\n' "$1" "$2" "$3" > "jobs/$n.tmp"
-  mv "jobs/$n.tmp" "jobs/$n.job"
-  for _ in $(seq 1 600); do [ -f "jobs/$n.done" ] && break; sleep 0.2; done
-  if [ -f "jobs/$n.done" ]; then cp "jobs/$n.out" "$4"; else echo "HARNESS TIMEOUT job $n" > "$4"; fi
+  printf '%s\n%s\n%s\n' "$1" "$2" "$3" > "$JOBS/$n.tmp"
+  mv "$JOBS/$n.tmp" "$JOBS/$n.job"
+  for _ in $(seq 1 600); do [ -f "$JOBS/$n.done" ] && break; sleep 0.2; done
+  if [ -f "$JOBS/$n.done" ]; then cp "$JOBS/$n.out" "$4"; else echo "HARNESS TIMEOUT job $n" > "$4"; fi
   sleep 1  # the verifier logs its verdict after it answers
 }
 
@@ -272,7 +292,7 @@ verdict "the verifier refused the key binding" verifier-holder.result.json 'doc[
 refused verifier-holder.log
 stop_verifier
 
-touch jobs/stop
+touch "$JOBS/stop"
 if [ "$fail" -eq 0 ]; then
   echo "RESULT: accepted, and all six controls refused (Axle's Kotlin OpenID4VP client, driven by a harness written here)"
 else

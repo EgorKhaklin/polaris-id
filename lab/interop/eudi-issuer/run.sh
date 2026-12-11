@@ -64,6 +64,7 @@ echo "issuer     eudi-srv-pid-issuer v0.11.1 (compose.yaml)"
 echo "wallet     eudi-lib-jvm-openid4vci-kt and eudi-lib-jvm-openid4vp-kt (wallet/build.gradle.kts), in $IMAGE"
 echo "verifier   pip install --pre $PKG"
 cd "$WORK"
+RUN=$(mktemp -d "$WORK/run.XXXXXX") || exit 2  # what the wallet's container is given, copied here
 "$PY" -m venv venv
 venv/bin/pip install -q --require-hashes -r "$HERE/../requirements.txt"
 if [ -e "$PKG" ]; then
@@ -189,7 +190,9 @@ UP_PID=$!
 # The wallet, built once into a copy of wallet/ so the tree stays clean; Gradle's own cache is a
 # named volume so a second run does not download again.
 rm -rf wallet && cp -R "$HERE/wallet" wallet
-docker run --rm -v "$WORK/wallet":/w -w /w -v polaris-gradle-cache:/home/gradle/.gradle "$IMAGE" \
+# The build mounts the wallet's own directory and the Gradle cache, never WORK. It runs as the
+# image's root (the cache volume and the copy are written by it) and drops every capability but DAC_OVERRIDE (root writes directories the host user owns, which Linux refuses it otherwise); it cannot gain more.
+docker run --rm --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$WORK/wallet":/w -w /w -v polaris-gradle-cache:/home/gradle/.gradle "$IMAGE" \
   gradle --no-daemon -q installDist >/dev/null
 echo "built      $(ls wallet/build/install/*/lib/eudi-lib-jvm-openid4vci-kt-*.jar wallet/build/install/*/lib/eudi-lib-jvm-openid4vp-kt-*.jar | xargs -n1 basename | tr '\n' ' ')"
 
@@ -204,14 +207,32 @@ done
 HAPROXY="$("${COMPOSE[@]}" ps -q haproxy)"
 echo "issuer     up at https://localhost/pid-issuer (inside the HAProxy container's network)"
 
+# The wallet's container is given the wallet's install directory and a directory of copies in RUN
+# (IN: the issuer's and the verifier's certificates, the wallet provider's key and certificate,
+# the anchor, and after issuance the credential and the holder key), all read-only and readable to
+# its user, whatever the umask. Its one writable mount is OUT, an empty directory: issuance writes
+# the credential and the holder key there, and the host copies them out. Its root is read-only, it
+# has no capabilities, no new privileges and a user other than root.
+IN="$RUN/in"
+OUT="$RUN/out"
+mkdir "$IN" "$OUT"
+chmod 0755 "$IN"
+chmod 0777 "$OUT"
+install -m 0644 "$WORK/upstream/docker-compose/haproxy/certs/localhost.tls.crt" "$IN/issuer-tls.crt"
+install -m 0644 wallet-provider-key.pem "$IN/wallet-provider-key.pem"
+install -m 0644 wallet-provider.pem "$IN/wallet-provider.pem"
 wallet() {  # $1 log file, then the wallet's arguments. It runs in HAProxy's network namespace,
   # where https://localhost is the issuer. The issuer's and the verifier's test TLS certificates
-  # go into the JDK's trust store: the registration a counterparty makes for a test server.
+  # go into a copy of the JDK's trust store in /tmp: the registration a counterparty makes for a
+  # test server.
   local log="$1"; shift
-  docker run --rm --network "container:$HAPROXY" -v "$WORK":/in "$IMAGE" bash -c \
-    'keytool -importcert -cacerts -storepass changeit -noprompt -alias issuer-tls -file /in/upstream/docker-compose/haproxy/certs/localhost.tls.crt >/dev/null 2>&1 &&
-     { [ ! -f /in/pki/tls.pem ] || keytool -importcert -cacerts -storepass changeit -noprompt -alias polaris-listener -file /in/pki/tls.pem >/dev/null 2>&1; } &&
-     exec /in/wallet/build/install/polaris-eudi-issuer-wallet/bin/polaris-eudi-issuer-wallet "$@"' \
+  docker run --rm --network "container:$HAPROXY" \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+    -v "$WORK/wallet/build/install/polaris-eudi-issuer-wallet:/w:ro" -v "$IN:/in:ro" -v "$OUT:/out" "$IMAGE" bash -c \
+    'cp "${JAVA_HOME:-/opt/java/openjdk}/lib/security/cacerts" /tmp/cacerts &&
+     keytool -importcert -keystore /tmp/cacerts -storepass changeit -noprompt -alias issuer-tls -file /in/issuer-tls.crt >/dev/null 2>&1 &&
+     { [ ! -f /in/tls.pem ] || keytool -importcert -keystore /tmp/cacerts -storepass changeit -noprompt -alias polaris-listener -file /in/tls.pem >/dev/null 2>&1; } &&
+     JAVA_OPTS="$JAVA_OPTS -Djavax.net.ssl.trustStore=/tmp/cacerts -Djavax.net.ssl.trustStorePassword=changeit" exec /w/bin/polaris-eudi-issuer-wallet "$@"' \
     wallet "$@" > "$log" 2>&1 || true
 }
 
@@ -233,15 +254,26 @@ expect() {  # $1 label, $2 file, $3 pattern that must appear
 
 echo "== issuance"
 wallet issue.log issue https://localhost/pid-issuer /in/wallet-provider-key.pem /in/wallet-provider.pem \
-  http://haproxy/wallet-provider/status-list /in/credential.txt /in/holder-key.json
+  http://haproxy/wallet-provider/status-list /out/credential.txt /out/holder-key.json
 expect "the issuer issued a PID" issue.log '^ISSUED '
 grep -E '^(authorized|ISSUED|REFUSED)' issue.log | sed 's/^/        /' || true
+# The host copies what the wallet wrote out of OUT, and the wallet's later runs read it from IN.
+if [ -s "$OUT/credential.txt" ]; then
+  install -m 0644 "$OUT/credential.txt" credential.txt
+  install -m 0644 "$OUT/holder-key.json" holder-key.json
+  install -m 0644 credential.txt "$IN/credential.txt"
+  install -m 0644 holder-key.json "$IN/holder-key.json"
+fi
 [ -s credential.txt ] || { echo "RESULT: FAILED (no credential; see $WORK/issue.log)"; exit 1; }
 
 # What the issuer signed, and the trust anchor the verifier is given: the root of the test PKI in
 # the issuer's own keystore, which the issuer leaves out of the credential's x5c.
-docker run --rm -v "$WORK/upstream/docker-compose/pid-issuer":/k:ro -v "$WORK":/out "$IMAGE" \
+# The export container gets the issuer's keystore read-only and an empty directory of its own. Like the build, it drops every
+# capability but DAC_OVERRIDE.
+KOUT=$(mktemp -d "$RUN/kout.XXXXXX") || exit 2
+docker run --rm --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$WORK/upstream/docker-compose/pid-issuer":/k:ro -v "$KOUT":/out "$IMAGE" \
   keytool -exportcert -rfc -keystore /k/issuer-keys.jks -storepass keys -alias "issuance root" -file /out/issuer-ca.pem >/dev/null 2>&1
+install -m 0644 "$KOUT/issuer-ca.pem" issuer-ca.pem || exit 2
 venv/bin/python - <<'EOF'
 import base64, json
 from cryptography import x509
@@ -286,7 +318,9 @@ EOF
 }
 
 present() {  # $1 launch URI, $2 wallet log, $3 the anchor the wallet trusts for the verifier
-  wallet "$2" present "$1" /in/credential.txt /in/holder-key.json "/in/$3"
+  install -m 0644 pki/tls.pem "$IN/tls.pem"
+  install -m 0644 "$3" "$IN/anchor.pem"
+  wallet "$2" present "$1" /in/credential.txt /in/holder-key.json /in/anchor.pem
   sleep 1  # the verifier logs its verdict after it answers
 }
 
