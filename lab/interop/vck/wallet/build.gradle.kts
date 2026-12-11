@@ -4,7 +4,7 @@
 // polaris-oid4vp. vck issues the credential too, so the verifier is the only Polaris software in
 // the exchange.
 plugins {
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
     application
 }
 
@@ -13,7 +13,7 @@ repositories { mavenCentral() }
 dependencies {
     implementation("at.asitplus.wallet:vck-openid-ktor:9.0.0")
     // vck-openid-ktor uses this engine internally; the wallet names it to hand vck its client.
-    implementation("io.ktor:ktor-client-cio:3.6.1")
+    implementation("io.ktor:ktor-client-cio:3.6.2")
 }
 
 kotlin { jvmToolchain(21) }
