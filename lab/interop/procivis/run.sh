@@ -35,7 +35,7 @@ PKG="${POLARIS_OID4VP:-polaris-oid4vp}"
 [ -e "$PKG" ] && PKG="$(cd "$PKG" && pwd)"   # a path to the tree, made absolute
 PORT="${PORT:-9484}"
 API_PORT="${API_PORT:-9485}"   # core-server's REST API, published on 127.0.0.1 only
-JOBS="${CARGO_JOBS:-4}"
+BUILD_JOBS="${CARGO_JOBS:-4}"
 CARGO_VOLUME="${CARGO_VOLUME:-polaris-procivis-cargo}"
 TARGET_VOLUME="${TARGET_VOLUME:-polaris-procivis-target}"
 CONTAINER="polaris-procivis-$PORT"
@@ -58,6 +58,7 @@ echo "work dir   $WORK"
 echo "holder     Procivis One Core $ONE_CORE_TAG ($ONE_CORE_COMMIT), built in $IMAGE"
 echo "verifier   pip install --pre $PKG"
 mkdir -p "$WORK" && cd "$WORK"
+RUN=$(mktemp -d "$WORK/run.XXXXXX") || exit 2  # what the holder's container is given, copied here
 "$PY" -m venv venv
 venv/bin/pip install -q --require-hashes -r "$HERE/../requirements.txt"
 if [ -e "$PKG" ]; then
@@ -88,16 +89,22 @@ EOF
 rm -rf one-core && mkdir one-core && tar xzf one-core.tar.gz -C one-core --strip-components 1
 BIN="core-server-$ONE_CORE_COMMIT-$(printf %s "$IMAGE" | venv/bin/python -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:12])')"
 started=$(date +%s)
-docker run --rm -v "$WORK":/work -w /work/one-core -v "$CARGO_VOLUME":/usr/local/cargo/registry \
+# The build mounts the source tree and an empty directory of its own for the binary, never WORK; the
+# host copies the binary out. It runs as the image's root (the cargo volumes are root's, and the
+# source and binary are written by it) and drops every capability but DAC_OVERRIDE (root writes directories the host user owns, which Linux refuses it otherwise); it cannot gain more.
+OUT=$(mktemp -d "$RUN/out.XXXXXX") || exit 2
+docker run --rm --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$WORK/one-core":/work/one-core -v "$OUT":/out \
+  -w /work/one-core -v "$CARGO_VOLUME":/usr/local/cargo/registry \
   -v "$CARGO_VOLUME-git":/usr/local/cargo/git -v "$TARGET_VOLUME":/target -e CARGO_TARGET_DIR=/target \
   -e APP_VERSION="$ONE_CORE_TAG" "$IMAGE" bash -c '
     if [ ! -x "/target/$0" ]; then
       cargo build --release --locked -j "$1" -p core-server && cp /target/release/core-server "/target/$0" || exit 1
     fi
-    cp "/target/$0" /work/core-server' "$BIN" "$JOBS" \
+    cp "/target/$0" /out/core-server' "$BIN" "$BUILD_JOBS" \
   > build.log 2>&1 || { tail -20 build.log; echo "the build failed; see $WORK/build.log" >&2; exit 2; }
+install -m 0755 "$OUT/core-server" "$RUN/core-server" || exit 2
 if grep -q 'Finished' build.log; then
-  echo "built      core-server in $(( $(date +%s) - started ))s (cargo -j $JOBS)"
+  echo "built      core-server in $(( $(date +%s) - started ))s (cargo -j $BUILD_JOBS)"
 else
   echo "built      core-server: the binary built by an earlier run ($TARGET_VOLUME:/$BIN)"
 fi
@@ -120,6 +127,9 @@ for protocol in ("OPENID4VCI_FINAL1", "OPENID4VCI_FINAL1_HAIP", "OPENID4VCI_FINA
 EOF
 )
 mkdir -p data
+chmod 0777 data  # the holder's one writable mount; its user is not the host's
+install -m 0644 procivis-tls.pem "$RUN/procivis-tls.pem"
+install -m 0644 procivis-tls-key.pem "$RUN/front-key.pem"  # the holder's own TLS key for procivis.test
 
 VERIFIER_PID=""
 stop_verifier() {
@@ -137,17 +147,27 @@ trap 'exit_rc=$?; stop_verifier; stop_holder; exit_trap "$exit_rc"' EXIT
 
 start_holder() {  # $1 the certificate the holder trusts for the verifier's TLS listener
   # core-server, with tls_front.py terminating TLS for its base URL (https://procivis.test, which
-  # resolves to the container itself). The holder's TLS trust is the system store: the
-  # certificate for procivis.test and the one named here, nothing else added.
+  # resolves to the container itself). The holder's TLS trust is a CA bundle in /tmp: the system
+  # roots, the certificate for procivis.test and the one named here, nothing else added.
+  #
+  # The container is given core-server, its source tree (for config/), the two certificates and the
+  # holder's own TLS key, each read-only, the walk's directory read-only, and /data, an empty
+  # directory, the one writable mount (its database). It sees nothing of WORK's venv, the
+  # verifier's pki/ or other-pki/, or the result files. Its root is read-only, it has no
+  # capabilities, no new privileges and a user other than root; the sysctl lets that user listen on
+  # 443 inside its own network namespace.
   stop_holder
+  install -m 0644 "$1" "$RUN/verifier-tls.pem"
   docker run -d --name "$CONTAINER" -p "127.0.0.1:$API_PORT:3000" "${ADD_HOST[@]}" \
-    --env-file procivis.env -v "$WORK":/work -v "$WORK/data":/data -v "$HERE":/walk:ro "$IMAGE" bash -c '
-      cp /work/procivis-tls.pem /usr/local/share/ca-certificates/procivis-tls.crt
-      cp "/work/$0" /usr/local/share/ca-certificates/verifier-tls.crt
-      update-ca-certificates >/dev/null 2>&1
-      python3 /walk/tls_front.py /work/procivis-tls.pem /work/procivis-tls-key.pem 443 3000 &
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+    --sysctl net.ipv4.ip_unprivileged_port_start=0 -e SSL_CERT_FILE=/tmp/roots.pem \
+    --env-file procivis.env -v "$RUN/core-server:/work/core-server:ro" -v "$WORK/one-core":/work/one-core:ro \
+    -v "$RUN/procivis-tls.pem:/work/procivis-tls.pem:ro" -v "$RUN/front-key.pem:/work/front-key.pem:ro" \
+    -v "$RUN/verifier-tls.pem:/work/verifier-tls.pem:ro" -v "$WORK/data":/data -v "$HERE":/walk:ro "$IMAGE" bash -c '
+      cat /etc/ssl/certs/ca-certificates.crt /work/procivis-tls.pem /work/verifier-tls.pem > /tmp/roots.pem
+      python3 /walk/tls_front.py /work/procivis-tls.pem /work/front-key.pem 443 3000 &
       cd /work/one-core && exec /work/core-server -c config/config-procivis-base.yml -c /walk/procivis.yml' \
-    "$1" >/dev/null
+    >/dev/null
   for _ in $(seq 1 120); do
     docker logs "$CONTAINER" 2>&1 | grep 'Starting server at' >/dev/null && return 0
     sleep 0.5
