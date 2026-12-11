@@ -7,7 +7,7 @@
 # The EU reference PID issuer issues one of its mso_mdoc credentials (CONFIG: its mDL,
 # org.iso.18013.5.1.mDL, by default, or its PID, eu.europa.ec.eudi.pid_mso_mdoc) to the
 # ../eudi-issuer wallet, exactly as ../eudi-issuer/run.sh runs it: this script runs that run.sh's
-# first 239 lines (the issuer stack, the wallet build, the issuance), pinned by SHA-256, against a
+# first 267 lines (the issuer stack, the wallet build, the issuance), pinned by SHA-256, against a
 # copy of ../eudi-issuer whose wallet asks for that configuration and presents with
 # wallet/src/main/kotlin/Present.kt. The wallet resolves a request from the published
 # polaris-oid4vp, builds the DeviceResponse, writes it and the OpenID4VP inputs to OUT, then sends
@@ -23,8 +23,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ISSUER="$HERE/../eudi-issuer"
-HEAD_LINES=239
-HEAD_SHA256=7ca0d79ecfe464e9a1e42133d213287c4ee8d27c9610ea590e99d19f80148cd3
+HEAD_LINES=267
+HEAD_SHA256=ce8e434ab00554303bd99853dcdd7d86f633f73d23c4e723020b6e6d81a14efa
 CONFIG="${CONFIG:-org.iso.18013.5.1.mDL}"
 case "$CONFIG" in
   org.iso.18013.5.1.mDL) MDOC_DOCTYPE=org.iso.18013.5.1.mDL; MDOC_NS=org.iso.18013.5.1 ;;
@@ -88,8 +88,13 @@ EOF
 
 echo "== presentation"
 start_verifier issuer-ca.pem verifier.log
-rm -rf capture
-wallet present.log present "$(launch_uri verifier.log)" /in/credential.txt /in/holder-key.json /in/pki/anchor.pem /in/capture
+# The wallet's container reads the listener's certificate and the anchor from IN, as run.sh's present does,
+# and writes its capture into OUT (its one writable mount), which is copied to ./capture after it.
+install -m 0644 pki/tls.pem "$IN/tls.pem"
+install -m 0644 pki/anchor.pem "$IN/anchor.pem"
+rm -rf capture "$OUT/capture"
+wallet present.log present "$(launch_uri verifier.log)" /in/credential.txt /in/holder-key.json /in/anchor.pem /out/capture
+[ ! -d "$OUT/capture" ] || cp -R "$OUT/capture" capture
 sleep 1
 stop_verifier
 grep -E '^(resolved|built|CAPTURED|DISPATCH)' present.log | sed 's/^/        /' || true
