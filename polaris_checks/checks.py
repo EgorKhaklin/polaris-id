@@ -7057,7 +7057,7 @@ def check_sbom_trivy_matches_scan(root: pathlib.Path) -> list[Finding]:
 # that pin's digest, so Dependabot's update turns this red until the workflow copy follows in the
 # same PR. A pin with no such twin is refreshed by hand: the six drills' python:3.12-alpine, one
 # digest in all six (read 2026-10-24), and curlimages/curl:8.11.1 in lab/strategy/006/alerts.sh
-# (2026-10-21). ci.yml's key-exchange probe runs alpine:3.24 at the Dockerfiles' pin and installs
+# (2026-10-21). ci.yml's key-exchange probe runs alpine:3.25 at the Dockerfiles' pin and installs
 # curl and openssl at exact versions, pinned the same day: Alpine serves one build of each package
 # per branch, so the probe fails closed when either is replaced, and is moved by hand.
 # 2026-10-28: a pin by digest alone is a pin of its repository. The observability overlay pins
@@ -16014,7 +16014,9 @@ _OVERCLAIM_PHRASES = (
 #: read it.
 _OUTWARD_SURFACES = ("README.md", "site/index.html", "MISSION.md", "CITATION.cff", "NOTICE",
                      "polaris_web/templates/landing.html", "polaris_web/templates/login.html",
-                     "polaris_web/templates/demo.html")
+                     "polaris_web/templates/demo.html",
+                     # The two docs pages that point at the certification (2026-12-10).
+                     "docs/reference/INTEROP.md", "docs/reference/SPEC-COMPLIANCE.md")
 
 
 #: The readiness ledger is where the limitation lives, so a claim must point at it.

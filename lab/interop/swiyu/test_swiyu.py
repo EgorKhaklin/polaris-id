@@ -46,6 +46,9 @@ from polaris_oid4vp.jwe import b64u_decode  # noqa: E402
 from polaris_oid4vp.verifier import Verifier  # noqa: E402
 
 PY = sys.executable
+#: The notice bash prints of a background job a signal ended ("run.sh: line 48: 34179 Terminated: 15  cloudflared ..."
+#: under 3.2, "Killed" after a KILL); a script that stops its children itself must never let one through.
+JOB_NOTICE = r"line \d+: +\d+ +(Terminated|Killed)"
 L3_KID = "is not an absolute URL of"  # _check_kid's own message
 L3_DID = "is not a did:webvh DID on the registry host"  # _check_did's own message
 
@@ -1385,6 +1388,20 @@ def default_sigint():
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
 
+def group_processes(pgid):
+    """The processes in one process group, one `pid stat args` line each, as ps prints them; or why they could not be read."""
+    try:
+        done = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat=,args="], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return "(ps could not run: %s)" % exc
+    rows = []
+    for line in done.stdout.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) >= 3 and parts[1] == str(pgid):
+            rows.append(" ".join(parts[:1] + parts[2:]))
+    return "\n".join(rows) if rows else "(no process left in group %s; ps exit %s)" % (pgid, done.returncode)
+
+
 class ScriptBase(unittest.TestCase):
     """The owner's scripts, run with fake curl, docker, shasum and cloudflared first on PATH. The fakes
     record their arguments and answer from files; the real tools are never reached."""
@@ -1440,6 +1457,15 @@ class ScriptBase(unittest.TestCase):
         except (ProcessLookupError, PermissionError):
             pass
         proc.wait()
+
+    def wait_or_show(self, proc, timeout):
+        """proc.wait(timeout), but a script that has not stopped fails the test with what it printed and what its process
+        group still runs, read before anything is killed, so a hang says where the script stopped."""
+        try:
+            return proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.fail("%s did not stop within %s s.\nWhat it printed:\n%s\nWhat its process group still runs:\n%s"
+                      % (" ".join(map(str, proc.args)), timeout, self.out.read_text(), group_processes(proc.pid)))
 
     def calls(self, tool):
         path = self.stub / (tool + ".calls")
@@ -1849,6 +1875,33 @@ class FailedRequestTests(ScriptBase):
         self.assertEqual(self.calls("docker"), [])
 
 
+class WaitOrShowTests(ScriptBase):
+    def test_a_script_that_does_not_stop_fails_with_its_output_and_what_still_runs(self):
+        """The timeout's message carries the script's own output and its group's live processes, so a hang in CI says
+        where the script stopped; a script that stops in time returns its status."""
+        with open(self.out, "w") as log:
+            proc = subprocess.Popen(["bash", "-c", "echo printed-$((40 + 2))-before-the-hang; sleep 47 & wait"], stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                deadline = time.time() + 10
+                while "printed-42-before-the-hang" not in self.out.read_text() and time.time() < deadline:
+                    time.sleep(0.05)
+                with self.assertRaises(AssertionError) as caught:
+                    self.wait_or_show(proc, 1)
+            finally:
+                self.stop_group(proc)
+        message = str(caught.exception)
+        self.assertIn("did not stop within 1 s", message)
+        self.assertIn("printed-42-before-the-hang", message)  # what it printed; its command line spells it otherwise
+        self.assertRegex(message, r"(?m)^\d+ \S+ sleep 47$")
+        with open(self.out, "w") as log:
+            proc = subprocess.Popen(["bash", "-c", "exit 3"], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            self.assertEqual(self.wait_or_show(proc, 10), 3)
+
+    def test_an_empty_group_says_so(self):
+        self.assertRegex(group_processes(2 ** 22 + 12345), r"^\(no process left in group \d+; ps exit \d+\)$")
+
+
 class RunScriptTests(ScriptBase):
     def prepare(self):
         self.w = F.World()
@@ -1908,8 +1961,10 @@ class RunScriptTests(ScriptBase):
             self.assertNotIn("request_uri_method", text)
             if during:
                 during(text)
+            sent = time.time()
             os.kill(proc.pid, sig)
-            status_ = proc.wait(timeout=30)
+            status_ = self.wait_or_show(proc, 30)
+            took = time.time() - sent
             left = [name for name, pid in (("tunnel", tunnel), ("verifier", verifier)) if self.alive(pid)]
         finally:
             # whatever the script left (and the script itself, if it did not stop) goes with its process group
@@ -1920,6 +1975,8 @@ class RunScriptTests(ScriptBase):
             proc.wait()
             self.log.close()
         self.assertEqual(status_, expected)
+        self.assertLess(took, 4, "children that end on their TERM were held for the KILL grace")
+        self.assertNotRegex(self.out.read_text(), JOB_NOTICE)
         self.assertEqual(left, [], "left running after the script stopped")
         self.assertEqual(os.listdir(self.tmp), [], "the tunnel log was not deleted")
         self.assertEqual(os.listdir(self.home), [])
@@ -1994,7 +2051,7 @@ class RunScriptTests(ScriptBase):
         self.env["BASH_ENV"] = str(bash_env)
         proc = self.start(str(self.key), "A", "1.19.0-test")
         try:
-            status_ = proc.wait(timeout=60)
+            status_ = self.wait_or_show(proc, 60)
             text = self.out.read_text()
             tunnel = int(text.split("tunnel=")[1].split()[0])
             verifier = int(text.split("verifier=")[1].split()[0])
@@ -2011,6 +2068,40 @@ class RunScriptTests(ScriptBase):
         self.assertEqual(left, [], "left running after the script stopped")
         self.assertEqual(os.listdir(self.tmp), [], "the tunnel log was not deleted")
         self.assertNotIn("done", text.splitlines())
+
+    def test_run_sh_stops_a_verifier_that_never_ends_on_its_term(self):
+        """A TERM can be lost (bash 3.2 drops one that lands while the child is still being forked), and a verifier that
+        never ends on it must not hold run.sh in its wait: cleanup gives it the grace, then KILL. The stand-in here ignores
+        TERM outright, so every run takes that path."""
+        self.prepare()
+        deaf = pathlib.Path(self.root.name) / "verifier-ignores-term"
+        deaf.write_text("#!/bin/bash\ntrap '' TERM\necho \"verifier stand-in: ignoring TERM\"\nwhile :; do sleep 1; done\n")
+        os.chmod(deaf, 0o755)
+        self.env["PYTHON"] = str(deaf)
+        proc = self.start(str(self.key), "A", "1.19.0-test")
+        try:
+            self.wait_for("verifier stand-in: ignoring TERM")
+            self.wait_for("pids: ")
+            text = self.out.read_text()
+            verifier = int(text.split("verifier=")[1].split()[0])
+            sent = time.time()
+            os.kill(proc.pid, signal.SIGTERM)
+            status_ = self.wait_or_show(proc, 30)
+            took = time.time() - sent
+            left = self.alive(verifier)
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            proc.wait()
+            self.log.close()
+        self.assertEqual(status_, 143, self.out.read_text())
+        self.assertFalse(left, "the verifier still ran after run.sh stopped")
+        self.assertGreaterEqual(took, 4, "it was sent KILL without its grace")  # TERM first, 5 s, then KILL
+        self.assertLess(took, 20)
+        self.assertNotRegex(self.out.read_text(), JOB_NOTICE)
+        self.assertEqual(os.listdir(self.tmp), [], "the tunnel log was not deleted")
 
     def test_run_sh_prints_done_and_exits_0_when_the_verifier_exits_0(self):
         """A verifier that exits 0 (a counted presentation) makes done run.sh's last line and 0 its exit status."""

@@ -8,11 +8,11 @@ Anything the author ran against the author's own code belongs in the last sectio
 
 | Noun | State |
 |---|---|
-| Wallets | 8 unmodified wallets presented to `polaris-oid4vp` and were accepted, and 8 more implementations (six libraries or services under a wallet or harness built here; an adapter and a testing tool whose test issuer was replaced); 2 received wallet copies from the product; the AltID test app (iOS) presented an mdoc proof of age to the lab mdoc verifier, 2026-11-13; Multipaz Wallet (Android, its Dev flavor) presented a self-signed mDL to `polaris-oid4vp`'s experimental `mso_mdoc` mode, built from main, 2026-11-22; Google Wallet (Android, in its sandbox environment) presented its test ID pass over the Digital Credentials API to `polaris-oid4vp` 1.4.0's experimental mode, 2026-11-27 |
+| Wallets | 8 unmodified wallets presented to `polaris-oid4vp` and were accepted, and 8 more implementations (six libraries or services under a wallet or harness built here; an adapter and a testing tool whose test issuer was replaced); 2 received wallet copies from the product; the reference `sd-jwt` library checked a product wallet copy (run by the author, 2026-10-02); the AltID test app (iOS) presented an mdoc proof of age to the lab mdoc verifier, 2026-11-13; Multipaz Wallet (Android, its Dev flavor) presented a self-signed mDL to `polaris-oid4vp`'s experimental `mso_mdoc` mode, built from main, 2026-11-22; Google Wallet (Android, in its sandbox environment) presented its test ID pass over the Digital Credentials API to `polaris-oid4vp` 1.4.0's experimental mode, 2026-11-27 |
 | Conformance profile | `polaris-oid4vp 1.0.0rc7` OpenID Certified to OID4VP 1.0 + HAIP 1.0 Verifier, 2026-09-24 |
 | Outside test corpus | Wycheproof ML-DSA-65 verify vectors, 58 of 58, every push; the Token Status List draft's vectors and signed example, all decided (lab walk, 2026-10-04) |
 | Public distribution | all four packages on PyPI and npm since 2026-09-15 |
-| External relying party / operator | Operator, in test: IDFoundry/OID4VCgo's CI runs polaris-oid4vp, daily and per release, since 2026-10-11; four national wallet sandboxes, 2026-11-02 to 2026-11-12 (below). |
+| External relying party / operator | Operator, in test: IDFoundry/OID4VCgo's CI runs polaris-oid4vp, daily, since 2026-10-11; four national wallet sandboxes, 2026-11-02 to 2026-11-12 (below). |
 | Use | 8 outside projects: OID4VCgo's CI runs polaris-oid4vp since 2026-10-11, and this repository's negative vectors against its own verifier since 2026-10-16; since 2026-10-28, 20 of this repository's SD-JWT VC negative vectors are externally exercised in vouchkit's CI, against its verifier; since 2026-11-13, 25 are in openwallet-foundation-labs/identity-common-ts's CI, against its `@sd-jwt/sd-jwt-vc` verifier; since 2026-11-15, 54 of this repository's negative vectors (SD-JWT VC and mdoc) are externally exercised in openeudi/openid4vp's CI, against its verifier, and 55 since 2026-11-24; since 2026-11-17, Iya CyberSecurity Solutions' id-proto-debugger runs polaris-oid4vp v1.1.0's published image, copied into their own registry mirror, as the verifier in its scheduled test workflow; LimogiAI's VerySafe EUDI Verifier runs the negative vectors in its CI on every change, pinned to commit b690d210 (moved from bc00d68d on 2026-12-02; LimogiAI's written confirmation, 2026-12-02); on 2026-11-13, Neil Berkman (Xuku LLC) reported that Attesto 2.17.0 refuses all 66 negative vectors of 0.4.0, the seven status-list cases by its status-list check; since 2026-11-22, cre8/rp-conformance's relying-party test catalogue carries 16 faults made from this repository's negative vectors; since 2026-11-30, 30 of this repository's SD-JWT VC negative vectors are externally exercised in credo-ts's CI, against its SD-JWT VC verifier |
 | Findings from outside | 3, all fixed |
 
@@ -84,9 +84,16 @@ jurisdiction. Credo fetched the
 status list on receipt; walt.id did not. Evidence: [lab/strategy/005/STEP5.md](strategy/005/STEP5.md),
 [STEP6.md](strategy/005/STEP6.md); `product/run.py` and `product/present.py` reproduce both.
 
+**The issuing side, by the reference library, 2026-10-02.** `sd-jwt` 0.10.4 (PyPI), the
+implementation maintained by the SD-JWT specification's editor, checked the issuer signature and
+every disclosure digest of a wallet copy the product issued (ES256 `dc+sd-jwt`, a TEST agency
+chain), in a virtual environment holding no code from this repository, and returned its five
+claims. It refused a flipped signature byte and did not report the changed value. Run by the
+author: [lab/interop/sd-jwt-ref](interop/sd-jwt-ref/README.md).
+
 **OID4VCgo changed after a report from here, 2026-09-30.** Its harness accepted any verifier TLS
-certificate without saying so; reported as [issue 312](https://github.com/IDFoundry/OID4VCgo/issues/312),
-its author shipped v0.22.0 the same day ([PR 314](https://github.com/IDFoundry/OID4VCgo/pull/314)):
+certificate without saying so; reported as [issue 312](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/issues/312),
+its author shipped v0.22.0 the same day (PR 314):
 a startup warning, an optional check of the verifier's request-object chain against configured
 anchors, and a README section on what a passing run shows. Its author closed the issue as fixed on
 2026-10-01 and shipped v0.23.0, which also holds the verifier's leaf to HAIP 1.0 section 5. The
@@ -177,6 +184,12 @@ reporter. 0.24.1, on npm since 2026-10-30, is patched, and the fix is upstream c
 [260114a5](https://github.com/openwallet-foundation-labs/identity-common-ts/commit/260114a597a9d585f42fc6609c8fbe4b0253dbbd),
 whose author line reads Egor Khaklin.
 
+**Authlete merged a fix from here, 2026-10-31.** Authlete's `sd-jwt` library merged
+[PR 18](https://github.com/authlete/sd-jwt/pull/18), "[bugfix] The unreferenced-disclosure check
+should use the hash algorithm of _sd_alg" (faa8c93c), whose author line reads Egor Khaklin, on
+2026-10-31. It fixes [issue 17](https://github.com/authlete/sd-jwt/issues/17), "SDObjectDecoder
+rejects valid SHA-384/SHA-512 disclosures in 1.10", and was tagged `sd-jwt-1.11` the same day.
+
 **Multipaz changed after a report from here, 2026-11-23.** The OpenWallet Foundation's Multipaz
 project published
 [GHSA-7vcm-wwvf-7v9x](https://github.com/openwallet-foundation/multipaz/security/advisories/GHSA-7vcm-wwvf-7v9x)
@@ -249,8 +262,8 @@ Multipaz's adopters list. A listing is not use either.
 
 ### External relying party / operator
 
-Operator, in test: IDFoundry/OID4VCgo's CI runs polaris-oid4vp, daily and per release, since
-2026-10-11 (see Use).
+Operator, in test: IDFoundry/OID4VCgo's CI runs polaris-oid4vp, daily, since 2026-10-11 (see
+Use).
 
 National wallet sandboxes. Each row is the authority's own act toward Polaris, in its written
 message to the project, or a run in its sandbox that the authority agreed to have recorded, in
@@ -258,9 +271,9 @@ the words it agreed to.
 
 | Date | Authority | Act | Evidence |
 |---|---|---|---|
-| 2026-11-02 | Germany's EUDI wallet sandbox | accepted Polaris's use case | |
+| 2026-11-02 | Germany's EUDI wallet sandbox | accepted Polaris's use case | a written message to the project, not public |
 | 2026-11-05 | Norway's Digdir | registered Polaris as a relying party in its national wallet sandbox and issued its access certificate | the access certificate it issued, subject CN=Polaris verifier |
-| 2026-11-06 | Taiwan's Ministry of Digital Affairs | opened issuer and verifier accounts for Polaris in its digital wallet sandbox | |
+| 2026-11-06 | Taiwan's Ministry of Digital Affairs | opened issuer and verifier accounts for Polaris in its digital wallet sandbox | a written message to the project, not public |
 | 2026-11-12 | Denmark's Agency for Digital Government | opened AltID test environment access for Polaris | [the run on its test app, 2026-11-13](interop/altid/README.md) |
 | | Germany's EUDI wallet sandbox | polaris-oid4vp completed a presentation with the closed beta of the National EUDI Wallet in the sandbox, with test data | |
 
@@ -269,28 +282,28 @@ the words it agreed to.
     Outside projects running it:   8 (IDFoundry/OID4VCgo's CI, since 2026-10-11; vouchkit/vouchkit's CI, since 2026-10-28; openwallet-foundation-labs/identity-common-ts's CI, since 2026-11-13; openeudi/openid4vp's CI, since 2026-11-15; rcbj/id-proto-debugger's CI, since 2026-11-17; LimogiAI's VerySafe EUDI Verifier's CI, confirmed 2026-11-21; cre8/rp-conformance's CI, since 2026-11-22; digital-credential-frameworks/credo-ts's CI, since 2026-11-30)
 
 1. 2026-10-11: IDFoundry/OID4VCgo (maintainer osanderson) added
-   [polaris-interop.yml](https://github.com/IDFoundry/OID4VCgo/blob/main/.github/workflows/polaris-interop.yml):
-   on a GitHub-hosted runner with a read-only token, it builds polaris-oid4vp from this repository's
-   source pinned at `84a805ff` and runs `lab/interop/oid4vcgo/run.sh` against its
-   `conformance-wallet-vp`, daily and on each release. Its first run
-   ([38117001474](https://github.com/IDFoundry/OID4VCgo/actions/runs/38117001474)): OID4VCgo v0.39.0
-   against polaris-oid4vp 1.0.0rc20, the presentation accepted and all four controls refused, as
-   [their comment on #312](https://github.com/IDFoundry/OID4VCgo/issues/312#issuecomment-6106407596)
-   reports.
+   [polaris-interop.yml](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/blob/main/.github/workflows/polaris-interop.yml) (an archived copy):
+   with a read-only token, it builds polaris-oid4vp from this repository's source pinned at
+   `84a805ff` and runs `lab/interop/oid4vcgo/run.sh` against its `conformance-wallet-vp`, daily.
+   Its first run (GitHub Actions run 38117001474): OID4VCgo v0.39.0 against polaris-oid4vp
+   1.0.0rc20, the presentation accepted and all four controls refused, as
+   [their comment on #312](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/issues/312#issuecomment-6106407596)
+   reports. The project's home is now [gitlab.com/idfoundry/oid4vcgo](https://gitlab.com/idfoundry/oid4vcgo), where the
+   same walk is the CI job `interop-polaris`, on a schedule and on its merge requests; the newest,
+   2026-12-09 ([job 18788773661](https://gitlab.com/idfoundry/oid4vcgo/-/jobs/18788773661)): accepted, and every control refused.
 2. 2026-10-16 and 2026-10-28: OID4VCgo's CI runs this repository's negative vectors against its own
    verifier package, on each push to main and on pull requests
-   ([polaris-vectors.yml](https://github.com/IDFoundry/OID4VCgo/blob/main/.github/workflows/polaris-vectors.yml)),
+   ([polaris-vectors.yml](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/blob/main/.github/workflows/polaris-vectors.yml), an archived copy),
    reading each file at a pinned commit and checking its SHA-256: `vectors.json` (SD-JWT VC) since
-   [PR 624](https://github.com/IDFoundry/OID4VCgo/pull/624), merged 2026-10-16, and
-   `mdoc-vectors.json` (mso_mdoc) since [PR 745](https://github.com/IDFoundry/OID4VCgo/pull/745),
-   merged 2026-10-28. Both were opened from here and merged by the maintainer. The maintainer's own
-   [PR 750](https://github.com/IDFoundry/OID4VCgo/pull/750) (merged 2026-10-28, 8485b535) requires
-   each control to be accepted and each mdoc refusal to carry a `Reason` of its vector's layer. The
-   first run on main after it ([40735536223](https://github.com/IDFoundry/OID4VCgo/actions/runs/40735536223))
-   passed both jobs. On 2026-11-23 the mdoc job moved to `mdoc-vectors.json` 0.3.0
-   ([PR 1155](https://github.com/IDFoundry/OID4VCgo/pull/1155), opened from here and merged by the maintainer,
-   82c264cb): all 34 vectors pass, 32 repaired twins are accepted and none fails. The run on that merge
-   commit ([45157654722](https://github.com/IDFoundry/OID4VCgo/actions/runs/45157654722)) passed.
+   PR 624, merged 2026-10-16, and `mdoc-vectors.json` (mso_mdoc) since PR 745, merged 2026-10-28.
+   Both were opened from here and merged by the maintainer. The maintainer's own PR 750 (merged
+   2026-10-28, 8485b535) requires each control to be accepted and each mdoc refusal to carry a
+   `Reason` of its vector's layer. The first run on main after it (GitHub Actions run 40735536223)
+   passed both jobs. On 2026-11-23 the mdoc job moved to `mdoc-vectors.json` 0.3.0 (PR 1155, opened
+   from here and merged by the maintainer, 82c264cb): all 34 vectors pass, 32 repaired twins are
+   accepted and none fails. The run on that merge commit (GitHub Actions run 45157654722) passed. On
+   GitLab the same jobs run on each push to main; the newest read, 2026-12-10
+   ([pipeline 3178606291](https://gitlab.com/idfoundry/oid4vcgo/-/pipelines/3178606291), polaris-vectors and polaris-mdoc-vectors), passed.
 3. 2026-10-28: 20 of this repository's SD-JWT VC negative vectors are externally exercised in
    vouchkit/vouchkit's CI, against its verifier, on each push to main and on pull requests;
    vouchkit's CI reads a copy of the file from a pinned commit and checks its SHA-256, since [PR 17](https://github.com/vouchkit/vouchkit/pull/17),

@@ -1392,7 +1392,7 @@ docker() {
       "run --rm")
         case "$*" in
           *"--pull=never "*polaris-postgres:prod*) ;;
-          *"--pull=missing "*alpine:3.24@sha256:*)
+          *"--pull=missing "*alpine:3.25@sha256:*)
             [ -z "${STUB_PULL_FAILS:-}" ] || { echo "docker: toomanyrequests: You have reached your unauthenticated pull rate limit" >&2; return 125; } ;;
           *) echo "unexpected docker run $*" >&2; return 99 ;;
         esac

@@ -3563,22 +3563,22 @@ def test_supply_chain_pins_holds_every_script_pin_to_the_dependabot_pin(tmp_path
     assert base.level == "OK", f"must PASS on the real tree's copy: {base.message}"
     deploy = tmp_path / "scripts/polaris-deploy.sh"
     good = deploy.read_text()
-    pin = "alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
-    assert good.count(pin) == 2, "the fixture drifted: polaris-deploy.sh no longer pins alpine:3.24 twice"
-    deploy.write_text(good.replace(pin, f"alpine:3.24@sha256:{'d' * 64}", 1))
+    pin = "alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
+    assert good.count(pin) == 2, "the fixture drifted: polaris-deploy.sh no longer pins alpine:3.25 twice"
+    deploy.write_text(good.replace(pin, f"alpine:3.25@sha256:{'d' * 64}", 1))
     found = checks.check_supply_chain_pins(tmp_path)[0]
-    assert found.level == "FAIL" and ("scripts/polaris-deploy.sh:289 pins alpine:3.24 at dddddddddddd, but "
-                                      "polaris_web/Dockerfile.etcd pins it at f59abe656b69") in found.message, \
+    assert found.level == "FAIL" and ("scripts/polaris-deploy.sh:289 pins alpine:3.25 at dddddddddddd, but "
+                                      "polaris_web/Dockerfile.etcd pins it at 694479177966") in found.message, \
         f"must FAIL, naming both files, on a script no workflow calls: {found.message}"
     deploy.write_text(good)
     # As a ${VAR:-...} default the same; a comment is not a pin, and a tag no manifest Dependabot
     # reads pins is refreshed by hand.
     script = tmp_path / "lab/zz-fixture.sh"
-    script.write_text('#!/usr/bin/env bash\nIMG="${IMG:-docker.io/library/alpine:3.24@sha256:' + "e" * 64 + '}"\n')
+    script.write_text('#!/usr/bin/env bash\nIMG="${IMG:-docker.io/library/alpine:3.25@sha256:' + "e" * 64 + '}"\n')
     found = checks.check_supply_chain_pins(tmp_path)[0]
-    assert found.level == "FAIL" and "lab/zz-fixture.sh:2 pins alpine:3.24 at eeeeeeeeeeee" in found.message, \
+    assert found.level == "FAIL" and "lab/zz-fixture.sh:2 pins alpine:3.25 at eeeeeeeeeeee" in found.message, \
         f"must FAIL on a pinned default naming the same image another way: {found.message}"
-    script.write_text("#!/usr/bin/env bash\n# alpine:3.24@sha256:" + "e" * 64 + "\nIMG=alpine:3.99@sha256:"
+    script.write_text("#!/usr/bin/env bash\n# alpine:3.25@sha256:" + "e" * 64 + "\nIMG=alpine:3.99@sha256:"
                       + "e" * 64 + "\n")
     found = checks.check_supply_chain_pins(tmp_path)[0]
     assert found.level == "OK", f"must PASS on a commented pin and an untwinned tag: {found.message}"
@@ -6141,8 +6141,8 @@ def test_go_builder_pin_check_discriminates(tmp_path):
     assert base.level == "OK", f"must PASS on the real tree's copy: {base.message}"
     go_image = re.search(r"(?m)^\s*GO_IMAGE: (golang:\S+)$", scan).group(1)
     assert f"GO_IMAGE {go_image.split('@')[0]} by digest" in base.message, base.message
-    # GO_IMAGE left on another golang image than the builders compile with: the #470 pin.
-    stale = "golang:1.27.2-alpine3.24@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d"
+    # GO_IMAGE left on another golang image than the builders compile with: the pin before Go 1.27.5.
+    stale = "golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
     assert stale != go_image
 
     def broken(path, old, new, expect):
@@ -11878,7 +11878,7 @@ def test_public_claims_honest_refuses_production_ready_unless_negated(tmp_path):
     # before it takes it back; the one other sentence that may say it is MISSION.md's own, pinned word for word.
     check = checks.check_public_claims_honest
     surfaces = checks._OUTWARD_SURFACES + checks._PUBLISHED_READMES + ("polaris_cli/README.md",)
-    assert len(set(surfaces)) == 14 and {"packages/polaris-oid4vp/README.md", "polaris_cli/README.md",
+    assert len(set(surfaces)) == 16 and {"packages/polaris-oid4vp/README.md", "polaris_cli/README.md",
                                          "packages/polaris-negative-vectors/README.md"} <= set(surfaces), surfaces
     PINNED = ('- The bound on what this repository may claim is\n'
               '  [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). "Production\n'
@@ -22600,9 +22600,10 @@ def test_post_quantum_claims_are_agility_check_discriminates(tmp_path):
         # v9.458: NOTICE travels further than any of these, because Apache 2.0 section 4
         # requires a redistributor to carry it. It is held to the same rule.
         (tmp_path / "NOTICE").write_text(notice)
-        # 2026-10-02: so are the pages the application serves without sign-in.
+        # 2026-10-02: so are the pages the application serves without sign-in, and (2026-12-10)
+        # the docs pages that point at the certification.
         for rel in checks._OUTWARD_SURFACES:
-            if rel.startswith("polaris_web/"):
+            if rel.startswith(("polaris_web/", "docs/")):
                 (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
                 (tmp_path / rel).write_text(pages)
 

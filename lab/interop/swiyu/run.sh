@@ -44,10 +44,20 @@ DID="$(tr -d '\n' <"$KEYDIR/did")"
 CF_LOG="$(mktemp "${TMPDIR:-/tmp}/swiyu-cf.XXXXXX")"
 CF_PID=""
 SV_PID=""
+STOP_GRACE_TENTHS=50  # how long a child has to end after its TERM, in tenths of a second, before it is sent KILL
+stop_child() {  # $1 a PID this script started: TERM, then KILL if it still runs after the grace, then reap it.
+  # A TERM can be lost (bash 3.2 drops one that lands while it is still forking the child), and a wait on a child
+  # that never ends never returns: the KILL bounds the stop.
+  local pid=$1 n=0
+  kill "$pid" 2>/dev/null || true
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt "$STOP_GRACE_TENTHS" ]; do sleep 0.1; n=$((n + 1)); done
+  kill -KILL "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+} 2>/dev/null  # also the notice bash prints of a child it reaped itself while the loop polled
 cleanup() {  # stops the tunnel and the verifier by their recorded PIDs and deletes the tunnel's log
   trap - INT TERM
-  if [ -n "$CF_PID" ]; then kill "$CF_PID" 2>/dev/null || true; wait "$CF_PID" 2>/dev/null || true; fi
-  if [ -n "$SV_PID" ]; then kill "$SV_PID" 2>/dev/null || true; wait "$SV_PID" 2>/dev/null || true; fi
+  if [ -n "$CF_PID" ]; then stop_child "$CF_PID"; fi
+  if [ -n "$SV_PID" ]; then stop_child "$SV_PID"; fi
   rm -f "$CF_LOG"
 }
 trap 'exit_rc=$?; cleanup; exit_trap "$exit_rc"' EXIT

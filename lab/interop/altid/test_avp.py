@@ -31,6 +31,9 @@ import urllib.parse
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+#: The notice bash prints of a background job a signal ended ("run_tunnel.sh: line 49: 34179 Terminated: 15  ..." under
+#: 3.2, "Killed" after a KILL); a script that stops its children itself must never let one through.
+JOB_NOTICE = r"line \d+: +\d+ +(Terminated|Killed)"
 VECTORS = os.path.join(HERE, "vectors")
 UTC = datetime.timezone.utc
 
@@ -723,6 +726,7 @@ class Tunnel(unittest.TestCase):
             stop(p)
             out, _ = p.communicate(timeout=30)
         self.assertEqual(out.rstrip("\n").split("\n")[-1], "done")
+        self.assertNotRegex(out, JOB_NOTICE)
         with open(self.env["FAKE_CF_PIDFILE"]) as f:
             cf_pid = int(f.read())
         with self.assertRaises(ProcessLookupError):
@@ -733,7 +737,14 @@ class Tunnel(unittest.TestCase):
         return p.returncode
 
     def test_term_stops_both_processes_and_deletes_the_tunnel_log(self):
-        self.assertEqual(self.stopped_by(lambda p: p.send_signal(signal.SIGTERM)), 143)
+        sent = []
+
+        def stop(p):
+            sent.append(time.time())
+            p.send_signal(signal.SIGTERM)
+
+        self.assertEqual(self.stopped_by(stop), 143)
+        self.assertLess(time.time() - sent[0], 4, "children that end on their TERM were held for the KILL grace")
 
     def test_ctrl_c_stops_both_processes_and_deletes_the_tunnel_log(self):
         # Ctrl-C signals the whole foreground group: the script and both of its children.
@@ -744,6 +755,39 @@ class Tunnel(unittest.TestCase):
         ready line says the URL it was given), and a TERM stops it and the tunnel as it stops serve.py."""
         command = lambda port: [sys.executable, "-c", self.STAND_IN, str(port), "{url}"]  # noqa: E731
         self.assertEqual(self.stopped_by(lambda p: p.send_signal(signal.SIGTERM), command), 143)
+
+    def test_a_command_that_never_ends_on_its_term_is_killed_after_the_grace(self):
+        """A TERM can be lost (bash 3.2 drops one that lands while the child is still being forked), and a child that
+        never ends on it must not hold the script in its wait: cleanup gives it the grace, then KILL. The command here
+        ignores TERM outright, so every run takes that path."""
+        deaf = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n" + self.STAND_IN
+        command = lambda port: [sys.executable, "-c", deaf, str(port), "{url}"]  # noqa: E731
+        sent = []
+
+        def stop(p):
+            sent.append(time.time())
+            p.send_signal(signal.SIGTERM)
+
+        self.assertEqual(self.stopped_by(stop, command), 143)
+        took = time.time() - sent[0]
+        self.assertGreaterEqual(took, 4, "it was sent KILL without its grace")  # TERM first, 5 s, then KILL
+        self.assertLess(took, 20)
+
+    def test_a_tunnel_that_never_ends_on_its_term_is_killed_and_reaped(self):
+        """The tunnel is the last child cleanup stops, so a KILL that is not reaped inside stop_child would surface as
+        bash's job notice after it (stopped_by refuses the notice). This cloudflared ignores TERM, as exec keeps it."""
+        with open(os.path.join(self.tmp, "bin", "cloudflared"), "w") as f:
+            f.write(FAKE_CLOUDFLARED.replace("exec sleep 600", "trap '' TERM\nexec sleep 600"))
+        sent = []
+
+        def stop(p):
+            sent.append(time.time())
+            p.send_signal(signal.SIGTERM)
+
+        self.assertEqual(self.stopped_by(stop), 143)
+        took = time.time() - sent[0]
+        self.assertGreaterEqual(took, 4, "it was sent KILL without its grace")
+        self.assertLess(took, 20)
 
 
 class WitnessResults(unittest.TestCase):

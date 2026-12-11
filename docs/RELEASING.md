@@ -181,8 +181,7 @@ Why a candidate and not 1.0.0: the contract's 90-day objective also asks for an 
 is not the author to have used the verifier. A release candidate was the number that said both
 things at once. That operator makes 1.0.0; a defect found in the candidate made the next
 candidate, which is what rc.2 was. Nothing else did. The condition was met on 2026-10-11:
-IDFoundry/OID4VCgo's CI runs polaris-oid4vp, daily and on each of its releases
-([the scoreboard](../lab/EXTERNAL-NOUNS.md#use)), and the tree and polaris-oid4vp moved to 1.0.0.
+IDFoundry/OID4VCgo's CI runs polaris-oid4vp, daily ([the scoreboard](../lab/EXTERNAL-NOUNS.md#use)), and the tree and polaris-oid4vp moved to 1.0.0.
 The other four packages keep their release candidates.
 The next candidate is cut as a release, one tag and one GitHub Release that collect every defect
 fixed since the last one, and not per fix (2026-09-26; rc.4 to rc.62 moved per fix, untagged, and

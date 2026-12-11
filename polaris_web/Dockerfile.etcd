@@ -20,7 +20,7 @@
 # The pin moves by hand to each v3.6 patch release etcd publishes; the weekly
 # image scan fails on a fixable critical CVE in the pinned release.
 # ============================================================================
-FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS compile
+FROM golang:1.27.5-alpine3.24@sha256:b06f2e2c1335c73a9a528db388690cf5190e2d93d1352bfe962ddd2cfc21b968 AS compile
 ARG ETCD_VERSION=v3.6.16
 ARG ETCD_COMMIT=0b065e61c679ea81f6862bb24c9815f7fc673966
 RUN apk add --no-cache bash git jq
@@ -117,16 +117,30 @@ RUN for m in . server etcdutl; do \
         esac; \
         (cd "$m" && go get github.com/gorilla/websocket@v1.5.4-0.20240701034025-d67f41855da4) || exit 1; \
     done
+# GO-2026-7051 (golang.org/x/net/idna, excessive CPU in IDNA processing) and GO-2026-7052
+# (golang.org/x/net/http2, excessive CPU when forwarding many trailers) are fixed in x/net v0.64.0,
+# which requires golang.org/x/crypto v0.60.0; etcd v3.6.16 requires v0.61.0 in its root, server,
+# etcdutl and etcdctl modules, and no etcd release requires v0.64.0 yet. Each is raised as compress
+# is above. Drop this step at the first etcd 3.6 release that requires x/net v0.64.0 or later; the
+# build fails if ETCD_VERSION moves to such a release while this step remains.
+RUN for m in . server etcdutl etcdctl; do \
+        v=$(cd "$m" && go list -m -f '{{.Version}}' golang.org/x/net) && [ -n "$v" ] || exit 1; \
+        case "$v" in \
+            v0.[0-5][0-9].*|v0.6[0-3].*) ;; \
+            *) echo "$m requires golang.org/x/net $v: drop this step" >&2; exit 1 ;; \
+        esac; \
+        (cd "$m" && go get golang.org/x/net@v0.64.0) || exit 1; \
+    done
 RUN CGO_ENABLED=0 ./scripts/build.sh
 # etcd v3.6.16's go.mod requires only go 1.26.0, so an older Go here would compile it without
-# complaint: fail the build unless both binaries report go1.27.4 or a later release (Go 1.27.0
-# to 1.27.2 lack the crypto/x509 fix for CVE-2026-111943 that 1.27.3 carries, and Go 1.27.0 to
-# 1.27.3 lack the net/http fix for CVE-2026-97054 (GO-2026-6859) that 1.27.4 carries).
+# complaint: fail the build unless both binaries report go1.27.5 or a later release (Go 1.27.0
+# to 1.27.4 lack the standard library fixes for GO-2026-7037, 7038, 7039, 7049, 7051 and 7052
+# that 1.27.5 carries).
 RUN for b in bin/etcd bin/etcdctl; do \
         v=$(go version "$b" | sed 's/^.*: go//'); \
         case "$v" in \
-            1.27.[4-9]|1.27.[1-9][0-9]|1.2[89].[0-9]*|1.[3-9][0-9].[0-9]*) echo "$b: go$v" ;; \
-            *) echo "$b reports go$v, older than go1.27.4" >&2; exit 1 ;; \
+            1.27.[5-9]|1.27.[1-9][0-9]|1.2[89].[0-9]*|1.[3-9][0-9].[0-9]*) echo "$b: go$v" ;; \
+            *) echo "$b reports go$v, older than go1.27.5" >&2; exit 1 ;; \
         esac; \
     done
 # etcd links compress v1.20.2 and no other version; etcdctl links none or the same.
@@ -141,7 +155,8 @@ RUN go version -m bin/etcd | awk '$1 == "dep" && $2 == "github.com/klauspost/com
 # none or the same.
 RUN for want in "go.opentelemetry.io/otel v1.47.0" "go.opentelemetry.io/otel/trace v1.47.0" \
             "go.opentelemetry.io/otel/sdk v1.47.0" \
-            "github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4"; do \
+            "github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4" \
+            "golang.org/x/net v0.64.0"; do \
         mod=${want% *}; ver=${want#* }; \
         go version -m bin/etcd | awk -v m="$mod" -v v="$ver" '$1 == "dep" && $2 == m && $3 == v {n++} \
             END {exit n == 1 ? 0 : 1}' \
@@ -151,6 +166,10 @@ RUN for want in "go.opentelemetry.io/otel v1.47.0" "go.opentelemetry.io/otel/tra
             [ -z "$bad" ] || { printf '%s\n' "$bad" >&2; echo "$b links another $mod" >&2; exit 1; }; \
         done; \
     done
+# etcdctl links x/net as well, so it must link v0.64.0 too, not merely no other version.
+RUN go version -m bin/etcdctl | awk '$1 == "dep" && $2 == "golang.org/x/net" && $3 == "v0.64.0" {n++} \
+        END {exit n == 1 ? 0 : 1}' \
+        || { echo "bin/etcdctl does not link golang.org/x/net v0.64.0" >&2; exit 1; }
 # Every module in both binaries carries a version, and none is replaced.
 RUN for b in bin/etcd bin/etcdctl; do \
         info=$(go version -m "$b") && [ -n "$info" ] || exit 1; \
@@ -160,7 +179,7 @@ RUN for b in bin/etcd bin/etcdctl; do \
         printf '%s\n' "$info" | grep 'go\.etcd\.io/etcd/'; \
     done
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 LABEL org.opencontainers.image.title="Polaris (etcd)"
 LABEL org.opencontainers.image.description="etcd for the Polaris HA profile: Patroni's leader lease and cluster state"
 LABEL org.opencontainers.image.source="https://github.com/EgorKhaklin/polaris-id"

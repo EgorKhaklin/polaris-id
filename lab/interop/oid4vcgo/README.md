@@ -1,7 +1,7 @@
 # OID4VCgo (holder) → polaris-oid4vp
 
 OID4VCgo's own OpenID4VP wallet, `cmd/conformance-wallet-vp` from
-[github.com/idfoundry/oid4vcgo](https://github.com/IDFoundry/OID4VCgo) (Go, MIT, by Oscar
+[gitlab.com/idfoundry/oid4vcgo](https://gitlab.com/idfoundry/oid4vcgo) (Go, MIT, by Oscar
 Sanderson), presents an SD-JWT VC over OpenID4VP 1.0 `direct_post.jwt` to `polaris-oid4vp`. It is
 the binary its author wrote to run the OpenID Foundation's wallet test plan, run unmodified. It
 shares no code with walt.id, Credo or eudi-dev: a fourth language stack and JOSE implementation.
@@ -32,8 +32,8 @@ page for the person holding the phone. walt.id, Credo and eudi-dev never followe
 ## v0.22.0: the wallet checks the verifier's chain (2026-09-30)
 
 We reported to OID4VCgo that the harness accepted any verifier TLS certificate without saying so
-([issue 312](https://github.com/IDFoundry/OID4VCgo/issues/312)). Its author answered the same day
-with v0.22.0 ([PR 314](https://github.com/IDFoundry/OID4VCgo/pull/314)):
+([issue 312](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/issues/312)). Its author answered the same day
+with v0.22.0 (PR 314):
 
 - the harness logs `WARNING: this harness does not verify the Verifier's TLS certificate` when it
   starts;
@@ -105,7 +105,7 @@ and 8443 (`PORT`, `WALLET_PORT`).
 ## A wallet before its release
 
 OID4VCgo runs this script in its own CI, and asked to run it on a pull request before a release
-([issue 312](https://github.com/IDFoundry/OID4VCgo/issues/312)). The wallet comes from one of
+([issue 312](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/issues/312)). The wallet comes from one of
 three inputs:
 
 | | The wallet | Example |
