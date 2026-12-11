@@ -14,8 +14,9 @@ name `acme_server`, and `on_demand` (under which a client's SNI picks the names 
 signs, which the study did not exercise), as what voids them.
 
 This test fails when a shipped configuration gains either directive or imports a file it does not
-read, when Dockerfile.caddy compiles a Caddy release other than 2.11.9, and when a statement stops
-naming the configurations, the directives, the Caddy release and its re-evaluation trigger.
+read, when Dockerfile.caddy compiles a Caddy release other than 2.11.9 or a plugin set other than
+the one the study built (caddy-ratelimit v0.1.0), and when a statement stops naming the
+configurations, the directives, the Caddy release and its re-evaluation trigger.
 """
 import json
 import pathlib
@@ -33,13 +34,16 @@ RULED_OUT = ("acme_server", "on_demand")
 #: The Caddy release the statements studied, and the file whose compile image names it.
 CADDY_VERSION = "2.11.9"
 DOCKERFILE = "polaris_web/Dockerfile.caddy"
+#: The plugins the study's build compiled in (xcaddy --with): its package graph, and so the statement
+#: that no package outside smallstep's acme and authority reaches go-jose v3, holds for these alone.
+PLUGINS = ("github.com/mholt/caddy-ratelimit@v0.1.0",)
 IDS = ("GO-2026-6810", "GO-2026-6811", "GO-2026-6812", "GO-2026-6813")
 PRODUCT = "pkg:oci/polaris-caddy?repository_url=ghcr.io/egorkhaklin/polaris-caddy"
 
 
 def premise_problems(root):
     """Each shipped configuration that is missing, uses a ruled-out directive or imports a file this
-    test does not read, and a compile image other than the Caddy release studied, as text."""
+    test does not read, and a compile image or plugin set other than the build studied, as text."""
     out = []
     image = pathlib.Path(root) / DOCKERFILE
     lines = image.read_text().splitlines() if image.is_file() else []
@@ -51,6 +55,11 @@ def premise_problems(root):
         n, version = froms[0]
         out.append(f"{DOCKERFILE}:{n}: compiles Caddy {version}, but the go-jose v3 statements in "
                    f"vex.openvex.json answer for Caddy {CADDY_VERSION}: re-run the reachability study")
+    plugins = [m.group(1) for line in lines
+               for m in re.finditer(r"(?<![\w-])--with(?:\s+|=)(\S+)", line.split("#", 1)[0])]
+    if sorted(plugins) != sorted(PLUGINS):
+        out.append(f"{DOCKERFILE}: compiles the plugins {plugins or 'none'}, but the go-jose v3 statements in "
+                   f"vex.openvex.json were measured with {list(PLUGINS)}: re-run the reachability study")
     for rel in SHIPPED:
         path = pathlib.Path(root) / rel
         if not path.is_file():
@@ -137,7 +146,34 @@ class CaddyVexPremise(unittest.TestCase):
             self.assertTrue(found[0].startswith(DOCKERFILE + ":"), found[0])
             self.assertIn("2.12.0", found[0])
             path.write_text("FROM alpine:3.24\n")
-            self.assertEqual(len(premise_problems(tmp)), 1)
+            found = premise_problems(tmp)
+            self.assertEqual(len(found), 2, found)
+            self.assertIn("0 Caddy compile images", found[0])
+            self.assertIn("compiles the plugins none", found[1])
+
+    def test_another_plugin_set_in_the_compile_image_is_found(self):
+        line = "            --with github.com/mholt/caddy-ratelimit@v0.1.0 \\\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            self._copy(tmp, (*SHIPPED, DOCKERFILE))
+            path = pathlib.Path(tmp) / DOCKERFILE
+            text = path.read_text()
+            self.assertEqual(text.count(line), 1, "the study's one plugin line")
+            for planted, expect in (
+                    (text.replace(line, line + "            --with github.com/example/auth@v1.0.0 \\\n"),
+                     "github.com/example/auth@v1.0.0"),
+                    (text.replace(line, line.replace("v0.1.0", "v0.2.0")), "caddy-ratelimit@v0.2.0"),
+                    (text.replace(line, line.replace("--with ", "--with=")), None),
+                    (text.replace(line, ""), "plugins none")):
+                path.write_text(planted)
+                found = premise_problems(tmp)
+                if expect is None:   # the = spelling names the same plugin
+                    self.assertEqual(found, [], planted)
+                    continue
+                self.assertEqual(len(found), 1, found)
+                self.assertTrue(found[0].startswith(DOCKERFILE + ": compiles the plugins"), found[0])
+                self.assertIn(expect, found[0])
+            path.write_text(text.replace(line, line + "            # --with github.com/example/auth@v1.0.0\n"))
+            self.assertEqual(premise_problems(tmp), [], "a comment naming a plugin is not a use")
 
     def test_an_import_in_any_shipped_configuration_is_found(self):
         planted = {"polaris_web/Caddyfile": "    encode gzip zstd\n",
