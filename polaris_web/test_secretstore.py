@@ -4,7 +4,7 @@
 
 Every backend is exercised for real: `age` through the real age CLI with
 throwaway identities (skipped only where age is not installed; CI installs
-it), `awskms` through the real botocore wire path against the local KMS
+it and sets POLARIS_REQUIRE_AGE=1, which turns that skip into a failure), `awskms` through the real botocore wire path against the local KMS
 stand-in whose envelope cryptography is real AES-256-GCM. Rotation of the
 wrapping key is tested end to end for both, and the write-through invariant
 (`verify` against the materialized directory) is what the prod-stack CI
@@ -26,6 +26,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import secretstore as ss
 
 _AGE = shutil.which("age") is not None and shutil.which("age-keygen") is not None
+# CI installs age (scripts/ci-install-age.sh) and sets POLARIS_REQUIRE_AGE=1, so a runner where the
+# install left either tool missing fails the age backend's tests instead of skipping them.
+_REQUIRE_AGE = os.environ.get("POLARIS_REQUIRE_AGE") == "1"
 
 
 def _boto3():
@@ -147,9 +150,11 @@ class _Common:
             ss.unseal_to_memory(ss.FileBackend(), sealed)
 
 
-@unittest.skipUnless(_AGE, "age CLI not installed")
+@unittest.skipUnless(_AGE or _REQUIRE_AGE, "age CLI not installed")
 class AgeBackendTests(_Common, unittest.TestCase):
     def setUp(self):
+        if not _AGE:
+            self.fail("POLARIS_REQUIRE_AGE=1, but age or age-keygen is not on PATH")
         self.root = tempfile.mkdtemp(prefix="polaris-ss-age-")
         self.plain, self.files = _make_plain(self.root)
         self.identity, self.recipients = self._keygen("k1")

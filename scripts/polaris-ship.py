@@ -238,6 +238,18 @@ VERIFICATION = [
      ["python3 scripts/polaris-oid4vp-mutation-drill.py"],
      "the OpenID4VP verifier or its tests moved: the drill inverts its refusals"),
     (r"^scripts/polaris-.*drill\.(py|sh)$", ["the changed drill itself"], "a drill moved"),
+    # 2026-12-10: an Ubuntu 26.04 runner's apt reached no Ubuntu archive, so `apt-get install age`
+    # failed. age comes from its release through ci-install-age.sh, and every other apt install in a
+    # workflow runs only when its tool is absent; test_ci_installs holds both.
+    # 2026-12-10: vex.openvex.json says go-jose v3 runs in none of the edge configurations the image
+    # ships with; test_caddy_vex_premise fails when one of them gains a directive that says otherwise.
+    (r"^polaris_web/Caddyfile|^deploy/helm/polaris/templates/configmap-caddy\.yaml$|^vex\.openvex\.json$"
+     r"|^scripts/test_caddy_vex_premise\.py$",
+     ["cd scripts && python3 -m unittest test_caddy_vex_premise test_govulncheck_gate"],
+     "a shipped edge configuration or the VEX statements moved"),
+    (r"^scripts/ci-install-age\.sh$|^\.github/workflows/|^polaris_web/test_secretstore\.py$",
+     ["cd scripts && python3 -m unittest test_ci_installs"],
+     "a workflow's installs, the age installer or the suite that requires age moved"),
     (r"^deploy/|^polaris_web/Dockerfile|^\.github/workflows/", ["the deploy jobs in CI (helm, rolling, failover drills); nothing runs locally"], "deployment moved"),
 ]
 #: What counts as a product path. "packages/" was missing until 2026-09-19, which meant
@@ -472,7 +484,8 @@ UNSHARDED_SUITES = {
                 "test_doctor", "test_evaluate", "test_restore_schema_check", "test_sync_objects_parity",
                 "test_event_partition_migration", "test_database_settings", "test_db_state", "test_db_reference",
                 "test_pgbackrest_conf", "test_db_init", "test_dev_tunnel", "test_tree_gate",
-                "test_transparency_tools", "test_govulncheck_gate", "test_window_traffic"],
+                "test_transparency_tools", "test_govulncheck_gate", "test_window_traffic", "test_ci_installs",
+                "test_caddy_vex_premise"],
     # The standalone packages. 2026-09-17: none of these was named here, and
     # `check_local_gate_covers_ci` did not notice because it compared this list against
     # `polaris-coverage.sh` instead of against the workflow that gates the push. Nine
