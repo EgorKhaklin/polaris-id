@@ -6141,8 +6141,8 @@ def test_go_builder_pin_check_discriminates(tmp_path):
     assert base.level == "OK", f"must PASS on the real tree's copy: {base.message}"
     go_image = re.search(r"(?m)^\s*GO_IMAGE: (golang:\S+)$", scan).group(1)
     assert f"GO_IMAGE {go_image.split('@')[0]} by digest" in base.message, base.message
-    # GO_IMAGE left on another golang image than the builders compile with: the #470 pin.
-    stale = "golang:1.27.2-alpine3.24@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d"
+    # GO_IMAGE left on another golang image than the builders compile with: the pin before Go 1.27.5.
+    stale = "golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
     assert stale != go_image
 
     def broken(path, old, new, expect):
