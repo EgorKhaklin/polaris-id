@@ -6141,8 +6141,8 @@ def test_go_builder_pin_check_discriminates(tmp_path):
     assert base.level == "OK", f"must PASS on the real tree's copy: {base.message}"
     go_image = re.search(r"(?m)^\s*GO_IMAGE: (golang:\S+)$", scan).group(1)
     assert f"GO_IMAGE {go_image.split('@')[0]} by digest" in base.message, base.message
-    # GO_IMAGE left on another golang image than the builders compile with: the #470 pin.
-    stale = "golang:1.27.2-alpine3.24@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d"
+    # GO_IMAGE left on another golang image than the builders compile with: the pin before Go 1.27.5.
+    stale = "golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
     assert stale != go_image
 
     def broken(path, old, new, expect):
@@ -11878,7 +11878,7 @@ def test_public_claims_honest_refuses_production_ready_unless_negated(tmp_path):
     # before it takes it back; the one other sentence that may say it is MISSION.md's own, pinned word for word.
     check = checks.check_public_claims_honest
     surfaces = checks._OUTWARD_SURFACES + checks._PUBLISHED_READMES + ("polaris_cli/README.md",)
-    assert len(set(surfaces)) == 14 and {"packages/polaris-oid4vp/README.md", "polaris_cli/README.md",
+    assert len(set(surfaces)) == 16 and {"packages/polaris-oid4vp/README.md", "polaris_cli/README.md",
                                          "packages/polaris-negative-vectors/README.md"} <= set(surfaces), surfaces
     PINNED = ('- The bound on what this repository may claim is\n'
               '  [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). "Production\n'
@@ -22600,9 +22600,10 @@ def test_post_quantum_claims_are_agility_check_discriminates(tmp_path):
         # v9.458: NOTICE travels further than any of these, because Apache 2.0 section 4
         # requires a redistributor to carry it. It is held to the same rule.
         (tmp_path / "NOTICE").write_text(notice)
-        # 2026-10-02: so are the pages the application serves without sign-in.
+        # 2026-10-02: so are the pages the application serves without sign-in, and (2026-12-10)
+        # the docs pages that point at the certification.
         for rel in checks._OUTWARD_SURFACES:
-            if rel.startswith("polaris_web/"):
+            if rel.startswith(("polaris_web/", "docs/")):
                 (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
                 (tmp_path / rel).write_text(pages)
 

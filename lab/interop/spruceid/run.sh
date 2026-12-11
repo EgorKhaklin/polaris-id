@@ -54,6 +54,7 @@ echo "work dir   $WORK"
 echo "wallet     github.com/spruceid/openid4vp $COMMIT, $ADAPTER, in $IMAGE"
 echo "verifier   pip install --pre $PKG"
 mkdir -p "$WORK" && cd "$WORK"
+RUN=$(mktemp -d "$WORK/run.XXXXXX") || exit 2  # what the wallet's container is given, copied here
 "$PY" -m venv venv
 venv/bin/pip install -q --require-hashes -r "$HERE/../requirements.txt"
 if [ -e "$PKG" ]; then
@@ -160,11 +161,15 @@ echo "changed   $(git -C spruceid diff --shortstat): issuer key and certificate,
 # Built in the pinned image. The library commits no lock file and neither does this walk (see the
 # README), so Cargo resolves the newest releases its manifests allow. The registry and the build
 # are named volumes, so a later run recompiles only the library's own crates and the adapter.
+# The build mounts the library's checkout and an empty output directory of its own, never WORK; the
+# host copies the adapter out. It runs as the image's root (the cache volumes are root's) and drops every capability but DAC_OVERRIDE (root writes directories the host user owns, which Linux refuses it otherwise); it cannot gain more.
 SECONDS=0
-docker run --rm -v "$WORK":/w -w /w/spruceid -e CARGO_TARGET_DIR=/target \
+OUT=$(mktemp -d "$RUN/out.XXXXXX") || exit 2
+docker run --rm --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$WORK/spruceid":/w/spruceid -v "$OUT":/out -w /w/spruceid -e CARGO_TARGET_DIR=/target \
   -v polaris-cargo-registry:/usr/local/cargo/registry -v polaris-cargo-git:/usr/local/cargo/git \
   -v polaris-spruceid-target:/target "$IMAGE" bash -c \
-  'cargo build -q --example wallet-conformance-adapter && cp /target/debug/examples/wallet-conformance-adapter /w/adapter'
+  'cargo build -q --example wallet-conformance-adapter && cp /target/debug/examples/wallet-conformance-adapter /out/adapter'
+install -m 0755 "$OUT/adapter" "$RUN/adapter" || exit 2
 echo "built      $ADAPTER in ${SECONDS}s"
 
 venv/bin/polaris-oid4vp keygen --out pki --host host.docker.internal --port "$PORT" >/dev/null
@@ -200,8 +205,11 @@ start_verifier() {  # $1 issuer trust anchor, $2 log
 }
 
 docker rm -f "$WALLET" >/dev/null 2>&1 || true
+# The wallet's container is given the adapter, read-only, and nothing else of WORK, with a read-only
+# root, no capabilities, no new privileges and a user other than root.
 docker run -d --name "$WALLET" ${ADD_HOST[@]+"${ADD_HOST[@]}"} -p "127.0.0.1:$WALLET_PORT:3000" \
-  -v "$WORK":/w "$IMAGE" /w/adapter --port 3000 --public-url "http://localhost:$WALLET_PORT" >/dev/null
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+  -v "$RUN/adapter:/w/adapter:ro" "$IMAGE" /w/adapter --port 3000 --public-url "http://localhost:$WALLET_PORT" >/dev/null
 for _ in $(seq 1 40); do curl -fs "http://127.0.0.1:$WALLET_PORT/health" >/dev/null 2>&1 && break; sleep 0.25; done
 curl -fs "http://127.0.0.1:$WALLET_PORT/health" >/dev/null || { echo "the wallet did not start; see docker logs $WALLET" >&2; exit 2; }
 

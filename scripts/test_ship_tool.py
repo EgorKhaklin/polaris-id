@@ -1339,6 +1339,19 @@ class VerificationSelectionTests(unittest.TestCase):
                      "packages/polaris-oid4vp/test_verifier.py"):
             self.assertIn("polaris-oid4vp-mutation-drill.py", runs(path), path)
 
+    def test_the_edge_configurations_and_ci_installs_name_their_tests(self):
+        def runs(path):
+            return " ".join(" ".join(e["run"]) for e in ship.verification_for([path]))
+        for path in ("polaris_web/Caddyfile", "polaris_web/Caddyfile.citest",
+                     "deploy/helm/polaris/templates/configmap-caddy.yaml", "vex.openvex.json",
+                     "scripts/test_caddy_vex_premise.py"):
+            self.assertIn("python3 -m unittest test_caddy_vex_premise", runs(path), path)
+        self.assertIn("test_govulncheck_gate", runs("vex.openvex.json"))
+        for path in ("scripts/ci-install-age.sh", ".github/workflows/ci.yml",
+                     ".github/workflows/throughput.yml", "polaris_web/test_secretstore.py"):
+            self.assertIn("python3 -m unittest test_ci_installs", runs(path), path)
+        self.assertNotIn("test_caddy_vex_premise", runs("polaris_web/app.py"))
+
 
 class TheOid4vpRowFindsTheLabTestsThatReachThePackage(unittest.TestCase):
     """2026-12-10: a polaris-oid4vp change went red in CI on lab/interop/swiyu's pin test, and about twenty

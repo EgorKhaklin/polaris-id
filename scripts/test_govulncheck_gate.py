@@ -152,7 +152,8 @@ class GovulncheckGateTests(unittest.TestCase):
         self.assertEqual(len(by_level[2]), 55)
         self.assertEqual(levels["GO-2026-6686"][3], "GetExecUserPath")
         names = {s["vulnerability"]["name"] for s in vex()["statements"]}
-        self.assertEqual(names, {"GO-2026-6094", "GO-2026-5932"})
+        self.assertEqual(names, {"GO-2026-6094", "GO-2026-5932",
+                                 "GO-2026-6810", "GO-2026-6811", "GO-2026-6812", "GO-2026-6813"})
 
     def test_the_shipped_caddy_with_its_statements_passes(self):
         failures, out = self.judge(vex(), "polaris-caddy", elf(CADDY_SHIPPED), report("caddy-shipped.json"))
@@ -164,7 +165,7 @@ class GovulncheckGateTests(unittest.TestCase):
     def test_dropping_the_6094_statement_fails_on_6094(self):
         doc = vex()
         doc["statements"] = [s for s in doc["statements"] if s["vulnerability"]["name"] != "GO-2026-6094"]
-        self.assertEqual(len(doc["statements"]), 1)
+        self.assertEqual(len(doc["statements"]), len(vex()["statements"]) - 1)
         failures, _ = self.judge(doc, "polaris-caddy", elf(CADDY_SHIPPED), report("caddy-shipped.json"))
         self.assertEqual(rules(failures), ["no VEX statement"])
         self.assertIn("GO-2026-6094 at package level", failures[0])
@@ -206,7 +207,8 @@ class GovulncheckGateTests(unittest.TestCase):
         failures = self.gosu_6686(justification="component_not_present")
         self.assertEqual(rules(failures), ["justification refused at symbol level"])
         self.assertIn("GO-2026-6686 at symbol level, github.com/moby/sys/user@v0.1.0 GetExecUserPath "
-                      "(statement 3: status not_affected, justification component_not_present)", failures[0])
+                      f"(statement {len(vex()['statements']) + 1}: status not_affected, "
+                      "justification component_not_present)", failures[0])
 
     def test_not_affected_with_no_justification_does_not_answer(self):
         for fields in ({"justification": None}, {"justification": ""}):
@@ -217,8 +219,8 @@ class GovulncheckGateTests(unittest.TestCase):
     def test_status_under_investigation_does_not_answer(self):
         failures = self.gosu_6686(status="under_investigation")
         self.assertEqual(rules(failures), ["status does not answer"])
-        self.assertIn("(statement 3: status under_investigation, justification vulnerable_code_not_present)",
-                      failures[0])
+        self.assertIn(f"(statement {len(vex()['statements']) + 1}: status under_investigation, "
+                      "justification vulnerable_code_not_present)", failures[0])
         for status in ("affected", "fixed", None):
             self.assertEqual(rules(self.gosu_6686(status=status)), ["status does not answer"], status)
             self.assertEqual(rules(self.caddy_6094(status=status)), ["status does not answer"], status)
@@ -240,8 +242,9 @@ class GovulncheckGateTests(unittest.TestCase):
         failures, _ = self.judge(doc, "polaris-postgres", elf(GOSU_PRE), report("gosu-pre.json"))
         failures = [f for f in failures if "GO-2026-6686" in f]
         self.assertEqual(rules(failures), ["more than one VEX statement"])
-        self.assertIn("(statement 3: status not_affected, justification vulnerable_code_not_in_execute_path; "
-                      "statement 4: status under_investigation, justification vulnerable_code_not_present)",
+        n = len(vex()["statements"])
+        self.assertIn(f"(statement {n + 1}: status not_affected, justification vulnerable_code_not_in_execute_path; "
+                      f"statement {n + 2}: status under_investigation, justification vulnerable_code_not_present)",
                       failures[0])
         doc["statements"].pop()
         failures, _ = self.judge(doc, "polaris-postgres", elf(GOSU_PRE), report("gosu-pre.json"))
@@ -358,26 +361,29 @@ class GovulncheckGateTests(unittest.TestCase):
         def vuln(**fields):
             return lambda doc: doc["statements"][-1]["vulnerability"].update(fields)
 
+        # Positions count from 1 over the tree's own statements, less 6094's, plus GO-2026-0001's,
+        # so they follow vex.openvex.json as it grows.
+        last = len([st for st in vex()["statements"] if st["vulnerability"]["name"] != "GO-2026-6094"]) + 1
         cases = (
             (json.dumps([vex()]), "malformed VEX: document is an array"),
             (json.dumps({"statements": {"0": vex()["statements"][0]}}), "malformed VEX: statements is an object"),
             (json.dumps({"@id": "x"}), "malformed VEX: statements is missing"),
             ('{"statements": [', "malformed VEX: not JSON at character 16: Expecting value"),
             (doc_with(lambda d: d["statements"].append("GO-2026-6094")),
-             "malformed VEX statement 3: statement 3 is not an object (it is a string)"),
-            (doc_with(field(vulnerability="GO-2026-6094")), "malformed VEX statement 2: vulnerability is a string"),
-            (doc_with(vuln(name=["GO-2026-6094"])), "malformed VEX statement 2: vulnerability.name is an array"),
-            (doc_with(vuln(aliases="aGO-2026-6094b")), "malformed VEX statement 2: vulnerability.aliases is a string"),
-            (doc_with(vuln(aliases={"GO-2026-6094": 1})), "malformed VEX statement 2: vulnerability.aliases is an object"),
-            (doc_with(vuln(aliases=["GO-2026-6094", 6094])), "malformed VEX statement 2: vulnerability.aliases[1] is a number"),
-            (doc_with(field(products=gate.product_purl("polaris-caddy"))), "malformed VEX statement 2: products is a string"),
+             f"malformed VEX statement {last + 1}: statement {last + 1} is not an object (it is a string)"),
+            (doc_with(field(vulnerability="GO-2026-6094")), f"malformed VEX statement {last}: vulnerability is a string"),
+            (doc_with(vuln(name=["GO-2026-6094"])), f"malformed VEX statement {last}: vulnerability.name is an array"),
+            (doc_with(vuln(aliases="aGO-2026-6094b")), f"malformed VEX statement {last}: vulnerability.aliases is a string"),
+            (doc_with(vuln(aliases={"GO-2026-6094": 1})), f"malformed VEX statement {last}: vulnerability.aliases is an object"),
+            (doc_with(vuln(aliases=["GO-2026-6094", 6094])), f"malformed VEX statement {last}: vulnerability.aliases[1] is a number"),
+            (doc_with(field(products=gate.product_purl("polaris-caddy"))), f"malformed VEX statement {last}: products is a string"),
             (doc_with(field(products={"@id": gate.product_purl("polaris-caddy")})),
-             "malformed VEX statement 2: products is an object"),
-            (doc_with(field(products=[gate.product_purl("polaris-caddy")])), "malformed VEX statement 2: products[0] is a string"),
+             f"malformed VEX statement {last}: products is an object"),
+            (doc_with(field(products=[gate.product_purl("polaris-caddy")])), f"malformed VEX statement {last}: products[0] is a string"),
             (doc_with(field(products=[{"@id": [gate.product_purl("polaris-caddy")]}])),
-             "malformed VEX statement 2: products[0].@id is an array"),
+             f"malformed VEX statement {last}: products[0].@id is an array"),
             (doc_with(field(products=[{"id": gate.product_purl("polaris-caddy")}])),
-             "malformed VEX statement 2: products[0].@id is missing"),
+             f"malformed VEX statement {last}: products[0].@id is missing"),
         )
         for text, line in cases:
             with self.subTest(line):

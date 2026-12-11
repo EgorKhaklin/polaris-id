@@ -63,6 +63,7 @@ echo "work dir   $WORK"
 echo "wallet     ProtocolSoup $PS_COMMIT, backend/cmd/walletharness"
 echo "verifier   pip install --pre $PKG"
 mkdir -p "$WORK" && cd "$WORK"
+RUN=$(mktemp -d "$WORK/run.XXXXXX") || exit 2  # what the wallets' containers are given, copied here
 "$PY" -m venv venv
 venv/bin/pip install -q --require-hashes -r "$HERE/../requirements.txt"
 if [ -e "$PKG" ]; then
@@ -93,10 +94,15 @@ git -C src checkout -q FETCH_HEAD
 # rewritten. The module and build caches are named volumes so a second run does not download again.
 started=$(date +%s)
 # GOTOOLCHAIN=auto: a commit needing a newer Go than the pinned image holds (v4.1.1: 1.26.6) fetches it.
-docker run --rm -v "$WORK/src/backend":/src:ro -v "$WORK":/out -w /src \
+# The build gets the source read-only, the two cache volumes and an empty directory of its own for
+# the binary, never WORK; the host copies the binary out. It runs as the image's root (the cache
+# volumes are root's, and the binary is written by it) and drops every capability but DAC_OVERRIDE (root writes directories the host user owns, which Linux refuses it otherwise); it cannot gain more.
+OUT=$(mktemp -d "$RUN/out.XXXXXX") || exit 2
+docker run --rm --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$WORK/src/backend":/src:ro -v "$OUT":/out -w /src \
   -v polaris-go-mod:/go/pkg/mod -v polaris-go-build:/root/.cache/go-build \
   -e CGO_ENABLED=0 -e GOFLAGS=-mod=readonly -e GOTOOLCHAIN=auto "$GO_IMAGE" \
   sh -c 'go version && go build -trimpath -o /out/wallet-harness ./cmd/walletharness' | sed 's/^/           /'
+install -m 0755 "$OUT/wallet-harness" "$RUN/wallet-harness" || exit 2
 echo "built      wallet-harness in $(( $(date +%s) - started )) s"
 
 venv/bin/polaris-oid4vp keygen --out pki --host host.docker.internal --port "$PORT" >/dev/null
@@ -104,6 +110,7 @@ venv/bin/polaris-oid4vp keygen --out other-pki --host host.docker.internal --por
 # The issuer: a key certified by a CA made for the run, published as a JWKS at its iss, which is
 # where the harness looks for it, over HTTPS with a listener certificate of its own.
 venv/bin/python "$HERE/walk.py" keys issuer "https://host.docker.internal:$ISSUER_PORT"
+install -m 0644 issuer/tls.pem "$RUN/issuer-tls.pem"  # the issuer's listener certificate, public
 
 ISSUER_PID=""
 VERIFIER_PID=""
@@ -142,15 +149,24 @@ grep -q 'serving' issuer.log || { echo "the issuer did not start; see $WORK/issu
 #   SSL_CERT_FILE           the image's CA bundle, plus the verifier's and the issuer's listener
 #                           certificates: the TLS registration a counterparty makes for a test
 #                           verifier. Nothing turns a check off.
+#
+# The wallet's container is given the harness binary and two public certificates (the issuer's
+# listener and the verifier's listener), each a read-only copy in RUN readable to its user. It
+# sees nothing of WORK: not the venv, not pki/ or other-pki/ (the verifier's private keys), not the
+# result files. Its root is read-only, it has no capabilities, no new privileges and a user other
+# than root.
 start_wallet() {  # $1 letter, $2 host port, $3 verifier anchor, $4 the verifier listener certificate
+  install -m 0644 "$4" "$RUN/listener-$1.pem"
   docker run -d --name "$NAME-$1" ${ADD_HOST[@]+"${ADD_HOST[@]}"} -p "127.0.0.1:$2:8080" \
-    -v "$WORK":/in:ro \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+    -v "$RUN/wallet-harness:/in/wallet-harness:ro" -v "$RUN/issuer-tls.pem:/in/issuer-tls.pem:ro" \
+    -v "$RUN/listener-$1.pem:/in/listener.pem:ro" \
     -e WALLET_TARGET_BASE_URL="https://host.docker.internal:$PORT" \
     -e WALLET_ISSUER_BASE_URL="https://host.docker.internal:$ISSUER_PORT" \
     -e WALLET_DID_METHOD=jwk \
     -e WALLET_VERIFIER_X509_TRUST_ANCHOR_PEM="$(cat "$3")" \
-    "$GO_IMAGE" sh -c 'cat /etc/ssl/certs/ca-certificates.crt "$0" /in/issuer/tls.pem > /tmp/roots.pem && SSL_CERT_FILE=/tmp/roots.pem exec /in/wallet-harness' \
-    "/in/$4" >/dev/null
+    "$GO_IMAGE" sh -c 'cat /etc/ssl/certs/ca-certificates.crt "$0" /in/issuer-tls.pem > /tmp/roots.pem && SSL_CERT_FILE=/tmp/roots.pem exec /in/wallet-harness' \
+    /in/listener.pem >/dev/null
   for _ in $(seq 1 120); do curl -sf "http://127.0.0.1:$2/health" >/dev/null 2>&1 && return 0; sleep 0.25; done
   echo "wallet $1 did not start; see docker logs $NAME-$1" >&2
   exit 2

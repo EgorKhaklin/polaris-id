@@ -38,15 +38,66 @@ ProtocolSoup's hosted wallet, which its maintainer runs, presented at the mainta
 |---|---|---|---|---|---|---|---|---|
 | ProtocolSoup, its hosted wallet | wallet | `wallet.protocolsoup.com`, run by its maintainer | 2026-11-21 | this repository at main `cee2821b` (not a release) | a presentation of its issuer's `UniversityDegreeCredentialSDJWTHAIP`, the request signed under a publicly trusted chain | accepted: `200 authentic` | 1: an unrelated issuer CA | [protocolsoup](../../lab/interop/protocolsoup/README.md#the-hosted-wallet-2026-11-21) |
 
+## Measured with mso_mdoc, experimental
+
+Outside the count above, which is of SD-JWT VC presentations: mdoc presentations, each to a
+verifier built for the run, as of 2026-12-10.
+
+| Outside party | Date | What ran | Result | Run by | Evidence |
+|---|---|---|---|---|---|
+| AltID test app (Denmark's Agency for Digital Government, iOS, test environment) | 2026-11-13 | an mdoc from its test credential over `direct_post`, to the lab mdoc verifier, not the package | VERIFIED | the author | [altid](../../lab/interop/altid/README.md) |
+| Multipaz Wallet (Android, its Dev flavor) | 2026-11-22 | a self-signed mDL, `mso_mdoc` over `direct_post.jwt`, to the experimental mode built from main, not a release | accepted | the author | [mdoc](../../lab/interop/mdoc/README.md#milestone-2-a-wallet-app-on-a-phone-2026-11-22) |
+
+## Outside issuers
+
+Credentials an outside issuer made, verified by `polaris-oid4vp`. The issuers inside the wallet
+rows above (eudi-dev's PID provider, Procivis, vck, Credo, OID4VCgo) are verified in those rows.
+
+| Outside party | Date | What ran | Result | Run by | Evidence |
+|---|---|---|---|---|---|
+| swiyu Beta Credential Service | 2026-11-13 | its Beta-ID, under its pinned key, and its status list | accepted; VALID | the author | [swiyu](../../lab/interop/swiyu/README.md) |
+
+## Polaris as the issuer, checked by outside code
+
+| Outside party | Date | What ran | Result | Run by | Evidence |
+|---|---|---|---|---|---|
+| walt.id Wallet API v2 and Credo | 2026-09-28 | 1.0.0 and 0.6.3 each received a wallet copy from the product over OpenID4VCI with a pre-authorized code, then presented it | each copy verified and bound to the wallet's key; status VALID, then INVALID after revocation | the author | [STEP5](../../lab/strategy/005/STEP5.md), [STEP6](../../lab/strategy/005/STEP6.md) |
+| `sd-jwt`, the SD-JWT specification editor's reference library | 2026-10-02 | 0.10.4 from PyPI, in a virtual environment holding no code from this repository | it checked the issuer signature and every disclosure digest of a product wallet copy and returned its five claims; it refused a flipped signature byte and did not report the changed value | the author | [sd-jwt-ref](../../lab/interop/sd-jwt-ref/README.md) |
+
+## Conformance suites and test corpora
+
+| Outside party | Date | What ran | Result | Run by | Evidence |
+|---|---|---|---|---|---|
+| OpenID Foundation conformance suite, hosted | 2026-09-15; 2026-09-24 | plan `oid4vp-1final-verifier-haip-test-plan`, Verifier, `sd_jwt_vc`, `direct_post.jwt`, on 0.1.0 and on 1.0.0rc7 | 11 of 11 modules finished, both times | the author | [SPEC-COMPLIANCE](SPEC-COMPLIANCE.md#openid-certified), [the Foundation's listing](https://openid.net/certification/certified-oid4vp-haip-final/) |
+| OpenID Foundation conformance suite, its newest images | 2026-10-04; weekly | the HAIP verifier plan's `sd_jwt_vc` modules, on this repository's runner | passed on 2026-12-08 | the author | [the wallet canary](https://github.com/EgorKhaklin/polaris-id/actions/runs/48111449610) |
+| OpenID Foundation suite's wallet (Nimbus JOSE) | every test run | a `direct_post.jwt` response it built, replayed in the package's tests | decrypts and verifies; tampered copies are refused | the author | [test_conformance_capture.py](../../packages/polaris-oid4vp/test_conformance_capture.py) |
+| Project Wycheproof | every push | the ML-DSA-65 verify vectors at 613a2e44cb64, under both signature implementations | 58 of 58 | the author | [the scoreboard](../../lab/EXTERNAL-NOUNS.md#outside-test-corpus) |
+| IETF Token Status List draft-21, and `@sd-jwt/jwt-status-list` 0.19.0 | 2026-10-04 | the draft's vectors and signed example, and lists the library signed | every status matched | the author | [status-list](../../lab/interop/status-list/README.md) |
+| SIROS `transaction_data` vectors | 2026-10-10 | the published vectors of wallet-frontend #354 and #361 | passed | the author | [transaction-data](../../lab/interop/transaction-data/README.md) |
+
+## Outside projects that run Polaris or its negative vectors
+
+Each row is the outside project's own CI, as of 2026-12-10.
+
+| Outside party | Date | What ran | Result | Run by | Evidence |
+|---|---|---|---|---|---|
+| OID4VCgo (IDFoundry) | since 2026-10-11 | its CI builds `polaris-oid4vp` from this repository's source at a pinned commit and its wallet presents to it, with the controls, on a schedule and on its merge requests | the first run, v0.39.0 against 1.0.0rc20: accepted, 4 controls refused; the newest, 2026-12-09: accepted, and every control refused | the outside party | [their job 18788773661](https://gitlab.com/idfoundry/oid4vcgo/-/jobs/18788773661), [their comment on the first run](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/issues/312#issuecomment-6106407596) |
+| OID4VCgo verifier package | since 2026-10-16 | this repository's SD-JWT VC and mdoc negative vectors, pinned by SHA-256, on each push to main | passed; newest read 2026-12-10 | the outside party | [their pipeline 3178606291](https://gitlab.com/idfoundry/oid4vcgo/-/pipelines/3178606291), jobs polaris-vectors and polaris-mdoc-vectors |
+| vouchkit | since 2026-10-28 | 20 SD-JWT VC negative vectors | passed on Python 3.11, 3.12 and 3.13 | the outside party | [their run 40770905494](https://github.com/vouchkit/vouchkit/actions/runs/40770905494) |
+| identity-common-ts `@sd-jwt/sd-jwt-vc` (OpenWallet Foundation Labs) | since 2026-11-13 | 25 negative vectors | passed on Node 22, 24 and 26 | the outside party | [their run 43338393333](https://github.com/openwallet-foundation-labs/identity-common-ts/actions/runs/43338393333) |
+| openeudi/openid4vp | since 2026-11-15 | 54, then 55 SD-JWT VC and mdoc negative vectors | passed | the outside party | [their run 43737527166](https://github.com/openeudi/openid4vp/actions/runs/43737527166), [their run 46138123095](https://github.com/openeudi/openid4vp/actions/runs/46138123095) |
+| id-proto-debugger | since 2026-11-17 | `polaris-oid4vp` v1.1.0's image as the verifier in its scheduled workflow | accepted, and a withholding presentation refused | the outside party | [their run 44210317909](https://github.com/rcbj/id-proto-debugger/actions/runs/44210317909) |
+| cre8/eudi-pcaf | since 2026-11-22 | 16 faults made from the negative vectors | passed | the outside party | [their run 45030154195](https://github.com/cre8/rp-conformance/actions/runs/45030154195), [their run 46031235798](https://github.com/cre8/eudi-pcaf/actions/runs/46031235798) |
+| credo-ts | since 2026-11-30 | 30 SD-JWT VC negative vectors | passed on Node 22, 24 and 26 | the outside party | [their run 46395519908](https://github.com/digital-credential-frameworks/credo-ts/actions/runs/46395519908) |
+
 ## Weekly canary
 
 [`wallet-canary.yml`](../../.github/workflows/wallet-canary.yml) runs the walk of every implementation in the Measured table but Axle (for the Yivi app, the walk of irmago, the library under it),
 at the versions it pins (for some also at their newest release), against the newest
 `polaris-oid4vp` on PyPI, with the OpenID Foundation conformance suite.
-Each job installs the package from PyPI, presents, then runs that walk's controls. Its latest run,
-[38122154107](https://github.com/EgorKhaklin/polaris-id/actions/runs/38122154107) on 2026-10-11,
-ran against 1.0.0rc20, the newest release then and the only version its logs name: 22 of 22 jobs
-passed.
+Each job installs the package from PyPI, presents, then runs that walk's controls. Its latest
+scheduled run, [48111449610](https://github.com/EgorKhaklin/polaris-id/actions/runs/48111449610)
+on 2026-12-08, passed 22 of 22 jobs.
 
 ## Reported upstream
 
@@ -55,7 +106,7 @@ Defects found in a row's implementation and reported in public, with their state
 
 | Implementation | Report | State |
 |---|---|---|
-| OID4VCgo | [issue 312](https://github.com/IDFoundry/OID4VCgo/issues/312): its conformance wallet did not check the verifier's TLS certificate | closed; v0.22.0 added a warning and an optional chain check ([record](../../lab/EXTERNAL-NOUNS.md#wallets)) |
+| OID4VCgo | [issue 312](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/issues/312): its conformance wallet did not check the verifier's TLS certificate | closed; v0.22.0 added a warning and an optional chain check ([record](../../lab/EXTERNAL-NOUNS.md#wallets)) |
 | eudi-dev | [issue 21](https://github.com/eudi-dev/eudi-dev/issues/21): the wallet did not check the verifier's TLS certificate, even in strict mode | closed; v2.5.0 checks it ([record](../../lab/interop/eudi-dev/README.md#the-verifiers-tls-checked-in-strict-mode-2026-10-02)) |
 | EU reference PID issuer | [issue 662](https://github.com/eu-digital-identity-wallet/eudi-srv-pid-issuer/issues/662): its docker-compose test keystore's `mso_mdoc` signing certificate lacks the ISO 18013-5 Annex B extensions | open |
 | Axle | [pull request 93](https://github.com/openwallet-foundation-labs/axle/pull/93): Bouncy Castle in its Kotlin test dependencies to 1.86, as the walk lifts it | open |
