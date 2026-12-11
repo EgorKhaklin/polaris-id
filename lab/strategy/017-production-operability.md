@@ -75,7 +75,7 @@ what does not, and the evidence for each row.
 The candidate stays a candidate: no outside operator reaches a running instance without the author.
 
 Update 2026-10-11: the tree moved to 1.0.0 on another route: IDFoundry/OID4VCgo's CI runs the
-verifier, polaris-oid4vp, daily and on each of its releases ([the scoreboard](../EXTERNAL-NOUNS.md#use)).
+verifier, polaris-oid4vp, daily ([the scoreboard](../EXTERNAL-NOUNS.md#use)).
 This record's case for operability stands.
 
 ## 8. What other work would be delayed?
