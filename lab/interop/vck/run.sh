@@ -46,6 +46,7 @@ echo "work dir   $WORK"
 echo "wallet     vck-openid-ktor (wallet/build.gradle.kts), in $IMAGE"
 echo "verifier   pip install --pre $PKG"
 mkdir -p "$WORK" && cd "$WORK"
+RUN=$(mktemp -d "$WORK/run.XXXXXX") || exit 2  # what the wallet's containers are given, copied here
 "$PY" -m venv venv
 venv/bin/pip install -q --require-hashes -r "$HERE/../requirements.txt"
 if [ -e "$PKG" ]; then
@@ -65,7 +66,9 @@ esac
 # The wallet, built once into a copy of wallet/ so the tree stays clean; Gradle's own cache is a
 # named volume so a second run does not download again.
 rm -rf wallet && cp -R "$HERE/wallet" wallet
-docker run --rm -v "$WORK/wallet":/w -w /w -v polaris-gradle-cache:/home/gradle/.gradle "$IMAGE" \
+# The build mounts the wallet's own directory and the Gradle cache, never WORK. It runs as the
+# image's root (the cache volume and the copy are written by it) and drops every capability but DAC_OVERRIDE (root writes directories the host user owns, which Linux refuses it otherwise); it cannot gain more.
+docker run --rm --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$WORK/wallet":/w -w /w -v polaris-gradle-cache:/home/gradle/.gradle "$IMAGE" \
   gradle --no-daemon -q installDist >/dev/null
 echo "built      $(ls wallet/build/install/*/lib/vck-openid-ktor-*.jar | xargs -n1 basename)"
 
@@ -87,8 +90,21 @@ json.dump([jwk(issuer.public_key().public_numbers())], open("issuer-jwks.json", 
 # it tries the keys it was given, and only the signature can tell this one apart.
 json.dump([jwk(other.public_key().public_numbers())], open("issuer-jwks-other.json", "w"))
 EOF
-docker run --rm -v "$WORK":/in "$IMAGE" /in/wallet/build/install/polaris-vck-wallet/bin/polaris-vck-wallet \
-  issue /in/issuer-key.pem vck-issuer /in/holder-key.pem /in/credential.txt
+# Both of the wallet's containers get the wallet's install directory read-only, with a read-only
+# root, no capabilities, no new privileges and a user other than root. The issuing one gets the
+# two keys it signs and binds with (copies in RUN, read-only) and one empty directory to write the
+# credential into (OUT, the only writable mount); the host copies the credential out of it.
+OUT=$(mktemp -d "$RUN/out.XXXXXX") || exit 2
+chmod 0777 "$OUT"
+install -m 0644 issuer-key.pem "$RUN/issuer-key.pem"
+install -m 0644 holder-key.pem "$RUN/holder-key.pem"
+docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+  -v "$WORK/wallet/build/install/polaris-vck-wallet:/w:ro" -v "$RUN/issuer-key.pem:/in/issuer-key.pem:ro" \
+  -v "$RUN/holder-key.pem:/in/holder-key.pem:ro" -v "$OUT:/out" "$IMAGE" \
+  /w/bin/polaris-vck-wallet issue /in/issuer-key.pem vck-issuer /in/holder-key.pem /out/credential.txt
+install -m 0644 "$OUT/credential.txt" credential.txt || exit 2
+install -m 0644 credential.txt "$RUN/credential.txt"
+install -m 0644 pki/tls.pem "$RUN/tls.pem"
 
 VERIFIER_PID=""
 stop_verifier() {
@@ -122,11 +138,18 @@ EOF
 }
 
 present() {  # $1 launch URI, $2 wallet log, $3 the anchor the wallet trusts for the verifier
-  # The listener's self-signed certificate goes into the JDK's trust store: the TLS registration
-  # a counterparty makes for a test verifier, as walt.id's walk does.
-  docker run --rm ${ADD_HOST[@]+"${ADD_HOST[@]}"} -v "$WORK":/in "$IMAGE" bash -c \
-    'keytool -importcert -cacerts -storepass changeit -noprompt -alias polaris-listener -file /in/pki/tls.pem >/dev/null 2>&1 && /in/wallet/build/install/polaris-vck-wallet/bin/polaris-vck-wallet present "$0" /in/credential.txt /in/holder-key.pem "$1"' \
-    "$1" "/in/$3" > "$2" 2>&1 || true
+  # The listener's self-signed certificate goes into a copy of the JDK's trust store in /tmp: the
+  # TLS registration a counterparty makes for a test verifier, as walt.id's walk does. The
+  # container gets the wallet, the certificate, the credential, the holder key and the anchor,
+  # each read-only.
+  install -m 0644 "$3" "$RUN/anchor.pem"
+  docker run --rm ${ADD_HOST[@]+"${ADD_HOST[@]}"} \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+    -v "$WORK/wallet/build/install/polaris-vck-wallet:/w:ro" -v "$RUN/tls.pem:/in/tls.pem:ro" \
+    -v "$RUN/credential.txt:/in/credential.txt:ro" -v "$RUN/holder-key.pem:/in/holder-key.pem:ro" \
+    -v "$RUN/anchor.pem:/in/anchor.pem:ro" "$IMAGE" bash -c \
+    'cp "${JAVA_HOME:-/opt/java/openjdk}/lib/security/cacerts" /tmp/cacerts && keytool -importcert -keystore /tmp/cacerts -storepass changeit -noprompt -alias polaris-listener -file /in/tls.pem >/dev/null 2>&1 && JAVA_OPTS="$JAVA_OPTS -Djavax.net.ssl.trustStore=/tmp/cacerts -Djavax.net.ssl.trustStorePassword=changeit" /w/bin/polaris-vck-wallet present "$0" /in/credential.txt /in/holder-key.pem "$1"' \
+    "$1" /in/anchor.pem > "$2" 2>&1 || true
   sleep 1  # the verifier logs its verdict after it answers
 }
 

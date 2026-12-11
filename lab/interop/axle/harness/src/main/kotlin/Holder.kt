@@ -6,7 +6,7 @@
 //   polaris-axle-harness <dir>
 //
 // It makes the holder key in Axle's SoftwareSecureArea and writes only its public half to
-// <dir>/holder-jwk.json. Then it waits for jobs: <dir>/jobs/<n>.job holds three lines, a launch
+// <dir>/jobs/holder-jwk.json. Then it waits for jobs: <dir>/jobs/<n>.job holds three lines, a launch
 // URI, a credential file and the CA the wallet trusts for the verifier's request object. The
 // answer goes to <dir>/jobs/<n>.out, and <dir>/jobs/<n>.done marks it complete. <dir>/jobs/stop
 // ends the process. The key lives only in this process's memory, so every job signs with it.
@@ -150,8 +150,8 @@ fun main(args: Array<String>) = runBlocking {
     // The holder key, made by Axle's software secure area; only its public half leaves.
     val area = SoftwareSecureArea()
     val key = area.createKey(KeySpec(secureArea = area.id, algorithm = SigningAlgorithm.ES256))
-    File(dir, "holder-jwk.json.tmp").writeText(JwkEc.toJson(key.publicKey).serialize())
-    File(dir, "holder-jwk.json.tmp").renameTo(File(dir, "holder-jwk.json"))
+    File(jobs, "holder-jwk.json.tmp").writeText(JwkEc.toJson(key.publicKey).serialize())
+    File(jobs, "holder-jwk.json.tmp").renameTo(File(jobs, "holder-jwk.json"))
     println("harness ready, holder key ${key.handle.alias} in ${area.id}")
 
     val listener = pem(File(dir, "pki/tls.pem"))
