@@ -46,6 +46,9 @@ from polaris_oid4vp.jwe import b64u_decode  # noqa: E402
 from polaris_oid4vp.verifier import Verifier  # noqa: E402
 
 PY = sys.executable
+#: The notice bash prints of a background job a signal ended ("run.sh: line 48: 34179 Terminated: 15  cloudflared ..."
+#: under 3.2, "Killed" after a KILL); a script that stops its children itself must never let one through.
+JOB_NOTICE = r"line \d+: +\d+ +(Terminated|Killed)"
 L3_KID = "is not an absolute URL of"  # _check_kid's own message
 L3_DID = "is not a did:webvh DID on the registry host"  # _check_did's own message
 
@@ -1958,8 +1961,10 @@ class RunScriptTests(ScriptBase):
             self.assertNotIn("request_uri_method", text)
             if during:
                 during(text)
+            sent = time.time()
             os.kill(proc.pid, sig)
             status_ = self.wait_or_show(proc, 30)
+            took = time.time() - sent
             left = [name for name, pid in (("tunnel", tunnel), ("verifier", verifier)) if self.alive(pid)]
         finally:
             # whatever the script left (and the script itself, if it did not stop) goes with its process group
@@ -1970,6 +1975,8 @@ class RunScriptTests(ScriptBase):
             proc.wait()
             self.log.close()
         self.assertEqual(status_, expected)
+        self.assertLess(took, 4, "children that end on their TERM were held for the KILL grace")
+        self.assertNotRegex(self.out.read_text(), JOB_NOTICE)
         self.assertEqual(left, [], "left running after the script stopped")
         self.assertEqual(os.listdir(self.tmp), [], "the tunnel log was not deleted")
         self.assertEqual(os.listdir(self.home), [])
@@ -2061,6 +2068,40 @@ class RunScriptTests(ScriptBase):
         self.assertEqual(left, [], "left running after the script stopped")
         self.assertEqual(os.listdir(self.tmp), [], "the tunnel log was not deleted")
         self.assertNotIn("done", text.splitlines())
+
+    def test_run_sh_stops_a_verifier_that_never_ends_on_its_term(self):
+        """A TERM can be lost (bash 3.2 drops one that lands while the child is still being forked), and a verifier that
+        never ends on it must not hold run.sh in its wait: cleanup gives it the grace, then KILL. The stand-in here ignores
+        TERM outright, so every run takes that path."""
+        self.prepare()
+        deaf = pathlib.Path(self.root.name) / "verifier-ignores-term"
+        deaf.write_text("#!/bin/bash\ntrap '' TERM\necho \"verifier stand-in: ignoring TERM\"\nwhile :; do sleep 1; done\n")
+        os.chmod(deaf, 0o755)
+        self.env["PYTHON"] = str(deaf)
+        proc = self.start(str(self.key), "A", "1.19.0-test")
+        try:
+            self.wait_for("verifier stand-in: ignoring TERM")
+            self.wait_for("pids: ")
+            text = self.out.read_text()
+            verifier = int(text.split("verifier=")[1].split()[0])
+            sent = time.time()
+            os.kill(proc.pid, signal.SIGTERM)
+            status_ = self.wait_or_show(proc, 30)
+            took = time.time() - sent
+            left = self.alive(verifier)
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            proc.wait()
+            self.log.close()
+        self.assertEqual(status_, 143, self.out.read_text())
+        self.assertFalse(left, "the verifier still ran after run.sh stopped")
+        self.assertGreaterEqual(took, 4, "it was sent KILL without its grace")  # TERM first, 5 s, then KILL
+        self.assertLess(took, 20)
+        self.assertNotRegex(self.out.read_text(), JOB_NOTICE)
+        self.assertEqual(os.listdir(self.tmp), [], "the tunnel log was not deleted")
 
     def test_run_sh_prints_done_and_exits_0_when_the_verifier_exits_0(self):
         """A verifier that exits 0 (a counted presentation) makes done run.sh's last line and 0 its exit status."""
