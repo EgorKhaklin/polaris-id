@@ -3578,10 +3578,75 @@ def test_supply_chain_pins_holds_every_script_pin_to_the_dependabot_pin(tmp_path
     found = checks.check_supply_chain_pins(tmp_path)[0]
     assert found.level == "FAIL" and "lab/zz-fixture.sh:2 pins alpine:3.25 at eeeeeeeeeeee" in found.message, \
         f"must FAIL on a pinned default naming the same image another way: {found.message}"
-    script.write_text("#!/usr/bin/env bash\n# alpine:3.25@sha256:" + "e" * 64 + "\nIMG=alpine:3.99@sha256:"
+    script.write_text("#!/usr/bin/env bash\n# alpine:3.25@sha256:" + "e" * 64 + "\nIMG=alpine:edge@sha256:"
                       + "e" * 64 + "\n")
     found = checks.check_supply_chain_pins(tmp_path)[0]
     assert found.level == "OK", f"must PASS on a commented pin and an untwinned tag: {found.message}"
+
+
+def test_supply_chain_pins_fails_on_a_pin_left_on_a_sibling_tag(tmp_path):
+    # 2026-12-11 (#725): Dependabot moved the Dockerfiles' alpine 3.24 to 3.25, and the 3.24 pins in
+    # ci.yml and polaris-deploy.sh lost their twin, so the check stayed OK. A pin under another tag
+    # of the same family (the leading version's major kept, every other version number dropped) as
+    # a tag a manifest Dependabot reads pins is a pin left behind.
+    _supply_chain_tree(tmp_path)
+    base = checks.check_supply_chain_pins(tmp_path)[0]
+    assert base.level == "OK", f"must PASS on the real tree's copy: {base.message}"
+    for rel in ("lab/interop/oid4vcgo/run.sh", "lab/interop/protocolsoup/run.sh"):
+        assert rel in base.message, f"the OK message must name the exempted pin in {rel}: {base.message}"
+    script = tmp_path / "lab/zz-fixture.sh"
+    script.write_text("#!/usr/bin/env bash\nIMG=alpine:3.24@sha256:" + "a" * 64 + "\n")
+    found = checks.check_supply_chain_pins(tmp_path)[0]
+    assert found.level == "FAIL" and "lab/zz-fixture.sh:2 pins alpine:3.24, a sibling of alpine:3.25" \
+        in found.message and "polaris_web/Dockerfile." in found.message, \
+        f"must FAIL, naming both pins, on a script left on the old minor: {found.message}"
+    script.write_text("#!/usr/bin/env bash\nIMG=golang:1.27.5-alpine3.25@sha256:" + "b" * 64 + "\n")
+    found = checks.check_supply_chain_pins(tmp_path)[0]
+    assert found.level == "FAIL" and "pins golang:1.27.5-alpine3.25, a sibling of golang:1.27.5-alpine3.24" \
+        in found.message, f"must FAIL when only the suffix's version differs: {found.message}"
+    script.unlink()
+    _supply_chain_workflow(tmp_path, f"      - run: docker run --rm alpine:3.24@sha256:{'c' * 64} true\n")
+    found = checks.check_supply_chain_pins(tmp_path)[0]
+    assert found.level == "FAIL" and "zz-fixture.yml:8 pins alpine:3.24, a sibling of alpine:3.25" in found.message, \
+        f"must FAIL on a workflow ref left on the old minor: {found.message}"
+    (tmp_path / ".github/workflows/zz-fixture.yml").unlink()
+    # Another suffix, or another major, is another family: postgres:16-bookworm and postgres:17-alpine
+    # beside the Dockerfile's postgres:16-alpine stay quiet (a major move is the documented gap).
+    script.write_text("#!/usr/bin/env bash\nA=postgres:16-bookworm@sha256:" + "d" * 64
+                      + "\nB=postgres:17-alpine@sha256:" + "e" * 64 + "\n")
+    found = checks.check_supply_chain_pins(tmp_path)[0]
+    assert found.level == "OK", f"must PASS on another suffix and another major: {found.message}"
+    script.unlink()
+    # A ref under a tag a manifest pins has its twin, even while another manifest pins a sibling tag:
+    # the scripts' alpine:3.25 pins stay quiet beside a Dockerfile on alpine:3.24.
+    extra = tmp_path / "polaris_web/Dockerfile.zz-fixture"
+    extra.write_text("FROM alpine:3.24@sha256:" + "f" * 64 + "\n")
+    found = checks.check_supply_chain_pins(tmp_path)[0]
+    assert found.level == "OK", f"must PASS on a twinned ref beside a manifest on a sibling tag: {found.message}"
+    # A tag that starts with a letter keeps its first version's major too: v2.55.1 beside v3.1.0 is
+    # another major, v3.2.0 beside v3.1.0 a sibling.
+    extra.write_text("FROM example/tool:v3.1.0@sha256:" + "f" * 64 + "\n")
+    script.write_text("#!/usr/bin/env bash\nIMG=example/tool:v2.55.1@sha256:" + "a" * 64 + "\n")
+    found = checks.check_supply_chain_pins(tmp_path)[0]
+    assert found.level == "OK", f"must PASS on a v-prefixed tag of another major: {found.message}"
+    script.write_text("#!/usr/bin/env bash\nIMG=example/tool:v3.2.0@sha256:" + "a" * 64 + "\n")
+    found = checks.check_supply_chain_pins(tmp_path)[0]
+    assert found.level == "FAIL" and "pins example/tool:v3.2.0, a sibling of example/tool:v3.1.0" in found.message, \
+        f"must FAIL on a v-prefixed tag left on the old minor: {found.message}"
+    script.unlink()
+    extra.unlink()
+    # An exemption that no longer matches a sibling pin fails, so the table cannot outlive its reason.
+    run = tmp_path / "lab/interop/oid4vcgo/run.sh"
+    good = run.read_text()
+    old = "alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"
+    assert good.count(old) == 1, "the fixture drifted: oid4vcgo/run.sh no longer pins alpine:3.20 once"
+    run.write_text(good.replace(old, "alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"))
+    found = checks.check_supply_chain_pins(tmp_path)[0]
+    assert found.level == "FAIL" and "lab/interop/oid4vcgo/run.sh alpine:3.20" in found.message \
+        and "no longer pins a sibling" in found.message, \
+        f"must FAIL on a stale exemption: {found.message}"
+    run.write_text(good)
+    assert checks.check_supply_chain_pins(tmp_path)[0].level == "OK", "must PASS again with the exempted pin back"
 
 
 def test_supply_chain_pins_holds_a_digest_only_pin_to_the_overlays(tmp_path):
