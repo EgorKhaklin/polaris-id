@@ -2155,12 +2155,18 @@ class DeviceResponseTests(MdocCase):
         def with_status(mso):
             mso["status"] = {"status_list": {"idx": 5, "uri": "https://issuer.example/status/1"}}
 
+        def with_other(mso):
+            mso["status"] = {"crl": {"uri": "https://issuer.example/crl"}}
+
         v = self.accepted(mint(edit_mso=with_status))
-        self.assertEqual((v.revocation["state"], v.revocation["checked"]), ("unsupported_status", False))
-        self.assertIn("did not read", v.revocation["reason"])
+        self.assertEqual((v.revocation["state"], v.revocation["checked"]), ("not_evaluated", False))
+        self.assertEqual((v.revocation["uri"], v.revocation["idx"]), ("https://issuer.example/status/1", 5))
+        self.assertIn("did not fetch", v.revocation["reason"])
+        other = self.accepted(mint(edit_mso=with_other))
+        self.assertEqual((other.revocation["state"], other.revocation["checked"]), ("unsupported_status", False))
         v = self.accepted(mint())
         self.assertEqual((v.revocation["state"], v.revocation["checked"]), ("no_status_claim", False))
-        for verdict in (v, self.accepted(mint(edit_mso=with_status))):
+        for verdict in (v, other, self.accepted(mint(edit_mso=with_status))):
             self.assertNotEqual(verdict.revocation["state"], "checked")
             self.assertNotIn("not revoked", json.dumps(verdict.as_dict()))
 

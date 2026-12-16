@@ -134,17 +134,33 @@ def _head(buf, i):
     raise CborError("a reserved head (additional information %d)" % info)
 
 
-def _counted(count):
-    """Counts one more data item for this decode, and refuses the one past MAX_ITEMS."""
+class _Limits:
+    """What one decode admits: `entries` per array or map, `items` in all, and whether a map key
+    may be a byte string."""
+
+    __slots__ = ("entries", "items", "bstr_keys")
+
+    def __init__(self, entries, items, bstr_keys):
+        self.entries = entries
+        self.items = items
+        self.bstr_keys = bstr_keys
+
+
+#: An mdoc's limits: the module docstring's.
+_MDOC = _Limits(MAX_ENTRIES, MAX_ITEMS, False)
+
+
+def _counted(count, limits):
+    """Counts one more data item for this decode, and refuses the one past the limit."""
     count[0] += 1
-    if count[0] > MAX_ITEMS:
-        raise CborError("more than %d data items in one decode" % MAX_ITEMS)
+    if count[0] > limits.items:
+        raise CborError("more than %d data items in one decode" % limits.items)
 
 
-def _item(buf, i, depth, count):
+def _item(buf, i, depth, count, limits=_MDOC):
     """(value, index after it) of the data item at buf[i]. `count` is this decode's item
-    count, a one-element list that every item read adds to."""
-    _counted(count)
+    count, a one-element list that every item read adds to; `limits` what it admits."""
+    _counted(count, limits)
     start = i
     major, arg, i = _head(buf, i)
     if major == 0:
@@ -177,37 +193,39 @@ def _item(buf, i, depth, count):
     # item takes at least a byte, so the loops below run no further than the input is long. One
     # that states more than MAX_ENTRIES is refused here, before its first entry is read.
     if major == 4:
-        if arg > MAX_ENTRIES:
-            raise CborError("an array that states %d elements, over the %d entry limit" % (arg, MAX_ENTRIES))
+        if arg > limits.entries:
+            raise CborError("an array that states %d elements, over the %d entry limit" % (arg, limits.entries))
         out = []
         for _ in range(arg):
-            value, i = _item(buf, i, depth + 1, count)
+            value, i = _item(buf, i, depth + 1, count, limits)
             out.append(value)
         return out, i
     if major == 5:
-        if arg > MAX_ENTRIES:
-            raise CborError("a map that states %d pairs, over the %d entry limit" % (arg, MAX_ENTRIES))
+        if arg > limits.entries:
+            raise CborError("a map that states %d pairs, over the %d entry limit" % (arg, limits.entries))
         out = {}
         for _ in range(arg):
-            key, i = _item(buf, i, depth + 1, count)
+            key, i = _item(buf, i, depth + 1, count, limits)
             # bool is an int to Python, and True == 1: the type is held exactly, so that no two
-            # keys this decoder accepts compare equal without being the same key.
-            if type(key) is not int and type(key) is not str:
+            # keys this decoder accepts compare equal without being the same key. A byte string
+            # never equals an integer or a text string, so admitting one keeps that true.
+            if type(key) is not int and type(key) is not str and not (
+                    limits.bstr_keys and type(key) is bytes):
                 raise CborError("a map key that is not an integer or a text string")
             if key in out:
                 raise CborError("a map key that repeats")
-            value, i = _item(buf, i, depth + 1, count)
+            value, i = _item(buf, i, depth + 1, count, limits)
             out[key] = value
         return out, i
     # major 6: a tag
     if arg not in ALLOWED_TAGS:
         raise CborError("tag %d, which this verifier does not read" % arg)
     if arg != TAG_EMBEDDED:
-        value, end = _item(buf, i, depth + 1, count)
+        value, end = _item(buf, i, depth + 1, count, limits)
         return Tagged(arg, value), end
     if buf[start] != 0xd8:
         raise CborError("tag 24 in a longer head than needed")
-    _counted(count)  # the byte string it wraps, read here rather than by _item
+    _counted(count, limits)  # the byte string it wraps, read here rather than by _item
     inner_major, length, body = _head(buf, i)
     if inner_major != 2:
         raise CborError("tag 24 over something that is not a byte string")
@@ -226,6 +244,30 @@ def decode(data):
         raise CborError("not bytes")
     buf = bytes(data)
     value, end = _item(buf, 0, 0, [0])
+    if end != len(buf):
+        raise CborError("%d trailing bytes after the data item" % (len(buf) - end))
+    return value
+
+
+def decode_list(data):
+    """The one data item `data` holds, read as the payload of an ISO/IEC 18013-5 status list or
+    identifier list token, and as nothing else. Two rules differ from `decode`'s:
+
+    a map key may be a byte string     an identifier list is a map keyed by the identifiers,
+                                       which are byte strings (12.3.6.3)
+    entries and items are bounded      by the input's own length rather than MAX_ENTRIES and
+                                       MAX_ITEMS: every entry and item takes at least a byte, and
+                                       the caller bounds the token itself (status.MAX_TOKEN_BYTES),
+                                       so a realistic list is read and the work stays in
+                                       proportion to the input
+
+    Everything else `decode` refuses, this refuses, a repeated key included. Never called on a
+    DeviceResponse or an MSO, whose keys are integers and text strings."""
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise CborError("not bytes")
+    buf = bytes(data)
+    limits = _Limits(len(buf), len(buf), True)
+    value, end = _item(buf, 0, 0, [0], limits)
     if end != len(buf):
         raise CborError("%d trailing bytes after the data item" % (len(buf) - end))
     return value
