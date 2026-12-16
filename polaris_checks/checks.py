@@ -7458,11 +7458,52 @@ _SCRIPT_DIGEST_REF = re.compile(
     r"(?:(?<=:-)|(?<![\w./:@-]))\w[\w.-]*(?:[:/]\w[\w.-]*)*@sha256:[0-9a-f]{64}(?![0-9a-f])")
 
 
-def _script_digests_off_pin(root: pathlib.Path, pins: dict[tuple[str, str], dict[str, str]]) -> tuple[list[str], int, int]:
+_VERSION_RUN = re.compile(r"\d+(?:\.\d+)*")
+
+#: Pins held on purpose under a sibling of a tag a manifest Dependabot reads pins: (the file as the
+#: check names it, "repo:tag") -> why. An entry that no longer matches such a pin fails the check,
+#: so the table cannot outlive its reason.
+_SIBLING_TAG_EXEMPT = {
+    ("lab/interop/oid4vcgo/run.sh", "alpine:3.20"):
+        "the wallet's run image, read from Docker Hub on 2026-10-11 and asserted by "
+        "lab/interop/oid4vcgo/test_wallet_inputs.py",
+    ("lab/interop/protocolsoup/run.sh", "golang:1.26.5-alpine"):
+        "the build image for ProtocolSoup at its pinned commit (tag v4.0.0), an outside project's toolchain",
+}
+
+
+def _tag_family(tag: str) -> str:
+    """A tag's family: its first version, wherever it starts (3.24, the 2 of v2.55.1), keeps its
+    major number, and every later version number is dropped, so alpine 3.24 and 3.25 are one family,
+    and so are golang 1.27.5-alpine3.24 and 1.27.5-alpine3.25, while 3.12-alpine and 3.12-slim are
+    two, and so are v2.55.1 and v3.1.0. A major release is another family:
+    postgres 16-alpine and 17-alpine are two, so a pin left on the old major of an image is not
+    read as a sibling. That is the rule's gap, kept because a major move is a decision (dependabot.yml
+    ignores postgres majors, and the upgrade drill pins the next major on purpose)."""
+    m = _VERSION_RUN.search(tag)
+    if not m:
+        return tag
+    return tag[:m.start()] + m.group(0).split(".")[0] + _VERSION_RUN.sub("", tag[m.end():])
+
+
+def _sibling_pin(pins: dict[tuple[str, str], dict[str, str]], repo: str, tag: str) -> tuple[str, str] | None:
+    """A manifest pin, as (tag, file), of another tag of `tag`'s family, when no manifest pins `tag`
+    itself; None otherwise. Such a ref was left behind when Dependabot moved its twin."""
+    if not tag or (repo, tag) in pins:
+        return None
+    family = _tag_family(tag)
+    sibs = sorted((t, sorted(d.items())[0][1]) for (r, t), d in pins.items()
+                  if r == repo and t and t != tag and _tag_family(t) == family)
+    return sibs[0] if sibs else None
+
+
+def _script_digests_off_pin(root: pathlib.Path, pins: dict[tuple[str, str], dict[str, str]]) -> tuple[list[str], int, int, list]:
     """Every shell script in the tree, called by a workflow or not, read for images pinned by digest:
     (problems, scripts read, refs whose image a manifest Dependabot reads also pins, under the same
-    tag or by digest alone as they are). Such a ref must carry that pin's digest, as a workflow ref must."""
+    tag or by digest alone as they are, and the refs under a sibling of such a tag, as (file, line,
+    repo, tag, (sibling tag, its file))). Such a ref must carry that pin's digest, as a workflow ref must."""
     problems: list[str] = []
+    siblings: list = []
     files = twinned = 0
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in _WALK_PRUNE)
@@ -7482,7 +7523,10 @@ def _script_digests_off_pin(root: pathlib.Path, pins: dict[tuple[str, str], dict
                         pin, pinned_in = sorted(twins.items())[0]
                         problems.append(f"{rel}:{i} pins {repo}{':' + tag if tag else ''} at {digest[7:19]}, but {pinned_in} "
                                         f"pins it at {pin[7:19]}, which Dependabot refreshes")
-    return problems, files, twinned
+                    sib = _sibling_pin(pins, repo, tag)
+                    if sib:
+                        siblings.append((rel, i, repo, tag, sib))
+    return problems, files, twinned, siblings
 
 
 def _script_ref_problem(word: str, allowed: set[str]) -> tuple[str, str]:
@@ -7509,6 +7553,7 @@ def _workflow_images(root: pathlib.Path, pins: dict[tuple[str, str], dict[str, s
                              _read(root, "scripts/polaris-image-build.sh")))
     expr = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
     problems: list[str] = []
+    siblings: list = []
     refs: list[tuple[str, int, str, str | None, str, dict[str, set[str]]]] = []
     calls: dict[str, set[str]] = {}
     built: dict[str, set[str]] = {}
@@ -7564,6 +7609,9 @@ def _workflow_images(root: pathlib.Path, pins: dict[tuple[str, str], dict[str, s
                 pin, pinned_in = sorted(twins.items())[0]
                 problems.append(f"{where} runs {repo}{':' + tag if tag else ''} at {digest[7:19]}, but {pinned_in} pins it "
                                 f"at {pin[7:19]}, which Dependabot refreshes")
+            sib = _sibling_pin(pins, repo, tag) if digest else None
+            if sib:
+                siblings.append((wf, line, repo, tag, sib))
     run_time: list[str] = []
     for rel, (text, code) in scripts.items():
         tags, names = builds[rel]
@@ -7597,7 +7645,8 @@ def _workflow_images(root: pathlib.Path, pins: dict[tuple[str, str], dict[str, s
                 problems.append(f"{where} assigns {ref} to {m.group(1)} by tag")
             elif kind:
                 run_time.append(f"{where} assigns {m.group(1)}={ref}, built at run time")
-    return {"problems": problems, "refs": [r[:4] for r in refs], "scripts": calls, "run time": run_time}
+    return {"problems": problems, "refs": [r[:4] for r in refs], "scripts": calls, "run time": run_time,
+            "siblings": siblings}
 
 
 def check_supply_chain_pins(root: pathlib.Path) -> list[Finding]:
@@ -7636,8 +7685,19 @@ def check_supply_chain_pins(root: pathlib.Path) -> list[Finding]:
     pins = _dependabot_pins(root, covered)
     seen = _workflow_images(root, pins)
     problems += seen["problems"]
-    off_pin, shell_files, twinned = _script_digests_off_pin(root, pins)
+    off_pin, shell_files, twinned, script_siblings = _script_digests_off_pin(root, pins)
     problems += off_pin
+    # A pin left on a sibling tag when Dependabot moved its twin (alpine 3.24 beside 3.25, #725).
+    # Its gap, by design: a pin on another major is another family and is not read (_tag_family).
+    held: set[tuple[str, str]] = set()
+    for where, line, repo, tag, (sib_tag, sib_file) in script_siblings + seen["siblings"]:
+        if (where, f"{repo}:{tag}") in _SIBLING_TAG_EXEMPT:
+            held.add((where, f"{repo}:{tag}"))
+            continue
+        problems.append(f"{where}:{line} pins {repo}:{tag}, a sibling of {repo}:{sib_tag}, which {sib_file} pins "
+                        f"and Dependabot refreshes: move it to that tag's digest, or name it in _SIBLING_TAG_EXEMPT")
+    problems += [f"_SIBLING_TAG_EXEMPT names {where} {ref}, which no longer pins a sibling of a tag Dependabot "
+                 f"refreshes" for where, ref in sorted(set(_SIBLING_TAG_EXEMPT) - held)]
     wfdir = root / ".github" / "workflows"
     for wf in sorted(wfdir.glob("*.yml")) if wfdir.is_dir() else ():
         text = "\n".join(l for l in wf.read_text().splitlines() if not l.lstrip().startswith("#"))
@@ -7689,7 +7749,10 @@ def check_supply_chain_pins(root: pathlib.Path) -> list[Finding]:
                f"refs and IMAGE assignments in the {len(seen['scripts'])} shell scripts run steps call, "
                f"where {len(seen['run time'])} refs are built at run time and not read; the "
                f"{twinned} digest pins, in {shell_files} shell scripts, of an image such a manifest "
-               f"pins (under the same tag, or by digest alone) carry its digest; Dependabot reads all {len(required)} manifest directories "
+               f"pins (under the same tag, or by digest alone) carry its digest, and no pin sits on a sibling "
+               f"of a tag such a manifest pins but the {len(held)} held on purpose ("
+               + ", ".join(f"{where} {ref}" for where, ref in sorted(held)) + f"); "
+               f"Dependabot reads all {len(required)} manifest directories "
                f"that pin something, {len(pinned_py)} of them holding a .txt or .in file with a "
                f"requirement line pinning a version with == (name==version)")
 
