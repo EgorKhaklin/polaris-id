@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 // A wallet on the EU reference OpenID4VP library for iOS (eudi-lib-ios-openid4vp-swift), to present
-// to polaris-oid4vp. The two EU libraries are pinned to the exact versions the EUDI iOS wallet kit
-// 0.54.5 pins. The two helpers the wallet also imports are named with the ranges the EU libraries
-// themselves ask for. Package.resolved pins every package to a commit.
+// to polaris-oid4vp. The two EU libraries are pinned to exact versions (README.md names the ones
+// each result was recorded on). The two helpers the wallet also imports are named with the ranges
+// the EU libraries themselves ask for. Package.resolved pins every package to a commit.
 import PackageDescription
 
 let package = Package(
