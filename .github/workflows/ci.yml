@@ -117,7 +117,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -132,7 +132,7 @@ jobs:
       # tests RUN here (they skipped for want of a server since v9.40) and the
       # abuse drill exercises the Lua sliding window under redis-py 8.x.
       redis:
-        image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+        image: mirror.gcr.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -176,6 +176,9 @@ jobs:
           # started from (POLARIS_CHANGED_BASE), which can be any number of commits back, so
           # the job takes the whole history.
           fetch-depth: 0
+
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
 
       - name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -719,7 +722,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -734,7 +737,7 @@ jobs:
       # tests RUN here (they skipped for want of a server since v9.40) and the
       # abuse drill exercises the Lua sliding window under redis-py 8.x.
       redis:
-        image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+        image: mirror.gcr.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -778,6 +781,9 @@ jobs:
           # started from (POLARIS_CHANGED_BASE), which can be any number of commits back, so
           # the job takes the whole history.
           fetch-depth: 0
+
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
 
       - name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -935,7 +941,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -950,7 +956,7 @@ jobs:
       # tests RUN here (they skipped for want of a server since v9.40) and the
       # abuse drill exercises the Lua sliding window under redis-py 8.x.
       redis:
-        image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+        image: mirror.gcr.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -1119,7 +1125,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -1134,7 +1140,7 @@ jobs:
       # tests RUN here (they skipped for want of a server since v9.40) and the
       # abuse drill exercises the Lua sliding window under redis-py 8.x.
       redis:
-        image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+        image: mirror.gcr.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -1267,7 +1273,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -1282,7 +1288,7 @@ jobs:
       # tests RUN here (they skipped for want of a server since v9.40) and the
       # abuse drill exercises the Lua sliding window under redis-py 8.x.
       redis:
-        image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+        image: mirror.gcr.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -1456,7 +1462,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -1471,7 +1477,7 @@ jobs:
       # tests RUN here (they skipped for want of a server since v9.40) and the
       # abuse drill exercises the Lua sliding window under redis-py 8.x.
       redis:
-        image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+        image: mirror.gcr.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -1584,7 +1590,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -1599,7 +1605,7 @@ jobs:
       # tests RUN here (they skipped for want of a server since v9.40) and the
       # abuse drill exercises the Lua sliding window under redis-py 8.x.
       redis:
-        image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+        image: mirror.gcr.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -1769,7 +1775,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -1897,6 +1903,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: Build the dev image and bring up the stack
         working-directory: polaris_web
         run: docker compose up -d --build
@@ -1961,6 +1970,12 @@ jobs:
       # keep the Rust layer warm across runs.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          # This builder runs in a container of its own and does not read the daemon's mirror
+          # setting (scripts/ci-docker-hub-mirror.sh), so it is told the same mirror here.
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       - name: Read the shipping version
         id: polaris_version
@@ -2356,6 +2371,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: Build the self-built Caddy image (compiles caddy-ratelimit)
         run: bash scripts/polaris-image-build.sh polaris_web/Dockerfile.caddy polaris-caddy:ci polaris_web
 
@@ -2498,6 +2516,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: promtool + amtool validate the shipped configs, then the page drill
         run: bash scripts/polaris-page-drill.sh
 
@@ -2523,6 +2544,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
 
       - name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -2554,6 +2578,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
 
       - name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -2612,6 +2639,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
 
       - name: packages stage, for real, on Debian 12 and Rocky Linux 9
         run: |
@@ -2947,6 +2977,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: PKCS#11 custody drill inside Fedora 43 (kryoptic token, ML-DSA-65 in-token, both witnesses)
         # The recipe is scripts/polaris-custody-pkcs11-drill.sh, run identically
         # here and locally; v9.178's inline bash -c block died on an apostrophe.
@@ -2979,6 +3012,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
 
       - name: Build the prod images
         run: |
@@ -3062,6 +3098,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: Build the prod images (the database image carries Patroni; etcd is self-built)
         run: bash scripts/polaris-image-build.sh --stack prod
 
@@ -3119,6 +3158,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
 
       - name: Build the prod images (the database image carries Patroni; etcd is self-built)
         run: |
@@ -3185,6 +3227,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: Build the prod images
         run: |
           set -e
@@ -3210,7 +3255,7 @@ jobs:
     # service is only a server to create it in.
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_password
         ports:
@@ -3221,7 +3266,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+        image: mirror.gcr.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -3743,7 +3788,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_password
         ports:
@@ -3754,7 +3799,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+        image: mirror.gcr.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -3853,7 +3898,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_password
           POSTGRES_DB: polaris_test
@@ -3945,6 +3990,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
       - name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -4586,6 +4634,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: Build the prod images
         run: |
           set -e
@@ -4772,7 +4823,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_PASSWORD: ci_superuser_password
         ports:
@@ -4793,6 +4844,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
 
       - name: The provider creates the owner, not a superuser, and its database
         env:

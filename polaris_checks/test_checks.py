@@ -3545,12 +3545,28 @@ def test_supply_chain_pins_holds_a_service_image_to_the_dependabot_pin(tmp_path)
     assert base.level == "OK", f"must PASS on the real tree's copy: {base.message}"
     ci = tmp_path / ".github/workflows/ci.yml"
     good = ci.read_text()
-    pin = "image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea"
+    # CI's services pull through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh): the mirror's name
+    # is the same repository, so its digest is held to the Dockerfile's pin.
+    pin = ("image: mirror.gcr.io/library/postgres:16-alpine"
+           "@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea")
     assert pin in good, "the fixture drifted: ci.yml no longer names the Dockerfile's postgres pin in an image: line"
-    ci.write_text(good.replace(pin, f"image: postgres:16-alpine@sha256:{'b' * 64}", 1))
+    ci.write_text(good.replace(pin, f"image: mirror.gcr.io/library/postgres:16-alpine@sha256:{'b' * 64}", 1))
     found = checks.check_supply_chain_pins(tmp_path)[0]
     assert found.level == "FAIL" and "runs postgres:16-alpine at bbbbbbbbbbbb, but polaris_web/Dockerfile.postgres" \
         in found.message, f"must FAIL on a service image the same way: {found.message}"
+    ci.write_text(good.replace(pin, f"image: postgres:16-alpine@sha256:{'b' * 64}", 1))
+    found = checks.check_supply_chain_pins(tmp_path)[0]
+    assert found.level == "FAIL" and "runs postgres:16-alpine at bbbbbbbbbbbb, but polaris_web/Dockerfile.postgres" \
+        in found.message, f"must FAIL on a Docker Hub name for the service the same way: {found.message}"
+
+
+def test_image_ref_reads_the_mirror_as_docker_hub():
+    digest = "sha256:" + "c" * 64
+    for ref in ("postgres:16-alpine", "docker.io/library/postgres:16-alpine", "mirror.gcr.io/library/postgres:16-alpine"):
+        assert checks._image_ref(f"{ref}@{digest}") == ("postgres", "16-alpine", digest), ref
+    assert checks._image_ref(f"mirror.gcr.io/kindest/node:v1.37.0@{digest}") == ("kindest/node", "v1.37.0", digest)
+    assert checks._image_ref(f"ghcr.io/library/postgres:16@{digest}")[0] == "ghcr.io/library/postgres", \
+        "only Docker Hub and its mirror are one repository; another registry's library/ path is its own"
 
 
 def test_supply_chain_pins_holds_every_script_pin_to_the_dependabot_pin(tmp_path):

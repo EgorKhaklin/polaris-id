@@ -58,6 +58,9 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: Install kind (kubectl + helm are on the runner)
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
