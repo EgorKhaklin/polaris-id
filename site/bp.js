@@ -125,13 +125,32 @@
         if (lenis) { lenis.scrollTo(el, { duration: 1.4 }); } else { el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' }); }
     }
     document.addEventListener('click', function (ev) {
+        if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) { return; }
         var a = ev.target.closest ? ev.target.closest('a[href^="#"]') : null;
-        if (!a) { return; }
-        var target = $(a.getAttribute('href'));
+        if (!a || a.target || a.hasAttribute('download')) { return; }
+        var target = document.getElementById(a.hash.slice(1));
         if (!target) { return; }
         ev.preventDefault();
         closeMenu();
-        scrollToEl(target);
+        if (!a.closest('.nav, #menu, .foot-cols') || !target.matches('#what-we-do, #built-for, #how-it-works')) {
+            scrollToEl(target);
+            return;
+        }
+
+        function jump() {
+            // Save the previous entry's scroll position before moving the viewport.
+            if (location.hash !== a.hash) {
+                try { history.pushState(null, '', a.hash); } catch (e) { location.hash = a.hash; }
+            }
+            if (lenis) { lenis.scrollTo(target, { immediate: true, force: true }); }
+            else { target.scrollIntoView({ behavior: 'instant' }); }
+            if (!target.hasAttribute('tabindex')) {
+                target.setAttribute('tabindex', '-1');
+                target.addEventListener('blur', function () { target.removeAttribute('tabindex'); }, { once: true });
+            }
+            target.focus({ preventScroll: true });
+        }
+        if (window.pageDust) { window.pageDust(target, jump); } else { jump(); }
     });
 
     /* ---- menu ----------------------------------------------------------- */

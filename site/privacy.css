@@ -1,20 +1,24 @@
 /* The styles for privacy.html, kept out of the page so the site's Content-Security-Policy
-   (site/_headers) can refuse inline styles. The palette lives in tokens.css; the font is
-   the file in fonts/ that bp.css declares, declared again here because this page does not
-   load bp.css. */
-@font-face { font-family: "Inter"; src: url("/fonts/inter.ce552fd9.woff2") format("woff2");
-             font-weight: 100 900; font-display: swap; }
+   (site/_headers) can refuse inline styles. The palette lives in tokens.css; the fonts are
+   the files in fonts/ that bp.css declares, declared again here because this page does not
+   load bp.css. The type is the landing page's: JetBrains Mono in capitals for the text,
+   Cinzel 600 in capitals for the headings. */
+@font-face { font-family: "Cinzel"; src: url("/fonts/cinzel.6eb9f004.woff2") format("woff2");
+             font-weight: 400 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/jetbrains-mono.0c051e48.woff2") format("woff2");
+             font-weight: 400; font-display: swap; }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-body { color: var(--ink-2); font: 400 16px/1.65 var(--font-sans); -webkit-font-smoothing: antialiased;
+body { color: var(--ink-2); font: 400 14px/1.75 var(--font-mono); text-transform: uppercase; letter-spacing: 0.06em;
+       -webkit-font-smoothing: antialiased;
        background: var(--ground); }
 main { max-width: 640px; margin: 0 auto; padding: 64px 16px; }
-h1 { font-size: 26px; line-height: 1.25; letter-spacing: -0.015em; font-weight: 600; color: var(--ink); margin: 0 0 24px; }
-h2 { font-size: 17px; font-weight: 600; color: var(--ink); margin: 32px 0 8px; }
+h1 { font: 600 28px/1.15 var(--font-display); letter-spacing: -0.01em; color: var(--ink); margin: 0 0 24px; }
+h2 { font: 600 19px/1.2 var(--font-display); letter-spacing: 0; color: var(--ink); margin: 32px 0 8px; }
 p { margin: 0 0 12px; }
 a { color: var(--gold); }
 a:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
-.foot { margin: 40px 0 0; font-size: 14px; }
+.foot { margin: 40px 0 0; font-size: 13px; }
 /* every link a 44 px target: the one on its own line by its box, the one inside a sentence by padding
    that its negative margin takes back, so the line keeps its height */
 .foot a { display: inline-flex; align-items: center; min-height: 44px; }
