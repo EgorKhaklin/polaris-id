@@ -1112,7 +1112,7 @@ class Verifier:
                  status_resolver=None, verifier_info=None, credential_query_id=None,
                  verifier_info_profile=None, redirect=True, accept_vp_token_as_json_string=False,
                  credential_format=SD_JWT_FORMAT, doctype_value=None, iaca_roots=None,
-                 dc_api_client_metadata=None, require_status=False):
+                 dc_api_client_metadata=None, require_status=False, mdoc_status_resolver=None):
         if not _HAVE_CRYPTO:
             raise RuntimeError("polaris-oid4vp requires the cryptography package")
         # The format the one credential query asks for. A name this verifier does not build is
@@ -1184,10 +1184,11 @@ class Verifier:
             # not read for an mdoc, whose issuer is held to the IACA roots and whose type is its
             # docType. Given with mso_mdoc they are refused rather than ignored: an operator who
             # named one would take it for something this verifier holds a document to.
+            # An mdoc's status is read by `mdoc_status_resolver`, which reads a CWT list under the
+            # IACA root (`mdoc_status.make_mdoc_resolver`); `status_resolver` reads a JWT one.
             unread = [name for name, given in (("issuer_jwks", issuer_jwks),
                                                ("issuer_trust_anchors", issuer_trust_anchors),
                                                ("status_resolver", status_resolver),
-                                               ("require_status", require_status or None),
                                                ("vct_values", vct_values))
                       if given is not None]
             if unread:
@@ -1195,6 +1196,10 @@ class Verifier:
                                  "and holds a document's issuer to iaca_roots"
                                  % (" and ".join(unread), "s" if len(unread) == 1 else "",
                                     SD_JWT_FORMAT, MDOC_FORMAT))
+            if mdoc_status_resolver is not None and getattr(
+                    mdoc_status_resolver, "reads_mdoc_status", False) is not True:
+                raise ValueError("mdoc_status_resolver is not an mdoc status resolver: make one with "
+                                 "mdoc_status.make_mdoc_resolver")
             self.doctype_value = doctype_value
             self.iaca_roots = list(iaca_roots or ())
             self.vct_values = []
@@ -1202,9 +1207,10 @@ class Verifier:
             if not self.claims:
                 raise ValueError("an mso_mdoc query asks for at least one element")
         else:
-            if doctype_value is not None or iaca_roots is not None:
-                raise ValueError("doctype_value and iaca_roots belong to credential_format %s; "
-                                 "this verifier asks for %s" % (MDOC_FORMAT, credential_format))
+            if doctype_value is not None or iaca_roots is not None or mdoc_status_resolver is not None:
+                raise ValueError("doctype_value, iaca_roots and mdoc_status_resolver belong to "
+                                 "credential_format %s; this verifier asks for %s"
+                                 % (MDOC_FORMAT, credential_format))
             self.claims = [claim_query(c) for c in claims]
             # OpenID4VP 1.0 section 6.1: a credential query's `claims` is "A non-empty array of
             # objects". A verifier built with no claim, no credential type for `meta.vct_values`,
@@ -1222,13 +1228,17 @@ class Verifier:
         # operator uses: the class that answers the wallet. A parameter reachable only from
         # the function underneath it is a capability the product does not have.
         self.status_resolver = status_resolver
+        self.mdoc_status_resolver = mdoc_status_resolver
         # The relying party's own rule, off by default (2026-11-21): when on, only a status the
         # resolver checked, VALID and fresh, lets a presentation through (`_status_refusal`).
         # Without a resolver no status is ever established, so a verifier that would refuse every
         # presentation is refused here instead.
-        if require_status and status_resolver is None:
-            raise ValueError("require_status needs a status_resolver: without one no status is "
-                             "established, and every presentation would be refused")
+        if require_status and (mdoc_status_resolver if credential_format == MDOC_FORMAT
+                               else status_resolver) is None:
+            raise ValueError("require_status needs %s: without one no status is established, and "
+                             "every presentation would be refused"
+                             % ("an mdoc_status_resolver" if credential_format == MDOC_FORMAT
+                                else "a status_resolver"))
         self.require_status = bool(require_status)
         # A profile the verifier_info is held to before any request carries it. An unknown name
         # is refused: one misspelt would otherwise check nothing and say nothing.
@@ -1618,7 +1628,7 @@ class Verifier:
         if self.credential_format == MDOC_FORMAT:
             verdict = self._judge_mdoc(session, presentation)
             if not verdict.authentic:
-                return self._error(verdict.code, verdict.reason)
+                return self._refused(verdict)
             return self._close_and_answer(session, verdict)
         if presentation is None:
             return self._error("invalid_request",
@@ -1729,13 +1739,24 @@ class Verifier:
         transcript = make_transcript()
         verdict, elements = mdoc.judge_device_response(
             device_response, session_transcript=transcript, iaca_roots=self.iaca_roots,
-            doctype=self.doctype_value)
+            doctype=self.doctype_value, status_resolver=self.mdoc_status_resolver)
         if not verdict.authentic:
             return verdict
         refusal = mdoc_query_refusal(self.claims, elements)
         if refusal is not None:
             return Verdict(False, *refusal)
-        return verdict
+        # The status last, as for a dc+sd-jwt credential: a checked one that is not VALID is
+        # refused, and with require_status so is every state but a checked, VALID, fresh one.
+        refusal = _status_refusal(verdict.revocation, self.require_status)
+        return verdict if refusal is None else refusal
+
+    def _refused(self, verdict):
+        """Refuse a judged mdoc: a status refusal keeps the verdict, whose `revocation` holds the
+        resolver's answer for the operator, and any other is `_error`'s. The wire gets the one
+        constant body either way."""
+        if verdict.code in _STATUS_REFUSALS:
+            return 400, dict(self.REFUSAL_BODY), verdict
+        return self._error(verdict.code, verdict.reason)
 
     def _close_and_answer(self, session, verdict):
         """Close `session`'s request on the presentation it accepted, and answer the wallet."""
@@ -2053,7 +2074,7 @@ class Verifier:
             return self._dc_api_wallet_error(session, body["error"], body.get("error_description"))
         verdict = self._judge_dc_api(session, self._single_presentation(body.get("vp_token")))
         if not verdict.authentic:
-            return self._error(verdict.code, verdict.reason)
+            return self._refused(verdict)
         return self._close_dc_api(session, verdict)
 
     def _judge_dc_api(self, session, presentation):
@@ -2217,20 +2238,28 @@ def _state_said(revocation):
     return state if not code or code == state else "%s (%s)" % (state, code)
 
 
+#: The codes `_status_refusal` refuses with.
+_STATUS_REFUSALS = ("revoked", "status_required")
+
+
 def _status_refusal(revocation, require_status):
     """The refusing verdict a presentation's revocation state calls for, or None.
 
     A status a resolver CHECKED whose value is not VALID (0) is refused: the issuer says the
     credential is revoked or suspended, which is a fact, not a policy question (until 2026-10-01
     it got 200). The states that are not a fact (unreachable, no_authority, list_refused,
-    unsupported_status, no_status_claim, not_evaluated) stay in the verdict for the relying
-    party's own policy, unless `require_status` is that policy: then every state but a checked,
-    VALID, fresh one (`_status_established`) is refused as `status_required`, its reason naming
-    the state (the German
-    PID verifier guidelines, V-20: "If the status cannot be determined, the PID is rejected").
+    unsupported_status, malformed_status, no_status_claim, not_evaluated) stay in the verdict
+    for the relying party's own policy, unless `require_status` is that policy: then every state
+    but a checked, VALID, fresh one (`_status_established`) is refused as `status_required`, its
+    reason naming the state (the German PID verifier guidelines, V-20: "If the status cannot be
+    determined, the PID is rejected"). The same holds for an mdoc's status (`mdoc_status.py`).
     Each refusal keeps the resolver's answer in `revocation`, so the operator sees why."""
     rev = revocation if isinstance(revocation, dict) else {}
     if rev.get("state") == "checked" and rev.get("status") != 0:
+        if rev.get("mechanism") == "identifier_list":
+            # An identifier list has no values: an mdoc on it is revoked (ISO/IEC 18013-5 12.3.6.4).
+            return Verdict(False, "revoked", "the issuer's identifier list names this credential, "
+                                             "so it is revoked, not VALID (0)", revocation=rev)
         return Verdict(False, "revoked", "the issuer's status list gives this credential the value "
                                          "%r, not VALID (0)" % (rev.get("status"),), revocation=rev)
     if require_status and not _status_established(rev):
@@ -2242,7 +2271,7 @@ def _status_refusal(revocation, require_status):
 
 def verify_response(request, vp_token, *, transaction_data_scope=None, issuer_jwks=None,
                     trust_anchors=None, now=None, iaca_roots=None, status_resolver=None,
-                    require_status=False):
+                    require_status=False, mdoc_status_resolver=None):
     """A verdict over a captured response: every presentation in `vp_token`, each held to the
     request it answers, and the request's transaction_data under both readings of which entries
     a key binding JWT binds.
@@ -2265,6 +2294,9 @@ def verify_response(request, vp_token, *, transaction_data_scope=None, issuer_jw
     checked status that is not VALID refuses one, and with `require_status` so does every state
     but a checked, VALID, fresh one (`_status_refusal`). The resolver is asked at most once per
     status list reference, and it reads the status as it is when asked, whatever `now` says.
+    `mdoc_status_resolver` (`mdoc_status.make_mdoc_resolver`'s) is the same for the mso_mdoc
+    presentations, reading the MSO's status list or identifier list; `require_status` needs the
+    resolver of each format the request asks for.
 
     Each presentation is checked as `verify_presentation` checks it; the claims it discloses are
     returned, not judged against the query. With transaction_data every presentation is
@@ -2320,13 +2352,19 @@ def verify_response(request, vp_token, *, transaction_data_scope=None, issuer_jw
                              "dc+sd-jwt and mso_mdoc" % (qid, query.get("format")))
         vct = meta.get("vct_values")
         asked[qid] = vct if isinstance(vct, list) else None
-    if require_status and status_resolver is None:
+    if mdoc_status_resolver is not None and getattr(mdoc_status_resolver, "reads_mdoc_status", False) is not True:
+        raise ValueError("mdoc_status_resolver is not an mdoc status resolver: make one with "
+                         "mdoc_status.make_mdoc_resolver")
+    if mdoc_status_resolver is not None and not mdocs:
+        raise ValueError("mdoc_status_resolver reads an mso_mdoc's status, and the request asks for "
+                         "no mso_mdoc")
+    if require_status and status_resolver is None and len(mdocs) < len(asked):
         raise ValueError("require_status needs a status_resolver: without one no status is "
                          "established, and every presentation would be refused")
-    if require_status and mdocs:
-        raise ValueError("require_status holds a dc+sd-jwt credential's status list, and the "
-                         "request asks for an mso_mdoc (%s), whose status this verifier does not "
-                         "read" % ", ".join(sorted(mdocs)))
+    if require_status and mdocs and mdoc_status_resolver is None:
+        raise ValueError("require_status needs an mdoc_status_resolver for the mso_mdoc the request "
+                         "asks for (%s): without one no status is established, and every "
+                         "presentation would be refused" % ", ".join(sorted(mdocs)))
     transcript = None
     if mdocs:
         if request.get("transaction_data") is not None:
@@ -2400,14 +2438,15 @@ def verify_response(request, vp_token, *, transaction_data_scope=None, issuer_jw
         except ValueError:
             return Verdict(False, "malformed", "the vp_token value is not a base64url "
                                                "DeviceResponse (OpenID4VP 1.0 B.2.5)")
-        return mdoc.verify_device_response(device_response, session_transcript=transcript,
-                                           iaca_roots=iaca_roots, doctype=mdocs[qid], now=now)
+        return held_to_status(mdoc.verify_device_response(
+            device_response, session_transcript=transcript, iaca_roots=iaca_roots, doctype=mdocs[qid],
+            now=now, status_resolver=mdoc_status_resolver), mdoc_status_resolver)
 
     resolver = None if status_resolver is None else _asked_once(status_resolver)
 
-    def held_to_status(verdict):
+    def held_to_status(verdict, asked=resolver):
         refusal = _status_refusal(verdict.revocation, require_status) if (
-            resolver is not None and verdict.authentic) else None
+            asked is not None and verdict.authentic) else None
         return verdict if refusal is None else refusal
 
     def evaluate(scope):

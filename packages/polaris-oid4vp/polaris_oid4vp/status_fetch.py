@@ -271,20 +271,31 @@ def default_context():
     return context
 
 
+#: The media types a status list is asked for in: a Token Status List as a JWT (the dc+sd-jwt
+#: path), and an mdoc's two lists, each a CWT of its own type (ISO/IEC 18013-5 12.3.6.3).
+STATUS_LIST_JWT = "application/statuslist+jwt"
+STATUS_LIST_CWT = "application/statuslist+cwt"
+IDENTIFIER_LIST_CWT = "application/identifierlist+cwt"
+MEDIA_TYPES = (STATUS_LIST_JWT, STATUS_LIST_CWT, IDENTIFIER_LIST_CWT)
+
+
 def fetch_status_list(uri, *, timeout=TIMEOUT_SECONDS, total=TOTAL_SECONDS, context=None,
-                      connect=connect_public):
+                      connect=connect_public, accept=STATUS_LIST_JWT):
     """The body of one GET of `uri`, or an exception saying why there is none.
 
-    `context` is the TLS context (`default_context()` when None) and `connect` makes the connection
-    (`connect_public` unless a test hands another); both are here so the rules after them can be
-    tested against a listener on this machine."""
+    `accept` is the one media type asked for, one of `MEDIA_TYPES`. `context` is the TLS context
+    (`default_context()` when None) and `connect` makes the connection (`connect_public` unless a
+    test hands another); both are here so the rules after them can be tested against a listener on
+    this machine."""
+    if accept not in MEDIA_TYPES:
+        raise ValueError("the media type %r is not one of %s" % (accept, ", ".join(MEDIA_TYPES)))
     if not isinstance(uri, str) or urllib.parse.urlsplit(uri).scheme != "https":
         raise ValueError("a status list is fetched over https only, and %r is not https" % (uri,))
     deadline = _Deadline(total, connect)
     # Only this handler: no proxy, no redirect handling and no other scheme.
     opener = urllib.request.OpenerDirector()
     opener.add_handler(_handler(context or default_context(), deadline.connect))
-    request = urllib.request.Request(uri, headers={"Accept": "application/statuslist+jwt",
+    request = urllib.request.Request(uri, headers={"Accept": accept,
                                                    "User-Agent": USER_AGENT})
     body = b""
     with deadline, opener.open(request, timeout=timeout) as answer:
