@@ -184,11 +184,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The pinned leg pulls through mirror.gcr.io (Docker Hub refuses unauthenticated pulls from
-          # these runners at times); the digest keeps it the same image. The latest leg reads Docker
-          # Hub's newest tag itself, which a cache may not hold: it stays on Docker Hub.
+          # Both legs pull from Docker Hub, and the job has no mirror step. mirror.gcr.io holds this
+          # image's index but not its amd64 manifest, and refused to fetch it from Docker Hub (upstream
+          # quota, 2026-12-16); named there, the pull has no fallback. The latest leg reads Docker Hub's
+          # newest tag itself, which a cache may not hold.
           - label: wallet-api2 1.1.1, by digest
-            image: mirror.gcr.io/waltid/wallet-api2:1.1.1@sha256:d5fab1868802c98a28ce2ccee5ac6cc282f0b3a7ad079382ed42934296b700b5
+            image: waltid/wallet-api2:1.1.1@sha256:d5fab1868802c98a28ce2ccee5ac6cc282f0b3a7ad079382ed42934296b700b5
           - label: latest
             image: waltid/wallet-api2:latest
     steps:
