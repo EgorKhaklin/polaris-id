@@ -71,6 +71,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: The upgrade and the rollback (scripts/polaris-pg-upgrade-drill.sh)
         run: bash scripts/polaris-pg-upgrade-drill.sh
 
@@ -85,6 +88,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
 
       - name: The control (scripts/polaris-pg-upgrade-drill.sh --prove-control)
         run: bash scripts/polaris-pg-upgrade-drill.sh --prove-control
