@@ -530,6 +530,15 @@ updates:
       - /packages/polaris-oid4vp
       - /sdk/python
       - /polaris_cli
+    # Each directory's own manifest only: polaris-oid4vp's subdirectories have entries of their
+    # own, and the fuzz set's atheris has wheels only for the Python its entry resolves with. The
+    # leading **/ matches whether a pattern is read from the directory or from the repository root.
+    exclude-paths:
+      - "**/ci/**"
+      - "**/examples/**"
+      - "**/fuzz/**"
+      - "**/image/**"
+      - "**/py39/**"
     versioning-strategy: increase-if-necessary
     schedule:
       interval: weekly

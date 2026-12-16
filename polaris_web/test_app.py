@@ -22078,14 +22078,18 @@ class RpAuthHeldOutTests(unittest.TestCase):
         self.assertLessEqual(rp.TOKEN_TTL, 300)
 
     def test_an_authorization_code_expires_at_a_minute(self):
+        # Codes minted 58 and 62 seconds ago through Fernet's public encrypt_at_time, read
+        # back on the real clock: cryptography 51 no longer has a module clock to patch.
+        import json as _j
         import time as _t
         rp = self.rp
-        code = rp.issue_auth_code(self.SECRET, {"rp": 7})
-        now = _t.time()
-        with patch("cryptography.fernet.time.time", return_value=now + 58):
-            self.assertEqual(rp.validate_auth_code(self.SECRET, code), {"rp": 7})
-        with patch("cryptography.fernet.time.time", return_value=now + 62):
-            self.assertIsNone(rp.validate_auth_code(self.SECRET, code))
+        self.assertEqual(rp.validate_auth_code(self.SECRET, rp.issue_auth_code(self.SECRET, {"rp": 7})), {"rp": 7})
+        raw = _j.dumps({"rp": 7}, separators=(",", ":")).encode("utf-8")
+        now = int(_t.time())
+        young = rp._code_fernet(self.SECRET).encrypt_at_time(raw, now - 58).decode("ascii")
+        old = rp._code_fernet(self.SECRET).encrypt_at_time(raw, now - 62).decode("ascii")
+        self.assertEqual(rp.validate_auth_code(self.SECRET, young), {"rp": 7})
+        self.assertIsNone(rp.validate_auth_code(self.SECRET, old))
 
     def test_a_code_whose_payload_is_not_an_object_is_refused(self):
         rp = self.rp
