@@ -7425,11 +7425,14 @@ def _build_push_tags(text: str) -> set[str]:
 
 def _image_ref(ref: str) -> tuple[str, str, str]:
     """(repository, tag, digest) of an image reference, Docker Hub's `docker.io/` and `library/`
-    dropped, so postgres:16 and docker.io/library/postgres:16 are one repository."""
+    dropped, so postgres:16 and docker.io/library/postgres:16 are one repository. mirror.gcr.io,
+    Google's read-through cache of Docker Hub, is dropped the same way: CI's job services name
+    mirror.gcr.io/library/postgres (scripts/ci-docker-hub-mirror.sh), and a digest there is held
+    to the Dockerfile's pin as one on Docker Hub is."""
     name, _, digest = ref.partition("@")
     colon = name.rfind(":")
     repo, tag = (name[:colon], name[colon + 1:]) if colon > name.rfind("/") else (name, "")
-    repo = re.sub(r"^(?:(?:index\.|registry-1\.)?docker\.io/)?(?:library/)?", "", repo)
+    repo = re.sub(r"^(?:(?:index\.|registry-1\.)?docker\.io/|mirror\.gcr\.io/)?(?:library/)?", "", repo)
     return repo, tag, digest
 
 

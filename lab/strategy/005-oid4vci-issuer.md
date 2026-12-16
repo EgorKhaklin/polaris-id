@@ -139,3 +139,5 @@ Written before the work starts:
 - **Criterion 4 fired at rc.67 (2026-09-30).** The scoreboard carries the blank the criterion
   asks for: wallet copies are a demonstration. Criteria 1 and 2 still hold, so the capability stays built; stage 2 and any further work on
   it wait for a named outside party.
+- **Stage 2 reopened by [026](026-haip-issuer.md) (2026-12-16),** on the owner's direction rather than an outside
+  request, with the heavier burden that record sets.

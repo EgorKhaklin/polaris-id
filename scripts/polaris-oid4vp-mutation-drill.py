@@ -74,10 +74,13 @@ PKG = ROOT / "packages" / "polaris-oid4vp"
 #: encrypted response it opens, refusing by raising as mdoc.py does.
 #: `age.py` joined on 2026-11-26 with the age page (record 025, M5): the roots file and the
 #: verifier refuse by raising a ValueError; what its verdict decides is held by named mutants.
+#: `mdoc_status.py` joined on 2026-12-16 with an mdoc's MSO revocation list (ISO/IEC 18013-5
+#: 12.3.6): `decide_cwt` refuses through status.py's `_refuse`, and its signer rules, which return
+#: a reason rather than refuse, are held by named mutants.
 SOURCES = ("polaris_oid4vp/sdjwt.py", "polaris_oid4vp/jwe.py", "polaris_oid4vp/verifier.py",
            "polaris_oid4vp/status.py", "polaris_oid4vp/serve.py", "polaris_oid4vp/cbor.py",
            "polaris_oid4vp/cose.py", "polaris_oid4vp/mdoc.py", "polaris_oid4vp/status_fetch.py",
-           "polaris_oid4vp/annexc.py", "polaris_oid4vp/age.py")
+           "polaris_oid4vp/annexc.py", "polaris_oid4vp/age.py", "polaris_oid4vp/mdoc_status.py")
 
 #: The package's other modules, each with the reason it has no refusal for this drill to
 #: invert. A module that is in neither list fails the drill (`module_problems`): status.py sat
@@ -100,7 +103,8 @@ NO_REFUSALS = {
 #: is tested, and the drill still calls it unprotected or, worse, calls it protected by
 #: something else.
 SUITES = ("test_sdjwt", "test_jwe", "test_verifier", "test_serve", "test_cli",
-          "test_conformance_capture", "test_status", "test_mdoc", "test_annex_c", "test_age_page")
+          "test_conformance_capture", "test_status", "test_mdoc", "test_mdoc_status", "test_annex_c",
+          "test_age_page")
 
 #: Refusals a passing suite cannot reach, with the reason. Every one is the same shape: the
 #: guard fires only when `cryptography` is ABSENT, and a suite that runs has it installed,
@@ -174,6 +178,17 @@ _STATUS_PATTERNS = (
     (re.compile(r"^(\s*)return _refuse\("),
      r"\1return Verdict(checked=True, status=VALID, meaning='VALID', fresh=True, stale=False, "
      r"age_seconds=0, authority=SAME_KEY, code=None, reason=None)  # MUTANT\n\1return _refuse("),
+    (re.compile(r"^(\s*)raise ValueError\(.*\)\s*$"), r"\1pass  # MUTANT"),
+)
+
+#: mdoc_status.py's, 2026-12-16: status.py's two operators, the acceptance written in the names
+#: that module has (`status.VALID`, the `iaca` basis). With status.py's own replacement every
+#: mutant there would raise NameError and read as caught: it names VALID and SAME_KEY, which
+#: mdoc_status.py does not import.
+_MDOC_STATUS_PATTERNS = (
+    (re.compile(r"^(\s*)return _refuse\("),
+     r"\1return Verdict(checked=True, status=status.VALID, meaning='VALID', fresh=True, stale=False, "
+     r"age_seconds=0, authority=IACA, code=None, reason=None)  # MUTANT\n\1return _refuse("),
     (re.compile(r"^(\s*)raise ValueError\(.*\)\s*$"), r"\1pass  # MUTANT"),
 )
 
@@ -286,9 +301,9 @@ NAMED_MUTANTS = (
     # 2026-11-16, the same property on the mso_mdoc path: a response `_judge_mdoc` refuses, garbage
     # included, leaves the request open for the holder's own.
     ("verifier:a-refused-mdoc-closes-the-request", "polaris_oid4vp/verifier.py",
-     "            if not verdict.authentic:\n                return self._error(verdict.code, verdict.reason)\n",
+     "            if not verdict.authentic:\n                return self._refused(verdict)\n",
      "            if not verdict.authentic:\n                self._sessions.pop(session.state, None)\n"
-     "                return self._error(verdict.code, verdict.reason)\n"),
+     "                return self._refused(verdict)\n"),
     ("verifier:a-refused-presentation-closes-the-request", "polaris_oid4vp/verifier.py",
      "            # gets the same constant refusal every other cause gets. The request stays open.\n",
      "            self._sessions.pop(session.state, None)\n"),
@@ -365,16 +380,16 @@ NAMED_MUTANTS = (
      "        raise CborError(\"nesting deeper than %d\" % MAX_DEPTH)\n    count = [0]  # MUTANT\n"
      "    # An array or a map that states"),
     ("cbor:the-entry-limit-one-higher", "polaris_oid4vp/cbor.py",
-     "        if arg > MAX_ENTRIES:\n            raise CborError(\"an array",
-     "        if arg > MAX_ENTRIES + 1:  # MUTANT\n            raise CborError(\"an array"),
+     "        if arg > limits.entries:\n            raise CborError(\"an array",
+     "        if arg > limits.entries + 1:  # MUTANT\n            raise CborError(\"an array"),
     ("cbor:the-item-limit-one-higher", "polaris_oid4vp/cbor.py",
-     "    if count[0] > MAX_ITEMS:\n",
-     "    if count[0] > MAX_ITEMS + 1:  # MUTANT\n"),
+     "    if count[0] > limits.items:\n",
+     "    if count[0] > limits.items + 1:  # MUTANT\n"),
     ("cbor:a-map-value-uncounted", "polaris_oid4vp/cbor.py",
      "                raise CborError(\"a map key that repeats\")\n"
-     "            value, i = _item(buf, i, depth + 1, count)\n",
+     "            value, i = _item(buf, i, depth + 1, count, limits)\n",
      "                raise CborError(\"a map key that repeats\")\n"
-     "            value, i = _item(buf, i, depth + 1, [0])  # MUTANT\n"),
+     "            value, i = _item(buf, i, depth + 1, [0], limits)  # MUTANT\n"),
     ("cli:an-accepted-mdoc-line-without-its-checks", "polaris_oid4vp/cli.py",
      "    if verdict.authentic and credential_format == MDOC_FORMAT:\n",
      "    if False:  # MUTANT\n"),
@@ -662,24 +677,27 @@ NAMED_MUTANTS = (
      "    if require_status and not _status_established(rev):\n",
      "    if require_status and not _status_established(rev) and rev.get(\"state\") != \"unreachable\":  # MUTANT\n"),
     ("verifier:the-class-ignores-require-status", "polaris_oid4vp/verifier.py",
+     "        # every state but a checked, VALID, fresh one (`_status_refusal`).\n"
      "        refusal = _status_refusal(verdict.revocation, self.require_status)\n",
+     "        # every state but a checked, VALID, fresh one (`_status_refusal`).\n"
      "        refusal = _status_refusal(verdict.revocation, False)  # MUTANT\n"),
     ("verifier:require-status-built-without-a-resolver", "polaris_oid4vp/verifier.py",
-     "        if require_status and status_resolver is None:\n",
+     "        if require_status and (mdoc_status_resolver if credential_format == MDOC_FORMAT\n"
+     "                               else status_resolver) is None:\n",
      "        if False:  # MUTANT\n"),
     ("verifier:verify-response-asks-each-reading", "polaris_oid4vp/verifier.py",
      "    resolver = None if status_resolver is None else _asked_once(status_resolver)\n",
      "    resolver = status_resolver  # MUTANT\n"),
     ("verifier:verify-response-not-held-to-status", "polaris_oid4vp/verifier.py",
+     "            asked is not None and verdict.authentic) else None\n"
      "        return verdict if refusal is None else refusal\n",
+     "            asked is not None and verdict.authentic) else None\n"
      "        return verdict  # MUTANT\n"),
     ("verifier:verify-response-require-with-an-mdoc", "polaris_oid4vp/verifier.py",
-     "    if require_status and mdocs:\n",
+     "    if require_status and mdocs and mdoc_status_resolver is None:\n",
      "    if False:  # MUTANT\n"),
     ("verifier:verify-response-require-without-a-resolver", "polaris_oid4vp/verifier.py",
-     "        asked[qid] = vct if isinstance(vct, list) else None\n"
-     "    if require_status and status_resolver is None:\n",
-     "        asked[qid] = vct if isinstance(vct, list) else None\n"
+     "    if require_status and status_resolver is None and len(mdocs) < len(asked):\n",
      "    if False:  # MUTANT\n"),
     ("cli:require-status-dropped", "polaris_oid4vp/cli.py",
      "            bool(args.require_status), entries, max_age, (dead, unnamed))\n",
@@ -931,6 +949,80 @@ NAMED_MUTANTS = (
     ("age_page:the-servers-no-answer-shown", "polaris_oid4vp/age_page.py",
      '      if (typeof said !== "string" || said === NO_ANSWER) {\n',
      '      if (typeof said !== "string") {\n'),
+    # mdoc status, 2026-12-16: the signer rules and the element reader return a reason rather
+    # than refuse, and the wiring decides whether the list is read at all and when.
+    ('mdoc_status:signer-under-any-root', 'polaris_oid4vp/mdoc_status.py',
+     '    if not isinstance(why, str):\n        return None, ("the list\'s signer does not chain',
+     '    if False:  # MUTANT\n        return None, ("the list\'s signer does not chain'),
+    ('mdoc_status:signer-may-be-a-ca', 'polaris_oid4vp/mdoc_status.py',
+     '    why = sdjwt._not_an_issuer_leaf(leaf)\n    if why:\n',
+     '    why = sdjwt._not_an_issuer_leaf(leaf)\n    if False:  # MUTANT\n'),
+    ('mdoc_status:anchor-sent-in-the-chain', 'polaris_oid4vp/mdoc_status.py',
+     '    why = sdjwt._an_anchor_in_the_chain(intermediates, [anchor])\n    if why:\n',
+     '    why = sdjwt._an_anchor_in_the_chain(intermediates, [anchor])\n    if False:  # MUTANT\n'),
+    ('mdoc_status:signer-without-digital-signature', 'polaris_oid4vp/mdoc_status.py',
+     '    if not signs:\n',
+     '    if False:  # MUTANT\n'),
+    ('mdoc_status:signer-with-the-ds-eku', 'polaris_oid4vp/mdoc_status.py',
+     '    if MDL_DS_EKU in ekus:\n',
+     '    if False:  # MUTANT\n'),
+    ('mdoc_status:signer-with-the-ds-key', 'polaris_oid4vp/mdoc_status.py',
+     '    if leaf.public_key().public_bytes(der, spki) == ds_leaf.public_key().public_bytes(der, spki):\n',
+     '    if False:  # MUTANT\n'),
+    ('mdoc_status:signer-not-the-named-certificate', 'polaris_oid4vp/mdoc_status.py',
+     '    if certificate is not None and chain[0] != certificate:\n',
+     '    if False:  # MUTANT\n'),
+    ('mdoc_status:signature-unchecked', 'polaris_oid4vp/mdoc_status.py',
+     '        cose.verify_sign1(sign1, leaf.public_key())\n',
+     '        pass  # MUTANT\n'),
+    ('mdoc_status:never-stale', 'polaris_oid4vp/mdoc_status.py',
+     '    stale = bound is not None and age > bound\n',
+     '    stale = False  # MUTANT\n'),
+    ('mdoc_status:identifier-list-always-valid', 'polaris_oid4vp/mdoc_status.py',
+     '    return (status.INVALID if identifier in identifiers else status.VALID), None\n',
+     '    return status.VALID, None  # MUTANT\n'),
+    ('mdoc_status:element-naming-both-read', 'polaris_oid4vp/mdoc_status.py',
+     '    if len(named) == 2:\n',
+     '    if False:  # MUTANT\n'),
+    ('mdoc_status:element-other-members-read', 'polaris_oid4vp/mdoc_status.py',
+     '    if other:\n        return MALFORMED_STATUS',
+     '    if False:  # MUTANT\n        return MALFORMED_STATUS'),
+    ('mdoc_status:idx-any-integer', 'polaris_oid4vp/mdoc_status.py',
+     '    if mechanism == STATUS_LIST and (type(value) is not int or value < 0):\n',
+     '    if mechanism == STATUS_LIST and not isinstance(value, int):  # MUTANT\n'),
+    ('mdoc:status-read-before-the-device-signature', 'polaris_oid4vp/mdoc.py',
+     '    _device_signature(device_signed, mso, transcript, doc_type)\n\n    revocation = _revocation(mso, status_resolver, anchor, leaf)\n',
+     '    revocation = _revocation(mso, status_resolver, anchor, leaf)  # MUTANT\n    _device_signature(device_signed, mso, transcript, doc_type)\n'),
+    ('mdoc:status-resolver-of-any-kind', 'polaris_oid4vp/mdoc.py',
+     '        if status_resolver is not None and getattr(status_resolver, "reads_mdoc_status", False) is not True:\n',
+     '        if False:  # MUTANT\n'),
+    ('verifier:mdoc-status-not-held', 'polaris_oid4vp/verifier.py',
+     '        refusal = _status_refusal(verdict.revocation, self.require_status)\n        return verdict if refusal is None else refusal\n',
+     '        return verdict  # MUTANT\n'),
+    ('verifier:mdoc-status-refusal-loses-the-answer', 'polaris_oid4vp/verifier.py',
+     '        if verdict.code in _STATUS_REFUSALS:\n',
+     '        if False:  # MUTANT\n'),
+    ('verifier:mdoc-resolver-not-passed', 'polaris_oid4vp/verifier.py',
+     'doctype=self.doctype_value, status_resolver=self.mdoc_status_resolver)\n',
+     'doctype=self.doctype_value)  # MUTANT\n'),
+    ('verifier:verify-response-mdoc-status-not-held', 'polaris_oid4vp/verifier.py',
+     '            now=now, status_resolver=mdoc_status_resolver), mdoc_status_resolver)\n',
+     '            now=now, status_resolver=mdoc_status_resolver), None)  # MUTANT\n'),
+    ('verifier:identifier-list-refusal-as-a-value', 'polaris_oid4vp/verifier.py',
+     '        if rev.get("mechanism") == "identifier_list":\n',
+     '        if False:  # MUTANT\n'),
+    ('sdjwt:answer-without-no-authority', 'polaris_oid4vp/sdjwt.py',
+     '    return (NO_AUTHORITY if code == NO_AUTHORITY\n            else UNREACHABLE',
+     '    return (UNREACHABLE if False  # MUTANT\n            else UNREACHABLE'),
+    ('cbor:list-decode-under-the-mdoc-bounds', 'polaris_oid4vp/cbor.py',
+     '    limits = _Limits(len(buf), len(buf), True)\n',
+     '    limits = _Limits(MAX_ENTRIES, MAX_ITEMS, True)  # MUTANT\n'),
+    ('cbor:list-decode-without-bstr-keys', 'polaris_oid4vp/cbor.py',
+     '    limits = _Limits(len(buf), len(buf), True)\n',
+     '    limits = _Limits(len(buf), len(buf), False)  # MUTANT\n'),
+    ('cbor:bstr-keys-in-every-decode', 'polaris_oid4vp/cbor.py',
+     '                    limits.bstr_keys and type(key) is bytes):\n',
+     '                    type(key) is bytes):  # MUTANT\n'),
 )
 
 
@@ -972,8 +1064,11 @@ def mutation_units(originals: dict) -> list:
 
 def _invert(line: str, source: str = ""):
     """The mutated form of a refusal line, or None if this line does not refuse."""
-    if source.endswith("status.py"):
-        for pattern, replacement in _STATUS_PATTERNS:
+    # By the whole name: mdoc_status.py ends in "status.py" too, and status.py's replacement
+    # names what that module does not import.
+    if source in ("polaris_oid4vp/status.py", "polaris_oid4vp/mdoc_status.py"):
+        for pattern, replacement in (_STATUS_PATTERNS if source == "polaris_oid4vp/status.py"
+                                     else _MDOC_STATUS_PATTERNS):
             if pattern.match(line):
                 out = pattern.sub(replacement, line.rstrip("\n"), count=1)
                 return out + "\n"

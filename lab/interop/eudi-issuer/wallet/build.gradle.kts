@@ -10,8 +10,8 @@ plugins {
 repositories { mavenCentral() }
 
 dependencies {
-    implementation("eu.europa.ec.eudi:eudi-lib-jvm-openid4vci-kt:0.16.1")
-    implementation("eu.europa.ec.eudi:eudi-lib-jvm-openid4vp-kt:0.17.1")
+    implementation("eu.europa.ec.eudi:eudi-lib-jvm-openid4vci-kt:1.0.0")
+    implementation("eu.europa.ec.eudi:eudi-lib-jvm-openid4vp-kt:1.0.0")
     implementation("io.ktor:ktor-client-okhttp:3.6.2")
     implementation("io.ktor:ktor-client-content-negotiation:3.6.2")
     implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.2")

@@ -50,8 +50,14 @@ verifier refuses a credential a list it read calls revoked, not that the command
 
 `--credential-format iso_mdl` runs the plan's mdoc variant instead: the suite's wallet presents
 an ISO/IEC 18013-5 mdoc signed under the IACA root the suite serves at `/mdoc-iaca-root.pem`,
-which this reads from the suite and gives the verifier as its one trusted root. Five modules,
-four positive and one negative (`invalid-session-transcript`), under the same two controls.
+which this reads from the suite and gives the verifier as its one trusted root. Seven modules,
+four positive and three negative (`invalid-session-transcript`, `present-revoked-credential` and
+`present-credential-on-identifier-list`), under the same two controls. The mdoc's MSO revocation
+lists ARE read by the shipped path: `mdoc_status.make_mdoc_resolver` over
+`status_fetch.fetch_status_list`, decided under the suite's IACA root. The drill supplies only the
+fetch's two seams, a TLS context that trusts the one certificate the suite serves and a connect
+that reaches the suite's own loopback address on its port and nowhere else, because the shipped
+connect refuses loopback addresses by design (`status_fetch.address_refusal`).
 """
 import argparse
 import json
@@ -125,6 +131,10 @@ MDOC_MODULES = [
     ("oid4vp-1final-verifier-request-uri-fetched-twice", True),
     ("oid4vp-1final-verifier-present-credential-without-status", True),
     ("oid4vp-1final-verifier-invalid-session-transcript", False),
+    # The MSO names a status list (ISO/IEC 18013-5 12.3.6.3) or an identifier list (12.3.6.4)
+    # that marks it revoked; the suite fails a verifier that does not fetch it (read at 62da747).
+    ("oid4vp-1final-verifier-present-revoked-credential", False),
+    ("oid4vp-1final-verifier-present-credential-on-identifier-list", False),
 ]
 
 #: The plan's `credential_format` variant, and the modules run under each.
@@ -199,6 +209,10 @@ def credential_signing_jwk():
 #: alphanumerics>, where base_url is the test's own /test/a/<alias> (its RevocationListReference).
 _STATUS_PATH = re.compile(r"/test/a/[A-Za-z0-9._-]+/statuslists/[A-Za-z0-9]+\Z")
 
+#: The host the suite names itself by in the URIs it writes (its BASE_URL in
+#: docker-compose-prebuilt.yml).
+SUITE_PUBLIC_HOST = "localhost.emobix.co.uk"
+
 #: The most the harness reads of one list: the size `status.decide` refuses above (2 MiB).
 _STATUS_MAX_BYTES = 2 * 1024 * 1024
 
@@ -255,6 +269,51 @@ def harness_status_resolver(suite, issuer_jwk):
         return body
 
     return S.make_resolver(authority, fetch)
+
+
+def suite_status_fetch(suite):
+    """The SHIPPED `fetch_status_list`, given the two seams it exposes for a listener on this
+    machine, for the suite's MSO revocation lists: `context` trusts exactly the certificate the
+    suite serves (read once, here, and pinned; partial-chain, no name check, since the suite's own
+    name for itself is not this machine's), and `connect` reaches the suite's port on a loopback
+    address only. Everything else is the product's: https only, the Accept header per mechanism, no
+    redirect, the size and time limits."""
+    import ipaddress
+    import socket
+    from polaris_oid4vp import status_fetch
+
+    where = urllib.parse.urlsplit(suite)
+    port = where.port or 443
+    pem = ssl.get_server_certificate((where.hostname, port))
+    context = ssl.create_default_context(cadata=pem)
+    context.check_hostname = False
+    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+
+    # The suite writes its BASE_URL host into each status URI (docker-compose-prebuilt.yml's
+    # default, which need not resolve on this machine); the drill reaches the suite at --suite.
+    names = {where.hostname, SUITE_PUBLIC_HOST}
+
+    def connect(address, timeout=None, source_address=None):
+        host, asked = address
+        if host not in names or asked != port:
+            raise ValueError("DRILL connect: %s:%s is not the suite (%s, port %d)"
+                             % (host, asked, " or ".join(sorted(names)), port))
+        for family, kind, proto, _, sockaddr in socket.getaddrinfo(where.hostname, port,
+                                                                   type=socket.SOCK_STREAM):
+            if ipaddress.ip_address(sockaddr[0].split("%")[0]).is_loopback:
+                sock = socket.socket(family, kind, proto)
+                sock.settimeout(timeout)
+                sock.connect(sockaddr)
+                return sock
+        raise ValueError("DRILL connect: %s resolves to no loopback address" % where.hostname)
+
+    def fetch(uri, accept):
+        body = status_fetch.fetch_status_list(uri, accept=accept, context=context, connect=connect)
+        print("  status fetch (shipped, drill seams) %s [%s] -> %d bytes" % (uri, accept, len(body)),
+              flush=True)
+        return body
+
+    return fetch
 
 
 def suite_iaca_root(suite):
@@ -452,11 +511,15 @@ def main() -> int:
                   "iso_mdl modules against", file=sys.stderr)
             return 2
         # The suite signs its mdocs itself; the signing JWK below is for SD-JWT VC alone.
+        from polaris_oid4vp.mdoc_status import make_mdoc_resolver
         trust = {"credential_format": "mso_mdoc", "doctype_value": MDL_DOCTYPE,
                  "iaca_roots": [IacaRoot(suite_iaca_root(args.suite), [MDL_DOCTYPE])],
-                 "claims": MDL_CLAIMS}
+                 "claims": MDL_CLAIMS,
+                 "mdoc_status_resolver": make_mdoc_resolver(fetch=suite_status_fetch(args.suite))}
         print("format     iso_mdl: docType %s, trusting the root at %s/mdoc-iaca-root.pem"
               % (MDL_DOCTYPE, args.suite))
+        print("status     shipped mdoc_status resolver and fetch_status_list; the drill supplies "
+              "its TLS context (the suite's served certificate, pinned) and a loopback connect")
     else:
         trust = {"issuer_jwks": [{k: v for k, v in issuer_jwk.items() if k != "d"}],
                  "status_resolver": harness_status_resolver(args.suite, issuer_jwk)}
