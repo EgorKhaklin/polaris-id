@@ -647,6 +647,8 @@ _REVOCATION_PHRASES = {
                      "revoked is unknown",
     "unsupported_status": "the credential's status claim is in a form this verifier does not "
                           "read; whether it is revoked is unknown",
+    "malformed_status": "the mdoc's status element is not in a shape ISO/IEC 18013-5 gives it; "
+                        "whether it is revoked is unknown",
     "unreachable": "a status list was to be read and no answer came; whether it is revoked is "
                    "unknown",
     "no_authority": "no key is stated as entitled to publish this issuer's status, so nothing "

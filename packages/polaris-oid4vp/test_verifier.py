@@ -33,7 +33,7 @@ from cryptography.x509.oid import NameOID  # noqa: E402
 from polaris_oid4vp.jwe import b64u_decode, b64u_encode, decrypt_compact, encrypt_compact  # noqa: E402
 from polaris_oid4vp.verifier import (DEFAULT_REQUEST_TTL_SECONDS, Verifier,  # noqa: E402
                                      VerifierInfoError, claim_query)
-from polaris_oid4vp import sdjwt  # noqa: E402
+from polaris_oid4vp import mdoc_status, sdjwt  # noqa: E402
 
 #: A claim value that removes the claim (Wallet.binding_claims).
 DROP = object()
@@ -3456,7 +3456,13 @@ class VerifyResponseStatusTests(unittest.TestCase):
                  "require_status needs a status_resolver"),
                 ("an mdoc query", lambda: verify_response(
                     mdoc_request, {}, status_resolver=self.resolver({}), require_status=True),
-                 "the request asks for an mso_mdoc (mdl)")):
+                 "require_status needs an mdoc_status_resolver for the mso_mdoc the request asks for (mdl)"),
+                ("a dc+sd-jwt resolver as the mdoc one", lambda: verify_response(
+                    mdoc_request, {}, mdoc_status_resolver=self.resolver({})),
+                 "mdoc_status_resolver is not an mdoc status resolver"),
+                ("an mdoc resolver with no mdoc query", lambda: verify_response(
+                    request, {}, mdoc_status_resolver=mdoc_status.make_mdoc_resolver(fetch=lambda u, a: b"")),
+                 "the request asks for no mso_mdoc")):
             with self.subTest(case=label):
                 try:
                     call()
@@ -3649,6 +3655,7 @@ from unittest import mock  # noqa: E402
 import cbor2  # noqa: E402  (the witness; a test dependency only)
 
 import test_mdoc as md  # noqa: E402
+import test_mdoc_status as ms  # noqa: E402
 from polaris_oid4vp import mdoc as mdoc_module  # noqa: E402
 from polaris_oid4vp import serve as serve_module  # noqa: E402
 from polaris_oid4vp import verifier as verifier_module  # noqa: E402
@@ -4132,7 +4139,7 @@ class MdocResponseTests(MdocVerifierCase):
                        "vct_values", "claims", "status_resolver", "verifier_info", "credential_query_id",
                        "verifier_info_profile", "redirect", "accept_vp_token_as_json_string",
                        "credential_format", "doctype_value", "iaca_roots", "dc_api_client_metadata",
-                       "require_status"],
+                       "require_status", "mdoc_status_resolver"],
             Verifier.handle_direct_post: ["self", "form"],
             Verifier.dc_api_response: ["self", "data", "origin"],
             serve_module.serve: ["verifier", "host", "port", "certfile", "keyfile", "on_verdict",
@@ -4220,6 +4227,89 @@ class MdocResponseTests(MdocVerifierCase):
         self.accepted(self.exchange())
 
 
+class MdocStatusResponseTests(MdocVerifierCase):
+    """`Verifier(credential_format="mso_mdoc", mdoc_status_resolver=...)`: the MSO's status list is
+    read for an authentic, answering document; a checked status that is not VALID is refused, with
+    require_status so is every state but a checked, VALID, fresh one, and a refusal keeps the list's
+    answer in the verdict and leaves the request open."""
+
+    def status_verifier(self, fetch, **kw):
+        return self.make(mdoc_status_resolver=mdoc_status.make_mdoc_resolver(fetch=fetch), **kw)
+
+    @staticmethod
+    def at(idx):
+        return {"edit_mso": ms.with_status({"status_list": {"idx": idx, "uri": ms.URI}})}
+
+    def test_a_valid_status_is_accepted_with_its_answer(self):
+        verdict = self.accepted(self.exchange(self.status_verifier(ms.Fetches({ms.URI: ms.token()})), **self.at(0)))
+        self.assertEqual((verdict.revocation["state"], verdict.revocation["status"]), ("checked", 0))
+
+    def test_a_revoked_mdoc_is_refused_keeping_the_answer_and_the_request_open(self):
+        verifier = self.status_verifier(ms.Fetches({ms.URI: ms.token()}))
+        _, jar = verifier.new_request()
+        verdict = self.refused("revoked", verifier.handle_direct_post(self.wallet.respond(jar, **self.at(1))),
+                               "not VALID (0)")
+        self.assertIsInstance(verdict.revocation, dict, "the refusal lost the resolver's answer")
+        self.assertEqual((verdict.revocation["state"], verdict.revocation["status"], verdict.revocation["idx"]),
+                         ("checked", 1, 1))
+        self.accepted(verifier.handle_direct_post(self.wallet.respond(jar, **self.at(0))))
+
+    def test_an_mdoc_on_an_identifier_list_is_refused_and_one_off_it_accepted(self):
+        il = mdoc_status.IDENTIFIER_LIST
+        verifier = self.status_verifier(ms.Fetches({ms.URI: ms.token(il)}))
+        on = {"edit_mso": ms.with_status({"identifier_list": {"id": b"revoked-id", "uri": ms.URI}})}
+        off = {"edit_mso": ms.with_status({"identifier_list": {"id": b"current-id", "uri": ms.URI}})}
+        verdict = self.refused("revoked", self.exchange(verifier, **on), "identifier list names this credential")
+        self.assertEqual((verdict.revocation["mechanism"], verdict.revocation["status"]), ("identifier_list", 1))
+        self.assertEqual(self.accepted(self.exchange(verifier, **off)).revocation["status"], 0)
+
+    def test_require_status_refuses_an_unreachable_list_and_accepts_a_valid_one(self):
+        down = self.status_verifier(ms.Fetches(error=OSError("down")), require_status=True)
+        verdict = self.refused("status_required", self.exchange(down, **self.at(0)), "unreachable")
+        self.assertEqual(verdict.revocation["state"], "unreachable")
+        self.accepted(self.exchange(self.status_verifier(ms.Fetches({ms.URI: ms.token()}), require_status=True),
+                                    **self.at(0)))
+
+    def test_require_status_refuses_a_status_element_it_cannot_read(self):
+        """A malformed element and an unknown mechanism are not a status, so the rule refuses both,
+        and nothing is fetched for either."""
+        fetch = ms.Fetches({ms.URI: ms.token()})
+        verifier = self.status_verifier(fetch, require_status=True)
+        for element, state in (({"status_list": {"idx": -1, "uri": ms.URI}}, "malformed_status"),
+                               ({"crl": {"uri": ms.URI}}, "unsupported_status")):
+            with self.subTest(state=state):
+                verdict = self.refused("status_required", self.exchange(
+                    verifier, edit_mso=ms.with_status(element)), state)
+                self.assertEqual(verdict.revocation["state"], state)
+        self.assertEqual(fetch.calls, [])
+
+    def test_without_the_rule_an_unreachable_list_is_accepted_and_says_so(self):
+        verdict = self.accepted(self.exchange(self.status_verifier(ms.Fetches(error=OSError("down"))), **self.at(0)))
+        self.assertEqual((verdict.revocation["state"], verdict.revocation["checked"]), ("unreachable", False))
+
+    def test_the_resolver_is_held_to_its_format(self):
+        fetch = ms.Fetches()
+        mdoc_resolver = mdoc_status.make_mdoc_resolver(fetch=fetch)
+
+        def sd_jwt_resolver(*, uri, idx, issuer):
+            return {}
+        for label, call, words in (
+                ("require_status without one", lambda: self.make(require_status=True),
+                 "require_status needs an mdoc_status_resolver"),
+                ("a dc+sd-jwt resolver", lambda: self.make(mdoc_status_resolver=sd_jwt_resolver),
+                 "not an mdoc status resolver"),
+                ("status_resolver for an mdoc", lambda: self.make(status_resolver=sd_jwt_resolver),
+                 "status_resolver belongs to credential_format dc+sd-jwt"),
+                ("an mdoc resolver for dc+sd-jwt", lambda: self.make(
+                    mdoc_status_resolver=mdoc_resolver, credential_format="dc+sd-jwt", claims=["given_name"],
+                    iaca_roots=None, doctype_value=None, vct_values=["urn:example:pid"]),
+                 "mdoc_status_resolver belong to credential_format mso_mdoc")):
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError) as caught:
+                    call()
+                self.assertIn(words, str(caught.exception))
+
+
 class MdocQueryTests(unittest.TestCase):
     """`mdoc_query_refusal`, the rule `handle_direct_post` holds a verified mdoc's elements to,
     on its own: `claims` as `Verifier` reads them, `elements` as `judge_device_response` returns
@@ -4279,6 +4369,28 @@ class MdocVerifyResponseTests(unittest.TestCase):
         kw.setdefault("now", self.at)
         return verify_response(self.request if request is None else request,
                                self.vp_token if vp_token is None else vp_token, **kw)
+
+    def test_an_mdoc_status_is_read_and_held(self):
+        """A minted mDL whose MSO names a status list: VALID is accepted, INVALID refused as revoked,
+        and with require_status an unreachable list is refused; each verdict keeps the answer."""
+        request = dict(md.REQUEST, response_mode="direct_post.jwt",
+                       client_metadata={"jwks": {"keys": [md.ENC_JWK]}},
+                       dcql_query={"credentials": [{"id": "mdl", "format": "mso_mdoc",
+                                                    "meta": {"doctype_value": md.MDL}}]})
+        served = ms.Fetches({ms.URI: ms.token()})
+        for idx, fetch, rule, accepted, code, state in (
+                (0, served, False, True, "", "checked"),
+                (1, served, False, False, "revoked", "checked"),
+                (0, ms.Fetches(error=OSError("down")), True, False, "status_required", "unreachable"),
+                (0, ms.Fetches(error=OSError("down")), False, True, "", "unreachable")):
+            with self.subTest(idx=idx, rule=rule, state=state):
+                response = md.mint(edit_mso=ms.with_status({"status_list": {"idx": idx, "uri": ms.URI}}))
+                out = verify_response(request, {"mdl": [b64u_encode(response)]}, iaca_roots=md.ROOTS,
+                                      require_status=rule,
+                                      mdoc_status_resolver=mdoc_status.make_mdoc_resolver(fetch=fetch))
+                verdict = out["verdicts"]["mdl"]
+                self.assertIs(out["accepted"], accepted, out["problem"])
+                self.assertEqual((verdict.code, verdict.revocation["state"]), (code, state), verdict.reason)
 
     def test_a_captured_mdoc_verifies_at_its_instant(self):
         out = self.judged()
@@ -4649,6 +4761,22 @@ class DcApiVerifierCase(MdocVerifierCase):
         with self.verifier._lock:
             self.verifier._expire_locked()
             return set(self.verifier._dc_api)
+
+
+class DcApiStatusResponseTests(DcApiVerifierCase):
+    """The same rule over the Digital Credentials API: a revoked mdoc is refused and its request
+    stays open for the holder's current one."""
+
+    def test_a_revoked_mdoc_is_refused_and_the_request_stays_open(self):
+        self.verifier = self.make(mdoc_status_resolver=mdoc_status.make_mdoc_resolver(
+            fetch=ms.Fetches({ms.URI: ms.token()})))
+        member = self.verifier.dc_api_request(ORIGIN)
+        verdict = self.refused("revoked", self.judged(self.wallet.respond(
+            member, edit_mso=ms.with_status({"status_list": {"idx": 1, "uri": ms.URI}}))), "not VALID (0)")
+        self.assertEqual(verdict.revocation["status"], 1)
+        verdict = self.accepted(self.judged(self.wallet.respond(
+            member, edit_mso=ms.with_status({"status_list": {"idx": 0, "uri": ms.URI}}))))
+        self.assertEqual(verdict.revocation["status"], 0)
 
 
 class DcApiRequestTests(DcApiVerifierCase):

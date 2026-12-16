@@ -113,8 +113,8 @@ a verifier would reject or that could do more than sign copies: a key file open 
 others, a key that is not P-256 or not the leaf's, a leaf that is a CA, carries keyCertSign or
 lacks digitalSignature, a self-signed certificate anywhere in the file, a link that does not
 verify, an intermediate that is not a CA, and a chain outside its validity window, checked
-again at every use. The ML-DSA custody key never signs a wallet copy, and the ES256 key never
-signs anything else. PKCS#11 and KMS come later, through the custody interface; until then the
+again at every use. The ML-DSA custody key never signs a wallet copy, and the ES256 key signs
+nothing but wallet copies and their status lists. PKCS#11 and KMS come later, through the custody interface; until then the
 HSM-sole-signer profile refuses to start with wallet-copy keys configured, since they would be
 a signer outside the HSM. The credential issuer identifier is read from the leaf, not
 configured: the one https URI subjectAltName whose path is `/api/v1/oid4vci/<agency_id>`. A leaf

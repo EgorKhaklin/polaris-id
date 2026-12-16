@@ -36,8 +36,8 @@
         copy.hidden = false;
         copy.addEventListener('click', function () {
             navigator.clipboard.writeText(TO).then(function () {
-                copy.textContent = 'Copied';
-                setTimeout(function () { copy.textContent = 'Copy'; }, 1600);
+                copy.firstChild.data = 'Copied';
+                setTimeout(function () { copy.firstChild.data = 'Copy'; }, 1600);
             }, function () { /* the address stays on the page to select by hand */ });
         });
     }

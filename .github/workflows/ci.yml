@@ -1407,7 +1407,7 @@ jobs:
       # leaves a pinned commit unreachable upstream. fallback: none keeps the install to the
       # checksummed prebuilt binary.
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-llvm-cov
           fallback: none
@@ -4109,6 +4109,11 @@ jobs:
       # library this project did not write built and on ones this file mints.
       - name: An mdoc DeviceResponse, decoded and each defect refused by its own check
         run: cd packages/polaris-oid4vp && python -m unittest test_mdoc
+      # ISO/IEC 18013-5 12.3.6: an mdoc's MSO revocation list, a CWT status list or identifier list
+      # signed under the IACA root its document signer chained to; each refusal is asserted with its
+      # code, and a revoked mdoc is refused by the verifier.
+      - name: An mdoc's revocation list, decided and each defect refused by its own check
+        run: cd packages/polaris-oid4vp && python -m unittest test_mdoc_status
       # Decision record 025, milestone 4, part 1: ISO/IEC 18013-7 Annex C. The SessionTranscript is
       # held to walt.id's two vectors; the encrypted response is opened with HPKE and judged as
       # test_mdoc judges a DeviceResponse; each refusal is asserted with its code.
@@ -4237,11 +4242,11 @@ jobs:
         run: python -m pip check
       - name: lab/interop's two sets pin the cryptography this job tests (lab/interop/test_cryptography_pin.py)
         run: python -m unittest lab/interop/test_cryptography_pin.py
-      - name: The package's nine suites under Python 3.9
+      - name: The package's ten suites under Python 3.9
         run: >-
           cd packages/polaris-oid4vp && python -m unittest
           test_sdjwt test_jwe test_verifier test_serve test_cli test_conformance_capture test_status
-          test_mdoc test_annex_c
+          test_mdoc test_mdoc_status test_annex_c
 
   # 2026-10-15: the SDK mutation drill, out of Real PQC, where it had no time bound and took 65
   # minutes on a change to the detached verifier (run 38667231409). Every refusal in both reference
