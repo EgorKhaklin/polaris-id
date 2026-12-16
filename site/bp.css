@@ -377,12 +377,18 @@ html.js .top { position: fixed; }
 .brand {
     display: flex;
     align-items: center;
-    gap: 0.7rem;
+    gap: calc(0.7 * clamp(14px, 1.02vw, 18px));
     text-decoration: none;
 }
-.brand img { width: 1.9rem; height: 1.9rem; }
+/* the mark is the contact page's size at every width (px, as this page's root size differs from that page's) */
+.brand img { width: clamp(41.6px, 3.5vw, 68px); height: clamp(41.6px, 3.5vw, 68px); }
 /* the name is drawn, not typed: outlines of the display face, the A cut as a lambda, ID on a gold plate */
-.brand-word { display: block; width: auto; height: 0.94rem; overflow: visible; }
+.brand-word { display: block; width: auto; height: clamp(17.6px, 1.42vw, 28.8px); overflow: visible; }
+@media (max-width: 899px) {
+    .brand { gap: 6.72px; }
+    .brand img { width: clamp(32px, 9.3vw, 42.4px); height: clamp(32px, 9.3vw, 42.4px); }
+    .brand-word { height: clamp(12.8px, 3.35vw, 19.2px); }
+}
 .bw-gold { fill: var(--gold); transition: fill var(--dur-base) var(--ease-out); }
 .top.on-paper .bw-gold { fill: currentColor; }
 /* on the paper sections the gold mark is drawn in the paper's ink */
@@ -393,6 +399,10 @@ html.js .top { position: fixed; }
 .nav a:hover, .nav a.on { opacity: 1; }
 .nav a.on::before { opacity: 1; translate: 0 0; }
 .top-r { display: flex; align-items: center; gap: 1.5rem; }
+/* GitHub and Contact at the contact page's size (px, as this page's root size differs from that page's) */
+.top-r { font-size: clamp(14px, 1.02vw, 18px); }
+.top .btn { min-height: 44px; padding: 0 1.35em; gap: 1.2em; }
+.top .btn-arrow { width: 0.75em; height: 0.75em; }
 .top-link { text-decoration: none; opacity: 0.7; transition: opacity var(--dur-base); }
 .top-link:hover { opacity: 1; }
 .btn {
@@ -405,9 +415,7 @@ html.js .top { position: fixed; }
     text-decoration: none;
     transition: background var(--dur-base), color var(--dur-base);
 }
-.btn:hover { background: var(--ink); }
 .btn-arrow { width: 0.46rem; height: 0.46rem; fill: none; stroke: currentColor; stroke-width: 1.1; transition: translate var(--dur-base) var(--ease-out); }
-.btn:hover .btn-arrow { translate: 0.12rem -0.12rem; }
 .top.on-paper .btn { background: var(--paper-ink); color: var(--paper); }
 .menu-btn { display: none; padding: 0.72rem 0; }
 
@@ -827,10 +835,8 @@ html.js .band.end .band-cap { opacity: 1; }
     .hero-hud { top: 4.5rem; }
     .hud { width: 5rem; }
     .top-r { gap: 1.05rem; }
-    .top .btn { padding: 0.6rem 0.75rem 0.6rem 0.85rem; gap: 0.45rem; }
-    .brand { gap: 0.55rem; }
-    .brand img { width: 1.7rem; height: 1.7rem; }
-    .brand-word { height: 0.84rem; }
+    .top-r { font-size: 13.6px; }
+    .top .btn { padding: 0 0.85em; gap: 0.65em; }
     .menu-btn { display: block; }
     /* --csw: the stage's width (the card is a little over half of it); --crow: the row of the label and the tag,
        kept below the lowest place the reticle rests on */
