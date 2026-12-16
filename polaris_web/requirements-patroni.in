@@ -19,7 +19,7 @@ dnspython==2.9.2
 idna==3.21
 prettytable==3.19.0
 psutil==7.2.2
-py-consul==1.8.0
+py-consul==1.9.0
 python-dateutil==2.9.0.post0
 python-etcd==0.4.5
 PyYAML==6.0.4
