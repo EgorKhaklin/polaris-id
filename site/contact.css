@@ -3,13 +3,6 @@
 
 /* Loaded only by contact.html. Its type scale is independent of the landing page. */
 @font-face {
-    font-family: "Inter";
-    src: url("fonts/inter.ce552fd9.woff2") format("woff2");
-    font-weight: 100 900;
-    font-style: normal;
-    font-display: swap;
-}
-@font-face {
     font-family: "Cinzel";
     src: url("fonts/cinzel.6eb9f004.woff2") format("woff2");
     font-weight: 400 900;
