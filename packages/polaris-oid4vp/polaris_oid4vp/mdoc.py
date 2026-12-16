@@ -11,8 +11,11 @@ WHAT AUTHENTIC MEANS HERE. A document signer certificate that chains to a config
 bound to this docType signed the Mobile Security Object (MSO); every disclosed element
 matches the digest the MSO signs for it, over the bytes the issuer wrote; the MSO is inside
 its validity window; and the key the MSO names signed this session's transcript. It is not
-a statement about revocation: the verdict's `revocation` says `no_status_claim` or
-`unsupported_status`, never that a credential is current.
+a statement about revocation, which the verdict's `revocation` reports apart: with no
+`status_resolver` it says `no_status_claim`, `not_evaluated`, `unsupported_status` or
+`malformed_status`, never that a credential is current; with one (`mdoc_status.make_mdoc_resolver`)
+it is what the MSO's status list or identifier list said, read only once the document is
+authentic, or why it could not be read (ISO/IEC 18013-5 12.3.6; `mdoc_status.py`).
 
 THE CHECKS, in order, each with the code a refusal carries:
 
@@ -54,7 +57,7 @@ import re
 import time
 
 from . import cbor, cose, sdjwt
-from .sdjwt import (DEFAULT_MAX_SKEW_SECONDS, MAX_X5C_CERTS, NO_STATUS_CLAIM, UNSUPPORTED_STATUS, Verdict,
+from .sdjwt import (DEFAULT_MAX_SKEW_SECONDS, MAX_X5C_CERTS, NO_STATUS_CLAIM, Verdict,
                     b64u_decode, b64u_encode)
 
 try:
@@ -296,7 +299,7 @@ def dc_api_session_transcript(*, origin, nonce, jwk_thumbprint):
 # --------------------------------------------------------------------------- the verdict
 
 def verify_device_response(device_response, *, session_transcript, iaca_roots, doctype=None, now=None,
-                           max_skew_seconds=DEFAULT_MAX_SKEW_SECONDS):
+                           max_skew_seconds=DEFAULT_MAX_SKEW_SECONDS, status_resolver=None):
     """Verify one DeviceResponse. Returns a Verdict and never raises on bad input.
 
     `session_transcript` is the encoded SessionTranscript the caller built for its own request
@@ -309,13 +312,19 @@ def verify_device_response(device_response, *, session_transcript, iaca_roots, d
     The verdict's `claims` are `{namespace: {element: value}}`, byte strings as base64url and
     dates as their text; `disclosed` holds each `(namespace, element)`; `issuer_subject` and
     `issuer_anchor` name the document signer and the root its chain ended at.
+
+    `status_resolver`, when given, is `mdoc_status.make_mdoc_resolver`'s (anything else is refused
+    as misconfigured): the MSO's status element is then read, after every check above has passed,
+    and the verdict's `revocation` carries what the list said. Its own failures are reported
+    there, never as a refusal of the document.
     """
     return judge_device_response(device_response, session_transcript=session_transcript, iaca_roots=iaca_roots,
-                                 doctype=doctype, now=now, max_skew_seconds=max_skew_seconds)[0]
+                                 doctype=doctype, now=now, max_skew_seconds=max_skew_seconds,
+                                 status_resolver=status_resolver)[0]
 
 
 def judge_device_response(device_response, *, session_transcript, iaca_roots, doctype=None, now=None,
-                          max_skew_seconds=DEFAULT_MAX_SKEW_SECONDS):
+                          max_skew_seconds=DEFAULT_MAX_SKEW_SECONDS, status_resolver=None):
     """`verify_device_response`, and beside the verdict the disclosed elements as the issuer
     signed them, `{(namespace, element): value}` in CBOR's types, for a caller that holds a
     query's `values` to them. A refusal hands back no element."""
@@ -326,10 +335,15 @@ def judge_device_response(device_response, *, session_transcript, iaca_roots, do
                                          "checked. Install polaris-oid4vp with its dependencies rather than "
                                          "reading this as a refusal of the credential")
         transcript, roots, at = _configuration(session_transcript, iaca_roots, doctype, now, max_skew_seconds)
+        if status_resolver is not None and getattr(status_resolver, "reads_mdoc_status", False) is not True:
+            raise _Refused("misconfigured", "status_resolver is not an mdoc status resolver: make one with "
+                                            "mdoc_status.make_mdoc_resolver (a dc+sd-jwt resolver reads another "
+                                            "token)")
         if now is not None:
             stated = "judged at the supplied instant %s, not at this verifier's clock" % (
                 datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
-        verdict, elements = _judge(device_response, transcript, roots, doctype, at, max_skew_seconds)
+        verdict, elements = _judge(device_response, transcript, roots, doctype, at, max_skew_seconds,
+                                   status_resolver)
     except _Refused as refusal:
         reason = refusal.reason
         if stated:
@@ -370,7 +384,7 @@ def _configuration(session_transcript, iaca_roots, doctype, now, max_skew_second
     return session_transcript, roots, now
 
 
-def _judge(device_response, transcript, roots, doctype, now, max_skew_seconds):
+def _judge(device_response, transcript, roots, doctype, now, max_skew_seconds, status_resolver=None):
     # ---- the container
     if not isinstance(device_response, (bytes, bytearray)):
         raise _Refused("malformed", "the DeviceResponse is not bytes")
@@ -480,15 +494,47 @@ def _judge(device_response, transcript, roots, doctype, now, max_skew_seconds):
     # ---- who presents it: the device signature, under the MSO's key, over this session
     _device_signature(device_signed, mso, transcript, doc_type)
 
-    if "status" in mso:
-        revocation = {"state": UNSUPPORTED_STATUS, "checked": False, "uri": None, "idx": None,
-                      "reason": "the MSO names a status and this verifier did not read it: mdoc status is not "
-                                "checked here, so whether the issuer has revoked this credential is unknown"}
-    else:
-        revocation = {"state": NO_STATUS_CLAIM, "checked": False, "uri": None, "idx": None,
-                      "reason": "the MSO names no status, so there is none to read"}
+    revocation = _revocation(mso, status_resolver, anchor, leaf)
     return Verdict(True, claims=claims, revocation=revocation, disclosed=elements,
                    issuer_subject=sdjwt._subject_of(leaf), issuer_anchor=sdjwt._subject_of(anchor)), elements
+
+
+def _revocation(mso, resolver, anchor, ds_leaf):
+    """The verdict's `revocation` for an authentic document: what its MSO's status element names,
+    and, with a resolver, what the list said. Never raises: a resolver's exception is the absence
+    of an answer (`unreachable`), as `sdjwt._revocation_answer` reads one."""
+    from . import mdoc_status  # deferred: mdoc_status reads this module's certificate rule
+    if "status" not in mso:
+        return {"state": NO_STATUS_CLAIM, "checked": False, "uri": None, "idx": None,
+                "reason": "the MSO names no status, so there is none to read"}
+    element = mdoc_status.read_status_element(mso["status"])
+    if isinstance(element, tuple):
+        state, why = element
+        return {"state": state, "checked": False, "uri": None, "idx": None,
+                "reason": "%s, so whether the issuer has revoked this credential is unknown" % why}
+    where = {"mechanism": element["mechanism"], "uri": element["uri"], "idx": element["idx"],
+             "identifier": None if element["identifier"] is None else b64u_encode(element["identifier"])}
+    named = ("%s index %d" % (element["uri"], element["idx"]) if element["idx"] is not None
+             else "%s for identifier %s" % (element["uri"], where["identifier"]))
+    if resolver is None:
+        return dict(where, state=sdjwt.NOT_EVALUATED, checked=False,
+                    reason="the MSO names a %s at %s. This verifier did not fetch it, so whether the "
+                           "issuer has revoked this credential is UNKNOWN, not false"
+                           % (element["mechanism"], named))
+    try:
+        answer = resolver(element=element, anchor=anchor, ds_leaf=ds_leaf)
+    except Exception as exc:  # noqa: BLE001  a resolver is the relying party's code reaching a third party
+        return dict(where, state=sdjwt.UNREACHABLE, checked=False,
+                    reason="resolving the %s at %s raised %s: %s. That is the ABSENCE of an answer, not a "
+                           "negative one" % (element["mechanism"], named, type(exc).__name__, exc))
+    if not isinstance(answer, dict) or "checked" not in answer:
+        return dict(where, state=sdjwt.UNREACHABLE, checked=False,
+                    reason="the status resolver returned %s rather than a verdict, so nothing was "
+                           "established about revocation" % type(answer).__name__)
+    out = dict(answer)
+    out.setdefault("state", sdjwt._answer_state(answer))
+    out.update(where)
+    return out
 
 
 def _no_other_member(value, read, code, what):

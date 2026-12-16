@@ -625,6 +625,24 @@ signed the DS. The record that adds mdoc status starts from the test this needs,
 `certificate` element, and a list whose `x5chain` is one self-signed certificate; expected, the list refused
 (`list_refused`) and the credential's revocation never `checked`. It is not an M2 test and is not counted.
 
+**Amendment, 2026-12-16: GAP-7 resolved.** `mdoc_status.py` reads the MSO's status element (ISO/IEC 18013-5 12.3.6.2:
+a status list at its index, or an identifier list for its identifier), fetches the list as a CWT under its own media
+type with `status_fetch.py`, and decides it under the IACA root the document signer chained to: the signer is named in
+the token's protected `x5chain`, chains to that root, is not a CA and carries neither the document signer's key nor
+its extended key usage, and is the MSO's `certificate` when the element names one (the suite's rule in
+`VP1FinalVerifierPresentCredentialOnIdentifierList`). A verifier configured with `mdoc_status_resolver` refuses a
+revoked mdoc as `revoked`, and `require_status` holds an mdoc to a checked, VALID, fresh status. The S16 test above is
+`MdocStatusTests.test_a_status_list_signed_outside_the_ds_chain_is_refused`, as written: `list_refused`, code `signer`,
+never `checked`. `DeviceResponseTests.test_mso_status_is_reported_unchecked` now expects `not_evaluated` for a status
+with no resolver and `unsupported_status` for a mechanism ISO/IEC 18013-5 does not name. Lines 1 and 2 of the
+2026-12-09 amendment, for the redirect flow, measured locally on 2026-12-16 (run 13:12:59Z) with the Foundation's
+suite at `62da747`, image `sha256:68132f7bae6d`: `scripts/polaris-oid4vp-conformance-drill.py --credential-format
+iso_mdl` ran seven modules, all clean. `present-revoked-credential` PASSED, refused with 400 `revoked` after the
+shipped fetch read the status list ("the issuer's status list gives this credential the value 1"), and
+`present-credential-on-identifier-list` PASSED, refused with 400 `revoked` after it read the identifier list ("the
+issuer's identifier list names this credential"); the four positive modules ended in REVIEW with the status `checked`
+on `iaca` authority (one carries no status); both negative controls were noticed. Lines 3 to 5 are unchanged by this.
+
 **External witnesses.**
 - The OpenID Foundation's suite, HAIP verifier plan at commit `daca6ad2`, `iso_mdl` with `direct_post.jwt`, locally
   through `scripts/polaris-oid4vp-conformance-drill.py --credential-format iso_mdl`: five modules. `happy-flow`,

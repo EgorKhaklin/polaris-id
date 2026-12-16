@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 Egor Khaklin and the Polaris contributors */
+
+/* Keep each page's own dimensions, type and layout. The standalone pages
+   only load tokens.css, so supply the landing page's paper colours here too. */
+:is(.btn, .copy, .seg button) {
+    --control-fill: var(--ink);
+    --over-fill: var(--ground);
+    position: relative;
+    isolation: isolate;
+}
+/* On paper the button rests ink, so the fill is gold. */
+:is(.top.on-paper, .paper, .on-paper) :is(.btn, .copy) {
+    --control-fill: var(--gold);
+    --over-fill: var(--paper-ink);
+}
+.seg button { --over-fill: #000; }
+/* The shape: rounded, with the corner the arrow points at cut away. The cut
+   clips anything drawn outside the button, so its focus ring sits inside. */
+.btn {
+    --cut: 10px;
+    border-radius: 7px;
+    clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
+}
+.seg, .menu-btn { border-radius: 7px; }
+.seg { overflow: hidden; }
+/* Transition the palette, so mounting or removing a canvas never starts
+   a second fade between the resting face and the finished fill. */
+@property --control-face {
+    syntax: "<color>";
+    inherits: true;
+    initial-value: #ebe5d8;
+}
+@property --control-fill {
+    syntax: "<color>";
+    inherits: true;
+    initial-value: #ddca9b;
+}
+.turn { display: inline-block; }
+.control-dust {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -1;
+    border-radius: inherit;
+    color: var(--control-fill);
+    image-rendering: pixelated;
+    pointer-events: none;
+}
+
+/* The same treatment for a letter just reached by a cell and the final face. */
+::highlight(control-fill) {
+    color: var(--over-fill);
+}
+/* While the dust draws, and once it has filled, the colours change at once: the page's own fades would show a grey
+   step between the rest and the fill. The paper header's own rule is named here so the fill outranks it. */
+:is(.btn, .copy, .seg button):is(.filled, :has(> .control-dust)) { transition: none; }
+:is(.btn, .copy, .seg button, .top.on-paper .btn):is(:focus-visible, .filled, .pressed) {
+    background-color: var(--control-fill);
+    background-image: none;
+    color: var(--over-fill);
+}
+:is(.btn, .copy, .seg button):is(:focus-visible, .pressed) { transition: none; }
+:is(.btn, .copy, .seg button):focus-visible {
+    outline: 2px solid var(--control-fill);
+    outline-offset: 3px;
+}
+:is(.btn, .seg button):focus-visible {
+    outline-color: var(--over-fill);
+    outline-offset: -8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .btn-arrow, .turn { transition: rotate 130ms ease-out; }
+    :is(.turned, :focus-visible) :is(.btn-arrow, .turn) {
+        color: var(--over-fill);
+        rotate: 45deg;
+    }
+    :focus-visible :is(.btn-arrow, .turn), .pressed :is(.btn-arrow, .turn) { transition: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    :is(.btn, .copy, .seg button):not(:focus-visible, .pressed) {
+        transition: background-color 100ms, color 100ms;
+    }
+}

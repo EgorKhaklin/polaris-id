@@ -1317,7 +1317,7 @@ class _Listener:
         server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server_context.minimum_version = ssl.TLSVersion.TLSv1_2  # as serve.py sets its listener's
         server_context.load_cert_chain(certfile, keyfile)
-        self.paths, self.connections, self.agents = [], 0, []
+        self.paths, self.connections, self.agents, self.accepts = [], 0, [], []
         listener = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -1335,6 +1335,7 @@ class _Listener:
             def do_GET(self):
                 listener.paths.append(self.path)
                 listener.agents.append(self.headers.get_all("User-Agent"))
+                listener.accepts.append(self.headers.get_all("Accept"))
                 if self.path == "/ok":
                     self.answer(200, _LIST_BODY)
                 elif self.path == "/redirect":
@@ -1420,6 +1421,24 @@ class StatusFetchTests(unittest.TestCase):
     def test_a_list_is_read(self):
         """The positive control: everything below is refused by its rule, not by the setup."""
         self.assertEqual(self.fetch("/ok"), _LIST_BODY)
+
+    def test_the_request_names_the_media_type_asked_for(self):
+        """One Accept, the JWT type by default and the caller's otherwise: an mdoc's status list
+        and identifier list are CWTs, each with its own type (ISO/IEC 18013-5 12.3.6.3)."""
+        for accept, sent in ((None, "application/statuslist+jwt"),
+                             ("application/statuslist+cwt", "application/statuslist+cwt"),
+                             ("application/identifierlist+cwt", "application/identifierlist+cwt")):
+            asked = len(self.listener.accepts)
+            kwargs = {} if accept is None else {"accept": accept}
+            self.assertEqual(self.fetch("/ok", **kwargs), _LIST_BODY)
+            self.assertEqual(self.listener.accepts[asked:], [[sent]])
+
+    def test_a_media_type_outside_the_three_is_refused_before_any_request(self):
+        asked = len(self.listener.paths)
+        self.refused_with(lambda: self.fetch("/ok", accept="text/html"), "is not one of")
+        self.refused_with(lambda: self.fetch("/ok", accept="application/statuslist+cwt\r\nX: y"),
+                          "is not one of")
+        self.assertEqual(self.listener.paths[asked:], [])
 
     def test_a_redirect_is_not_followed(self):
         asked = len(self.listener.paths)

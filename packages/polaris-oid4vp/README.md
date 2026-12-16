@@ -504,13 +504,14 @@ The approach follows EUDIPLO's `registration_cert` configuration and ERICA's req
 
 ## Revocation
 
-`verdict.revocation` is one of seven states:
+`verdict.revocation` is one of eight states:
 
 | State | Meaning |
 |---|---|
 | `no_status_claim` | the credential names no status list |
 | `not_evaluated` | it names one and no resolver was supplied |
 | `unsupported_status` | its status claim is in a form this verifier cannot read |
+| `malformed_status` | an mdoc's MSO names a status list or an identifier list in a shape ISO/IEC 18013-5 12.3.6.2 does not give it, or names both |
 | `checked` | a resolver answered; `status` carries the issuer's value |
 | `unreachable` | a resolver was asked and got no answer |
 | `no_authority` | no key is stated as entitled to publish this issuer's status at that URI, so no list can count as evidence |
@@ -522,7 +523,8 @@ The approach follows EUDIPLO's `registration_cert` configuration and ERICA's req
 - **Or require one:** with `require_status=True`, `Verifier` and `verify_response` refuse every
   presentation whose state is not `checked` with the value 0, `stale` false and `fresh` true, as
   `status_required`, the reason naming the state (the German PID verifier guidelines, V-20). It
-  needs a `status_resolver` and holds `dc+sd-jwt` credentials.
+  needs the resolver of each format asked for: `status_resolver` for `dc+sd-jwt`,
+  `mdoc_status_resolver` for the experimental `mso_mdoc`.
 - **Freshness:** a checked list is `stale` once its age passes the `ttl` it states or the
   `max_age_seconds` you pass to `make_resolver` (or `decide`), whichever is smaller, and `fresh`
   only when it is not stale and a `ttl`, an `exp` or that bound applies; a list stating neither
@@ -630,6 +632,19 @@ polaris-oid4vp serve --pki ./pki --port 9443 --experimental --format mso_mdoc \
 - In the API: `Verifier(credential_format="mso_mdoc", doctype_value="org.iso.18013.5.1.mDL",
   iaca_roots=[mdoc.IacaRoot(pem, ["org.iso.18013.5.1.mDL"])],
   claims=[["org.iso.18013.5.1", "age_over_21"]])`, with `mdoc` imported from `polaris_oid4vp`.
+- **Revocation:** pass `mdoc_status_resolver=mdoc_status.make_mdoc_resolver()` to `Verifier` or
+  `verify_response`, and the MSO's status element (ISO/IEC 18013-5 12.3.6.2) is read once the
+  document is authentic: a status list (12.3.6.3) at its index, or an identifier list (12.3.6.4)
+  for its identifier, each a CWT fetched with `status_fetch.fetch_status_list` under its own media
+  type. The list's signer must be named in its protected `x5chain` and chain to the same
+  configured IACA root the document signer chained to; it is held to a signer's profile (a key
+  usage with digitalSignature, not a CA, not the document signer's key or its extended key usage,
+  no trust anchor sent with it), and to the MSO's `certificate` element when it names one. A list
+  signed any other way is `list_refused` with code `signer`. The token is a COSE_Sign1 under tag
+  18 with its `typ` protected, `sub` the MSO's uri, and `exp` and `iat` required; `ttl` and
+  `max_age_seconds` make it `stale` as for a JWT list. The same rules as for `dc+sd-jwt` then
+  apply: a checked value that is not VALID is refused as `revoked`, and with `require_status`
+  every other state is refused as `status_required`.
 
 ## Conformance run
 
@@ -652,16 +667,16 @@ package instead of the tree). A run is not a certification.
 
 ```bash
 cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verifier \
-    test_serve test_cli test_conformance_capture test_status test_mdoc test_annex_c \
-    test_age_page
+    test_serve test_cli test_conformance_capture test_status test_mdoc test_mdoc_status \
+    test_annex_c test_age_page
 ```
 
-- 1341 tests in ten files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
+- 1419 tests in eleven files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
   OpenID Foundation suite's wallet (Nimbus JOSE), so this package's ECDH-ES, KDF, AAD binding and
   digests are checked against an independent implementation.
-- `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 428 refusals accept and requires a
-  test to fail: 424 are caught, and the 4 survivors are declared with their reasons. It also makes
-  184 named changes, among them (the redirect's `response_code` and its redemption, the posted `wallet_nonce`,
+- `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 465 refusals accept and requires a
+  test to fail: 461 are caught, and the 4 survivors are declared with their reasons. It also makes
+  208 named changes, among them (the redirect's `response_code` and its redemption, the posted `wallet_nonce`,
   the x5c leaf and name constraints, the JWE bounds, when a request closes, which origin, path
   and cache key a CORS answer names, the control endpoint waiting on a body it will not read, and
   the control read: its token, its cache header, its log line, the claims returned once, under
