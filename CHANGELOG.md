@@ -11,6 +11,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Security
 
+- The observability overlay's probe exporter (blackbox_exporter) moves from 0.29.1 to 0.30.0, which fixes GO-2026-6888 (brotli) and GO-2026-6278 (gorilla/websocket, a weak mask key in WebSocket probes).
 - Caddy, etcd, etcdctl and gosu are built with Go 1.27.5, which fixes GO-2026-7037, 7038, 7039, 7049, 7051 and 7052 in the Go standard library (media type and multipart parsing, encoding/json errors, HTTP/2 connections pooled through an HTTPS proxy, IDNA processing, reverse-proxy trailers); the etcd and gosu builds fail unless their binaries report Go 1.27.5 or later. The TLS edge image (`polaris-caddy`) raises golang.org/x/net to v0.64.0 (GO-2026-7051 and 7052) and golang.org/x/crypto to v0.60.0, the release x/net v0.64.0 requires; the etcd image raises x/net to v0.64.0 in etcd and etcdctl.
 - vex.openvex.json states `polaris-caddy` not affected by GO-2026-6810, 6811, 6812 and 6813 (go-jose v3, which has no fixed release): no go-jose v3 code ran in the edge configurations the image ships with under a coverage build, and `scripts/test_caddy_vex_premise.py` fails when a shipped configuration gains `acme_server` or `on_demand`.
 - Caddy, etcd, etcdctl and gosu are built with Go 1.27.4, which fixes CVE-2026-97054 (GO-2026-6859: an HTTP/1 server could crash when a request body limit was exceeded).
