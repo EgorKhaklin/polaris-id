@@ -57,7 +57,7 @@ services:
   # domain, for PolarisCertificateExpiring. The image's own shell fills POLARIS_DOMAIN into
   # blackbox.yml at start; it runs as nobody on a read-only root.
   blackbox:
-    image: prom/blackbox-exporter@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13  # v0.29.1
+    image: prom/blackbox-exporter@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e  # v0.30.0
     container_name: polaris-blackbox
     restart: unless-stopped
     user: "65534:65534"

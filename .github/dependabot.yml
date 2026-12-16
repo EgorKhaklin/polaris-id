@@ -481,7 +481,6 @@ updates:
   # the OSV gate (scripts/polaris-osv-gradle.sh). #357 (2026-10-11) was closed this way.
   - package-ecosystem: gradle
     directories:
-      - /lab/interop/axle/harness
       - /lab/interop/eudi-issuer/wallet
       - /lab/interop/eudi-kt/wallet
       - /lab/interop/mdoc/wallet
@@ -500,6 +499,29 @@ updates:
       lab-gradle:
         patterns:
           - "*"
+
+  # The Axle harness, apart: lab/interop/axle/harness/lift.init.gradle.kts pins the Kotlin plugin
+  # for the whole composite (the harness and Axle's included build), so a bump of build.gradle.kts
+  # alone changes the file, not the build. Remove this ignore when the composite's Kotlin moves
+  # with the build file.
+  - package-ecosystem: gradle
+    directory: /lab/interop/axle/harness
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    groups:
+      lab-gradle-axle:
+        patterns:
+          - "*"
+    ignore:
+      # Dependabot names the kotlin("jvm") plugin "jvm".
+      - dependency-name: "jvm"
 
   - package-ecosystem: swift
     directories:
@@ -530,6 +552,15 @@ updates:
       - /packages/polaris-oid4vp
       - /sdk/python
       - /polaris_cli
+    # Each directory's own manifest only: polaris-oid4vp's subdirectories have entries of their
+    # own, and the fuzz set's atheris has wheels only for the Python its entry resolves with. The
+    # leading **/ matches whether a pattern is read from the directory or from the repository root.
+    exclude-paths:
+      - "**/ci/**"
+      - "**/examples/**"
+      - "**/fuzz/**"
+      - "**/image/**"
+      - "**/py39/**"
     versioning-strategy: increase-if-necessary
     schedule:
       interval: weekly
