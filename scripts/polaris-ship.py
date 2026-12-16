@@ -497,7 +497,7 @@ UNSHARDED_SUITES = {
     "sdk/python": ["test_sdk"],
     "packages/polaris-oid4vp": ["test_sdjwt", "test_jwe", "test_verifier", "test_serve",
                                 "test_cli", "test_conformance_capture", "test_status", "test_mdoc",
-                                "test_annex_c", "test_age_page"],
+                                "test_mdoc_status", "test_annex_c", "test_age_page"],
     "lab/strategy/007": ["test_gate"],
     "lab/interop/eudi-dev/capture": ["test_capture"],
     "lab/interop/eudi-dev": ["test_walk"],

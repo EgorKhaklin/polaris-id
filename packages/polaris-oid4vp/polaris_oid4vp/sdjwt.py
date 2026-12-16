@@ -408,20 +408,26 @@ def _revocation_answer(payload, resolver=None, issuer=None, certified=None, cred
                               "nothing was established about revocation"
                               % type(answer).__name__}
         out = dict(answer)
-        if answer.get("checked"):
-            out.setdefault("state", CHECKED)
-        else:
-            # status.py's outcomes stay apart: a missing statement of who may publish, or a
-            # list that was obtained and refused, is not a network failure, and a relying party
-            # that treats `unreachable` as an outage must not be told one happened.
-            code = answer.get("code")
-            out.setdefault("state", NO_AUTHORITY if code == NO_AUTHORITY
-                           else UNREACHABLE if code in (None, UNREACHABLE) else LIST_REFUSED)
+        out.setdefault("state", _answer_state(answer))
         out["uri"], out["idx"] = ref["uri"], ref["idx"]
         return out
     return {"state": UNSUPPORTED_STATUS, "checked": False, "uri": None, "idx": None,
             "reason": "the credential carries a status claim in a form this verifier does not "
                       "recognise, so its revocation state is unknown"}
+
+
+def _answer_state(answer):
+    """The revocation state a resolver's verdict (a dict with `checked`) stands for. mdoc.py's
+    status path reads it too, so the two credential formats name an outcome alike.
+
+    status.py's outcomes stay apart: a missing statement of who may publish, or a list that was
+    obtained and refused, is not a network failure, and a relying party that treats
+    `unreachable` as an outage must not be told one happened."""
+    if answer.get("checked"):
+        return CHECKED
+    code = answer.get("code")
+    return (NO_AUTHORITY if code == NO_AUTHORITY
+            else UNREACHABLE if code in (None, UNREACHABLE) else LIST_REFUSED)
 
 
 def _revocation_state(payload, resolver=None, issuer=None, certified=None, credential_key=None):
