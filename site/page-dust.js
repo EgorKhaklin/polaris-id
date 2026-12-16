@@ -171,6 +171,10 @@
         function finish() {
             stop();
             if (!covered) move(false);
+            else if (url) {
+                // Still here at the deadline: the navigation was cancelled, so the mark goes.
+                try { sessionStorage.removeItem(key); } catch { /* Storage is optional. */ }
+            }
         }
         function draw() {
             const elapsed = Date.now() - start;
