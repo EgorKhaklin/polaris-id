@@ -21,9 +21,8 @@ this repository's code, here the EU library computes `sd_hash` and signs it. Its
 library's own, written in Swift on JOSESwift and Apple's Security framework, separately from the
 Kotlin library of the same project.
 
-Both EU libraries are pinned exactly: `eudi-lib-ios-openid4vp-swift` 0.44.3 and
-`eudi-lib-sdjwt-swift` 0.14.7. The results below were recorded on 0.43.2 and 0.14.7, the versions
-the EUDI iOS wallet kit 0.54.5 pins.
+Both EU libraries are pinned exactly in [`wallet/Package.swift`](wallet/Package.swift). The results
+below were recorded on 0.43.2 and 0.14.7, the versions the EUDI iOS wallet kit 0.54.5 pins.
 [`wallet/Package.resolved`](wallet/Package.resolved) pins all eleven packages to commits.
 
 ## Run it
