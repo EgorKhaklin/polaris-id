@@ -28,8 +28,8 @@ export COMPOSE_PROJECT_NAME=polaris-try POLARIS_DOMAIN=localhost
 COMPOSE=(docker compose -f "${ROOT}/polaris_web/docker-compose.prod.yml"
          -f "${ROOT}/polaris_web/docker-compose.citest.yml" -f "${HERE}/names.yml")
 NET=polaris-try_polaris-net
-PROM_IMAGE="prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
-BB_IMAGE="prom/blackbox-exporter@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e"  # v0.30.0
+PROM_IMAGE="prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
+BB_IMAGE="prom/blackbox-exporter:v0.30.0@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e"
 PROM=polaris-alerts-drill-prometheus BB=polaris-alerts-drill-blackbox
 WORK="$(mktemp -d)"
 # Read by the Prometheus and exporter containers, which run as nobody: mktemp makes the directory

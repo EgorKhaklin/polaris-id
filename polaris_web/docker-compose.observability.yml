@@ -34,7 +34,7 @@
 
 services:
   prometheus:
-    image: prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     container_name: polaris-prometheus
     restart: unless-stopped
     command:
@@ -57,7 +57,7 @@ services:
   # domain, for PolarisCertificateExpiring. The image's own shell fills POLARIS_DOMAIN into
   # blackbox.yml at start; it runs as nobody on a read-only root.
   blackbox:
-    image: prom/blackbox-exporter@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e  # v0.30.0
+    image: prom/blackbox-exporter:v0.30.0@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e
     container_name: polaris-blackbox
     restart: unless-stopped
     user: "65534:65534"
@@ -83,7 +83,7 @@ services:
       options: { max-size: 10m, max-file: '3' }
 
   alertmanager:
-    image: prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     container_name: polaris-alertmanager
     restart: unless-stopped
     volumes:
@@ -100,7 +100,7 @@ services:
       options: { max-size: 10m, max-file: '3' }
 
   tempo:
-    image: grafana/tempo@sha256:1ce31d6d7ffab62189685e8c47881d4a561c5d38bd0dbd66e40ca83cef07923d  # 2.10.8
+    image: grafana/tempo:2.10.8@sha256:f0561deb1c68ec44d6e6e7e4487f30106c4e5e768642077695b37958b105812a
     container_name: polaris-tempo
     restart: unless-stopped
     command: ['-config.file=/etc/tempo.yml']
@@ -116,7 +116,7 @@ services:
       options: { max-size: 10m, max-file: '3' }
 
   grafana:
-    image: grafana/grafana@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101  # 13.3.2
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
     container_name: polaris-grafana
     restart: unless-stopped
     environment:

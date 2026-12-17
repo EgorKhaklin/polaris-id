@@ -9334,7 +9334,7 @@ def check_infra_alerts(root: pathlib.Path) -> list[Finding]:
         if metric.startswith("polaris_") and f"'{metric}'" not in app:
             problems.append(f"the app does not expose {metric}")
     overlay = _read(root, "polaris_web/docker-compose.observability.yml")
-    if not re.search(r"(?m)^\s*image: prom/blackbox-exporter@sha256:[0-9a-f]{64}", overlay):
+    if not re.search(r"(?m)^\s*image: prom/blackbox-exporter(?::[\w.-]+)?@sha256:[0-9a-f]{64}", overlay):
         problems.append("the observability overlay runs no digest-pinned blackbox exporter")
     prom = _read(root, "deploy/observability/prometheus.yml")
     if "job_name: polaris-edge-tls" not in prom or not re.search(r"names: \['app', 'app-green'\]", prom):
@@ -11049,8 +11049,13 @@ def check_distributed_tracing(root: pathlib.Path) -> list[Finding]:
     if "POLARIS_OTEL" not in prod or "OTEL_EXPORTER_OTLP_ENDPOINT" not in prod:
         return _fail("distributed_tracing", "docker-compose.prod.yml must pass the POLARIS_OTEL switch and the "
                      "OTLP endpoint through to the app service")
-    for needle in ("grafana/tempo@sha256:", "grafana/grafana@sha256:",
-                   "deploy/observability/grafana/provisioning", "tempo.yml"):
+    # The images by digest, under their tag or by digest alone (name:tag@sha256 since 2026-12-16).
+    for image in ("grafana/tempo", "grafana/grafana"):
+        if not re.search(re.escape(image) + r"(?::[\w.-]+)?@sha256:", ovl):
+            return _fail("distributed_tracing", f"docker-compose.observability.yml must pin {image} by digest "
+                         f"({image}:<tag>@sha256:...; digest-pinned images, provisioned grafana, the shipped "
+                         "tempo config)")
+    for needle in ("deploy/observability/grafana/provisioning", "tempo.yml"):
         if needle not in ovl:
             return _fail("distributed_tracing", f"docker-compose.observability.yml must contain {needle!r} "
                          "(digest-pinned images, provisioned grafana, the shipped tempo config)")
