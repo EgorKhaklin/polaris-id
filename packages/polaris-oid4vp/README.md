@@ -663,11 +663,14 @@ polaris-oid4vp serve --pki ./pki --port 9443 --experimental --format mso_mdoc \
 ```bash
 git clone --depth 1 https://gitlab.com/openid/conformance-suite.git
 cd conformance-suite && docker compose -f docker-compose-prebuilt.yml up -d
-python3 scripts/polaris-oid4vp-conformance-drill.py
+python3 scripts/polaris-oid4vp-conformance-drill.py --harness-status
 ```
 
 Nine negative modules PASS; five positive modules end in REVIEW (the suite wants a screenshot
-of a displayed result). The drill carries two negative controls: a verifier that refuses
+of a displayed result). `--harness-status` reads the suite's status lists with the drill's own
+resolver, and every verdict it prints says HARNESS. `--suite-ca CA.pem` in its place reads them
+the way `serve --issuer-jwks FILE --status-same-key-prefix PREFIX` does, for a suite whose TLS
+serves a certificate under that CA for `localhost.emobix.co.uk`, the name its status URIs use. The drill carries two negative controls: a verifier that refuses
 everything must fail happy-flow, and one that accepts everything must get the automatic pass
 on none of the nine negative ones.
 
