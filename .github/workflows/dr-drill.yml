@@ -47,6 +47,9 @@ jobs:
       - name: Install the app's runtime requirements (the RTO includes the application coming up)
         run: pip install --require-hashes -r polaris_web/requirements.txt
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: DR drill, recorded
         id: drill
         continue-on-error: true
