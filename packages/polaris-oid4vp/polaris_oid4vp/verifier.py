@@ -59,7 +59,7 @@ except ImportError:  # pragma: no cover
 from .jwe import (ACCEPTED_ALG, ACCEPTED_ENC, MAX_RESPONSE_BYTES, JweError, _loads_depth_bounded,
                   _open_response, _public_key_from_jwk, _read_compact, b64u_decode, b64u_encode,
                   check_compact_length, encrypt_compact)
-from .sdjwt import (ALL_ENTRIES, PER_CREDENTIAL, TRANSACTION_DATA_HASH_ALGS,
+from .sdjwt import (ALL_ENTRIES, NO_STATUS_CLAIM, PER_CREDENTIAL, TRANSACTION_DATA_HASH_ALGS,
                     TRANSACTION_DATA_SCOPES, JtiMemory, TransactionDataBinding,
                     TransactionDataEntry, Verdict, REASON_MAX, bounded_reason,
                     verify_presentation)
@@ -1745,9 +1745,10 @@ class Verifier:
         refusal = mdoc_query_refusal(self.claims, elements)
         if refusal is not None:
             return Verdict(False, *refusal)
-        # The status last, as for a dc+sd-jwt credential: a checked one that is not VALID is
-        # refused, and with require_status so is every state but a checked, VALID, fresh one.
-        refusal = _status_refusal(verdict.revocation, self.require_status)
+        # The status last: a checked one that is not VALID is refused, a reference the MSO names
+        # passes only on a checked, VALID, fresh status, and with require_status so must every
+        # document's (`_mdoc_status_refusal`).
+        refusal = _mdoc_status_refusal(verdict.revocation, self.require_status)
         return verdict if refusal is None else refusal
 
     def _refused(self, verdict):
@@ -2269,6 +2270,30 @@ def _status_refusal(revocation, require_status):
     return None
 
 
+def _mdoc_status_refusal(revocation, require_status):
+    """The refusing verdict an authentic mdoc's revocation state calls for, or None: what
+    `_status_refusal` refuses, and, whatever `require_status` says, the rule "required when
+    advertised" (2026-12-17). An MSO that names no status reference (`no_status_claim`) is not
+    refused for that, unless `require_status`. One that names a reference passes only on a
+    checked, VALID, fresh status (`_status_established`), and every other answer to it is refused
+    as `status_required`: stale, malformed_status, unsupported_status, not_evaluated (no
+    `mdoc_status_resolver` was given), no_authority, list_refused, unreachable. The issuer that
+    put the reference in the MSO it signed made the document valid only while that list says so,
+    and a verifier that could not read the list does not know that it is. Every entry point that
+    judges an mdoc applies it: `Verifier` (direct_post and the Digital Credentials API),
+    `verify_response`, and the age page."""
+    refusal = _status_refusal(revocation, require_status)
+    if refusal is not None:
+        return refusal
+    rev = revocation if isinstance(revocation, dict) else {}
+    if rev.get("state") == NO_STATUS_CLAIM or _status_established(rev):
+        return None
+    return Verdict(False, "status_required", "the MSO names a status reference, which only a "
+                                             "checked, VALID, fresh status passes, and the "
+                                             "revocation state is %s" % _state_said(rev),
+                   revocation=rev)
+
+
 def verify_response(request, vp_token, *, transaction_data_scope=None, issuer_jwks=None,
                     trust_anchors=None, now=None, iaca_roots=None, status_resolver=None,
                     require_status=False, mdoc_status_resolver=None):
@@ -2438,9 +2463,13 @@ def verify_response(request, vp_token, *, transaction_data_scope=None, issuer_jw
         except ValueError:
             return Verdict(False, "malformed", "the vp_token value is not a base64url "
                                                "DeviceResponse (OpenID4VP 1.0 B.2.5)")
-        return held_to_status(mdoc.verify_device_response(
+        verdict = mdoc.verify_device_response(
             device_response, session_transcript=transcript, iaca_roots=iaca_roots, doctype=mdocs[qid],
-            now=now, status_resolver=mdoc_status_resolver), mdoc_status_resolver)
+            now=now, status_resolver=mdoc_status_resolver)
+        # With or without a resolver: a reference the MSO names is refused unless it was read and
+        # passed (`_mdoc_status_refusal`).
+        refusal = _mdoc_status_refusal(verdict.revocation, require_status) if verdict.authentic else None
+        return verdict if refusal is None else refusal
 
     resolver = None if status_resolver is None else _asked_once(status_resolver)
 

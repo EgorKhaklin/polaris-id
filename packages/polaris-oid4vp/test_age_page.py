@@ -28,6 +28,7 @@ import cbor2  # noqa: E402
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 
 import test_mdoc as md  # noqa: E402
+import test_mdoc_status as ms  # noqa: E402
 from polaris_oid4vp import age, age_page  # noqa: E402
 from polaris_oid4vp import verifier as verifier_module  # noqa: E402
 from polaris_oid4vp.jwe import b64u_encode  # noqa: E402
@@ -247,6 +248,19 @@ class AgePageTests(AgeServeTestCase):
                 self.assertEqual(self.answered(items=items, edit_doc=flip_mso_byte), "could not check")
         # The twin: the same document, unflipped, under the configured root.
         self.assertEqual(self.answered(), "18 or over")
+
+    def test_a_document_naming_a_status_list_could_not_be_checked(self):
+        """The page reads no status list, so under "required when advertised" (the rule every mdoc
+        path holds) a document whose MSO names a status list or an identifier list is refused,
+        whatever its age element says; the twin that names none is answered."""
+        for value, said in ((True, "18 or over"), (False, "under 18")):
+            items = (md.el("age_over_18", value),)
+            with self.subTest(value=value):
+                for element in ({"status_list": {"idx": 0, "uri": ms.URI}},
+                                {"identifier_list": {"id": b"current-id", "uri": ms.URI}}):
+                    self.assertEqual(self.answered(items=items, edit_mso=ms.with_status(element)),
+                                     "could not check")
+                self.assertEqual(self.answered(items=items), said)
 
     def test_a_nearest_true_age_element_is_refused_until_measured(self):
         self.assertEqual(self.answered(items=(md.el("age_over_21", True),)), "could not check")
@@ -798,7 +812,7 @@ class AgeServeCommandTests(unittest.TestCase):
                    ("--control-token-file", str(token)), ("--cors-origin", "*"),
                    ("--issuer-jwks", str(self.tmp / "j.json")), ("--issuer-trust-anchor", str(self.tmp / "a.pem")),
                    ("--status-anchor", str(self.tmp / "s.pem")), ("--require-status",),
-                   ("--status-same-key-prefix", "https://issuer.example/lists/"),
+                   ("--status-same-key-prefix", "https://issuer.example/lists/"), ("--mdoc-status",),
                    ("--verifier-info", str(self.tmp / "vi.json")), ("--verifier-info-profile", "etsi-119472-2"),
                    ("--credential-query-id", "q"), ("--transaction-data", str(self.tmp / "td.json")))
         for flags in refused:

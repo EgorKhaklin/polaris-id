@@ -519,7 +519,8 @@ The approach follows EUDIPLO's `registration_cert` configuration and ERICA's req
 
 - **A checked status that is not VALID is refused:** with a resolver, `Verifier` answers a
   credential whose status list value is not 0 with the same 400 as any refusal (`revoked`).
-  The other states are not facts about the credential and stay in the verdict for your policy.
+  For `dc+sd-jwt` the other states are not facts about the credential and stay in the verdict
+  for your policy; the experimental `mso_mdoc` holds an MSO that names a list to more (below).
 - **Or require one:** with `require_status=True`, `Verifier` and `verify_response` refuse every
   presentation whose state is not `checked` with the value 0, `stale` false and `fresh` true, as
   `status_required`, the reason naming the state (the German PID verifier guidelines, V-20). It
@@ -642,9 +643,16 @@ polaris-oid4vp serve --pki ./pki --port 9443 --experimental --format mso_mdoc \
   no trust anchor sent with it), and to the MSO's `certificate` element when it names one. A list
   signed any other way is `list_refused` with code `signer`. The token is a COSE_Sign1 under tag
   18 with its `typ` protected, `sub` the MSO's uri, and `exp` and `iat` required; `ttl` and
-  `max_age_seconds` make it `stale` as for a JWT list. The same rules as for `dc+sd-jwt` then
-  apply: a checked value that is not VALID is refused as `revoked`, and with `require_status`
-  every other state is refused as `status_required`.
+  `max_age_seconds` make it `stale` as for a JWT list. An MSO that names a list passes only on a
+  checked, VALID, fresh status: a checked value that is not VALID is refused as `revoked`, and
+  every other outcome as `status_required` (`not_evaluated` with no resolver, `unreachable`,
+  `no_authority`, `list_refused`, `malformed_status`, `unsupported_status`, or a checked list that
+  is `stale` or not `fresh`), on `Verifier`, `verify_response` and the age page alike. An MSO that names
+  none is judged on the rest; `require_status` refuses it too.
+- `serve --mdoc-status` reads those lists with `make_mdoc_resolver()`, and takes
+  `--require-status` and `--status-max-age SECONDS`. Without it, `serve --format mso_mdoc` reads
+  no list, so a document whose MSO names one is refused as `status_required`; the startup line
+  says which.
 
 ## Conformance run
 
@@ -671,7 +679,7 @@ cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verif
     test_annex_c test_age_page
 ```
 
-- 1419 tests in eleven files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
+- 1430 tests in eleven files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
   OpenID Foundation suite's wallet (Nimbus JOSE), so this package's ECDH-ES, KDF, AAD binding and
   digests are checked against an independent implementation.
 - `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 465 refusals accept and requires a

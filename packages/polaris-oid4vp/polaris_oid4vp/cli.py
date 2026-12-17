@@ -310,7 +310,7 @@ def verifier_from(pki: pathlib.Path, host: str, port: int, issuer_jwks=None,
                   vct_values=None, verifier_info=None, credential_query_id=None,
                   verifier_info_profile=None, credential_format=None, doctype_value=None,
                   iaca_roots=None, dc_api_client_metadata=None, status_resolver=None,
-                  require_status=False) -> Verifier:
+                  require_status=False, mdoc_status_resolver=None) -> Verifier:
     # A verifier behind a reverse proxy or a tunnel reaches wallets at a public origin that is
     # not its own host:port; the HAIP request_uri and response_uri must advertise that origin.
     base = public_base_url.rstrip("/") if public_base_url else "https://%s:%d" % (host, port)
@@ -343,6 +343,7 @@ def verifier_from(pki: pathlib.Path, host: str, port: int, issuer_jwks=None,
         **({"dc_api_client_metadata": dc_api_client_metadata}
            if dc_api_client_metadata is not None else {}),
         **({"status_resolver": status_resolver} if status_resolver is not None else {}),
+        **({"mdoc_status_resolver": mdoc_status_resolver} if mdoc_status_resolver is not None else {}),
         **({"require_status": True} if require_status else {}))
 
 
@@ -440,6 +441,42 @@ def _routed(same_key_authority, same_key_resolver, other_resolver):
     return resolve
 
 
+def _status_max_age(given):
+    """`--status-max-age` as whole seconds above 0, or None when it was not given. ValueError for
+    anything else."""
+    if given is None:
+        return None
+    if not (given.isascii() and given.isdigit() and int(given) > 0):
+        raise ValueError("--status-max-age is %r; it takes a whole number of seconds above 0" % given)
+    return int(given)
+
+
+def _mdoc_status_options(args):
+    """(mdoc_status_resolver, require_status, max_age) for serve's `--mdoc-status`,
+    `--require-status` and `--status-max-age` beside `--format mso_mdoc`; (None, False, None)
+    without `--mdoc-status`. The resolver is `mdoc_status.make_mdoc_resolver` with its default
+    fetch, `status_fetch.fetch_status_list`: the MSO names a status list or an identifier list
+    (ISO/IEC 18013-5 12.3.6), and a list counts only when its signer chains to the IACA root the
+    document signer chained to. The conformance drill builds its mdoc verifier with this helper,
+    so the status read it measures is the one serve builds.
+
+    ValueError for --require-status or --status-max-age without --mdoc-status (no mdoc status is
+    read, so --require-status would refuse every presentation), or a maximum age that is not a
+    whole number of seconds above 0."""
+    if not args.mdoc_status:
+        given = [flag for flag, on in (("--require-status", args.require_status),
+                                       ("--status-max-age", args.status_max_age is not None)) if on]
+        if given:
+            raise ValueError("%s with --format %s needs --mdoc-status: without it no mdoc status is "
+                             "read%s" % (" and ".join(given), MDOC_FORMAT,
+                                         ", and every presentation would be refused"
+                                         if args.require_status else ""))
+        return None, False, None
+    from .mdoc_status import make_mdoc_resolver
+    max_age = _status_max_age(args.status_max_age)
+    return make_mdoc_resolver(max_age_seconds=max_age), bool(args.require_status), max_age
+
+
 def _status_options(args, trust_anchors=()):
     """(status_resolver, require_status, entries, max_age, unchecked) for `--status-anchor`,
     `--status-same-key-prefix`, `--require-status` and `--status-max-age`: (None, False, 0, None,
@@ -485,13 +522,7 @@ def _status_options(args, trust_anchors=()):
                          "from an issuer trusted by a bare key: an entry names an x5c anchor, so "
                          "that issuer's status is never read. Trust it with --issuer-trust-anchor, "
                          "or leave out --require-status")
-    max_age = None
-    if args.status_max_age is not None:
-        given = args.status_max_age
-        if not (given.isascii() and given.isdigit() and int(given) > 0):
-            raise ValueError("--status-max-age is %r; it takes a whole number of seconds above 0"
-                             % given)
-        max_age = int(given)
+    max_age = _status_max_age(args.status_max_age)
     same_key_resolver = (None if same_key is None else
                          make_resolver(same_key, fetch_status_list, max_age_seconds=max_age,
                                        same_key=True))
@@ -1303,7 +1334,7 @@ def _age_options(args):
         ("--issuer-jwks", args.issuer_jwks), ("--issuer-trust-anchor", args.issuer_trust_anchor),
         ("--status-anchor", args.status_anchor), ("--require-status", args.require_status),
         ("--status-max-age", args.status_max_age is not None),
-        ("--status-same-key-prefix", args.status_same_key_prefix),
+        ("--status-same-key-prefix", args.status_same_key_prefix), ("--mdoc-status", args.mdoc_status),
         ("--verifier-info", args.verifier_info), ("--verifier-info-profile", args.verifier_info_profile),
         ("--credential-query-id", args.credential_query_id), ("--transaction-data", args.transaction_data))
                if given]
@@ -1444,6 +1475,8 @@ def _cmd_serve(args) -> int:
         return 2
     # What each format reads, held before anything is loaded: a flag the other format owns is
     # refused rather than ignored, and mso_mdoc starts only when it is asked for twice.
+    # --require-status and --status-max-age are read by both: an mdoc's with --mdoc-status
+    # (_mdoc_status_options), an SD-JWT VC's with a status anchor or same-key prefix.
     as_mdoc = args.format == MDOC_FORMAT
     if as_mdoc:
         unread = [flag for flag, given in (("--issuer-jwks", args.issuer_jwks),
@@ -1451,8 +1484,6 @@ def _cmd_serve(args) -> int:
                                            ("--vct", args.vct),
                                            ("--transaction-data", args.transaction_data),
                                            ("--status-anchor", args.status_anchor),
-                                           ("--require-status", args.require_status),
-                                           ("--status-max-age", args.status_max_age is not None),
                                            ("--status-same-key-prefix",
                                             args.status_same_key_prefix))
                   if given]
@@ -1474,7 +1505,8 @@ def _cmd_serve(args) -> int:
                    % MDOC_FORMAT)
     else:
         unread = [flag for flag, given in (("--doctype", args.doctype is not None),
-                                           ("--iaca-root", args.iaca_root)) if given]
+                                           ("--iaca-root", args.iaca_root),
+                                           ("--mdoc-status", args.mdoc_status)) if given]
         why = ("%s belong%s to --format %s, which this command was not given"
                % (" and ".join(unread), "s" if len(unread) == 1 else "", MDOC_FORMAT)
                if unread else None)
@@ -1490,8 +1522,13 @@ def _cmd_serve(args) -> int:
         return 2
     try:
         claims = [parse_claim(c, args.format) for c in args.claim]
-        status_resolver, require_status, status_entries, status_max_age, status_unchecked = (
-            _status_options(args, anchors))
+        if as_mdoc:
+            mdoc_status_resolver, require_status, status_max_age = _mdoc_status_options(args)
+            status_resolver, status_entries, status_unchecked = None, 0, (0, [])
+        else:
+            mdoc_status_resolver = None
+            status_resolver, require_status, status_entries, status_max_age, status_unchecked = (
+                _status_options(args, anchors))
     except ValueError as exc:
         print("polaris-oid4vp: %s" % exc, file=sys.stderr)
         return 2
@@ -1565,7 +1602,8 @@ def _cmd_serve(args) -> int:
                                  credential_query_id=args.credential_query_id,
                                  verifier_info_profile=args.verifier_info_profile,
                                  **({"credential_format": MDOC_FORMAT, "doctype_value": args.doctype,
-                                     "iaca_roots": iaca_roots} if as_mdoc else {}),
+                                     "iaca_roots": iaca_roots,
+                                     "mdoc_status_resolver": mdoc_status_resolver} if as_mdoc else {}),
                                  **({"dc_api_client_metadata": dc_api_client_metadata}
                                     if dc_api_client_metadata is not None else {}),
                                  status_resolver=status_resolver, require_status=require_status)
@@ -1690,6 +1728,17 @@ def _cmd_serve(args) -> int:
             print("  status lists  %d entr%s name%s no --issuer-trust-anchor and never appl%s"
                   % (dead, "y" if dead == 1 else "ies", "s" if dead == 1 else "",
                      "ies" if dead == 1 else "y"))
+    if mdoc_status_resolver is not None:
+        print("  status lists  the status list or identifier list an mdoc's MSO names, counted when "
+              "its signer chains to the --iaca-root the document signer chained to; %s; %s"
+              % ("only a checked, VALID, fresh status is accepted" if require_status
+                 else "a document whose MSO names no list is accepted, and one that names a list "
+                      "passes only on a checked, VALID, fresh status",
+                 "a list older than %d s is stale" % status_max_age if status_max_age
+                 else "a list is stale only past the ttl it states"))
+    elif as_mdoc:
+        print("  status lists  not read (no --mdoc-status): a document whose MSO names a status "
+              "list or identifier list is refused as status_required")
     if control_token:
         print("  control       POST %s, bearer token from %s, at most %d outstanding requests"
               % (CONTROL_PATH, args.control_token_file, CONTROL_OUTSTANDING_LIMIT))
@@ -1830,7 +1879,9 @@ def _cmd_verdict(args) -> int:
     return 0 if result["accepted"] else 1
 
 
-def main(argv=None) -> int:
+def _parser() -> argparse.ArgumentParser:
+    """The command line's parser: `main` parses with it, and the conformance drill parses a real
+    serve command line with it before building its verifier from the helpers serve calls."""
     # NOT the module docstring's first line. That reads "cli.py -- ..." and put a source
     # filename on the first screen a stranger sees after installing the command, which is
     # the sort of thing every drill in this tree does harmlessly and a shipped binary
@@ -1913,14 +1964,21 @@ and one that judges a response already captured:
                         "counted only when it verifies under the exact key that verified "
                         "that credential (the same_key basis); it may not overlap a "
                         "--status-anchor entry's prefix")
+    s.add_argument("--mdoc-status", action="store_true",
+                   help="with --format mso_mdoc, read each document's revocation status: the "
+                        "status list or identifier list its MSO names (ISO/IEC 18013-5 12.3.6), "
+                        "fetched over https from a public address and counted only when its "
+                        "signer chains to the --iaca-root the document signer chained to; a "
+                        "document a list calls revoked, or an identifier list names, is refused")
     s.add_argument("--require-status", action="store_true",
                    help="refuse every presentation whose status is not checked, VALID and fresh "
-                        "(needs --status-anchor or --status-same-key-prefix; not for --format "
-                        "mso_mdoc)")
+                        "(needs --status-anchor or --status-same-key-prefix, or --mdoc-status "
+                        "with --format mso_mdoc)")
     s.add_argument("--status-max-age", default=None, metavar="SECONDS",
                    help="a status list older than SECONDS is stale, whatever ttl it states; "
-                        "without it a list that states neither ttl nor exp is never fresh "
-                        "(needs --status-anchor or --status-same-key-prefix)")
+                        "without it a Token Status List that states neither ttl nor exp is never "
+                        "fresh (needs --status-anchor or --status-same-key-prefix, or "
+                        "--mdoc-status with --format mso_mdoc)")
     s.add_argument("--claim", action="append", default=[], metavar="PATH[=VALUE]",
                    help="a claim to ask for (repeatable; default given_name and family_name): a "
                         "name, a dotted path of object keys such as age_equal_or_over.18, or a "
@@ -2075,8 +2133,11 @@ and one that judges a response already captured:
                    help="judge as of this POSIX time, such as when the response was captured; an "
                         "mdoc's verdict then says it was judged at the supplied instant")
     d.set_defaults(func=_cmd_verdict)
+    return ap
 
-    args = ap.parse_args(argv)
+
+def main(argv=None) -> int:
+    args = _parser().parse_args(argv)
     return args.func(args)
 
 
