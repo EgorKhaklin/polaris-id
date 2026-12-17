@@ -1087,6 +1087,47 @@ NAMED_MUTANTS = (
     ('mdoc_status:fetch-twice', 'polaris_oid4vp/mdoc_status.py',
      '        token = fetch(uri, MEDIA_TYPE[mechanism])\n',
      '        token = fetch(uri, MEDIA_TYPE[mechanism]); fetch(uri, MEDIA_TYPE[mechanism])  # MUTANT\n'),
+    # 2026-12-17, the iso_mdl verifier's status read held to the plan's revocation modules: three
+    # changes no refusal inversion makes. The bits read from the wrong end of each byte, the list
+    # accepted at the second it expires, and an identifier list read the other way round.
+    ('status:status-bits-read-from-the-top', 'polaris_oid4vp/status.py',
+     '    offset = (index % per_byte) * bits\n',
+     '    offset = (per_byte - 1 - index % per_byte) * bits  # MUTANT\n'),
+    ('mdoc_status:expiry-boundary-shifted', 'polaris_oid4vp/mdoc_status.py',
+     '    if now >= exp:\n',
+     '    if now > exp:  # MUTANT\n'),
+    ('mdoc_status:identifier-membership-inverted', 'polaris_oid4vp/mdoc_status.py',
+     '    return (status.INVALID if identifier in identifiers else status.VALID), None\n',
+     '    return (status.VALID if identifier in identifiers else status.INVALID), None  # MUTANT\n'),
+    # An SD-JWT VC's same-key prefix given to an mdoc is refused, never quietly dropped: an mdoc's
+    # list is held to its IACA (mdoc_status:signer-with-the-ds-key holds the list's own signer).
+    ('cli:serve-mdoc-ignores-the-same-key-prefix', 'polaris_oid4vp/cli.py',
+     '                                           ("--status-anchor", args.status_anchor),\n'
+     '                                           ("--status-same-key-prefix",\n'
+     '                                            args.status_same_key_prefix))\n',
+     '                                           ("--status-anchor", args.status_anchor),\n'
+     '                                           ("--status-same-key-prefix",\n'
+     '                                            None))  # MUTANT\n'),
+    ('cli:verdict-mdoc-ignores-the-status-anchor', 'polaris_oid4vp/cli.py',
+     '                                           ("--status-anchor", args.status_anchor),\n'
+     '                                           ("--require-status", args.require_status),\n',
+     '                                           ("--status-anchor", None),  # MUTANT\n'
+     '                                           ("--require-status", args.require_status),\n'),
+    ('cli:verdict-mdoc-ignores-require-status', 'polaris_oid4vp/cli.py',
+     '                                           ("--require-status", args.require_status),\n'
+     '                                           ("--status-max-age", args.status_max_age is not None),\n',
+     '                                           ("--require-status", None),  # MUTANT\n'
+     '                                           ("--status-max-age", args.status_max_age is not None),\n'),
+    ('cli:verdict-mdoc-ignores-the-status-max-age', 'polaris_oid4vp/cli.py',
+     '                                           ("--status-max-age", args.status_max_age is not None),\n',
+     '                                           ("--status-max-age", False),  # MUTANT\n'),
+    ('cli:verdict-mdoc-ignores-the-same-key-prefix', 'polaris_oid4vp/cli.py',
+     '                                           ("--status-max-age", args.status_max_age is not None),\n'
+     '                                           ("--status-same-key-prefix",\n'
+     '                                            args.status_same_key_prefix))\n',
+     '                                           ("--status-max-age", args.status_max_age is not None),\n'
+     '                                           ("--status-same-key-prefix",\n'
+     '                                            None))  # MUTANT\n'),
 )
 
 

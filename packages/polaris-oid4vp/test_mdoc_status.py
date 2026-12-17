@@ -254,6 +254,11 @@ class DecideCwtTests(unittest.TestCase):
     def test_a_passed_exp_is_refused(self):
         self.refused(decide(token(claims=payload(c4=NOW - 1))), "expired")
 
+    def test_the_second_it_expires_is_refused_and_the_second_before_is_read(self):
+        # RFC 8392 3.1.4 gives exp RFC 7519 4.1.4's processing: the current time MUST be before it.
+        self.refused(decide(token(claims=payload(c4=NOW))), "expired")
+        self.assertTrue(decide(token(claims=payload(c4=NOW + 1)))["checked"])
+
     def test_a_missing_iat_is_refused(self):
         self.refused(decide(token(claims=payload(c6=None))), "iat")
 
