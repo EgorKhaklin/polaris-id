@@ -38,6 +38,16 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "LicenseRef-Polaris-Card-All-Rights-Reserved"
 
+# The night cathedral behind the site's pages (site/cathedral/): its scenes, rendered in Blender from the
+# project's own scene code; the stone, vellum and rubbing materials the same code bakes with NumPy; the
+# armillary sphere, a drypoint drawn in code; and the two cursors, written by hand. No outside image,
+# texture or photograph went into any of them. All rights reserved.
+[[annotations]]
+path = ["site/cathedral/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Egor Khaklin"
+SPDX-License-Identifier = "LicenseRef-Polaris-Site-Art-All-Rights-Reserved"
+
 # The film grain laid over the site's pages, drawn by the project.
 [[annotations]]
 path = ["site/grain.png"]
@@ -45,7 +55,7 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin and the Polaris contributors"
 SPDX-License-Identifier = "Apache-2.0"
 
-# Files from other projects, each under its own licence. The texts sit in LICENSES/ and, as each upstream ships
+# Files from other projects, each under its own license. The texts sit in LICENSES/ and, as each upstream ships
 # them, beside the files; polaris_web/static/vendor/VENDOR.md lists the console's files and their sources. The
 # site's fonts are the console's, cut to the characters the site needs.
 [[annotations]]

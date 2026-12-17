@@ -737,7 +737,7 @@
     {
       "id": "site-mdoc-experimental",
       "kind": "statement",
-      "claim": "In an experimental mode, Polaris reads a mobile driving licence from a phone and checks every signature on it.",
+      "claim": "In an experimental mode, Polaris reads a mobile driver's license from a phone and checks every signature on it.",
       "surfaces": [
         "site/index.html"
       ],
@@ -747,7 +747,7 @@
         "file:packages/polaris-oid4vp/test_mdoc.py",
         "file:lab/interop/mdoc/README.md"
       ],
-      "reproduce": "packages/polaris-oid4vp/README.md, Experimental: mdoc (ISO/IEC 18013-5): serve --experimental --format mso_mdoc --doctype org.iso.18013.5.1.mDL --iaca-root iaca.pem asks a wallet for the document and judges the answer: the document signer's chain to the root, its signature over the Mobile Security Object, each disclosed element's digest and the device key's signature over the session. lab/interop/mdoc/README.md records a phone's wallet presenting a mobile driving licence to it."
+      "reproduce": "packages/polaris-oid4vp/README.md, Experimental: mdoc (ISO/IEC 18013-5): serve --experimental --format mso_mdoc --doctype org.iso.18013.5.1.mDL --iaca-root iaca.pem asks a wallet for the document and judges the answer: the document signer's chain to the root, its signature over the Mobile Security Object, each disclosed element's digest and the device key's signature over the session. lab/interop/mdoc/README.md records a phone's wallet presenting a mobile driver's license to it."
     },
     {
       "id": "site-duress-second-code",
