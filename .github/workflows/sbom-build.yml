@@ -46,22 +46,26 @@ jobs:
     outputs:
       sha256: ${{ steps.digests.outputs.sha256 }}
     steps:
+      # Trivy and the five images' base layers come from Docker Hub, by digest. The mirror script
+      # comes from the commit that runs this workflow (main for a release's dispatch and the weekly
+      # run, the merge commit for a pull request), never from the tree being described, and runs
+      # before that tree is checked out; its failure stops the job.
+      - name: Checkout the mirror script from the calling commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: calling-commit
+          sparse-checkout: scripts/ci-docker-hub-mirror.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Docker Hub pulls through mirror.gcr.io (the calling commit's scripts/ci-docker-hub-mirror.sh)
+        run: bash calling-commit/scripts/ci-docker-hub-mirror.sh
+
       - name: Checkout the tree to describe (the release tag, or a pull request's head)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-
-      # Trivy and the five images' base layers come from Docker Hub, by digest. The script comes
-      # from the tree being described: tags up to v1.0.0 do not carry it and pull from Docker Hub
-      # as before; any tree that carries it runs it, and its failure stops the job.
-      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
-        run: |
-          if [ -f scripts/ci-docker-hub-mirror.sh ]; then
-            bash scripts/ci-docker-hub-mirror.sh
-          else
-            echo "::warning::this tree has no scripts/ci-docker-hub-mirror.sh; Docker Hub pulls go direct"
-          fi
 
       - name: Python runtime surface SBOM (SPDX)
         run: |
