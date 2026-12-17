@@ -1,17 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
-/* Runs before first paint: marks the page as scripted, and skips the loading screen after its first showing in a
-   session or when the visitor asks for reduced motion. */
-(function (d) {
-    var c = d.documentElement.classList;
-    c.add('js');
+(() => {
+    'use strict';
+    const root = document.documentElement.classList;
+    const home = !document.currentScript.hasAttribute('data-contact');
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    let seen = false;
+
+    // The visit marker: the opening plays once per visit. Contact can precede the first opening.
     try {
-        if (sessionStorage.getItem('plr-pre') || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            c.add('pre-skip');
-        } else {
-            c.add('lock');
-        }
-    } catch (e) {
-        c.add('pre-skip');
+        seen = (sessionStorage.getItem('plr-pre') || '').startsWith('1');
+    } catch {
+        seen = true;
     }
-})(document);
+    function remember() {
+        try {
+            sessionStorage.setItem('plr-pre', seen ? '1' : '0');
+        } catch { /* The opening can still play on this page. */ }
+    }
+    window.addEventListener('pageshow', event => {
+        if (!event.persisted) return;
+        try {
+            seen = (sessionStorage.getItem('plr-pre') || '').startsWith('1');
+        } catch { /* Keep the in-memory marker. */ }
+    });
+    if (!home) return;
+    root.add('js', seen || motion.matches ? 'pre-skip' : 'lock');
+    document.addEventListener('plr-open', () => {
+        seen = true;
+        remember();
+    }, { once: true });
+})();

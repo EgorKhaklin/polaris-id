@@ -9,12 +9,12 @@
              font-weight: 400; font-display: swap; }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-body { color: var(--ink-2); font: 400 14px/1.75 var(--font-mono); text-transform: uppercase; letter-spacing: 0.06em;
+body { color: var(--nave-ink-2); font: 400 14px/1.75 var(--font-mono); text-transform: uppercase; letter-spacing: 0.06em;
        -webkit-font-smoothing: antialiased;
-       background: var(--ground); }
+       background: var(--nave-ground); }
 main { max-width: 640px; margin: 0 auto; padding: 64px 16px; }
-h1 { font: 600 28px/1.15 var(--font-display); letter-spacing: -0.01em; color: var(--ink); margin: 0 0 24px; }
-h2 { font: 600 19px/1.2 var(--font-display); letter-spacing: 0; color: var(--ink); margin: 32px 0 8px; }
+h1 { font: 600 28px/1.15 var(--font-display); letter-spacing: -0.01em; color: var(--nave-ink); margin: 0 0 24px; }
+h2 { font: 600 19px/1.2 var(--font-display); letter-spacing: 0; color: var(--nave-ink); margin: 32px 0 8px; }
 p { margin: 0 0 12px; }
 a { color: var(--gold); }
 a:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }

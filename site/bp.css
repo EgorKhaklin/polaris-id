@@ -2,9 +2,9 @@
    site/bp.css: the landing page. Seven blocks: header, hero, label band, what we do,
    built for, how it works, closing line and footer.
 
-   Colours and font stacks come from tokens.css (shared with the application). The
+   Colors and font stacks come from tokens.css (shared with the application). The
    few values only this page uses are declared once below. The page works with no
-   script: bp.js adds the motion (the preloader count, the card's frames, the lens,
+   script: bp.js adds the motion (the doors, the card's frames, the lens,
    the pinned band, the reveals); every rule that hides or pins something for it
    sits under html.js, a class pre.js sets before first paint.
    ============================================================================ */
@@ -51,8 +51,8 @@
    short window holds the size down, so the first screen still fits its height. */
 html {
     font-size: clamp(14px, 4.26667vw, 18px);
-    background: var(--ground);
-    scrollbar-color: var(--line-strong) var(--ground);
+    background: var(--nave-ground);
+    scrollbar-color: var(--nave-line-strong) var(--nave-ground);
     -webkit-text-size-adjust: 100%;
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -66,8 +66,8 @@ html {
 }
 body {
     margin: 0;
-    background: var(--ground);
-    color: var(--ink);
+    background: var(--nave-ground);
+    color: var(--nave-ink);
     font-family: var(--font-mono);
     font-size: 0.68rem;
     line-height: 1.55;
@@ -76,16 +76,6 @@ body {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: clip;
-}
-/* Film grain over everything. */
-body::after {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: 90;
-    background: url("grain.png");
-    opacity: 0.55;
-    pointer-events: none;
 }
 ::selection { background: var(--gold); color: #000; }
 a { color: inherit; }
@@ -98,6 +88,7 @@ button { font: inherit; letter-spacing: inherit; text-transform: inherit; color:
 html.lenis, html.lenis body { height: auto; }
 .lenis.lenis-stopped { overflow: clip; }
 html.lock, html.lock body { overflow: hidden; }
+html.js { scrollbar-gutter: stable; }
 
 /* Words that rise into place, one after another. */
 .w { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: 0.1em; margin-bottom: -0.1em; }
@@ -110,236 +101,135 @@ html.js [data-r].in { opacity: 1; translate: 0 0; }
 .tag { font-size: 0.68rem; letter-spacing: 0.1em; }
 
 /* ---------------------------------------------------------------- preloader */
-/* An instrument: the owl fixed at the centre, the sky's dial turning around it while the card's files load. Its
-   ground is a pair of doors. When the files are in, the instrument fades where it stands and the owl stays; a line of
-   light runs down the seam; the two leaves swing inward on the page, the owl fades as they part, and the view moves
-   through the doorway. */
+/* The leaves share a vanishing point. Keep both halves of the wood and
+   their banks of candlelight registered to the center of the opening. */
 .pre {
     position: fixed;
     inset: 0;
     z-index: 100;
     overflow: hidden;
     perspective: 110vw;
-    background: linear-gradient(160deg, #0d0d10, #000 68%);
-    color: var(--gold);
-    font-family: var(--font-mono);
-    font-size: max(0.6rem, 9px);
-    line-height: 1.7;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    clip-path: inset(0);
-    animation: pre-auto 0.9s 2.6s var(--ease-io) forwards;   /* with no script the layer lifts itself */
+    background: #0d0907;
 }
-/* the instrument's unit (--pu): the dial, the owl, the count and the doors' engraving are drawn in it. It is the root
-   unit wherever the window has the height for the dial, the count below it and the margins; in a shorter window it is
-   the share of the height they need. --pg is the layer's margin at the top and the bottom. */
-.pre { --pg: var(--gutter); --pu: min(1rem, (50vh - var(--pg) - 0.4rem) / 14.3); }
-@supports (height: 1svh) { .pre { --pu: min(1rem, (50svh - var(--pg) - 0.4rem) / 14.3); } }
-html.js .pre { animation: none; }
-html.pre-done .pre { background: none; pointer-events: none; }
-html.pre-skip .pre, html.pre-gone .pre { display: none; }
-@keyframes pre-auto { to { clip-path: inset(0 0 100% 0); visibility: hidden; } }
-/* the leaves: each paints its half of the layer's own ground and is hinged at the window's edge. A leaf stands taller
-   than the window by 24% of it above and below (so the window is the middle 67.5676% of a leaf, from 16.2162% down),
-   which keeps the doorway closed above and below as the leaves turn away */
+html.pre-done .pre { pointer-events: none; }
+html.pre-done .pre:not(.dissolve) { background: none; }
+html.pre-skip .pre, html.doors-gone .pre, html:not(.js) .pre { display: none; }
+html.lock .pre-door, .pre.dissolve .pre-door { opacity: 0; }
 .pre-door {
     position: absolute;
-    top: -24%;
-    bottom: -24%;
-    width: calc(50% + 0.5px);              /* the two meet with no hairline between them at an odd width */
+    inset-block: 0;
+    isolation: isolate;
+    width: calc(50% + .5px);
     overflow: hidden;
-    background: #050506 linear-gradient(160deg, #0d0d10, #000 68%) 0 50% / 200% 67.5676% no-repeat;
+    background: #0d0907;
+    transform-origin: left center;
+    --edge-x: right;
+    --direction: 1;
 }
-.pre-door-l { left: 0; transform-origin: 0 50%; }
-.pre-door-r { right: 0; transform-origin: 100% 50%; background-position: 100% 50%; }
-/* a panel line on each leaf, inset from the window's edges and the seam */
-.pre-door i { position: absolute; top: calc(16.2162% + 1.1rem); bottom: calc(16.2162% + 1.1rem); left: 1.1rem; right: 1.1rem; border: 1px solid rgba(221, 202, 155, 0.2); opacity: 0; }
-/* the engraving, shown as the instrument fades: the chart's five rings where the chart drew them, centred on the
-   seam */
-.pre-door::before {
+.pre-door-l { left: 0; }
+.pre-door-r { right: 0; --edge-x: left; --direction: -1; transform-origin: right center; }
+.pre-door::before, .pre-door i {
     content: "";
     position: absolute;
-    top: 50%;
-    width: calc(100 * var(--pu));
-    height: calc(100 * var(--pu));
-    translate: -50% -50%;
-    opacity: 0;
-    background: radial-gradient(circle,
-        transparent calc(12.98 * var(--pu) - 1px), rgba(221, 202, 155, 0.22) calc(12.98 * var(--pu) - 0.4px), rgba(221, 202, 155, 0.22) calc(12.98 * var(--pu) + 0.4px), transparent calc(12.98 * var(--pu) + 1px),
-        transparent calc(18.15 * var(--pu) - 1px), rgba(221, 202, 155, 0.22) calc(18.15 * var(--pu) - 0.4px), rgba(221, 202, 155, 0.22) calc(18.15 * var(--pu) + 0.4px), transparent calc(18.15 * var(--pu) + 1px),
-        transparent calc(25.85 * var(--pu) - 1px), rgba(221, 202, 155, 0.22) calc(25.85 * var(--pu) - 0.4px), rgba(221, 202, 155, 0.22) calc(25.85 * var(--pu) + 0.4px), transparent calc(25.85 * var(--pu) + 1px),
-        transparent calc(35.75 * var(--pu) - 1px), rgba(221, 202, 155, 0.22) calc(35.75 * var(--pu) - 0.4px), rgba(221, 202, 155, 0.22) calc(35.75 * var(--pu) + 0.4px), transparent calc(35.75 * var(--pu) + 1px),
-        transparent calc(48.4 * var(--pu) - 1px), rgba(221, 202, 155, 0.22) calc(48.4 * var(--pu) - 0.4px), rgba(221, 202, 155, 0.22) calc(48.4 * var(--pu) + 0.4px), transparent calc(48.4 * var(--pu) + 1px));
-}
-.pre-door-l::before { left: 100%; }
-.pre-door-r::before { left: 0; }
-/* as a leaf turns: its free edge catches the light, and the rest of it falls into shade */
-.pre-door::after { content: ""; position: absolute; inset: 0; opacity: 0; }
-.pre-door-l::after { background: linear-gradient(to left, rgba(240, 226, 190, 0.75), rgba(221, 202, 155, 0.18) 0.45rem, rgba(0, 0, 0, 0.42) 4.5rem, rgba(0, 0, 0, 0.62)); }
-.pre-door-r::after { background: linear-gradient(to right, rgba(240, 226, 190, 0.75), rgba(221, 202, 155, 0.18) 0.45rem, rgba(0, 0, 0, 0.42) 4.5rem, rgba(0, 0, 0, 0.62)); }
-html.pre-done .pre-door i, html.pre-done .pre-door::before { opacity: 1; transition: opacity 0.35s var(--ease-io); }
-html.pre-done .pre-door-l { animation: pre-open-l 1.55s 0.55s forwards, pre-walk 0.95s cubic-bezier(0.55, 0, 0.8, 0.5) 1.2s forwards; }
-html.pre-done .pre-door-r { animation: pre-open-r 1.55s 0.55s forwards, pre-walk 0.95s cubic-bezier(0.55, 0, 0.8, 0.5) 1.2s forwards; }
-html.pre-done .pre-door::after { animation: pre-shade 1.55s 0.55s forwards; }
-/* a heavy pair: they give a little, rest, then swing */
-@keyframes pre-open-l {
-    0% { rotate: y 0deg; animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
-    11% { rotate: y 2.4deg; animation-timing-function: linear; }
-    19% { rotate: y 2.4deg; animation-timing-function: cubic-bezier(0.62, 0, 0.16, 1); }
-    100% { rotate: y 88deg; }
-}
-@keyframes pre-open-r {
-    0% { rotate: y 0deg; animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
-    11% { rotate: y -2.4deg; animation-timing-function: linear; }
-    19% { rotate: y -2.4deg; animation-timing-function: cubic-bezier(0.62, 0, 0.16, 1); }
-    100% { rotate: y -88deg; }
-}
-@keyframes pre-shade {
-    0%, 19% { opacity: 0; animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
-    100% { opacity: 1; }
-}
-/* through the doorway: the leaves come toward the eye and pass out of sight at the sides */
-@keyframes pre-walk { to { translate: 0 0 62vw; } }
-/* the light behind the doors, seen through the gap as it widens */
-.pre-light {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    pointer-events: none;
-    background:
-        radial-gradient(ellipse 13% 92% at 50% 50%, rgba(247, 236, 208, 0.96), rgba(236, 220, 180, 0.5) 46%, transparent),
-        radial-gradient(ellipse 46% 78% at 50% 50%, rgba(236, 220, 180, 0.4), rgba(221, 202, 155, 0.12) 52%, transparent 78%);
-}
-html.pre-done .pre-light { animation: pre-light 1.7s 0.4s forwards; }
-@keyframes pre-light {
-    0% { opacity: 0; animation-timing-function: linear; }
-    6% { opacity: 1; animation-timing-function: linear; }
-    50% { opacity: 1; animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
-    100% { opacity: 0; }
-}
-/* the seam: a line of light that runs down between the leaves, kept clear of the owl, and goes as they part */
-.pre-seam {
-    position: absolute;
-    left: 50%;
     top: 0;
-    bottom: 0;
-    width: calc(4 * var(--pu));
-    translate: -50% 0;
-    pointer-events: none;
+    width: 100vw;
+    height: 100%;
+    background: var(--doors) center / cover no-repeat;
+}
+.pre-door-l::before, .pre-door-l i { right: 0; transform: translateX(50%); }
+.pre-door-r::before, .pre-door-r i { left: 0; transform: translateX(-50%); }
+.pre-door i {
+    background-image: url("cathedral/doors-west.webp");
+    mix-blend-mode: screen;
+}
+.pre-door-r i { background-image: url("cathedral/doors-east.webp"); }
+.pre-door-l i, .pre-owl i::before { animation: west 6.1s -3s ease-in-out infinite; }
+.pre-door-r i, .pre-owl i::after { animation: east 6.1s -3s ease-in-out infinite; }
+
+/* The bevel broadens as the door turns. Its brass lip is brightest
+   towards the sconces, and dark again at the foot of the leaf. */
+.pre-door::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    width: max(8px, 1.35vw);
+    transform-origin: var(--edge-x) center;
     background:
-        linear-gradient(var(--gold), var(--gold)) 50% 0 / 1px 100% no-repeat,
-        linear-gradient(to right, transparent, rgba(221, 202, 155, 0.2) 50%, transparent);
-    -webkit-mask-image: radial-gradient(circle at 50% 50%, transparent calc(4.3 * var(--pu)), #000 calc(6.2 * var(--pu)));
-    mask-image: radial-gradient(circle at 50% 50%, transparent calc(4.3 * var(--pu)), #000 calc(6.2 * var(--pu)));
+        linear-gradient(#100704b3, transparent 23%, #140a05a6 57%, #0b0604ef 92%),
+        linear-gradient(to var(--edge-x), #110905, #a65f26 8%, #40200d 12%, #231207 74%, #8e4f1b 92%, #ecc080 96%, #341808);
     opacity: 0;
-    clip-path: inset(0 0 100% 0);
 }
-html.pre-done .pre-seam { animation: pre-seam 0.95s var(--ease-io) 0.1s forwards; }
-@keyframes pre-seam {
-    0% { clip-path: inset(0 0 100% 0); opacity: 1; }
-    40% { clip-path: inset(0); opacity: 1; }
-    79% { clip-path: inset(0); opacity: 1; }
-    100% { clip-path: inset(0); opacity: 0; }
+.pre-door-r::after { left: 0; right: auto; }
+html.pre-done .pre-door {
+    animation: unseat var(--unseat) ease-in-out, part var(--swing) var(--unseat) forwards;
 }
-.pre-glow {
-    position: absolute;
-    inset: -20%;
-    background:
-        radial-gradient(34% 38% at 50% 47%, rgba(221, 202, 155, 0.1), transparent 70%),
-        radial-gradient(55% 45% at 78% 108%, rgba(221, 202, 155, 0.13), transparent 70%),
-        radial-gradient(45% 40% at 8% -6%, rgba(255, 255, 255, 0.045), transparent 70%);
-    animation: pre-breathe 3.4s ease-in-out infinite alternate;
+html.pre-done .pre-door::after { animation: catch var(--swing) var(--unseat) both; }
+@keyframes unseat {
+    65% { transform: translateZ(.55vw); }
 }
-html.pre-done .pre-glow { animation: none; opacity: 0; transition: opacity 0.35s linear; }
-@keyframes pre-breathe { from { scale: 1; opacity: 0.8; } to { scale: 1.08; opacity: 1; } }
-/* the chart: one drawing centred on the screen, 121rem across (1rem is 18.18 of its units) */
-.pre-chart { position: absolute; left: 50%; top: 50%; width: calc(121 * var(--pu)); height: calc(121 * var(--pu)); translate: -50% -50%; overflow: visible; pointer-events: none; }
-html.pre-done .pre-chart { opacity: 0; transition: opacity 0.35s var(--ease-io); }
-.pre-chart * { fill: none; stroke: var(--gold); stroke-width: 0.9; }
-.pre-sky > * { opacity: 0.2; stroke-dasharray: 1; stroke-dashoffset: 1; animation: pre-draw 1.7s var(--ease-io) 0.1s forwards; }
-.pre-hours > * { opacity: 0.13; animation-delay: 0.4s; }
-.pre-rings > :nth-child(2) { animation-delay: 0.2s; }
-.pre-rings > :nth-child(3) { animation-delay: 0.3s; }
-.pre-rings > :nth-child(4) { animation-delay: 0.4s; }
-.pre-rings > :nth-child(5) { animation-delay: 0.5s; }
-@keyframes pre-draw { to { stroke-dashoffset: 0; } }
-html.js .pre-turn { transform: rotate(48deg); }
-.pre-ticks { opacity: 0.8; }
-.pre-rim { opacity: 0.4; }
-.pre-chart text { fill: var(--gold); stroke: none; font-size: 8.4px; letter-spacing: 0.1em; text-anchor: middle; dominant-baseline: central; }
-.pre-arc-bg { opacity: 0.25; }
-.pre-chart .pre-arc { stroke-width: 1.7; stroke-dasharray: 100; stroke-dashoffset: 100; }
-html:not(.js) .pre-chart .pre-arc { stroke-dashoffset: 0; }
-/* the words, the count and the frame's marks fade where they stand; the owl stays until the leaves begin to part, and never
-   moves */
-.pre-ui { position: absolute; inset: 0; }
-html.pre-done .pre-row, html.pre-done .pre-meter, html.pre-done .pre-frame .tick, html.pre-done .pre-edge { opacity: 0; transition: opacity 0.35s var(--ease-io); }
-html.pre-done .pre-frame p, html.pre-done .pre-frame ul { animation: pre-out 0.35s var(--ease-io) forwards; }
-html.pre-done .pre-owl { animation: pre-out 0.35s var(--ease-io) 0.8s forwards; }
-@keyframes pre-out { to { opacity: 0; } }
-.pre-row { position: absolute; left: var(--gutter); right: var(--gutter); align-items: center; }
-.pre-top { top: calc(var(--pg) - 0.15rem); }
-.pre-bottom { bottom: var(--pg); }
-.pre-word { margin: 0; }
-.pre-word .brand-word { height: 1.02rem; }
-.pre-frame {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: min(46rem, 100% - 2 * var(--gutter));
-    height: min(28rem, 100vh - 15rem);
-    height: min(28rem, 100svh - 15rem);
-    translate: -50% -50%;
+/* Keep the meeting stiles in front of the image plane through the
+   swing. The hinges pass out of frame as the camera advances. */
+@keyframes part {
+    0% {
+        transform: translateZ(0) rotateY(0);
+        animation-timing-function: cubic-bezier(.46,0,.7,.52);
+    }
+    30% {
+        transform: translateZ(36vw) rotateY(calc(var(--direction) * 40deg));
+        animation-timing-function: cubic-bezier(.28,.46,.6,.81);
+    }
+    51% {
+        transform: translateZ(48vw) rotateY(calc(var(--direction) * 70deg));
+        animation-timing-function: cubic-bezier(.3,.5,.54,1);
+    }
+    100% { transform: translateZ(51.5vw) rotateY(calc(var(--direction) * 90deg)); }
 }
-.pre-frame p, .pre-frame ul { position: absolute; margin: 0; padding: 0; list-style: none; animation: pre-in 0.8s var(--ease-out) 0.5s both; }
-@keyframes pre-in { from { opacity: 0; } }
-.pre-index { left: 1rem; top: 0.8rem; }
-.pre-coord { right: 1rem; top: 0.8rem; text-align: right; }
-.pre-crumbs { left: 1rem; bottom: 0.8rem; }
-.pre-crumbs li::before { content: "/ "; opacity: 0.55; }
-.pre-list { right: 1rem; bottom: 0.8rem; }
-.pre-list li { display: flex; align-items: center; justify-content: flex-end; gap: 0.6rem; opacity: 0.45; transition: opacity 0.4s linear; }
-.pre-list li::after { content: ""; width: 0.36rem; height: 0.36rem; border: 1px solid currentColor; transition: background-color 0.4s linear; }
-.pre-list li.on { opacity: 1; }
-.pre-list li.on::after { background: currentColor; }
-html:not(.js) .pre-list { display: none; }
-.pre-frame .tick { --dx: -1; --dy: -1; position: absolute; width: 0.9rem; height: 0.9rem; border: 0 solid var(--gold); animation: pre-tick 1.2s var(--ease-io) 0.6s 6 alternate; }
-.pre-frame .tick:nth-child(1) { left: 0; top: 0; border-left-width: 1px; border-top-width: 1px; }
-.pre-frame .tick:nth-child(2) { --dx: 1; right: 0; top: 0; border-right-width: 1px; border-top-width: 1px; }
-.pre-frame .tick:nth-child(3) { --dy: 1; left: 0; bottom: 0; border-left-width: 1px; border-bottom-width: 1px; }
-.pre-frame .tick:nth-child(4) { --dx: 1; --dy: 1; right: 0; bottom: 0; border-right-width: 1px; border-bottom-width: 1px; }
-@keyframes pre-tick { to { translate: calc(var(--dx) * 0.3rem) calc(var(--dy) * 0.3rem); } }
-.pre-edge { position: absolute; left: 0; top: calc(50% - 0.35rem); width: 0.7rem; height: 0.7rem; border: 1px solid; }
-.pre-edge::before { content: ""; position: absolute; inset: -1px auto -1px -1px; width: 0.3rem; background: currentColor; }
-.pre-edge-r { left: auto; right: 0; scale: -1 1; }
-/* The owl never moves: the lockup's left square is the owl in its ring, shown through a square window. */
-.pre-owl { position: absolute; inset: 0; margin: auto; width: calc(6.4 * var(--pu)); height: calc(6.4 * var(--pu)); overflow: hidden; }
-.pre-owl img { height: 100%; width: auto; max-width: none; }
-.pre-meter {
-    position: absolute;
-    left: 50%;
-    bottom: calc(var(--pg) + 1.2 * var(--pu));
-    translate: -50% 0;
-    display: grid;
-    justify-items: center;
-    gap: calc(0.7 * var(--pu));
+@keyframes catch {
+    0% { opacity: 0; transform: scaleX(.05); }
+    21% { opacity: .64; transform: scaleX(.38); }
+    57% { opacity: 1; transform: scaleX(1); }
+    100% { opacity: .47; transform: scaleX(1); }
 }
-.pre-num { font-size: calc(2.1 * var(--pu)); line-height: 1; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
-.pre-bar {
-    position: relative;
-    width: calc(12 * var(--pu));
-    height: calc(0.5 * var(--pu));
-    overflow: hidden;
-    background: repeating-linear-gradient(115deg, rgba(221, 202, 155, 0.28) 0 1px, transparent 1px 5px);
-}
-.pre-bar i {
+
+/* A countersunk bronze boss spans the two meeting stiles. The height
+   of the lockup sets both dimensions of its original left square. */
+.pre-owl {
     position: absolute;
     inset: 0;
-    background: repeating-linear-gradient(115deg, var(--gold) 0 2px, transparent 2px 5px);
-    transform: scaleX(0);
-    transform-origin: 0 50%;
+    margin: auto;
+    width: min(32vw, 19svh, 13rem);
+    height: min(32vw, 19svh, 13rem);
+    border-radius: 50%;
+    background:
+        conic-gradient(from -25deg, #46240e, #ba7333 12%, #4c2409 25%, #1c0e07 48%, #6d3611 66%, #351a09 76%, #d28b43 94%, #46240e);
+    box-shadow: 0 1px 0 #81471c, 0 -2px 2px #030201, 0 0 0 3px #080402, 0 .26rem .52rem #000e,
+        inset 0 1px 1px #f5b66a99, inset 0 -.16rem .18rem #140803;
+    opacity: 0;
 }
-html:not(.js) .pre-meter { display: none; }
+.pre-owl::before, .pre-owl::after, .pre-owl i, .pre-owl i::before, .pre-owl i::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
+.pre-owl::before {
+    inset: 3.2%;
+    border-radius: inherit;
+    background: radial-gradient(ellipse at 42% -12%, #553218, #271306 44%, #100904 77%, #291507);
+    box-shadow: inset 0 .18rem .38rem #050201, inset 0 0 0 1px #140902, 0 1px 1px #d6863b;
+}
+.pre-owl::after, .pre-owl i {
+    inset: 5%;
+    mask: url("khaklin.svg") left center / auto 100% no-repeat;
+}
+/* A single fixed shadow below the raised brass, cut from the same die. */
+.pre-owl::after { background: #060301; transform: translateY(1px); }
+.pre-owl i {
+    z-index: 1;
+    background: linear-gradient(148deg, #a85b1b, #c58a48 24%, #97602a 46%, #714119 72%, #aa682e);
+}
+.pre-owl i::before { background: radial-gradient(at left 26%, #ffcf81, transparent 74%); }
+.pre-owl i::after { background: radial-gradient(at right 24%, #ffd797, transparent 76%); }
 
 /* ------------------------------------------------------------------- header */
 .top {
@@ -352,7 +242,7 @@ html:not(.js) .pre-meter { display: none; }
     align-items: flex-start;
     justify-content: space-between;
     padding: 1.15rem var(--gutter);
-    color: var(--ink);
+    color: var(--nave-ink);
     transition: color var(--dur-base) var(--ease-out);
 }
 html.js .top { position: fixed; }
@@ -391,8 +281,6 @@ html.js .top { position: fixed; }
 }
 .bw-gold { fill: var(--gold); transition: fill var(--dur-base) var(--ease-out); }
 .top.on-paper .bw-gold { fill: currentColor; }
-/* on the paper sections the gold mark is drawn in the paper's ink */
-.top.on-paper .brand img { filter: brightness(0.11); }
 .nav { position: absolute; left: 50%; top: 1.2rem; display: grid; gap: 0.05rem; }
 .nav a { position: relative; padding-left: 1.3rem; text-decoration: none; opacity: 0.55; transition: opacity var(--dur-base); }
 .nav a::before { content: "\2192"; position: absolute; left: 0; opacity: 0; translate: -0.4rem 0; transition: opacity var(--dur-base), translate var(--dur-base) var(--ease-out); }
@@ -411,7 +299,7 @@ html.js .top { position: fixed; }
     gap: 0.6rem;
     padding: 0.72rem 1.05rem 0.72rem 1.15rem;
     background: var(--gold);
-    color: var(--ground);
+    color: var(--nave-ground);
     text-decoration: none;
     transition: background var(--dur-base), color var(--dur-base);
 }
@@ -430,11 +318,11 @@ html.js .top { position: fixed; }
     padding: 6rem var(--gutter) 2rem;
     background: linear-gradient(160deg, #0d0d10, #000 68%);
     color: var(--gold);
-    clip-path: inset(0 0 100% 0);
+    transform: translateY(-101%);
     visibility: hidden;
-    transition: clip-path var(--dur-slow) var(--ease-io), visibility 0s var(--dur-slow);
+    transition: transform var(--dur-slow) var(--ease-io), visibility 0s var(--dur-slow);
 }
-html.menu-open .menu { clip-path: inset(0); visibility: visible; transition: clip-path var(--dur-slow) var(--ease-io), visibility 0s; }
+html.menu-open .menu { transform: none; visibility: visible; transition: transform var(--dur-slow) var(--ease-io), visibility 0s; }
 .menu nav { display: grid; gap: 0.4rem; }
 .menu nav a { font-family: var(--font-display); font-weight: 600; font-size: 2.3rem; line-height: 1.12; letter-spacing: -0.01em; text-decoration: none; }
 .menu-close { align-self: flex-start; padding: 0.8rem 0; }
@@ -454,17 +342,16 @@ html.menu-open .menu { clip-path: inset(0); visibility: visible; transition: cli
     translate: 0 -50%;
     will-change: transform;
 }
-.stage > img, .stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-/* Bottom to top: the frames, the still (the same pose as the last frame), the glass view inside the lens. */
-.stage-seq { z-index: 0; }
+.stage > img { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Registered lighting exposures sit behind the responsive resting face. */
+.arrival { opacity: 0; }
+.hero:not(.carousel) .stage-still { transition: none; }
 /* The card is shown from three sides: a still and a glass view of each, and only the pair that is "on" shows. A side
    comes in by fading up and settling from a little larger. */
 .stage-still { z-index: 1; opacity: 0; transform: scale(1.035) translateY(1.2%); transition: opacity 0.55s var(--ease-io), transform 0.9s var(--ease-out); }
 .stage-still.on { opacity: 1; transform: none; }
 .stage-xray { z-index: 2; opacity: 0; clip-path: circle(0 at 40% 47%); transition: opacity 0.55s var(--ease-io); }
 .stage-xray.on { opacity: 1; }
-/* The gold glow under the card is in the pictures: a light pass added to the arrival's frames and the stills. */
-.hero.seq .stage-still, .hero.seq .stage-xray { opacity: 0; transition: none; }
 html.js .hero:not(.shown) .stage-still { opacity: 0; }
 /* the headline's two lines end together: a Greek key takes up what the second line leaves */
 .h1-l { display: block; white-space: nowrap; }
@@ -496,35 +383,36 @@ html.js .hero:not(.shown) .stage-still { opacity: 0; }
 .foot-hud { margin-top: 3.4rem; }
 
 .lens {
-    --lr: 0px;
     position: absolute;
     left: 0;
     top: 0;
     z-index: 3;
     display: none;
-    width: calc(var(--lr) * 2);
-    height: calc(var(--lr) * 2);
-    margin: calc(var(--lr) * -1) 0 0 calc(var(--lr) * -1);
+    width: 16.4%;
+    aspect-ratio: 1;
+    translate: -50% -50%;
     border: 1px solid var(--gold);
     border-radius: 50%;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), inset 0 0 2.4rem rgba(221, 202, 155, 0.16);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
     cursor: crosshair;
     touch-action: none;
 }
 html.js .lens { display: block; }
 html.js .hero:not(.live) .lens, .hero.away .lens, .hero.inside .lens { pointer-events: none; }
-/* a line of light passes down the glass, as over a scanner's bed */
+/* Only the rim of the reticle catches light. */
 .lens::after {
     content: "";
     position: absolute;
-    inset: 0;
+    inset: -1px;
+    border: 2px solid transparent;
+    border-top-color: var(--nave-ink);
     border-radius: 50%;
-    background: linear-gradient(to bottom, rgba(221, 202, 155, 0) 0, rgba(221, 202, 155, 0.16) 48%, rgba(244, 244, 245, 0.55) 50%, rgba(221, 202, 155, 0) 52%) 0 0 / 100% 34% no-repeat;
-    animation: lens-scan 3.8s var(--ease-io) infinite;
+    animation: lens-scan 4.9s var(--ease-io) infinite;
     pointer-events: none;
 }
-@keyframes lens-scan { from { background-position: 0 -55%; } to { background-position: 0 155%; } }
-/* where on the card the reticle is, in millimetres from the corner of the side shown */
+.hero:not(:has(.shot.running)) .lens::after { animation-play-state: paused; }
+@keyframes lens-scan { to { transform: rotate(360deg); } }
+/* where on the card the reticle is, in millimeters from the corner of the side shown */
 .lens-read {
     position: absolute;
     left: 50%;
@@ -562,11 +450,9 @@ html.js .hero:not(.live) .lens, .hero.away .lens, .hero.inside .lens { pointer-e
 .callout-item.on { display: block; }
 .callout .code { color: var(--gold); }
 .callout .name { margin: 0.5rem 0 0.45rem; font-family: var(--font-display); font-weight: 600; font-size: 1.3rem; line-height: 1.05; letter-spacing: 0; }
-.callout .line { color: var(--ink-2); }
+.callout .line { color: var(--nave-ink-2); }
 html.js .lens, html.js .wire, html.js .callout, html.js .seg, html.js .seg-tag, html.js .hero-hud { opacity: 0; transition: opacity 0.7s var(--ease-out); }
 html.js .hero.live .lens, html.js .hero.live .wire, html.js .hero.live .callout, html.js .hero.live .seg, html.js .hero.live .seg-tag, html.js .hero.live .hero-hud { opacity: 1; }
-/* the reticle, its leader and the tag the leader ends at are there before the card lands under them */
-html.js .hero.near .lens, html.js .hero.near .wire, html.js .hero.near .seg-tag { opacity: 1; }
 html.js .hero.away .lens, html.js .hero.away .wire, html.js .hero.inside .lens, html.js .hero.inside .wire { opacity: 0; }
 .h1 {
     position: absolute;
@@ -587,13 +473,13 @@ html.js .hero.away .lens, html.js .hero.away .wire, html.js .hero.inside .lens, 
 /* what the picture is: the card's drawing number and its status */
 .seg-tag { position: absolute; right: var(--gutter); bottom: 5.25rem; margin: 0; color: var(--gold); text-align: right; }
 .seg button { padding: 0.7rem 1.15rem; transition: background var(--dur-base), color var(--dur-base); }
-.seg button.on { background: var(--ink); color: #000; }
+.seg button.on { background: var(--nave-ink); color: #000; }
 /* which side of the card is shown: back, the count, the time left on this side, on */
 .pager { position: absolute; right: calc(var(--gutter) + 11.7rem); bottom: 1.9rem; display: flex; align-items: center; gap: 0.75rem; height: 2.55rem; }
 .pager[hidden] { display: none; }
 html.js .pager { opacity: 0; transition: opacity 0.7s var(--ease-out); }
 html.js .hero.live .pager { opacity: 1; }
-.pager-n { margin: 0; color: var(--ink-2); }
+.pager-n { margin: 0; color: var(--nave-ink-2); }
 .pager-n b { font-weight: inherit; color: var(--gold); }
 .pager-btn { padding: 0.55rem 0.2rem; opacity: 0.6; transition: opacity var(--dur-base); }
 .pager-btn:hover { opacity: 1; }
@@ -624,7 +510,7 @@ html.js .hero.live .pager { opacity: 1; }
 html.js .band { height: 340vh; height: 340svh; }
 html.js .band-pin { position: sticky; top: 0; height: 100vh; height: 100svh; }
 html.js .band-label { position: absolute; left: var(--gutter); top: 50%; z-index: 1; max-width: 64vw; padding: 0; font-size: 4.3rem; translate: 0 -50%; will-change: transform, opacity; }
-html.js .band-tile { position: absolute; inset: 0; z-index: 2; clip-path: inset(30% 4% 30% 70%); will-change: clip-path; }
+html.js .band-tile { position: absolute; inset: 0; z-index: 2; overflow: clip; transform-origin: center; will-change: transform; }
 html.js .band-stage {
     --sw: max(100vw, 177.78svh);
     position: absolute;
@@ -653,7 +539,15 @@ html.js .band.end .band-cap { opacity: 1; }
 /* ------------------------------------------------------------ paper sections */
 .paper { background: var(--paper); color: var(--paper-ink); }
 .what { padding: 7.5rem var(--gutter) 6.5rem; }
-.what > .tag { margin-bottom: 2.2rem; }
+.what-intro {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(22%, 14rem);
+    gap: 2rem;
+    align-items: center;
+    margin-bottom: 3rem;
+}
+.what-intro .tag { margin-bottom: 2.2rem; }
+.armillary { width: 100%; height: auto; mix-blend-mode: multiply; }
 .statement {
     max-width: 21.5em;
     margin: 0 0 5.5rem;
@@ -671,9 +565,7 @@ html.js .band.end .band-cap { opacity: 1; }
     padding-top: 2rem;
     border-top: 1px solid var(--paper-ink);
 }
-/* The mark's white ground is multiplied into the paper. The blend sits on the revealed element itself: a child's
-   blend would stop at that element's own stacking context. */
-.oidc { display: block; width: 9.5rem; mix-blend-mode: multiply; }
+.oidc { display: block; width: 9.5rem; }
 .oidc img { width: 100%; height: auto; }
 .tested .tag { margin-bottom: 1.2rem; }
 .tally { display: grid; }
@@ -693,14 +585,14 @@ html.js .band.end .band-cap { opacity: 1; }
 .ledger a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 .caps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.4rem; margin: 6.5rem 0 0; padding: 0; list-style: none; }
 .caps figure { margin: 0 0 1.3rem; aspect-ratio: 4 / 3; overflow: hidden; background: var(--paper-2); }
-.caps img { width: 100%; height: 100%; object-fit: cover; mix-blend-mode: multiply; transition: scale 1.4s var(--ease-out); }
-.caps li:hover img { scale: 1.06; }
+.caps img { width: 100%; height: 100%; object-fit: contain; }
+
 .caps h2 { margin: 0.5rem 0 0.6rem; font-family: var(--font-display); font-weight: 600; font-size: 1.5rem; line-height: 1.05; letter-spacing: 0; }
 .caps li > p:last-child { max-width: 25em; color: var(--paper-ink-2); }
 
 .how { padding: 7.5rem var(--gutter); }
 .how-head { display: grid; grid-template-columns: 13rem 1fr; gap: 3rem; align-items: start; margin-bottom: 4.5rem; }
-.how-fig { margin: 0; mix-blend-mode: multiply; }
+.how-fig { margin: 0; }
 .how-fig img { width: 100%; height: auto; }
 .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.4rem; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--paper-ink); }
 .steps li { position: relative; padding-top: 1.4rem; }
@@ -709,21 +601,21 @@ html.js .band.end .band-cap { opacity: 1; }
 .steps li > p:last-child { max-width: 21em; color: var(--paper-ink-2); }
 
 /* ---------------------------------------------------------------- built for */
-.built { display: grid; grid-template-columns: 1.4fr 1fr; gap: 3rem; align-items: start; padding: 7.5rem var(--gutter); background: var(--ground); }
+.built { display: grid; grid-template-columns: 1.4fr 1fr; gap: 3rem; align-items: start; padding: 7.5rem var(--gutter); background: var(--nave-ground); }
 .built .tag { margin-bottom: 2.2rem; }
 :root { interpolate-size: allow-keywords; }
-.acc details { border-top: 1px solid var(--line-strong); }
-.acc details:last-child { border-bottom: 1px solid var(--line-strong); }
-.acc details::details-content { block-size: 0; overflow: hidden; transition: block-size 0.6s var(--ease-out), content-visibility 0.6s allow-discrete; }
+.acc details { border-top: 1px solid var(--nave-line-strong); }
+.acc details:last-child { border-bottom: 1px solid var(--nave-line-strong); }
+.acc details::details-content { block-size: 0; overflow: hidden; }
 .acc details[open]::details-content { block-size: auto; }
 .acc summary { display: grid; grid-template-columns: 4.6rem 1fr auto; gap: 1rem; align-items: baseline; padding: 1.6rem 0; list-style: none; cursor: pointer; }
 .acc summary::-webkit-details-marker { display: none; }
 .acc .no { color: var(--gold); }
 .acc .ti { font-family: var(--font-display); font-weight: 600; font-size: 2.1rem; line-height: 1.05; letter-spacing: -0.01em; transition: translate var(--dur-slow) var(--ease-out); }
 .acc summary:hover .ti { translate: 0.7rem 0; }
-.acc .vw { color: var(--ink-3); white-space: nowrap; transition: color var(--dur-base); }
+.acc .vw { color: var(--nave-ink-3); white-space: nowrap; transition: color var(--dur-base); }
 .acc details[open] .vw, .acc summary:hover .vw { color: var(--gold); }
-.acc details > p { max-width: 35em; margin: 0 0 1.9rem 5.6rem; color: var(--ink-2); }
+.acc details > p { max-width: 35em; margin: 0 0 1.9rem 5.6rem; color: var(--nave-ink-2); }
 .built-fig { position: sticky; top: 6rem; margin: 0; }
 .built-fig img { width: 100%; height: auto; }
 
@@ -734,11 +626,10 @@ html.js .band.end .band-cap { opacity: 1; }
 /* phones and tablets (a window under 1024 px wide, or taller than it is wide): every picture shows whole. A landscape
    window 1024 px wide or more keeps the rules above. */
 @media (max-width: 1023.98px), (max-aspect-ratio: 1/1) {
-    /* the three drawings keep their own proportions and are fitted inside their frame; the hover zoom is off because a
-       tap leaves hover on and the zoom would cut the edges */
+    /* Give each drawing its full height in the narrow column. */
     .caps figure { aspect-ratio: auto; }
     .caps img { height: auto; object-fit: contain; }
-    .caps li:hover img { scale: none; }
+
     /* the closing section stacks: the whole card, as wide as the window allows inside the page's side margin, and
        the line below it, so the line never stands over the card. The scroll drift of #close-bg (set inline by bp.js)
        is off here: it would move the card toward the line. */
@@ -777,10 +668,10 @@ html.js .band.end .band-cap { opacity: 1; }
 }
 
 /* ------------------------------------------------------------------- footer */
-.foot { padding: 4.5rem var(--gutter) 1.4rem; overflow: hidden; background: var(--ground); border-top: 1px solid var(--line); }
+.foot { padding: 4.5rem var(--gutter) 1.4rem; overflow: hidden; background: var(--nave-ground); border-top: 1px solid var(--nave-line); }
 /* the last column holds an address: it takes the address's own width, so the address never breaks */
 .foot-cols { display: grid; grid-template-columns: 1.7fr repeat(3, 1fr) max-content; gap: 2rem; }
-.foot-cols .tag { margin-bottom: 1rem; color: var(--ink-3); }
+.foot-cols .tag { margin-bottom: 1rem; color: var(--nave-ink-3); }
 .foot-cols a { display: block; padding: 0.18rem 0; text-decoration: none; }
 .foot-cols a:hover { color: var(--gold); }
 .foot-brand img { width: 13rem; height: auto; }
@@ -788,7 +679,7 @@ html.js .band.end .band-cap { opacity: 1; }
     position: relative;
     margin: 2.2rem 0 0;
     line-height: 0;
-    color: var(--line-strong);
+    color: var(--nave-line-strong);
     user-select: none;
 }
 /* the word is a drawing, set to the full measure of the page */
@@ -797,7 +688,7 @@ html.js .band.end .band-cap { opacity: 1; }
    and the dust finds its way home. The drawing itself stays for every other case. */
 .foot-word.dusty .foot-svg { visibility: hidden; }
 .foot-dust { position: absolute; left: 0; top: -64px; width: 100%; height: calc(100% + 128px); pointer-events: none; }
-.foot-legal { display: flex; justify-content: space-between; gap: 2rem; margin-top: 1.6rem; padding-top: 1.2rem; border-top: 1px solid var(--line); color: var(--ink-3); font-size: max(0.58rem, 10px); }
+.foot-legal { display: flex; justify-content: space-between; gap: 2rem; margin-top: 1.6rem; padding-top: 1.2rem; border-top: 1px solid var(--nave-line); color: var(--nave-ink-3); font-size: max(0.58rem, 10px); }
 
 /* ------------------------------------------------- narrow and upright screens */
 /* A window narrower than about 3:2: the stage stops growing with the height, so the card keeps to about six tenths
@@ -856,13 +747,6 @@ html.js .band.end .band-cap { opacity: 1; }
     .callout { top: var(--crow); right: var(--gutter); width: auto; }
     .callout .name { font-size: 1.12rem; }
     .callout .line { max-width: 17rem; text-wrap: balance; }
-    .pre-frame { height: min(30rem, 100vh - 17rem); height: min(30rem, 100svh - 17rem); }
-    .pre-frame p, .pre-frame ul { line-height: 1.55; }
-    .pre-index, .pre-coord { top: 0.9rem; }
-    .pre-crumbs, .pre-list { bottom: 0.9rem; }
-    .pre-meter { bottom: calc(var(--gutter) + 2.4rem); }
-    .pre-edge { display: none; }
-    .pre-bar { width: calc(9 * var(--pu)); }
     .close-line { font-size: 2.05rem; }
     .h1 { bottom: 5.4rem; }
     .seg { left: var(--gutter); right: auto; bottom: 1.4rem; }
@@ -877,7 +761,7 @@ html.js .band.end .band-cap { opacity: 1; }
     .top::before { display: none; }
     .brand-word { transition: opacity var(--dur-base) var(--ease-out); }
     .top.scrolled .brand-word { opacity: 0; }
-    .menu-btn { padding: 0.6rem 0.75rem; background: var(--ground); box-shadow: inset 0 0 0 1px var(--line-strong); }
+    .menu-btn { padding: 0.6rem 0.75rem; background: var(--nave-ground); box-shadow: inset 0 0 0 1px var(--nave-line-strong); }
     .top.on-paper .menu-btn { background: var(--paper); box-shadow: inset 0 0 0 1px var(--paper-line); }
     .top-r { gap: 0.55rem; }
     /* a tap between the mark and the buttons, or where the name stood, reaches the page beneath */
@@ -886,6 +770,8 @@ html.js .band.end .band-cap { opacity: 1; }
     .top.scrolled .brand { pointer-events: none; }
     .top.scrolled .brand img { pointer-events: auto; }
     .what, .how, .built { padding: 4.5rem var(--gutter); }
+    .what-intro { grid-template-columns: 1fr; gap: 1.4rem; margin-bottom: 2rem; }
+    .armillary { width: min(64%, 12rem); justify-self: center; }
     .statement { margin-bottom: 3.2rem; }
     .proof { grid-template-columns: 1fr 1fr; gap: 2rem 1.4rem; }
     .ledger { grid-column: 1 / -1; columns: 1; }
@@ -954,31 +840,10 @@ html.js .band.end .band-cap { opacity: 1; }
     .built-fig { max-width: 52%; }
 }
 
-/* the loading screen in a narrow window (a phone held upright): the frame's corner words stand above and below the
-   dial, so the frame grows to the least height that keeps them clear of it, and the unit is the largest that leaves
-   the frame above the count */
-@media (max-width: 599.98px) {
-    .pre { --pu: min(1rem, (50vh - var(--pg) - 7.2rem) / 13.1); }
-    .pre-frame { height: max(min(30rem, 100vh - 17rem), 19.6 * var(--pu) + 8.6rem); }
-    @supports (height: 1svh) {
-        .pre { --pu: min(1rem, (50svh - var(--pg) - 7.2rem) / 13.1); }
-        .pre-frame { height: max(min(30rem, 100svh - 17rem), 19.6 * var(--pu) + 8.6rem); }
-    }
-}
-
 /* a phone held sideways: a low, wide window. The desk arrangement, with the type held at a size that reads;
    the headline follows the width, so it keeps clear of the controls beside it */
 @media (max-height: 499.98px) and (min-aspect-ratio: 1/1) {
     html { font-size: clamp(14px, 3.9vh, 17px); font-size: clamp(14px, 3.9svh, 17px); }
-    /* the loading screen: the frame reaches from under the name to over the bottom row, the count sits as low as on a
-       desk window, and the unit also keeps the dial clear of the frame's lower left words */
-    .pre { --pu: min(1rem, (50vh - var(--pg) - 0.4rem) / 14.3, (min(50vw - var(--pg), 23rem) + 50vh - var(--pg) - 17.27rem) / 13.86 - 0.0408rem); }
-    .pre-frame { height: min(28rem, 100vh - 2 * var(--pg) - 2.74rem); }
-    @supports (height: 1svh) {
-        .pre { --pu: min(1rem, (50svh - var(--pg) - 0.4rem) / 14.3, (min(50vw - var(--pg), 23rem) + 50svh - var(--pg) - 17.27rem) / 13.86 - 0.0408rem); }
-        .pre-frame { height: min(28rem, 100svh - 2 * var(--pg) - 2.74rem); }
-    }
-    .pre-meter { bottom: calc(var(--pg) + 1.2 * var(--pu)); }
     :root { --h1: min(4rem, 7.6vw); }
     /* the window is lower than the least height these two keep elsewhere */
     .hero, .close { min-height: 0; }
@@ -1004,7 +869,7 @@ html.js .band.end .band-cap { opacity: 1; }
        mark once the page has moved */
     .top::before { display: none; }
     .nav, .top-link { display: none; }
-    .menu-btn { display: block; padding: 0.6rem 0.75rem; background: var(--ground); box-shadow: inset 0 0 0 1px var(--line-strong); }
+    .menu-btn { display: block; padding: 0.6rem 0.75rem; background: var(--nave-ground); box-shadow: inset 0 0 0 1px var(--nave-line-strong); }
     .top.on-paper .menu-btn { background: var(--paper); box-shadow: inset 0 0 0 1px var(--paper-line); }
     .top-r { gap: 0.55rem; }
     .brand-word { transition: opacity var(--dur-base) var(--ease-out); }
@@ -1026,13 +891,11 @@ html.js .band.end .band-cap { opacity: 1; }
     .callout { top: 4.5rem; }
 }
 
-/* a very wide window (an ultra-wide monitor): the words keep to a centred frame about 2.3 times as wide as the window
+/* a very wide window (an ultra-wide monitor): the words keep to a centered frame about 2.3 times as wide as the window
    is high, and the card stops growing with the width, so the header never cuts it; the stage then ends inside the
    window, and its sides fade out */
 @media (min-width: 1024px) and (min-aspect-ratio: 12/5) {
     :root { --gutter: max(1.75rem, calc((100vw - 92rem) / 2)); }
-    /* the loading screen keeps the usual margin at the top and the bottom */
-    .pre { --pg: 1.75rem; }
     .stage {
         --sw: min(100vw + 1.6rem, 250svh);
         -webkit-mask-image: linear-gradient(to right, transparent 0, #000 12%, #000 88%, transparent 100%);
@@ -1050,11 +913,11 @@ html.js .band.end .band-cap { opacity: 1; }
 
 /* why now: one statement on the dark ground, between the card coming apart and what we do */
 /* the band above ends on the pictures' own black: the ground eases in from it, with no step */
-.why { padding: 8.5rem var(--gutter) 8rem; background: linear-gradient(to bottom, #000 0, var(--ground) 30%); }
+.why { padding: 8.5rem var(--gutter) 8rem; background: linear-gradient(to bottom, #000 0, var(--nave-ground) 30%); }
 .why > .tag { margin-bottom: 2.2rem; color: var(--gold); }
-.why-row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 3rem; align-items: end; padding-bottom: 2.4rem; border-bottom: 1px solid var(--line-strong); }
+.why-row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 3rem; align-items: end; padding-bottom: 2.4rem; border-bottom: 1px solid var(--nave-line-strong); }
 .why .statement { margin: 0; font-size: var(--h1); line-height: 0.98; }
-.why-body { max-width: 31em; margin: 0 0 0.5rem; color: var(--ink-2); }
+.why-body { max-width: 31em; margin: 0 0 0.5rem; color: var(--nave-ink-2); }
 @media (max-width: 1023.98px) {
     .why { padding: 7rem var(--gutter) 6rem; }
     .why-row { grid-template-columns: 1fr; gap: 2rem; align-items: start; }

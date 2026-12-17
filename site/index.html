@@ -42,43 +42,21 @@
 <link rel="stylesheet" href="bp.css">
 <link rel="stylesheet" href="controls.css">
 <link rel="stylesheet" href="page-dust.css">
+<link rel="stylesheet" href="cathedral.css">
 <script src="pre.js"></script>
 <script src="page-dust.js"></script>
 <script src="vendor/lenis-1.3.27.min.js" defer></script>
+<script src="cinema.js" defer></script>
 <script src="bp.js" defer></script>
+<script src="dust.js" defer></script>
 <script src="controls.js" defer></script>
 </head>
 <body>
 
 <div class="pre" id="pre" aria-hidden="true">
-    <div class="pre-light"></div>
     <div class="pre-door pre-door-l"><i></i></div>
     <div class="pre-door pre-door-r"><i></i></div>
-    <div class="pre-seam"></div>
-    <div class="pre-glow"></div>
-    <svg class="pre-chart" viewBox="-1100 -1100 2200 2200" focusable="false"><g class="pre-sky pre-rings"><circle r="236" pathLength="1"></circle><circle r="330" pathLength="1"></circle><circle r="470" pathLength="1"></circle><circle r="650" pathLength="1"></circle><circle r="880" pathLength="1"></circle></g><g class="pre-sky pre-hours"><line x1="236" y1="-0" x2="1090" y2="-0" pathLength="1"></line><line x1="204.4" y1="-118" x2="944" y2="-545" pathLength="1"></line><line x1="118" y1="-204.4" x2="545" y2="-944" pathLength="1"></line><line x1="0" y1="-236" x2="0" y2="-1090" pathLength="1"></line><line x1="-118" y1="-204.4" x2="-545" y2="-944" pathLength="1"></line><line x1="-204.4" y1="-118" x2="-944" y2="-545" pathLength="1"></line><line x1="-236" y1="-0" x2="-1090" y2="-0" pathLength="1"></line><line x1="-204.4" y1="118" x2="-944" y2="545" pathLength="1"></line><line x1="-118" y1="204.4" x2="-545" y2="944" pathLength="1"></line><line x1="-0" y1="236" x2="-0" y2="1090" pathLength="1"></line><line x1="118" y1="204.4" x2="545" y2="944" pathLength="1"></line><line x1="204.4" y1="118" x2="944" y2="545" pathLength="1"></line></g><g class="pre-turn" id="pre-turn"><path class="pre-ticks" d="M145 -0L158 -0M150.9 -13.2L157.4 -13.8M149.2 -26.3L155.6 -27.4M140.1 -37.5L152.6 -40.9M142.4 -51.8L148.5 -54M137.3 -64L143.2 -66.8M125.6 -72.5L136.8 -79M124.1 -86.9L129.4 -90.6M116.1 -97.4L121 -101.6M102.5 -102.5L111.7 -111.7M97.4 -116.1L101.6 -121M86.9 -124.1L90.6 -129.4M72.5 -125.6L79 -136.8M64 -137.3L66.8 -143.2M51.8 -142.4L54 -148.5M37.5 -140.1L40.9 -152.6M26.3 -149.2L27.4 -155.6M13.2 -150.9L13.8 -157.4M0 -145L0 -158M-13.2 -150.9L-13.8 -157.4M-26.3 -149.2L-27.4 -155.6M-37.5 -140.1L-40.9 -152.6M-51.8 -142.4L-54 -148.5M-64 -137.3L-66.8 -143.2M-72.5 -125.6L-79 -136.8M-86.9 -124.1L-90.6 -129.4M-97.4 -116.1L-101.6 -121M-102.5 -102.5L-111.7 -111.7M-116.1 -97.4L-121 -101.6M-124.1 -86.9L-129.4 -90.6M-125.6 -72.5L-136.8 -79M-137.3 -64L-143.2 -66.8M-142.4 -51.8L-148.5 -54M-140.1 -37.5L-152.6 -40.9M-149.2 -26.3L-155.6 -27.4M-150.9 -13.2L-157.4 -13.8M-145 -0L-158 -0M-150.9 13.2L-157.4 13.8M-149.2 26.3L-155.6 27.4M-140.1 37.5L-152.6 40.9M-142.4 51.8L-148.5 54M-137.3 64L-143.2 66.8M-125.6 72.5L-136.8 79M-124.1 86.9L-129.4 90.6M-116.1 97.4L-121 101.6M-102.5 102.5L-111.7 111.7M-97.4 116.1L-101.6 121M-86.9 124.1L-90.6 129.4M-72.5 125.6L-79 136.8M-64 137.3L-66.8 143.2M-51.8 142.4L-54 148.5M-37.5 140.1L-40.9 152.6M-26.3 149.2L-27.4 155.6M-13.2 150.9L-13.8 157.4M-0 145L-0 158M13.2 150.9L13.8 157.4M26.3 149.2L27.4 155.6M37.5 140.1L40.9 152.6M51.8 142.4L54 148.5M64 137.3L66.8 143.2M72.5 125.6L79 136.8M86.9 124.1L90.6 129.4M97.4 116.1L101.6 121M102.5 102.5L111.7 111.7M116.1 97.4L121 101.6M124.1 86.9L129.4 90.6M125.6 72.5L136.8 79M137.3 64L143.2 66.8M142.4 51.8L148.5 54M140.1 37.5L152.6 40.9M149.2 26.3L155.6 27.4M150.9 13.2L157.4 13.8"></path><circle class="pre-rim" r="158"></circle><text x="172" y="-0">0h</text><text x="0" y="-172">6h</text><text x="-172" y="-0">12h</text><text x="-0" y="172">18h</text></g><circle class="pre-arc-bg" r="68"></circle><circle class="pre-arc" id="pre-arc" r="68" pathLength="100" transform="rotate(-90)"></circle></svg>
-    <div class="pre-ui">
-        <div class="hud-row pre-row pre-top"><div class="hud"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div><p class="pre-word"><svg class="brand-word" viewBox="-2.0 -14.0 1022.7 128.0" aria-hidden="true" focusable="false"><path class="bw-ink" fill="currentColor" d="M32.3 0H50.3Q61.1 0 68.2 3.4Q75.4 6.9 79.1 13.1Q82.8 19.3 82.9 27.5Q83.1 34.5 80.4 40.1Q77.8 45.7 73.2 49.5Q68.7 53.3 62.9 55.1Q57.2 56.9 51 56.2Q44.8 55.5 39 52V50.6Q39 50.6 41.1 50.8Q43.2 50.9 46.5 50.5Q49.7 50.1 53.3 48.6Q56.9 47.2 60.1 43.8Q63.2 40.4 64.9 34.7Q65.3 33 65.6 30.6Q65.9 28.3 65.7 26.1Q65.5 16.7 60.7 10.9Q55.8 5.2 46.9 5.2H33.7Q33.7 5.2 33.4 3.9Q33 2.6 32.7 1.3Q32.3 0 32.3 0ZM34.2 0V100H18.4V0ZM18.8 89.6V100H7.4V98.6Q7.5 98.6 8.4 98.6Q9.2 98.6 9.3 98.6Q13 98.6 15.6 95.9Q18.3 93.3 18.4 89.6ZM18.8 10.4H18.4Q18.4 6.7 15.7 4.1Q13 1.4 9.3 1.4Q9.2 1.4 8.4 1.4Q7.7 1.4 7.6 1.4L7.4 0H18.8ZM33.7 89.6H34.2Q34.3 93.3 37 95.9Q39.6 98.6 43.3 98.6Q43.4 98.6 44.3 98.6Q45.1 98.6 45.2 98.6V100H33.7Z M184.7 -2Q201 -2 213.1 4.4Q225.3 10.8 232 22.5Q238.7 34.2 238.7 50Q238.7 65.8 232 77.5Q225.3 89.2 213.1 95.6Q201 102 184.7 102Q168.5 102 156.4 95.6Q144.2 89.2 137.5 77.5Q130.8 65.8 130.8 50Q130.8 34.2 137.5 22.5Q144.2 10.8 156.4 4.4Q168.5 -2 184.7 -2ZM184.7 96.8Q195.8 96.8 203.9 91Q212.1 85.2 216.6 74.7Q221 64.2 221 50Q221 35.8 216.6 25.3Q212.1 14.8 203.9 9Q195.8 3.2 184.7 3.2Q173.7 3.2 165.6 9Q157.5 14.8 153 25.3Q148.5 35.8 148.5 50Q148.5 64.2 153 74.7Q157.5 85.2 165.6 91Q173.7 96.8 184.7 96.8Z M315.2 0V100H299.5V0ZM353.3 94.6 355.2 100H314.8V94.6ZM363 73.6 355.6 100H329.6L334.7 94.6Q342.1 94.6 347.2 92.1Q352.4 89.5 355.8 84.7Q359.3 79.9 361.6 73.6ZM299.9 89.6V100H288.5V98.6Q288.5 98.6 289.4 98.6Q290.3 98.6 290.3 98.6Q294 98.6 296.7 95.9Q299.3 93.3 299.5 89.6ZM299.9 10.4H299.5Q299.3 6.7 296.7 4.1Q294 1.4 290.3 1.4Q290.3 1.4 289.4 1.4Q288.5 1.4 288.5 1.4V0H299.9ZM314.8 10.4V0H326.2V1.4Q326.1 1.4 325.2 1.4Q324.4 1.4 324.4 1.4Q320.7 1.4 318 4.1Q315.4 6.7 315.2 10.4Z M444.1 -2.5 490 99.1H470.6L438 18.6ZM444.1 -2.5 444.9 11.5 407.8 99.6H398.3L436.6 14.4Q436.7 14 437.7 11.9Q438.6 9.7 439.8 6.9Q441 4.1 441.8 1.5Q442.7 -1.1 442.8 -2.5ZM412 89.7Q410.3 94 412.5 96.3Q414.7 98.6 417.4 98.6H418.7V100H389V98.6Q389 98.6 389.6 98.6Q390.3 98.6 390.3 98.6Q393.4 98.6 396.9 96.5Q400.5 94.4 402.8 89.6ZM466.7 89.7 485.7 89.6Q487.9 94.4 491.4 96.5Q495 98.6 498.2 98.6Q498.2 98.6 498.8 98.6Q499.4 98.6 499.4 98.6V100H460.1V98.6H461.4Q464.1 98.6 466.2 96.3Q468.3 94 466.7 89.7Z M561.9 0H581.2Q587.6 0 593.3 1.6Q599 3.3 603.2 6.6Q607.4 9.9 609.8 14.9Q612.2 20 612.2 26.9Q612.2 33.3 609.4 39.4Q606.6 45.5 601.3 49.6Q596 53.7 588.4 54.1Q592 55.4 595.4 58.8Q598.7 62.2 601 65.5Q601.1 65.7 602.8 68.2Q604.5 70.7 607 74.4Q609.6 78 612.3 81.7Q614.9 85.3 617 87.7Q620 91.3 622.7 93.7Q625.5 96 628.5 97.3Q631.6 98.5 635.5 98.6V100H624.4Q617.2 100 611.6 98.3Q606 96.6 601.9 93.6Q597.8 90.5 594.9 86.2Q594.1 85 592.4 82.3Q590.8 79.7 588.8 76.3Q586.8 73 584.9 69.7Q583 66.5 581.6 64.1Q580.2 61.6 579.8 60.7Q577.5 56.6 574.6 54Q571.8 51.4 568.5 51.1V49.7Q568.7 49.7 570.4 49.8Q572.2 49.8 574.4 49.7Q578.2 49.6 582.2 48.3Q586.2 47.1 589.5 43.7Q592.8 40.3 594.4 34Q594.7 32.5 595 30.5Q595.2 28.5 595.1 26.3Q594.8 16.3 590 11Q585.3 5.8 577.8 5.5Q574.9 5.3 571.7 5.4Q568.4 5.4 566.1 5.4Q563.7 5.4 563.4 5.4Q563.4 5.3 563 4Q562.7 2.7 562.3 1.3Q561.9 0 561.9 0ZM563.8 0V100H548V0ZM548.4 89.6V100H537V98.6Q537.1 98.6 537.9 98.6Q538.8 98.6 538.8 98.6Q542.6 98.6 545.2 95.9Q547.8 93.3 548 89.6ZM548.4 10.4H548Q547.8 6.7 545.2 4.1Q542.6 1.4 538.8 1.4Q538.8 1.4 537.9 1.4Q537.1 1.4 537 1.4V0H548.4ZM563.4 89.6H563.8Q563.8 93.3 566.5 95.9Q569.2 98.6 572.9 98.6Q573 98.6 573.8 98.6Q574.6 98.6 574.7 98.6V100H563.4Z M701.7 0V100H685.9V0ZM686.3 89.6V100H674.9V98.6Q674.9 98.6 675.8 98.6Q676.8 98.6 676.8 98.6Q680.5 98.6 683.1 95.9Q685.8 93.3 685.9 89.6ZM686.3 10.4H685.9Q685.8 6.7 683.1 4.1Q680.5 1.4 676.8 1.4Q676.8 1.4 675.8 1.4Q674.9 1.4 674.9 1.4V0H686.3ZM701.2 89.6H701.7Q701.8 93.3 704.4 95.9Q707.1 98.6 710.8 98.6Q710.8 98.6 711.7 98.6Q712.5 98.6 712.7 98.6V100H701.2ZM701.2 10.4V0H712.7V1.4Q712.5 1.4 711.7 1.4Q710.8 1.4 710.8 1.4Q707.1 1.4 704.4 4.1Q701.8 6.7 701.7 10.4Z M793.6 -2Q796.1 -2 799.6 -1.7Q803.1 -1.4 806.7 -0.9Q810.2 -0.4 813 0.1Q815.8 0.6 817 1.1L816 18.9H814.7Q814.7 11.7 809.6 7.4Q804.4 3.2 796.4 3.2Q788.3 3.2 783.4 7.6Q778.4 12.1 778.3 18.2Q778.1 21.7 780.2 25.1Q782.3 28.5 786.2 31.4L813.9 53Q819.4 56.9 821.9 62.2Q824.3 67.5 824.1 73.8Q823.8 86.7 815.1 94.4Q806.4 102 791.5 102Q786.5 102 781.2 101.1Q775.9 100.2 771.4 98.3Q766.9 96.4 764.1 93.7Q763.3 91 763.4 87Q763.5 83 764.4 78.8Q765.3 74.6 766.7 71.5H768Q767.4 78.8 770.3 84.7Q773.2 90.5 778.8 93.8Q784.5 97 792 96.8Q800.6 96.5 806 91.7Q811.4 86.9 811.4 79.3Q811.4 75 809.3 71.6Q807.2 68.1 802.8 65.2L776.7 44.5Q770.6 40.3 768 34.5Q765.4 28.7 765.8 22.6Q766.1 15.9 769.4 10.2Q772.7 4.6 778.8 1.3Q785 -2 793.6 -2ZM817.1 -0.6 816.9 2.4H802.9V-0.6Z"/><path class="bw-gold" fill-rule="evenodd" d="M903.5 78V71.7H914.9V28.3H903.5V22H933.4V28.3H922V71.7H933.4V78Z M959.7 78V22H974.2Q979.7 22 983.6 24.1Q987.6 26.1 989.7 29.9Q991.9 33.7 991.9 38.8V61.1Q991.9 66.3 989.7 70.1Q987.6 73.9 983.6 75.9Q979.7 78 974.2 78ZM966.6 71.9H974.2Q979.3 71.9 982.2 69Q985 66.2 985 61.1V38.8Q985 33.8 982.2 31Q979.3 28.1 974.2 28.1H966.6Z M875.43 -6.00H1018.68V106.00H875.43Z M879.93 -1.50H1014.18V101.50H879.93Z"/></svg></p><div class="hud hud-r"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div></div>
-        <div class="pre-frame">
-            <span class="tick"></span><span class="tick"></span><span class="tick"></span><span class="tick"></span>
-            <span class="pre-edge"></span><span class="pre-edge pre-edge-r"></span>
-            <p class="pre-index">PLR / 00</p>
-            <p class="pre-coord">Polaris &middot; J2000<br>RA 02h 31m 49s<br>Dec +89&deg; 15&prime; 51&Prime;</p>
-            <ul class="pre-crumbs">
-                <li>Polaris ID</li>
-                <li>Fixus inter mutabilia</li>
-                <li>Khaklin Technologies&trade;</li>
-            </ul>
-            <ul class="pre-list" id="pre-list">
-                <li data-k="arrive">Arrival</li>
-                <li data-k="surface">Surface</li>
-                <li data-k="inside">Inside</li>
-            </ul>
-            <div class="pre-owl"><img src="khaklin.svg" alt="" width="328" height="104"></div>
-        </div>
-        <div class="pre-meter"><span class="pre-num" id="pre-num">000</span><span class="pre-bar"><i id="pre-fill"></i></span></div>
-        <div class="hud-row pre-row pre-bottom"><div class="hud"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div><div class="hud hud-r"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div></div>
-    </div>
+    <div class="pre-owl"><i></i></div>
 </div>
 
 <header class="top" id="top">
@@ -96,6 +74,7 @@
 </header>
 
 <div class="menu" id="menu" hidden>
+    <div class="shot" data-plate="vault" aria-hidden="true"></div>
     <nav aria-label="Menu">
         <a href="#what-we-do">What we do</a>
         <a href="#built-for">Built for</a>
@@ -111,19 +90,19 @@
 <main>
 
 <section class="hero" id="hero">
+    <div class="shot" data-plate="nave" aria-hidden="true"></div>
     <div class="stage" id="stage">
-        <img class="stage-still on" data-v="0" id="still" src="card/hero-still-1600.webp" srcset="card/hero-still-1600.webp 1600w, card/hero-still-2560.webp 2560w, card/hero-still-3840.webp 3840w" sizes="(max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" fetchpriority="high" alt="A render of the Polaris card reference design: matte black, engraved with a star chart about the pole, with a gold contact chip, a gold sun at the pole, the Little Bear in gold line and the word Polaris.">
-        <canvas class="stage-seq" id="seq-arrive" width="1600" height="900"></canvas>
-        <img class="stage-xray on" data-v="0" id="xray" src="card/xray-still-1600.webp" srcset="card/xray-still-1600.webp 1600w, card/xray-still-2560.webp 2560w, card/xray-still-3840.webp 3840w" sizes="(max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" alt="">
-        <img class="stage-still" data-v="1" sizes="(max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" alt="">
-        <img class="stage-xray" data-v="1" sizes="(max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" alt="">
-        <img class="stage-still" data-v="2" sizes="(max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" alt="">
-        <img class="stage-xray" data-v="2" sizes="(max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" alt="">
+        <img class="stage-still on" data-v="0" id="still" src="card/hero-still-1600.webp" srcset="card/hero-still-1600.webp 1600w, card/hero-still-2560.webp 2560w, card/hero-still-3840.webp 3840w" sizes="(max-width: 600px) min(164vw, 620px), (min-width: 601px) and (max-width: 959px) and (max-height: 499px) and (orientation: landscape) and (pointer: coarse) min(87vw, 620px), (max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" fetchpriority="high" alt="A render of the Polaris card reference design: matte black, engraved with a star chart about the pole, with a gold contact chip, a gold sun at the pole, the Little Bear in gold line and the word Polaris.">
+        <img class="stage-xray on" data-v="0" id="xray" src="card/xray-still-1600.webp" srcset="card/xray-still-1600.webp 1600w, card/xray-still-2560.webp 2560w, card/xray-still-3840.webp 3840w" sizes="(max-width: 600px) min(164vw, 620px), (min-width: 601px) and (max-width: 959px) and (max-height: 499px) and (orientation: landscape) and (pointer: coarse) min(87vw, 620px), (max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" alt="">
+        <img class="stage-still" data-v="1" sizes="(max-width: 600px) min(164vw, 620px), (min-width: 601px) and (max-width: 959px) and (max-height: 499px) and (orientation: landscape) and (pointer: coarse) min(87vw, 620px), (max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" alt="">
+        <img class="stage-xray" data-v="1" sizes="(max-width: 600px) min(164vw, 620px), (min-width: 601px) and (max-width: 959px) and (max-height: 499px) and (orientation: landscape) and (pointer: coarse) min(87vw, 620px), (max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" alt="">
+        <img class="stage-still" data-v="2" sizes="(max-width: 600px) min(164vw, 620px), (min-width: 601px) and (max-width: 959px) and (max-height: 499px) and (orientation: landscape) and (pointer: coarse) min(87vw, 620px), (max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" alt="">
+        <img class="stage-xray" data-v="2" sizes="(max-width: 600px) min(164vw, 620px), (min-width: 601px) and (max-width: 959px) and (max-height: 499px) and (orientation: landscape) and (pointer: coarse) min(87vw, 620px), (max-aspect-ratio: 1/1) 190vw, 110vw" width="2560" height="1440" alt="">
         <div class="lens" id="lens" aria-hidden="true"><i></i><i></i><i></i><i></i><b class="lens-read" id="lens-read"></b></div>
     </div>
     <div class="hero-shade" aria-hidden="true"></div>
     <div class="hud-row hero-hud" aria-hidden="true"><div class="hud"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div><div class="hud hud-r"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div></div>
-    <svg class="wire" id="wire" aria-hidden="true" focusable="false"><line id="wire-line" x1="0" y1="0" x2="0" y2="0"></line><circle id="wire-node" cx="0" cy="0" r="3.2"></circle><circle id="wire-end" cx="0" cy="0" r="3.2"></circle></svg>
+    <svg class="wire" id="wire" aria-hidden="true" focusable="false"><line id="wire-line" x1="0" y1="0" x2="0" y2="0" pathLength="1"></line><circle id="wire-node" cx="0" cy="0" r="3.2"></circle><circle id="wire-end" cx="0" cy="0" r="3.2"></circle></svg>
 
     <aside class="callout" id="callout">
         <div class="callout-item on" data-for="surface" data-v="0">
@@ -165,10 +144,11 @@
 
 <section class="band" id="band">
     <div class="band-pin">
+        <div class="shot" data-plate="vault" aria-hidden="true"></div>
         <p class="band-label"><span data-split>Digital identity</span><i aria-hidden="true"> &middot; </i><span data-split>Built to be checked</span></p>
         <div class="band-tile" id="tile">
             <div class="band-stage" id="band-stage">
-                <img class="band-poster" id="band-poster" src="card/exploded-still-1600.webp" srcset="card/exploded-still-1600.webp 1600w, card/exploded-still-2560.webp 2560w, card/exploded-still-3840.webp 3840w" sizes="(max-aspect-ratio: 9/7) 138vw, 110vw" width="2560" height="1440" loading="lazy" alt="The Polaris card reference design opening into its layers: two clear films, two printed cores and, between them, an inlay carrying a copper antenna coil.">
+                <img class="band-poster" id="band-poster" src="card/exploded-still-1600.webp" srcset="card/exploded-still-1600.webp 1600w, card/exploded-still-2560.webp 2560w, card/exploded-still-3840.webp 3840w" sizes="(max-width: 600px) min(164vw, 620px), (min-width: 601px) and (max-width: 959px) and (max-height: 499px) and (orientation: landscape) and (pointer: coarse) min(87vw, 620px), (max-aspect-ratio: 9/7) 138vw, 110vw" width="2560" height="1440" loading="lazy" alt="The Polaris card reference design opening into its layers: two clear films, two printed cores and, between them, an inlay carrying a copper antenna coil.">
                 <canvas class="band-seq" id="seq-explode" width="1600" height="900"></canvas>
             </div>
         </div>
@@ -177,6 +157,7 @@
 </section>
 
 <section class="why" id="why-now">
+    <div class="shot" data-plate="aisle" aria-hidden="true"></div>
     <div class="hud-row sec-hud" aria-hidden="true"><div class="hud"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div><div class="hud hud-r"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div></div>
     <p class="tag" data-r>[ Why now ]</p>
     <div class="why-row">
@@ -187,8 +168,13 @@
 
 <section class="what paper" id="what-we-do">
     <div class="hud-row sec-hud" aria-hidden="true"><div class="hud"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div><div class="hud hud-r"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div></div>
-    <p class="tag" data-r>[ What we do ]</p>
-    <p class="statement" data-split>Issued once. Carried everywhere. Verified by anyone.</p>
+    <div class="what-intro">
+        <div>
+            <p class="tag" data-r>[ What we do ]</p>
+            <p class="statement" data-split>Issued once. Carried everywhere. Verified by anyone.</p>
+        </div>
+        <img class="armillary" src="cathedral/armillary-small.webp" width="768" height="864" loading="lazy" alt="An engraved armillary sphere with its axis pointing to Polaris.">
+    </div>
 
     <div class="proof">
         <a class="oidc" data-r href="https://openid.net/certification/certified-oid4vp-haip-final/"><img src="openid-certified-mark-on-white.png" alt="OpenID Certified mark: polaris-oid4vp 1.0.0rc7 is OpenID Certified to the OpenID4VP 1.0 + HAIP 1.0 Verifier profile for SD-JWT VC" width="562" height="309" loading="lazy"></a>
@@ -239,6 +225,7 @@
 </section>
 
 <section class="built" id="built-for">
+    <div class="shot" data-plate="gallery" aria-hidden="true"></div>
     <div class="hud-row sec-hud" aria-hidden="true"><div class="hud"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div><div class="hud hud-r"><span class="hud-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><svg class="hud-star" viewBox="0 0 14 14" focusable="false"><path d="M7 0 8 6 14 7 8 8 7 14 6 8 0 7 6 6Z"></path></svg></div></div>
     <div class="built-l">
         <p class="tag" data-r>[ Built for ]</p>
@@ -248,8 +235,8 @@
                 <p>It speaks the open standards new identity wallets speak. Eight wallets written by others presented to Polaris, unmodified, and were accepted.</p>
             </details>
             <details name="built" data-r>
-                <summary><span class="no">[ 02 ]</span><span class="ti">Mobile driving licences, experimental</span><span class="vw">View +</span></summary>
-                <p>In an experimental mode, Polaris reads a mobile driving licence from a phone and checks every signature on it.</p>
+                <summary><span class="no">[ 02 ]</span><span class="ti">Mobile driver's licenses, experimental</span><span class="vw">View +</span></summary>
+                <p>In an experimental mode, Polaris reads a mobile driver's license from a phone and checks every signature on it.</p>
             </details>
             <details name="built" data-r>
                 <summary><span class="no">[ 03 ]</span><span class="ti">Refusal tests</span><span class="vw">View +</span></summary>
@@ -283,6 +270,7 @@
 </main>
 
 <footer class="foot">
+    <div class="shot" data-plate="vault" aria-hidden="true"></div>
     <div class="foot-cols">
         <div class="foot-brand"><img src="khaklin.svg" alt="Khaklin Technologies" width="328" height="104" loading="lazy"></div>
         <div><p class="tag">Main</p><a href="#hero">Home</a><a href="privacy.html">Privacy</a></div>

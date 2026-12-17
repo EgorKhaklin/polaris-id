@@ -2,10 +2,10 @@
    Copyright 2026 Egor Khaklin and the Polaris contributors */
 
 /* Keep each page's own dimensions, type and layout. The standalone pages
-   only load tokens.css, so supply the landing page's paper colours here too. */
+   only load tokens.css, so supply the landing page's paper colors here too. */
 :is(.btn, .copy, .seg button) {
-    --control-fill: var(--ink);
-    --over-fill: var(--ground);
+    --control-fill: var(--nave-ink);
+    --over-fill: var(--nave-ground);
     position: relative;
     isolation: isolate;
 }
@@ -53,7 +53,7 @@
 ::highlight(control-fill) {
     color: var(--over-fill);
 }
-/* While the dust draws, and once it has filled, the colours change at once: the page's own fades would show a grey
+/* While the dust draws, and once it has filled, the colors change at once: the page's own fades would show a gray
    step between the rest and the fill. The paper header's own rule is named here so the fill outranks it. */
 :is(.btn, .copy, .seg button):is(.filled, :has(> .control-dust)) { transition: none; }
 :is(.btn, .copy, .seg button, .top.on-paper .btn):is(:focus-visible, .filled, .pressed) {

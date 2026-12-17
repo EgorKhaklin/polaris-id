@@ -4,7 +4,7 @@
 /* A fresh handoff covers the document even before the body has been parsed.
    The opaque canvas takes over in the same frame this layer comes off. Both
    sit above the header, so the dust covers the whole screen. */
-html.dust-entry { background: var(--ground); }
+html.dust-entry { background: var(--nave-ground); }
 html.dust-entry body::before,
 .page-dust {
     display: block;
@@ -17,7 +17,7 @@ html.dust-entry body::before,
 }
 html.dust-entry body::before {
     content: "";
-    background: var(--ground);
+    background: var(--nave-ground);
 }
 .correspondence .top { z-index: 60; }
 

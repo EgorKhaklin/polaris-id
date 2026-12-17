@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
-// The contact page's footer.
+// The footer shared by the landing and contact pages.
 (function () {
     'use strict';
-    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     /* ---- the word at the foot: gold dust under the pointer ---------------
        The word is drawn on a canvas and cut into small cells. A cell the pointer's reach has just taken in is
        thrown outward and springs back to its place; cells within reach are gold, and so is the dust in flight. */
     var footWord = document.getElementById('foot-word');
-    if (footWord && !reduce && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    if (footWord && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
         (function () {
             var CELL = 7;
             var REACH = 150;
@@ -35,6 +35,7 @@
             var inside = 0;
             var reach = 0;
             var ready = false;
+            var nearby = false;
             var queued = false;
             if (!shape || !vb || !vb.width || !ctx) { return; }
             canvas.className = 'foot-dust';
@@ -55,6 +56,7 @@
             }
 
             function build() {
+                if (!nearby || reduced.matches || document.hidden) { return; }
                 ready = false;
                 footWord.classList.remove('dusty');
                 var box = footWord.getBoundingClientRect();
@@ -115,7 +117,7 @@
 
             function draw() {
                 queued = false;
-                if (!ready) { return; }
+                if (!ready || !nearby || reduced.matches || document.hidden) { return; }
                 var box = footWord.getBoundingClientRect();
                 var mx = px - box.left;
                 var my = py - box.top + PAD;
@@ -178,6 +180,7 @@
             }
 
             function look() {
+                if (!nearby || !ready || reduced.matches) { return; }
                 var box = footWord.getBoundingClientRect();
                 inside = (px > box.left - 20 && px < box.right + 20 && py > box.top && py < box.bottom) ? 1 : 0;
                 if (inside || reach) { queue(); }
@@ -197,8 +200,24 @@
                 window.clearTimeout(again);
                 again = window.setTimeout(build, 200);
             });
-            build();
-            window.addEventListener('load', build);
+            function refresh() {
+                if (document.hidden || reduced.matches || !nearby) { return; }
+                if (!ready) { build(); }
+                look();
+                queue();
+            }
+            if ('IntersectionObserver' in window) {
+                var observer = new IntersectionObserver(function (entries) {
+                    nearby = entries[0].isIntersecting;
+                    refresh();
+                }, { rootMargin: '540px' });
+                observer.observe(footWord);
+            } else {
+                nearby = true;
+                refresh();
+            }
+            document.addEventListener('visibilitychange', refresh);
+            reduced.addEventListener('change', refresh);
         })();
     }
 })();

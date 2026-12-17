@@ -106,9 +106,9 @@
         const style = getComputedStyle(root);
         const color = name => style.getPropertyValue('--' + name).trim();
         const paper = target?.classList.contains('paper');
-        const ground = color('ground'), gold = color('gold');
+        const ground = color('nave-ground'), gold = color('gold');
         const face = paper ? color('paper') : ground;
-        const ink = color(paper ? 'paper-ink' : 'ink');
+        const ink = color(paper ? 'paper-ink' : 'nave-ink');
         let times, states;
 
         function reset(opening) {
@@ -171,10 +171,6 @@
         function finish() {
             stop();
             if (!covered) move(false);
-            else if (url) {
-                // Still here at the deadline: the navigation was cancelled, so the mark goes.
-                try { sessionStorage.removeItem(key); } catch { /* Storage is optional. */ }
-            }
         }
         function draw() {
             const elapsed = Date.now() - start;
