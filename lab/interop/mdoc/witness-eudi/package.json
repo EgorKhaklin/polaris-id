@@ -5,11 +5,11 @@
   "description": "Lab only: @owf/mdoc as an mdoc witness, with the upstream test context's crypto",
   "license": "Apache-2.0",
   "dependencies": {
-    "@noble/curves": "2.4.0",
-    "@noble/hashes": "2.4.0",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
     "@owf/mdoc": "0.9.3",
     "@peculiar/x509": "3.1.0",
-    "jose": "6.2.19",
+    "jose": "6.3.1",
     "reflect-metadata": "0.2.2"
   }
 }

@@ -417,13 +417,13 @@ updates:
           - "patch"
 
   # The npm tools the lab and the accessibility drill install from their lockfiles,
-  # one grouped PR across the five directories.
+  # one grouped PR across the four directories. The mdoc witness has a block of its own (below),
+  # so the pins its recorded run rests on reach no other directory.
   - package-ecosystem: npm
     directories:
       - /scripts/accessibility
       - /lab/interop/cheqd
       - /lab/interop/credo
-      - /lab/interop/mdoc/witness-eudi
       - /lab/interop/status-list/owf
     schedule:
       interval: monthly
@@ -438,12 +438,36 @@ updates:
       lab-npm:
         patterns:
           - "*"
+
+  # The mdoc witness (lab/interop/mdoc/witness-eudi), alone: an ignore applies to every
+  # directory of its block, and cheqd and credo pin @owf/mdoc and @noble/* too.
+  - package-ecosystem: npm
+    directory: /lab/interop/mdoc/witness-eudi
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    groups:
+      lab-npm-witness-eudi:
+        patterns:
+          - "*"
     ignore:
       # @owf/mdoc is the mdoc witness in lab/interop/mdoc/witness-eudi, and its recorded
       # run is at 0.9.3 (results.md, results/run.json; test_witness_eudi pins the version).
       # A new version is a re-run of the witness with its results restated, not a bump.
-      # Remove this block in the change that re-runs the witness at the new version.
       - dependency-name: "@owf/mdoc"
+      # The witness's own crypto: its ECDSA (@noble/curves, with the @noble/hashes it depends on)
+      # and its keys and thumbprints (jose). run.json records each and test_witness_eudi holds each
+      # to the lockfile, so a new version of any of them is a re-run of the witness (run.sh) with
+      # its results restated, not a bump.
+      - dependency-name: "@noble/curves"
+      - dependency-name: "@noble/hashes"
+      - dependency-name: "jose"
 
   # The interop harnesses' own manifests: Go (the irmago wallet and the OID4VCgo mdoc witness),
   # Gradle (the Kotlin wallets and Axle's harness) and Swift (the EUDI iOS wallet). Each pins the

@@ -295,8 +295,10 @@ only anchor unless the row says otherwise. The copies: one element value changed
 (SHA-256 `6c97b237aeba7bf0334debc8d4dc174af3a1e73f47cd9b1fe74169e742c7b308`), and the Document's docType changed in
 one byte with the MSO's untouched (SHA-256 `cc06fa9347dedd7840fd2125f61047c928f3a44f6ff2287e6936b6b8f4ae6b82`). The
 answer and its copies are one set, `vectors.json` (SHA-256
-`f6b382cc85dc3e980d283119595d40f5eca6aeb9df8dca1197376adaa322e856`). The unrelated root is
-[`witness-eudi/results/unrelated-root.pem`](witness-eudi/results/unrelated-root.pem).
+`f6b382cc85dc3e980d283119595d40f5eca6aeb9df8dca1197376adaa322e856`). The unrelated root is the one
+witness-eudi's run of 2026-11-12 wrote (SHA-256
+`0c8324e0f5deab94fdb78782c19e59929cd14b4a42419fb4dd444ee3c89acc89`; each witness-eudi run writes a
+new one): `git show 8186c9eb:lab/interop/mdoc/witness-eudi/results/unrelated-root.pem` prints it.
 
 | vector | polaris-oid4vp 1.4.0 | @owf/mdoc 0.9.3 | OID4VCgo v0.85.0 | the EU reference verifier v0.12.0 | isomdl-uniffi 0.2.0-indicio.2 |
 |---|---|---|---|---|---|
