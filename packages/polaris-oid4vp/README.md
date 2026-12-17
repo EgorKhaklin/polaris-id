@@ -21,7 +21,7 @@ Verifier profile**: it passed all eleven modules of the Foundation's hosted HAIP
 independent verification. OpenID® and OpenID® Certified™
 are trademarks of the OpenID Foundation, used under its [certification terms](https://openid.net/certification/mark/).
 
-**Status:** This release, 1.4.0, builds on 1.0.0rc7, the certified version, with the fixes and additions made since.
+**Status:** This release, 1.5.0, builds on 1.0.0rc7, the certified version, with the fixes and additions made since.
 It adds mdoc (ISO/IEC 18013-5) verification, experimental and off by default (`--experimental --format mso_mdoc`).
 The newest release runs against the OpenID Foundation's conformance suite every week in CI. It is re-run weekly against the outside implementations in the table
 below. One outside project, IDFoundry/OID4VCgo, runs it in its CI, daily, since 2026-10-11.
@@ -691,7 +691,7 @@ cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verif
   digests are checked against an independent implementation.
 - `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 465 refusals accept and requires a
   test to fail: 461 are caught, and the 4 survivors are declared with their reasons. It also makes
-  208 named changes, among them (the redirect's `response_code` and its redemption, the posted `wallet_nonce`,
+  226 named changes, among them (the redirect's `response_code` and its redemption, the posted `wallet_nonce`,
   the x5c leaf and name constraints, the JWE bounds, when a request closes, which origin, path
   and cache key a CORS answer names, the control endpoint waiting on a body it will not read, and
   the control read: its token, its cache header, its log line, the claims returned once, under
@@ -715,7 +715,7 @@ cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verif
   address, the name resolved within the total too, and its total over the whole exchange;
   and digest structure inside a claim no disclosure may supply, found at every depth and in an
   array element, an empty `_sd` included, in those claims alone, the shallowest named first),
-  each of which a test must catch (all 136 are; measured 2026-11-21;
+  each of which a test must catch (all 226 are; measured 2026-12-17;
   CI runs it on every push).
 - Held-out boundary mutations (off-by-one windows, header binding, listener routing) each have a
   dedicated test class.
