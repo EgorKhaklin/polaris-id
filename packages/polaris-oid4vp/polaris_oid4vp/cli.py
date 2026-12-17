@@ -1314,10 +1314,13 @@ def _dc_api_options(args):
 
 
 def _age_options(args):
-    """`(origin, roots, client_metadata)` for `serve --age-check N`, or None without it, read before
-    the PKI is: the origin as `mdoc.dc_api_origin` writes it, the roots as `age.load_age_roots`
-    reads them, and the metadata file as `--dc-api` reads it. Every flag the age page does not
-    read is refused rather than ignored. ValueError says what to change."""
+    """`(origin, roots, client_metadata, (mdoc_status_resolver, max_age))` for `serve --age-check
+    N`, or None without it, read before the PKI is: the origin as `mdoc.dc_api_origin` writes it,
+    the roots as `age.load_age_roots` reads them, the metadata file as `--dc-api` reads it, and
+    `--mdoc-status` with `--status-max-age` as `_mdoc_status_options` reads them for serve
+    (2026-12-17), or (None, None). Every flag the age page does not read is refused rather than
+    ignored, `--require-status` among them: the page answers a document whose MSO names no list.
+    ValueError says what to change."""
     if args.age_check is None:
         if args.age_roots is not None:
             raise ValueError("--age-roots belongs to --age-check, which this command was not given")
@@ -1333,8 +1336,7 @@ def _age_options(args):
         ("--control-token-file", args.control_token_file), ("--cors-origin", args.cors_origin),
         ("--issuer-jwks", args.issuer_jwks), ("--issuer-trust-anchor", args.issuer_trust_anchor),
         ("--status-anchor", args.status_anchor), ("--require-status", args.require_status),
-        ("--status-max-age", args.status_max_age is not None),
-        ("--status-same-key-prefix", args.status_same_key_prefix), ("--mdoc-status", args.mdoc_status),
+        ("--status-same-key-prefix", args.status_same_key_prefix),
         ("--verifier-info", args.verifier_info), ("--verifier-info-profile", args.verifier_info_profile),
         ("--credential-query-id", args.credential_query_id), ("--transaction-data", args.transaction_data))
                if given]
@@ -1362,7 +1364,11 @@ def _age_options(args):
                 metadata = dc_api_client_metadata_of(_loads_depth_bounded(fh.read(), "file", finite=True))
         except (OSError, ValueError) as exc:
             raise ValueError("--dc-api-client-metadata %s: %s" % (args.dc_api_client_metadata, exc)) from None
-    return origin, roots, metadata
+    if args.status_max_age is not None and not args.mdoc_status:
+        raise ValueError("--status-max-age with --age-check needs --mdoc-status: without it no status "
+                         "list is read")
+    resolver, _, max_age = _mdoc_status_options(args)
+    return origin, roots, metadata, (resolver, max_age)
 
 
 def _listener_names_its_host(args, pki, origin):
@@ -1390,8 +1396,10 @@ def _listener_names_its_host(args, pki, origin):
     return None
 
 
-def _serve_age(args, origin, roots, metadata) -> int:
-    """`serve --age-check N`: the age page and its routes, and nothing else, on the listener."""
+def _serve_age(args, origin, roots, metadata, mdoc_status) -> int:
+    """`serve --age-check N`: the age page and its routes, and nothing else, on the listener.
+    `mdoc_status` is (the resolver `--mdoc-status` builds, or None; the `--status-max-age`)."""
+    mdoc_status_resolver, status_max_age = mdoc_status
     pki = pathlib.Path(args.pki)
     missing = [name for name in FILES.values() if not (pki / name).is_file()]
     if missing:
@@ -1404,7 +1412,7 @@ def _serve_age(args, origin, roots, metadata) -> int:
                                client_cert_pem=(pki / FILES["client_cert"]).read_bytes(),
                                client_key_pem=(pki / FILES["client_key"]).read_bytes(),
                                request_uri=base + REQUEST_PATH, response_uri=base + RESPONSE_PATH,
-                               dc_api_client_metadata=metadata)
+                               dc_api_client_metadata=metadata, mdoc_status_resolver=mdoc_status_resolver)
     except ValueError as exc:
         print("polaris-oid4vp: %s" % exc, file=sys.stderr)
         return 2
@@ -1424,6 +1432,18 @@ def _serve_age(args, origin, roots, metadata) -> int:
           % (origin, AGE_PAGE_PATH, answer_over(verifier.age)))
     for root in roots:
         print("  root          %s, %s, SHA-256 %s" % (operator_text(root.label), root.doctype, root.sha256))
+    # The page's one connection, when --mdoc-status asks for it, named where the operator reads
+    # what the page does (lab/strategy/025, "What nothing stored means").
+    if mdoc_status_resolver is not None:
+        print("  status lists  read with --mdoc-status: the page connects to the host each list names, "
+              "once per document whose MSO names one, and sends a GET of the URI the MSO names, with "
+              "no element, response bytes or device key; a document whose MSO names no list is "
+              "answered, and one that names a list only on a checked, VALID, fresh status; %s"
+              % ("a list older than %d s is stale" % status_max_age if status_max_age
+                 else "a list is stale only past the ttl it states"))
+    else:
+        print("  status lists  not read (no --mdoc-status): the page makes no connection; a document "
+              "whose MSO names a status list or identifier list could not be checked")
     print("\nOpen the age page in a browser to ask a wallet.")
     sys.stdout.flush()
     try:
@@ -1965,7 +1985,7 @@ and one that judges a response already captured:
                         "that credential (the same_key basis); it may not overlap a "
                         "--status-anchor entry's prefix")
     s.add_argument("--mdoc-status", action="store_true",
-                   help="with --format mso_mdoc, read each document's revocation status: the "
+                   help="with --format mso_mdoc or --age-check, read each document's revocation status: the "
                         "status list or identifier list its MSO names (ISO/IEC 18013-5 12.3.6), "
                         "fetched over https from a public address and counted only when its "
                         "signer chains to the --iaca-root the document signer chained to; a "
@@ -1978,7 +1998,7 @@ and one that judges a response already captured:
                    help="a status list older than SECONDS is stale, whatever ttl it states; "
                         "without it a Token Status List that states neither ttl nor exp is never "
                         "fresh (needs --status-anchor or --status-same-key-prefix, or "
-                        "--mdoc-status with --format mso_mdoc)")
+                        "--mdoc-status with --format mso_mdoc or --age-check)")
     s.add_argument("--claim", action="append", default=[], metavar="PATH[=VALUE]",
                    help="a claim to ask for (repeatable; default given_name and family_name): a "
                         "name, a dotted path of object keys such as age_equal_or_over.18, or a "
@@ -2085,8 +2105,9 @@ and one that judges a response already captured:
                         "that asks a wallet over the Digital Credentials API for one element, "
                         "age_over_N (N is 18 or 21), and answers N or over, under N, or could not "
                         "check; the listener then serves that page and nothing else. Implies "
-                        "--format mso_mdoc; takes --dc-api-client-metadata; refused with every flag "
-                        "that makes or reads another request")
+                        "--format mso_mdoc; takes --dc-api-client-metadata, and --mdoc-status with "
+                        "--status-max-age; refused with every flag that makes or reads another "
+                        "request")
     s.add_argument("--age-roots", default=None, metavar="FILE",
                    help="with --age-check: a JSON array of the roots the page trusts, each "
                         "{\"label\", \"doctype\", \"pem\", \"sha256\"}: the label the page shows, the one "

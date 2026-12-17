@@ -19,7 +19,9 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import time
 import unittest
+import urllib.parse
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -261,6 +263,39 @@ class AgePageTests(AgeServeTestCase):
                     self.assertEqual(self.answered(items=items, edit_mso=ms.with_status(element)),
                                      "could not check")
                 self.assertEqual(self.answered(items=items), said)
+
+    def test_with_a_status_resolver_a_named_list_is_read(self):
+        """serve --age-check --mdoc-status (2026-12-17): a document whose MSO names a list is
+        answered on a checked, VALID, fresh status, the list fetched once under its own media type;
+        one the list calls revoked, one an identifier list names, or one whose list could not be
+        fetched, could not be checked; one that names none is answered with nothing fetched."""
+        from polaris_oid4vp import mdoc_status
+        status_list = ms.token()
+        identifier_list = ms.token(mdoc_status.IDENTIFIER_LIST)
+        at = lambda idx: {"status_list": {"idx": idx, "uri": ms.URI}}  # noqa: E731
+        named = lambda name: {"identifier_list": {"id": name, "uri": ms.URI}}  # noqa: E731
+        listed = [(ms.URI, ms.STATUS_TYP)]
+        for label, tokens, error, element, value, said, calls in (
+                ("index 0, true", status_list, None, at(0), True, "18 or over", listed),
+                ("index 0, false", status_list, None, at(0), False, "under 18", listed),
+                ("index 1, revoked", status_list, None, at(1), True, "could not check", listed),
+                ("not on the identifier list", identifier_list, None, named(b"current-id"), True, "18 or over",
+                 [(ms.URI, ms.IDENTIFIER_TYP)]),
+                ("on the identifier list", identifier_list, None, named(b"revoked-id"), True, "could not check",
+                 [(ms.URI, ms.IDENTIFIER_TYP)]),
+                ("unreachable", None, OSError("down"), at(0), True, "could not check", listed),
+                ("no status", status_list, None, None, True, "18 or over", [])):
+            with self.subTest(label):
+                fetches = ms.Fetches(None if tokens is None else {ms.URI: tokens}, error)
+                verifier = _age_verifier(mdoc_status_resolver=mdoc_status.make_mdoc_resolver(fetch=fetches))
+                httpd = serve(verifier, host="127.0.0.1", port=0, age_origin=ORIGIN)
+                self.addCleanup(httpd.server_close)
+                self.addCleanup(httpd.shutdown)
+                knobs = {"items": (md.el("age_over_18", value),)}
+                if element is not None:
+                    knobs["edit_mso"] = ms.with_status(element)
+                self.assertEqual(self.answered(httpd, **knobs), said)
+                self.assertEqual(fetches.calls, calls)
 
     def test_a_nearest_true_age_element_is_refused_until_measured(self):
         self.assertEqual(self.answered(items=(md.el("age_over_21", True),)), "could not check")
@@ -604,11 +639,16 @@ class AgePageTests(AgeServeTestCase):
     def test_the_age_path_reads_only_the_verifiers_clock(self):
         """An mDL whose window closed ten days ago, sent with instants inside it wherever a post
         could carry one, is could not check; the parameter sets are pinned, so a time argument
-        added to either changes one."""
+        added to either changes one. mdoc_status_resolver (2026-12-17) carries no instant: the
+        resolver make_mdoc_resolver builds reads the same clock, and takes none."""
         import inspect
         self.assertEqual(list(inspect.signature(age.AgeVerifier.__init__).parameters),
                          ["self", "age", "roots", "client_cert_pem", "client_key_pem", "request_uri",
-                          "response_uri", "request_ttl_seconds", "dc_api_client_metadata"])
+                          "response_uri", "request_ttl_seconds", "dc_api_client_metadata",
+                          "mdoc_status_resolver"])
+        from polaris_oid4vp import mdoc_status
+        self.assertEqual(list(inspect.signature(mdoc_status.make_mdoc_resolver).parameters),
+                         ["fetch", "max_age_seconds"])
         self.assertEqual(list(inspect.signature(age.AgeVerifier.age_answer).parameters), ["self", "data", "origin"])
         window = dict(signed=md.BOOT - md.days(40), valid_from=md.BOOT - md.days(40),
                       valid_until=md.BOOT - md.days(10))
@@ -733,6 +773,143 @@ NOTHING_LEAVES = textwrap.dedent("""
 """)
 
 
+#: The same, for `serve --age-check --mdoc-status` (2026-12-17): the shipped fetch reaches a TLS
+#: server on this machine, answering for status.example under a CA made here, and the audit hook
+#: lets through only the connection to it. Two presentations, one whose MSO names the list at
+#: index 0 and one that names none. Prints the answers, what the hook saw, the port, and each
+#: request the list server read: its request line and its headers, names and values.
+#: `EXTRA` is a mutation's own line, run inside the hook.
+STATUS_ONLY = textwrap.dedent('''
+    import datetime, io, json, os, socket, ssl, sys, tempfile, threading
+    sys.path.insert(0, os.getcwd())
+    import test_age_page as t
+    import test_mdoc_status as ms
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+    from polaris_oid4vp import mdoc_status, status_fetch
+    from polaris_oid4vp.serve import AGE_REQUEST_PATH, AGE_RESPONSE_PATH, serve
+
+    def name(cn):
+        return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ca_key, leaf_key = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
+    ca = (x509.CertificateBuilder().subject_name(name("List host CA")).issuer_name(name("List host CA"))
+          .public_key(ca_key.public_key()).serial_number(1).not_valid_before(now - datetime.timedelta(hours=1))
+          .not_valid_after(now + datetime.timedelta(hours=1))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+          .sign(ca_key, hashes.SHA256()))
+    leaf = (x509.CertificateBuilder().subject_name(name("status.example")).issuer_name(ca.subject)
+            .public_key(leaf_key.public_key()).serial_number(2).not_valid_before(now - datetime.timedelta(hours=1))
+            .not_valid_after(now + datetime.timedelta(hours=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("status.example")]), critical=False)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+            .sign(ca_key, hashes.SHA256()))
+    where = tempfile.mkdtemp()
+    paths = {k: os.path.join(where, k) for k in ("ca.pem", "leaf.pem", "leaf.key")}
+    for k, data in (("ca.pem", ca.public_bytes(serialization.Encoding.PEM)),
+                    ("leaf.pem", leaf.public_bytes(serialization.Encoding.PEM)),
+                    ("leaf.key", leaf_key.private_bytes(serialization.Encoding.PEM,
+                                                        serialization.PrivateFormat.PKCS8,
+                                                        serialization.NoEncryption()))):
+        with open(paths[k], "wb") as fh:
+            fh.write(data)
+
+    token, requests = ms.token(), []
+
+    class Lists(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def do_GET(self):
+            requests.append({"line": self.requestline, "headers": sorted(self.headers.items())})
+            self.send_response(200)
+            self.send_header("Content-Type", ms.STATUS_TYP)
+            self.send_header("Content-Length", str(len(token)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(token)
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Lists)
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(paths["leaf.pem"], paths["leaf.key"])
+    server.socket = server_context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    # The network seams only: the shipped fetch, trusting the CA made above with host names
+    # checked, and status.example:443 reached at the list server.
+    client_context = ssl.create_default_context(cafile=paths["ca.pem"])
+    shipped = status_fetch.fetch_status_list
+
+    def connect(address, timeout=None, source_address=None):
+        if tuple(address) != ("status.example", 443):
+            raise OSError("not the list host: %r" % (address,))
+        return socket.create_connection(("127.0.0.1", port), timeout)
+
+    def fetch_status_list(uri, *, accept=status_fetch.STATUS_LIST_JWT, **_):
+        return shipped(uri, accept=accept, context=client_context, connect=connect)
+    status_fetch.fetch_status_list = fetch_status_list
+
+    class Connection:
+        def __init__(self, raw):
+            self.inbound, self.outbound = io.BytesIO(raw), io.BytesIO()
+        def makefile(self, mode, *args, **kwargs):
+            return self.inbound if "r" in mode else self.outbound
+        def sendall(self, data):
+            self.outbound.write(data)
+        def settimeout(self, value):
+            pass
+        def setsockopt(self, *args):
+            pass
+
+    verifier = t._age_verifier(mdoc_status_resolver=mdoc_status.make_mdoc_resolver())
+    httpd = serve(verifier, host="127.0.0.1", port=0, age_origin=t.ORIGIN)
+    handler = httpd.RequestHandlerClass
+    wallet = t.AgeWallet()
+
+    def post(path, body):
+        raw = ("POST %s HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nOrigin: %s\\r\\nContent-Length: %d\\r\\n\\r\\n"
+               % (path, t.ORIGIN, len(body))).encode() + body
+        connection = Connection(raw)
+        handler(connection, ("127.0.0.1", 1), httpd)
+        return t._parse(connection.outbound.getvalue())
+
+    seen = []
+
+    def hook(event, args):
+        if event == "open":
+            mode, flags = args[1], args[2]
+            if (isinstance(mode, str) and any(c in mode for c in "wax+")) or (
+                    isinstance(flags, int) and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND)):
+                seen.append(("open", str(args[0])))
+                raise PermissionError("no write in this run")
+        elif event == "socket.connect":
+            seen.append(("connect", repr(args[1])))
+            if tuple(args[1])[:2] != ("127.0.0.1", port):
+                raise PermissionError("no connection but the list's in this run")
+        elif event in ("socket.sendto", "socket.sendmsg"):
+            seen.append((event.split(".")[1], repr(args[1])))
+            raise PermissionError("no datagram in this run")
+        elif event in ("subprocess.Popen", "os.system", "os.posix_spawn"):
+            seen.append((event, repr(args[0])))
+            raise PermissionError("no other process in this run")
+
+    sys.addaudithook(hook)
+    answers = []
+    for edit in (ms.with_status({"status_list": {"idx": 0, "uri": ms.URI}}), None):
+        member = json.loads(post(AGE_REQUEST_PATH, b"")[2])
+        status, _, body = post(AGE_RESPONSE_PATH, t._posted(wallet.respond(member, edit_mso=edit)))
+        answers.append(json.loads(body)["answer"])
+    EXTRA
+    server.shutdown()
+    print(json.dumps({"answers": answers, "seen": seen, "port": port, "requests": requests}))
+''')
+
+
 class NothingLeavesTests(unittest.TestCase):
 
     def run_driver(self, extra="pass"):
@@ -762,6 +939,53 @@ class NothingLeavesTests(unittest.TestCase):
                 run = self.run_driver(extra)
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
                 self.assertEqual([k for k, _ in json.loads(run.stdout.splitlines()[-1])["seen"]], [kind])
+
+    def status_run(self, extra="pass"):
+        """STATUS_ONLY's printout, `extra` run after the two presentations."""
+        here = os.path.dirname(os.path.abspath(__file__))
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        run = subprocess.run([sys.executable, "-B", "-c", STATUS_ONLY.replace("EXTRA", extra)], cwd=here,
+                             env=env, capture_output=True, text=True, timeout=300)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return json.loads(run.stdout.splitlines()[-1])
+
+    @staticmethod
+    def beyond_the_list_get(out):
+        """What the run did besides the one GET --mdoc-status makes: [] when nothing."""
+        from polaris_oid4vp import status_fetch
+        problems = []
+        if out["answers"] != ["18 or over", "18 or over"]:
+            problems.append("answers %r" % out["answers"])
+        if out["seen"] != [["connect", repr(("127.0.0.1", out["port"]))]]:
+            problems.append("the hook saw %r" % out["seen"])
+        want = [{"line": "GET %s HTTP/1.1" % urllib.parse.urlsplit(ms.URI).path,
+                 "headers": [["Accept", ms.STATUS_TYP], ["Accept-Encoding", "identity"], ["Connection", "close"],
+                             ["Host", urllib.parse.urlsplit(ms.URI).hostname],
+                             ["User-Agent", status_fetch.USER_AGENT]]}]
+        if out["requests"] != want:
+            problems.append("the list host read %r" % out["requests"])
+        return problems
+
+    def test_with_mdoc_status_the_one_connection_is_the_list_get(self):
+        """serve --age-check --mdoc-status (2026-12-17): of an mDL whose MSO names a list and one
+        that names none, the page's only connection is to the list's host, and what it sends there
+        is one GET of the URI the MSO names with Accept (the list's media type), Accept-Encoding,
+        Connection, Host and User-Agent, and no other header: no element, no response bytes, no
+        device key, no per-holder value beyond what the issuer wrote into that URI. Nothing is
+        written and no other process starts."""
+        self.assertEqual(self.beyond_the_list_get(self.status_run()), [])
+
+    def test_the_status_run_sees_an_extra_connect_and_another_get(self):
+        """The positive control: the same run with a connection of its own (the hook sees it),
+        and with a GET of another URI on the list's host (a second connection, and a second
+        request the host read)."""
+        connect = ("try:\n    socket.create_connection(('127.0.0.1', 9), timeout=1)\n"
+                   "except OSError:\n    pass")
+        other = "status_fetch.fetch_status_list(ms.URI + '/8', accept=ms.STATUS_TYP)"
+        for extra, named in ((connect, ["the hook saw"]), (other, ["the hook saw", "the list host read"])):
+            with self.subTest(extra):
+                problems = self.beyond_the_list_get(self.status_run(extra))
+                self.assertEqual([p.split(" [")[0] for p in problems], named, problems)
 
 
 class AgeServeCommandTests(unittest.TestCase):
@@ -812,11 +1036,14 @@ class AgeServeCommandTests(unittest.TestCase):
                    ("--control-token-file", str(token)), ("--cors-origin", "*"),
                    ("--issuer-jwks", str(self.tmp / "j.json")), ("--issuer-trust-anchor", str(self.tmp / "a.pem")),
                    ("--status-anchor", str(self.tmp / "s.pem")), ("--require-status",),
-                   ("--status-same-key-prefix", "https://issuer.example/lists/"), ("--mdoc-status",),
+                   ("--status-same-key-prefix", "https://issuer.example/lists/"), ("--require-status", "--mdoc-status"),
                    ("--verifier-info", str(self.tmp / "vi.json")), ("--verifier-info-profile", "etsi-119472-2"),
                    ("--credential-query-id", "q"), ("--transaction-data", str(self.tmp / "td.json")))
         for flags in refused:
             cases.append((good + flags, "--age-check is not combined with %s" % flags[0]))
+        # --mdoc-status reads the lists the MSO names (2026-12-17); a bound on their age needs it.
+        cases.append((good + ("--status-max-age", "60"), "--status-max-age with --age-check needs --mdoc-status"))
+        cases.append((good + ("--mdoc-status", "--status-max-age", "0"), "--status-max-age"))
         for args, says in cases:
             with self.subTest(args=args, says=says):
                 rc, err = self.before_the_pki(*args)
@@ -828,7 +1055,8 @@ class AgeServeCommandTests(unittest.TestCase):
         metadata = self.tmp / "metadata.json"
         metadata.write_text('{"x_polaris_test": 1}')
         for args in (good, self.good("21"), good + ("--format", "mso_mdoc"),
-                     good + ("--dc-api-client-metadata", str(metadata))):
+                     good + ("--dc-api-client-metadata", str(metadata)), good + ("--mdoc-status",),
+                     good + ("--mdoc-status", "--status-max-age", "60")):
             with self.subTest(twin=args):
                 rc, err = self.before_the_pki(*args)
                 self.assertEqual(rc, 2)
@@ -847,6 +1075,57 @@ class AgeServeCommandTests(unittest.TestCase):
         self.assertIn("%s%s" % (self.ORIGIN, AGE_PAGE_PATH), out)
         self.assertIn("Test mDL IACA", out)
         self.assertEqual(err, "")
+        self.assertIsNone(verifier.mdoc_status_resolver)
+        self.assertIn("  status lists  not read (no --mdoc-status): the page makes no connection; a document "
+                      "whose MSO names a status list or identifier list could not be checked\n", out)
+
+    def test_with_mdoc_status_the_page_reads_the_lists_through_the_shipped_fetch(self):
+        """serve --age-check --mdoc-status (2026-12-17): the verifier holds the resolver
+        _mdoc_status_options builds, its fetch the shipped status_fetch.fetch_status_list, looked
+        up per call; the startup line names the connection the page now makes."""
+        from polaris_oid4vp import status_fetch
+        for extra, age_line in ((("--mdoc-status",), "a list is stale only past the ttl it states"),
+                                (("--mdoc-status", "--status-max-age", "60"), "a list older than 60 s is stale")):
+            with self.subTest(extra):
+                rc, seen, out, err = self._serve(*self.good(), *extra)
+                self.assertEqual(rc, 0, err)
+                resolver = seen["verifier"].mdoc_status_resolver
+                self.assertIs(getattr(resolver, "reads_mdoc_status", False), True)
+                self.assertIn("  status lists  read with --mdoc-status: the page connects to the host each list "
+                              "names, once per document whose MSO names one, and sends a GET of the URI the "
+                              "MSO names, with no element, response bytes or device key; a document whose "
+                              "MSO names no list is answered, and one that names a list only on a checked, "
+                              "VALID, fresh status; "
+                              "%s\n" % age_line, out)
+                # A presentation naming the list at index 0 and one at index 1, through the
+                # verifier the command built: the shipped fetch, patched where it is looked up.
+                # Issued now, not at ms.NOW (the module's import): under --status-max-age 60 a
+                # list dated at import is stale once the suites before this one run past a minute.
+                now = int(time.time())
+                issued = ms.token(claims=ms.payload(_6=now - 10, _4=now + 3600))
+                calls = []
+
+                def fetch(uri, *, accept=status_fetch.STATUS_LIST_JWT, **_):
+                    calls.append((uri, accept))
+                    return issued
+
+                httpd = serve(seen["verifier"], host="127.0.0.1", port=0, age_origin=self.ORIGIN)
+                self.addCleanup(httpd.server_close)
+                self.addCleanup(httpd.shutdown)
+                wallet, answers = AgeWallet(), []
+                with mock.patch.object(status_fetch, "fetch_status_list", fetch), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    for idx in (0, 1):
+                        status, _, body = _parse(_exchange(httpd, "POST", AGE_REQUEST_PATH,
+                                                           [("Origin", self.ORIGIN)], b""))
+                        member = json.loads(body)
+                        data = wallet.respond(member, origin=self.ORIGIN,
+                                              edit_mso=ms.with_status({"status_list": {"idx": idx, "uri": ms.URI}}))
+                        status, _, body = _parse(_exchange(httpd, "POST", AGE_RESPONSE_PATH,
+                                                           [("Origin", self.ORIGIN)], _posted(data)))
+                        answers.append(json.loads(body)["answer"])
+                self.assertEqual(answers, ["18 or over", "could not check"])
+                self.assertEqual(calls, [(ms.URI, ms.STATUS_TYP)] * 2)
 
     def test_the_roots_file_is_pinned(self):
         sha = hashlib.sha256(IACA_PEM).hexdigest()

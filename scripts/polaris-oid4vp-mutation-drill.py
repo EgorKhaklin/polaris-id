@@ -1063,6 +1063,30 @@ NAMED_MUTANTS = (
     ('cli:mdoc-require-status-without-the-read', 'polaris_oid4vp/cli.py',
      '        if given:\n            raise ValueError("%s with --format %s needs --mdoc-status',
      '        if False:  # MUTANT\n            raise ValueError("%s with --format %s needs --mdoc-status'),
+    # serve --age-check --mdoc-status, 2026-12-17: the page reads the lists the MSO names, and its
+    # only connection is the one GET of the URI the MSO names (lab/strategy/025, "What nothing
+    # stored means").
+    ('age:mdoc-resolver-not-passed', 'polaris_oid4vp/age.py',
+     '                                                       status_resolver=self.mdoc_status_resolver)\n',
+     '                                                       status_resolver=None)  # MUTANT\n'),
+    ('age:verifier-drops-mdoc-resolver', 'polaris_oid4vp/age.py',
+     '                         mdoc_status_resolver=mdoc_status_resolver)\n',
+     '                         mdoc_status_resolver=None)  # MUTANT\n'),
+    ('cli:age-drops-mdoc-resolver', 'polaris_oid4vp/cli.py',
+     'dc_api_client_metadata=metadata, mdoc_status_resolver=mdoc_status_resolver)\n',
+     'dc_api_client_metadata=metadata, mdoc_status_resolver=None)  # MUTANT\n'),
+    ('cli:age-refuses-mdoc-status', 'polaris_oid4vp/cli.py',
+     '        ("--status-same-key-prefix", args.status_same_key_prefix),\n',
+     '        ("--status-same-key-prefix", args.status_same_key_prefix), ("--mdoc-status", args.mdoc_status),  # MUTANT\n'),
+    ('cli:age-max-age-without-the-read', 'polaris_oid4vp/cli.py',
+     '    if args.status_max_age is not None and not args.mdoc_status:\n',
+     '    if False:  # MUTANT\n'),
+    ('mdoc_status:fetch-another-uri', 'polaris_oid4vp/mdoc_status.py',
+     '        token = fetch(uri, MEDIA_TYPE[mechanism])\n',
+     '        token = fetch(uri + "?h=1", MEDIA_TYPE[mechanism])  # MUTANT\n'),
+    ('mdoc_status:fetch-twice', 'polaris_oid4vp/mdoc_status.py',
+     '        token = fetch(uri, MEDIA_TYPE[mechanism])\n',
+     '        token = fetch(uri, MEDIA_TYPE[mechanism]); fetch(uri, MEDIA_TYPE[mechanism])  # MUTANT\n'),
 )
 
 
