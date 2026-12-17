@@ -32566,6 +32566,197 @@ def check_interop_page_matches_the_count(root: pathlib.Path) -> list[Finding]:
                      "and the site's count, tally and Evidence list say")
 
 
+_NV_README = "lab/interop/negative-vectors/README.md"
+_NV_SDJWT = "lab/interop/negative-vectors/vectors.json"
+_NV_MDOC = "lab/interop/negative-vectors/mdoc-vectors.json"
+# A count in a sentence, in digits or in the words _CLAIM_NUMBER_WORDS reads.
+_NV_NUMBER = r"(\d+|%s)" % "|".join(_CLAIM_NUMBER_WORDS)
+# Any count the README puts before the nouns it counts the files by: a stated count the check does
+# not read fails it, so a new sentence cannot carry a number nothing holds.
+_NV_ANY_COUNT = re.compile(r"\b%s (?:of the %s )?(?:presentations|refusals|negatives|vectors?|verdicts|controls)\b"
+                           % (_NV_NUMBER, _NV_NUMBER))
+
+
+def _nv_number(token: str) -> int | None:
+    if token.isdigit():
+        return int(token)
+    return _CLAIM_NUMBER_WORDS.index(token) if token in _CLAIM_NUMBER_WORDS else None
+
+
+def _nv_vectors(text: str, rel: str) -> tuple[list[dict] | None, str]:
+    """The vectors of one file's text, or None and why it cannot be read as {"vectors": [...]}."""
+    if not text:
+        return None, f"{rel} is missing or empty"
+    try:
+        doc = json.loads(text)
+    except ValueError as exc:
+        return None, f"{rel} does not parse: {exc}"
+    vectors = doc.get("vectors") if isinstance(doc, dict) else None
+    if not isinstance(vectors, list) or not vectors:
+        return None, f"{rel} holds no \"vectors\" list"
+    for v in vectors:
+        if not isinstance(v, dict) or v.get("expected") not in ("accept", "reject"):
+            return None, f"{rel} has a vector whose \"expected\" is not accept or reject: {str(v)[:80]}"
+    return vectors, ""
+
+
+def check_negative_vectors_readme_counts(root: pathlib.Path) -> list[Finding]:
+    """Every count the negative-vectors README states about its two vector files is the count measured in them.
+
+    lab/interop/negative-vectors/README.md said "Each of the 35 refusals" and "Each of the other 35" while
+    vectors.json held 38 refusals (found and fixed 2026-12-17): a count typed once and never re-measured, and
+    nothing held it. A count the tree states is measured, never extrapolated (2026-12-17).
+
+    Held, each sentence found once in its section (read as a reader sees it, Markdown marks dropped), its number
+    in digits or in words, against vectors.json and mdoc-vectors.json:
+    - "N presentations a verifier must judge" and "polaris-oid4vp reaches all N verdicts": vectors.json's vectors;
+    - "Each of the N refusals" and "Each of the other N is a control with exactly one thing changed": its rejects;
+    - "N controls come first" with "A third, accept-status-list,": its accepts are those N plus
+      accept-status-list, which is an accept;
+    - "N of the M negatives carry their repaired twin": (rejects carrying `repaired`, rejects);
+    - "N vector, ID, carries no_twin": the rejects carrying `no_twin` are exactly those IDs;
+    - the signer family, "so the N are graded policy", "polaris-oid4vp refuses all N there" and "a verifier that
+      accepts the N is not wrong": the rejects of layer x5c-issuer, every one of class policy;
+    - in "## The mdoc vectors": "N controls come first" (mdoc accepts), "The other N are a control with one thing
+      changed" (mdoc rejects), "each carries its repaired twin" (every mdoc reject carries `repaired`), and
+      "N vectors are spec-implied and M are policy: ID (POLICY) and ID (POLICY)" (the class counts among mdoc
+      rejects, and the policy vectors with the `policy` each names).
+    Then every "N presentations/refusals/negatives/vectors/verdicts/controls" left in the README outside the
+    history must be one of the sentences above, so a count added in a new sentence fails until it is held here.
+
+    Excluded, because they describe an earlier version of the file and stay true of it: the "## Versions" section
+    (for example "the other 36 vectors are byte for byte those of 0.4.0" is version 0.4.1's history), and the dated
+    run "reached all N verdicts of vectors.json 0.3.0 (2026-10-15)", which records what 1.0.0 did against 0.3.0.
+
+    Fails closed: a missing file, a file that does not parse or holds no vectors, a missing section, and a sentence
+    reworded so it is not found (or found twice) each FAIL, naming which.
+    """
+    name = "negative_vectors_readme_counts"
+    raw = _read(root, _NV_README)
+    if not raw:
+        return _fail(name, f"{_NV_README} is missing or empty")
+    sd, why = _nv_vectors(_read(root, _NV_SDJWT), _NV_SDJWT)
+    if sd is None:
+        return _fail(name, why)
+    md, why = _nv_vectors(_read(root, _NV_MDOC), _NV_MDOC)
+    if md is None:
+        return _fail(name, why)
+
+    history = re.search(r"^## Versions\s*$", raw, re.M)
+    mdoc_head = re.search(r"^## The mdoc vectors\s*$", raw, re.M)
+    if not history or not mdoc_head or mdoc_head.start() > history.start():
+        return _fail(name, f"{_NV_README} must have '## The mdoc vectors' before '## Versions'; "
+                           "the check reads the counts by those sections")
+    nxt = re.search(r"^## ", raw[mdoc_head.end():], re.M)
+    mdoc_end = mdoc_head.end() + nxt.start() if nxt else len(raw)
+    sections = {"SD-JWT": _claim_text(raw[:mdoc_head.start()] + "\n" + raw[mdoc_end:history.start()]),
+                "mdoc": _claim_text(raw[mdoc_head.start():mdoc_end])}
+
+    problems: list[str] = []
+    read_spans: dict[str, list[tuple[int, int]]] = {"SD-JWT": [], "mdoc": []}
+
+    def find(section: str, pattern: str, label: str):
+        hits = list(re.finditer(pattern, sections[section]))
+        if len(hits) != 1:
+            problems.append(f"the {section} part states {label!r} {len(hits)} times; the check reads it once")
+            return None
+        read_spans[section].append(hits[0].span())
+        return hits[0]
+
+    def held(label: str, stated_tokens: tuple[str, ...], measured: tuple[int, ...]):
+        stated = tuple(_nv_number(t) for t in stated_tokens)
+        if stated != measured:
+            problems.append(f"{label!r} states {stated if len(stated) > 1 else stated[0]}; the files hold "
+                            f"{measured if len(measured) > 1 else measured[0]}")
+
+    sd_rejects = [v for v in sd if v["expected"] == "reject"]
+    sd_accepts = [v.get("id") for v in sd if v["expected"] == "accept"]
+    md_rejects = [v for v in md if v["expected"] == "reject"]
+    md_accepts = [v for v in md if v["expected"] == "accept"]
+    N = _NV_NUMBER
+
+    for pattern, label, value in (
+            (rf"\b{N} presentations a verifier must judge\b", "N presentations a verifier must judge", len(sd)),
+            (rf"\bpolaris-oid4vp reaches all {N} verdicts\b", "polaris-oid4vp reaches all N verdicts", len(sd)),
+            (rf"\beach of the {N} refusals\b", "Each of the N refusals", len(sd_rejects)),
+            (rf"\beach of the other {N} is a control with exactly one thing changed\b",
+             "Each of the other N is a control with exactly one thing changed", len(sd_rejects))):
+        m = find("SD-JWT", pattern, label)
+        if m:
+            held(label, (m.group(1),), (value,))
+
+    m = find("SD-JWT", rf"\b{N} controls come first\b", "N controls come first")
+    third = find("SD-JWT", r"\ba third, accept-status-list,", "A third, accept-status-list,")
+    if m and third:
+        if "accept-status-list" not in sd_accepts:
+            problems.append("the README calls accept-status-list a control; vectors.json does not hold it as an accept")
+        held("N controls come first, and a third", (m.group(1),),
+             (len(sd_accepts) - 1 if "accept-status-list" in sd_accepts else len(sd_accepts),))
+
+    m = find("SD-JWT", rf"\b{N} of the {N} negatives carry their repaired twin\b", "N of the M negatives carry their repaired twin")
+    if m:
+        held("N of the M negatives carry their repaired twin", (m.group(1), m.group(2)),
+             (sum(1 for v in sd_rejects if "repaired" in v), len(sd_rejects)))
+
+    m = find("SD-JWT", rf"\b{N} vectors?, ([a-z0-9-]+(?:(?:,| and) [a-z0-9-]+)*), carr(?:y|ies) no_twin\b",
+             "N vector, ID, carries no_twin")
+    if m:
+        no_twin = sorted(v.get("id") for v in sd_rejects if "no_twin" in v)
+        named = sorted(re.split(r",\s*|\s+and\s+", m.group(2)))
+        held("N vector, ID, carries no_twin", (m.group(1),), (len(no_twin),))
+        if named != no_twin:
+            problems.append(f"the README names {named} as carrying no_twin; vectors.json's are {no_twin}")
+
+    signer = [v for v in sd_rejects if v.get("layer") == "x5c-issuer"]
+    if any(v.get("class") != "policy" for v in signer):
+        problems.append("the README grades the signer family policy; vectors.json grades "
+                        f"{sorted((v.get('id'), v.get('class')) for v in signer)}")
+    for pattern, label in ((rf"\bso the {N} are graded policy\b", "so the N are graded policy"),
+                           (rf"\bpolaris-oid4vp refuses all {N} there\b", "polaris-oid4vp refuses all N there"),
+                           (rf"\ba verifier that accepts the {N} is not wrong\b", "a verifier that accepts the N is not wrong")):
+        m = find("SD-JWT", pattern, label)
+        if m:
+            held(label + " (the signer family, layer x5c-issuer)", (m.group(1),), (len(signer),))
+
+    m = find("mdoc", rf"\b{N} controls come first\b", "N controls come first")
+    if m:
+        held("mdoc: N controls come first", (m.group(1),), (len(md_accepts),))
+    m = find("mdoc", rf"\bthe other {N} are a control with one thing changed\b", "The other N are a control with one thing changed")
+    if m:
+        held("mdoc: The other N are a control with one thing changed", (m.group(1),), (len(md_rejects),))
+    if find("mdoc", r"\beach carries its repaired twin\b", "each carries its repaired twin"):
+        lacking = sorted(v.get("id") for v in md_rejects if "repaired" not in v)
+        if lacking:
+            problems.append(f"mdoc: the README says each carries its repaired twin; these do not: {lacking}")
+    m = find("mdoc", rf"\b{N} vectors are spec-implied and {N} are policy: ([^.]*)\.",
+             "N vectors are spec-implied and M are policy: ID (POLICY) and ID (POLICY)")
+    if m:
+        held("mdoc: N vectors are spec-implied and M are policy", (m.group(1), m.group(2)),
+             (sum(1 for v in md_rejects if v.get("class") == "spec-implied"),
+              sum(1 for v in md_rejects if v.get("class") == "policy")))
+        named = sorted(re.findall(r"\b(md-[a-z0-9-]+) \(([a-z0-9-]+)\)", m.group(3)))
+        measured = sorted((v.get("id"), v.get("policy")) for v in md_rejects if v.get("class") == "policy")
+        if named != measured:
+            problems.append(f"mdoc: the README names the policy vectors {named}; mdoc-vectors.json's are {measured}")
+
+    # The one dated record outside the history: what 1.0.0 reached against vectors.json 0.3.0.
+    excluded = [x.span() for x in re.finditer(
+        rf"\breached all {N} verdicts of vectors\.json \d+\.\d+\.\d+ \(\d{{4}}-\d{{2}}-\d{{2}}\)", sections["SD-JWT"])]
+    for section, text in sections.items():
+        spans = read_spans[section] + (excluded if section == "SD-JWT" else [])
+        for hit in _NV_ANY_COUNT.finditer(text):
+            if not any(a <= hit.start() and hit.end() <= b for a, b in spans):
+                problems.append(f"the {section} part states {hit.group(0)!r}, a count this check does not read: "
+                                "hold it here, or say why it is history")
+
+    if problems:
+        return _fail(name, f"{_NV_README}: " + "; ".join(problems))
+    return _ok(name, f"{_NV_README} states the counts its files hold: vectors.json {len(sd)} "
+                     f"vectors, {len(sd_accepts)} accepts, {len(sd_rejects)} refusals "
+                     f"({sum(1 for v in sd_rejects if 'repaired' in v)} with a twin), a signer family of {len(signer)}; "
+                     f"mdoc-vectors.json {len(md_accepts)} controls and {len(md_rejects)} refusals")
+
+
 CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_pooler_keeps_the_operator_scope,
     check_publishable_packages_keep_their_dependency_budget,
@@ -32963,6 +33154,7 @@ CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_ci_skips_are_gated,
     check_ci_changes_allowlist_measured,
     check_interop_page_matches_the_count,
+    check_negative_vectors_readme_counts,
 ]
 
 
