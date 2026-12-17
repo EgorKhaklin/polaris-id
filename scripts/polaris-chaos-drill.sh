@@ -78,8 +78,8 @@ compose() { (cd "$ROOT/polaris_web" && docker compose -f docker-compose.prod.yml
 WORK="$(mktemp -d)"
 [[ -n "$OUT" ]] || OUT="$WORK/chaos.json"
 OBS="$ROOT/deploy/observability"
-PROM_IMAGE="prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
-AM_IMAGE="prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36"
+PROM_IMAGE="prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
+AM_IMAGE="prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36"
 PY_IMAGE="python:3.12-alpine@sha256:b658b05ce9c4eb97ec6fc19424818a1f31993659c2b505a532f470e83807815d"
 SINK=polaris-chaos-sink; AM=polaris-chaos-alertmanager; PROM=polaris-chaos-prometheus
 DATE="$(date -u +%Y-%m-%dT%H:%MZ)"

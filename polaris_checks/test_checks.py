@@ -3653,21 +3653,29 @@ def test_supply_chain_pins_holds_a_digest_only_pin_to_the_overlays(tmp_path):
     # 2026-10-28: the observability overlay pins Prometheus and Alertmanager by digest alone, so no
     # script ref twinned with them, and the page and chaos drills ran images a month older than the
     # overlay ships.
+    # 2026-12-16: the overlay and the drills pin name:tag@sha256, so Dependabot moves the tag with
+    # the digest; the shipped form is held first, then the same tree rewritten to digest-only pins.
     _supply_chain_tree(tmp_path)
-    overlay = (tmp_path / "polaris_web/docker-compose.observability.yml").read_text()
-    shipped = re.search(r"(?m)^\s*image: prom/alertmanager@sha256:([0-9a-f]{64})", overlay)
-    assert shipped, "the fixture drifted: the overlay no longer pins prom/alertmanager by digest"
+    overlay_path = tmp_path / "polaris_web/docker-compose.observability.yml"
+    overlay = overlay_path.read_text()
+    shipped = re.search(r"(?m)^\s*image: (prom/alertmanager:[\w.-]+)@sha256:([0-9a-f]{64})", overlay)
+    assert shipped, "the fixture drifted: the overlay no longer pins prom/alertmanager:<tag> by digest"
     drill = tmp_path / "scripts/polaris-page-drill.sh"
-    good = drill.read_text()
-    pin = "prom/alertmanager@sha256:" + shipped.group(1)
-    assert good.count(pin) == 1, "the fixture drifted: polaris-page-drill.sh no longer pins the overlay's Alertmanager"
-    assert checks.check_supply_chain_pins(tmp_path)[0].level == "OK", "must PASS with the overlay's digest"
-    drill.write_text(good.replace(pin, "prom/alertmanager@sha256:" + "d" * 64))
-    found = checks.check_supply_chain_pins(tmp_path)[0]
-    assert found.level == "FAIL" and ("pins prom/alertmanager at dddddddddddd, but polaris_web/docker-compose."
-                                      "observability.yml pins it at " + shipped.group(1)[:12]) in found.message \
-        and "scripts/polaris-page-drill.sh:" in found.message, \
-        f"must FAIL, naming both files, on a digest-only pin off the overlay's: {found.message}"
+    shipped_drill = drill.read_text()
+    for ref in (shipped.group(1), "prom/alertmanager"):
+        if ref == "prom/alertmanager":  # the digest-only form, in both files
+            overlay_path.write_text(overlay.replace(shipped.group(1) + "@", "prom/alertmanager@"))
+            drill.write_text(shipped_drill.replace(shipped.group(1) + "@", "prom/alertmanager@"))
+        good = drill.read_text()
+        pin = ref + "@sha256:" + shipped.group(2)
+        assert good.count(pin) == 1, f"the fixture drifted: polaris-page-drill.sh no longer pins {pin}"
+        assert checks.check_supply_chain_pins(tmp_path)[0].level == "OK", f"must PASS with the overlay's {ref}"
+        drill.write_text(good.replace(pin, ref + "@sha256:" + "d" * 64))
+        found = checks.check_supply_chain_pins(tmp_path)[0]
+        assert found.level == "FAIL" and (f"pins {ref} at dddddddddddd, but polaris_web/docker-compose."
+                                          "observability.yml pins it at " + shipped.group(2)[:12]) in found.message \
+            and "scripts/polaris-page-drill.sh:" in found.message, \
+            f"must FAIL, naming both files, on a pin of {ref} off the overlay's: {found.message}"
 
 
 def test_supply_chain_pins_fails_closed_on_an_unresolved_variable(tmp_path):
@@ -5066,8 +5074,15 @@ def test_infra_alerts_check_discriminates(tmp_path):
            "must FAIL when a rule has no promtool test", count=-1)
     broken("polaris_web/app.py", "'polaris_clock_skew_seconds'", "'polaris_clock_offset_seconds'",
            "must FAIL when the app no longer exposes a signal")
-    broken("polaris_web/docker-compose.observability.yml", "image: prom/blackbox-exporter@sha256:",
+    overlay = tmp_path / "polaris_web/docker-compose.observability.yml"
+    bb = re.search(r"image: prom/blackbox-exporter:[\w.-]+@sha256:", overlay.read_text())
+    assert bb, "the fixture drifted: the overlay no longer pins prom/blackbox-exporter:<tag> by digest"
+    broken("polaris_web/docker-compose.observability.yml", bb.group(0),
            "image: prom/blackbox-exporter:latest #", "must FAIL when the blackbox exporter is not digest-pinned")
+    shipped = overlay.read_text()  # a pin by digest alone is still a pin
+    overlay.write_text(shipped.replace(bb.group(0), "image: prom/blackbox-exporter@sha256:"))
+    assert checks.check_infra_alerts(tmp_path)[0].level == "OK", "must PASS on a blackbox exporter pinned by digest alone"
+    overlay.write_text(shipped)
     broken(obs + "prometheus.yml", "job_name: polaris-edge-tls", "job_name: polaris-edge",
            "must FAIL when nothing scrapes the edge's certificate")
     broken("scripts/polaris-backup.sh", "record_backup dump-verified ", "true dump-verified ",
@@ -9972,6 +9987,16 @@ def test_distributed_tracing_check_discriminates(tmp_path):
 
     write()
     assert checks.check_distributed_tracing(tmp_path)[0].level == "OK", "must PASS on the good fixture"
+
+    # The images: by digest under a tag (the shipped name:tag@sha256) passes; by tag alone fails.
+    OVL = good["polaris_web/docker-compose.observability.yml"]
+    write({"polaris_web/docker-compose.observability.yml":
+           OVL.replace("grafana/tempo@", "grafana/tempo:2.10.8@").replace("grafana/grafana@", "grafana/grafana:13.3.2@")})
+    assert checks.check_distributed_tracing(tmp_path)[0].level == "OK", "must PASS on name:tag@sha256 pins"
+    for image, by_tag in (("grafana/tempo", "grafana/tempo:2.10.8"), ("grafana/grafana", "grafana/grafana:13.3.2")):
+        write({"polaris_web/docker-compose.observability.yml": re.sub(re.escape(image) + r"@sha256:\w+", by_tag, OVL)})
+        found = checks.check_distributed_tracing(tmp_path)[0]
+        assert found.level == "FAIL" and image in found.message, f"must FAIL when {image} is pinned by tag alone"
 
     # Tracing without the opt-in gate (always-on telemetry).
     write({"polaris_web/tracing.py": TRACING.replace("POLARIS_OTEL\ndef is_enabled():\n    pass\n", "")})
