@@ -2,7 +2,7 @@
 
 **Reader:** anyone building or testing a verifier of SD-JWT VC presentations under OpenID4VP 1.0 and
 HAIP 1.0, with or without Polaris. **What it is:** [`vectors.json`](vectors.json), 41 presentations a
-verifier must judge, each with the verdict a correct verifier reaches. Each of the 35 refusals carries the
+verifier must judge, each with the verdict a correct verifier reaches. Each of the 38 refusals carries the
 clauses it rests on and a `class` saying how directly they require the refusal.
 [Lab record 018](../../strategy/018-negative-vectors.md) explains why it exists and what would end it.
 
@@ -14,7 +14,7 @@ against the verification function sees the verdict directly.
 
 Two **controls** come first: valid presentations, one with the issuer key in an `x5c` chain, one given as
 a JWK. A verifier that refuses them refuses everything, and its refusals below mean nothing. A third,
-`accept-status-list`, opens the status-list family. Each of the other 35 is a control with exactly one thing
+`accept-status-list`, opens the status-list family. Each of the other 38 is a control with exactly one thing
 changed, re-signed wherever the change needs it, so the only reason to refuse it is the clause it cites:
 
 | Group | Vectors |

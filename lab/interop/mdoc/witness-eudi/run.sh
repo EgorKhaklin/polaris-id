@@ -9,7 +9,7 @@
 # eu   the EU reference verifier, eudi-srv-verifier-endpoint v0.12.0, its published image pinned by
 #      digest. Witness.kt is compiled against the image's own classes (kotlinc 2.4.0, SHA-256
 #      pinned, in the pinned JDK image, no network) and run on the image's own JRE, no network.
-# owf  @owf/mdoc as package-lock.json pins it (run.json records the version installed),
+# owf  @owf/mdoc as package-lock.json pins it (run.json records the versions installed, its crypto's too),
 #      witness_owf.mjs, in the pinned Node image, no network. Its dependencies come from
 #      package-lock.json (integrity-checked) in a separate phase: network on, npm ci only, a
 #      fresh named volume and nothing else mounted; the hosts it contacted are logged; the volume
@@ -98,11 +98,14 @@ grep -oE "https?://[^/ ]+" "$WORK/phase1-fetches.txt" | sort -u > "$WORK/phase1.
 sed 's/^/        phase 1 contacted /' "$WORK/phase1.hosts"
 # The versions run.json records are the installed packages' own, never literals.
 VERSIONS="$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 -v "$PHASE1_VOL":/deps:ro "$NODE_IMAGE" \
-  node -p "['@owf/mdoc', '@peculiar/x509'].map((p) => require('/deps/node_modules/' + p + '/package.json').version).join(' ')")"
-read -r OWF_MDOC PECULIAR_X509 <<<"$VERSIONS"
-[[ "$OWF_MDOC $PECULIAR_X509" == "$VERSIONS" && "$OWF_MDOC" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$PECULIAR_X509" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+  node -p "['@owf/mdoc', '@peculiar/x509', '@noble/curves', '@noble/hashes', 'jose'].map((p) => require('/deps/node_modules/' + p + '/package.json').version).join(' ')")"
+read -r OWF_MDOC PECULIAR_X509 NOBLE_CURVES NOBLE_HASHES JOSE <<<"$VERSIONS"
+[[ "$OWF_MDOC $PECULIAR_X509 $NOBLE_CURVES $NOBLE_HASHES $JOSE" == "$VERSIONS" ]] \
   || { echo "the installed versions unread: '$VERSIONS'" >&2; exit 1; }
-echo "        @owf/mdoc $OWF_MDOC and @peculiar/x509 $PECULIAR_X509 installed"
+for v in $VERSIONS; do
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the installed versions unread: '$VERSIONS'" >&2; exit 1; }
+done
+echo "        @owf/mdoc $OWF_MDOC, @peculiar/x509 $PECULIAR_X509, @noble/curves $NOBLE_CURVES, @noble/hashes $NOBLE_HASHES and jose $JOSE installed"
 # Phase 2: the volume read-only; the script beside a link to its node_modules, in a tmpfs.
 owf() {  # $1 the witness script, $2 its output
   docker run --rm --network none --read-only --tmpfs /w --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 -v "$PHASE1_VOL":/deps:ro -v "$1":/s/witness_owf.mjs:ro -v "$MDOC":/captures:ro -v "$WORK/inputs":/inputs:ro -v "$WORK/jobs.json":/in/jobs.json:ro "$NODE_IMAGE" \
@@ -125,13 +128,15 @@ done
 for w in eu owf; do sed -n 's/^WITNESS //p' "$WORK/$w.out" > "$RESULTS/$w.jsonl"; done
 cp "$WORK/jobs.json" "$WORK/inputs/unrelated-root.pem" "$WORK/phase1-fetches.txt" "$RESULTS/"
 write_run() {  # $1 the tests the witness mutation failed ("pending" before it ran)
-  "$PYTHON" -I - "$RESULTS/run.json" "$WORK/phase1.hosts" "$EU_IMAGE" "$EU_COMMIT" "$JDK_IMAGE" "$NODE_IMAGE" "$KOTLINC_SHA256" "$(docker version --format '{{.Server.Version}}')" "$1" "$OWF_MDOC" "$PECULIAR_X509" <<'EOF'
+  "$PYTHON" -I - "$RESULTS/run.json" "$WORK/phase1.hosts" "$EU_IMAGE" "$EU_COMMIT" "$JDK_IMAGE" "$NODE_IMAGE" "$KOTLINC_SHA256" "$(docker version --format '{{.Server.Version}}')" "$1" "$OWF_MDOC" "$PECULIAR_X509" "$NOBLE_CURVES" "$NOBLE_HASHES" "$JOSE" <<'EOF'
 import datetime, json, sys
-out, hosts, eu_image, eu_commit, jdk, node, kotlinc, docker, mutation, owf_mdoc, peculiar_x509 = sys.argv[1:]
+out, hosts, eu_image, eu_commit, jdk, node, kotlinc, docker, mutation, owf_mdoc, peculiar_x509, noble_curves, \
+    noble_hashes, jose = sys.argv[1:]
 json.dump({
     "ran_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "eu_image": eu_image, "eu_commit": eu_commit, "jdk_image": jdk, "node_image": node,
-    "kotlinc_sha256": kotlinc, "owf_mdoc": owf_mdoc, "peculiar_x509": peculiar_x509, "owf_context_commit": "0666f743e7fccab8ac97ce92191055e12d745ebb",
+    "kotlinc_sha256": kotlinc, "owf_mdoc": owf_mdoc, "peculiar_x509": peculiar_x509,
+    "noble_curves": noble_curves, "noble_hashes": noble_hashes, "jose": jose, "owf_context_commit": "0666f743e7fccab8ac97ce92191055e12d745ebb",
     "network": "none", "docker": docker,
     "phase1_hosts": sorted({h.split("://", 1)[1] for h in open(hosts).read().split()}),
     "owf_sign1_verify_true_fails": mutation.split(),
