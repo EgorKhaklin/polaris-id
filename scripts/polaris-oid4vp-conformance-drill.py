@@ -317,8 +317,8 @@ _STATUS_PATH = re.compile(r"/test/a/[A-Za-z0-9._-]+/statuslists/[A-Za-z0-9]+\Z")
 SUITE_PUBLIC_HOST = "localhost.emobix.co.uk"
 
 #: A Token Status List JWT's media type, named here rather than read from the package: the
-#: weekly canary runs this drill on the published release, whose `status_fetch` (1.4.0) has no
-#: constant for it.
+#: weekly canary runs this drill on the published release, and `status_fetch` has a constant
+#: for it only from 1.5.0.
 STATUS_LIST_JWT = "application/statuslist+jwt"
 
 #: The most the harness reads of one list: the size `status.decide` refuses above (2 MiB).
