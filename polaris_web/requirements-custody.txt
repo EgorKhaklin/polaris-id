@@ -8,13 +8,13 @@ asn1crypto==1.5.1 \
     --hash=sha256:13ae38502be632115abf8a24cbe5f4da52e3b5231990aff31123c805306ccb9c \
     --hash=sha256:db4e40728b728508912cbb3d44f19ce188f218e9eba635821bb4b68564f8fd67
     # via python-pkcs11
-boto3==1.44.21 \
-    --hash=sha256:4fd91567b81c77f45ef55843998a1f8a9afe1cd76b5696564911ad8ef7917803 \
-    --hash=sha256:a205e807ca85035f6984b2b10da71085e8bb0f7641e849f496bcddff9a3232a2
+boto3==1.44.22 \
+    --hash=sha256:935fa4ec62e5dba5dda81175694249275b1c06a978d510de07670051428aff1d \
+    --hash=sha256:f73f5901153695f79837f01ba36e2f59e7289bf55da489e752805940c8648278
     # via -r requirements-custody.in
-botocore==1.44.21 \
-    --hash=sha256:34ec56405f4fc3a55c26062c3cdf15dcd93b54e9fdceccbe44637560a66ae984 \
-    --hash=sha256:fef991323c5a2eb9beb64fbb90e955464596ff697aa5271edaa93e243139c354
+botocore==1.44.23 \
+    --hash=sha256:839b05f77d46b7c2fda003c7274ae55bc3751516ad6213b707abf1687c3a6f4b \
+    --hash=sha256:881ae605df66fd9e45da8c8147ca20807a553bdf253da7432321db5c51b4bac8
     # via
     #   boto3
     #   s3transfer
