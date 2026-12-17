@@ -52,12 +52,15 @@ verifier refuses a credential a list it read calls revoked, not that the command
 an ISO/IEC 18013-5 mdoc signed under the IACA root the suite serves at `/mdoc-iaca-root.pem`,
 which this reads from the suite and gives the verifier as its one trusted root. Seven modules,
 four positive and three negative (`invalid-session-transcript`, `present-revoked-credential` and
-`present-credential-on-identifier-list`), under the same two controls. The mdoc's MSO revocation
-lists ARE read by the shipped path: `mdoc_status.make_mdoc_resolver` over
-`status_fetch.fetch_status_list`, decided under the suite's IACA root. The drill supplies only the
-fetch's two seams, a TLS context that trusts the one certificate the suite serves and a connect
-that reaches the suite's own loopback address on its port and nowhere else, because the shipped
-connect refuses loopback addresses by design (`status_fetch.address_refusal`).
+`present-credential-on-identifier-list`), under the same two controls. The verifier is the one
+`serve --format mso_mdoc --mdoc-status` builds: a real serve command line, parsed by the command's
+parser, turned into a verifier by the helpers serve calls (`_mdoc_status_options`,
+`verifier_from`). So the mdoc's MSO revocation lists ARE read by the shipped path:
+`mdoc_status.make_mdoc_resolver` over `status_fetch.fetch_status_list`, decided under the suite's
+IACA root. The drill supplies only the fetch's two seams, a TLS context that trusts the one
+certificate the suite serves and a connect that reaches the suite's own loopback address on its
+port and nowhere else, because the shipped connect refuses loopback addresses by design
+(`status_fetch.address_refusal`).
 """
 import argparse
 import json
@@ -145,9 +148,74 @@ MDL_DOCTYPE = "org.iso.18013.5.1.mDL"
 MDL_NAMESPACE = "org.iso.18013.5.1"
 MDL_CLAIMS = [[MDL_NAMESPACE, "family_name"], [MDL_NAMESPACE, "given_name"]]
 
+#: The drill's own calls to the suite's API. Unverified unless --suite-ca is given (main turns the
+#: checks on then); the iso_mdl status fetch never uses this context (suite_status_fetch).
 _CTX = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 _CTX.check_hostname = False
 _CTX.verify_mode = ssl.CERT_NONE
+
+#: Each certificate error the iso_mdl status fetch met; one stops the run at the module it was in.
+CERT_ERRORS = []
+
+#: What the run saw, in order: ("fetch", uri, media type, bytes) for each status list the shipped
+#: fetch returned, ("verdict", HTTP status, verdict) for each answer the listener gave. A module's
+#: decisive trace is the part it added.
+TRACE = []
+
+
+def decisive(module, seen):
+    """(clean, lines): the decisive status trace of one iso_mdl module, from what it added to
+    TRACE. Clean only when the one verdict is what the module is there to show and the fetches
+    are the ones it rests on: a revoked mdoc refused 400 revoked on its list, fetched from the
+    MSO's URI in that mechanism's media type and checked fresh; a current one accepted 200 on a
+    checked, fresh 0 fetched the same way, or on an MSO that names no list with nothing fetched;
+    a broken session transcript refused with no list read."""
+    from polaris_oid4vp import status_fetch
+    media = {"status_list": status_fetch.STATUS_LIST_CWT,
+             "identifier_list": status_fetch.IDENTIFIER_LIST_CWT}
+    fetches = [entry for entry in seen if entry[0] == "fetch"]
+    verdicts = [entry for entry in seen if entry[0] == "verdict" and entry[2] is not None]
+    lines = ["GET %s  Accept: %s  -> %d bytes" % entry[1:] for entry in fetches]
+    for _, status, verdict in verdicts:
+        rev = verdict.revocation if isinstance(verdict.revocation, dict) else {}
+        lines.append("<- %d %s  revocation %s, %s, status %s, fresh %s, stale %s"
+                     % (status, verdict.code or "authentic", rev.get("state"), rev.get("mechanism"),
+                        rev.get("status"), rev.get("fresh"), rev.get("stale")))
+    if len(verdicts) != 1:
+        return False, lines + ["one verdict expected, %d seen" % len(verdicts)]
+    _, status, verdict = verdicts[0]
+    rev = verdict.revocation if isinstance(verdict.revocation, dict) else {}
+    on_its_list = bool(fetches) and all(uri == rev.get("uri") and accept == media.get(rev.get("mechanism"))
+                                        for _, uri, accept, _ in fetches)
+    checked_fresh = (rev.get("state") == "checked" and rev.get("fresh") is True
+                     and rev.get("stale") is False)
+    no_list = rev.get("state") == "no_status_claim" and not fetches
+    short = module.replace("oid4vp-1final-verifier-", "")
+    if short == "invalid-session-transcript":
+        clean = status == 400 and not verdict.authentic and not fetches
+    elif short in ("present-revoked-credential", "present-credential-on-identifier-list"):
+        clean = (status == 400 and verdict.code == "revoked" and on_its_list and checked_fresh
+                 and rev.get("mechanism") == ("status_list" if short == "present-revoked-credential"
+                                              else "identifier_list")
+                 and rev.get("status") not in (None, 0))
+    elif short == "present-credential-without-status":
+        clean = status == 200 and verdict.authentic and no_list
+    else:
+        clean = status == 200 and verdict.authentic and (
+            no_list or (on_its_list and checked_fresh and rev.get("status") == 0))
+    return clean, lines
+
+
+def _tls_failure(exc):
+    """True when `exc`, or an error it wraps (urllib's `reason`, a cause or a context), is a TLS
+    error: a certificate that did not verify, or a name it does not carry."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, ssl.SSLError) or isinstance(getattr(exc, "reason", None), ssl.SSLError):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -271,23 +339,25 @@ def harness_status_resolver(suite, issuer_jwk):
     return S.make_resolver(authority, fetch)
 
 
-def suite_status_fetch(suite):
+def suite_status_fetch(suite, cafile):
     """The SHIPPED `fetch_status_list`, given the two seams it exposes for a listener on this
-    machine, for the suite's MSO revocation lists: `context` trusts exactly the certificate the
-    suite serves (read once, here, and pinned; partial-chain, no name check, since the suite's own
-    name for itself is not this machine's), and `connect` reaches the suite's port on a loopback
-    address only. Everything else is the product's: https only, the Accept header per mechanism, no
-    redirect, the size and time limits."""
+    machine, for the suite's MSO revocation lists: `context` trusts only the CA in `cafile`
+    (--suite-ca, the CA the local suite's TLS was provisioned under), with the default checks,
+    the host name the status URI names among them, and `connect` reaches the suite's port on a
+    loopback address only. Nothing is read from the server to decide what to trust. Everything
+    else is the product's: https only, the Accept header per mechanism, no redirect, the size and
+    time limits. A certificate error is recorded in CERT_ERRORS, and the run stops at that module.
+    The iso_mdl run puts what this returns in place of `status_fetch.fetch_status_list`, which the
+    command's resolver looks up at each call, so the shipped function is bound here, before that."""
     import ipaddress
     import socket
     from polaris_oid4vp import status_fetch
+    shipped = status_fetch.fetch_status_list
 
     where = urllib.parse.urlsplit(suite)
     port = where.port or 443
-    pem = ssl.get_server_certificate((where.hostname, port))
-    context = ssl.create_default_context(cadata=pem)
-    context.check_hostname = False
-    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    context = ssl.create_default_context(cafile=cafile)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
 
     # The suite writes its BASE_URL host into each status URI (docker-compose-prebuilt.yml's
     # default, which need not resolve on this machine); the drill reaches the suite at --suite.
@@ -307,10 +377,17 @@ def suite_status_fetch(suite):
                 return sock
         raise ValueError("DRILL connect: %s resolves to no loopback address" % where.hostname)
 
-    def fetch(uri, accept):
-        body = status_fetch.fetch_status_list(uri, accept=accept, context=context, connect=connect)
-        print("  status fetch (shipped, drill seams) %s [%s] -> %d bytes" % (uri, accept, len(body)),
-              flush=True)
+    def fetch(uri, accept=status_fetch.STATUS_LIST_JWT):
+        try:
+            body = shipped(uri, accept=accept, context=context, connect=connect)
+        except Exception as exc:
+            if _tls_failure(exc):
+                CERT_ERRORS.append("%s: %s" % (uri, exc))
+                print("  DRILL STOP: a certificate error fetching %s: %s" % (uri, exc), flush=True)
+            raise
+        print("  status fetch (shipped, drill seams, TLS verified under --suite-ca) %s [%s] -> %d bytes"
+              % (uri, accept, len(body)), flush=True)
+        TRACE.append(("fetch", uri, accept, len(body)))
         return body
 
     return fetch
@@ -486,7 +563,20 @@ def main() -> int:
                     help="run every module inside ONE plan, one at a time, waiting for each to "
                          "finish (and for the screenshot on the five positive ones); no "
                          "negative controls, so the account holds only the plan to publish")
+    ap.add_argument("--suite-ca", default=None, metavar="PEM",
+                    help="the CA the suite's TLS certificate was provisioned under: the drill's "
+                         "calls to the suite and the iso_mdl status fetch trust it alone, with "
+                         "the host name checked (required with --credential-format iso_mdl)")
     args = ap.parse_args()
+    if args.credential_format == "iso_mdl" and not args.suite_ca:
+        print("--credential-format iso_mdl needs --suite-ca: the status lists are fetched over TLS "
+              "verified under the CA the suite was provisioned with, and nothing else is trusted",
+              file=sys.stderr)
+        return 2
+    if args.suite_ca:
+        global _CTX
+        _CTX = ssl.create_default_context(cafile=args.suite_ca)
+        _CTX.minimum_version = ssl.TLSVersion.TLSv1_2
 
     workdir = pathlib.Path(args.workdir)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -504,32 +594,51 @@ def main() -> int:
     negative = [m for m, needs_screenshot in all_modules if not needs_screenshot]
 
     if fmt == "iso_mdl":
-        try:
-            from polaris_oid4vp.mdoc import IacaRoot
-        except ImportError:
-            print("this polaris_oid4vp has no mdoc verifier, so there is nothing to run the "
-                  "iso_mdl modules against", file=sys.stderr)
-            return 2
+        # The verifier `serve --format mso_mdoc --mdoc-status` builds: a real serve command line,
+        # parsed by the command's own parser, turned into a verifier by the helpers serve calls.
         # The suite signs its mdocs itself; the signing JWK below is for SD-JWT VC alone.
-        from polaris_oid4vp.mdoc_status import make_mdoc_resolver
-        trust = {"credential_format": "mso_mdoc", "doctype_value": MDL_DOCTYPE,
-                 "iaca_roots": [IacaRoot(suite_iaca_root(args.suite), [MDL_DOCTYPE])],
-                 "claims": MDL_CLAIMS,
-                 "mdoc_status_resolver": make_mdoc_resolver(fetch=suite_status_fetch(args.suite))}
+        try:
+            from polaris_oid4vp.cli import (MDOC_FORMAT, _load_iaca_roots, _mdoc_status_options,
+                                            _parser, parse_claim, verifier_from)
+        except ImportError:
+            print("this polaris_oid4vp's serve has no --mdoc-status, so the iso_mdl modules would "
+                  "not meet the path a hosted run takes", file=sys.stderr)
+            return 2
+        from polaris_oid4vp import status_fetch
+        root = workdir / "suite-iaca-root.pem"
+        root.write_bytes(suite_iaca_root(args.suite))
+        command = ["serve", "--pki", str(workdir), "--host", HOST, "--port", str(PORT),
+                   "--format", MDOC_FORMAT, "--experimental", "--doctype", MDL_DOCTYPE,
+                   "--iaca-root", str(root), "--mdoc-status"]
+        command += [word for claim in MDL_CLAIMS for word in ("--claim", json.dumps(claim))]
+        command += ["--public-base-url", PUBLIC_ORIGIN] if PUBLIC_ORIGIN else []
+        served = _parser().parse_args(command)
+        # The network seams only: the shipped fetch, which the shipped resolver looks up at each
+        # call, is given a TLS context trusting --suite-ca alone and a connect to its loopback port.
+        status_fetch.fetch_status_list = suite_status_fetch(args.suite, args.suite_ca)
+        mdoc_status_resolver, require_status, _ = _mdoc_status_options(served)
+        verifier = verifier_from(
+            workdir, served.host, served.port, public_base_url=served.public_base_url,
+            claims=[parse_claim(c, MDOC_FORMAT) for c in served.claim],
+            credential_format=MDOC_FORMAT, doctype_value=served.doctype,
+            iaca_roots=_load_iaca_roots(served.iaca_root, [served.doctype]),
+            mdoc_status_resolver=mdoc_status_resolver, require_status=require_status)
         print("format     iso_mdl: docType %s, trusting the root at %s/mdoc-iaca-root.pem"
               % (MDL_DOCTYPE, args.suite))
-        print("status     shipped mdoc_status resolver and fetch_status_list; the drill supplies "
-              "its TLS context (the suite's served certificate, pinned) and a loopback connect")
+        print("command    polaris-oid4vp %s" % " ".join(command[:1] + command[3:]))
+        print("status     serve --mdoc-status: the command's resolver and fetch_status_list; the "
+              "drill supplies the fetch's TLS context (the CA at %s alone, host names checked) and "
+              "a loopback connect" % args.suite_ca)
     else:
         trust = {"issuer_jwks": [{k: v for k, v in issuer_jwk.items() if k != "d"}],
                  "status_resolver": harness_status_resolver(args.suite, issuer_jwk)}
         print("status     HARNESS resolver: the suite's lists, granted to the credential signing "
               "JWK, fetched from %s only; not the shipped --status-anchor path" % args.suite)
-    verifier = Verifier(
-        client_cert_pem=pki["leaf_pem"], client_key_pem=pki["leaf_key_pem"],
-        request_uri=(PUBLIC_ORIGIN or "https://%s:%d" % (HOST, PORT)) + "/request.jwt",
-        response_uri=(PUBLIC_ORIGIN or "https://%s:%d" % (HOST, PORT)) + "/response",
-        **trust)
+        verifier = Verifier(
+            client_cert_pem=pki["leaf_pem"], client_key_pem=pki["leaf_key_pem"],
+            request_uri=(PUBLIC_ORIGIN or "https://%s:%d" % (HOST, PORT)) + "/request.jwt",
+            response_uri=(PUBLIC_ORIGIN or "https://%s:%d" % (HOST, PORT)) + "/response",
+            **trust)
     # The five positive modules end by asking a human to "upload a screenshot showing
     # that the verifier successfully verified the presented credential (for example, a
     # page displaying the credential contents)" -- OID4VP-1FINAL-8.2. A verifier that
@@ -537,6 +646,7 @@ def main() -> int:
     # here: the line the shipped `polaris-oid4vp serve` prints, then the claims and the
     # verdict's revocation state.
     def _show(status, body, verdict):
+        TRACE.append(("verdict", status, verdict))
         if verdict and verdict.authentic:
             print("\n  ================ VERIFIER: PRESENTATION ACCEPTED ================")
             print("  <- %d authentic" % status)
@@ -582,6 +692,11 @@ def main() -> int:
         for module, needs_screenshot in modules:
             test_id, tally, failures = run_module(args.suite, verifier, config, module, plan_id,
                                                   credential_format=fmt)
+            if CERT_ERRORS:
+                print("== STOP: a status list was fetched over TLS that did not verify under "
+                      "--suite-ca (%s) ==" % CERT_ERRORS[0], file=sys.stderr)
+                _stop(httpd)
+                return 1
             status, result = wait_finished(args.suite, test_id, needs_screenshot)
             final.append((module, status, result))
             print("  %-32s %s / %s" % (module.replace("oid4vp-1final-verifier-", ""),
@@ -599,9 +714,22 @@ def main() -> int:
         return 0 if not bad else 1
     rows, not_clean = [], []
     for module, needs_screenshot in modules:
+        mark = len(TRACE)
         _, tally, failures = run_module(args.suite, verifier, config, module,
                                         credential_format=fmt)
+        if CERT_ERRORS:
+            print("== STOP: a status list was fetched over TLS that did not verify under "
+                  "--suite-ca (%s) ==" % CERT_ERRORS[0], file=sys.stderr)
+            _stop(httpd)
+            return 1
         verdict, clean = outcome(tally, needs_screenshot)
+        if fmt == "iso_mdl":
+            # The suite's tally says what the suite saw; the trace says what the verifier did,
+            # and a module is clean only when both are.
+            shown, trace = decisive(module, TRACE[mark:])
+            if not shown:
+                verdict, clean = "%s; TRACE NOT DECISIVE" % verdict, False
+            failures = ["trace  %s" % line for line in trace] + list(failures)
         if not clean:
             not_clean.append(module)
         rows.append((module, needs_screenshot, tally, failures))
@@ -609,7 +737,8 @@ def main() -> int:
         print("  %-32s %-38s %s" % (short, verdict,
                                     "warn %d" % tally.get("WARNING", 0)
                                     if tally.get("WARNING") else ""))
-        for line in failures[:3]:
+        traced = [line for line in failures if line.startswith("trace  ")]
+        for line in traced + [line for line in failures if line not in traced][:3]:
             print("      %s" % line)
 
     # The negative control. Without it, a suite that stopped sending anything and a verifier
