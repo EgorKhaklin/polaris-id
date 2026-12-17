@@ -53,7 +53,7 @@ provenance to the index and an SPDX SBOM to each architecture's image, at the re
 signature shows that workflow, run on `main` in `EgorKhaklin/polaris-id`, signed the digest; the
 provenance states that it built it.
 
-Pull by digest, never by tag alone. Use cosign 3 or later.
+Pull by digest, never by tag alone. Use cosign 3.1.6 or later.
 
 ```bash
 IMAGE=ghcr.io/egorkhaklin/polaris-oid4vp

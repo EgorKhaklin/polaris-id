@@ -313,9 +313,9 @@ psycopg-binary==3.3.6 \
     # via
     #   -r requirements-patroni.in
     #   psycopg
-py-consul==1.8.0 \
-    --hash=sha256:242f45d66c97224ecd04ba1dd4eb71053ed5a38dc7bb9b9387d2a882f7352d59 \
-    --hash=sha256:ed9ab0adb335d33ea84f7622f372411f8e288bb09aee5e7632264d28d285a52c
+py-consul==1.9.0 \
+    --hash=sha256:223c51420aeccb5471c9ff18397b5781c0ecacc1e97937d0a4405e87b3cbc7b9 \
+    --hash=sha256:741ce82cd818a8c26962e58714b30ce549f797281014c118357a11141929629e
     # via
     #   -r requirements-patroni.in
     #   patroni

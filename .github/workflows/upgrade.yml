@@ -60,6 +60,9 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: Docker's containerd image store, as a clean install of Docker Engine 29 has it
         run: |
           set -e
