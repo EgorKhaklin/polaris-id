@@ -652,7 +652,11 @@ polaris-oid4vp serve --pki ./pki --port 9443 --experimental --format mso_mdoc \
 - `serve --mdoc-status` reads those lists with `make_mdoc_resolver()`, and takes
   `--require-status` and `--status-max-age SECONDS`. Without it, `serve --format mso_mdoc` reads
   no list, so a document whose MSO names one is refused as `status_required`; the startup line
-  says which.
+  says which. `serve --age-check --mdoc-status` reads them the same way, with `--status-max-age`;
+  the page then connects to the host each list names, once per document whose MSO names one, and
+  sends a GET of the URI the MSO names, with the list's media type and no element, response bytes
+  or device key. Without it the age page makes no connection, and such a document could not be
+  checked.
 
 ## Conformance run
 
@@ -682,7 +686,7 @@ cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verif
     test_annex_c test_age_page
 ```
 
-- 1430 tests in eleven files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
+- 1434 tests in eleven files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
   OpenID Foundation suite's wallet (Nimbus JOSE), so this package's ECDH-ES, KDF, AAD binding and
   digests are checked against an independent implementation.
 - `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 465 refusals accept and requires a

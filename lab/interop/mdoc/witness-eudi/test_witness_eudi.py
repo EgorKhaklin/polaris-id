@@ -503,10 +503,14 @@ class WitnessEudiTests(unittest.TestCase):
             ("owf_mdoc", "@owf/mdoc"): ((results_md, "the witness is @owf/mdoc %s**"),
                                         (results_md, "| @owf/mdoc | %s and"), (readme, "@owf/mdoc %s counts")),
             ("peculiar_x509", "@peculiar/x509"): ((results_md, "@peculiar/x509 %s's `X509ChainBuilder`"),),
+            # The witness's own crypto: its ECDSA (curves, and the hashes curves depends on) and its keys.
+            ("noble_curves", "@noble/curves"): ((results_md, "ECDSA by @noble/curves %s "),),
+            ("noble_hashes", "@noble/hashes"): ((results_md, "with @noble/hashes %s, its dependency"),),
+            ("jose", "jose"): ((results_md, "thumbprints by jose %s,"),),
         }
         for (key, pkg), said in named.items():
             pinned = lock["packages"]["node_modules/" + pkg]["version"]
-            self.assertEqual(self.meta[key], pinned, "run.json records the %s the lockfile pins" % pkg)
+            self.assertEqual(self.meta.get(key), pinned, "run.json records the %s the lockfile pins" % pkg)
             for text, phrase in said:
                 self.assertIn(phrase % pinned, text)
         # The context commit run.json records is the one witness_owf.mjs and results.md name.

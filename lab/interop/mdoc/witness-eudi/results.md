@@ -185,10 +185,11 @@ The `verify_mdoc.py` and record mutations ran on an export, which was discarded 
 | EU verifier image | `ghcr.io/eu-digital-identity-wallet/eudi-srv-verifier-endpoint@sha256:b56390f2078f9ce705f2b20db86fdd52297c0a587dd4110c82f173c223a3a07f`, tag v0.12.0. The digest was read anonymously from ghcr.io; the image's `org.opencontainers.image.revision` is `19537e72a633b25c94b7450bf582760f52ab2cc9`. The image is linux/amd64. |
 | Kotlin compiler | kotlin-compiler-2.4.0.zip, SHA-256 `ba1b9e6eb6ddc3275079224f2e9ea4a2b02eef7d59ce2d38404f04b22613c20a` (as the release publishes it), run in `gradle:8.14.3-jdk21@sha256:21bd311e...` with no network |
 | @owf/mdoc | 0.9.3 and its dependencies, `npm ci` from `package-lock.json` (npm integrity per package), run in `node:22-alpine@sha256:0a7108bf...` |
+| The witness's crypto | ECDSA by @noble/curves 2.5.0 (with @noble/hashes 2.5.0, its dependency), public keys and thumbprints by jose 6.3.1, both imported by `witness_owf.mjs`; `results/run.json` records the installed versions |
 | Network | Every witness container runs with `--network none`, a read-only root and read-only mounts of the captures. Only the dependency phase had a network: `npm ci` from the lockfile, a fresh named volume, nothing else mounted, and the volume deleted after. Its fetch log is `results/phase1-fetches.txt`: 69 fetch lines, for 43 distinct URLs, all from registry.npmjs.org. |
 | Credentials | `DOCKER_CONFIG` is a fresh directory whose `config.json` is `{"auths":{"polaris.invalid":{}}}`, written before any docker command; images are pulled anonymously |
 | Instant | each capture's `captured-at.txt`, except the validity controls, which set it; it drives the validity clocks and the PKIX date |
-| Run | Docker 29.9.2, macOS arm64; `results/run.json` |
+| Run | Docker 29.10.1, macOS arm64; `results/run.json` |
 
 Commands:
 

@@ -138,7 +138,8 @@ class AgeVerifier(Verifier):
     `new_request` refuses."""
 
     def __init__(self, *, age, roots, client_cert_pem, client_key_pem, request_uri, response_uri,
-                 request_ttl_seconds=DEFAULT_REQUEST_TTL_SECONDS, dc_api_client_metadata=None):
+                 request_ttl_seconds=DEFAULT_REQUEST_TTL_SECONDS, dc_api_client_metadata=None,
+                 mdoc_status_resolver=None):
         self.age = _age(age)
         roots = list(roots) if isinstance(roots, (list, tuple)) else None
         if not roots or not all(isinstance(root, AgeRoot) for root in roots):
@@ -157,7 +158,8 @@ class AgeVerifier(Verifier):
                          doctype_value=doctypes[0], claims=[[AGE_DOCTYPES[doctypes[0]], self.age_element]],
                          iaca_roots=[root.iaca_root for root in roots],
                          credential_query_id=QUERY_IDS[doctypes[0]], redirect=False,
-                         dc_api_client_metadata=dc_api_client_metadata)
+                         dc_api_client_metadata=dc_api_client_metadata,
+                         mdoc_status_resolver=mdoc_status_resolver)
 
     def new_request(self, *args, **kwargs):
         raise ValueError("the age page makes its requests over the Digital Credentials API only")
@@ -211,7 +213,8 @@ class AgeVerifier(Verifier):
             origin=session.origin, nonce=session.nonce,
             jwk_thumbprint=mdoc.jwk_thumbprint(_encryption_jwk(session.enc_key, session.kid)))
         verdict, elements = mdoc.judge_device_response(device_response, session_transcript=transcript,
-                                                       iaca_roots=self.iaca_roots, doctype=doctype)
+                                                       iaca_roots=self.iaca_roots, doctype=doctype,
+                                                       status_resolver=self.mdoc_status_resolver)
         if not verdict.authentic:
             return verdict
         refusal = mdoc_query_refusal([(path, None)], elements)
@@ -220,9 +223,10 @@ class AgeVerifier(Verifier):
         if type(elements[path]) is not bool:
             return Verdict(False, "claims", "the presentation discloses %s/%s with a value that is not a "
                                             "boolean" % path)
-        # The page reads no status list, so under "required when advertised" a document whose MSO
-        # names one is refused, and one that names none is judged on what it is
-        # (`_mdoc_status_refusal`, as every mdoc path holds it).
+        # Required when advertised (`_mdoc_status_refusal`, as every mdoc path holds it): a document
+        # whose MSO names a list is answered only on a checked, VALID, fresh status, which only
+        # `mdoc_status_resolver` (serve's --mdoc-status) can establish; one that names none is
+        # judged on what it is.
         refusal = _mdoc_status_refusal(verdict.revocation, False)
         return verdict if refusal is None else refusal
 
