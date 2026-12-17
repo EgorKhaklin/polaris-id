@@ -200,6 +200,11 @@ VERIFICATION = [
       "bash -n lab/interop/altid/witness.sh",
       "lab/interop/altid/witness.sh if a vector, witness_jobs.py or a witness changed"],
      "the AltID lab moved: Appendix D's checks, its vectors, the tunnel runner and the witness table"),
+    (r"^lab/interop/multipaz/probe/",
+     ["python3 -m unittest lab/interop/multipaz/probe/test_verify_probe.py",
+      "bash -n lab/interop/multipaz/probe/run.sh",
+      "lab/interop/multipaz/probe/run.sh if Probe.kt, the build or verify_probe.py changed"],
+     "the Multipaz ML-DSA-65 probe moved (record 027): the header checks, and the probe end to end"),
     (r"^lab/interop/oid4vcgo/",
      ["python3 -m unittest lab/interop/oid4vcgo/test_wallet_inputs.py",
       "bash -n lab/interop/oid4vcgo/run.sh"],
@@ -517,6 +522,8 @@ UNSHARDED_SUITES = {
     "lab/interop/mdoc/witness-eudi": ["test_witness_eudi"],
     "lab/interop/mdoc/witness-oid4vcgo": ["test_check", "test_agree"],
     "lab/interop/mdoc": ["test_verify_mdoc", "test_capture_shim"],
+    # Needs liboqs at OQS_INSTALL_PATH (an absolute path) and cryptography with ML-DSA-65.
+    "lab/interop/multipaz/probe": ["test_verify_probe"],
     # pytest, not unittest, and the card suite is a directory discovery. Named so the
     # coverage check can see them; run them with the commands CI uses.
     "polaris_zk/witness2": ["test_witness2"],
@@ -560,6 +567,7 @@ UNSHARDED_RUNNERS = {
     "lab/interop/mdoc/witness-eudi": ("unittest", None),
     "lab/interop/mdoc/witness-oid4vcgo": ("unittest", None),
     "lab/interop/mdoc":         ("unittest", None),
+    "lab/interop/multipaz/probe": ("unittest", None),
     "polaris_zk/witness2":      ("pytest-file", None),
     ".":                        ("mixed", None),
 }

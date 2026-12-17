@@ -73,7 +73,7 @@ NOT_YET_HARDENED = (
 )
 
 # Starts and compose services the test reads in lab/interop (shell, Python and compose together).
-EXPECTED_STARTS = 55  # 51 shell starts (four of them inside $(...) in altid and mdoc) and 4 compose services, measured
+EXPECTED_STARTS = 57  # 53 shell starts (four of them inside $(...) in altid and mdoc) and 4 compose services, measured
 
 VERIFIER_KEY_FILES = ("client-key", "tls-key", "anchor-key")
 VERIFIER_PKI_DIRS = ("pki", "other-pki")

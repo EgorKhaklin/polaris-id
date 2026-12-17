@@ -3378,6 +3378,13 @@ jobs:
           # Runs SecondWitnessTests (skips unless BOTH libs present — they are here).
           python -m unittest test_pqc_signing -v
 
+      # lab/interop/multipaz/probe (record 027): the probe's verifier takes the algorithm from the
+      # key, never from the header, under each witness (liboqs and OpenSSL for ML-DSA-65,
+      # cryptography for ES256). OQS_INSTALL_PATH names the liboqs the steps above built
+      # (liboqs-python's default location); the test refuses to run without it.
+      - name: The Multipaz probe's verifier refuses a mislabelled signature (lab/interop/multipaz/probe/test_verify_probe.py)
+        run: OQS_INSTALL_PATH="$HOME/_oqs" python -m unittest lab/interop/multipaz/probe/test_verify_probe.py
+
       # v9.274 (roadmap P-E1) — the DETACHED verifier a relying party runs with no
       # Polaris code and no database. --selftest does a live ML-DSA-65 round-trip
       # (genuine pack verifies; a flipped signature, an altered token and a wrong
