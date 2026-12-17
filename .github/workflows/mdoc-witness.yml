@@ -56,6 +56,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
