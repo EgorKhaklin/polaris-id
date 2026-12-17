@@ -65,6 +65,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # The runner's pulls go through mirror.gcr.io: a shared runner address meets Docker Hub's
+      # unauthenticated limit, which says nothing about a stranger pulling from their own. try.sh
+      # and the pinned digests are unchanged.
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: Run lab/strategy/006/try.sh
         run: bash lab/strategy/006/try.sh
 

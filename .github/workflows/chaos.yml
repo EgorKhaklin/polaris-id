@@ -41,6 +41,9 @@ jobs:
           ref: ${{ github.ref }}
           persist-credentials: true
 
+      - name: Docker Hub pulls through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh)
+        run: bash scripts/ci-docker-hub-mirror.sh
+
       - name: Build the production images
         run: bash scripts/polaris-image-build.sh --stack prod
 
