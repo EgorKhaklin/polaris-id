@@ -3962,6 +3962,44 @@ def test_release_images_signed_check_discriminates(tmp_path):
            "must FAIL when the runbook accepts a signature made from any ref")
     broken(doc, "--signer-workflow EgorKhaklin/polaris-id/.github/workflows/release-images.yml",
            "--repo-only", "must FAIL when the attestation check is not bound to the workflow")
+    # GHSA-8984-84r5-8mvx: every cosign the workflow installs is 3.1.6 or later, compared as a
+    # version, on each of the three installer steps (the installer's own default is 3.1.5).
+    pin = "        with:\n          cosign-release: v3.1.6\n"
+    installer = "      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n"
+    assert good[wf].count(installer + pin) == 3, \
+        "the fixture drifted: release-images.yml no longer has three installer steps naming v3.1.6"
+
+    def on_one_step(new, why, level="FAIL"):
+        wf.write_text(good[wf].replace(installer + pin, new, 1))
+        got = checks.check_release_images_signed(tmp_path)[0]
+        wf.write_text(good[wf])
+        assert got.level == level, f"{why}: {got.message}"
+        if level == "FAIL":
+            assert "cosign" in got.message and "3.1.6" in got.message, f"{why}, naming 3.1.6: {got.message}"
+
+    on_one_step(installer, "must FAIL when one installer step names no cosign-release")
+    on_one_step(installer + pin.replace("v3.1.6", "v3.1.5"), "must FAIL when one step installs cosign 3.1.5")
+    on_one_step(installer + pin.replace("v3.1.6", "v3.0.10"), "must FAIL when one step installs cosign 3.0.10")
+    on_one_step(installer + pin.replace("cosign-release", "install-dir"),
+                "must FAIL when the step's input is not cosign-release")
+    on_one_step("", "must FAIL when a job runs cosign without installing it")
+    on_one_step(installer + "        cosign-release: v3.1.6\n", "must FAIL when the step has no with:")
+    # The installer reads only its inputs: a cosign-release anywhere else in the step leaves it
+    # installing its default.
+    on_one_step(installer + "        with:\n          install-dir: /tmp/cosign\n"
+                "        env:\n          cosign-release: v3.1.6\n",
+                "must FAIL when cosign-release sits under the step's env:, not its with:")
+    on_one_step(installer + "        with:\n          install-dir: |\n            cosign-release: v3.1.6\n",
+                "must FAIL when cosign-release is only text inside another input's value")
+    on_one_step(installer + pin + "          cosign-release: v3.1.5\n",
+                "must FAIL when cosign-release is given twice under with:")
+    on_one_step(installer + "        with:\n          install-dir: /tmp/cosign\n          cosign-release: v3.1.6\n",
+                "must PASS when cosign-release is one of several inputs", level="OK")
+    on_one_step(installer + pin.replace("v3.1.6", "v3.1.10"),
+                "must PASS on cosign 3.1.10, which a string comparison would call older than 3.1.6",
+                level="OK")
+    on_one_step(installer + pin.replace("v3.1.6", "v3.10.0"), "must PASS on cosign 3.10.0", level="OK")
+    on_one_step(installer + pin.replace("v3.1.6", "'v4.0.0'"), "must PASS on a quoted v4.0.0", level="OK")
 
 
 _OID4VP_IMAGE_RELEASE_FILES = (".github/workflows/release-oid4vp-image.yml",
@@ -4239,6 +4277,14 @@ def test_oid4vp_image_release_signed_check_discriminates(tmp_path):
                     "          outputs:")
     broken(wf, push_context, push_context.replace("context: packages/polaris-oid4vp/image", "context: ."),
            "must FAIL when the push builds another context than the one drilled", gate_reason)
+    # GHSA-8984-84r5-8mvx, through the shared core: each of its two installer steps names v3.1.6.
+    pin = "        with:\n          cosign-release: v3.1.6\n"
+    assert (tmp_path / wf).read_text().count(pin) == 2, \
+        "the fixture drifted: release-oid4vp-image.yml no longer names v3.1.6 on its two installer steps"
+    edited(wf, lambda text: text.replace(pin, "", 1),
+           "must FAIL when one installer step names no cosign-release", "GHSA-8984-84r5-8mvx")
+    edited(wf, lambda text: text[::-1].replace(pin[::-1], pin.replace("v3.1.6", "v3.1.5")[::-1], 1)[::-1],
+           "must FAIL when the last installer step installs cosign 3.1.5", "v3.1.5")
 
 
 def test_oid4vp_image_is_the_released_package_check_discriminates(tmp_path):
