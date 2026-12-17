@@ -715,7 +715,7 @@ cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verif
   address, the name resolved within the total too, and its total over the whole exchange;
   and digest structure inside a claim no disclosure may supply, found at every depth and in an
   array element, an empty `_sd` included, in those claims alone, the shallowest named first),
-  each of which a test must catch (all 136 are; measured 2026-11-21;
+  each of which a test must catch (all 226 are; measured 2026-12-17;
   CI runs it on every push).
 - Held-out boundary mutations (off-by-one windows, header binding, listener routing) each have a
   dedicated test class.
