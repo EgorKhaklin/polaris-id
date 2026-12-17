@@ -4,6 +4,9 @@
 admitted by this record and only as far as it says (steps 1 to 3 below).
 **State: OPEN.** Nothing is built. The falsifier comes first, because everything else in this record is argued
 against it.
+**Amended 2026-12-17:** step 3 before step 2, with an import path; Multipaz after vetting; the two
+`direct_post.jwt` profiles admitted, the `dc_api.jwt` profiles pending the owner's decision on a phone app; lab
+only.
 
 ## The falsifier, first
 
@@ -142,3 +145,54 @@ Criteria (a) to (d), at the top of this record.
 Adopted for steps 1 to 3. The threat model and the library vetting come before any engine code. Each product change
 is its own pull request with its test, the mutation that shows the test detects the change's absence, the gate, and a
 hostile review.
+
+## Amendment, 2026-12-17: presentation before receipt, and the library
+
+1. **Order.** Step 3 (OpenID4VP presentation under HAIP) comes before step 2 (OpenID4VCI receipt under HAIP). Step 2's
+   exit is unchanged and follows step 3. The wallet's credentials for step 3 enter by an import path: the engine's
+   custody generates the holder key, a lab issuer under an anchor made for each run binds a credential to that public
+   key (the SD-JWT VC `cnf.jwk`, the mdoc MSO device key), and the engine imports it under section 1's rules (two
+   issuer witnesses before anything is stored), and only when the bound key is one this store generated. The import
+   path is a provisioning boundary, not receipt, and is never described as receipt.
+
+   Why: falsifier (b) binds, and receipt gates nothing the wallet plan checks. The Foundation's OpenID4VP wallet plan
+   trusts the presented credential's issuer by configuration, read in the conformance suite at commit
+   `62da7473b264`, under `src/main/java/net/openid/conformance/`:
+   - `vp1finalwallet/AbstractVP1FinalWalletTest.java` lines 214 to 217: under the HAIP profile the test configuration
+     carries `credential.trust_anchor_pem` and `credential.status_list_trust_anchor_pem`;
+   - lines 384 and 385: both are checked, and a run without them fails (HAIP 6.1);
+     `condition/client/EnsureCredentialTrustAnchorConfigured.java` lines 13 to 15: "It is required for HAIP.";
+   - lines 225 to 230: for `iso_mdl` the same anchor serves as the IACA anchor when no VICAL is configured;
+   - the presented credential is checked against it (`condition/client/ValidateSdJwtCredentialX5cCertificateChain.java`
+     line 40, `condition/client/AbstractValidateMdocDsCertificate.java` line 97).
+
+   No module of `oid4vp-1final-wallet-haip-test-plan` issues a credential.
+
+2. **The library (section 5).** The outside wallet libraries Polaris's lab already runs, and the Python candidates,
+   were judged on six criteria: licence; holder coverage including `mso_mdoc`; the signer as an interface, so ML-DSA-65
+   runs on the same path as ES256; bounded parsing; maintenance; transport and key custody as interfaces Polaris
+   supplies. Two pass, so criterion (d) did not fire. The engine builds on
+   [Multipaz](https://github.com/openwallet-foundation/multipaz) (OpenWallet Foundation, Apache-2.0) 0.103.0, a pinned
+   dependency from Maven Central, never a fork. Multipaz has a JVM target, for a command-line reference holder for the
+   two `direct_post.jwt` profiles, and an Android target, for a provider for the two `dc_api.jwt` profiles; this
+   amendment admits the `direct_post.jwt` use (item 5).
+   [Procivis One Core](https://github.com/procivis/one-core) is the recorded second. The second decoder, which reads
+   each presentation's plaintext before it is sent, is `polaris-oid4vp`'s own verifier code, sharing no code or language with
+   Multipaz, run out of process. The engine's presentation interface is Polaris's: Multipaz implements SD-JWT VC and
+   mdoc behind it, and Polaris's zero-knowledge presentation is a third implementation of the same interface, with a
+   round-trip test through that layer.
+
+3. **Where it lives.** Kotlin and the JVM enter `lab/` only; the engine stays in `lab/` until falsifier (a) is met.
+   Its CI is a separate job that does not block the product gate.
+
+4. **Before the build.** First a probe in `lab/interop/multipaz`, on Multipaz 0.103.0 (the lab wallet there is at
+   0.102.0): a KB-JWT and an mdoc DeviceSignature signed under ML-DSA-65 by Multipaz's software secure area, each
+   verified by liboqs, with a flipped-byte negative control, beside ES256; a failure moves the build to Procivis One
+   Core with nothing else spent. The threat model (section 9, item 1) was checked against Multipaz's shape on
+   2026-12-17; what it requires of the engine is written as tests before the code. Target start: 2026-12-23.
+
+5. **The `dc_api.jwt` profiles.** They need a phone app registered with the operating system, and section 1 holds
+   phone apps for a named outside party or the owner's explicit call. They are pending the owner's decision on a
+   phone app; this amendment admits the two `direct_post.jwt` profiles only.
+
+Falsifiers (a) to (d) are unchanged; (b) is read against the amended order.
