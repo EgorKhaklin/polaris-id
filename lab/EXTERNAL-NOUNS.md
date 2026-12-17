@@ -264,8 +264,9 @@ working group's SD-JWT repository merged it into its implementations list
 into its ranked list (jruizaranguren/best-of-digital-identity#219, 2026-10-05), and FIDES merged
 Khaklin Technologies into its organization catalog and `polaris-oid4vp` into its relying-party
 catalog (FIDEScommunity/fides-organization-catalog#21 and FIDEScommunity/fides-rp-catalog#15,
-2026-10-06). Proposed: the Token Status List implementation list, three curated lists and
-Multipaz's adopters list. A listing is not use either.
+2026-10-06), and Open Quantum Safe merged Polaris ID into its list of external users
+(open-quantum-safe/www#348, 2026-12-05). Proposed: the Token Status List implementation list,
+three curated lists and Multipaz's adopters list. A listing is not use either.
 
 ### External relying party / operator
 
@@ -291,14 +292,16 @@ the words it agreed to.
 
 1. 2026-10-11: IDFoundry/OID4VCgo (maintainer osanderson) added
    [polaris-interop.yml](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/blob/main/.github/workflows/polaris-interop.yml) (an archived copy):
-   with a read-only token, it builds polaris-oid4vp from this repository's source pinned at
-   `84a805ff` and runs `lab/interop/oid4vcgo/run.sh` against its `conformance-wallet-vp`, daily.
+   with a read-only token, it builds polaris-oid4vp from this repository's source at a pinned,
+   reviewed commit (`84a805ff` when added, v1.0.0's `6f2b890a` from later that day, 1.2.0's
+   `6afe4e03` from 2026-11-19) and runs `lab/interop/oid4vcgo/run.sh` against its
+   `conformance-wallet-vp`, scheduled daily from 2026-10-11 to 2026-12-04.
    Its first run (GitHub Actions run 38117001474): OID4VCgo v0.39.0 against polaris-oid4vp
    1.0.0rc20, the presentation accepted and all four controls refused, as
    [their comment on #312](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/issues/312#issuecomment-6106407596)
    reports. The project's home is now [gitlab.com/idfoundry/oid4vcgo](https://gitlab.com/idfoundry/oid4vcgo), where the
-   same walk is the CI job `interop-polaris`, on a schedule and on its merge requests; the newest,
-   2026-12-09 ([job 18788773661](https://gitlab.com/idfoundry/oid4vcgo/-/jobs/18788773661)): accepted, and every control refused.
+   same walk is the CI job `interop-polaris`, scheduled daily since 2026-12-07 and on its merge
+   requests; the newest, 2026-12-17 ([job 19067483010](https://gitlab.com/idfoundry/oid4vcgo/-/jobs/19067483010)): accepted, and every control refused.
 2. 2026-10-16 and 2026-10-28: OID4VCgo's CI runs this repository's negative vectors against its own
    verifier package, on each push to main and on pull requests
    ([polaris-vectors.yml](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/blob/main/.github/workflows/polaris-vectors.yml), an archived copy),
