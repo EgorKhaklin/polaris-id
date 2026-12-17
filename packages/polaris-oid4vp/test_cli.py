@@ -2169,8 +2169,15 @@ class MdocVerdictCommandTests(unittest.TestCase):
     def test_a_flag_no_query_of_the_request_reads_is_refused(self):
         import json
         issuers = self.write("issuers.json", json.dumps({"keys": []}))
+        anchors, _ = _status_anchor_file(self.tmp)
+        # Each of the six SD-JWT VC flags is refused for an mdoc-only request, never quietly
+        # dropped: --require-status ignored would leave an operator believing status is required.
         for flags, says in ((("--issuer-jwks", issuers), "dc+sd-jwt"),
-                            (("--issuer-trust-anchor", self.root), "dc+sd-jwt")):
+                            (("--issuer-trust-anchor", self.root), "dc+sd-jwt"),
+                            (("--status-anchor", anchors), "dc+sd-jwt"),
+                            (("--require-status",), "dc+sd-jwt"),
+                            (("--status-max-age", "60"), "dc+sd-jwt"),
+                            (("--status-same-key-prefix", "https://issuer.example/lists/"), "dc+sd-jwt")):
             with self.subTest(flag=flags[0]):
                 rc, result, err = self.verdict(*flags)
                 self.assertEqual((rc, result), (2, None))
