@@ -31,7 +31,7 @@ from .jwe import _loads_depth_bounded, b64u_decode
 from .mdoc import IacaRoot
 from .sdjwt import Verdict
 from .verifier import (DEFAULT_REQUEST_TTL_SECONDS, MDOC_FORMAT, Verifier, _encryption_jwk,
-                       mdoc_query_refusal)
+                       _mdoc_status_refusal, mdoc_query_refusal)
 
 #: The ages the page asks about.
 AGES = (18, 21)
@@ -220,7 +220,11 @@ class AgeVerifier(Verifier):
         if type(elements[path]) is not bool:
             return Verdict(False, "claims", "the presentation discloses %s/%s with a value that is not a "
                                             "boolean" % path)
-        return verdict
+        # The page reads no status list, so under "required when advertised" a document whose MSO
+        # names one is refused, and one that names none is judged on what it is
+        # (`_mdoc_status_refusal`, as every mdoc path holds it).
+        refusal = _mdoc_status_refusal(verdict.revocation, False)
+        return verdict if refusal is None else refusal
 
     def age_answer(self, data, *, origin):
         """The answer to what the page posts: `answer_over(age)`, `answer_under(age)` or

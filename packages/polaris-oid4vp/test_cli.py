@@ -22,6 +22,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -31,6 +32,8 @@ from cryptography import x509  # noqa: E402
 from polaris_oid4vp.cli import DEFAULT_HOST, FILES, keygen, main, parse_claim, verifier_from  # noqa: E402
 from test_verifier import MdocWallet, TYP_AS_FORMAT, Wallet, verifier_info_vectors  # noqa: E402
 import test_mdoc as md  # noqa: E402
+import test_mdoc_status as ms  # noqa: E402
+from polaris_oid4vp import mdoc_status  # noqa: E402
 
 
 class KeygenTests(unittest.TestCase):
@@ -1912,6 +1915,156 @@ class MdocServeCommandTests(_MdocServeCase):
         for phrase in ("--format {dc+sd-jwt,mso_mdoc}", "--doctype", "--iaca-root", "--experimental",
                        "experimental"):
             self.assertIn(phrase, flat)
+
+
+class MdocStatusServeTests(_MdocServeCase):
+    """`serve --format mso_mdoc --mdoc-status`: the status list or identifier list an mdoc's MSO
+    names is read by the shipped resolver (`mdoc_status.make_mdoc_resolver` and its default fetch),
+    so a revoked mdoc and one an identifier list names get 400 at the response URI, and one with no
+    status is accepted: the three cases of the conformance suite's iso_mdl revocation modules.
+    Only the network is replaced, at `status_fetch.fetch_status_list`, which the default fetch
+    looks up at each call. Without the flag nothing is read."""
+
+    def served(self, tokens=None, error=None):
+        """The shipped fetch, for the rest of the test, answering from `tokens` by uri."""
+        from unittest import mock
+        from polaris_oid4vp import status_fetch
+        fetches = ms.Fetches(tokens, error)
+
+        def fetch_status_list(uri, *, accept=status_fetch.STATUS_LIST_JWT, **_):
+            return fetches(uri, accept)
+        patcher = mock.patch.object(status_fetch, "fetch_status_list", fetch_status_list)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fetches
+
+    def started(self, *flags):
+        rc, seen, out, err = self.mdoc(*flags)
+        self.assertEqual(rc, 0, err)
+        return seen["verifier"], out
+
+    @staticmethod
+    def post(verifier, edit=None):
+        _, jar = verifier.new_request()
+        return verifier.handle_direct_post(
+            MdocWallet().respond(jar, **({"edit_mso": edit} if edit else {})))
+
+    @staticmethod
+    def at(idx):
+        return ms.with_status({"status_list": {"idx": idx, "uri": ms.URI}})
+
+    def test_a_revoked_mdoc_is_refused_and_a_valid_one_accepted(self):
+        fetches = self.served({ms.URI: ms.token()})
+        verifier, _ = self.started("--mdoc-status")
+        status, _, verdict = self.post(verifier, self.at(1))
+        self.assertEqual((status, verdict.code, verdict.revocation["state"], verdict.revocation["status"]),
+                         (400, "revoked", "checked", 1), verdict.reason)
+        status, _, verdict = self.post(verifier, self.at(0))
+        self.assertEqual((status, verdict.authentic, verdict.revocation["state"], verdict.revocation["status"]),
+                         (200, True, "checked", 0), verdict.reason)
+        self.assertEqual(fetches.calls, [(ms.URI, ms.STATUS_TYP)] * 2)
+
+    def test_an_mdoc_an_identifier_list_names_is_refused_and_one_it_does_not_accepted(self):
+        fetches = self.served({ms.URI: ms.token(mdoc_status.IDENTIFIER_LIST)})
+        verifier, _ = self.started("--mdoc-status")
+        on = ms.with_status({"identifier_list": {"id": b"revoked-id", "uri": ms.URI}})
+        off = ms.with_status({"identifier_list": {"id": b"current-id", "uri": ms.URI}})
+        status, _, verdict = self.post(verifier, on)
+        self.assertEqual((status, verdict.code, verdict.revocation["mechanism"]),
+                         (400, "revoked", "identifier_list"), verdict.reason)
+        status, _, verdict = self.post(verifier, off)
+        self.assertEqual((status, verdict.revocation["state"], verdict.revocation["status"]),
+                         (200, "checked", 0), verdict.reason)
+        # The identifier list is asked for under its own media type, not the status list's.
+        self.assertEqual(fetches.calls, [(ms.URI, ms.IDENTIFIER_TYP)] * 2)
+
+    def test_an_mdoc_with_no_status_is_accepted_and_nothing_is_fetched(self):
+        """The suite's present-credential-without-status: an mdoc whose MSO names no list is
+        accepted. Under --require-status it would be refused, so a run of the suite's plan leaves
+        that flag out."""
+        fetches = self.served({ms.URI: ms.token()})
+        verifier, _ = self.started("--mdoc-status")
+        status, _, verdict = self.post(verifier)
+        self.assertEqual((status, verdict.authentic, verdict.revocation["state"]),
+                         (200, True, "no_status_claim"), verdict.reason)
+        strict, _ = self.started("--mdoc-status", "--require-status")
+        status, _, verdict = self.post(strict)
+        self.assertEqual((status, verdict.code), (400, "status_required"), verdict.reason)
+        self.assertEqual(fetches.calls, [])
+
+    def test_without_the_flag_a_named_list_is_refused_unread_and_no_list_accepted(self):
+        """Required when advertised: with no --mdoc-status nothing is fetched, so a document whose
+        MSO names a list is refused as status_required, the state saying it was not evaluated,
+        and one that names none is accepted. The startup line says so."""
+        fetches = self.served({ms.URI: ms.token()})
+        verifier, out = self.started()
+        self.assertIsNone(verifier.mdoc_status_resolver)
+        for idx in (0, 1):
+            with self.subTest(idx=idx):
+                status, _, verdict = self.post(verifier, self.at(idx))
+                self.assertEqual((status, verdict.code, verdict.revocation["state"]),
+                                 (400, "status_required", "not_evaluated"), verdict.reason)
+        status, _, verdict = self.post(verifier)
+        self.assertEqual((status, verdict.revocation["state"]), (200, "no_status_claim"), verdict.reason)
+        self.assertEqual(fetches.calls, [])
+        self.assertIn("  status lists  not read (no --mdoc-status): a document whose MSO names a status "
+                      "list or identifier list is refused as status_required\n", out)
+
+    def test_an_unreachable_list_is_refused_with_or_without_require_status(self):
+        self.served(error=OSError("down"))
+        for flags in (("--require-status",), ()):
+            with self.subTest(flags=flags):
+                verifier, _ = self.started("--mdoc-status", *flags)
+                self.assertIs(verifier.require_status, bool(flags))
+                status, _, verdict = self.post(verifier, self.at(0))
+                self.assertEqual((status, verdict.code, verdict.revocation["state"]),
+                                 (400, "status_required", "unreachable"), verdict.reason)
+
+    def test_a_max_age_makes_an_older_list_stale(self):
+        self.served({ms.URI: ms.token(claims=ms.payload(c6=int(time.time()) - 100))})
+        for flags, want in ((("--status-max-age", "60"), (400, "status_required")), ((), (200, ""))):
+            with self.subTest(flags=flags):
+                verifier, _ = self.started("--mdoc-status", *flags)
+                status, _, verdict = self.post(verifier, self.at(0))
+                self.assertEqual((status, verdict.code), want, verdict.reason)
+
+    def test_the_startup_line_says_what_is_read(self):
+        _, out = self.started("--mdoc-status")
+        self.assertIn("  status lists  the status list or identifier list an mdoc's MSO names, counted "
+                      "when its signer chains to the --iaca-root the document signer chained to; a "
+                      "document whose MSO names no list is accepted, and one that names a list passes "
+                      "only on a checked, VALID, fresh status; a list is stale only past the ttl it "
+                      "states\n", out)
+        self.assertNotIn("not read (no --mdoc-status)", out)
+        _, out = self.started("--mdoc-status", "--require-status", "--status-max-age", "60")
+        self.assertIn("chained to; only a checked, VALID, fresh status is accepted; a list older than "
+                      "60 s is stale\n", out)
+
+    def test_what_stops_it_starting(self):
+        for more in ((), ("--experimental",)):
+            self.stopped(self._serve("--mdoc-status", *more), "--mdoc-status", "--format mso_mdoc")
+        for flags in (("--require-status",), ("--status-max-age", "60")):
+            with self.subTest(flag=flags[0]):
+                self.stopped(self.mdoc(*flags), flags[0], "needs --mdoc-status")
+        for flags in (("--status-anchor", str(self.tmp / "entries.json")),
+                      ("--status-same-key-prefix", "https://status.example/lists/")):
+            with self.subTest(flag=flags[0]):
+                self.stopped(self.mdoc("--mdoc-status", *flags), flags[0], "dc+sd-jwt")
+        for bad in ("0", "-5", "1.5", "soon"):
+            with self.subTest(max_age=bad):
+                self.stopped(self.mdoc("--mdoc-status", "--status-max-age", bad), "--status-max-age",
+                             "whole number of seconds above 0")
+
+    def test_the_help_names_the_flag_and_what_it_fetches(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            main(["serve", "--help"])
+        flat = " ".join(out.getvalue().split())
+        self.assertIn("--mdoc-status with --format mso_mdoc, read each document's revocation status", flat)
+        self.assertIn("fetched over https from a public address", flat)
+        self.assertNotIn("not for --format mso_mdoc", flat)
 
 
 class MdocVerdictCommandTests(unittest.TestCase):
@@ -4537,11 +4690,15 @@ class StatusAnchorServeTests(unittest.TestCase):
         from cryptography.hazmat.primitives import serialization
         self.root.write_bytes(_self_signed_ca("IACA Test Root").public_bytes(
             serialization.Encoding.PEM))
-        for flags in (("--status-anchor", path), ("--require-status",),
-                      ("--status-max-age", "60"),
+        for flags in (("--status-anchor", path),
                       ("--status-same-key-prefix", "https://issuer.example/lists/")):
             with self.subTest(flag=flags[0]):
                 self.stopped(_MdocServeCase.mdoc(self, *flags), flags[0], "dc+sd-jwt")
+        # The relying party's rule and bound are an mdoc's too, beside the read that gives them
+        # something to hold (MdocStatusServeTests); without it they stop the command.
+        for flags in (("--require-status",), ("--status-max-age", "60")):
+            with self.subTest(flag=flags[0]):
+                self.stopped(_MdocServeCase.mdoc(self, *flags), flags[0], "needs --mdoc-status")
 
 
 SAME_KEY_PREFIX = "https://issuer.example/lists/"

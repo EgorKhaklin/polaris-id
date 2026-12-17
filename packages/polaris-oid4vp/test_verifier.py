@@ -4283,8 +4283,13 @@ class MdocStatusResponseTests(MdocVerifierCase):
                 self.assertEqual(verdict.revocation["state"], state)
         self.assertEqual(fetch.calls, [])
 
-    def test_without_the_rule_an_unreachable_list_is_accepted_and_says_so(self):
-        verdict = self.accepted(self.exchange(self.status_verifier(ms.Fetches(error=OSError("down"))), **self.at(0)))
+    def test_without_the_rule_an_unreachable_list_is_still_refused_and_says_so(self):
+        """Required when advertised (2026-12-17): a reference the MSO names passes only on a
+        checked, VALID, fresh status, with or without require_status; the refusal keeps the
+        answer."""
+        verdict = self.refused("status_required",
+                               self.exchange(self.status_verifier(ms.Fetches(error=OSError("down"))), **self.at(0)),
+                               "the MSO names a status reference")
         self.assertEqual((verdict.revocation["state"], verdict.revocation["checked"]), ("unreachable", False))
 
     def test_the_resolver_is_held_to_its_format(self):
@@ -4372,7 +4377,8 @@ class MdocVerifyResponseTests(unittest.TestCase):
 
     def test_an_mdoc_status_is_read_and_held(self):
         """A minted mDL whose MSO names a status list: VALID is accepted, INVALID refused as revoked,
-        and with require_status an unreachable list is refused; each verdict keeps the answer."""
+        and an unreachable list is refused, with require_status or without it (required when
+        advertised); each verdict keeps the answer."""
         request = dict(md.REQUEST, response_mode="direct_post.jwt",
                        client_metadata={"jwks": {"keys": [md.ENC_JWK]}},
                        dcql_query={"credentials": [{"id": "mdl", "format": "mso_mdoc",
@@ -4382,12 +4388,34 @@ class MdocVerifyResponseTests(unittest.TestCase):
                 (0, served, False, True, "", "checked"),
                 (1, served, False, False, "revoked", "checked"),
                 (0, ms.Fetches(error=OSError("down")), True, False, "status_required", "unreachable"),
-                (0, ms.Fetches(error=OSError("down")), False, True, "", "unreachable")):
+                (0, ms.Fetches(error=OSError("down")), False, False, "status_required", "unreachable")):
             with self.subTest(idx=idx, rule=rule, state=state):
                 response = md.mint(edit_mso=ms.with_status({"status_list": {"idx": idx, "uri": ms.URI}}))
                 out = verify_response(request, {"mdl": [b64u_encode(response)]}, iaca_roots=md.ROOTS,
                                       require_status=rule,
                                       mdoc_status_resolver=mdoc_status.make_mdoc_resolver(fetch=fetch))
+                verdict = out["verdicts"]["mdl"]
+                self.assertIs(out["accepted"], accepted, out["problem"])
+                self.assertEqual((verdict.code, verdict.revocation["state"]), (code, state), verdict.reason)
+
+    def test_without_a_resolver_a_named_list_is_refused_and_no_status_accepted(self):
+        """verify_response (the `verdict` command's path) holds the mdoc rule with no resolver too,
+        required when advertised: a status list or identifier list it could not read refuses the
+        document as status_required, the state saying it was not evaluated; an MSO that names
+        none is judged on the rest."""
+        request = dict(md.REQUEST, response_mode="direct_post.jwt",
+                       client_metadata={"jwks": {"keys": [md.ENC_JWK]}},
+                       dcql_query={"credentials": [{"id": "mdl", "format": "mso_mdoc",
+                                                    "meta": {"doctype_value": md.MDL}}]})
+        for label, edit, accepted, code, state in (
+                ("status list", ms.with_status({"status_list": {"idx": 0, "uri": ms.URI}}),
+                 False, "status_required", "not_evaluated"),
+                ("identifier list", ms.with_status({"identifier_list": {"id": b"current-id", "uri": ms.URI}}),
+                 False, "status_required", "not_evaluated"),
+                ("no status", None, True, "", "no_status_claim")):
+            with self.subTest(label):
+                response = md.mint(**({"edit_mso": edit} if edit else {}))
+                out = verify_response(request, {"mdl": [b64u_encode(response)]}, iaca_roots=md.ROOTS)
                 verdict = out["verdicts"]["mdl"]
                 self.assertIs(out["accepted"], accepted, out["problem"])
                 self.assertEqual((verdict.code, verdict.revocation["state"]), (code, state), verdict.reason)
