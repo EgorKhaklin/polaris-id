@@ -2087,3 +2087,99 @@ test("a mint without algorithm is under the set its key length identifies", asyn
     assert.equal(verifyExchangeMint(bad).authentic, false, label);
   }
 });
+
+// #735, @noble/post-quantum 0.7.1 to 0.8.0: 0.8.0 throws on a signature or a key of the wrong
+// length, where 0.7.1 returned false for a signature of any wrong length and for a Falcon key of
+// a wrong length. The SDK's verdicts are held to the ones it gave on 0.7.1, cell by cell: three
+// algorithms, a signature or a key one byte short, one long and empty, and both short, on the credential and on
+// the holder proof, plus one cell on a trust attestation (the guard is in verifierFor, which
+// every signature site calls, so it holds where these two tests do not reach).
+test("a wrong-length signature or key gets the verdict the SDK gave on @noble/post-quantum 0.7.1", async () => {
+  const { ml_dsa65, ml_dsa87 } = await import("@noble/post-quantum/ml-dsa.js");
+  const { falcon1024padded } = await import("@noble/post-quantum/falcon.js");
+  const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+  const enc = (x: string) => new TextEncoder().encode(x);
+  const canon = (o: any, keys: string[]) =>
+    enc(JSON.stringify(Object.fromEntries([...keys].sort().map((k) => [k, o[k] ?? null]))));
+  const BINDING = ["format", "token_value", "holder_public_key_hex", "holder_algorithm", "bound_at", "status",
+                   "issued_at", "expires_at", "algorithm"];
+  const PROOF = ["format", "token_value", "context_id", "verifier_nonce", "issued_at", "algorithm"];
+  const short = (h: string) => h.slice(0, -2), long = (h: string) => h + "00", empty = () => "";
+  const CHAIN = "the holder proof does not chain";
+  for (const [alg, impl, seed] of [["ML-DSA-65", ml_dsa65, 32], ["ML-DSA-87", ml_dsa87, 32],
+                                   ["Falcon-padded-1024", falcon1024padded, 48]] as [string, any, number][]) {
+    const iss = impl.keygen(new Uint8Array(seed).fill(1));
+    const hol = impl.keygen(new Uint8Array(seed).fill(2));
+    const tv = "TS-LENGTH-CELLS-" + alg;
+    const cred = { format: "polaris-authenticity-pack/1", token_value: tv, algorithm: alg,
+      public_key_hex: hex(iss.publicKey), signature_hex: hex(impl.sign(sha3_256(enc(tv)), iss.secretKey)) };
+    const binding = (holderKey: string) => {
+      const b: any = { format: "polaris-holder-binding/1", token_value: tv, holder_public_key_hex: holderKey,
+        holder_algorithm: alg, bound_at: "2026-04-30T00:00:00Z", status: "active",
+        issued_at: "2026-05-01T00:00:00Z", expires_at: "2026-05-02T00:00:00Z", algorithm: alg };
+      b.signature_hex = hex(impl.sign(sha3_256(canon(b, BINDING)), iss.secretKey));
+      b.public_key_hex = hex(iss.publicKey);
+      return b;
+    };
+    const p: any = { format: "polaris-holder-proof/1", token_value: tv, context_id: 1, verifier_nonce: "n-1",
+      issued_at: "2026-05-01T00:00:00Z", algorithm: alg };
+    p.signature_hex = hex(impl.sign(sha3_256(canon(p, PROOF)), hol.secretKey));
+    p.public_key_hex = hex(hol.publicKey);
+    const holder = (b: any, pr: any) => verifyHolder(cred, b, pr, "n-1", 1, "2026-05-01T00:00:30Z");
+    // The positive controls: each cell below differs from these in one length only.
+    assert.equal(verifyAuthenticity(cred, null).authentic, true, alg);
+    assert.equal(holder(binding(p.public_key_hex), p).proved, true, alg);
+    const mlDsa = alg.startsWith("ML-DSA-");
+    const keyLength = impl.lengths.publicKey;
+    const keyError = (n: number) => `verification error: "publicKey" expected Uint8Array of length ${keyLength}, got length=${n}`;
+    // [cell, the credential's [authentic, note], the holder proof's [proofAuthentic, keyMatchesBinding,
+    //  nonceMatches, note]]; a note given as a prefix ends in "...".
+    const cells: [string, () => [any, any, any], [boolean, string | undefined], [any, any, any, string]][] = [];
+    for (const [name, f] of [["signature one byte short", short], ["signature one byte long", long]] as const) {
+      cells.push([name, () => [{ ...cred, signature_hex: f(cred.signature_hex) }, binding(p.public_key_hex),
+                               { ...p, signature_hex: f(p.signature_hex) }],
+                  [false, undefined], [false, true, true, CHAIN + "..."]]);
+    }
+    cells.push(["signature empty", () => [{ ...cred, signature_hex: "" }, binding(p.public_key_hex),
+                                          { ...p, signature_hex: "" }],
+                [false, "pack missing token_value or signature_hex"], [false, true, true, CHAIN + "..."]]);
+    for (const [name, f, n] of [["key one byte short", short, keyLength - 1],
+                                ["key one byte long", long, keyLength + 1]] as const) {
+      cells.push([name, () => [{ ...cred, public_key_hex: f(cred.public_key_hex) }, binding(f(p.public_key_hex)),
+                               { ...p, public_key_hex: f(p.public_key_hex) }],
+                  mlDsa ? [false, keyError(n)] : [false, undefined],
+                  mlDsa ? [null, null, null, keyError(n)] : [false, true, true, CHAIN + "..."]]);
+    }
+    // Both wrong at once: 0.7.1 decoded an ML-DSA key before it looked at the signature's length.
+    cells.push(["signature and key one byte short", () => [
+                  { ...cred, signature_hex: short(cred.signature_hex), public_key_hex: short(cred.public_key_hex) },
+                  binding(short(p.public_key_hex)),
+                  { ...p, signature_hex: short(p.signature_hex), public_key_hex: short(p.public_key_hex) }],
+                mlDsa ? [false, keyError(keyLength - 1)] : [false, undefined],
+                mlDsa ? [null, null, null, keyError(keyLength - 1)] : [false, true, true, CHAIN + "..."]]);
+    cells.push(["key empty", () => [{ ...cred, public_key_hex: "" }, binding(""), { ...p, public_key_hex: "" }],
+                [false, "placeholder credential -- not authenticatable offline"],
+                mlDsa ? [null, null, null, keyError(0)] : [false, false, true, CHAIN + "..."]]);
+    const noteIs = (got: string | undefined, want: string | undefined, label: string) => {
+      if (want !== undefined && want.endsWith("...")) assert.ok((got ?? "").startsWith(want.slice(0, -3)), `${label}: ${got}`);
+      else assert.equal(got, want, label);
+    };
+    for (const [name, make, [authentic, credNote], [proofAuthentic, keyMatches, nonceMatches, holderNote]] of cells) {
+      const [c, b, pr] = make();
+      const label = `${alg}, ${name}`;
+      const a = verifyAuthenticity(c, null);
+      assert.equal(a.authentic, authentic, label + ", credential");
+      noteIs(a.note, credNote, label + ", credential note");
+      const v = holder(b, pr);
+      assert.deepEqual([v.proved, v.bindingAuthentic, v.bindingFresh, v.credentialAuthentic],
+                       [false, true, true, true], label + ", holder");
+      assert.deepEqual([v.proofAuthentic, v.keyMatchesBinding, v.nonceMatches], [proofAuthentic, keyMatches, nonceMatches],
+                       label + ", holder proof");
+      noteIs(v.note, holderNote, label + ", holder note");
+    }
+  }
+  const att = conf("trust-attestation-valid.json");
+  const cut = verifyAttestation({ ...att, signature_hex: att.signature_hex.slice(0, -2) }, null, null);
+  assert.deepEqual([cut.authentic, cut.note], [false, "the attestation signature is invalid"],
+                   "a trust attestation's signature one byte short");
+});

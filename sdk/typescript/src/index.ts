@@ -33,15 +33,36 @@ export const ALGORITHM = "ML-DSA-65";
  * like any unknown algorithm; a verifier never guesses a parameter set. */
 /** What a verifier needs from a signature scheme: the one call every family shares. */
 type SignatureVerifier = { verify(sig: Uint8Array, msg: Uint8Array, publicKey: Uint8Array): boolean;
-                          lengths: { publicKey?: number } };
+                          lengths: { publicKey?: number; signature?: number } };
 /** 2026-10-05: plus the FN-DSA family (draft FIPS 206), verification only. The wire name is the
  * round-3 scheme implemented here and in liboqs, Falcon-1024 with fixed-length signatures, since
  * FIPS 206 is not final; Falcon-512 (category 1) is below the floor. */
 export const ACCEPTED_ALGORITHMS: Record<string, SignatureVerifier> = {
   "ML-DSA-65": ml_dsa65, "ML-DSA-87": ml_dsa87, "Falcon-padded-1024": falcon1024padded };
+/** A verifier whose answer to a wrong-length signature or key is the one @noble/post-quantum
+ * 0.7.1 gave, so the SDK's verdicts do not move with the library. 0.8.0 throws on both; 0.7.1
+ * returned false for a wrong-length signature, threw for an ML-DSA key of the wrong length (the
+ * key is decoded first), and returned false for a Falcon key of the wrong length. The SDK
+ * carries on after a false (a holder proof still reports keyMatchesBinding and nonceMatches) and
+ * stops at a throw, so the guard gives the false and does not return early from the caller. */
+function lengthsAsReleased(impl: SignatureVerifier, wrongKeyThrows: boolean): SignatureVerifier {
+  return {
+    lengths: impl.lengths,
+    verify(sig, msg, publicKey) {
+      if (publicKey.length !== impl.lengths.publicKey) {
+        if (!wrongKeyThrows) return false;
+      } else if (sig.length !== impl.lengths.signature) {
+        return false;
+      }
+      return impl.verify(sig, msg, publicKey);
+    },
+  };
+}
+const VERIFIERS: Record<string, SignatureVerifier> = Object.fromEntries(
+  Object.entries(ACCEPTED_ALGORITHMS).map(([name, impl]) => [name, lengthsAsReleased(impl, name.startsWith("ML-DSA-"))]));
 function verifierFor(alg: unknown): SignatureVerifier | null {
-  return typeof alg === "string" && Object.prototype.hasOwnProperty.call(ACCEPTED_ALGORITHMS, alg)
-    ? ACCEPTED_ALGORITHMS[alg] : null;
+  return typeof alg === "string" && Object.prototype.hasOwnProperty.call(VERIFIERS, alg)
+    ? VERIFIERS[alg] : null;
 }
 /** The accepted parameter set a public key's length identifies, or null when none fits: for the
  * mint statement, whose `algorithm` is not signed. Matches `_alg_for_key_length` in the Python
