@@ -12,8 +12,8 @@ Anything the author ran against the author's own code belongs in the last sectio
 | Conformance profile | `polaris-oid4vp 1.0.0rc7` OpenID Certified to OID4VP 1.0 + HAIP 1.0 Verifier, 2026-09-24 |
 | Outside test corpus | Wycheproof ML-DSA-65 verify vectors, 58 of 58, every push; the Token Status List draft's vectors and signed example, all decided (lab walk, 2026-10-04) |
 | Public distribution | all four packages on PyPI and npm since 2026-09-15 |
-| External relying party / operator | Operator, in test: IDFoundry/OID4VCgo's CI runs polaris-oid4vp, daily, since 2026-10-11; five national wallet sandboxes, 2026-11-02 to 2026-12-02 (below). |
-| Use | 8 outside projects: OID4VCgo's CI runs polaris-oid4vp since 2026-10-11, and this repository's negative vectors against its own verifier since 2026-10-16; since 2026-10-28, 20 of this repository's SD-JWT VC negative vectors are externally exercised in vouchkit's CI, against its verifier; since 2026-11-13, 25 are in openwallet-foundation-labs/identity-common-ts's CI, against its `@sd-jwt/sd-jwt-vc` verifier; since 2026-11-15, 54 of this repository's negative vectors (SD-JWT VC and mdoc) are externally exercised in openeudi/openid4vp's CI, against its verifier, and 55 since 2026-11-24; since 2026-11-17, Iya CyberSecurity Solutions' id-proto-debugger runs polaris-oid4vp v1.1.0's published image, copied into their own registry mirror, as the verifier in its scheduled test workflow; LimogiAI's VerySafe EUDI Verifier runs the negative vectors in its CI on every change, pinned to commit b690d210 (moved from bc00d68d on 2026-12-02; LimogiAI's written confirmation, 2026-12-02); on 2026-11-13, Neil Berkman (Xuku LLC) reported that Attesto 2.17.0 refuses all 66 negative vectors of 0.4.0, the seven status-list cases by its status-list check; since 2026-11-22, cre8/rp-conformance's relying-party test catalogue carries 16 faults made from this repository's negative vectors; since 2026-11-30, 30 of this repository's SD-JWT VC negative vectors are externally exercised in credo-ts's CI, against its SD-JWT VC verifier |
+| External relying party / operator | Operator, in test: IDFoundry/OID4VCgo's CI has run polaris-oid4vp since 2026-10-11, now every day; five national wallet sandboxes, 2026-11-02 to 2026-12-02 (below). |
+| Use | 9 outside projects: OID4VCgo's CI runs polaris-oid4vp since 2026-10-11, and this repository's negative vectors against its own verifier since 2026-10-16; since 2026-10-28, 20 of this repository's SD-JWT VC negative vectors are externally exercised in vouchkit's CI, against its verifier; since 2026-11-13, 25 are in openwallet-foundation-labs/identity-common-ts's CI, against its `@sd-jwt/sd-jwt-vc` verifier; since 2026-11-15, 54 of this repository's negative vectors (SD-JWT VC and mdoc) are externally exercised in openeudi/openid4vp's CI, against its verifier, and 55 since 2026-11-24; since 2026-11-16, 15 test cases made from this repository's mdoc negative vectors run in openwallet-foundation/multipaz's CI, against the `verify` of its `DeviceResponse`; since 2026-11-17, Iya CyberSecurity Solutions' id-proto-debugger runs polaris-oid4vp v1.1.0's published image, copied into their own registry mirror, as the verifier in its scheduled test workflow; LimogiAI's VerySafe EUDI Verifier runs the negative vectors in its CI on every change, pinned to commit b690d210 (moved from bc00d68d on 2026-12-02; LimogiAI's written confirmation, 2026-12-02); on 2026-11-13, Neil Berkman (Xuku LLC) reported that Attesto 2.17.0 refuses all 66 negative vectors of 0.4.0, the seven status-list cases by its status-list check; since 2026-11-22, cre8/rp-conformance's relying-party test catalog carries 16 faults made from this repository's negative vectors; since 2026-11-30, 30 of this repository's SD-JWT VC negative vectors are externally exercised in credo-ts's CI, against its SD-JWT VC verifier |
 | Findings from outside | 3, all fixed |
 
 ## External nouns
@@ -270,7 +270,7 @@ three curated lists and Multipaz's adopters list. A listing is not use either.
 
 ### External relying party / operator
 
-Operator, in test: IDFoundry/OID4VCgo's CI runs polaris-oid4vp, daily, since 2026-10-11 (see
+Operator, in test: IDFoundry/OID4VCgo's CI has run polaris-oid4vp since 2026-10-11, now every day (see
 Use).
 
 National wallet sandboxes. Each row is the authority's own act toward Polaris, in its written
@@ -288,7 +288,7 @@ the words it agreed to.
 
 ### Use
 
-    Outside projects running it:   8 (IDFoundry/OID4VCgo's CI, since 2026-10-11; vouchkit/vouchkit's CI, since 2026-10-28; openwallet-foundation-labs/identity-common-ts's CI, since 2026-11-13; openeudi/openid4vp's CI, since 2026-11-15; rcbj/id-proto-debugger's CI, since 2026-11-17; LimogiAI's VerySafe EUDI Verifier's CI, confirmed 2026-11-21; cre8/rp-conformance's CI, since 2026-11-22; digital-credential-frameworks/credo-ts's CI, since 2026-11-30)
+    Outside projects running it:   9 (IDFoundry/OID4VCgo's CI, since 2026-10-11; vouchkit/vouchkit's CI, since 2026-10-28; openwallet-foundation-labs/identity-common-ts's CI, since 2026-11-13; openeudi/openid4vp's CI, since 2026-11-15; openwallet-foundation/multipaz's CI, since 2026-11-16; rcbj/id-proto-debugger's CI, since 2026-11-17; LimogiAI's VerySafe EUDI Verifier's CI, confirmed 2026-11-21; cre8/rp-conformance's CI, since 2026-11-22; digital-credential-frameworks/credo-ts's CI, since 2026-11-30)
 
 1. 2026-10-11: IDFoundry/OID4VCgo (maintainer osanderson) added
    [polaris-interop.yml](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/blob/main/.github/workflows/polaris-interop.yml) (an archived copy):
@@ -359,7 +359,20 @@ the words it agreed to.
    merged [PR 88](https://github.com/openeudi/openid4vp/pull/88) (9f8e332e), "test: update the Polaris mdoc
    negative vectors to 0.3.1", which they had opened on 2026-11-27; the CI run on that merge commit
    ([46138123095](https://github.com/openeudi/openid4vp/actions/runs/46138123095)) passed.
-7. 2026-11-17: Iya CyberSecurity Solutions'
+7. 2026-11-16: 15 test cases made from this repository's mdoc negative vectors run in
+   [Multipaz](https://github.com/openwallet-foundation/multipaz)'s CI (OpenWallet Foundation), against the `verify` of its
+   `DeviceResponse`, on each push to main and on pull requests: the `Run unit tests` step of its
+   [unit-test.yml](https://github.com/openwallet-foundation/multipaz/blob/092d1b511b66865f0d728f15cdf3a5e3b2904152/.github/workflows/unit-test.yml)
+   runs `./gradlew check`, which ran `:multipaz:jvmTest` and both Android unit test tasks. Each case is built the way its own negative tests are,
+   with no vector bytes: a valid response with one thing changed, refused with its message. Seven, in
+   `simpleDocumentEcdsa()`, change the device signature, the device key, an issuer-signed item or the MSO's digests;
+   eight, in `openId4VpHandovers()`,
+   change one value of the OpenID4VP SessionTranscript, after a response for the redirect and for the Digital
+   Credentials API transcript each verifies. They came in with
+   [PR 2124](https://github.com/openwallet-foundation/multipaz/pull/2124), opened from here and merged by a maintainer
+   on 2026-11-16 (409c1605), and run on main: the newest run read, 2026-12-17
+   ([50093662026](https://github.com/openwallet-foundation/multipaz/actions/runs/50093662026)), passed.
+8. 2026-11-17: Iya CyberSecurity Solutions'
    [id-proto-debugger](https://github.com/rcbj/id-proto-debugger) runs polaris-oid4vp v1.1.0's
    published image, copied into their own registry mirror, as the verifier in their scheduled test
    workflow (daily and on every push to develop), with their debugger as the wallet, since
@@ -367,10 +380,10 @@ the words it agreed to.
    2026-11-18 ([44210317909](https://github.com/rcbj/id-proto-debugger/actions/runs/44210317909))
    passed: a complete HAIP SD-JWT VC presentation accepted, one withholding a requested claim
    refused on claims, and one through their api route accepted.
-8. 2026-11-21: LimogiAI's [VerySafe EUDI Verifier](https://verysafe.id) runs the negative vectors in
+9. 2026-11-21: LimogiAI's [VerySafe EUDI Verifier](https://verysafe.id) runs the negative vectors in
    its CI on every change, pinned to commit b690d210 (moved from afa39e9d to bc00d68d on 2026-11-29, and
    to b690d210 on 2026-12-02). Source: LimogiAI's written confirmations, 2026-11-29 and 2026-12-02.
-9. 2026-11-22: [cre8/rp-conformance](https://github.com/cre8/rp-conformance), functional conformance tests
+10. 2026-11-22: [cre8/rp-conformance](https://github.com/cre8/rp-conformance), functional conformance tests
    for EUDI Wallet relying parties, carries 16 faults made from this repository's negative vectors, one per
    stimulus, built by its forge from a valid artifact, in the rows of its relying-party test catalogue. Its
    maintainer's [PR 66](https://github.com/cre8/rp-conformance/pull/66) (d5ad5ab4) brought
@@ -381,7 +394,7 @@ the words it agreed to.
    closed [issue 10](https://github.com/cre8/eudi-pcaf/issues/10) with "Closing this since the PR got merged"; both
    were opened from here. The CI run on that merge commit
    ([46031235798](https://github.com/cre8/eudi-pcaf/actions/runs/46031235798)) passed.
-10. 2026-11-30: 30 of this repository's SD-JWT VC negative vectors are externally exercised in
+11. 2026-11-30: 30 of this repository's SD-JWT VC negative vectors are externally exercised in
    [credo-ts](https://github.com/digital-credential-frameworks/credo-ts)'s CI, against its SD-JWT VC
    verifier, on each push to main and on pull requests: the unit tests of its
    [continuous-integration.yml](https://github.com/digital-credential-frameworks/credo-ts/blob/ae25b18b05d11362662bea91f7eb037073d4522b/.github/workflows/continuous-integration.yml)
