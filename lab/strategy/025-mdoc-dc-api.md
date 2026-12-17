@@ -1002,9 +1002,14 @@ none; no `on_verdict` callback in this mode; the operator line prints the refusa
 `org.iso.18013.5.1.mDL`; for AV attestations, the providers' certificates where the Commission publishes them (where
 and in what form: UNCONFIRMED).
 
-**What "nothing stored" means.** No file, database, cookie, log line or network connection receives an element value,
-the response bytes, the device key, the issuer's subject or any per-holder identifier; the session (nonce, keys, handle)
-is deleted at the verdict; the verdict holds one boolean. Python cannot promise to erase memory, so the bytes live in
+**What "nothing stored" means.** Without `--mdoc-status`, no file, database, cookie, log line or network connection
+receives an element value, the response bytes, the device key, the issuer's subject or any per-holder identifier; the
+session (nonce, keys, handle) is deleted at the verdict; the verdict holds one boolean. With `--mdoc-status`
+(2026-12-17), the page makes one more connection, to the host each status list or identifier list names, once per
+document whose MSO names one: a GET of the URI the MSO names, with the list's media type and the fetch's own headers,
+and no element, response bytes or device key. The URI is the issuer's choice, so that host learns that a document
+naming it was presented, when, from which address, and by `polaris-oid4vp` (its User-Agent); a URI an issuer writes for one holder is a per-holder identifier.
+That is why the read is opt-in and the startup line names it. Python cannot promise to erase memory, so the bytes live in
 the process until the collector frees them: "stored" means written anywhere outside the process. It is a property of
 this code, shown by its tests. Nobody outside can check it of a running deployment. The W3C
 explainer asks the same of relying parties: "refrain from storing unencrypted credentials on their servers" (S3).
@@ -1041,6 +1046,7 @@ explainer asks the same of relying parties: "refrain from storing unencrypted cr
 | `AgePageTests.test_an_untrusted_or_broken_answer_shows_could_not_check` | an unrelated root; a flipped MSO byte | "could not check", never "no" |
 | `AgePageTests.test_a_nearest_true_age_element_is_refused_until_measured` | `age_over_21` returned to an `age_over_18` request | "could not check" (`claims`) |
 | `NothingLeavesTests.test_nothing_leaves_the_process` | an accepted and a refused presentation, driven through the handlers in a subprocess whose `sys.addaudithook` hook fails on any `open` for writing and any `socket.connect` (in a subprocess because the hook cannot be removed and would break the suite's own writes) | the subprocess exits 0: no write, no connection |
+| `NothingLeavesTests.test_with_mdoc_status_the_one_connection_is_the_list_get` | `--mdoc-status` (2026-12-17): an mDL whose MSO names a list and one that names none, the shipped fetch reaching a TLS list host on this machine under a CA made for the run, the same hook letting through only the connection to that host | one connection; the host read one `GET` of the MSO's URI, with `Accept`, `Accept-Encoding`, `Connection`, `Host` and `User-Agent` and nothing else; no write; its control (`test_the_status_run_sees_an_extra_connect_and_another_get`) turns red on a connection of its own and on a GET of another URI |
 | `AgeLogTests.test_logs_carry_codes_never_values` | stderr of both runs | refusal codes only; no element value, issuer subject, device key or response bytes |
 | `AgePageTests.test_no_cookie_and_no_cache` | every response | no `Set-Cookie`; `Cache-Control: no-store` |
 | `AgePageTests.test_the_session_is_gone_after_the_verdict` | the session table after a verdict | the handle is absent; the result holds a boolean and nothing else |
@@ -1078,6 +1084,24 @@ script) and `serve.py`'s age routes; `serve --age-check 18|21` needs `--experime
 
 **External witnesses.** A named outsider runs the page with a wallet and an ID of their own; for a US mDL, verified under
 that state's IACA root (M7's condition for "US IDs").
+
+**Amendment, 2026-12-17: the page reads a status list when its operator asks.** Qualifying reason: STRATEGIC-BUILD,
+decided on 2026-12-17 before any code and recorded here with the change.
+- **Who needs it.** A relying party checking US and EU mDLs whose MSO names a status list or an identifier list (ISO/IEC
+  18013-5 12.3.6). Since M2's status read (GAP-7, above), every mdoc path holds such a document to "required when
+  advertised", and the page, which read no list, answered it "could not check".
+- **What already solves it.** `serve --format mso_mdoc --mdoc-status` reads those lists for `direct_post.jwt`; the page
+  had no way to. `serve --age-check N --mdoc-status`, with `--status-max-age`, now reads them through the same resolver
+  and fetch. `--require-status` stays refused: the page answers a document whose MSO names no list.
+- **What it costs.** The one connection "What nothing stored means" (above) now scopes. It is opt-in, and the startup line
+  names it.
+- **Kill criterion.** Wrong if, by 2027-03-12, no named relying party or outsider running the page presents an mDL whose
+  MSO names a list, or asks for revocation on an age check. The flag then goes in the next release, and this amendment
+  says so.
+- Rows added: `AgePageTests.test_with_a_status_resolver_a_named_list_is_read`,
+  `NothingLeavesTests.test_with_mdoc_status_the_one_connection_is_the_list_get` and its control,
+  `AgeServeCommandTests.test_with_mdoc_status_the_page_reads_the_lists_through_the_shipped_fetch`; seven named mutants
+  join the OpenID4VP mutation drill.
 
 ### M6: AAMVA's VICAL as a trust source
 

@@ -2062,8 +2062,14 @@ class MdocStatusServeTests(_MdocServeCase):
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
             main(["serve", "--help"])
         flat = " ".join(out.getvalue().split())
-        self.assertIn("--mdoc-status with --format mso_mdoc, read each document's revocation status", flat)
+        self.assertIn("--mdoc-status with --format mso_mdoc or --age-check, read each document's revocation "
+                      "status", flat)
         self.assertIn("fetched over https from a public address", flat)
+        # argparse may wrap a flag's name at its hyphen ("--status- max-age"), so this phrase is
+        # read with those breaks joined.
+        import re
+        self.assertIn("takes --dc-api-client-metadata, and --mdoc-status with --status-max-age",
+                      re.sub(r"(?<=\w)- (?=\w)", "-", flat))
         self.assertNotIn("not for --format mso_mdoc", flat)
 
 
