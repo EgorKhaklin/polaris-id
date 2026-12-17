@@ -26,7 +26,8 @@ provenance names. Before holding real identity data, also check what
 ## Verify an image
 
 Pull by digest, never by tag alone: a tag can move, a digest cannot. Pin the identity to the
-exact release you are installing. Use cosign 3 or later: the signatures are Sigstore bundles
+exact release you are installing. Use cosign 3.1.6 or later (3.1.5 and earlier accept an
+attestation as a signature: GHSA-8984-84r5-8mvx): the signatures are Sigstore bundles
 stored as OCI 1.1 referrers, which cosign 2.6 reads only with `--new-bundle-format=true`.
 
 ```bash
