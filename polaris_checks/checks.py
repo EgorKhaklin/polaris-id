@@ -7425,11 +7425,14 @@ def _build_push_tags(text: str) -> set[str]:
 
 def _image_ref(ref: str) -> tuple[str, str, str]:
     """(repository, tag, digest) of an image reference, Docker Hub's `docker.io/` and `library/`
-    dropped, so postgres:16 and docker.io/library/postgres:16 are one repository."""
+    dropped, so postgres:16 and docker.io/library/postgres:16 are one repository. mirror.gcr.io,
+    Google's read-through cache of Docker Hub, is dropped the same way: CI's job services name
+    mirror.gcr.io/library/postgres (scripts/ci-docker-hub-mirror.sh), and a digest there is held
+    to the Dockerfile's pin as one on Docker Hub is."""
     name, _, digest = ref.partition("@")
     colon = name.rfind(":")
     repo, tag = (name[:colon], name[colon + 1:]) if colon > name.rfind("/") else (name, "")
-    repo = re.sub(r"^(?:(?:index\.|registry-1\.)?docker\.io/)?(?:library/)?", "", repo)
+    repo = re.sub(r"^(?:(?:index\.|registry-1\.)?docker\.io/|mirror\.gcr\.io/)?(?:library/)?", "", repo)
     return repo, tag, digest
 
 
@@ -7809,7 +7812,8 @@ def check_release_images_signed(root: pathlib.Path) -> list[Finding]:
            "joined); each image index and the chart are signed keyless, provenance and "
            "NTIA-checked per-architecture SBOMs are attached at the registry, the chart is "
            "pinned to the signed digests and everything published is verified with two "
-           "negative controls refused, every action is pinned by commit, and "
+           "negative controls refused, every action is pinned by commit, cosign is "
+           "3.1.6 or later, and "
            "VERIFY-RELEASE.md binds verification to the workflow at the tag")
 
 
@@ -7839,6 +7843,38 @@ def _script_pattern(lines: tuple) -> re.Pattern:
         r"[ \t]*" + (shapes[l] if l in shapes else re.escape(l)) + r"[ \t]*" for l in lines) + r"$")
 
 
+# The oldest cosign a release workflow may install (GHSA-8984-84r5-8mvx is fixed in 3.1.6).
+_COSIGN_RELEASE_MIN = (3, 1, 6)
+
+
+def _step_with_inputs(step: str) -> dict[str, list[str]] | None:
+    """The inputs of one workflow step, read by indentation with the standard library (the
+    checks import no YAML parser). The step is split on "\\n      - ", so its keys sit at eight
+    spaces. The block is the lines after its one `with:` key that are indented deeper, up to the
+    first that is not; an input is a key at the block's own indentation, mapped to every value it
+    is given there. A key under another step key (env:), a line inside a multi-line value and a
+    key after a blank line are not inputs, so a check reading them fails closed. None when the
+    step has no `with:` or more than one."""
+    lines = step.split("\n")
+    at = [i for i, line in enumerate(lines) if re.fullmatch(r"        with:[ \t]*", line)]
+    if len(at) != 1:
+        return None
+    block = []
+    for line in lines[at[0] + 1:]:
+        if not line.startswith(" " * 9):
+            break
+        block.append(line)
+    if not block:
+        return {}
+    indent = " " * (len(block[0]) - len(block[0].lstrip(" ")))
+    inputs: dict[str, list[str]] = {}
+    for line in block:
+        m = re.fullmatch(re.escape(indent) + r"([A-Za-z0-9_-]+):[ \t]*(.*?)[ \t]*", line)
+        if m:
+            inputs.setdefault(m.group(1), []).append(m.group(2))
+    return inputs
+
+
 def _signed_image_release(root: pathlib.Path, name: str, rel: str, *, what: str, ref_refusal: str,
                           ref_words: str, chart: bool, runbook: str, identity_ref: str,
                           ok: str) -> list[Finding]:
@@ -7865,6 +7901,29 @@ def _signed_image_release(root: pathlib.Path, name: str, rel: str, *, what: str,
         return _fail(name, f"{rel} uses action(s) not pinned to a commit: "
                      + ", ".join(unpinned[:3]))
     jobs = _workflow_jobs(code)
+    # GHSA-8984-84r5-8mvx: before 3.1.6, `cosign verify` reported an image as signed when all it
+    # held was an attestation, and sigstore/cosign-installer at its pin installs 3.1.5 unless
+    # told otherwise. So every job that runs cosign installs it with the installer, and every
+    # installer step gives the input cosign-release (a key of its with:, given once) a version
+    # of v3.1.6 or later, compared as a version.
+    for job_name, job in jobs.items():
+        steps = re.split(r"\n      - ", "\n" + job)[1:]
+        installers = [s for s in steps
+                      if re.search(r"^(?:        )?uses:\s*sigstore/cosign-installer@", s, re.M)]
+        if re.search(r"\bcosign (?:sign|verify|attest)", job) and not installers:
+            return _fail(name, f"{rel}: job `{job_name}` runs cosign but does not install it with "
+                         "sigstore/cosign-installer and a cosign-release of v3.1.6 or later")
+        for step in installers:
+            given = (_step_with_inputs(step) or {}).get("cosign-release", [])
+            v = re.fullmatch(r"(['\"]?)v(\d+)\.(\d+)\.(\d+)\1", given[0]) if len(given) == 1 else None
+            if not (v and tuple(int(x) for x in v.groups()[1:]) >= _COSIGN_RELEASE_MIN):
+                found = (f"v{'.'.join(v.groups()[1:])}" if v else repr(given[0]) if len(given) == 1
+                         else "given more than once" if given
+                         else "none under its with:, so the installer's default")
+                return _fail(name, f"{rel}: job `{job_name}` installs cosign with cosign-release "
+                             f"{found}; it must name v3.1.6 or later, since before 3.1.6 "
+                             "`cosign verify` accepts an attestation as the signature "
+                             "(GHSA-8984-84r5-8mvx)")
 
     def cond(job: str) -> str:
         m = re.search(r"^    if:\s*(.+?)\s*$", job, re.M)
@@ -8080,8 +8139,9 @@ def check_oid4vp_image_release_signed(root: pathlib.Path) -> list[Finding]:
            "presented to by the suite's wallet and "
            "gated on fixable CRITICAL CVEs before the step that can push; the index is signed "
            "keyless, provenance and NTIA-checked per-architecture SBOMs are attached at the "
-           "registry, what was published is verified with two negative controls refused, and "
-           "the image's README binds verification to the workflow on main")
+           "registry, what was published is verified with two negative controls refused, "
+           "cosign is 3.1.6 or later, and the image's README binds verification to the "
+           "workflow on main")
     if found[0].level != "OK":
         return found
     wf = _read(root, rel)
