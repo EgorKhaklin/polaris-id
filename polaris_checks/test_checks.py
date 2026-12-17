@@ -27788,3 +27788,139 @@ def test_check_mutation_drill_names_what_the_oid4vp_image_check_reads(tmp_path):
         (tmp_path / rel).unlink()
         assert check(tmp_path)[0].level == "FAIL", f"with {rel} deleted the check must fail"
         (tmp_path / rel).write_text(text)
+
+
+def test_negative_vectors_readme_counts_discriminates(tmp_path):
+    """Every count the negative-vectors README states about vectors.json and mdoc-vectors.json is held to the count
+    measured: the real files pass; each stated count changed, a sentence reworded, a file that does not parse, a
+    vector's verdict flipped under an unchanged README, and a new count sentence nothing reads must each FAIL
+    (2026-12-17: the README said 35 refusals while vectors.json held 38)."""
+    rels = (checks._NV_README, checks._NV_SDJWT, checks._NV_MDOC)
+    files = {rel: (REPO / rel).read_text(encoding="utf-8") for rel in rels}
+
+    def write(**changes):
+        for rel, text in files.items():
+            path = tmp_path / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(changes.get(rel, text), encoding="utf-8")
+
+    def result():
+        return checks.check_negative_vectors_readme_counts(tmp_path)[0]
+
+    write()
+    assert result().level == "OK", result().message
+    readme = files[checks._NV_README]
+    head, mdoc = readme.split("## The mdoc vectors", 1)
+
+    def once(text, old, new):
+        assert text.count(old) == 1, "the README no longer reads %r where this test looks" % old
+        return text.replace(old, new)
+
+    def in_head(old, new):
+        return once(head, old, new) + "## The mdoc vectors" + mdoc
+
+    def in_mdoc(old, new):
+        return head + "## The mdoc vectors" + once(mdoc, old, new)
+
+    import json as _json
+    sd = _json.loads(files[checks._NV_SDJWT])
+    md = _json.loads(files[checks._NV_MDOC])
+    sd_rejects = sum(v["expected"] == "reject" for v in sd["vectors"])
+    md_rejects = sum(v["expected"] == "reject" for v in md["vectors"])
+    twins = sum("repaired" in v for v in sd["vectors"] if v["expected"] == "reject")
+    implied = sum(v.get("class") == "spec-implied" for v in md["vectors"] if v["expected"] == "reject")
+    total = len(sd["vectors"])
+
+    broken_readmes = {
+        "the refusals, 35 for 38": in_head("Each of the %d refusals" % sd_rejects, "Each of the 35 refusals"),
+        "the other N": in_head("Each of the other %d is" % sd_rejects, "Each of the other 35 is"),
+        "a wrong total": in_head("%d presentations a" % total, "%d presentations a" % (total - 1)),
+        "a wrong verdict total": in_head("reaches all %d verdicts" % total, "reaches all %d verdicts" % (total + 1)),
+        "a wrong twin count": in_head("**%d of the %d negatives" % (twins, sd_rejects),
+                                      "**%d of the %d negatives" % (twins - 1, sd_rejects)),
+        "a wrong negatives count beside the twins": in_head("**%d of the %d negatives" % (twins, sd_rejects),
+                                                            "**%d of the %d negatives" % (twins, sd_rejects + 1)),
+        "three controls, not two": in_head("Two **controls** come first", "Three **controls** come first"),
+        "the third control unnamed": in_head("A third,\n`accept-status-list`,", "A third,\n`accept-status`,"),
+        "two vectors carry no_twin": in_head("One vector, `status-list-no-authority`,",
+                                             "Two vectors, `status-list-no-authority`,"),
+        "another vector named as no_twin": in_head("One vector, `status-list-no-authority`,",
+                                                   "One vector, `status-list-expired`,"),
+        "a signer family of four": in_head("So the three\nare graded", "So the four\nare graded"),
+        "refuses all two there": in_head("refuses all\nthree there", "refuses all\ntwo there"),
+        # in "## Using the set", after the mdoc section
+        "a verifier that accepts the two": once(readme, "accepts the three is not wrong", "accepts the two is not wrong"),
+        "mdoc: three controls": in_mdoc("Two **controls** come first", "Three **controls** come first"),
+        "mdoc: the other 31": in_mdoc("The other %d are" % md_rejects, "The other %d are" % (md_rejects - 1)),
+        "mdoc: a wrong spec-implied count": in_mdoc("%d vectors are `spec-implied`" % implied,
+                                                     "%d vectors are `spec-implied`" % (implied + 1)),
+        "mdoc: a wrong policy count": in_mdoc("and two are `policy`", "and three are `policy`"),
+        "mdoc: a policy vector misnamed": in_mdoc("`md-sd-value-other` (`values-checked`)",
+                                                  "`md-sd-value-other` (`values-matched`)"),
+        # reworded, so the sentence the check reads is gone: it fails, never passes on nothing
+        "reworded refusals": in_head("Each of the %d refusals" % sd_rejects, "Every one of the %d refusals" % sd_rejects),
+        "reworded twins": in_head("negatives carry their repaired twin", "negatives come with a repaired twin"),
+        "reworded mdoc twins": in_mdoc("**each carries its repaired twin**", "**has a repaired twin**"),
+        "reworded mdoc classes": in_mdoc("%d vectors are `spec-implied`" % implied, "%d vectors grade `spec-implied`" % implied),
+        # stated twice, the second time wrong: only the first would be read if a repeat were tolerated
+        "a sentence stated twice": (head + "Each of the other 35 is a control with exactly one thing changed.\n\n"
+                                    "## The mdoc vectors" + mdoc),
+        "no mdoc section": readme.replace("## The mdoc vectors", "## The mdoc set"),
+        # a count in a new sentence that the check does not read
+        "an unread count": in_head("## The vectors\n", "## The vectors\n\nThe file holds 9 vectors of the JOSE layer.\n"),
+    }
+    for why, text in broken_readmes.items():
+        assert text != readme, why
+        write(**{checks._NV_README: text})
+        assert result().level == "FAIL", "must FAIL on %s" % why
+    write()
+    assert result().level == "OK"
+
+    # the history is excluded: a count changed there does not fail the check
+    versions = readme.index("## Versions")
+    write(**{checks._NV_README: readme[:versions] + readme[versions:].replace(
+        "the other 36 vectors are byte for byte", "the other 99 vectors are byte for byte")})
+    assert result().level == "OK", result().message
+
+    # the files measured, under the unchanged README
+    def flipped(doc, wanted):
+        doc = _json.loads(_json.dumps(doc))
+        v = next(v for v in doc["vectors"] if wanted(v))
+        v["expected"] = "accept" if v["expected"] == "reject" else "reject"
+        return _json.dumps(doc)
+
+    def edited(doc, edit):
+        doc = _json.loads(_json.dumps(doc))
+        edit(doc)
+        return _json.dumps(doc)
+
+    broken_files = {
+        "a vectors.json reject turned to accept": {checks._NV_SDJWT: flipped(sd, lambda v: v["expected"] == "reject")},
+        "an mdoc reject turned to accept": {checks._NV_MDOC: flipped(md, lambda v: v["expected"] == "reject")},
+        "a vectors.json twin dropped": {checks._NV_SDJWT: edited(sd, lambda d: next(
+            v for v in d["vectors"] if "repaired" in v).pop("repaired"))},
+        "an mdoc twin dropped": {checks._NV_MDOC: edited(md, lambda d: next(
+            v for v in d["vectors"] if "repaired" in v).pop("repaired"))},
+        "a vector appended": {checks._NV_SDJWT: edited(sd, lambda d: d["vectors"].append(dict(d["vectors"][-1])))},
+        "a signer vector graded spec": {checks._NV_SDJWT: edited(sd, lambda d: next(
+            v for v in d["vectors"] if v.get("layer") == "x5c-issuer").__setitem__("class", "spec"))},
+        "an mdoc class changed": {checks._NV_MDOC: edited(md, lambda d: next(
+            v for v in d["vectors"] if v.get("class") == "spec-implied").__setitem__("class", "spec"))},
+        "a vectors.json that does not parse": {checks._NV_SDJWT: files[checks._NV_SDJWT][:-40]},
+        "an mdoc-vectors.json that does not parse": {checks._NV_MDOC: "{"},
+        "a vectors.json with no vectors": {checks._NV_SDJWT: _json.dumps({"vectors": []})},
+        "an empty README": {checks._NV_README: ""},
+    }
+    # the reason, where a file cannot be read: a parse failure is not a count that happens to differ
+    reasons = {"a vectors.json that does not parse": "does not parse",
+               "an mdoc-vectors.json that does not parse": "does not parse",
+               "a vectors.json with no vectors": "holds no",
+               "an empty README": "missing or empty"}
+    for why, changes in broken_files.items():
+        write(**changes)
+        assert result().level == "FAIL", "must FAIL on %s" % why
+        assert reasons.get(why, "") in result().message, (why, result().message)
+    for rel in rels:
+        write()
+        (tmp_path / rel).unlink()
+        assert result().level == "FAIL", "must FAIL with %s deleted" % rel
