@@ -6,7 +6,8 @@ admitted by this record and only as far as it says (steps 1 to 3 below).
 against it.
 **Amended 2026-12-17:** step 3 before step 2, with an import path; Multipaz after vetting; the two
 `direct_post.jwt` profiles admitted, the `dc_api.jwt` profiles pending the owner's decision on a phone app; lab
-only.
+only. **Amended again 2026-12-17:** the owner's call admits an Android app for the two `dc_api.jwt` profiles,
+tested on the emulator first and then on a phone, a lab provider and not a consumer wallet, published to no store without a further amendment and the owner's word.
 
 ## The falsifier, first
 
@@ -196,3 +197,22 @@ hostile review.
    phone app; this amendment admits the two `direct_post.jwt` profiles only.
 
 Falsifiers (a) to (d) are unchanged; (b) is read against the amended order.
+
+## Amendment, 2026-12-17 (second): the Android app for the `dc_api.jwt` profiles
+
+The owner's explicit call (2026-12-17), which the record's opening and item 5 of the first amendment wait on: the two
+`dc_api.jwt` profiles are admitted, through an Android app that registers with the operating system as a provider of
+credentials for the Digital Credentials API, on Multipaz's Android target (the first amendment, item 2). The app is a
+provider for the certification plans and the lab, not a consumer wallet.
+
+1. **Where it runs.** The app is tested first on the Android emulator, on the machine the lab runs on, and then on a
+   phone (a Pixel 9a). It lives in `lab/`, under item 3 of the first amendment; publishing it to the Play Store, or to
+   any other store, takes a further amendment of this record and the owner's word.
+2. **Order.** Unchanged: the two `direct_post.jwt` profiles come first. The first rung is lab tooling, not engine
+   work in the app: the emulator, and a lab check that Chrome's Digital Credentials API, on the emulator, reaches a
+   provider registered with Credential Manager. Engine code inside the app waits for step 3's exit, as section 1 says
+   of every app.
+3. **Exit.** The HAIP wallet plan's two `dc_api.jwt` profiles green locally. Section 1's dates hold: a later
+   certification round unless they are green by 2027-02-01, and the combined round does not wait past 2027-03-12.
+
+Falsifiers (a) to (d) are unchanged.
