@@ -17,6 +17,19 @@ credential_key, header_alg, holder_signature, key_equality. The two cases with t
 signature flipped must be refused for issuer_signature, and every other negative case for
 holder_signature, by every witness; a refusal for any other reason is red.
 
+The ML-DSA-65 passphrase row is a holder key made with a passphrase required; Multipaz wrote its
+KB-JWT and DeviceSignature unlocking it, and both are cases like the genuine row's. One more check,
+`unlock_attempts`, reads the record Probe.kt made of seven calls to the secure area's sign call on
+the same message. The lock is Multipaz's behaviour as the probe records it, and this verifier
+judges that record. Each refused attempt must record no
+signature, and exactly the exception class and message fixed in UNLOCK_REFUSALS (a refusal for any
+other reason, "No key with given alias" included, is red); the right-passphrase attempt and the
+twin (a key that needs only user authentication, signing with that unlock data) must each give a
+signature that every ML-DSA-65 witness accepts. The right-passphrase signature is verified under the
+key the issuer-signed credential binds (the SD-JWT's cnf key, which must equal the MSO's deviceKey),
+never under a key the record itself names, and each of the four attempts on the holder's key must name
+that key; the twin is a second key with no credential, signing under its own key, and must differ from it.
+
 It prints one line per case and witness, then the totals, and exits 0 only when every listed case
 is present and the number of expected verdicts is EXPECTED_VERDICTS, written by hand, so a
 witness dropped from WITNESSES fails the run.
@@ -45,22 +58,60 @@ MLDSA65_PUBLIC_KEY_BYTES = 1952
 MLDSA65_SIGNATURE_BYTES = 3309
 WITNESSES = {"ES256": ("cryptography",), "ML-DSA-65": ("liboqs", "openssl")}
 HOLDER = "holder_signature"
-CASES = (  # (format, case, the row it comes from, expected verdict)
-    ("sd_jwt", "genuine", "genuine", "accept"),
-    ("mdoc", "genuine", "genuine", "accept"),
-    ("sd_jwt", "signature_byte_flipped", "genuine", "refuse:" + HOLDER),
-    ("sd_jwt", "payload_byte_flipped", "genuine", "refuse:" + HOLDER),
-    ("mdoc", "signature_byte_flipped", "genuine", "refuse:" + HOLDER),
-    ("mdoc", "session_transcript_byte_flipped", "genuine", "refuse:" + HOLDER),
-    ("sd_jwt", "mismatch", "mismatch", "refuse:" + HOLDER),
-    ("mdoc", "mismatch", "mismatch", "refuse:" + HOLDER),
-    ("sd_jwt", "issuer_signature_byte_flipped", "genuine", "refuse:issuer_signature"),
-    ("mdoc", "issuer_signature_byte_flipped", "genuine", "refuse:issuer_signature"),
+ROW_KINDS = ("genuine", "mismatch", "passphrase")
+# The secure-area attempts Probe.kt records on the passphrase row (the same message bytes in each).
+# The four on the holder's key use its alias; the two twin attempts use the twin's own, a second key.
+UNLOCK_REFUSALS = (  # (attempt, exception class, exception message), at SoftwareSecureArea.kt at the 0.103.0 tag
+    # no KeyUnlockDataProvider in the coroutine context: the interactive unlock, l.471
+    ("no_unlock_data", "KeyLockedException",
+     "Key is locked and PromptModel is not available to unlock interactively"),
+    ("wrong_passphrase", "KeyLockedException", "Error decrypting private key - wrong passphrase?"),  # l.264
+    # userAuthenticated = true, no passphrase, on the passphrase-required key: l.253-254
+    ("user_authenticated_no_passphrase", "KeyLockedException", "No passphrase provided"),
+    # the twin (no passphrase, user authentication required) without unlock data: the default provider skips
+    # the passphrase prompt (l.466) and asks for user authentication (l.501-503), which the JVM target
+    # refuses (SoftwareSecureArea.jvm.kt l.11); it is not l.471's message
+    ("twin_no_unlock_data", "KeyLockedException",
+     "User authentication is not supported on JVM for SoftwareSecureArea"),
+    # the twin with unlock data whose userAuthenticated is false: the flag is the only difference from the
+    # twin that signs (l.248-250)
+    ("twin_user_auth_false", "KeyLockedException", "User authentication required"),
 )
-# Written by hand, not computed from CASES or WITNESSES: 2 algorithms x 10 cases; ES256's 10 cases
-# x 1 witness plus ML-DSA-65's 10 cases x 2 witnesses.
-EXPECTED_CASES = 20
-EXPECTED_VERDICTS = 30
+UNLOCK_SIGNATURES = ("right_passphrase", "twin_user_auth_only")
+TWIN_ATTEMPTS = ("twin_no_unlock_data", "twin_user_auth_false", "twin_user_auth_only")
+UNLOCK = "unlock_attempts"
+CASES = (  # (algorithm, format, case, the row it comes from, expected verdict)
+    ("ES256", "sd_jwt", "genuine", "genuine", "accept"),
+    ("ES256", "mdoc", "genuine", "genuine", "accept"),
+    ("ES256", "sd_jwt", "signature_byte_flipped", "genuine", "refuse:" + HOLDER),
+    ("ES256", "sd_jwt", "payload_byte_flipped", "genuine", "refuse:" + HOLDER),
+    ("ES256", "mdoc", "signature_byte_flipped", "genuine", "refuse:" + HOLDER),
+    ("ES256", "mdoc", "session_transcript_byte_flipped", "genuine", "refuse:" + HOLDER),
+    ("ES256", "sd_jwt", "mismatch", "mismatch", "refuse:" + HOLDER),
+    ("ES256", "mdoc", "mismatch", "mismatch", "refuse:" + HOLDER),
+    ("ES256", "sd_jwt", "issuer_signature_byte_flipped", "genuine", "refuse:issuer_signature"),
+    ("ES256", "mdoc", "issuer_signature_byte_flipped", "genuine", "refuse:issuer_signature"),
+    ("ML-DSA-65", "sd_jwt", "genuine", "genuine", "accept"),
+    ("ML-DSA-65", "mdoc", "genuine", "genuine", "accept"),
+    ("ML-DSA-65", "sd_jwt", "signature_byte_flipped", "genuine", "refuse:" + HOLDER),
+    ("ML-DSA-65", "sd_jwt", "payload_byte_flipped", "genuine", "refuse:" + HOLDER),
+    ("ML-DSA-65", "mdoc", "signature_byte_flipped", "genuine", "refuse:" + HOLDER),
+    ("ML-DSA-65", "mdoc", "session_transcript_byte_flipped", "genuine", "refuse:" + HOLDER),
+    ("ML-DSA-65", "sd_jwt", "mismatch", "mismatch", "refuse:" + HOLDER),
+    ("ML-DSA-65", "mdoc", "mismatch", "mismatch", "refuse:" + HOLDER),
+    ("ML-DSA-65", "sd_jwt", "issuer_signature_byte_flipped", "genuine", "refuse:issuer_signature"),
+    ("ML-DSA-65", "mdoc", "issuer_signature_byte_flipped", "genuine", "refuse:issuer_signature"),
+    ("ML-DSA-65", "sd_jwt", "passphrase_sd_jwt", "passphrase", "accept"),
+    ("ML-DSA-65", "mdoc", "passphrase_mdoc", "passphrase", "accept"),
+    ("ML-DSA-65", "secure_area", UNLOCK, "passphrase", "accept"),
+)
+GENUINE_CASES = ("genuine", "passphrase_sd_jwt", "passphrase_mdoc")  # the holder signature as written
+# Written by hand, not computed from CASES or WITNESSES: ES256 has 10 cases and ML-DSA-65 has 13 (the
+# same 10, the passphrase row's two holder signatures, and the unlock_attempts check), so 23 cases.
+# Verdicts: ES256's 10 cases x 1 witness (cryptography) plus ML-DSA-65's 13 cases x 2 witnesses
+# (liboqs, openssl) = 10 + 26 = 36.
+EXPECTED_CASES = 23
+EXPECTED_VERDICTS = 36
 
 
 class Refused(Exception):
@@ -249,8 +300,9 @@ def _sign1(item):
     return item
 
 
-def sd_jwt_case(compact, issuer_jwk, holder_jwk, witness):
-    """The SD-JWT+KB under one witness. Returns the credential's key; raises Refused."""
+def sd_jwt_credential_key(compact, issuer_jwk):
+    """The SD-JWT+KB's holder key (cnf.jwk), read after the issuer-signed JWT's signature verifies.
+    Returns (the `~`-separated parts, the key); raises Refused."""
     try:
         parts = compact.split("~")
         if len(parts) < 2 or not parts[-1]:
@@ -259,16 +311,24 @@ def sd_jwt_case(compact, issuer_jwk, holder_jwk, witness):
         issuer_header = json.loads(b64u_decode(issuer_header_b64))
         issuer_sig = b64u_decode(issuer_sig_b64)
         issuer_key = key_from_jwk(issuer_jwk)
-        holder_key = key_from_jwk(holder_jwk)
     except (ValueError, UnicodeError, AttributeError) as e:
         raise Refused("parse", str(e)) from None
     if not (issuer_key.alg == "ES256" and isinstance(issuer_header, dict) and issuer_header.get("alg") == "ES256"
             and _es256(issuer_key.public, (issuer_header_b64 + "." + issuer_payload_b64).encode("ascii"), issuer_sig)):
         raise Refused("issuer_signature", "the issuer-signed JWT does not verify under the issuer key")
     try:
-        credential_key = key_from_jwk(json.loads(b64u_decode(issuer_payload_b64))["cnf"]["jwk"])
+        return parts, key_from_jwk(json.loads(b64u_decode(issuer_payload_b64))["cnf"]["jwk"])
     except (ValueError, KeyError, TypeError) as e:
         raise Refused("credential_key", "cnf.jwk: %s" % e) from None
+
+
+def sd_jwt_case(compact, issuer_jwk, holder_jwk, witness):
+    """The SD-JWT+KB under one witness. Returns the credential's key; raises Refused."""
+    try:
+        holder_key = key_from_jwk(holder_jwk)
+    except (ValueError, UnicodeError, AttributeError) as e:
+        raise Refused("parse", str(e)) from None
+    parts, credential_key = sd_jwt_credential_key(compact, issuer_jwk)
     key = credential_key
     check_kb_jwt(parts[-1], key, witness)
     if credential_key != holder_key:
@@ -276,8 +336,9 @@ def sd_jwt_case(compact, issuer_jwk, holder_jwk, witness):
     return credential_key
 
 
-def mdoc_case(response, transcript, doc_type, issuer_jwk, holder_jwk, witness):
-    """The DeviceResponse's one document under one witness. Returns the credential's key; raises Refused."""
+def mdoc_credential_key(response, doc_type, issuer_jwk):
+    """The DeviceResponse's holder key (the MSO's deviceKey), read after IssuerAuth verifies.
+    Returns (the DeviceSignature COSE_Sign1, the DeviceNameSpacesBytes item, the key); raises Refused."""
     try:
         documents = cbor.decode(response)["documents"]
         if not (isinstance(documents, list) and len(documents) == 1):
@@ -294,7 +355,6 @@ def mdoc_case(response, transcript, doc_type, issuer_jwk, holder_jwk, witness):
             raise ValueError("DeviceNameSpacesBytes is not a tag-24 item")
         issuer_headers = cbor.decode(issuer_auth[0])
         issuer_key = key_from_jwk(issuer_jwk)
-        holder_key = key_from_jwk(holder_jwk)
     except (ValueError, KeyError, TypeError, IndexError) as e:
         raise Refused("parse", str(e)) from None
     if not (issuer_key.alg == "ES256" and isinstance(issuer_headers, dict) and issuer_headers.get(1) == -7
@@ -311,12 +371,101 @@ def mdoc_case(response, transcript, doc_type, issuer_jwk, holder_jwk, witness):
         credential_key = key_from_cose(mso["deviceKeyInfo"]["deviceKey"])
     except (ValueError, KeyError, TypeError) as e:
         raise Refused("credential_key", "deviceKeyInfo.deviceKey: %s" % e) from None
+    return device_signature, device_namespaces, credential_key
+
+
+def mdoc_case(response, transcript, doc_type, issuer_jwk, holder_jwk, witness):
+    """The DeviceResponse's one document under one witness. Returns the credential's key; raises Refused."""
+    try:
+        holder_key = key_from_jwk(holder_jwk)
+    except (ValueError, UnicodeError, AttributeError) as e:
+        raise Refused("parse", str(e)) from None
+    device_signature, device_namespaces, credential_key = mdoc_credential_key(response, doc_type, issuer_jwk)
     key = credential_key
     verify_device_signature(device_signature[0], device_signature[3], key,
                             device_authentication_bytes(transcript, doc_type, device_namespaces.raw), witness)
     if credential_key != holder_key:
         raise Refused("key_equality", "deviceKeyInfo.deviceKey is not holder_public_jwk")
     return credential_key
+
+
+def unlock_case(record, credential_key, witness):
+    """The record of the seven sign attempts, under one witness. Returns the credential's key; raises Refused.
+
+    `credential_key` is the key the issuer-signed credential binds, not a key this record names. The
+    refusals are judged by their reason: no signature, and the exception class and message of
+    UNLOCK_REFUSALS. The right-passphrase signature is verified under the credential's key and the
+    twin's under the twin's own key, over the one message every attempt signed."""
+    refusal_names = [n for n, _, _ in UNLOCK_REFUSALS]
+    try:
+        message = b64u_decode(record["message"])
+        holder_alias = record["holder_alias"]
+        if not message or not isinstance(holder_alias, str) or not holder_alias:
+            raise ValueError("an empty message or holder alias")
+        by_name = {}
+        for a in record["attempts"]:
+            if a["name"] in by_name:
+                raise ValueError("attempt %s appears twice" % a["name"])
+            by_name[a["name"]] = a
+        if sorted(by_name) != sorted(refusal_names + list(UNLOCK_SIGNATURES)):
+            raise ValueError("the attempts are %s" % sorted(by_name))
+        attempt_keys = {}
+        for name, a in by_name.items():
+            if b64u_decode(a["message"]) != message:
+                raise ValueError("%s signed other message bytes" % name)
+            if (a["alias"] == holder_alias) == (name in TWIN_ATTEMPTS):
+                raise ValueError("%s: alias %r against the holder's %r" % (name, a["alias"], holder_alias))
+            attempt_keys[name] = key_from_jwk(a["public_jwk"])
+        if len({by_name[n]["alias"] for n in TWIN_ATTEMPTS}) != 1 or len({attempt_keys[n] for n in TWIN_ATTEMPTS}) != 1:
+            raise ValueError("the three twin attempts do not share one alias and one key")
+    except (ValueError, KeyError, TypeError, AttributeError, UnicodeError) as e:
+        raise Refused("parse", "the unlock attempts: %s: %s" % (type(e).__name__, e)) from None
+    twin_key = attempt_keys["twin_user_auth_only"]
+    if credential_key.alg != "ML-DSA-65" or twin_key.alg != "ML-DSA-65":
+        raise Refused("parse", "the unlock attempts name a key that is not ML-DSA-65")
+    for name, key in attempt_keys.items():
+        if (key == credential_key) == (name in TWIN_ATTEMPTS):
+            raise Refused("unlock_key", "%s: its public_jwk %s the key the credential binds" % (
+                name, "is" if name in TWIN_ATTEMPTS else "is not"))
+    for name, cls, msg in UNLOCK_REFUSALS:
+        a = by_name[name]
+        if not (a.get("signed") is False and a.get("signature") is None
+                and a.get("exception_class") == cls and a.get("exception_message") == msg):
+            raise Refused("unlock_refusal", "%s: recorded signed=%r, signature %s, %s: %r; expected a refusal by %s: %r" % (
+                name, a.get("signed"), "absent" if a.get("signature") is None else "present",
+                a.get("exception_class"), a.get("exception_message"), cls, msg))
+    for name, key in (("right_passphrase", credential_key), ("twin_user_auth_only", twin_key)):
+        a = by_name[name]
+        try:
+            signature = b64u_decode(a["signature"])
+        except (ValueError, TypeError):
+            signature = b""
+        if a.get("signed") is not True or len(signature) != MLDSA65_SIGNATURE_BYTES:
+            raise Refused("unlock_signature", "%s: no ML-DSA-65 signature was recorded (signed=%r, %s: %r)" % (
+                name, a.get("signed"), a.get("exception_class"), a.get("exception_message")))
+        if not witness(key.alg, key.public, message, signature):
+            raise Refused("unlock_signature", "%s: the signature fails under %s" % (
+                name, "the credential's key" if name == "right_passphrase" else "the twin's key"))
+    return credential_key
+
+
+def unlock_credential_key(row):
+    """The key the passphrase row's credentials bind: the SD-JWT's cnf key, which the MSO's deviceKey must equal."""
+    sd_key = sd_jwt_credential_key(row["sd_jwt_kb"], row["sd_jwt_issuer_jwk"])[1]
+    mdoc_key = mdoc_credential_key(b64u_decode(row["device_response"]), row["doc_type"], row["mdoc_issuer_jwk"])[2]
+    if sd_key != mdoc_key:
+        raise Refused("unlock_key", "the SD-JWT's cnf key is not the MSO's deviceKey")
+    return sd_key
+
+
+def unlock_lines(record):
+    """One printed line per recorded attempt: what the probe says the secure area did."""
+    try:
+        return ["unlock     %-34s %s" % (a["name"], (
+            "signed, %d bytes" % len(b64u_decode(a["signature"])) if a["signed"] is True else
+            "refused: %s: %s" % (a["exception_class"], a["exception_message"]))) for a in record["attempts"]]
+    except (ValueError, KeyError, TypeError):
+        return ["unlock     the record cannot be read"]
 
 
 # ------------------------------------------------------------------------------------- the controls
@@ -398,6 +547,8 @@ def run_case(row, fmt, case, witness_name):
     """'accept', 'refuse:<reason>' or 'error:<what>', and the credential's key when it was read."""
     witness = WITNESS_FUNCTIONS[witness_name]
     try:
+        if fmt == "secure_area":
+            return "accept", unlock_case(row["unlock_attempts"], unlock_credential_key(row), witness), ""
         compact, response, transcript = case_input(row, fmt, case)
         if fmt == "sd_jwt":
             key = sd_jwt_case(compact, row["sd_jwt_issuer_jwk"], row["holder_public_jwk"], witness)
@@ -409,7 +560,7 @@ def run_case(row, fmt, case, witness_name):
         return "refuse:" + r.reason, None, r.detail
     except WitnessError as e:
         return "error:witness", None, str(e)
-    except (ValueError, KeyError, TypeError, IndexError) as e:
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
         return "error:unreadable", None, "%s: %s" % (type(e).__name__, e)
 
 
@@ -460,15 +611,20 @@ def main(argv):
 
     ok = fail = present = 0
     for alg in ALGS:
-        for kind in ("genuine", "mismatch"):
+        for kind in ROW_KINDS:
             row = rows.get((alg, kind))
             if row is None:
                 continue
+            if kind == "passphrase":
+                for line in unlock_lines(row.get("unlock_attempts")):
+                    print(line)
             for fmt, label in (("sd_jwt", "multipaz_kb_jwt_verdict"), ("mdoc", "multipaz_device_signature_verdict")):
                 v = row.get(label)
                 print("multipaz   %-9s %-8s %-6s its own verdict on its signature under the credential's key: %s"
                       % (alg, kind, fmt, json.dumps(v, sort_keys=True)))
-        for fmt, case, kind, expected in CASES:
+        for case_alg, fmt, case, kind, expected in CASES:
+            if case_alg != alg:
+                continue
             row = rows.get((alg, kind))
             if row is None:
                 for w in WITNESSES[alg]:
@@ -488,9 +644,9 @@ def main(argv):
                     ok += 1
                 else:
                     fail += 1
-                if key is not None and case == "genuine":
+                if key is not None and case in GENUINE_CASES:
                     print("      key  %-9s %-6s from the credential: %s" % (alg, fmt, key.form))
-                if case == "genuine" and verdict.startswith("refuse:" + HOLDER):
+                if case in GENUINE_CASES and fmt != "secure_area" and verdict.startswith("refuse:" + HOLDER):
                     for note in why(row, fmt):
                         print("      why  %s" % note)
             if len(set(verdicts.values())) > 1:

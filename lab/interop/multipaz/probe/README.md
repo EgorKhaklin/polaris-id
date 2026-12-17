@@ -16,6 +16,20 @@ the holder key signs. Beside each signature the probe records Multipaz's own ver
 the key the credential binds. If `ML_DSA_65` is not in `Crypto.supportedMlDsaAlgorithms`, the probe
 writes nothing and exits 3.
 
+One more ML-DSA-65 row, `passphrase`, has a holder key made in the secure area with a passphrase
+required (a test value, `probe-test-passphrase-not-a-secret`). Multipaz writes that row's KB-JWT and
+DeviceSignature unlocking the key with the passphrase, as it does the genuine rows'. The probe also
+records seven attempts to sign one message through the secure area's sign call, with the unlock data
+given as a `KeyUnlockDataProvider` in the coroutine context: none, a wrong passphrase, the right
+passphrase, and user authentication without the passphrase, on the passphrase key; then, on the
+twin (a second key that needs only user authentication), none, unlock data with
+`userAuthenticated = false`, and the same unlock data with `userAuthenticated = true`. The probe
+records that the secure area refused all but the third and the last with `KeyLockedException` and the
+messages `Key is locked and PromptModel is not available to unlock interactively` (no unlock data, on
+the passphrase key), `Error decrypting private key - wrong passphrase?`, `No passphrase provided`,
+`User authentication is not supported on JVM for SoftwareSecureArea` (no unlock data, on the twin) and
+`User authentication required`, and signed the third and the last. The ES256 row has no passphrase row.
+
 [`verify_probe.py`](verify_probe.py) shares no code with Multipaz. It takes each holder key out of
 the credential after the issuer's signature verifies, picks the algorithm from that key, requires
 the header's algorithm (JOSE `alg`, COSE protected `alg`: -7 for ES256, -49 for ML-DSA-65) to equal
@@ -24,11 +38,19 @@ liboqs and with `cryptography` (OpenSSL), which must agree. It parses CBOR with 
 `polaris_oid4vp.cbor`. The negative cases, each to be refused at the holder signature by every
 witness: a signature byte flipped (both formats), a KB-JWT payload byte flipped, a
 SessionTranscript byte flipped, and the two mismatch rows; and, to be refused at the issuer's
-signature, that signature with a byte flipped (both formats). The run passes only with all 20
-cases present and 30 expected verdicts, a number written by hand: one ES256 witness and two
-ML-DSA-65 witnesses on each case.
-[`test_verify_probe.py`](test_verify_probe.py) holds the header checks: a valid signature under
-one algorithm's key, labelled as the other algorithm, is refused.
+signature, that signature with a byte flipped (both formats). The passphrase row's two holder
+signatures are accepted by both ML-DSA-65 witnesses, and one more check, `unlock_attempts`, reads
+the probe's record of the seven attempts: each refused attempt must record no signature and exactly
+the exception class and message above (another reason, an unknown alias included, is red). The
+right-passphrase signature must be accepted by both witnesses under the key the issuer-signed
+credential binds (the SD-JWT's cnf key, equal to the MSO's deviceKey), and every attempt on the
+holder's key must name that key; the twin signature is accepted under the twin's own key, which
+must differ from the credential's. The verifier reads the record; the lock is Multipaz's behaviour as the probe records it. The
+run passes only with all 23 cases present and 36 expected verdicts, a number written by hand: one
+ES256 witness on its 10 cases and two ML-DSA-65 witnesses on its 13.
+[`test_verify_probe.py`](test_verify_probe.py) holds the header checks (a valid signature under
+one algorithm's key, labelled as the other algorithm, is refused), the unlock check on records
+made with liboqs (including a record that shows a refused attempt signing), and the totals.
 
 ## Run it
 
