@@ -36,7 +36,9 @@
 # sd_jwt_vc modules of the HAIP verifier plan against the published package, through
 # scripts/polaris-oid4vp-conformance-drill.py with its two negative controls. The suite's prebuilt
 # images float at their newest, so a change on the Foundation's side shows here first. A run is
-# not a certification: that is the hosted suite and a submission, for one version.
+# not a certification: that is the hosted suite and a submission, for one version. It passes
+# --harness-status: the suite here serves its own certificate under no CA this job provisions,
+# and the drill's shipped status path (serve --status-same-key-prefix) needs one (--suite-ca).
 #
 # Since 2026-10-04 three more: irmago v1.4.0 (the Go library under the Yivi wallet) under a wallet
 # built here, SpruceID's openid4vp conformance adapter (Rust, its test issuer replaced; the README
@@ -336,7 +338,7 @@ jobs:
           POLARIS_OID4VP_INSTALLED: "1"
         run: |
           "$RUNNER_TEMP/venv/bin/python" scripts/polaris-oid4vp-conformance-drill.py \
-            --workdir "$RUNNER_TEMP/drill"
+            --workdir "$RUNNER_TEMP/drill" --harness-status
       - name: The suite's log, when a step failed
         if: failure()
         env:

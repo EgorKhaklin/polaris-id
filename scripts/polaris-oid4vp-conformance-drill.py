@@ -12,7 +12,11 @@ what the suite says.
 
     git clone --depth 1 https://gitlab.com/openid/conformance-suite.git
     cd conformance-suite && docker compose -f docker-compose-prebuilt.yml up -d
-    python3 scripts/polaris-oid4vp-conformance-drill.py
+    python3 scripts/polaris-oid4vp-conformance-drill.py --harness-status
+
+The prebuilt suite serves a self-signed certificate for `localhost`, so a run on the shipped
+status path (below) passes `--suite-ca CA.pem` in place of `--harness-status`, for a suite whose
+TLS serves a certificate under that CA for the name its status URIs use (`SUITE_PUBLIC_HOST`).
 
 It does not run in the Polaris CI workflow for that reason. The wallet canary
 (`.github/workflows/wallet-canary.yml`, weekly) starts the suite's prebuilt images on a runner and
@@ -39,14 +43,20 @@ control that matters: the negative modules pass on a 4xx and nothing else, so ni
 modules and a suite that had quietly stopped sending anything look exactly alike without it.
 The run is VOID if either control goes unnoticed, and says which.
 
-THE STATUS LISTS ARE READ BY A HARNESS RESOLVER, NOT THE SHIPPED PATH. The suite signs each
+THE sd_jwt_vc STATUS LISTS ARE READ BY THE SHIPPED PATH (2026-12-17). The suite signs each
 Token Status List with the credential signing JWK this drill configures (its
-VP1FinalGenerateJwtStatusListToken), so the list's signer is the credential's own key.
-`serve --status-anchor` holds a list to a second anchor that must differ from the credential's,
-and so cannot read these. For sd_jwt_vc the verifier is given `harness_status_resolver`: it
-grants that one key, fetches only a status-list path on the suite under test, and its verdicts
-and every line it prints say HARNESS. What `present-revoked-credential` shows here is that the
-verifier refuses a credential a list it read calls revoked, not that the command line does.
+VP1FinalGenerateJwtStatusListToken), so the list's signer is the credential's own key: the
+same-key basis. The verifier is the one `serve --issuer-jwks FILE --status-same-key-prefix
+PREFIX` builds, PREFIX the https prefix the suite writes its lists under (`suite_status_prefix`):
+a real serve command line, parsed by the command's parser, turned into a verifier by the helpers
+serve calls (`_load_issuer_jwks`, `_status_options`, `verifier_from`). A list counts only when it
+verifies under the exact key that verified that credential, and only under that prefix. Against
+the local suite the drill supplies the shipped fetch's two seams, as for iso_mdl below, so it
+needs `--suite-ca`; against a suite on a public name it supplies none. `--harness-status` keeps
+the resolver this drill used before (`harness_status_resolver`, every line it prints saying
+HARNESS) for a local suite without `--suite-ca` or a polaris_oid4vp without
+`--status-same-key-prefix`; `--certification` refuses it, so a published plan is the shipped
+path's.
 
 `--credential-format iso_mdl` runs the plan's mdoc variant instead: the suite's wallet presents
 an ISO/IEC 18013-5 mdoc signed under the IACA root the suite serves at `/mdoc-iaca-root.pem`,
@@ -57,10 +67,14 @@ four positive and three negative (`invalid-session-transcript`, `present-revoked
 parser, turned into a verifier by the helpers serve calls (`_mdoc_status_options`,
 `verifier_from`). So the mdoc's MSO revocation lists ARE read by the shipped path:
 `mdoc_status.make_mdoc_resolver` over `status_fetch.fetch_status_list`, decided under the suite's
-IACA root. The drill supplies only the fetch's two seams, a TLS context that trusts the one
-certificate the suite serves and a connect that reaches the suite's own loopback address on its
-port and nowhere else, because the shipped connect refuses loopback addresses by design
-(`status_fetch.address_refusal`).
+IACA root. The drill supplies only the fetch's two seams, a TLS context that trusts the CA
+`--suite-ca` names alone, host names checked, and a connect that reaches the suite's own loopback
+address on its port and nowhere else, because the shipped connect refuses loopback addresses by
+design (`status_fetch.address_refusal`).
+
+`--only` names modules by their full name or without the `oid4vp-1final-verifier-` prefix; a
+name no module has, or a selection of none, exits 2 before anything runs (a run of nothing would
+print "0 of 0 modules clean" and exit 0, a gate that measured nothing).
 """
 import argparse
 import json
@@ -163,16 +177,22 @@ CERT_ERRORS = []
 TRACE = []
 
 
-def decisive(module, seen):
-    """(clean, lines): the decisive status trace of one iso_mdl module, from what it added to
-    TRACE. Clean only when the one verdict is what the module is there to show and the fetches
-    are the ones it rests on: a revoked mdoc refused 400 revoked on its list, fetched from the
-    MSO's URI in that mechanism's media type and checked fresh; a current one accepted 200 on a
-    checked, fresh 0 fetched the same way, or on an MSO that names no list with nothing fetched;
-    a broken session transcript refused with no list read."""
+def decisive(module, seen, credential_format="iso_mdl", basis=None):
+    """(clean, lines): the decisive status trace of one module, from what it added to TRACE.
+    Clean only when the one verdict is what the module is there to show and the fetches are the
+    ones it rests on: a revoked credential refused 400 revoked on its list, fetched from the URI
+    the credential names in that mechanism's media type and checked fresh; a current one
+    accepted 200 on a checked, fresh 0 fetched the same way, or on a credential that names no
+    list with nothing fetched; an iso_mdl broken session transcript refused with no list read;
+    any other sd_jwt_vc negative module refused 400. For sd_jwt_vc a checked status counts only
+    on `basis`, the authority the run's resolver grants (`same_key` on the shipped path,
+    `HARNESS` under --harness-status), and a Token Status List is fetched as a JWT."""
     from polaris_oid4vp import status_fetch
-    media = {"status_list": status_fetch.STATUS_LIST_CWT,
-             "identifier_list": status_fetch.IDENTIFIER_LIST_CWT}
+    if credential_format == "sd_jwt_vc":
+        media = {None: STATUS_LIST_JWT, "status_list": STATUS_LIST_JWT}
+    else:
+        media = {"status_list": status_fetch.STATUS_LIST_CWT,
+                 "identifier_list": status_fetch.IDENTIFIER_LIST_CWT}
     fetches = [entry for entry in seen if entry[0] == "fetch"]
     verdicts = [entry for entry in seen if entry[0] == "verdict" and entry[2] is not None]
     lines = ["GET %s  Accept: %s  -> %d bytes" % entry[1:] for entry in fetches]
@@ -188,9 +208,24 @@ def decisive(module, seen):
     on_its_list = bool(fetches) and all(uri == rev.get("uri") and accept == media.get(rev.get("mechanism"))
                                         for _, uri, accept, _ in fetches)
     checked_fresh = (rev.get("state") == "checked" and rev.get("fresh") is True
-                     and rev.get("stale") is False)
+                     and rev.get("stale") is False
+                     and (credential_format != "sd_jwt_vc" or rev.get("authority") == basis))
     no_list = rev.get("state") == "no_status_claim" and not fetches
-    short = module.replace("oid4vp-1final-verifier-", "")
+    short = module.replace(_MODULE_PREFIX, "")
+    if credential_format == "sd_jwt_vc":
+        lines[len(fetches):] = ["%s  authority %s" % (line, rev.get("authority"))
+                                for line in lines[len(fetches):]]
+        if short == "present-revoked-credential":
+            clean = (status == 400 and verdict.code == "revoked" and on_its_list and checked_fresh
+                     and rev.get("status") not in (None, 0))
+        elif short == "present-credential-without-status":
+            clean = status == 200 and verdict.authentic and no_list
+        elif not dict(MODULES).get(module, True):
+            clean = status == 400 and not verdict.authentic
+        else:
+            clean = status == 200 and verdict.authentic and (
+                no_list or (on_its_list and checked_fresh and rev.get("status") == 0))
+        return clean, lines
     if short == "invalid-session-transcript":
         clean = status == 400 and not verdict.authentic and not fetches
     elif short in ("present-revoked-credential", "present-credential-on-identifier-list"):
@@ -281,8 +316,80 @@ _STATUS_PATH = re.compile(r"/test/a/[A-Za-z0-9._-]+/statuslists/[A-Za-z0-9]+\Z")
 #: docker-compose-prebuilt.yml).
 SUITE_PUBLIC_HOST = "localhost.emobix.co.uk"
 
+#: A Token Status List JWT's media type, named here rather than read from the package: the
+#: weekly canary runs this drill on the published release, whose `status_fetch` (1.4.0) has no
+#: constant for it.
+STATUS_LIST_JWT = "application/statuslist+jwt"
+
 #: The most the harness reads of one list: the size `status.decide` refuses above (2 MiB).
 _STATUS_MAX_BYTES = 2 * 1024 * 1024
+
+#: What each module's name starts with; `--only` takes a name with or without it.
+_MODULE_PREFIX = "oid4vp-1final-verifier-"
+
+
+def select_modules(all_modules, only):
+    """The (module, needs_screenshot) pairs `--only` names, in the plan's order, or every one
+    without it. A name is a module's full name or that name without `_MODULE_PREFIX`. ValueError
+    for a name no module has, and for a selection that leaves none: a run of nothing would print
+    "0 of 0 modules clean" and exit 0, a gate that measured nothing (2026-12-17)."""
+    if only is None:
+        return list(all_modules)
+    full = {}
+    for module, _ in all_modules:
+        full[module] = module
+        if module.startswith(_MODULE_PREFIX):
+            full[module[len(_MODULE_PREFIX):]] = module
+    names = [name.strip() for name in only.split(",") if name.strip()]
+    unknown = [name for name in names if name not in full]
+    if unknown:
+        raise ValueError("--only names %s, which no module of this plan has; its modules are %s"
+                         % (", ".join(unknown),
+                            ", ".join(m[len(_MODULE_PREFIX):] for m, _ in all_modules)))
+    wanted = {full[name] for name in names}
+    selected = [pair for pair in all_modules if pair[0] in wanted]
+    if not selected:
+        raise ValueError("--only %r selects no module, and a run of none measures nothing" % only)
+    return selected
+
+
+def _on_loopback(suite):
+    """True when `--suite` names this machine: localhost, or a loopback address."""
+    import ipaddress
+    host = urllib.parse.urlsplit(suite).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def suite_status_prefix(suite):
+    """The https prefix the suite writes each test's Token Status List under, for
+    `--status-same-key-prefix`: the host the suite names itself by (`SUITE_PUBLIC_HOST` when
+    `--suite` is this machine, else `--suite`'s host), `--suite`'s port when it is not 443, and
+    `/test/a/`, the path every test's lists sit under (`_STATUS_PATH`)."""
+    where = urllib.parse.urlsplit(suite)
+    host = SUITE_PUBLIC_HOST if _on_loopback(suite) else where.hostname
+    port = "" if where.port in (None, 443) else ":%d" % where.port
+    return "https://%s%s/test/a/" % (host, port)
+
+
+def recorded_fetch():
+    """The shipped `fetch_status_list`, unchanged, recording each list it returns in TRACE:
+    for a suite on a public name, where the drill supplies no seam."""
+    from polaris_oid4vp import status_fetch
+    shipped = status_fetch.fetch_status_list
+
+    def fetch(uri, accept=STATUS_LIST_JWT):
+        body = shipped(uri, accept=accept)
+        print("  status fetch (shipped, no seams) %s [%s] -> %d bytes" % (uri, accept, len(body)),
+              flush=True)
+        TRACE.append(("fetch", uri, accept, len(body)))
+        return body
+
+    return fetch
 
 
 def harness_status_resolver(suite, issuer_jwk):
@@ -326,7 +433,7 @@ def harness_status_resolver(suite, issuer_jwk):
     def fetch(uri):
         path = urllib.parse.urlsplit(uri).path
         request = urllib.request.Request(suite + path,
-                                         headers={"Accept": "application/statuslist+jwt"})
+                                         headers={"Accept": STATUS_LIST_JWT})
         opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=_CTX),
                                              _NoRedirect)
         with opener.open(request, timeout=30) as response:
@@ -334,6 +441,7 @@ def harness_status_resolver(suite, issuer_jwk):
         if len(body) > _STATUS_MAX_BYTES:
             raise ValueError("the list is over %d bytes" % _STATUS_MAX_BYTES)
         print("  HARNESS status fetch %s%s -> %d bytes" % (suite, path, len(body)), flush=True)
+        TRACE.append(("fetch", uri, STATUS_LIST_JWT, len(body)))
         return body
 
     return S.make_resolver(authority, fetch)
@@ -377,7 +485,7 @@ def suite_status_fetch(suite, cafile):
                 return sock
         raise ValueError("DRILL connect: %s resolves to no loopback address" % where.hostname)
 
-    def fetch(uri, accept=status_fetch.STATUS_LIST_JWT):
+    def fetch(uri, accept=STATUS_LIST_JWT):
         try:
             body = shipped(uri, accept=accept, context=context, connect=connect)
         except Exception as exc:
@@ -552,7 +660,51 @@ def wait_finished(suite, test_id, needs_screenshot, timeout=900):
     return "TIMEOUT", None
 
 
-def main() -> int:
+def install_status_fetch(suite, cafile):
+    """Put the fetch the run's status read uses in place of `status_fetch.fetch_status_list`,
+    which the shipped resolvers look up (mdoc, at each call) or bind (`_status_options`, when it
+    runs, so this goes first): for a suite on this machine, the shipped function with the two
+    seams `suite_status_fetch` supplies; for one on a public name, the shipped function as it is,
+    its own trust store and public-address connect, only recorded."""
+    from polaris_oid4vp import status_fetch
+    status_fetch.fetch_status_list = (suite_status_fetch(suite, cafile) if _on_loopback(suite)
+                                      else recorded_fetch())
+    return ("the drill supplies the fetch's TLS context (the CA at %s alone, host names checked) "
+            "and a loopback connect" % cafile if _on_loopback(suite)
+            else "no seam: the shipped fetch's own trust store and public-address connect")
+
+
+def sd_jwt_verifier(workdir, suite, issuer_jwk, cafile):
+    """(verifier, command, seams): the verifier `serve --issuer-jwks FILE --status-same-key-prefix
+    PREFIX` builds, from a real serve command line parsed by the command's parser and the
+    functions serve calls, PREFIX `suite_status_prefix(suite)` and FILE the public half of the
+    credential signing JWK; seams, what `install_status_fetch(suite, cafile)` put in place.
+    ImportError, before anything is installed, for a polaris_oid4vp whose serve has no
+    --status-same-key-prefix. The fetch is installed here, before the build, and not by the
+    caller: `_status_options` binds `fetch_status_list` when it builds the resolver, so a fetch
+    installed after it would never be called."""
+    from polaris_oid4vp.cli import (_load_issuer_jwks, _parser, _status_options, parse_claim,
+                                    verifier_from)
+    if "status_same_key_prefix" not in vars(_parser().parse_args(["serve"])):
+        raise ImportError("this polaris_oid4vp's serve has no --status-same-key-prefix")
+    seams = install_status_fetch(suite, cafile)
+    jwks = workdir / "issuer-jwks.json"
+    jwks.write_text(json.dumps({"keys": [{k: v for k, v in issuer_jwk.items() if k != "d"}]}))
+    command = ["serve", "--pki", str(workdir), "--host", HOST, "--port", str(PORT),
+               "--issuer-jwks", str(jwks), "--status-same-key-prefix", suite_status_prefix(suite)]
+    command += ["--public-base-url", PUBLIC_ORIGIN] if PUBLIC_ORIGIN else []
+    served = _parser().parse_args(command)
+    status_resolver, require_status, _, _, _ = _status_options(served, [])
+    verifier = verifier_from(
+        workdir, served.host, served.port, _load_issuer_jwks(served.issuer_jwks), [],
+        public_base_url=served.public_base_url,
+        claims=[parse_claim(c) for c in served.claim] or None,
+        vct_values=served.vct or None, status_resolver=status_resolver,
+        require_status=require_status)
+    return verifier, command, seams
+
+
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("--suite", default="https://localhost:8443")
     ap.add_argument("--workdir", default="/tmp/polaris-oid4vp-drill")
@@ -565,12 +717,30 @@ def main() -> int:
                          "negative controls, so the account holds only the plan to publish")
     ap.add_argument("--suite-ca", default=None, metavar="PEM",
                     help="the CA the suite's TLS certificate was provisioned under: the drill's "
-                         "calls to the suite and the iso_mdl status fetch trust it alone, with "
-                         "the host name checked (required with --credential-format iso_mdl)")
-    args = ap.parse_args()
-    if args.credential_format == "iso_mdl" and not args.suite_ca:
-        print("--credential-format iso_mdl needs --suite-ca: the status lists are fetched over TLS "
-              "verified under the CA the suite was provisioned with, and nothing else is trusted",
+                         "calls to the suite and the status fetch trust it alone, with the host "
+                         "name checked (required for a suite on this machine, unless "
+                         "--harness-status)")
+    ap.add_argument("--harness-status", action="store_true",
+                    help="sd_jwt_vc only: read the suite's Token Status Lists with the drill's "
+                         "HARNESS resolver instead of serve's --status-same-key-prefix path, for a "
+                         "local suite without --suite-ca or a polaris_oid4vp without that flag; "
+                         "refused with --certification")
+    args = ap.parse_args(argv)
+    try:
+        modules = select_modules(FORMATS[args.credential_format], args.only)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    if args.harness_status and (args.credential_format != "sd_jwt_vc" or args.certification):
+        print("--harness-status is for an sd_jwt_vc run outside --certification: a published plan "
+              "is the shipped path's, and iso_mdl reads its lists only through serve "
+              "--mdoc-status", file=sys.stderr)
+        return 2
+    if _on_loopback(args.suite) and not args.suite_ca and not args.harness_status:
+        print("a suite on this machine needs --suite-ca: the status lists are fetched over TLS "
+              "verified under the CA the suite was provisioned with, and nothing else is trusted%s"
+              % ("" if args.credential_format == "iso_mdl"
+                 else " (or --harness-status, the drill's own resolver, for an sd_jwt_vc run)"),
               file=sys.stderr)
         return 2
     if args.suite_ca:
@@ -604,7 +774,6 @@ def main() -> int:
             print("this polaris_oid4vp's serve has no --mdoc-status, so the iso_mdl modules would "
                   "not meet the path a hosted run takes", file=sys.stderr)
             return 2
-        from polaris_oid4vp import status_fetch
         root = workdir / "suite-iaca-root.pem"
         root.write_bytes(suite_iaca_root(args.suite))
         command = ["serve", "--pki", str(workdir), "--host", HOST, "--port", str(PORT),
@@ -613,9 +782,10 @@ def main() -> int:
         command += [word for claim in MDL_CLAIMS for word in ("--claim", json.dumps(claim))]
         command += ["--public-base-url", PUBLIC_ORIGIN] if PUBLIC_ORIGIN else []
         served = _parser().parse_args(command)
-        # The network seams only: the shipped fetch, which the shipped resolver looks up at each
-        # call, is given a TLS context trusting --suite-ca alone and a connect to its loopback port.
-        status_fetch.fetch_status_list = suite_status_fetch(args.suite, args.suite_ca)
+        # The network seams only, for a suite on this machine: the shipped fetch, which the
+        # shipped resolver looks up at each call, is given a TLS context trusting --suite-ca alone
+        # and a connect to its loopback port.
+        seams = install_status_fetch(args.suite, args.suite_ca)
         mdoc_status_resolver, require_status, _ = _mdoc_status_options(served)
         verifier = verifier_from(
             workdir, served.host, served.port, public_base_url=served.public_base_url,
@@ -626,19 +796,35 @@ def main() -> int:
         print("format     iso_mdl: docType %s, trusting the root at %s/mdoc-iaca-root.pem"
               % (MDL_DOCTYPE, args.suite))
         print("command    polaris-oid4vp %s" % " ".join(command[:1] + command[3:]))
-        print("status     serve --mdoc-status: the command's resolver and fetch_status_list; the "
-              "drill supplies the fetch's TLS context (the CA at %s alone, host names checked) and "
-              "a loopback connect" % args.suite_ca)
-    else:
+        print("status     serve --mdoc-status: the command's resolver and fetch_status_list; %s"
+              % seams)
+        basis = None
+    elif args.harness_status:
         trust = {"issuer_jwks": [{k: v for k, v in issuer_jwk.items() if k != "d"}],
                  "status_resolver": harness_status_resolver(args.suite, issuer_jwk)}
-        print("status     HARNESS resolver: the suite's lists, granted to the credential signing "
-              "JWK, fetched from %s only; not the shipped --status-anchor path" % args.suite)
+        print("status     HARNESS resolver (--harness-status): the suite's lists, granted to the "
+              "credential signing JWK, fetched from %s only; NOT the shipped "
+              "--status-same-key-prefix path" % args.suite)
         verifier = Verifier(
             client_cert_pem=pki["leaf_pem"], client_key_pem=pki["leaf_key_pem"],
             request_uri=(PUBLIC_ORIGIN or "https://%s:%d" % (HOST, PORT)) + "/request.jwt",
             response_uri=(PUBLIC_ORIGIN or "https://%s:%d" % (HOST, PORT)) + "/response",
             **trust)
+        basis = "HARNESS"
+    else:
+        # The verifier `serve --issuer-jwks FILE --status-same-key-prefix PREFIX` builds, its
+        # fetch installed first (sd_jwt_verifier does both, in that order).
+        try:
+            verifier, command, seams = sd_jwt_verifier(workdir, args.suite, issuer_jwk,
+                                                       args.suite_ca)
+        except ImportError as exc:
+            print("%s, so the sd_jwt_vc modules would not meet the path a hosted run takes; "
+                  "--harness-status runs them on the drill's own resolver" % exc, file=sys.stderr)
+            return 2
+        print("command    polaris-oid4vp %s" % " ".join(command[:1] + command[3:]))
+        print("status     serve --status-same-key-prefix %s: the command's resolver and "
+              "fetch_status_list; %s" % (suite_status_prefix(args.suite), seams))
+        basis = "same_key"
     # The five positive modules end by asking a human to "upload a screenshot showing
     # that the verifier successfully verified the presented credential (for example, a
     # page displaying the credential contents)" -- OID4VP-1FINAL-8.2. A verifier that
@@ -681,8 +867,6 @@ def main() -> int:
         "credential": {"signing_jwk": issuer_jwk},
     }
 
-    wanted = None if args.only is None else set(args.only.split(","))
-    modules = [m for m in all_modules if wanted is None or m[0] in wanted]
     if args.certification:
         config = dict(config, alias="%s-cert-%s" % (ALIAS_BASE, secrets.token_hex(4)))
         plan_id = create_plan(args.suite, config, fmt)
@@ -723,13 +907,12 @@ def main() -> int:
             _stop(httpd)
             return 1
         verdict, clean = outcome(tally, needs_screenshot)
-        if fmt == "iso_mdl":
-            # The suite's tally says what the suite saw; the trace says what the verifier did,
-            # and a module is clean only when both are.
-            shown, trace = decisive(module, TRACE[mark:])
-            if not shown:
-                verdict, clean = "%s; TRACE NOT DECISIVE" % verdict, False
-            failures = ["trace  %s" % line for line in trace] + list(failures)
+        # The suite's tally says what the suite saw; the trace says what the verifier did, and a
+        # module is clean only when both are (sd_jwt_vc too since 2026-12-17).
+        shown, trace = decisive(module, TRACE[mark:], fmt, basis)
+        if not shown:
+            verdict, clean = "%s; TRACE NOT DECISIVE" % verdict, False
+        failures = ["trace  %s" % line for line in trace] + list(failures)
         if not clean:
             not_clean.append(module)
         rows.append((module, needs_screenshot, tally, failures))
