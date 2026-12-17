@@ -370,6 +370,15 @@ updates:
     ignore:
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]
+      # The page and chaos drills and lab/strategy/006/alerts.sh pin these three as the
+      # observability overlay does, and check_supply_chain_pins holds each to the overlay's pin
+      # within a major only. A major move is a decision, made in all four files at once, not a bump.
+      - dependency-name: "prom/prometheus"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "prom/alertmanager"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "prom/blackbox-exporter"
+        update-types: ["version-update:semver-major"]
     groups:
       docker-compose-polaris_web-all:
         patterns:

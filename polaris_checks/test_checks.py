@@ -3545,12 +3545,28 @@ def test_supply_chain_pins_holds_a_service_image_to_the_dependabot_pin(tmp_path)
     assert base.level == "OK", f"must PASS on the real tree's copy: {base.message}"
     ci = tmp_path / ".github/workflows/ci.yml"
     good = ci.read_text()
-    pin = "image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea"
+    # CI's services pull through mirror.gcr.io (scripts/ci-docker-hub-mirror.sh): the mirror's name
+    # is the same repository, so its digest is held to the Dockerfile's pin.
+    pin = ("image: mirror.gcr.io/library/postgres:16-alpine"
+           "@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea")
     assert pin in good, "the fixture drifted: ci.yml no longer names the Dockerfile's postgres pin in an image: line"
-    ci.write_text(good.replace(pin, f"image: postgres:16-alpine@sha256:{'b' * 64}", 1))
+    ci.write_text(good.replace(pin, f"image: mirror.gcr.io/library/postgres:16-alpine@sha256:{'b' * 64}", 1))
     found = checks.check_supply_chain_pins(tmp_path)[0]
     assert found.level == "FAIL" and "runs postgres:16-alpine at bbbbbbbbbbbb, but polaris_web/Dockerfile.postgres" \
         in found.message, f"must FAIL on a service image the same way: {found.message}"
+    ci.write_text(good.replace(pin, f"image: postgres:16-alpine@sha256:{'b' * 64}", 1))
+    found = checks.check_supply_chain_pins(tmp_path)[0]
+    assert found.level == "FAIL" and "runs postgres:16-alpine at bbbbbbbbbbbb, but polaris_web/Dockerfile.postgres" \
+        in found.message, f"must FAIL on a Docker Hub name for the service the same way: {found.message}"
+
+
+def test_image_ref_reads_the_mirror_as_docker_hub():
+    digest = "sha256:" + "c" * 64
+    for ref in ("postgres:16-alpine", "docker.io/library/postgres:16-alpine", "mirror.gcr.io/library/postgres:16-alpine"):
+        assert checks._image_ref(f"{ref}@{digest}") == ("postgres", "16-alpine", digest), ref
+    assert checks._image_ref(f"mirror.gcr.io/kindest/node:v1.37.0@{digest}") == ("kindest/node", "v1.37.0", digest)
+    assert checks._image_ref(f"ghcr.io/library/postgres:16@{digest}")[0] == "ghcr.io/library/postgres", \
+        "only Docker Hub and its mirror are one repository; another registry's library/ path is its own"
 
 
 def test_supply_chain_pins_holds_every_script_pin_to_the_dependabot_pin(tmp_path):
@@ -3653,21 +3669,29 @@ def test_supply_chain_pins_holds_a_digest_only_pin_to_the_overlays(tmp_path):
     # 2026-10-28: the observability overlay pins Prometheus and Alertmanager by digest alone, so no
     # script ref twinned with them, and the page and chaos drills ran images a month older than the
     # overlay ships.
+    # 2026-12-16: the overlay and the drills pin name:tag@sha256, so Dependabot moves the tag with
+    # the digest; the shipped form is held first, then the same tree rewritten to digest-only pins.
     _supply_chain_tree(tmp_path)
-    overlay = (tmp_path / "polaris_web/docker-compose.observability.yml").read_text()
-    shipped = re.search(r"(?m)^\s*image: prom/alertmanager@sha256:([0-9a-f]{64})", overlay)
-    assert shipped, "the fixture drifted: the overlay no longer pins prom/alertmanager by digest"
+    overlay_path = tmp_path / "polaris_web/docker-compose.observability.yml"
+    overlay = overlay_path.read_text()
+    shipped = re.search(r"(?m)^\s*image: (prom/alertmanager:[\w.-]+)@sha256:([0-9a-f]{64})", overlay)
+    assert shipped, "the fixture drifted: the overlay no longer pins prom/alertmanager:<tag> by digest"
     drill = tmp_path / "scripts/polaris-page-drill.sh"
-    good = drill.read_text()
-    pin = "prom/alertmanager@sha256:" + shipped.group(1)
-    assert good.count(pin) == 1, "the fixture drifted: polaris-page-drill.sh no longer pins the overlay's Alertmanager"
-    assert checks.check_supply_chain_pins(tmp_path)[0].level == "OK", "must PASS with the overlay's digest"
-    drill.write_text(good.replace(pin, "prom/alertmanager@sha256:" + "d" * 64))
-    found = checks.check_supply_chain_pins(tmp_path)[0]
-    assert found.level == "FAIL" and ("pins prom/alertmanager at dddddddddddd, but polaris_web/docker-compose."
-                                      "observability.yml pins it at " + shipped.group(1)[:12]) in found.message \
-        and "scripts/polaris-page-drill.sh:" in found.message, \
-        f"must FAIL, naming both files, on a digest-only pin off the overlay's: {found.message}"
+    shipped_drill = drill.read_text()
+    for ref in (shipped.group(1), "prom/alertmanager"):
+        if ref == "prom/alertmanager":  # the digest-only form, in both files
+            overlay_path.write_text(overlay.replace(shipped.group(1) + "@", "prom/alertmanager@"))
+            drill.write_text(shipped_drill.replace(shipped.group(1) + "@", "prom/alertmanager@"))
+        good = drill.read_text()
+        pin = ref + "@sha256:" + shipped.group(2)
+        assert good.count(pin) == 1, f"the fixture drifted: polaris-page-drill.sh no longer pins {pin}"
+        assert checks.check_supply_chain_pins(tmp_path)[0].level == "OK", f"must PASS with the overlay's {ref}"
+        drill.write_text(good.replace(pin, ref + "@sha256:" + "d" * 64))
+        found = checks.check_supply_chain_pins(tmp_path)[0]
+        assert found.level == "FAIL" and (f"pins {ref} at dddddddddddd, but polaris_web/docker-compose."
+                                          "observability.yml pins it at " + shipped.group(2)[:12]) in found.message \
+            and "scripts/polaris-page-drill.sh:" in found.message, \
+            f"must FAIL, naming both files, on a pin of {ref} off the overlay's: {found.message}"
 
 
 def test_supply_chain_pins_fails_closed_on_an_unresolved_variable(tmp_path):
@@ -3946,6 +3970,44 @@ def test_release_images_signed_check_discriminates(tmp_path):
            "must FAIL when the runbook accepts a signature made from any ref")
     broken(doc, "--signer-workflow EgorKhaklin/polaris-id/.github/workflows/release-images.yml",
            "--repo-only", "must FAIL when the attestation check is not bound to the workflow")
+    # GHSA-8984-84r5-8mvx: every cosign the workflow installs is 3.1.6 or later, compared as a
+    # version, on each of the three installer steps (the installer's own default is 3.1.5).
+    pin = "        with:\n          cosign-release: v3.1.6\n"
+    installer = "      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n"
+    assert good[wf].count(installer + pin) == 3, \
+        "the fixture drifted: release-images.yml no longer has three installer steps naming v3.1.6"
+
+    def on_one_step(new, why, level="FAIL"):
+        wf.write_text(good[wf].replace(installer + pin, new, 1))
+        got = checks.check_release_images_signed(tmp_path)[0]
+        wf.write_text(good[wf])
+        assert got.level == level, f"{why}: {got.message}"
+        if level == "FAIL":
+            assert "cosign" in got.message and "3.1.6" in got.message, f"{why}, naming 3.1.6: {got.message}"
+
+    on_one_step(installer, "must FAIL when one installer step names no cosign-release")
+    on_one_step(installer + pin.replace("v3.1.6", "v3.1.5"), "must FAIL when one step installs cosign 3.1.5")
+    on_one_step(installer + pin.replace("v3.1.6", "v3.0.10"), "must FAIL when one step installs cosign 3.0.10")
+    on_one_step(installer + pin.replace("cosign-release", "install-dir"),
+                "must FAIL when the step's input is not cosign-release")
+    on_one_step("", "must FAIL when a job runs cosign without installing it")
+    on_one_step(installer + "        cosign-release: v3.1.6\n", "must FAIL when the step has no with:")
+    # The installer reads only its inputs: a cosign-release anywhere else in the step leaves it
+    # installing its default.
+    on_one_step(installer + "        with:\n          install-dir: /tmp/cosign\n"
+                "        env:\n          cosign-release: v3.1.6\n",
+                "must FAIL when cosign-release sits under the step's env:, not its with:")
+    on_one_step(installer + "        with:\n          install-dir: |\n            cosign-release: v3.1.6\n",
+                "must FAIL when cosign-release is only text inside another input's value")
+    on_one_step(installer + pin + "          cosign-release: v3.1.5\n",
+                "must FAIL when cosign-release is given twice under with:")
+    on_one_step(installer + "        with:\n          install-dir: /tmp/cosign\n          cosign-release: v3.1.6\n",
+                "must PASS when cosign-release is one of several inputs", level="OK")
+    on_one_step(installer + pin.replace("v3.1.6", "v3.1.10"),
+                "must PASS on cosign 3.1.10, which a string comparison would call older than 3.1.6",
+                level="OK")
+    on_one_step(installer + pin.replace("v3.1.6", "v3.10.0"), "must PASS on cosign 3.10.0", level="OK")
+    on_one_step(installer + pin.replace("v3.1.6", "'v4.0.0'"), "must PASS on a quoted v4.0.0", level="OK")
 
 
 _OID4VP_IMAGE_RELEASE_FILES = (".github/workflows/release-oid4vp-image.yml",
@@ -4223,6 +4285,14 @@ def test_oid4vp_image_release_signed_check_discriminates(tmp_path):
                     "          outputs:")
     broken(wf, push_context, push_context.replace("context: packages/polaris-oid4vp/image", "context: ."),
            "must FAIL when the push builds another context than the one drilled", gate_reason)
+    # GHSA-8984-84r5-8mvx, through the shared core: each of its two installer steps names v3.1.6.
+    pin = "        with:\n          cosign-release: v3.1.6\n"
+    assert (tmp_path / wf).read_text().count(pin) == 2, \
+        "the fixture drifted: release-oid4vp-image.yml no longer names v3.1.6 on its two installer steps"
+    edited(wf, lambda text: text.replace(pin, "", 1),
+           "must FAIL when one installer step names no cosign-release", "GHSA-8984-84r5-8mvx")
+    edited(wf, lambda text: text[::-1].replace(pin[::-1], pin.replace("v3.1.6", "v3.1.5")[::-1], 1)[::-1],
+           "must FAIL when the last installer step installs cosign 3.1.5", "v3.1.5")
 
 
 def test_oid4vp_image_is_the_released_package_check_discriminates(tmp_path):
@@ -5066,8 +5136,15 @@ def test_infra_alerts_check_discriminates(tmp_path):
            "must FAIL when a rule has no promtool test", count=-1)
     broken("polaris_web/app.py", "'polaris_clock_skew_seconds'", "'polaris_clock_offset_seconds'",
            "must FAIL when the app no longer exposes a signal")
-    broken("polaris_web/docker-compose.observability.yml", "image: prom/blackbox-exporter@sha256:",
+    overlay = tmp_path / "polaris_web/docker-compose.observability.yml"
+    bb = re.search(r"image: prom/blackbox-exporter:[\w.-]+@sha256:", overlay.read_text())
+    assert bb, "the fixture drifted: the overlay no longer pins prom/blackbox-exporter:<tag> by digest"
+    broken("polaris_web/docker-compose.observability.yml", bb.group(0),
            "image: prom/blackbox-exporter:latest #", "must FAIL when the blackbox exporter is not digest-pinned")
+    shipped = overlay.read_text()  # a pin by digest alone is still a pin
+    overlay.write_text(shipped.replace(bb.group(0), "image: prom/blackbox-exporter@sha256:"))
+    assert checks.check_infra_alerts(tmp_path)[0].level == "OK", "must PASS on a blackbox exporter pinned by digest alone"
+    overlay.write_text(shipped)
     broken(obs + "prometheus.yml", "job_name: polaris-edge-tls", "job_name: polaris-edge",
            "must FAIL when nothing scrapes the edge's certificate")
     broken("scripts/polaris-backup.sh", "record_backup dump-verified ", "true dump-verified ",
@@ -9972,6 +10049,16 @@ def test_distributed_tracing_check_discriminates(tmp_path):
 
     write()
     assert checks.check_distributed_tracing(tmp_path)[0].level == "OK", "must PASS on the good fixture"
+
+    # The images: by digest under a tag (the shipped name:tag@sha256) passes; by tag alone fails.
+    OVL = good["polaris_web/docker-compose.observability.yml"]
+    write({"polaris_web/docker-compose.observability.yml":
+           OVL.replace("grafana/tempo@", "grafana/tempo:2.10.8@").replace("grafana/grafana@", "grafana/grafana:13.3.2@")})
+    assert checks.check_distributed_tracing(tmp_path)[0].level == "OK", "must PASS on name:tag@sha256 pins"
+    for image, by_tag in (("grafana/tempo", "grafana/tempo:2.10.8"), ("grafana/grafana", "grafana/grafana:13.3.2")):
+        write({"polaris_web/docker-compose.observability.yml": re.sub(re.escape(image) + r"@sha256:\w+", by_tag, OVL)})
+        found = checks.check_distributed_tracing(tmp_path)[0]
+        assert found.level == "FAIL" and image in found.message, f"must FAIL when {image} is pinned by tag alone"
 
     # Tracing without the opt-in gate (always-on telemetry).
     write({"polaris_web/tracing.py": TRACING.replace("POLARIS_OTEL\ndef is_enabled():\n    pass\n", "")})
