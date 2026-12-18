@@ -1,5 +1,5 @@
 {
-  "originHash" : "a92f945a0a07d3d91a32471c802f5cd130da7509894cba220b87c6b7bd76fc6b",
+  "originHash" : "f14492d19cfd88ef051beb6e12c25171f8799c5ca456d527b22353c431510f32",
   "pins" : [
     {
       "identity" : "cryptoswift",
@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/beatt83/jose-swift.git",
       "state" : {
-        "revision" : "9b5fde623a083ef86291e9b1a1b8a4fe3084b29f",
-        "version" : "6.0.5"
+        "revision" : "9b4f022a3838bf3740567d6342f038936db4a08d",
+        "version" : "6.0.6"
       }
     },
     {
