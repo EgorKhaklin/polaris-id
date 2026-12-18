@@ -357,7 +357,7 @@ class DecideCwtTests(unittest.TestCase):
 class StatusElementTests(unittest.TestCase):
     """read_status_element: the two mechanisms, and the two states for what is neither."""
 
-    def test_the_two_recognised_shapes(self):
+    def test_the_two_recognized_shapes(self):
         self.assertEqual(mdoc_status.read_status_element({"status_list": {"idx": 3, "uri": URI}})["idx"], 3)
         got = mdoc_status.read_status_element({"identifier_list": {"id": b"x", "uri": URI, "certificate": b"c"}})
         self.assertEqual((got["identifier"], got["certificate"]), (b"x", b"c"))

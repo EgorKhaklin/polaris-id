@@ -16,7 +16,7 @@ change may skip, and it is built so that the mistake it can make is running too 
   - An empty diff, a base that is not in the checkout, or a git that fails, runs everything.
     "I could not tell" and "nothing changed" must not look alike.
 
-It writes four outputs for the workflow (GITHUB_OUTPUT), each "true" or "false":
+It writes five outputs for the workflow (GITHUB_OUTPUT), each "true" or "false":
 
   full         every job outside the always-run and site-skipped sets: false only when every
                changed path is on the allowlist.
@@ -25,6 +25,8 @@ It writes four outputs for the workflow (GITHUB_OUTPUT), each "true" or "false":
                inputs are the package, the drill, the interpreter's requirements and the workflow).
   sdk          the SDK mutation drill: true when the change touches what the drill's own --changed
                mode looks at (_SDK_PATHS, read out of the drill so the two cannot disagree).
+  wallet_engine  the lab wallet engine's job: true when the change touches the engine or what its
+               zero-knowledge contract test rests on (WALLET_ENGINE_INPUTS).
   beyond_site  the jobs only a change to the project site may skip (SITE_SKIPPED_JOBS), 2026-11-17:
                false only when every changed path is site-only (site_only(): a file the
                site serves, or one of the two a site change carries), which implies full=false. The same fail-closed rules: anything unknown says true.
@@ -293,6 +295,21 @@ OID4VP_INPUTS = (
     "packages/polaris-oid4vp/",
     "scripts/polaris-oid4vp-mutation-drill.py",
     "polaris_web/requirements.txt",
+    CI_YML,
+)
+
+#: What the lab wallet engine's job reads (2026-12-17): the engine (its build, JVM tests, witnesses
+#: and end-to-end test), the outside ML-DSA-65 vector it verifies, the CBOR and base64url code its
+#: witnesses import, and what its zero-knowledge contract test rests on: the prover (polaris_zk),
+#: the application it imports whole (app.py imports most of polaris_web, and the requirements the
+#: job installs live there too), the schema, and the workflow.
+WALLET_ENGINE_INPUTS = (
+    "lab/wallet/engine/",
+    "vectors/kat/rfc9964_mldsa_65_cose.json",
+    "packages/polaris-oid4vp/polaris_oid4vp/",
+    "polaris_zk/",
+    "polaris_web/",
+    "polaris_sql/",
     CI_YML,
 )
 
@@ -566,8 +583,9 @@ def sdk_inputs(root: pathlib.Path = ROOT) -> tuple:
 
 
 def classify(event: str, changed, sdk_paths) -> dict:
-    """{"full", "oid4vp", "sdk", "beyond_site": bool, "reason": str}. `changed` is None when unknown."""
-    everything = {"full": True, "oid4vp": True, "sdk": True, "beyond_site": True}
+    """{"full", "oid4vp", "sdk", "wallet_engine", "beyond_site": bool, "reason": str}. `changed` is
+    None when unknown."""
+    everything = {"full": True, "oid4vp": True, "sdk": True, "wallet_engine": True, "beyond_site": True}
     if event not in CLASSIFIED_EVENTS:
         return dict(everything, reason="a %s run is not classified: everything runs" % (event or "nameless"))
     if changed is None:
@@ -580,6 +598,7 @@ def classify(event: str, changed, sdk_paths) -> dict:
     full = bool(outside)
     oid4vp = any(_under(p, OID4VP_INPUTS) for p in changed)
     sdk = any(_under(p, sdk_paths) for p in changed)
+    wallet_engine = any(_under(p, WALLET_ENGINE_INPUTS) for p in changed)
     # Site-only implies allowlisted (the audit holds it), and beyond_site still reads full, so
     # a site-only change can never skip what an allowlisted one runs.
     beyond = [p for p in changed if not site_only(p)]
@@ -592,8 +611,8 @@ def classify(event: str, changed, sdk_paths) -> dict:
             len(changed), len(beyond), beyond[0])
     else:
         reason = "all %d changed path(s) are site-only" % len(changed)
-    return {"full": full, "oid4vp": oid4vp and full, "sdk": sdk and full, "beyond_site": beyond_site,
-            "reason": reason}
+    return {"full": full, "oid4vp": oid4vp and full, "sdk": sdk and full,
+            "wallet_engine": wallet_engine and full, "beyond_site": beyond_site, "reason": reason}
 
 
 def changed_paths(root: pathlib.Path, base: str, head: str):
@@ -1118,6 +1137,11 @@ def audit(root: pathlib.Path = ROOT, out=sys.stdout) -> list:
     for entry in OID4VP_INPUTS:
         if allowlisted(entry):
             problems.append("%s is both an OID4VP drill input and on the allowlist" % entry)
+    for entry in WALLET_ENGINE_INPUTS:
+        if allowlisted(entry):
+            problems.append("%s is both a wallet engine input and on the allowlist" % entry)
+        if not any(_under(p, (entry,)) for p in files):
+            problems.append("the wallet engine input %s matches no tracked file" % entry)
     code = skippable_code(files, root)
     if not code:
         problems.append("no skippable code was found to measure")
@@ -1236,7 +1260,7 @@ def measure(root: pathlib.Path = ROOT, out=sys.stdout) -> int:
 
 
 #: The outputs, in the order they are written.
-OUTPUTS = ("full", "oid4vp", "sdk", "beyond_site")
+OUTPUTS = ("full", "oid4vp", "sdk", "wallet_engine", "beyond_site")
 
 
 def _write_outputs(path: str, result: dict) -> None:
@@ -1251,7 +1275,7 @@ def main(argv=None) -> int:
     ap.add_argument("--base", default="")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--output", default=os.environ.get("GITHUB_OUTPUT", ""),
-                    help="append full=, oid4vp=, sdk=, beyond_site= here (default: $GITHUB_OUTPUT)")
+                    help="append full=, oid4vp=, sdk=, wallet_engine=, beyond_site= here (default: $GITHUB_OUTPUT)")
     ap.add_argument("--audit", action="store_true", help="re-measure the allowlist and the site class, and exit")
     ap.add_argument("--measure", action="store_true", help="print the measurement and exit")
     args = ap.parse_args(argv)
@@ -1278,7 +1302,7 @@ def main(argv=None) -> int:
         changed = changed_paths(ROOT, args.base.strip(), args.head.strip())
     result = classify(args.event, changed, sdk_paths or ())
     if sdk_paths is None:
-        result.update(full=True, oid4vp=True, sdk=True, beyond_site=True,
+        result.update(full=True, oid4vp=True, sdk=True, wallet_engine=True, beyond_site=True,
                       reason=result["reason"] + "; the SDK drill's paths are unknown, so everything runs")
     print("changes: %s" % result["reason"])
     if changed:

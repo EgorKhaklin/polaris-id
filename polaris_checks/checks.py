@@ -19981,7 +19981,7 @@ def check_private_keys_only_in_listed_fixtures(root: pathlib.Path) -> list[Findi
                % len(holding))
 
 
-_LICENSE_HEADER_EXTS = frozenset({".py", ".ts", ".js", ".mjs", ".rs", ".sql", ".sh"})
+_LICENSE_HEADER_EXTS = frozenset({".py", ".ts", ".js", ".mjs", ".rs", ".sql", ".sh", ".kt", ".kts"})
 # Exempt, because a byte change breaks them: the frozen version-1 vectors are never edited, and
 # a released migration is recorded by its SHA-256 when applied, so `polaris-migrate.sh --down`
 # refuses to roll back a migration whose file changed afterwards (it would break the rollback
@@ -32283,8 +32283,9 @@ def check_product_suite_parts_share_setup(root: pathlib.Path) -> list[Finding]:
 
 
 #: The outputs the changes job writes, each "true" or "false" (scripts/polaris-ci-changes.py).
-#: beyond_site since 2026-11-17: the jobs only a change wholly under site/ skips.
-_CHANGES_OUTPUTS = ("full", "oid4vp", "sdk", "beyond_site")
+#: beyond_site since 2026-11-17: the jobs only a change wholly under site/ skips. wallet_engine since
+#: 2026-12-17: the lab wallet engine's job.
+_CHANGES_OUTPUTS = ("full", "oid4vp", "sdk", "wallet_engine", "beyond_site")
 
 #: What moved out of a required job on 2026-10-15, as each must still run.
 _MOVED_DRILLS = (

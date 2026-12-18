@@ -557,6 +557,30 @@ updates:
       # Dependabot names the kotlin("jvm") plugin "jvm".
       - dependency-name: "jvm"
 
+  # The wallet engine, apart (2026-12-17): Multipaz 0.103.0 finds ML-DSA only under
+  # org.bouncycastle.pqc.crypto.mldsa, which Bouncy Castle 1.86 removed, so the engine pins 1.85
+  # strictly and its CI job turns red on a bump. The ignore leaves in the pull request that links
+  # that job's red run on 1.86 and main's green run.
+  - package-ecosystem: gradle
+    directory: /lab/wallet/engine
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    groups:
+      lab-gradle-wallet-engine:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "org.bouncycastle:*"
+        versions:
+          - "[1.86,)"
+
   - package-ecosystem: swift
     directories:
       - /lab/interop/eudi-ios/wallet
