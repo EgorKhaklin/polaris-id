@@ -11,8 +11,8 @@ polaris-oid4vp verifies the set, and the wallet engine signs with it. What the s
 prove stand in [the readiness ledger](../../docs/PRODUCTION-READINESS.md). The set is what `polaris-verify` already accepts
 (`packages/polaris-verify/polaris_verify_cli/verifier.py` l.53-54, its comment l.50-64):
 - ML-DSA-65 and ML-DSA-87 (FIPS 204);
-- Falcon-padded-1024, liboqs's round-3 Falcon-1024 with fixed-length signatures, named that way while FIPS 206 is a
-  draft ([015](015-three-signature-standards.md)).
+- Falcon-padded-1024, liboqs's round-3 Falcon-1024 with fixed-length signatures, named that way while FIPS 206 is in
+  development ([015](015-three-signature-standards.md)).
 
 The core's floor carries over unchanged. ML-DSA-44 and Falcon-512 are refused like any unknown algorithm.
 
@@ -49,7 +49,7 @@ accepts them, so an ML-DSA-signed certificate needs a later record; the verifier
     draft does not propose. A lab check fails if -71003 appears in OpenID4VP 1.0's Table 2 or among the tree's
     COSE algorithm identifiers. Its cases are classed `draft-identifier` and re-cut when IANA assigns values.
   - The wallet engine signs with Falcon only as an experimental signer, as the core does (polaris_web/custody.py),
-    while FIPS 206 is a draft.
+    while FIPS 206 is in development.
 - **Two witnesses for every case.** ML-DSA: liboqs, and OpenSSL through `cryptography`. Falcon: liboqs, and
   @noble/post-quantum bound through the vectors. A running verifier uses the one provider its caller names.
 - **The tests**, in the method of [lab/interop/negative-vectors](../interop/negative-vectors/):
