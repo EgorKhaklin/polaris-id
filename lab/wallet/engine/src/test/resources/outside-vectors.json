@@ -1,0 +1,35 @@
+{
+  "provenance": {
+    "rfc7515": {
+      "source": "RFC 7515, JSON Web Signature (JWS), Appendix A.3, Example JWS Using ECDSA P-256 SHA-256",
+      "url": "https://www.rfc-editor.org/rfc/rfc7515.txt",
+      "retrieved": "2026-12-17",
+      "sha256_of_retrieved_file": "ecbf84674118e62526511c1237e1deaa86aada86d25b247623a2a7e04ae62e40",
+      "copyright": "Copyright (c) 2015 IETF Trust and the persons identified as the document authors. All rights reserved."
+    },
+    "rfc9052": {
+      "source": "RFC 9052, CBOR Object Signing and Encryption (COSE): Structures and Process, Appendix C.2.1, Single ECDSA Signature, with the key of kid '11' from Appendix C.7.1",
+      "url": "https://www.rfc-editor.org/rfc/rfc9052.txt",
+      "retrieved": "2026-12-17",
+      "sha256_of_retrieved_file": "01eecd7f646537600e7aad665b1fa581ce6ec33dae4ef4add0997aaf38cd0a45",
+      "copyright": "Copyright (c) 2022 IETF Trust and the persons identified as the document authors. All rights reserved."
+    },
+    "note": "The values are the examples' own, unchanged except that line breaks are joined; the COSE_Sign1 is the tagged diagnostic of C.2.1 encoded (98 bytes, as the RFC states). Both verify under the cryptography package's ECDSA P-256 SHA-256 before the engine reads them."
+  },
+  "rfc7515_a3": {
+    "jws": "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.DtEhU3ljbEg8L38VWAfUAqOyKAM6-Xx-F4GawxaepmXFCgfTjDxw5djxLa8ISlSApmWQxfKTUJqPP3-Kg6NU1Q",
+    "jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+      "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
+    },
+    "payload_b64u": "eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ"
+  },
+  "rfc9052_c21": {
+    "sign1_hex": "d28443a10126a10442313154546869732069732074686520636f6e74656e742e58408eb33e4ca31d1c465ab05aac34cc6b23d58fef5c083106c4d25a91aef0b0117e2af9a291aa32e14ab834dc56ed2a223444547e01f11d3b0916e5a4c345cacb36",
+    "x_hex": "bac5b11cad8f99f9c72b05cf4b9e26d244dc189f745228255a219a86d6a09eff",
+    "y_hex": "20138bf82dc1b6d562be0fa54ab7804a3a64b6d72ccfed6b6fb6ed28bbfc117e",
+    "payload_hex": "546869732069732074686520636f6e74656e742e"
+  }
+}
