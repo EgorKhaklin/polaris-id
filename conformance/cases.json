@@ -3664,7 +3664,7 @@
       "expect": {
         "authentic": true
       },
-      "note": "A genuine Falcon-padded-1024 pack verifies: the FN-DSA family (draft FIPS 206), category 5. Optional in version 1: a verifier that implements the family MUST pass this; one that does not MUST reject every Falcon artifact (the other two cases).",
+      "note": "A genuine Falcon-padded-1024 pack verifies: the FN-DSA family (FIPS 206, in development), category 5. Optional in version 1: a verifier that implements the family MUST pass this; one that does not MUST reject every Falcon artifact (the other two cases).",
       "optional_algorithm": "Falcon-padded-1024",
       "since": "1.0.0-rc.71"
     },

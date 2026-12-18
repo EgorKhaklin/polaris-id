@@ -34,7 +34,7 @@ export const ALGORITHM = "ML-DSA-65";
 /** What a verifier needs from a signature scheme: the one call every family shares. */
 type SignatureVerifier = { verify(sig: Uint8Array, msg: Uint8Array, publicKey: Uint8Array): boolean;
                           lengths: { publicKey?: number; signature?: number } };
-/** 2026-10-05: plus the FN-DSA family (draft FIPS 206), verification only. The wire name is the
+/** 2026-10-05: plus the FN-DSA family (FIPS 206, in development), verification only. The wire name is the
  * round-3 scheme implemented here and in liboqs, Falcon-1024 with fixed-length signatures, since
  * FIPS 206 is not final; Falcon-512 (category 1) is below the floor. */
 export const ACCEPTED_ALGORITHMS: Record<string, SignatureVerifier> = {

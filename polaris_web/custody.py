@@ -72,8 +72,8 @@ PUBLIC_KEY_LEN, SIGNATURE_LEN = ALGORITHM_SIZES[DEFAULT_ALGORITHM]
 DIGEST_LEN = 32
 _ALGORITHM_ENV = "POLARIS_PQC_ALGORITHM"
 
-# 2026-10-06: EXPERIMENTAL signers, kept apart from ACCEPTED_ALGORITHMS. The FN-DSA family (draft
-# FIPS 206), as round-3 Falcon-1024 with fixed-length signatures. A key file or the configured
+# 2026-10-06: EXPERIMENTAL signers, kept apart from ACCEPTED_ALGORITHMS. The FN-DSA family (FIPS 206,
+# in development), as round-3 Falcon-1024 with fixed-length signatures. A key file or the configured
 # algorithm may name it only when POLARIS_EXPERIMENTAL_SIGNERS lists it AND the process is not
 # POLARIS_ENV=production: lab record 015 measured its signing time depending on the message,
 # so no production deployment signs under it until a constant-time signer clears that test.

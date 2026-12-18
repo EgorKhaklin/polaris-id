@@ -172,7 +172,7 @@ COMMENT ON TABLE Agency IS
   'Plays dual roles distinguished by which FK column references it: '
   'issuing_agency_id, requesting_agency_id, actor_agency_id, etc.';
 
--- coverage:exempt — C7 algorithm registry; mutations forbidden except via DBA SQL; drift caught by tg_cryptographicalgorithm_no_update
+-- coverage:exempt: C7 algorithm registry; polaris_app may not write it (09_grants.sql REVOKE, 2026-09-25-017); the owner's migrations change it
 CREATE TABLE CryptographicAlgorithm (
     algorithm_id         SERIAL       PRIMARY KEY,
     name                 VARCHAR(60)  NOT NULL UNIQUE,
