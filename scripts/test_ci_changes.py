@@ -136,6 +136,26 @@ class WhatAChangeMaySkip(unittest.TestCase):
             self.assertFalse(classify([p])["oid4vp"], p)
         self.assertFalse(classify(["docs/operator/DR.md"])["oid4vp"])
 
+    def test_the_wallet_engine_job_follows_what_it_reads(self):
+        # The engine, and what its zero-knowledge contract test rests on: the prover, the
+        # application it imports whole (any module app.py imports can break that import), the
+        # schema and the workflow.
+        for p in ("lab/wallet/engine/run.sh", "lab/wallet/engine/src/main/kotlin/engine/Dispatcher.kt",
+                  "lab/wallet/engine/witness/test_zk_contract.py", "vectors/kat/rfc9964_mldsa_65_cose.json",
+                  "packages/polaris-oid4vp/polaris_oid4vp/cbor.py", "polaris_zk/src/main.rs", "polaris_web/zk.py",
+                  "polaris_web/app.py", "polaris_web/transparency_routes.py", "polaris_web/verification_routes.py",
+                  "polaris_web/atlas_routes.py", "polaris_sql/01_schema.sql", "polaris_sql/migrations/x.up.sql",
+                  "polaris_web/requirements-pqc.txt", ".github/workflows/ci.yml"):
+            r = classify([p])
+            self.assertTrue(r["full"] and r["wallet_engine"], p)
+        for p in ("scripts/polaris-ship.py", "polaris_cli/polaris.py", "lab/wallet/README.md",
+                  "lab/interop/multipaz/wallet/build.gradle.kts", "sdk/python/polaris_verify/__init__.py"):
+            self.assertFalse(classify([p])["wallet_engine"], p)
+        self.assertFalse(classify(["docs/operator/DR.md"])["wallet_engine"])
+        # Fail closed, as every output: an unknown diff or an unclassified event runs it.
+        self.assertTrue(classify(None)["wallet_engine"])
+        self.assertTrue(ch.classify("push", ["docs/operator/DR.md"], SDK)["wallet_engine"])
+
     def test_the_sdk_drill_follows_its_own_paths(self):
         spec = importlib.util.spec_from_file_location("sdk_drill", HERE / "polaris-sdk-mutation-drill.py")
         drill = importlib.util.module_from_spec(spec)
@@ -331,7 +351,7 @@ class TheDiff(unittest.TestCase):
             code = ch.main(["--event", "pull_request", "--base", self.base, "--head", head,
                             "--output", str(out)])
         self.assertEqual(code, 0)
-        self.assertEqual(out.read_text(), "full=true\noid4vp=true\nsdk=true\nbeyond_site=true\n")
+        self.assertEqual(out.read_text(), "full=true\noid4vp=true\nsdk=true\nwallet_engine=true\nbeyond_site=true\n")
 
     def test_main_skips_a_docs_only_change(self):
         (self.repo / "scripts").mkdir()
@@ -344,10 +364,10 @@ class TheDiff(unittest.TestCase):
             code = ch.main(["--event", "pull_request", "--base", self.base, "--head", head,
                             "--output", str(out)])
         self.assertEqual(code, 0)
-        self.assertEqual(out.read_text(), "full=false\noid4vp=false\nsdk=false\nbeyond_site=true\n")
+        self.assertEqual(out.read_text(), "full=false\noid4vp=false\nsdk=false\nwallet_engine=false\nbeyond_site=true\n")
         with mock.patch.object(ch, "ROOT", self.repo), contextlib.redirect_stdout(io.StringIO()):
             ch.main(["--event", "pull_request", "--base", "f" * 40, "--head", head, "--output", str(out)])
-        self.assertEqual(out.read_text().splitlines()[-4:], ["full=true", "oid4vp=true", "sdk=true", "beyond_site=true"])
+        self.assertEqual(out.read_text().splitlines()[-5:], ["full=true", "oid4vp=true", "sdk=true", "wallet_engine=true", "beyond_site=true"])
 
     def test_main_skips_more_for_a_site_only_change(self):
         (self.repo / "scripts").mkdir()
@@ -362,7 +382,7 @@ class TheDiff(unittest.TestCase):
             code = ch.main(["--event", "pull_request", "--base", self.base, "--head", head,
                             "--output", str(out)])
         self.assertEqual(code, 0)
-        self.assertEqual(out.read_text(), "full=false\noid4vp=false\nsdk=false\nbeyond_site=false\n")
+        self.assertEqual(out.read_text(), "full=false\noid4vp=false\nsdk=false\nwallet_engine=false\nbeyond_site=false\n")
 
     def test_main_fails_when_it_cannot_write_its_outputs(self):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

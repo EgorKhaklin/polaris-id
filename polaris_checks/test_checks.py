@@ -27109,13 +27109,21 @@ def test_license_headers_check_discriminates(tmp_path):
     assert checks.check_source_files_carry_license_header(tmp_path)[0].level == "FAIL", \
         "must FAIL when REUSE.toml is missing while pinned files exist"
     (tmp_path / "REUSE.toml").write_text(reuse)
+    # Kotlin sources and Gradle's Kotlin scripts (the lab's JVM harnesses and the wallet engine).
+    for kotlin in ("e.kt", "f.gradle.kts"):
+        (tmp_path / kotlin).write_text("fun main() {}\n")
+        assert checks.check_source_files_carry_license_header(tmp_path)[0].level == "FAIL", \
+            "must FAIL on a %s without the header" % kotlin
+        (tmp_path / kotlin).write_text(good.replace("#", "//") + "fun main() {}\n")
+        assert checks.check_source_files_carry_license_header(tmp_path)[0].level == "OK", \
+            "must PASS on a %s with it" % kotlin
     (tmp_path / "d.ts").write_text("export const x = 1;\n")
     assert checks.check_source_files_carry_license_header(tmp_path)[0].level == "FAIL", \
         "must FAIL on a source file without the header"
     (tmp_path / "d.ts").write_text("// SPDX-License-Identifier: Apache-2.0\nexport const x = 1;\n")
     assert checks.check_source_files_carry_license_header(tmp_path)[0].level == "FAIL", \
         "must FAIL when the copyright line is missing"
-    for name in ("a.py", "b.sh", "c.sql", "Dockerfile.x", "d.ts"):
+    for name in ("a.py", "b.sh", "c.sql", "Dockerfile.x", "d.ts", "e.kt", "f.gradle.kts"):
         (tmp_path / name).unlink()
     assert checks.check_source_files_carry_license_header(tmp_path)[0].level == "FAIL", \
         "must FAIL when it finds no source file at all, so a broken filter cannot pass"
@@ -27268,6 +27276,7 @@ def _changes_job():
     return ("  changes:\n    name: Which parts of CI this change needs\n    runs-on: ubuntu-latest\n"
             "    outputs:\n      full: ${{ steps.classify.outputs.full }}\n"
             "      oid4vp: ${{ steps.classify.outputs.oid4vp }}\n      sdk: ${{ steps.classify.outputs.sdk }}\n"
+            "      wallet_engine: ${{ steps.classify.outputs.wallet_engine }}\n"
             "      beyond_site: ${{ steps.classify.outputs.beyond_site }}\n"
             "    steps:\n      - name: Classify\n        id: classify\n"
             "        run: python scripts/polaris-ci-changes.py --event \"$EVENT\"\n")
