@@ -64,7 +64,7 @@ IDENTIFIER_LIST = "identifier_list"
 MECHANISMS = (STATUS_LIST, IDENTIFIER_LIST)
 
 #: The verdict's revocation states this module adds to `sdjwt`'s: an element this verifier does
-#: not recognise (a mechanism it does not read), and one that names a mechanism in a shape the
+#: not recognize (a mechanism it does not read), and one that names a mechanism in a shape the
 #: standard does not give it.
 UNSUPPORTED_STATUS = sdjwt.UNSUPPORTED_STATUS
 MALFORMED_STATUS = "malformed_status"
@@ -100,7 +100,7 @@ _TAG_SIGN1 = cbor.TAG_COSE_SIGN1
 
 def read_status_element(element):
     """The MSO's `status` element read: a dict {mechanism, uri, idx, identifier, certificate} for
-    a recognised one, else (state, reason) with state UNSUPPORTED_STATUS (no mechanism this
+    a recognized one, else (state, reason) with state UNSUPPORTED_STATUS (no mechanism this
     verifier reads) or MALFORMED_STATUS (a mechanism named in a shape 12.3.6.2 does not give it,
     or both named)."""
     if not isinstance(element, dict):
