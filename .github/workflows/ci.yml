@@ -627,7 +627,7 @@ jobs:
       # shipped at v9.27 and was listed as "a contributor, by hand": the
       # database gone mid-recovery, the prover binary absent, an epoch close
       # interrupted, each of which must end in a refusal and never a silent
-      # success. The stack-level drill (one colour killed, both stopped until
+      # success. The stack-level drill (one color killed, both stopped until
       # the outage pages, redis and postgres killed, pgbouncer partitioned)
       # runs weekly in chaos.yml with its row committed. Pinned by
       # check_chaos_program.
@@ -3114,10 +3114,10 @@ jobs:
   # --------------------------------------------------------------------------
   # v9.183 (roadmap P1.4) — a rolling deploy under traffic drops ZERO requests.
   # The production stack boots with the blue-green overlay (app + app-green
-  # behind Caddy, which retries onto the other colour), a traffic generator
+  # behind Caddy, which retries onto the other color), a traffic generator
   # hammers the TLS edge, polaris-deploy.sh rolls green then blue with health
   # waits, and the drill asserts no non-200 and no transport error while both
-  # containers were replaced. A negative control (both colours stopped for
+  # containers were replaced. A negative control (both colors stopped for
   # 20s) must show drops, so "zero" is a measurement, not a vacuous pass.
   # Pinned by check_zero_downtime_deploy.
   # --------------------------------------------------------------------------
@@ -3146,7 +3146,7 @@ jobs:
       - name: Generate secrets + certs
         run: bash scripts/polaris-generate-secrets.sh
 
-      - name: Boot the stack with both colours behind the edge
+      - name: Boot the stack with both colors behind the edge
         working-directory: polaris_web
         run: |
           set -e
@@ -3400,7 +3400,7 @@ jobs:
     steps:
       # The whole history, so the SDK drill's --changed can reach the commit the push started
       # from (POLARIS_CHANGED_BASE). Without it the baseline is unreachable and the drill
-      # REFUSES rather than reporting a clean run, which is the right behaviour and would
+      # REFUSES rather than reporting a clean run, which is the right behavior and would
       # fail this job.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -3504,7 +3504,7 @@ jobs:
       # key, never from the header, under each witness (liboqs and OpenSSL for ML-DSA-65,
       # cryptography for ES256). OQS_INSTALL_PATH names the liboqs the steps above built
       # (liboqs-python's default location); the test refuses to run without it.
-      - name: The Multipaz probe's verifier refuses a mislabelled signature (lab/interop/multipaz/probe/test_verify_probe.py)
+      - name: The Multipaz probe's verifier refuses a mislabeled signature (lab/interop/multipaz/probe/test_verify_probe.py)
         run: OQS_INSTALL_PATH="$HOME/_oqs" python -m unittest lab/interop/multipaz/probe/test_verify_probe.py
 
       # v9.274 (roadmap P-E1) — the DETACHED verifier a relying party runs with no
@@ -3633,7 +3633,7 @@ jobs:
 
       # v9.363 (P3.8) — a verification RESULT in the W3C VC data model. A FORMAT: a plain JSON
       # reader finds the structure and the window; the proof carries Polaris's own cryptosuite
-      # because every registered Data Integrity suite is classical, and a document RELABELLED
+      # because every registered Data Integrity suite is classical, and a document RELABELED
       # to a registered suite is refused rather than accepted, since it would assert something
       # false about how its proof was made. The subject refuses identity attributes and the
       # token value alike. No database.
@@ -3775,7 +3775,7 @@ jobs:
 
       # v9.302 (roadmap P3.3b) — witnesses and the split-view attack. A lone monitor cannot
       # catch a log that shows different heads to different observers. This proves the P3.3b
-      # defences: independent witnesses cosign a head to a threshold, and a split view is
+      # defenses: independent witnesses cosign a head to a threshold, and a split view is
       # caught -- a witness refuses a forked head, and two gossiping witnesses produce a
       # non-repudiable proof the log equivocated. Red on any wrong decision. No database.
       - name: Transparency log — witnesses catch a split view
@@ -4615,9 +4615,9 @@ jobs:
     # Malicious Packages data in OSV) and known vulnerabilities, in the Python sets the images
     # actually install (each resolved in its own environment, so indirect dependencies count), in
     # the TypeScript SDK's npm lockfile and the Rust lockfile, in every lab
-    # gradle/verification-metadata.xml, and then in every file OSV-Scanner recognises anywhere in
+    # gradle/verification-metadata.xml, and then in every file OSV-Scanner recognizes anywhere in
     # the tree, as Scorecard's Vulnerabilities check reads them, plus .github/ci/audit.txt, whose
-    # name it does not recognise. Any finding fails the job; one that does not affect Polaris is
+    # name it does not recognize. Any finding fails the job; one that does not affect Polaris is
     # declared, with its reason, in the osv-scanner.toml beside the file (the Gradle files have
     # none). The scanner image is pinned by digest.
     name: Malicious packages and known vulnerabilities (OSV)
@@ -5038,7 +5038,7 @@ jobs:
           PGPASSWORD="$(cat /tmp/app.pw)" psql -h localhost -U polaris_app -d polaris_broken -tAc "SELECT 1" > /dev/null
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE polaris_broken" -c "DROP ROLE polaris_app"
 
-      - name: With the grant the script initialises a production database
+      - name: With the grant the script initializes a production database
         env:
           # The service container's ID through the environment, not a template inside the script.
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -5060,7 +5060,7 @@ jobs:
             echo "::error::polaris_app still answers to the development password"; exit 1
           fi
           [ "$(q "SELECT left(rolpassword, 14) FROM pg_authid WHERE rolname = 'polaris_app'")" = 'SCRAM-SHA-256$' ]
-          # A second run refuses the initialised database.
+          # A second run refuses the initialized database.
           set +e
           bash scripts/polaris-db-init.sh > /tmp/again.out 2>&1
           rc=$?
@@ -5074,4 +5074,4 @@ jobs:
           fi
           grep -q "ROLE polaris_app WITH LOGIN PASSWORD 'SCRAM-SHA-256" /tmp/server.log \
             || { echo "::error::the server log holds no polaris_app verifier statement: the check above measured nothing"; exit 1; }
-          echo "initialised as polaris_owner (not a superuser): $applied migrations, anonymity floor 20, demo accounts off, polaris_app on its own password"
+          echo "initialized as polaris_owner (not a superuser): $applied migrations, anonymity floor 20, demo accounts off, polaris_app on its own password"
