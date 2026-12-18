@@ -17,7 +17,7 @@ stored bytes and key alone, and a signature with one flipped byte was refused.
 | Algorithm | Family | Standing | Public key | Signature | Sign | Verify | Database per credential | Result |
 |---|---|---|---:|---:|---:|---:|---:|---|
 | ML-DSA-87 | ML-DSA | FIPS 204 | 2,592 B | 4,627 B | 0.49 ms | 0.19 ms | 1.08 ms | OK |
-| Falcon-1024 | FN-DSA | FIPS 206 (draft) | 1,793 B | 1,277 B | 0.41 ms | 0.10 ms | 0.93 ms | OK |
+| Falcon-1024 | FN-DSA | FIPS 206 (in development) | 1,793 B | 1,277 B | 0.41 ms | 0.10 ms | 0.93 ms | OK |
 | SLH-DSA-SHA2-256s | SLH-DSA | FIPS 205 | 64 B | 29,792 B | 814 ms | 1.13 ms | 4.07 ms | OK |
 | MAYO-5 | MAYO | additional signatures, round 2 | 5,554 B | 964 B | 0.99 ms | 0.38 ms | 1.27 ms | OK |
 | OV-V-pkc | UOV | additional signatures, round 2 | 446,992 B | 260 B | 0.59 ms | 1.13 ms | 27.92 ms | OK |
@@ -59,9 +59,10 @@ drops the copy. The authority key is already recorded once, append-only, in the 
 it. Verification still needs nothing that can change. That change belongs with record 014
 (Precession), which reworks the signature row anyway.
 
-**2. FN-DSA is the most compact standardized family.** It has the smallest signature (1,277 B),
-the smallest stored footprint (4.9 KB per credential, 1.7 TB at 350 million) and the fastest
-verification of all seven: the case for adopting it, opt-in while FIPS 206 is a draft, in a
+**2. FN-DSA is the most compact family NIST has selected to standardize.** Of the three families
+NIST has selected, it has the smallest signature (1,277 B); of all seven, it has the smallest
+stored footprint (4.9 KB per credential, 1.7 TB at 350 million) and the fastest verification:
+the case for adopting it, opt-in while FIPS 206 is in development, in a
 decision record of its own.
 
 **3. SLH-DSA's cost is signing time, not database time.** At 814 ms per signature, one runner

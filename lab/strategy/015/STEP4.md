@@ -65,6 +65,6 @@ from the Python path, not the library. The message is public in any case.
 ## The decision
 
 The FN-DSA signer stays **experimental**, behind its opt-in and refused in production, for the
-reasons that never depended on this test, among them that FIPS 206 is a draft (falsifier 4).
+reasons that never depended on this test, among them that FIPS 206 is not yet published (falsifier 4).
 What this step removes is the
 timing objection on the measured platforms, down to the 100 ns shift its control detects.

@@ -11,7 +11,7 @@ stays lab-only pending a native harness. Step 4 (lab, 2026-10-06, [015/STEP4.md]
 harness, on an Apple M3 and on Linux x86_64 (the deployment profile's platform), detects no
 dependence of signing time on the secret key at a measured 100 ns sensitivity, and does not
 reproduce step 2's message signal. Falsifier 2 is not triggered on those platforms; the signer
-stays experimental while FIPS 206 is a draft.
+stays experimental while FIPS 206 is in development.
 
 ---
 
@@ -32,9 +32,9 @@ stays experimental while FIPS 206 is a draft.
    security rests on hash functions alone, so it is the real fallback if lattices fall. It is
    accepted by the verifier, the SDKs and the migration runner, and it is a migration target, not
    the default.
-2. **FN-DSA as an opt-in signer** (FIPS 206, draft). It is accepted only when an operator turns on
-   a named flag for draft standards. Outward text says "FIPS 206 (draft), opt-in" until the
-   standard is final, and then the flag is removed.
+2. **FN-DSA as an opt-in signer** (FIPS 206, in development). It is accepted only when an operator
+   turns on a named flag for unpublished standards. Outward text says "FIPS 206 (in development),
+   opt-in" until the standard is final, and then the flag is removed.
 3. **ML-DSA-65 stays the default.** Nothing changes for an operator who does nothing.
 
 ## 2. Who needs it
@@ -93,9 +93,9 @@ asks to see the rotation run.
    deployment profiles name, FN-DSA stays lab-only, whatever its sizes.
 3. **The rotation strands someone.** If the drill's migration to SLH-DSA leaves any credential
    unverifiable at any batch, stop.
-4. **Draft drift.** If FIPS 206's final parameters differ from what was wired, credentials signed
-   under the draft are re-signed through record 014 before the flag is removed, or FN-DSA is
-   withdrawn.
+4. **Standard drift.** If FIPS 206's final parameters differ from what was wired, credentials
+   signed under round-3 Falcon are re-signed through record 014 before the flag is removed, or
+   FN-DSA is withdrawn.
 5. **Kill date.** If by 2027-03-12 neither an assessor nor an operator outside the project has
    asked about non-lattice fallback or compact signatures, the FN-DSA step is not taken; SLH-DSA
    stays, because the posture claim depends on it.

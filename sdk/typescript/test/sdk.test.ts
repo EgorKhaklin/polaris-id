@@ -1768,7 +1768,7 @@ test("a long run of slashes inside the issuer URL is trimmed in linear time", ()
 });
 
 
-test("the FN-DSA family (draft FIPS 206): a genuine Falcon-padded-1024 pack verifies, and only that", () => {
+test("the FN-DSA family (FIPS 206, in development): a genuine Falcon-padded-1024 pack verifies, and only that", () => {
   const conf = (n: string) => JSON.parse(readFileSync(join(ROOT, "conformance", "vectors", n), "utf8"));
   const good = conf("pack-fndsa1024-valid.json");
   assert.equal(verifyAuthenticity(good).authentic, true);

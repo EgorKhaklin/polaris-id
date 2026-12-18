@@ -4,7 +4,7 @@
 
     python3 conformance/make_fndsa_vectors.py
 
-FN-DSA is FIPS 206, still a draft; its scheme is round-3 Falcon, which liboqs implements under
+FN-DSA is FIPS 206, still in development; its scheme is round-3 Falcon, which liboqs implements under
 the name Polaris puts on the wire, Falcon-padded-1024 (category 5, fixed-length signatures).
 Polaris verifies it, and signs under it only as an experimental signer (lab/strategy/015). Three vectors:
 
@@ -93,7 +93,7 @@ def main():
     new_cases = [
         {"name": "pack-fndsa1024-valid", "artifact": "authenticity-pack",
          "pack_file": "conformance/vectors/pack-fndsa1024-valid.json", "expect": {"authentic": True},
-         "note": "A genuine Falcon-padded-1024 pack verifies: the FN-DSA family (draft FIPS 206), category 5. Optional in version 1: a verifier that implements the family MUST pass this; one that does not MUST reject every Falcon artifact (the other two cases).",
+         "note": "A genuine Falcon-padded-1024 pack verifies: the FN-DSA family (FIPS 206, in development), category 5. Optional in version 1: a verifier that implements the family MUST pass this; one that does not MUST reject every Falcon artifact (the other two cases).",
          "optional_algorithm": "Falcon-padded-1024", "since": SINCE},
         {"name": "pack-fndsa1024-tampered", "artifact": "authenticity-pack",
          "pack_file": "conformance/vectors/pack-fndsa1024-tampered.json", "expect": {"authentic": False},

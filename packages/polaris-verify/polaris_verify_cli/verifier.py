@@ -52,7 +52,7 @@ _ALG = "ML-DSA-65"          # the default parameter set
 # algorithm; a verifier never guesses a parameter set from a key it was not told about.
 _ACCEPTED = {"ML-DSA-65": ("MLDSA65PublicKey", 1952, 3309), "ML-DSA-87": ("MLDSA87PublicKey", 2592, 4627),
              "Falcon-padded-1024": (None, 1793, 1280)}
-# 2026-10-05: verification of the FN-DSA family (draft FIPS 206). The wire name is the scheme
+# 2026-10-05: verification of the FN-DSA family (FIPS 206, in development). The wire name is the scheme
 # liboqs implements, round-3 Falcon-1024 with fixed-length (padded) signatures, because FIPS 206
 # is not final and its encoding may still change; calling these bytes "FN-DSA" would claim a
 # conformance no one can test yet. Only the category-5 set is accepted: Falcon-512 is category 1,
@@ -61,7 +61,7 @@ _ACCEPTED = {"ML-DSA-65": ("MLDSA65PublicKey", 1952, 3309), "ML-DSA-87": ("MLDSA
 # independent implementation is @noble/post-quantum in the TypeScript SDK, and the conformance
 # vectors bind the two (conformance/make_fndsa_vectors.py). This verifier only verifies; Polaris
 # signs under it only as an experimental signer, outside production (polaris_web/custody.py),
-# while FIPS 206 is a draft (lab/strategy/015).
+# while FIPS 206 is in development (lab/strategy/015).
 
 
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
@@ -753,7 +753,7 @@ def selftest() -> int:
             sig44 = bytes(s44.sign(digest))
         checks.append(("a genuine ML-DSA-44 pack is refused (below the floor)",
                        verify_pack(dict(pack_for(tok, sig44, pk44), algorithm="ML-DSA-44"))["signature_valid"] is False))
-    # The FN-DSA family (draft FIPS 206), verification only: a genuine Falcon-padded-1024 pack
+    # The FN-DSA family (FIPS 206, in development), verification only: a genuine Falcon-padded-1024 pack
     # verifies, a flipped byte fails, the same bytes claiming ML-DSA-65 fail, and Falcon-512
     # (category 1, below the floor) is refused even when genuine.
     if "Falcon-padded-1024" in enabled:

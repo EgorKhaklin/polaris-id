@@ -111,10 +111,10 @@ VALUES
     --    AgencyAlgorithmAuth grants are queryable for migration audit.
     ('ECDSA-P256',    'ECDSA',   FALSE, 'FIPS 186-4 (legacy)',
      128,   64,   72, '2027-12-31'),
-    -- 6: Falcon-padded-1024, the FN-DSA family (draft FIPS 206), category 5. EXPERIMENTAL:
+    -- 6: Falcon-padded-1024, the FN-DSA family (FIPS 206, in development), category 5. EXPERIMENTAL:
     --    verified everywhere, signed only where POLARIS_EXPERIMENTAL_SIGNERS names it outside
     --    production (polaris_web/custody.py; lab record 015 holds its signing-time test).
-    ('Falcon-padded-1024', 'FN-DSA', TRUE, 'FIPS 206 (draft)',
+    ('Falcon-padded-1024', 'FN-DSA', TRUE, 'FIPS 206 (in development)',
      256, 1793, 1280, NULL);
 
 -- ============================================================================

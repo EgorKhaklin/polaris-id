@@ -77,6 +77,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp: a Token Status List that states neither `ttl` nor `exp`, judged with no caller bound, is not `fresh`, so `require_status` refuses it as `status_required` and names it unbounded; a list signed long ago and served again by the status host, its cache or the network was accepted as fresh. `serve` and `verdict` take `--status-max-age SECONDS`, the bound `make_resolver` passes as `max_age_seconds`, and under `require_status` a resolver's answer that does not state `fresh` true is refused.
 
 ### Fixed
+- The algorithm registry and documentation now name FIPS 206 as in development, as NIST's standardization page does; migration 2026-12-18-001.
 - The issuer design record said the wallet-copy key signs only copies; it also signs their status lists, as the code always has.
 
 - polaris-oid4vp: `serve` listens with a backlog of 128, not socketserver's 5, so a burst of control starts up to the 64 outstanding it promises to answer is answered (`201`, then `429`); on macOS a burst of 16 lost 3 to 11 to a reset connection.

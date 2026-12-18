@@ -275,7 +275,7 @@
       "id": "fn-dsa",
       "kind": "badge",
       "claim": "FN-DSA: Falcon-1024",
-      "label": "FN-DSA: Falcon-1024 (FIPS 206 draft)",
+      "label": "FN-DSA: Falcon-1024 (FIPS 206 in development)",
       "surfaces": [
         "README.md"
       ],

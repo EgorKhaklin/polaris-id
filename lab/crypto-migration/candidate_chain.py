@@ -35,7 +35,7 @@ DB = os.environ.get("POLARIS_CHAIN_DB", "polaris_lab_candidate_chain")
 # succession: the standards first, then the additional-signature candidates by family.
 CHAIN = [
     ("ML-DSA-87", "ML-DSA", "FIPS 204", 256),
-    ("Falcon-1024", "FN-DSA", "FIPS 206 (draft)", 256),
+    ("Falcon-1024", "FN-DSA", "FIPS 206 (in development)", 256),
     ("SLH_DSA_PURE_SHA2_256S", "SLH-DSA", "FIPS 205", 256),
     ("MAYO-5", "MAYO", "additional signatures, round 2", 256),
     ("OV-V-pkc", "UOV", "additional signatures, round 2", 256),

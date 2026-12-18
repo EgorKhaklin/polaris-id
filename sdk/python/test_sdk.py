@@ -159,7 +159,7 @@ class _OqsKey:
 
 @unittest.skipUnless(_falcon_available(), "liboqs with Falcon is needed to witness the FN-DSA family")
 class FnDsaFamilyTests(unittest.TestCase):
-    """The FN-DSA family (draft FIPS 206), verification only, on the published vectors that
+    """The FN-DSA family (FIPS 206, in development), verification only, on the published vectors that
     @noble/post-quantum cross-checked when they were made (conformance/make_fndsa_vectors.py)."""
 
     def test_a_genuine_falcon_padded_1024_pack_is_authentic(self):

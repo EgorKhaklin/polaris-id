@@ -19253,7 +19253,7 @@ def check_algorithm_agility(root: pathlib.Path) -> list[Finding]:
     for sym in ("ml_dsa87", "ACCEPTED_ALGORITHMS", "verifierFor("):
         if sym not in ts:
             return _fail("algorithm_agility", "the TypeScript SDK must dispatch on the declared algorithm (%s missing)" % sym)
-    # 2026-10-05: the FN-DSA family (draft FIPS 206) is verified, never signed: the same one
+    # 2026-10-05: the FN-DSA family (FIPS 206, in development) is verified, never signed: the same one
     # category-5 set in the detached verifier and both SDKs, refused below the floor, and bound
     # by vectors the two independent implementations agreed on when they were made.
     fal = '"Falcon-padded-1024"'
