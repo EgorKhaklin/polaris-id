@@ -206,7 +206,8 @@ class TheWorkflowsGate(unittest.TestCase):
 
     def doc(self, overrides=None, outputs=None):
         d = {j: {"result": "success", "outputs": {}} for j in self.needs}
-        d["changes"]["outputs"] = dict({"full": "true", "oid4vp": "true", "sdk": "true", "beyond_site": "true"},
+        d["changes"]["outputs"] = dict({"full": "true", "oid4vp": "true", "sdk": "true", "wallet_engine": "true",
+                                        "beyond_site": "true"},
                                        **(outputs or {}))
         for j, r in (overrides or {}).items():
             d[j]["result"] = r
@@ -229,7 +230,7 @@ class TheWorkflowsGate(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_every_job_the_outputs_can_skip_is_judged_by_its_own_output(self):
-        for output in ("full", "oid4vp", "sdk", "beyond_site"):
+        for output in ("full", "oid4vp", "sdk", "wallet_engine", "beyond_site"):
             jobs = self.governed(output)
             self.assertTrue(jobs, output)
             skipped = {j: "skipped" for j in jobs}
@@ -239,12 +240,13 @@ class TheWorkflowsGate(unittest.TestCase):
             self.assertEqual(code, 1, out)
 
     def test_a_docs_only_change_passes_with_everything_skippable_skipped(self):
-        skipped = {j: "skipped" for o in ("full", "oid4vp", "sdk") for j in self.governed(o)}
-        code, out = self.run_gate(self.doc(skipped, {"full": "false", "oid4vp": "false", "sdk": "false"}))
+        skipped = {j: "skipped" for o in ("full", "oid4vp", "sdk", "wallet_engine") for j in self.governed(o)}
+        code, out = self.run_gate(self.doc(skipped, {"full": "false", "oid4vp": "false", "sdk": "false",
+                                                  "wallet_engine": "false"}))
         self.assertEqual(code, 0, out)
 
     def test_a_site_only_change_passes_with_everything_it_skips_skipped(self):
-        outputs = ("full", "oid4vp", "sdk", "beyond_site")
+        outputs = ("full", "oid4vp", "sdk", "wallet_engine", "beyond_site")
         skipped = {j: "skipped" for o in outputs for j in self.governed(o)}
         for j in ("test-core", "sdk-typescript", "cve-scan", "test-mdoc-drill"):
             self.assertIn(j, skipped)
@@ -258,9 +260,11 @@ class TheWorkflowsGate(unittest.TestCase):
     def test_a_site_only_skip_without_beyond_site_saying_false_fails(self):
         # The jobs only a site-only change skips, skipped while beyond_site is missing, empty,
         # "true" or anything but exactly "false": the gate fails, every other output saying "false".
-        skipped = {j: "skipped" for o in ("full", "oid4vp", "sdk", "beyond_site") for j in self.governed(o)}
+        skipped = {j: "skipped" for o in ("full", "oid4vp", "sdk", "wallet_engine", "beyond_site")
+                   for j in self.governed(o)}
         for value in (None, "", "true", "False", "FALSE", " false", "0", "no"):
-            d = json.loads(self.doc(skipped, {"full": "false", "oid4vp": "false", "sdk": "false"}))
+            d = json.loads(self.doc(skipped, {"full": "false", "oid4vp": "false", "sdk": "false",
+                                                  "wallet_engine": "false"}))
             if value is None:
                 del d["changes"]["outputs"]["beyond_site"]
             else:
