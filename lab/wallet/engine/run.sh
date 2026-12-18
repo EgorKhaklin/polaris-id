@@ -38,15 +38,24 @@ rm -rf engine && cp -R "$HERE" engine && rm -rf engine/build engine/.gradle engi
 cp "$ROOT/vectors/kat/rfc9964_mldsa_65_cose.json" vectors/
 
 # 1. Build and the JVM tests: the image's root, every capability dropped but DAC_OVERRIDE, no new
-#    privileges, as the lab's Multipaz builds run.
+#    privileges, as the lab's Multipaz builds run. Gradle's whole output is kept in gradle.log, and
+#    its last lines are printed when it fails. GRADLE_CACHE_VOLUME names the cache volume; a name
+#    Docker has not seen starts cold, as CI does, and resolves every pin from the network.
+CACHE_VOLUME="${GRADLE_CACHE_VOLUME:-polaris-gradle-cache}"
 set +e
 docker run --rm --name "$(container_name)" --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
   -e ENGINE_RFC9964=/vectors/rfc9964_mldsa_65_cose.json -v "$WORK/vectors":/vectors:ro \
-  -v "$WORK/engine":/w -w /w -v polaris-gradle-cache:/home/gradle/.gradle "$IMAGE" \
-  gradle --no-daemon --console=plain test installDist 2>&1 | grep -E "PASSED|FAILED|SKIPPED|BUILD|tests completed|error:|e: "
-gradle_status=${PIPESTATUS[0]}
+  -v "$WORK/engine":/w -w /w -v "$CACHE_VOLUME":/home/gradle/.gradle "$IMAGE" \
+  gradle --no-daemon --console=plain test installDist >"$WORK/gradle.log" 2>&1
+gradle_status=$?
 set -e
-[ "$gradle_status" -eq 0 ] || { echo "RESULT: FAIL, the build or its JVM tests failed (gradle exited $gradle_status)" >&2; exit 1; }
+grep -E "PASSED|FAILED|SKIPPED|BUILD|tests completed|error:|e: " "$WORK/gradle.log" || true
+if [ "$gradle_status" -ne 0 ]; then
+  echo "---- the last 40 lines of $WORK/gradle.log" >&2
+  tail -n 40 "$WORK/gradle.log" >&2
+  echo "RESULT: FAIL, the build or its JVM tests failed (gradle exited $gradle_status)" >&2
+  exit 1
+fi
 # Written by hand, as the witnesses' counts are: the seven test classes and their 21 tests. A class
 # whose results are missing, a skipped test or any other count fails the run, so an ignored test or
 # a test worker that dies before writing its class's results cannot leave this green.

@@ -41,4 +41,6 @@ Docker, Python 3.12 with `pytest`, `cryptography` and liboqs-python, and an inst
 The engine builds and its JVM tests run in a JDK image pinned by digest, every dependency checked against
 `gradle/verification-metadata.xml`; the engine then runs with no network and a read-only root. The contract
 test also needs what the product's database tests need and `POLARIS_ZK_BINARY`, a build of this tree's
-`polaris_zk` (its docstring lists them). CI runs all of it in one job.
+`polaris_zk` (its docstring lists them). CI runs all of it in one job, on an empty Gradle cache. To run
+from an empty cache here, name a volume Docker has not seen in `GRADLE_CACHE_VOLUME`; write a new
+dependency's pins from such a run, because a warm cache skips files that only a cold resolve fetches.
