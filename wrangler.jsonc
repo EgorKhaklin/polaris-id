@@ -1,18 +1,40 @@
 // How Cloudflare publishes the project site: `npx wrangler deploy`, run by Cloudflare's build on
-// every push to main. The site is site/ exactly as committed. site/_headers is its security
-// policy; an unknown path gets site/404.html with a 404 status. It answers at polaris-id.org (www
+// every push to main. The Worker handles /api/* and sends the contact form by email.
+// All other paths serve site/ as committed, with site/_headers for security and site/404.html
+// for unknown paths (status 404). It answers at polaris-id.org (www
 // redirects there by a zone rule) and, for links published before 2026-10-11, at its workers.dev address.
-// No code runs: every path is a file served as committed.
+// mta-sts.polaris-id.org serves the same files, so mail servers can fetch the domain's MTA-STS policy
+// at /.well-known/mta-sts.txt. Preview URLs and Workers logs stay off: no unreleased build is public,
+// and no visitor's request is kept.
 {
   "name": "polaris-id",
+  "main": "worker/main.mjs",
   "compatibility_date": "2026-09-01",
   "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
   "routes": [
     { "pattern": "polaris-id.org", "custom_domain": true },
-    { "pattern": "www.polaris-id.org", "custom_domain": true }
+    { "pattern": "www.polaris-id.org", "custom_domain": true },
+    { "pattern": "mta-sts.polaris-id.org", "custom_domain": true }
+  ],
+  // The form's mail can go to one address only: the project inbox the privacy notice names, a
+  // destination Email Routing has verified. The binding refuses any other recipient.
+  "vars": { "CONTACT_TO": "PolarisID@protonmail.com" },
+  "send_email": [
+    { "name": "CONTACT_MAIL", "destination_address": "PolarisID@protonmail.com" }
+  ],
+  "ratelimits": [
+    {
+      "name": "CONTACT_LIMIT",
+      "namespace_id": "1001",
+      "simple": { "limit": 3, "period": 60 }
+    }
   ],
   "assets": {
     "directory": "./site",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"],
     "not_found_handling": "404-page"
   }
 }

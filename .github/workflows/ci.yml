@@ -4571,6 +4571,10 @@ jobs:
       # on every change: a change wholly under site/ skips the product suite's core part.
       - name: polaris-link-check
         run: bash scripts/polaris-link-check.sh --ci
+      # The project site's one piece of code, the contact form's Worker (worker/), with fake mail
+      # and rate-limit bindings: every refusal, header injection, the honeypot and the 503 path.
+      - name: The contact form's Worker
+        run: node --test worker/contact.test.mjs
 
   dco:
     # OpenSSF Baseline OSPS-LE-01.01: every commit a person contributes asserts, with a
