@@ -190,6 +190,7 @@ a:hover { text-decoration-thickness: 2px; }
     border-radius: 3px;
 }
 .contact-form { padding: clamp(1rem, 4svh, 4rem) clamp(1.25rem, 3vw, 4rem); border: 1px solid var(--edge); background: #101114; }
+.contact-website { display: none; }
 .field { display: block; position: relative; margin-bottom: clamp(.75rem, 2svh, 1.5rem); }
 .field .tag { display: block; color: #d5d4d1; margin-bottom: .4em; }
 .field:focus-within .tag { color: var(--gold); }
@@ -212,7 +213,7 @@ a:hover { text-decoration-thickness: 2px; }
 .count { display: block; text-align: right; color: var(--nave-ink-2); margin-top: .6em; font: var(--label) var(--font-mono); }
 .contact-send { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1em; font-size: var(--small); }
 .contact-note { color: var(--nave-ink-2); font-size: .95em; flex: 1 0 min(100%, 17em); }
-/* Keep the draft action in view on short desktop screens. */
+/* Keep the button in view on short desktop screens. */
 @media (min-width: 900px) and (max-height: 680px) {
     :root { --bar: 4.3rem; --body: 1rem; --small: .875rem; --label: .6875rem; }
     .contact, .contact-form { padding-block: 1rem; }

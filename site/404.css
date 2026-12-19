@@ -15,11 +15,8 @@ body { display: flex; align-items: center; justify-content: center; color: var(-
        background: radial-gradient(ellipse 60% 50% at 50% 30%, rgba(13, 38, 77, 0.8), transparent 75%), var(--nave-ground); }
 main { text-align: center; padding: 48px 24px; max-width: 560px; }
 .sky { position: relative; width: 200px; height: 200px; margin: 0 auto 24px; }
-.sky img { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
-/* The site's coin at rest, facing the reader, and the shadow it casts under the site's one light (the shadow
-   images span 2.4 of the coin's diameters). */
-.sky .coin { width: 104px; }
-.sky .shadow { width: 249.6px; max-width: none; opacity: .87; }
+/* The sun stays centered while the three trails turn around it. */
+.sky .mark { position: absolute; inset: 0; margin: auto; width: 112px; max-width: 60%; height: auto; }
 .trail { position: absolute; border-radius: 50%;
     -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1.6px), #000 calc(100% - 1.2px));
             mask: radial-gradient(farthest-side, transparent calc(100% - 1.6px), #000 calc(100% - 1.2px));

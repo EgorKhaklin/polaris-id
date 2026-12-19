@@ -51,14 +51,19 @@
             </dl>
         </div>
         <div class="contact-form">
-            <div class="compose" id="compose" hidden>
-                <label class="field"><span class="tag">Name</span><input id="f-name" type="text" autocomplete="name" maxlength="80" placeholder="Your name"></label>
-                <label class="field"><span class="tag">Organization</span><input id="f-org" type="text" autocomplete="organization" maxlength="80" placeholder="Where you work"></label>
-                <label class="field"><span class="tag">What do you need proof of?</span><textarea id="f-msg" rows="5" maxlength="600" placeholder="Two or three lines"></textarea><span class="count" aria-hidden="true"><span id="f-count">0</span>/600</span></label>
-            </div>
+            <form class="compose" id="compose" hidden>
+                <label class="field"><span class="tag">Name</span><input id="f-name" type="text" autocomplete="name" maxlength="100" placeholder="Your name" required></label>
+                <label class="field"><span class="tag">Email</span><input id="f-email" type="email" autocomplete="email" maxlength="254" placeholder="Your email address" required></label>
+                <label class="contact-website" aria-hidden="true">Website<input id="f-website" name="website" type="text" tabindex="-1" autocomplete="off"></label>
+                <label class="field"><span class="tag">Message</span><textarea id="f-msg" rows="5" maxlength="5000" placeholder="Your message" required></textarea><span class="count" aria-hidden="true"><span id="f-count">0</span>/5000</span></label>
+            </form>
             <div class="contact-send">
-                <a class="btn" id="send" href="mailto:egor@polaris-id.org">Open in your mail app<svg class="btn-arrow" viewBox="0 0 8 8" aria-hidden="true" focusable="false"><path d="M1 7 7 1M2.4 1H7v4.6"></path></svg></a>
-                <p class="contact-note" id="note" hidden>Nothing is sent from this page. The button opens a draft in your own mail app.</p>
+                <button class="btn" id="send" type="submit" form="compose" hidden>Send<svg class="btn-arrow" viewBox="0 0 8 8" aria-hidden="true" focusable="false"><path d="M1 7 7 1M2.4 1H7v4.6"></path></svg></button>
+                <a class="btn" id="draft" href="mailto:egor@polaris-id.org">Open in your mail app<svg class="btn-arrow" viewBox="0 0 8 8" aria-hidden="true" focusable="false"><path d="M1 7 7 1M2.4 1H7v4.6"></path></svg></a>
+                <p class="contact-note" id="note" role="status" aria-live="polite" aria-atomic="true" hidden>
+                    <span id="sent" hidden>Your message was sent.</span>
+                    <span id="failed" hidden>Your message was not sent. Write to <a href="mailto:egor@polaris-id.org">egor@polaris-id.org</a>.</span>
+                </p>
             </div>
         </div>
     </div>

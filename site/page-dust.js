@@ -9,8 +9,11 @@
     let cancel;
 
     // Accept the clean URLs served in production as well as the HTML files.
+    function page(url) {
+        return url.pathname.replace(/\/index\.html$/, '/').replace(/\.html$/, '') + url.search;
+    }
     function route(url) {
-        return url.pathname.replace(/(?:index)?\.html$/, '') + url.search + url.hash;
+        return page(url) + url.hash;
     }
 
     // This script runs in the head. Consume even a mismatched or expired flag
@@ -205,16 +208,50 @@
     }
 
     window.pageDust = (target, jump) => play({ target, jump });
+
+    // The landing page supplies an instant scroll through Lenis when available.
+    function scrollToTarget(target) {
+        try {
+            if (window.pageDust.scrollTo) return window.pageDust.scrollTo(target);
+        } catch { /* Fall back to the browser's instant scroll. */ }
+        target.scrollIntoView({ behavior: 'instant' });
+    }
+
+    function jump(target, hash) {
+        // Save the previous entry's scroll position before moving the viewport.
+        if (location.hash !== hash) {
+            try { history.pushState(null, '', hash); } catch { location.hash = hash; }
+        }
+        scrollToTarget(target);
+        if (!target.hasAttribute('tabindex')) {
+            target.setAttribute('tabindex', '-1');
+            target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true });
+        }
+        target.focus({ preventScroll: true });
+    }
+
     window.addEventListener('pagehide', () => cancel?.());
     window.addEventListener('popstate', () => cancel?.());
     document.addEventListener('click', event => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-        const a = event.target.closest('#top a, #menu a, .foot-cols a');
-        if (!a || a.target || a.hasAttribute('download')) return;
-        const href = a.getAttribute('href');
-        if (href !== 'contact.html' && !(href === './' && document.body.classList.contains('correspondence'))) return;
-        if (reduced.matches) return;
+        const a = event.target.closest?.('a[href]');
+        if (!a || a.hasAttribute('target') || a.hasAttribute('download') || reduced.matches) return;
+        let url;
+        try { url = new URL(a.href); } catch { return; }
+        if (url.origin !== location.origin || !/^https?:$/.test(url.protocol)) return;
+
+        if (a.getAttribute('href').startsWith('#')) {
+            if (a.matches('.skip, .skip-link')) return;
+            let id;
+            try { id = decodeURIComponent(url.hash.slice(1)); } catch { return; }
+            const target = document.getElementById(id);
+            if (!target) return;
+            event.preventDefault();
+            window.pageDust(target, () => jump(target, url.hash));
+            return;
+        }
+        if (page(url) === page(location)) return;
         event.preventDefault();
-        play({ url: new URL(a.href) });
+        play({ url });
     });
 })();

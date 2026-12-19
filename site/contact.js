@@ -1,36 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
-// site/contact.js: the contact page's form. It sends nothing: it writes what the reader typed into a mailto link,
-// so the button opens a draft in the reader's own mail app. Without this script the page still shows the
-// addresses and the button opens an empty draft.
+// Keep the mail draft link until the form can send through the Worker.
 (function () {
     'use strict';
     var TO = 'egor@polaris-id.org';
-    var box = document.getElementById('compose');
+    var form = document.getElementById('compose');
     var send = document.getElementById('send');
+    var draft = document.getElementById('draft');
     var name = document.getElementById('f-name');
-    var org = document.getElementById('f-org');
+    var email = document.getElementById('f-email');
+    var website = document.getElementById('f-website');
     var msg = document.getElementById('f-msg');
     var count = document.getElementById('f-count');
     var note = document.getElementById('note');
+    var sent = document.getElementById('sent');
+    var failed = document.getElementById('failed');
     var copy = document.getElementById('copy');
-    if (!box || !send || !name || !org || !msg || !count) { return; }
-
-    function draft() {
-        var n = name.value.trim();
-        var o = org.value.trim();
-        var m = msg.value.trim();
-        var who = [n, o].filter(Boolean).join(', ');
-        var body = [m, who].filter(Boolean).join('\n\n');
-        var href = 'mailto:' + TO + '?subject=' + encodeURIComponent('Polaris ID' + (o ? ': ' + o : ''));
-        if (body) { href += '&body=' + encodeURIComponent(body.replace(/\r?\n/g, '\r\n')); }
-        send.setAttribute('href', href);
-        count.textContent = String(msg.value.length);
-    }
-    [name, org, msg].forEach(function (el) { el.addEventListener('input', draft); });
-    box.hidden = false;
-    if (note) { note.hidden = false; }
-    draft();
 
     if (copy && navigator.clipboard && navigator.clipboard.writeText) {
         copy.hidden = false;
@@ -41,4 +26,61 @@
             }, function () { /* the address stays on the page to select by hand */ });
         });
     }
+
+    if (!window.fetch || !form || !send || !draft || !name || !email || !website ||
+            !msg || !count || !note || !sent || !failed) { return; }
+
+    function update() {
+        count.textContent = String(msg.value.length);
+        sent.hidden = true;
+        failed.hidden = true;
+    }
+
+    function sending(active) {
+        send.disabled = active;
+        name.readOnly = active;
+        email.readOnly = active;
+        msg.readOnly = active;
+    }
+
+    function failure() {
+        sending(false);
+        sent.hidden = true;
+        failed.hidden = false;
+    }
+
+    form.addEventListener('input', update);
+    form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        if (send.disabled) { return; }
+        update();
+        sending(true);
+        window.fetch('/api/contact', {
+            method: 'POST',
+            mode: 'same-origin',
+            // Keep Origin on the POST without sending the page URL as Referer.
+            referrerPolicy: 'same-origin',
+            referrer: '',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                name: name.value,
+                email: email.value,
+                message: msg.value,
+                website: website.value
+            })
+        }).then(function (response) {
+            return response.ok ? response.json() : null;
+        }).then(function (result) {
+            if (!result || result.ok !== true) { failure(); return; }
+            form.reset();
+            update();
+            sending(false);
+            sent.hidden = false;
+        }, failure);
+    });
+    update();
+    draft.hidden = true;
+    form.hidden = false;
+    send.hidden = false;
+    note.hidden = false;
 })();
