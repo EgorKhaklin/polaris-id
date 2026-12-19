@@ -796,7 +796,7 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .tally b { font-size: 4.6rem; line-height: .98; }
     .tally span { margin-top: .4rem; font-size: 13px; }
     .ledger { columns: 1; font-size: 14px; letter-spacing: .015em; }
-    .ledger li { padding: 0; gap: .85rem; align-items: center; }
+    .ledger li { min-height: 46px; padding: 0; gap: .85rem; align-items: center; }
     .ledger li::before { font-size: 12px; }
     .ledger a, .foot-cols a, .contact-meta a {
         display: flex;

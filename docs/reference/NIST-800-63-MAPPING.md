@@ -5,6 +5,17 @@ data. **This is not a conformance claim.** A control marked MET here means the m
 exists in this tree and something in CI proves it still does; it does not mean an assessor
 has agreed, and it does not mean a deployment inherits it.
 
+## NIST's implementation resources
+
+- The [SP 800-63-4 implementation hub](https://pages.nist.gov/800-63-4-Implementation-Resources/) collects NIST's guidance and tools for digital identity.
+- [Account Recovery](https://pages.nist.gov/800-63-4-Implementation-Resources/account-recovery/index.html) covers saved recovery codes, issued recovery codes, recovery contacts, and repeated identity proofing.
+- The [FAQs](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/) cover sources for identity proofing and changes to reauthentication requirements.
+- The [Subscriber Controlled Wallets](https://pages.nist.gov/800-63-4-Implementation-Resources/scw/index.html) guide covers wallet-held credentials such as ISO/IEC 18013-5 mobile driver's licenses (mDLs) and SD-JWT credentials.
+- The [Digital Identity Risk Management (DIRM) tool](https://pages.nist.gov/800-63-4-Implementation-Resources/dirm/index.html) produces a Digital Identity Acceptance Statement.
+- The [SP 800-63-4 conformance criteria v0.1](https://pages.nist.gov/800-63-4-Implementation-Resources/conformance/criteria.html) are also available in OSCAL.
+
+---
+
 **Reader:** an assessor asking what an assurance claim rests on, or an engineer asked to close
 a gap. **Job:** map what Polaris actually does onto the three assurance dimensions, cite the
 artifact behind every row, and name every gap rather than rounding it away.
@@ -39,6 +50,11 @@ or index that must be in `polaris_sql/`.
 What was established about the person at enrollment. The mechanism is
 [identity-proofing.md](../design/identity-proofing.md).
 
+**NIST implementation resources.** [SP 800-63A-4 FAQ 5](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/)
+distinguishes authoritative sources from credible sources in identity proofing.
+The [Subscriber Controlled Wallets](https://pages.nist.gov/800-63-4-Implementation-Resources/scw/index.html)
+guide describes how a wallet-held credential can serve as identity evidence.
+
 | Requirement | Verdict | Evidence |
 |---|---|---|
 | Evidence is classified by strength | MET | `check:enrollment_proofing` |
@@ -59,6 +75,11 @@ What was established about the person at enrollment. The mechanism is
 ## AAL, authenticator assurance
 
 What the holder or operator presents to authenticate, and how hard it is to steal or replay.
+
+**NIST implementation resources.** [SP 800-63B-4 FAQ 11](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/)
+explains the changes to reauthentication requirements.
+[Account Recovery](https://pages.nist.gov/800-63-4-Implementation-Resources/account-recovery/index.html)
+describes the four recovery methods in SP 800-63B-4 section 4.2.1.
 
 ### The holder's credential
 
@@ -97,6 +118,9 @@ requirement above. The design anticipates AAL3; the claim waits on certification
 What is passed between an identity provider and a relying party, and what a relying party can
 check for itself.
 
+**NIST implementation resources.** The [Subscriber Controlled Wallets](https://pages.nist.gov/800-63-4-Implementation-Resources/scw/index.html)
+guide describes how a subscriber presents a wallet-held credential over a federation protocol.
+
 | Requirement | Verdict | Evidence |
 |---|---|---|
 | The assertion is signed by the issuing authority | MET | `check:auth_broker` |
@@ -117,6 +141,9 @@ format.
 ---
 
 ## Reading MET
+
+**NIST implementation resources.** The [DIRM tool](https://pages.nist.gov/800-63-4-Implementation-Resources/dirm/index.html)
+guides the risk assessment for a deployment.
 
 Every "MET" is a statement about this tree, checked in CI. A deployment gets a property by
 deploying and operating its mechanism (it does not inherit them), and the controls that depend

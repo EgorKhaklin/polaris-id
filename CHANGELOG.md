@@ -192,6 +192,8 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - docs/reference/INTEROP.md lists, beside the SD-JWT VC table, the mdoc presentations (experimental), the outside issuers, the outside libraries that checked a credential Polaris issued, the conformance suites and test corpora, and the outside projects whose CI runs `polaris-oid4vp` or its negative vectors.
 
 ### Changed
+- The landing page shows the five national digital-wallet sandboxes Polaris was admitted to (Germany, Norway, Taiwan, Denmark, Romania), set like the count of outside projects above it, and its refusal-tests card names Multipaz, whose CI runs tests made from them.
+- The NIST SP 800-63 mapping links NIST's SP 800-63-4 implementation resources: the hub, account recovery, the FAQs, the Subscriber Controlled Wallets guide, the DIRM tool and the conformance criteria.
 - The site's contact form sends a message (name, email address, message) to the project inbox through a Worker (worker/), the site's first server-side code: it refuses an outside origin, a body over 16 KB, a field over its limit or a control character in the name or email address, keeps no copy and logs nothing; the mail draft remains without JavaScript. The privacy notice says so.
 - The site's page transition plays on every link between its pages and every jump to a section, on all four pages; reduced motion still plays none. The not-found page shows the site's mark, the sun, in place of the retired coin, whose images leave the site.
 - The domain's MTA-STS policy is served where mail servers look for it, at mta-sts.polaris-id.org, in testing mode, with TLS reports requested; the site's Worker publishes no preview builds and keeps no request logs.
