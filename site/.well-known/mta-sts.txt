@@ -1,4 +1,4 @@
 version: STSv1
-mode: enforce
+mode: testing
 mx: *.mx.cloudflare.net
 max_age: 86400
