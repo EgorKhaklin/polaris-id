@@ -24,6 +24,7 @@ the system without reading its source. For runbooks see
 | [`SCALING.md`](SCALING.md) | The Atlas and the verification log at 10 million events: indexes, caps, rollups |
 | [`BENCHMARK.md`](BENCHMARK.md) | The committed load certification: the national simulation driven at scale, with throughput, latency, Atlas query times, and invariants under load |
 | [`NIST-800-63-MAPPING.md`](NIST-800-63-MAPPING.md) | IAL, AAL and FAL mapped to what this tree actually does, with every row citing a check, test, drill or schema object that a drill resolves and runs; gaps named with reasons rather than rounded away, and the front matter refusing the conformance reading |
+| [`dirm-sample/`](dirm-sample/README.md) | A sample SP 800-63-4 risk assessment for a fictional permit office, in the file format of NIST's DIRM tool, which imports it and produces its acceptance statement |
 | [`COST-MODEL.md`](COST-MODEL.md) | Infrastructure cost per million persons per year, as a script you re-run rather than a table you are asked to believe: every input labelled measured, computed, assumed or priced, and the finding that the cryptographic cost of verification is not the cost driver at any realistic national scale |
 | [`DYNO.md`](DYNO.md) | Real numbers from a real box: single-core ML-DSA-65 sign/verify and ZK prove/verify at a stated tree depth, measured by `scripts/polaris-dyno.py` and re-measured every release |
 | [`GLOSSARY.md`](GLOSSARY.md) | Defined terms |
