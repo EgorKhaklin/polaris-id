@@ -567,6 +567,7 @@ html.js .band.end .band-cap { opacity: 1; }
 }
 .oidc { display: block; width: 9.5rem; }
 .oidc img { width: 100%; height: auto; }
+.tested { grid-column: 2; }
 .tested .tag { margin-bottom: 1.2rem; }
 .tally { display: grid; }
 .tally b { font-family: var(--font-display); font-weight: 600; font-size: 8rem; line-height: 0.8; letter-spacing: -0.03em; }
