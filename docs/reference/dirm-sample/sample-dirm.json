@@ -1,0 +1,883 @@
+{
+  "schemaVersion": 6,
+  "savedAt": null,
+  "service": {
+    "preparedBy": "Sample, not approved",
+    "name": "[Fictional sample] Professional permit portal",
+    "owner": "[Fictional sample] Example State Permit Office",
+    "objectives": "[Fictional sample] Issue permits to the right people and keep renewals timely so residents can continue working. This small US program covers a profession without safety-critical duties. A separate official makes the final decision.",
+    "dependencies": "[Fictional sample] Wallet acceptance depends on issuer trust records and current credential status. Records partners help resolve disputed identities. The service desk accepts filings during outages, and a separate register holds final decisions.",
+    "legal": "[Fictional sample] Assume the program must protect applicant data, provide accessible filing and follow a records schedule. Have counsel verify authority for each attribute, notice and retention period before collection.",
+    "functionality": "[Fictional sample] Residents apply for and renew a professional permit, check status and update contact details online. Staff review qualifications and request corrections. The portal handles names, contact details, work history and case records. It cannot issue permits or move money.",
+    "preexistingTech": "[Fictional sample] Assume a staff directory and a manual register. The proposed office identity gateway would use polaris-oid4vp to check a wallet-held SD-JWT VC over OpenID4VP under the HAIP profile for both enrollment and sign-in. All decisions here describe proposed controls.",
+    "evidenceAvailability": "[Fictional sample] Some residents lack a suitable wallet, a private mailbox or reliable connectivity. Offer a staffed office visit and assisted filing. Staff can present hiring evidence in person before receiving review access."
+  },
+  "userGroups": [
+    {
+      "id": "ug_public01",
+      "name": "[Fictional sample] Residents applying for or renewing permits (public)",
+      "description": "[Fictional sample] Applicants need persistent accounts to resume filings and track deadlines. The office must link each account to the person whose qualifications it reviews.",
+      "dataAccessed": "[Fictional sample] Each applicant sees their own contact information, work history, submissions and review status. Even routine status messages may reveal a disputed qualification.",
+      "authorizedActions": "[Fictional sample] Create and submit an application or renewal, view status and change contact details. A change could divert notices, so require fresh authentication and notify the old contact.",
+      "constraints": {
+        "proofing": "[Fictional sample] Verify the wallet evidence and its link to the applicant before matching a permit. Treat a name match alone as ambiguous. Route missing evidence or unsafe mail to an agent.",
+        "authentication": "[Fictional sample] For wallet sign-in, require a fresh presentation and a separately bound, PIN-activated WebAuthn key. A holder signature alone does not establish two factors. Offer an office-issued key after attended proofing for those without a wallet.",
+        "federation": "[Fictional sample] The office gateway acts as the identity provider (IdP) for the portal, the relying party (RP). It authenticates both wallet and desk enrollees and issues a separate portal assertion. Only the wallet route requires a presentation."
+      },
+      "entities": [
+        {
+          "id": "ent_office01",
+          "kind": "org",
+          "name": "[Fictional sample] Example State Permit Office",
+          "description": "[Fictional sample] The office must reconcile filings with its register if applicants are impersonated."
+        },
+        {
+          "id": "ent_public01",
+          "kind": "endUser",
+          "name": "[Fictional sample] Applicants and permit holders",
+          "description": "[Fictional sample] Residents depend on accurate records and timely renewal notices to keep working."
+        }
+      ],
+      "applicability": {
+        "requiresAccount": "yes",
+        "reqProof": "yes",
+        "reqAuth": "yes",
+        "reqFed": "yes",
+        "falHighImpactAssessment": {
+          "highRiskData": "no",
+          "externalIdP": "no",
+          "boundCapability": "no",
+          "determination": "undetermined"
+        }
+      },
+      "impacts": {
+        "ent_office01": {
+          "mission": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] False submissions during renewal season could tie up reviewers for weeks. In-person filing preserves basic service."
+          },
+          "reputation": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Repeated impersonation would undermine confidence in online renewals and drive applicants back to the counter."
+          },
+          "information": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Exposure of many files would require investigation and notice. The portal holds a limited set of professional records."
+          },
+          "financial": {
+            "level": "Low",
+            "narrative": "[Fictional sample] Rechecking the affected batch costs staff time. The portal has no payment or refund authority."
+          },
+          "safety": {
+            "level": "N/A",
+            "narrative": "[Fictional sample] Application intake has no role in workplace safety or control of hazardous operations."
+          }
+        },
+        "ent_public01": {
+          "mission": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Diverted notices could cause many residents to miss renewal deadlines. They can seek reinstatement through the office."
+          },
+          "reputation": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] False qualification statements under real names could damage professional standing until records are corrected."
+          },
+          "information": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Leaked contact and employment histories could enable convincing impersonation across the applicant pool."
+          },
+          "financial": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Delayed renewals could cost several weeks of booked work. The office can restore eligibility after review."
+          },
+          "safety": {
+            "level": "Low",
+            "narrative": "[Fictional sample] Disclosure of contact details could enable unwanted visits. Files omit home access instructions and work schedules."
+          }
+        }
+      },
+      "baseline": {
+        "ial": 2,
+        "aal": 2,
+        "fal": 2
+      },
+      "tailoring": {
+        "ial": {
+          "tailoringEnabled": true,
+          "selectedLevel": 2,
+          "levelJustification": "[Fictional sample] Keep IAL2. A false match can interrupt a livelihood, and the separate final review limits the damage from a fraudulent application.",
+          "requirementDecisions": {
+            "ial2-pt-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Allow remote unattended wallet proofing and a separate attended desk option to reach people without compatible devices."
+            },
+            "ial2-pt-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] Each applicant completes one proofing process. A failed attempt starts over at the counter without transferring partial credit."
+            },
+            "ial2-ec-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require one independently qualified SUPERIOR item online or two STRONG items at the desk. Both combinations appear in the tool and the Polaris proofing guide.",
+              "supplementalControl": "[Fictional sample] The office verifies the issuer's evidence policy before assigning any strength to a wallet credential."
+            },
+            "ial2-ac-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Collect the core attributes, including a government identifier, in the protected proofing process to distinguish people with similar names."
+            },
+            "ial2-ac-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] Obtain missing core attributes from verified sources to prevent substitutions."
+            },
+            "ial2-ev-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] At the desk, check the physical security features of both STRONG documents by sight and touch. The Polaris proofing guide caps visual inspection alone at FAIR."
+            },
+            "ial2-ev-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Verify the issuer signature over the contents and the certificate chain to an office trust anchor. The office rejects a missing or unbound issuer name."
+            },
+            "ial2-ev-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] Reject failed digital validation and restart at the desk to avoid credit for a suspect signature."
+            },
+            "ial2-av-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Check the identifier and other core attributes against authoritative sources to detect altered or outdated details."
+            },
+            "ial2-av-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Resolve conflicting names and dates before linking a permit to prevent duplicate accounts or a match to the wrong person."
+            },
+            "ial2-av-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Confirm available reference numbers with the source to detect copied documents."
+            },
+            "ial2-vr-policy-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Offer digital and in-person paths to avoid excluding applicants who cannot use a wallet.",
+              "supplementalControl": "[Fictional sample] The office supervises trained referees and records their findings. Single-use codes with expiration and attempt limits confirm contact only. Neither replaces the required evidence."
+            },
+            "ial2-vr-policy-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Record the pathway and any visual comparison in the gateway account record. Share the method with the portal for dispute review."
+            },
+            "ial2-vr-nb-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] At the desk, compare the person with both portrait documents to prevent use of borrowed evidence."
+            },
+            "ial2-vr-nb-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] The office excludes FAIR items from this combination to avoid relying on control of a mailbox."
+            },
+            "ial2-vr-nb-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require a trained agent to compare the person with the portraits in person. A returned code cannot replace this check."
+            },
+            "ial2-vr-de-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Check possession of the sole digital item before linking a permit to avoid accepting copied claims."
+            },
+            "ial2-vr-de-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] The office accepts no FAIR digital items because control of a contact channel is insufficient here."
+            },
+            "ial2-vr-de-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] The office accepts STRONG items only at the desk, where staff can inspect the originals."
+            },
+            "ial2-vr-de-4": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require a local activation factor and a cryptographically verifiable attribute bundle. The holder signature alone does not prove local activation.",
+              "supplementalControl": "[Fictional sample] The office must verify a separate signed statement from a trusted wallet provider binding local PIN activation to this request and holder key. Without it, restart at the desk."
+            },
+            "ial2-vr-bp-1": {
+              "choice": "na",
+              "notes": "[Fictional sample] There is no automated biometric pathway. Staff verify ownership in person for the desk route."
+            },
+            "ial2-vr-bp-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] Avoid automated matching to limit collection of biometric data."
+            },
+            "ial2-ru-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Allow remote self-service only when the issuer, signed bundle, ownership and status checks pass to limit impersonation."
+            },
+            "ial2-ra-1": {
+              "choice": "na",
+              "notes": "[Fictional sample] No video sessions. Anyone needing live assistance can meet an agent in person."
+            },
+            "ial2-ra-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] No video inspection. Agents examine originals at the desk."
+            },
+            "ial2-ra-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] No video agents. Train desk agents for in-person coercion risks."
+            },
+            "ial2-ra-4": {
+              "choice": "na",
+              "notes": "[Fictional sample] No video proofing, so there is no session recording to retain."
+            },
+            "ial2-ra-5": {
+              "choice": "na",
+              "notes": "[Fictional sample] No live video feed to protect. The desk requires physical presence."
+            },
+            "ial2-ra-6": {
+              "choice": "na",
+              "notes": "[Fictional sample] No remote agent sessions. Use the desk escalation process for suspicious cases."
+            },
+            "ial2-ou-1": {
+              "choice": "na",
+              "notes": "[Fictional sample] No unattended stations. The office keeps all desk devices under staff supervision."
+            },
+            "ial2-ou-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] No self-service terminals. Apply device controls to attended desks."
+            },
+            "ial2-ou-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] No unattended equipment to inspect. Technicians check the managed desks."
+            },
+            "ial2-ou-4": {
+              "choice": "na",
+              "notes": "[Fictional sample] No kiosk sessions to record. Keep only necessary decision records."
+            },
+            "ial2-oa-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Provide a private, accessible room to prevent bystanders from seeing documents."
+            },
+            "ial2-oa-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Protect desk equipment at a level comparable to FISMA moderate because it processes sensitive evidence.",
+              "supplementalControl": "[Fictional sample] The office controls physical siting, locks down browsers, supervises devices and inspects them for tampering."
+            },
+            "ial2-oa-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Train agents to recognize pressure, coaching and substitutions before accepting evidence."
+            },
+            "ial2-oa-4": {
+              "choice": "na",
+              "notes": "[Fictional sample] Avoid recordings to reduce exposure of identity documents."
+            },
+            "ial2-oa-5": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Give agents a discreet channel to pause a case and alert fraud staff without confronting the presenter."
+            },
+            "ial2-nt-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] The office validates a contact address independently and sends a proofing notice there so the real applicant can dispute a false enrollment.",
+              "supplementalControl": "[Fictional sample] Validate the address against a separate source and confirm control before use. Keep it outside Polaris proofing records and investigate failed notices."
+            },
+            "ial2-nt-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] The office gives no preference to postal mail because shared mailboxes can be unsafe. Use a validated private digital address or a safe, validated postal address."
+            },
+            "ial2-ab-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Encourage a second registered key so a lost device need not force recovery.",
+              "supplementalControl": "[Fictional sample] For wallet accounts, bind the verified issuer and account reference to the proofed record. Require new proofing before relinking to prevent account swaps."
+            },
+            "ial2-ab-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Enroll the applicant's key in the protected session or issue a key in person to bind it to the proofed account."
+            },
+            "ial2-ab-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] Bind within the protected proofing session. Restart proofing after an interruption to prevent a handoff."
+            }
+          },
+          "description": "[Fictional sample] A false match can cost weeks of work, so the office targets IAL2. It accepts one SD-JWT VC online only if it independently establishes SUPERIOR strength, validity and ownership. The desk requires two STRONG items. The Polaris mapping marks strength caps and rejection of failed evidence MET for enrollment. The office makes the proofing decision.",
+          "supplementalControls": "[Fictional sample] The Polaris mapping rates fraud, duplicate enrollment and identity resolution checks PARTIAL. A limit of one active credential per person cannot detect aliases. The office checks authoritative records and the permit register, holds possible matches for independent review and offers an appeal. The mapping marks address confirmation, trusted referee and enrollment-code workflows, and the kiosk as GAP. The office handles address checks, notices and assisted enrollment at secured desks. A posted code earns at most FAIR and proves channel access only.",
+          "residualRisk": "[Fictional sample] An alias may escape matching, or a legitimate name change may trigger a hold. A second reviewer resolves conflicts and preserves the filing date while the resident appeals."
+        },
+        "aal": {
+          "tailoringEnabled": true,
+          "selectedLevel": 2,
+          "levelJustification": "[Fictional sample] Keep AAL2. Access to personal records sets a floor of two, and an account takeover could divert a renewal notice.",
+          "requirementDecisions": {
+            "aal2-at-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require a registered WebAuthn key plus its local PIN for two factors. On the wallet path also check a fresh, account-matched presentation.",
+              "supplementalControl": "[Fictional sample] The office accepts only PIN-activated keys and requires WebAuthn user verification on every sign-in. Wallet key binding cannot substitute for this check."
+            },
+            "aal2-at-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Use a multi-factor cryptographic authenticator to combine possession with local activation."
+            },
+            "aal2-at-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] The office uses one multi-factor key. Two single-factor authenticators are outside this design."
+            },
+            "aal2-av-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Restrict enrollment and verification to approved cryptography and check the device profile before accepting a key."
+            },
+            "aal2-av-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] This state office assumes no federal procurement. Review authenticator validation evidence during purchasing."
+            },
+            "aal2-av-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Generate a fresh challenge and consume it once to block replay of a captured response."
+            },
+            "aal2-av-4": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require a deliberate key touch so an unexpected prompt cannot silently sign the user in."
+            },
+            "aal2-av-5": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Use authenticated TLS on each leg to protect challenges and session secrets from interception."
+            },
+            "aal2-av-6": {
+              "choice": "na",
+              "notes": "[Fictional sample] The office operates its own verifier for a state program. No federal verifier is assumed."
+            },
+            "aal2-av-7": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require an origin-bound WebAuthn key on both paths so a look-alike site cannot collect a reusable login."
+            },
+            "aal2-av-8": {
+              "choice": "na",
+              "notes": "[Fictional sample] This office runs its own state system outside federal agency operations. It requires phishing resistance for every sign-in."
+            },
+            "aal2-av-9": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Guide applicants through security key setup and offer assisted enrollment to avoid weaker workarounds."
+            },
+            "aal2-re-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Reauthenticate periodically and before changing contact details to reduce the harm from a stolen session."
+            },
+            "aal2-re-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] End the session after 12 hours even if active to limit cookie reuse."
+            },
+            "aal2-re-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] The 12-hour limit fits a filing day and stays within 24 hours."
+            },
+            "aal2-re-4": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Expire idle sessions after 30 minutes to protect shared devices. Save drafts privately so work is not lost."
+            },
+            "aal2-re-5": {
+              "choice": "na",
+              "notes": "[Fictional sample] Require full authentication after timeout to prevent reuse of an unattended session."
+            },
+            "aal2-ar-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Repeat IAL2 proofing and revoke lost keys before any account recovery. Never recover an account through newly edited contact details."
+            },
+            "aal2-ar-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Send recovery alerts to previously validated contacts with dispute instructions to catch hostile resets."
+            }
+          },
+          "description": "[Fictional sample] Private records and the risk of diverted notices warrant AAL2. The gateway requires a PIN-activated WebAuthn key for every applicant. Wallet enrollees must also make a fresh presentation matching the linked account. Desk enrollees use an office-issued key.",
+          "supplementalControls": "[Fictional sample] For the Polaris card, the mapping marks a biometric second factor GAP and FIPS 140 validation EXTERNAL. The office uses separate security keys with a PIN, reviews supplier evidence, limits failed attempts and revokes lost keys.",
+          "residualRisk": "[Fictional sample] A thief who learns the PIN and obtains the key may gain access. Notify the previous contact after edits and freeze disputed changes pending repeat proofing."
+        },
+        "fal": {
+          "tailoringEnabled": true,
+          "selectedLevel": 2,
+          "levelJustification": "[Fictional sample] Keep FAL2 because forged sign-ins could expose many private applications. The RP needs a prearranged trust agreement, a single audience and strong protection against injected assertions.",
+          "requirementDecisions": {
+            "fal2-cc-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] The portal starts the transaction and creates a session only after checking the gateway assertion against its pending request.",
+              "supplementalControl": "[Fictional sample] The office gateway signs a short-lived assertion with its own key and encrypts it with the portal's public key. Reject bare signed tokens at the portal."
+            },
+            "fal2-cc-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Verify issuer, signature, validity interval, audience, subject and request binding to prevent account swaps.",
+              "supplementalControl": "[Fictional sample] For every wallet presentation, configure Verifier with require_status=True and an issuer-specific status_resolver. Require checked status with value 0, fresh true and stale false."
+            },
+            "fal2-cc-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Both gateway and portal protect and rotate keys, authenticate each other over TLS, monitor failures and suspend compromised connections. Notify each other of incidents.",
+              "supplementalControl": "[Fictional sample] Request only attributes needed for each step. Discard the presentation after checking it and keep the decision record to limit disclosure."
+            },
+            "fal2-ap-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require approved signing algorithms and validate the gateway signature with its registered key. A wallet issuer signature covers a different object."
+            },
+            "fal2-ap-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] The portal binds a one-time code to its pending browser session and redeems it over an authenticated back channel. Check the returned assertion against the original nonce and reject unsolicited or mismatched results.",
+              "supplementalControl": "[Fictional sample] Allow only same-device wallet redirects for enrollment and sign-in to limit relays. The gateway redeems the wallet response code once with stored session state and rejects mismatches."
+            },
+            "fal2-ap-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Accept only portal-initiated requests so unsolicited login responses cannot start sessions."
+            },
+            "fal2-ap-4": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require the portal as the sole assertion audience. Separately check the wallet proof against the gateway's expected audience."
+            },
+            "fal2-ap-5": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Match a fresh nonce, expire assertions after 60 seconds and consume each assertion ID once across all portal servers."
+            },
+            "fal2-fi-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Use an opaque, pairwise account identifier so email changes cannot relink accounts or expose personal data."
+            },
+            "fal2-ta-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Agree on issuer eligibility, attribute release, key changes and redress before accepting a transaction to exclude unknown issuers."
+            },
+            "fal2-ik-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Register identifiers and keys manually with two reviewers to prevent silent trust changes."
+            },
+            "fal2-pr-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Allow a one-time bearer assertion only over the gateway's authenticated back channel. Session binding and replay checks limit misuse after theft."
+            },
+            "fal2-cr-1": {
+              "choice": "na",
+              "notes": "[Fictional sample] The gateway is operated for this state program only. The office independently checks key protection before onboarding."
+            },
+            "fal2-xs-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Record minimum IAL2, AAL2 and FAL2 in the gateway agreement so the portal can reject a weaker transaction."
+            },
+            "fal2-xs-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Allow the portal to request higher minimums for exceptional cases and deny access if the gateway cannot satisfy them."
+            },
+            "fal2-xs-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Have the gateway sign the actual assurance results, including shortfalls, so a request cannot be mistaken for an outcome."
+            },
+            "fal2-xs-4": {
+              "choice": "implement",
+              "notes": "[Fictional sample] For each transaction, report the account IAL and active session AAL or explicitly state when either is unclaimed. Always report the transaction FAL."
+            },
+            "fal2-xs-5": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Check all three results against the portal's minimums on every sign-in. Reject missing or insufficient results."
+            },
+            "fal2-xs-6": {
+              "choice": "implement",
+              "notes": "[Fictional sample] The portal enforces the audience, session binding and replay checks on every transaction. Reject unsupported FALs and suspend the flow if control tests fail."
+            }
+          },
+          "description": "[Fictional sample] Forged sign-ins could expose many applications, so the office targets FAL2 between gateway and portal. For wallet users, the gateway configures polaris-oid4vp with trust anchors, credential type, nonce and audience. It requires valid issuer and holder signatures, presentation binding, freshness and status. On both routes the gateway checks proofing and authentication before issuing its own assertion.",
+          "supplementalControls": "[Fictional sample] The Polaris mapping reports signed assertions fetched over TLS and a GAP for assertion encryption. Encryption of the wallet direct_post.jwt response ends at the gateway. The office gateway separately signs and encrypts assertions for the portal, which rejects plaintext. The mapping rates holder-of-key assertions PARTIAL. FAL3 is outside this design.",
+          "residualRisk": "[Fictional sample] A compromised gateway could still sign a false result. Restrict signing access, suspend suspect keys, reconcile unusual account links and offer desk filing during a suspension. The Polaris mapping claims at most FAL1."
+        }
+      },
+      "visitedSubsteps": {
+        "profile": true,
+        "entities": true,
+        "impacts": true,
+        "tailoring": true
+      }
+    },
+    {
+      "id": "ug_review01",
+      "name": "[Fictional sample] Permit-office staff reviewing applications",
+      "description": "[Fictional sample] Named staff handle assigned queues. Each recommendation must be traceable to a verified employee because it can delay a renewal.",
+      "dataAccessed": "[Fictional sample] Reviewers see applicant names, contact details, qualifications, prior decisions and internal notes on assigned cases. Access spans multiple residents.",
+      "authorizedActions": "[Fictional sample] Review documents, request corrections and record recommendations. Separate officials issue permits. Reviewers cannot grant roles, change contact details or export the register.",
+      "constraints": {
+        "proofing": "[Fictional sample] Personnel staff must confirm each hire in person and match the employee to a current assignment. A staff email address alone cannot establish review authority.",
+        "authentication": "[Fictional sample] Use a direct office account and require a PIN-activated hardware security key from the first sign-in. Disable access immediately on transfer or departure to prevent use of stale roles.",
+        "federation": "[Fictional sample] The review application verifies its own staff credentials against local account bindings. It uses neither an IdP assertion nor single sign-on, so no federation level applies."
+      },
+      "entities": [
+        {
+          "id": "ent_office02",
+          "kind": "org",
+          "name": "[Fictional sample] Example State Permit Office",
+          "description": "[Fictional sample] The office is responsible for sound recommendations and confidentiality across review queues."
+        },
+        {
+          "id": "ent_review01",
+          "kind": "endUser",
+          "name": "[Fictional sample] Reviewers",
+          "description": "[Fictional sample] Staff need reliable attribution to defend their work and correct errors."
+        },
+        {
+          "id": "ent_public02",
+          "kind": "other",
+          "name": "[Fictional sample] Residents in assigned cases",
+          "description": "[Fictional sample] Applicants bear the consequences of a reviewer impersonation even if their own accounts remain secure."
+        }
+      ],
+      "applicability": {
+        "requiresAccount": "yes",
+        "reqProof": "yes",
+        "reqAuth": "yes",
+        "reqFed": "no",
+        "falHighImpactAssessment": {
+          "highRiskData": "no",
+          "externalIdP": "no",
+          "boundCapability": "no",
+          "determination": "undetermined"
+        }
+      },
+      "impacts": {
+        "ent_office02": {
+          "mission": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Corrupted recommendations across several queues could force a second review cycle. Final issuance stays separate."
+          },
+          "reputation": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] A pattern of apparently biased reviews could damage public trust even after corrections."
+          },
+          "information": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Misused staff accounts could expose many case files. Reviewers have no access to the full register or financial records."
+          },
+          "financial": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Reconstructing decisions, notifying applicants and processing appeals across queues could absorb a substantial part of the program budget."
+          },
+          "safety": {
+            "level": "N/A",
+            "narrative": "[Fictional sample] Review recommendations do not direct field operations or authorize hazardous work."
+          }
+        },
+        "ent_review01": {
+          "mission": {
+            "level": "Low",
+            "narrative": "[Fictional sample] Staff would lose review time while accounts were restored. Other assigned reviewers can cover cases."
+          },
+          "reputation": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Forged recommendations could prompt misconduct investigations that follow reviewers through the appeal process."
+          },
+          "information": {
+            "level": "Low",
+            "narrative": "[Fictional sample] An impostor sees staff names and assignments. Personnel files are kept separately."
+          },
+          "financial": {
+            "level": "Low",
+            "narrative": "[Fictional sample] Investigations could require extra shifts, but review accounts cannot redirect pay or benefits."
+          },
+          "safety": {
+            "level": "N/A",
+            "narrative": "[Fictional sample] The review role has no field duties and the portal holds no staff home addresses or schedules."
+          }
+        },
+        "ent_public02": {
+          "mission": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] False deficiency notices could stall a whole renewal queue until the office rechecks it."
+          },
+          "reputation": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Fabricated findings could wrongly cast doubt on applicants' credentials during professional reference checks."
+          },
+          "information": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Disclosure of case notes along with contact details could support targeted scams against many applicants."
+          },
+          "financial": {
+            "level": "Moderate",
+            "narrative": "[Fictional sample] Residents could lose contracts while contesting incorrect recommendations. Appeals allow work to resume after correction."
+          },
+          "safety": {
+            "level": "Low",
+            "narrative": "[Fictional sample] Contact disclosure could expose residents to unwanted visits. Review files lack detailed whereabouts."
+          }
+        }
+      },
+      "baseline": {
+        "ial": 2,
+        "aal": 2,
+        "fal": "None"
+      },
+      "tailoring": {
+        "ial": {
+          "tailoringEnabled": true,
+          "selectedLevel": 2,
+          "levelJustification": "[Fictional sample] Keep IAL2. Misattributing reviews could delay an entire queue, but the separate issuing official limits a reviewer's authority.",
+          "requirementDecisions": {
+            "ial2-pt-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Use attended enrollment at hiring so an agent can match the employee with the hiring record."
+            },
+            "ial2-pt-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] All checks occur at the hiring desk in a single process."
+            },
+            "ial2-ec-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require two STRONG items at hiring to avoid relying on a single personnel record."
+            },
+            "ial2-ac-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Collect the core attributes, including a government identifier, in the protected proofing process to distinguish people with similar names."
+            },
+            "ial2-ac-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] Obtain missing core attributes from verified sources to prevent substitutions."
+            },
+            "ial2-ev-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] At the desk, check the physical security features of both STRONG documents by sight and touch. The Polaris proofing guide caps visual inspection alone at FAIR."
+            },
+            "ial2-ev-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] No SUPERIOR item is used. The desk requires two independently validated STRONG items."
+            },
+            "ial2-ev-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] No fallback classification. Require both STRONG items to pass inspection."
+            },
+            "ial2-av-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Check the identifier and other core attributes against authoritative sources to detect altered or outdated details."
+            },
+            "ial2-av-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Compare names and dates across both documents and the hiring record to avoid assigning a reviewer role to the wrong person."
+            },
+            "ial2-av-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Confirm available reference numbers with the source to detect copied documents."
+            },
+            "ial2-vr-policy-1": {
+              "choice": "na",
+              "notes": "[Fictional sample] Use one supervised pathway because all reviewers attend hiring in person. Provide accessible appointments and interpreters."
+            },
+            "ial2-vr-policy-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Record the sole non-biometric pathway and the in-person visual comparison in the employee account. Make both available to the review application for disputes."
+            },
+            "ial2-vr-nb-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] At the desk, compare the person with both portrait documents to prevent use of borrowed evidence."
+            },
+            "ial2-vr-nb-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] The office excludes FAIR items from this combination to avoid relying on control of a mailbox."
+            },
+            "ial2-vr-nb-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require a trained agent to compare the person with the portraits in person. A returned code cannot replace this check."
+            },
+            "ial2-vr-de-1": {
+              "choice": "na",
+              "notes": "[Fictional sample] No digital evidence pathway for hires. Inspect originals in person."
+            },
+            "ial2-vr-de-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] The hiring desk excludes FAIR evidence to reduce substitution risk."
+            },
+            "ial2-vr-de-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] Both STRONG items are physical documents. A trained agent verifies ownership at the desk."
+            },
+            "ial2-vr-de-4": {
+              "choice": "na",
+              "notes": "[Fictional sample] No wallet evidence at hiring. The office uses its own attended checks."
+            },
+            "ial2-vr-bp-1": {
+              "choice": "na",
+              "notes": "[Fictional sample] There is no automated biometric pathway. Staff verify ownership in person for the desk route."
+            },
+            "ial2-vr-bp-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] Avoid automated matching to limit collection of biometric data."
+            },
+            "ial2-ru-1": {
+              "choice": "na",
+              "notes": "[Fictional sample] No remote staff enrollment because the office issues keys in person."
+            },
+            "ial2-ra-1": {
+              "choice": "na",
+              "notes": "[Fictional sample] No video sessions. Anyone needing live assistance can meet an agent in person."
+            },
+            "ial2-ra-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] No video inspection. Agents examine originals at the desk."
+            },
+            "ial2-ra-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] No video agents. Train desk agents for in-person coercion risks."
+            },
+            "ial2-ra-4": {
+              "choice": "na",
+              "notes": "[Fictional sample] No video proofing, so there is no session recording to retain."
+            },
+            "ial2-ra-5": {
+              "choice": "na",
+              "notes": "[Fictional sample] No live video feed to protect. The desk requires physical presence."
+            },
+            "ial2-ra-6": {
+              "choice": "na",
+              "notes": "[Fictional sample] No remote agent sessions. Use the desk escalation process for suspicious cases."
+            },
+            "ial2-ou-1": {
+              "choice": "na",
+              "notes": "[Fictional sample] No unattended stations. The office keeps all desk devices under staff supervision."
+            },
+            "ial2-ou-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] No self-service terminals. Apply device controls to attended desks."
+            },
+            "ial2-ou-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] No unattended equipment to inspect. Technicians check the managed desks."
+            },
+            "ial2-ou-4": {
+              "choice": "na",
+              "notes": "[Fictional sample] No kiosk sessions to record. Keep only necessary decision records."
+            },
+            "ial2-oa-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Provide a private, accessible room to prevent bystanders from seeing documents."
+            },
+            "ial2-oa-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Protect desk equipment at a level comparable to FISMA moderate because it processes sensitive evidence.",
+              "supplementalControl": "[Fictional sample] The office locks down browsers, supervises devices and inspects them for tampering."
+            },
+            "ial2-oa-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Train agents to recognize pressure, coaching and substitutions before accepting evidence."
+            },
+            "ial2-oa-4": {
+              "choice": "na",
+              "notes": "[Fictional sample] Avoid recordings to reduce exposure of identity documents."
+            },
+            "ial2-oa-5": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Give agents a discreet channel to pause a case and alert fraud staff without confronting the presenter."
+            },
+            "ial2-nt-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Personnel staff send a completion notice to a separately validated employee address to expose fraudulent enrollment."
+            },
+            "ial2-nt-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Send notice to the validated postal address on file to avoid relying on a newly created work account."
+            },
+            "ial2-ab-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Encourage a second registered key so a lost device need not force recovery."
+            },
+            "ial2-ab-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Issue and bind the employee's security key at the desk so another person cannot intercept it."
+            },
+            "ial2-ab-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] Bind within the protected proofing session. Restart proofing after an interruption to prevent a handoff."
+            }
+          },
+          "description": "[Fictional sample] A false match could delay an entire queue, so the office targets IAL2. Personnel staff validate two STRONG items, verify ownership at hiring and match the employee to the roster before account creation. A separate official issues permits.",
+          "supplementalControls": "[Fictional sample] The office separates proofing from role assignment. A supervisor confirms the queue and expiration of access against a current personnel record to prevent self-authorization.",
+          "residualRisk": "[Fictional sample] A forged hiring record could mislead both teams. Reconcile the active reviewer list with personnel changes daily and suspend discrepancies for investigation."
+        },
+        "aal": {
+          "tailoringEnabled": true,
+          "selectedLevel": 2,
+          "levelJustification": "[Fictional sample] Keep AAL2. Reviewers handle multiple private records. Their actions remain reviewable and they cannot issue permits.",
+          "requirementDecisions": {
+            "aal2-at-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require a hardware key and local PIN from the first sign-in to block password-only access.",
+              "supplementalControl": "[Fictional sample] The office binds the key before enabling any role, requires WebAuthn user verification and tests for bypass after each role change."
+            },
+            "aal2-at-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Use a multi-factor cryptographic authenticator to combine possession with local activation."
+            },
+            "aal2-at-3": {
+              "choice": "na",
+              "notes": "[Fictional sample] The office uses one multi-factor key. Two single-factor authenticators are outside this design."
+            },
+            "aal2-av-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Restrict enrollment and verification to approved cryptography and check the device profile before accepting a key."
+            },
+            "aal2-av-2": {
+              "choice": "na",
+              "notes": "[Fictional sample] This state office assumes no federal procurement. Review authenticator validation evidence during purchasing."
+            },
+            "aal2-av-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Generate a fresh challenge and consume it once to block replay of a captured response."
+            },
+            "aal2-av-4": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Require a deliberate key touch so an unexpected prompt cannot silently sign the user in."
+            },
+            "aal2-av-5": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Use authenticated TLS on each leg to protect challenges and session secrets from interception."
+            },
+            "aal2-av-6": {
+              "choice": "na",
+              "notes": "[Fictional sample] The office operates its own verifier for a state program. No federal verifier is assumed."
+            },
+            "aal2-av-7": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Check the staff site's origin and RP ID on every WebAuthn response to resist phishing."
+            },
+            "aal2-av-8": {
+              "choice": "na",
+              "notes": "[Fictional sample] This office runs its own state system outside federal agency operations. It requires phishing resistance for every sign-in."
+            },
+            "aal2-av-9": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Train reviewers to use only registered keys and report unexpected prompts to the help desk."
+            },
+            "aal2-re-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Reauthenticate periodically and before submitting recommendations to protect attribution."
+            },
+            "aal2-re-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Set an eight-hour maximum so a session cannot persist across shifts."
+            },
+            "aal2-re-3": {
+              "choice": "implement",
+              "notes": "[Fictional sample] The shift limit keeps sessions well within a day."
+            },
+            "aal2-re-4": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Lock access after 15 idle minutes to protect unattended review screens."
+            },
+            "aal2-re-5": {
+              "choice": "na",
+              "notes": "[Fictional sample] Require full authentication after timeout to prevent reuse of an unattended session."
+            },
+            "aal2-ar-1": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Repeat desk proofing and revoke the old key before replacement to deter help desk impersonation."
+            },
+            "aal2-ar-2": {
+              "choice": "implement",
+              "notes": "[Fictional sample] Notify the employee independently and alert the supervisor so an unexpected reset can be stopped."
+            }
+          },
+          "description": "[Fictional sample] Access to many private files warrants AAL2. The office directly verifies a PIN-activated hardware WebAuthn key for every reviewer. It ends local sessions on role changes and links each recommendation to the authenticated employee.",
+          "supplementalControls": "[Fictional sample] The Polaris mapping rates console multi-factor authentication PARTIAL because new administrators can lack a WebAuthn deadline. Reviewers have no console access. The office binds a key before enabling each local account and tests that password-only access fails, including after recovery.",
+          "residualRisk": "[Fictional sample] An unlocked workstation could still be misused. Restrict devices to assigned queues, review unusual lookups and require a second person to clear flagged recommendations."
+        },
+        "fal": {
+          "tailoringEnabled": false,
+          "selectedLevel": "None",
+          "levelJustification": "[Fictional sample] No federation applies to direct staff sign-in.",
+          "requirementDecisions": {},
+          "description": "[Fictional sample] The review application verifies local credentials.",
+          "supplementalControls": "[Fictional sample] The application accepts no external assertions.",
+          "residualRisk": "[Fictional sample] Local sign-in risks are covered under AAL."
+        }
+      },
+      "visitedSubsteps": {
+        "profile": true,
+        "entities": true,
+        "impacts": true,
+        "tailoring": true
+      }
+    }
+  ]
+}

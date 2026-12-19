@@ -12,6 +12,7 @@ has agreed, and it does not mean a deployment inherits it.
 - The [FAQs](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/) cover sources for identity proofing and changes to reauthentication requirements.
 - The [Subscriber Controlled Wallets](https://pages.nist.gov/800-63-4-Implementation-Resources/scw/index.html) guide covers wallet-held credentials such as ISO/IEC 18013-5 mobile driver's licenses (mDLs) and SD-JWT credentials.
 - The [Digital Identity Risk Management (DIRM) tool](https://pages.nist.gov/800-63-4-Implementation-Resources/dirm/index.html) produces a Digital Identity Acceptance Statement.
+  A [sample assessment](dirm-sample/README.md) for a fictional permit office that accepts wallet credentials through `polaris-oid4vp` is in that tool's file format.
 - The [SP 800-63-4 conformance criteria v0.1](https://pages.nist.gov/800-63-4-Implementation-Resources/conformance/criteria.html) are also available in OSCAL.
 
 ---
