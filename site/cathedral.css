@@ -111,7 +111,7 @@ main .hud, footer .hud { color: var(--gold); }
                 linear-gradient(transparent, #000 4.5%, #000 92%, transparent);
     mask-composite: intersect;
 }
-.why-row, .acc details, .foot-legal, .contact-meta > div {
+.why-row, .acc details, .contact-meta > div {
     border-image: var(--fillet) 1;
 }
 /* Lightly ruled vellum. The line of leaf is painted in the existing one pixel rules. */
@@ -136,8 +136,6 @@ main .hud, footer .hud { color: var(--gold); }
 }
 .built .tag { color: var(--gold); }
 footer.foot { border-image: var(--fillet) 1; }
-.foot-cols .tag { color: var(--gold); }
-.foot-hud::before { background: var(--fillet); }
 
 /* Contact and the two standalone notices. */
 .correspondence .statement { color: var(--nave-ink); }
@@ -327,11 +325,22 @@ html.js .band-label { font-size: 3.9rem; max-width: 59vw; }
     transform-origin: left;
     transition: transform .74s var(--cut-ease);
 }
-.acc summary:is(:hover,:focus-visible)::after, .acc details[open] summary::after { transform: scaleX(1); }
+.acc summary:is(:hover,:focus-visible)::after, .acc details[open]:not([data-closing]) summary::after { transform: scaleX(1); }
+/* All four captions share the same baseline and reserve the height of
+   the longest line, even halfway through a reversal. */
+.hero .callout { display: grid; grid-template-columns: minmax(0,1fr); }
+.hero .callout-item { display: block; grid-area: 1 / 1; align-self: start; }
+.hero .callout-item:not(.on) { opacity: 0; visibility: hidden; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-    .acc details[open] > p { animation: entry .45s var(--cut-ease); }
-    .hero.changed .callout-item.on { animation: entry .62s var(--cut-ease); }
-    @keyframes entry { from { opacity: 0; transform: translateY(.52rem); } }
+    .hero.changed .callout-item {
+        transition: opacity .22s ease-out, translate .38s ease, visibility 0s .22s;
+    }
+    .hero.changed .callout-item:not(.on) { translate: 0 -.29rem; }
+    .hero.changed .callout-item.on {
+        transition: opacity .46s .19s ease-out, translate .69s .1s var(--cut-ease);
+    }
+    .pager-n b { display: inline-grid; line-height: inherit; font-variant-numeric: tabular-nums; }
+    .pager-n b span { grid-area: 1 / 1; }
 }
 @media (max-width: 1023.98px), (max-aspect-ratio: 1/1) {
     .band-pin .shot { --shade: linear-gradient(var(--join), #10090686 14%, #0c0706bf 24% 37%, transparent 54%, #0806054d 76%, var(--join)); }
@@ -440,15 +449,6 @@ html.js .band-label { font-size: 3.9rem; max-width: 59vw; }
     .caps figure { margin-bottom: 1.55rem; }
 }
 
-/* Give the closing title its own part of the frame, clear of the card. */
-/* The stone wall behind the closing line and the glass card (owner, 2026-12-17: "the bricks"). */
-.close {
-    background:
-        linear-gradient(90deg, #0c0806cf 0% 42%, #0c07044f 58%, #0c080627),
-        linear-gradient(#0a06039c, transparent 30% 78%, var(--join)),
-        radial-gradient(ellipse 58% 42% at 85% 104%, #a55b1829, transparent),
-        var(--stone) center / max(51rem, 100%) auto, #130d08;
-}
 .close-line { text-wrap: balance; }
 .close .close-bg img { opacity: 1; }
 @media (min-width: 1024px) and (min-aspect-ratio: 1001/1000) {
@@ -471,14 +471,6 @@ footer .shot {
 @media (max-width: 899px) {
     footer .shot { --shade: linear-gradient(#090706e6, #090606cf 64%, #0b080694 78%, #0b0806df); }
 }
-.foot-legal { color: var(--nave-ink-2); }
-.foot-word { color: #dbb575; }
-.foot-cols a { color: var(--nave-ink); text-underline-offset: .25em; }
-.foot-cols a:hover { text-decoration: underline; }
-@media (max-width: 479px) {
-    .foot-cols > div:last-child { grid-column: 1/-1; }
-}
-
 /* The shoulder of the arcade falls between the address and the letter. */
 .correspondence > .shot {
     --position: 42% top;
@@ -528,23 +520,24 @@ body:has(.sky) > .shot:not(.running) ~ main .trail { animation-play-state: pause
 }
 
 .top-r { position: relative; }
-.menu > .shot { --shade: linear-gradient(95deg,#090605e6, #0d0806c9 70%,#0b07058c); }
-.menu { overflow-y: auto; }
-@media (min-width: 1024px) and (min-aspect-ratio: 1001/1000) and (min-height: 500px) {
+.night .menu > .shot { --shade: linear-gradient(110deg,#05060be8,#0a090ac7 46%,#09060688),linear-gradient(#05060927,transparent 45%,#07080be0); }
+@media (min-width: 960px) and (min-height: 500px) {
+    .top { align-items: center; }
     .nav {
-        top: calc(1.15rem + 22px);
+        top: 50%;
         translate: -50% -50%;
         display: flex;
-        gap: 1.35rem;
+        gap: clamp(14px,1.58vw,40px);
+        font-size: clamp(12px,.95vw,19px);
         white-space: nowrap;
-        letter-spacing: .1em;
+        letter-spacing: .082em;
     }
-    .nav a { padding: .4rem 0; }
+    .nav a { display: grid; place-content: center; min-height: 44px; }
     .nav a::before { display: none; }
     .nav a::after {
         content: "";
         position: absolute;
-        inset: auto 0 .1rem;
+        inset: auto 0 .4em;
         height: 1px;
         background: currentColor;
         transform: scaleX(0);
@@ -552,6 +545,11 @@ body:has(.sky) > .shot:not(.running) ~ main .trail { animation-play-state: pause
         transition: transform .46s var(--cut-ease);
     }
     .nav a:is(:hover,:focus-visible,.on)::after { transform: scaleX(1); }
+}
+@media (max-width: 959.98px), (max-height: 499.98px) {
+    body:has(.hero) .top { align-items: center; }
+    body:has(.hero) .top :is(.nav,.top-link) { display: none; }
+    .top .menu-btn { display: block; padding: .6em 1em; min-height: 44px; }
 }
 @media (max-width: 899px) {
 }
@@ -605,8 +603,6 @@ html.js [data-r]:focus-within { opacity: 1; translate: none; transition: none; }
     .band.ready .band-stage > canvas { opacity: 0; }
     .close-bg, .acc summary:hover .ti { transform: none !important; }
     .acc summary:hover .ti { translate: none; }
-    .foot-word.dusty .foot-svg { visibility: visible; }
-    .foot-dust { display: none; }
     .shot .east { display: none; }
 }
 
@@ -635,7 +631,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     body:has(.hero) { font-size: 14px; line-height: 1.55; letter-spacing: .035em; }
     html.js { scrollbar-gutter: auto; }
     html.js .hero:not(.carousel) ~ .band .band-poster { display: none; }
-    html.js .hero:not(.carousel) ~ .close { --stone: none; }
     .pre-door { will-change: transform; }
     /* Resolve the hinge and bevel animations under the closed leaves.
        bp.js holds them at zero until the release timestamp. */
@@ -651,9 +646,7 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .hero:not(.away) :is(.aperture, .glass) { will-change: transform; }
     html.js .hero.shown:not(.live) .aperture { visibility: visible; }
 
-    /* The masthead travels with the page. Move the single set of links into
-       the next chapter's margin only after the last one has left the screen. */
-    html.js .top { position: absolute; top: var(--chapter, 0px); overflow-anchor: none; }
+    html.js .top { overflow-anchor: none; }
     body:not(.correspondence) .top, .correspondence .top {
         align-items: center;
         padding: calc(14px + env(safe-area-inset-top)) var(--gutter) 14px;
@@ -673,40 +666,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .tag { letter-spacing: .115em; }
     .hero-hud { top: calc(var(--head) + 4px); }
     .hud { width: 4.75rem; }
-
-    /* A scrollable sheet with a close control in thumb reach. Auto margins
-       collapse first if the browser bars leave less room than the links need. */
-    html.menu-open, html.menu-open body { overflow: hidden; }
-    .menu {
-        padding: calc(1rem + env(safe-area-inset-top)) var(--gutter) var(--toe);
-        height: 100dvh;
-        overscroll-behavior: contain;
-        justify-content: flex-start;
-        gap: 1.25rem;
-        transition: transform .45s var(--ease-io), visibility 0s .45s;
-    }
-    html.menu-open .menu { transition: transform .45s var(--ease-io); }
-    .menu > .shot { --shade: linear-gradient(#0c0805b3, #100a07de 68%, #0c08058a); }
-    .menu nav { margin-block: auto; gap: 0; }
-    .menu nav a {
-        display: flex;
-        align-items: center;
-        min-height: max(48px, 8svh);
-        padding-block: .32em;
-        border-bottom: 1px solid;
-        border-image: var(--fillet) 1;
-        font-size: clamp(24px, 7.35vw, 38px);
-        color: var(--nave-ink);
-    }
-    .menu nav a:last-child { color: var(--gilt); }
-    .menu-close {
-        width: 100%;
-        border: 1px solid var(--edge);
-        border-radius: 7px;
-        background: var(--enamel);
-        font-size: 14px;
-        letter-spacing: .14em;
-    }
 
     /* A shared baseline for the switch and the side selector. The time marks
        run beneath the count, leaving a full thumb width at either end. */
@@ -798,7 +757,7 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .ledger { columns: 1; font-size: 14px; letter-spacing: .015em; }
     .ledger li { min-height: 46px; padding: 0; gap: .85rem; align-items: center; }
     .ledger li::before { font-size: 12px; }
-    .ledger a, .foot-cols a, .contact-meta a {
+    .ledger a, .contact-meta a {
         display: flex;
         align-items: center;
         min-height: 46px;
@@ -837,13 +796,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .close-bg { width: 150%; margin-left: -38%; }
     .close-line { font-size: min(8.9vw, 48px); line-height: 1.04; }
     footer.foot { padding: 3rem var(--gutter) calc(var(--toe) + 1rem); }
-    .foot-cols { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 1.6rem 1rem; font-size: 14px; }
-    .foot-cols .tag { margin: 0 0 .35rem; }
-    .foot-brand, .foot-cols > div:last-child { grid-column: 1 / -1; }
-    .foot-cols a { width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
-    .foot-hud { margin-top: 2rem; }
-    .foot-legal, .foot-legal p { font-size: 13px; letter-spacing: .025em; line-height: 1.65; }
-    .foot-legal { flex-direction: column; gap: 1rem; }
 
     /* Correspondence and notices share the same safe margins. */
     .correspondence { --small: 14px; --label: 13px; letter-spacing: .03em; }
@@ -902,14 +854,16 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .top-r { flex: none; }
     .what-intro .armillary { width: min(65%, 14rem); }
     .acc .ti { overflow-wrap: anywhere; }
-    .foot-cols > div:nth-child(4) { grid-column: 1; }
-    .foot-cols > div:last-child { grid-column: 2; }
-    .foot-cols > div:last-child a { font-size: clamp(12px, 3.2vw, 14px); letter-spacing: 0; }
     @media (max-width: 359px) {
-        .top .brand-word { display: none; }
+        .top .brand { gap: 7px; }
+        .top .brand-word { max-width: 24vw; }
+        .top .btn { padding-inline: 10px; }
+        .top-r { gap: 6px; }
         .seg button { font-size: 12px; padding-inline: 6px; }
         .pager { font-size: 12px; }
-        .foot-cols > div:last-child { grid-column: 1 / -1; }
+    }
+    @media (max-width: 309px) {
+        .top .brand-word { display: none; }
     }
 }
 
@@ -919,10 +873,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
        (min-width: 601px) and (max-width: 959px) and (max-height: 499px) and (orientation: landscape) and (pointer: coarse) {
     :root { --head: calc(60px + env(safe-area-inset-top)); --toe: max(10px, env(safe-area-inset-bottom) + 5px); }
     body:not(.correspondence) .top, .correspondence .top { padding-block: calc(8px + env(safe-area-inset-top)) 8px; }
-    .menu { padding-block: calc(8px + env(safe-area-inset-top)) var(--toe); gap: .65rem; }
-    .menu nav { grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 2rem; }
-    .menu nav a { font-size: min(4.1vw, 26px); min-height: 48px; }
-    .menu-close { width: 45%; align-self: end; }
     .hero {
         --h1: min(5.65vw, 11svh);
         --crow: 55%;
@@ -988,8 +938,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .close { flex-direction: row; padding: 3rem var(--gutter); min-height: 100svh; }
     .close-bg { width: 55%; margin-left: -10%; }
     .close .close-line { font-size: 4vw; }
-    .foot-cols { grid-template-columns: repeat(3, minmax(0,1fr)) auto; }
-    .foot-cols > div:last-child, .foot-cols > div:nth-child(4) { grid-column: auto; }
     .contact-row { grid-template-columns: minmax(0, 40%) minmax(0,1fr); gap: 4vw; }
     .contact .statement { font-size: 5.5vw; }
     .contact-form .compose { grid-template-columns: 1fr; }

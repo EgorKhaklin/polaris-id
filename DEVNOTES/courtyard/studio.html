@@ -1,0 +1,286 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Egor Khaklin and the Polaris contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Polaris ID · Artwork studio</title>
+<style>
+@font-face{font-family:Cinzel;src:url("@@TITLE@@") format("woff2");font-weight:400 800}
+@font-face{font-family:Inter;src:url("@@BODY@@") format("woff2");font-weight:100 900}
+*{box-sizing:border-box}
+:root{--brass:#e0bb78;--paper:#f6ebd7;--ink:#080a0e;--dim:#b9b7b3;--line:#e7cd9c38;--gutter:clamp(1rem,4.4vw,5rem)}
+body{margin:0;background:radial-gradient(82% 102% at 40% 22%,#151c25 0%,transparent 85%),var(--ink);min-height:100vh;color:var(--paper);font:400 .9rem/1.5 Inter,sans-serif}
+main{max-width:108rem;margin:auto;padding:0 var(--gutter)}
+header,footer,.row,figcaption{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+header{padding:clamp(1.15rem,4vh,3rem) 0;border-bottom:1px solid var(--line)}
+.word{display:flex;align-items:center;gap:.68rem}
+#sun{width:2.32rem}
+#name{width:8.5rem}
+.upper,label,legend{display:block;font:520 .7rem/1.55 Inter,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--brass)}
+header span,figcaption span:last-child{font:500 .75rem/1.6 Inter,sans-serif;color:var(--dim);letter-spacing:.05em}
+h1{font:450 clamp(1.72rem,3vw,2.8rem)/1.18 Cinzel,serif;letter-spacing:-.016em;margin:0 0 .5rem}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(19.5rem,25%);gap:var(--gutter);padding:clamp(1.8rem,6vh,6rem) 0;align-items:center}
+figure{min-width:0;margin:0}
+#mount{position:relative;display:grid;place-items:center;padding:clamp(.94rem,2.3vw,3rem);height:clamp(25rem,64vh,58rem);background:radial-gradient(ellipse,#1b2129 0%,#0b0f15 82%);border:1px solid var(--line)}
+#mount.light{background:#eae7df}
+#mount::before,#mount::after{content:"";position:absolute;inset:-1px;background:linear-gradient(var(--brass),var(--brass)) no-repeat 0 0/14px 1px,linear-gradient(var(--brass),var(--brass)) no-repeat 0 0/1px 14px;pointer-events:none}
+#mount::after{transform:rotate(180deg)}
+#view{position:relative;height:100%;width:100%;min-width:0;min-height:0}
+canvas{position:absolute;inset:0;margin:auto;width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 .9rem 1.2rem #0005)}
+figcaption{padding-top:1rem;font-variant-numeric:tabular-nums}
+#contrast{padding:0;border:0;font-size:.78rem;background:none;cursor:pointer;color:var(--dim);line-height:2.6}
+#contrast::before{content:"";display:inline-block;vertical-align:-.14em;margin-right:.6rem;border:1px solid currentColor;border-radius:50%;height:1em;width:1em;background:linear-gradient(90deg,transparent 50%,currentColor 50%)}
+#contrast:hover{color:var(--paper)}
+#info{color:var(--dim);font-size:.86rem;margin:0 0 1.5rem}
+form{min-width:0}
+label{margin-bottom:.36rem}
+input,select,button{font:inherit;color:inherit}
+input,select{min-width:0;width:100%;height:2.88rem;padding:0 .78rem;background:#11151d;border:1px solid var(--line);border-radius:2px;text-overflow:ellipsis;transition:border-color .18s ease;letter-spacing:.006em}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--brass);outline-offset:3px}
+input:hover,select:hover{border-color:#e7cd9cab}
+select{cursor:pointer;margin-bottom:1rem}
+.row{gap:.75rem;align-items:end;margin:0 0 1.15rem}
+.row div{flex:1;min-width:0}
+.square{color:var(--brass);height:2.875rem;width:2.875rem;line-height:0;flex:none;background:transparent;border-radius:2px;cursor:pointer;border:1px solid var(--line)}
+.square[aria-pressed=true]{background:#f1cc8820;border-color:var(--brass)}
+button[disabled],input[disabled],select[disabled],label:has(:disabled){opacity:.55;cursor:default}
+.options{display:grid;grid-template-columns:1fr 38%;align-items:center;gap:1rem;margin-bottom:1.25rem}
+.options select{margin:0}
+.check{display:flex;align-items:center;gap:.6rem;color:var(--paper);font:inherit;text-transform:none;letter-spacing:0;margin:0}
+input[type=checkbox]{accent-color:var(--brass);width:1.18rem;height:1.18rem;margin:0}
+#save{width:100%;min-height:3.2rem;cursor:pointer;display:flex;justify-content:center;align-items:center;gap:.66rem;padding:.75rem;background:linear-gradient(110deg,#dcae69,#fae5b8 52%,#e1b467);border:1px solid #fbe6ab;color:#19130b;font-weight:590;letter-spacing:.03em;border-radius:2px;transition:filter .25s ease}
+#save:hover{filter:brightness(1.09)}
+#save:disabled{cursor:wait;opacity:.58}
+#status{font-size:.8rem;min-height:1.5em;display:block;padding-top:.68rem;color:var(--dim)}
+#status.bad{color:#ffae96}
+footer{font-size:.77rem;padding:1.36rem 0 2rem;border-top:1px solid var(--line);color:var(--dim)}
+svg{stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.6}
+@media(max-width:52rem){
+ .workspace{gap:1.3rem;grid-template-columns:minmax(0,1fr);padding:1.5rem 0}
+ #mount{height:clamp(12rem,42svh,64vw);padding:.9rem}
+ #mount.portrait{height:clamp(15rem,41svh,29rem)}
+ input,select{font-size:1rem}
+ figcaption{padding:.53rem 0 0}
+ figcaption span:last-child{font-size:.72rem}
+ #info{margin-bottom:1rem}
+ footer{flex-wrap:wrap;gap:.3rem}
+ #sun{width:2rem}
+ #name{width:7rem}
+ .word{gap:.47rem}
+}
+@media(max-width:24rem){header span{display:none}.row,.options{gap:.46rem}.check{font-size:.8rem}figcaption{gap:.52rem}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="word"><img alt="" id="sun"><img id="name" alt="Polaris ID"></div>
+  <span>Artwork studio</span>
+</header>
+<div class="workspace">
+  <figure>
+    <div id="mount"><div id="view"><canvas id="proof" width="1" height="1" role="img" aria-label="Artwork preview"></canvas></div></div>
+    <figcaption>
+      <button type="button" id="contrast" aria-pressed="false">Light surround</button>
+      <span id="measure"></span>
+    </figcaption>
+  </figure>
+  <form id="editor">
+    <h1>Link artwork</h1>
+    <p id="info">Pick a layout or enter your own size in pixels.</p>
+    <label for="scene">Artwork</label>
+    <select id="scene"></select>
+    <label for="preset">Size</label>
+    <select id="preset"></select>
+    <div class="row">
+      <div>
+        <label for="width">Width</label>
+        <input id="width" type="number" min="1" max="16384" step="1" required inputmode="numeric">
+      </div>
+      <button class="square" type="button" id="lock" aria-label="Lock aspect ratio" title="Lock aspect ratio" aria-pressed="false">
+        <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 .3l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.3l-4 4a5 5 0 0 0 7 7l2-2"/></svg>
+      </button>
+      <div>
+        <label for="height">Height</label>
+        <input id="height" type="number" min="1" max="16384" step="1" required inputmode="numeric">
+      </div>
+    </div>
+    <div class="options">
+      <label class="check"><input id="caption" type="checkbox" checked>Show lettering</label>
+      <select aria-label="File type" id="format">
+        <option value="jpeg">JPEG</option><option value="png">PNG</option><option value="webp">WebP</option>
+      </select>
+    </div>
+    <button id="save" disabled>
+      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v13m-5-5 5 5 5-5M3 16v5h18v-5"/></svg>
+      Download artwork
+    </button>
+    <output id="status" role="status">Preparing the artwork…</output>
+  </form>
+</div>
+<footer><span>Polaris ID · Khaklin Technologies</span><span>Works offline. All files stay on your device.</span></footer>
+</main>
+<script>
+@@ART@@
+@@ICONS@@
+(() => {
+    'use strict';
+    const sizes=@@SIZES@@;
+    const photos=@@PLATES@@;
+    const {load,paint,scenes}=window.PolarisPress;
+    const element=id=>document.getElementById(id);
+    const {scene,preset,width,height,lock,caption,format,save,status,proof,measure,mount,editor}=
+        Object.fromEntries(Array.from(document.querySelectorAll('[id]'),node=>[node.id,node]));
+    const icon=()=>['Icons','Maskable'].includes(scene.value);
+    const locked=()=>lock.getAttribute('aria-pressed')==='true';
+    let images,revision=0,ratio=1,timeout,drawn=null,saving=false;
+    element('sun').src=photos.mark;
+    element('name').src=photos.name;
+    for(const [id,entry] of Object.entries(scenes))scene.add(new Option(entry.label+' · '+entry.title,id));
+    scene.add(new Option('App icon','Icons'));
+    scene.add(new Option('Maskable app icon','Maskable'));
+
+    function message(str,err=false){
+        status.classList.toggle('bad',err);
+        status.textContent=str;
+    }
+    function choose(){
+        const opt=preset.selectedOptions[0];
+        if(opt.dataset.w){
+            width.value=opt.dataset.w;
+            height.value=opt.dataset.h;
+            ratio=Number(width.value)/Number(height.value);
+            schedule(0);
+        } else width.focus();
+    }
+    function choices(){
+        const mark=icon();
+        const prior=preset.value;
+        preset.replaceChildren();
+        for(const [family,entries] of Object.entries(sizes)){
+            if(mark?family!==scene.value:['Icons','Maskable'].includes(family))continue;
+            const group=document.createElement('optgroup');
+            group.label=family;
+            for(const [label,choice] of Object.entries(entries)){
+                const [w,h]=Array.isArray(choice)?choice:[choice,choice];
+                const name=Array.isArray(choice)?(family==='GitHub'?'GitHub · ':'')+label+' · ':'';
+                const opt=new Option(name+w+' × '+h,family+'/'+label);
+                Object.assign(opt.dataset,{w,h});
+                group.append(opt);
+            }
+            preset.append(group);
+        }
+        preset.add(new Option('Custom dimensions','custom'));
+        const same=[...preset.options].some(opt=>opt.value===prior)&&height.disabled===mark;
+        if(same)preset.value=prior;
+        else if(mark)preset.value=scene.value+'/'+sizes[scene.value].indexOf(512);
+        else preset.value='Link cards/Open Graph';
+        if(!format.disabled&&mark){
+            format.dataset.last=format.value;
+            format.value='png';
+        }
+        if(format.disabled&&!mark)format.value=format.dataset.last||'jpeg';
+        height.disabled=lock.disabled=format.disabled=mark;
+        if(mark)lock.setAttribute('aria-pressed','true');
+        else if(!same)lock.setAttribute('aria-pressed','false');
+        width.max=height.max=mark?'8192':'16384';
+        if(preset.value==='custom')schedule(0);
+        else choose();
+    }
+    function change(ev){
+        preset.value='custom';
+        if(ev.target.validity.valid&&locked()){
+            if(ev.target===width)height.value=Math.max(1,Math.round(Number(width.value)/ratio));
+            else width.value=Math.max(1,Math.round(Number(height.value)*ratio));
+        }
+        schedule(190);
+    }
+    function schedule(wait){
+        revision++;
+        clearTimeout(timeout);
+        save.disabled=true;
+        drawn=null;
+        const w=Number(width.value),h=Number(height.value);
+        const mark=icon();
+        caption.disabled=mark||Math.min(w,h)<136;
+        if(!width.validity.valid||!height.validity.valid||w*h>67108864){
+            measure.textContent='';
+            message(mark?'Choose an icon size from 1 to 8,192 px.':'Use whole pixels from 1 to 16,384 and up to 64 megapixels.',true);
+            return;
+        }
+        if(!images)return;
+        measure.textContent=w+' × '+h+' px';
+        message('Preparing the artwork…');
+        timeout=setTimeout(draw,wait,revision,w,h,scene.value,mark);
+    }
+    async function draw(key,w,h,id,mark){
+        try{
+            const lettering=!caption.disabled&&caption.checked;
+            if(mark){
+                const src=await die([photos.mark,w,id==='Maskable']);
+                const im=new Image();
+                im.src='data:image/png;base64,'+src;
+                await im.decode();
+                if(key!==revision)return;
+                proof.width=w;proof.height=h;
+                proof.getContext('2d').drawImage(im,0,0);
+            } else paint(proof,images,id,w,h,lettering);
+            mount.classList.toggle('portrait',w/h<1.1);
+            const name=mark?scene.selectedOptions[0].text:scenes[id].label;
+            proof.setAttribute('aria-label',name+' preview, '+w+' by '+h+' pixels');
+            drawn={key,base:'polaris-id-'+(id==='polaris'?'home':id.toLowerCase())+'-'+w+'x'+h+(!mark&&!lettering?'-plain':'')};
+            save.disabled=saving;
+            message(!mark&&caption.disabled?'Lettering is hidden below 136 px.':'');
+        }catch(err){
+            if(key===revision)message('This canvas could not be drawn. Try smaller dimensions.',true);
+        }
+    }
+
+    element('contrast').addEventListener('click',ev=>{
+        const light=mount.classList.toggle('light');
+        ev.currentTarget.setAttribute('aria-pressed',String(light));
+        ev.currentTarget.textContent=light?'Dark surround':'Light surround';
+    });
+    scene.addEventListener('change',choices);
+    preset.addEventListener('change',choose);
+    width.addEventListener('input',change);
+    height.addEventListener('input',change);
+    lock.addEventListener('click',()=>{
+        if(!width.validity.valid||!height.validity.valid)return;
+        ratio=Number(width.value)/Number(height.value);
+        lock.setAttribute('aria-pressed',String(!locked()));
+    });
+    caption.addEventListener('change',()=>schedule(0));
+    editor.addEventListener('submit',ev=>{
+        ev.preventDefault();
+        if(!drawn||saving)return;
+        const {key,base}=drawn;
+        const type='image/'+format.value;
+        saving=save.disabled=true;
+        message('Preparing the file…');
+        proof.toBlob(blob=>{
+            saving=false;
+            save.disabled=!drawn;
+            if(key!==revision)return;
+            if(!blob||blob.type!==type){
+                message('Could not save this format or size. Try a smaller PNG.',true);
+                return;
+            }
+            const link=document.createElement('a');
+            link.href=URL.createObjectURL(blob);
+            link.download=base+'.'+(type==='image/jpeg'?'jpg':type.slice(6));
+            link.click();
+            setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+            message('Download requested.');
+        },type,.947);
+    });
+    choices();
+    load(photos).then(result=>{images=result;schedule(0);})
+        .catch(()=>message('Could not read the bundled artwork. Open a fresh copy of this file.',true));
+})();
+</script>
+</body>
+</html>

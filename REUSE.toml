@@ -16,7 +16,7 @@ SPDX-License-Identifier = "Apache-2.0"
 # they carry (TRADEMARKS.md).
 [[annotations]]
 path = ["site/polaris_logo_clean.png", "site/polaris_logo.webp", "site/favicon.ico", "site/icon-*.png", "site/mark.webp",
-        "polaris_web/static/favicon.svg", "docs/assets/seal.svg", "site/khaklin.svg",
+        "polaris_web/static/favicon.svg", "docs/assets/seal.svg", "site/khaklin.svg", "site/wordmark.svg",
         "site/hero/coin-*"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
@@ -33,20 +33,42 @@ SPDX-License-Identifier = "LicenseRef-OpenID-Certified-Mark"
 # The Polaris card reference design (PC-0001) in pictures: the renders, the frames of its motion and
 # the drawing sheets under site/card/, and the link card that shows it. All rights reserved.
 [[annotations]]
-path = ["site/card/**", "site/og.png"]
+path = ["site/card/**", "site/og.png", "site/share/polaris-*.jpg", ".github/social-preview.jpg"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "LicenseRef-Polaris-Card-All-Rights-Reserved"
 
-# The night cathedral behind the site's pages (site/cathedral/): its scenes, rendered in Blender from the
-# project's own scene code; the stone, vellum and rubbing materials the same code bakes with NumPy; the
-# armillary sphere, a drypoint drawn in code; and the two cursors, written by hand. No outside image,
-# texture or photograph went into any of them. All rights reserved.
+# Original pictures and motion of the night cathedral, including the
+# architectural plates, drawings, reliefs and images used on shared links.
+# The separate source materials keep their upstream terms. See
+# DEVNOTES/courtyard/credits.md for the sources and the rendering process.
 [[annotations]]
-path = ["site/cathedral/**"]
+path = ["site/cathedral/**", "site/film/**", "site/share/contact-*.jpg",
+        "site/share/privacy-*.jpg", "site/share/missing-*.jpg", "DEVNOTES/courtyard/unreal/*-glass.webp"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "LicenseRef-Polaris-Site-Art-All-Rights-Reserved"
+
+[[annotations]]
+path = ["site/materials/**", "site/cathedral/quarter-sawn.webp"]
+precedence = "override"
+SPDX-FileCopyrightText = "Poly Haven contributors"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = ["site/luna.jpg"]
+precedence = "closest"
+SPDX-FileCopyrightText = "NASA's Scientific Visualization Studio"
+SPDX-License-Identifier = "LicenseRef-NASA-Moon"
+
+# Original score and sound design, along with data files for the offline tools.
+[[annotations]]
+path = ["site/vigil.mp3", "site/threshold.mp3", "DEVNOTES/courtyard/editions.json",
+        "DEVNOTES/courtyard/sound/sources.json", "DEVNOTES/courtyard/unreal/Polaris.uproject",
+        "DEVNOTES/courtyard/unreal/Config/*.ini"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Egor Khaklin and the Polaris contributors"
+SPDX-License-Identifier = "Apache-2.0"
 
 # The film grain laid over the site's pages, drawn by the project.
 [[annotations]]

@@ -1,0 +1,341 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 Egor Khaklin and the Polaris contributors */
+
+/* The courtyard, the sky and the snow share the same aperture. */
+.approach, .courtyard, .courtyard::before, .courtyard::after, .courtyard > canvas, .skyward {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+.approach { isolation: isolate; }
+/* The invitation is held by the candle bearer. During the exhale all
+   exposure is driven by the media clock, including the final blackout. */
+.presenter {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    isolation: isolate;
+    background: #020203;
+}
+.presenter::before, .presenter::after {
+    content: "";
+    position: absolute;
+    inset: -5%;
+    pointer-events: none;
+}
+.presenter::before {
+    background: linear-gradient(90deg, #090709ad 7%, #060403da 46%, #050508a6 93%),
+        url("cathedral/ribs.webp") 58% 42% / cover;
+    transform: scaleX(-1);
+    filter: blur(9px) saturate(.64);
+    opacity: calc(.88 * var(--lit, .9));
+}
+.presenter::after {
+    background:
+        radial-gradient(ellipse at var(--light-x,32%) 35%, #c56b211a, transparent 48%),
+        radial-gradient(ellipse at center, transparent 24%, #0303095c 62%, #010205cc);
+    opacity: var(--lit, .9);
+}
+.waiting #enter { cursor: progress; }
+.waiting .signature { animation: kindling 1.3s ease-in-out infinite alternate; }
+@keyframes kindling { to { filter: brightness(1.17) drop-shadow(0 0 12px #da9b57); } }
+.credit {
+    position: absolute;
+    left: 70%;
+    top: 50%;
+    z-index: 4;
+    translate: -50% -50%;
+    display: grid;
+    justify-items: center;
+    gap: min(3.9svh,2.23vw);
+    color: #edd5af;
+    filter: brightness(calc(.77 + .24 * var(--lit, .9)));
+}
+.threshold-title {
+    font: 500 min(5.97vw, 11svh)/1.09 var(--font-display);
+    letter-spacing: .064em;
+    text-indent: .064em;
+    white-space: nowrap;
+    background: linear-gradient(170deg,#bb8a4e 2%,#f6ddb1 30%,#fff0d2 44%,#f5ddb2 65%,#bd8140);
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 .03em .28em #da9b573a);
+    animation: illuminate 1.15s ease-out both;
+}
+.presenter p {
+    display: flex;
+    white-space: nowrap;
+    align-items: center;
+    gap: 1.17em;
+    font: 500 clamp(10px, min(.93vw, 1.5svh), 23px)/1.37 var(--font-display);
+    letter-spacing: .26em;
+    text-indent: .26em;
+    text-transform: uppercase;
+    color: #d8bb8b;
+    animation: illuminate 1.07s .175s ease-out both;
+}
+.presenter p::before, .presenter p::after {
+    content: "";
+    width: min(4.8vw,5em);
+    height: 1px;
+    background: linear-gradient(90deg,transparent,#dcac66aa);
+}
+.presenter p::after { transform: scaleX(-1); }
+.signature {
+    position: relative;
+    width: min(22.25vw,39.5svh,510px);
+    margin-top: min(.1svh, 1px);
+    filter: drop-shadow(0 0 16px #d4923825);
+    animation: illuminate 1.12s .29s ease-out both;
+}
+.signature img { display: block; width: 100%; height: auto; }
+.signature::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    mask: url("khaklin.svg") center / contain no-repeat;
+    background: linear-gradient(112deg,#da81285c 38%,#ffeecd 49%,#bf6e1c7d 62%) right / 270% 100%;
+    animation: burnish 3.06s .31s ease-in-out both;
+}
+@keyframes burnish { to { background-position: left; } }
+@keyframes approach-wick {
+    from { transform: translate(-1.28%,1.4%) scale(.935); }
+    to { transform: none; }
+}
+@keyframes illuminate { from { opacity: 0; transform: scale(.97); } }
+.courtyard { isolation: isolate; overflow: hidden; pointer-events: none; background: #08090c; }
+/* Without a GPU the same wood still swings inward using CSS perspective. */
+.pre.winter { --doors: url("cathedral/oak.webp"); }
+html.lock .pre.winter .pre-door { opacity: 1; }
+.pre.winter .pre-door::before { filter: brightness(.65); }
+.pre.winter .pre-door i { background-image: radial-gradient(ellipse at var(--hinge, left) 65%, #ff8a2144, transparent 70%); }
+.pre.winter > .pre-owl, .pre.projected .pre-door { visibility: hidden; }
+.pre.winter:not(.projected) .pre-door { transform-origin: var(--hinge, left) center; }
+.pre.winter .pre-door-r { --hinge: right; }
+html.pre-done .pre.winter .pre-door { animation: hinge 2.25s cubic-bezier(.42,0,.28,1) both; }
+html.pre-done .pre.winter .pre-door-r { animation-delay: .09s; }
+@keyframes hinge {
+    0% { transform: rotateY(0deg); }
+    60% { transform: translateZ(17vw) rotateY(calc(78deg * var(--direction))); }
+    100% { transform: translateZ(67vw) rotateY(calc(90deg * var(--direction))); }
+}
+.projected .courtyard { background: none; }
+.skyward {
+    background: #06090d url("cathedral/cathedral.webp") left top / cover no-repeat;
+    animation: none;
+}
+@media (orientation: portrait) {
+    .skyward { background-image: url("cathedral/cathedral.webp"); }
+}
+.projected .skyward { display: none; }
+.walking .skyward { animation: descent 8.1s 1.5s ease-in-out both; }
+@keyframes descent {
+    0% { transform: scale(1.17) translate(4%, 4%); }
+    48% { opacity: 1; }
+    88%, 100% { opacity: 0; transform: scale(1.24) translate(-9%, -10%); }
+}
+.courtyard::before {
+    content: "";
+    z-index: 1;
+    background: radial-gradient(ellipse 36% 47% at 50% 49%, #040609c4, #03050972 55%, transparent),
+        linear-gradient(#02040818, #00020b40 58%, #03050b58);
+    opacity: 0;
+    transition: opacity 1.28s ease;
+}
+.courtyard::after {
+    content: "";
+    z-index: 3;
+    background: radial-gradient(ellipse at center, transparent 47%, #03040a40 76%, #020206b0),
+        linear-gradient(transparent 65%, #0103076b);
+}
+.exterior { background: url("cathedral/cathedral.webp") center 95% / cover; filter: brightness(.45); }
+.projected .courtyard .exterior { background: none; filter: none; }
+
+.taper {
+    position: absolute;
+    z-index: 2;
+    top: var(--wick-y, 41%);
+    left: var(--wick-x, 33%);
+    /* The wick is registered to the moon at the start of the descent. */
+    translate: -66% -30.65%;
+    width: min(112svh, 60vw);
+    aspect-ratio: 1;
+    transform-origin: 66% 30.65%;
+    mix-blend-mode: screen;
+    animation: approach-wick 5.6s cubic-bezier(.25,.32,.5,1) both;
+}
+.keeper, .taper::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
+.taper::before {
+    background: url("cathedral/pilgrim.webp") center / contain no-repeat;
+}
+.taper.moving::before, .taper:not(.moving) .keeper { display: none; }
+.keeper, .taper::before {
+    width: 100%;
+    height: 100%;
+    opacity: var(--lit, 1);
+    filter: brightness(var(--warmth, 1));
+    mask-image: linear-gradient(transparent, black 2% 85%, transparent), linear-gradient(90deg, transparent, black 8% 78%, transparent);
+    mask-composite: intersect;
+}
+.taper::after {
+    /* Centre the entire light field on the moving wick. The falloff must
+       finish inside its own bounds even with the hand at full height. */
+    content: "";
+    position: absolute;
+    width: 90%;
+    height: 110%;
+    left: var(--light-x, 66%);
+    top: var(--light-y, 28%);
+    translate: -50% -50%;
+    background: radial-gradient(ellipse 40% 43%, #ffd290af, #ff962f5c 8%, #ff6e1734 16%, #ff741010 43%, #ff741004 71%, transparent),
+        radial-gradient(ellipse 17% 21% at 50% 60%, #ff9a204a, transparent);
+    mix-blend-mode: screen;
+    opacity: var(--firelight, 1);
+}
+.updraft {
+    mix-blend-mode: screen;
+    position: absolute;
+    left: 9.5588%;
+    top: -11.0294%;
+    width: 112.9412%;
+    height: 112.9412%;
+}
+.fire {
+    position: absolute;
+    width: 20%;
+    height: 37%;
+    left: var(--wick-left,66%);
+    top: var(--wick-top,30.65%);
+    translate: -50% -78.82883%;
+    mix-blend-mode: screen;
+}
+.courtyard .motes { z-index: 3; mix-blend-mode: screen; }
+.invitation {
+    position: relative;
+    margin-top: min(2.86svh,2.3vw);
+    transition: opacity .38s ease-out, transform .7s ease-out;
+}
+.walking .invitation {
+    transform: scale(.968);
+    pointer-events: none;
+    opacity: 0;
+}
+#enter {
+    min-height: 48px;
+    padding: max(.97em, 12px) 3.45em;
+    animation: admit .97s .41s ease-out backwards;
+    color: #261603;
+    background: var(--leaf);
+    font: 600 clamp(15px, 1.18vw, 24px)/1.2 var(--font-display);
+    letter-spacing: .27em;
+    text-indent: .27em;
+    border: 1px solid #fff1cb;
+    box-shadow: 0 0 0 3px #22170d, 0 0 0 4px #cea6689c, 0 4px 40px #ffad4617;
+    transition: box-shadow .4s, filter .4s;
+}
+@keyframes admit { from { opacity: 0; } }
+#enter:is(:hover,:focus-visible) { filter: brightness(1.12); box-shadow: 0 0 0 3px #22170d, 0 0 0 4px #f7cf90, 0 3px 38px #ffad4652; }
+#enter:focus-visible { outline-offset: 8px; outline: 2px solid var(--gilt); }
+.walking .courtyard::after { opacity: calc(.6 - var(--opening, 0) * .6); transition: opacity .65s; }
+html.pre-done .projected .courtyard::before {
+    z-index: -1;
+    opacity: calc(1 - var(--opening, 0));
+    background: radial-gradient(ellipse calc(9% + var(--opening, 0) * 66%) 65% at 50% 58%,
+        #ffb76475, #48230955 38%, #060301f4 90%);
+    transition: none;
+}
+/* The nave looks through the same opening. Keep the central line of
+   sight free of typography until the last reflection passes the camera. */
+.hero .shot[data-plate="nave"] {
+    --position: center 65%;
+    --quick: url("cathedral/basilica.webp");
+    --shade: linear-gradient(#03050aa6, transparent 24% 59%, #0a0704a1 89%, var(--join)),
+        radial-gradient(ellipse 43% 47% at 6% 40%, #050509bf, transparent),
+        linear-gradient(90deg, #06060a36, #04060b12 50%, #13090533);
+}
+.hero .shot picture, .hero .candle-air { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero .shot::before { transition: opacity 2.1s ease-in-out; }
+html.lock .hero .shot::before,
+html.pre-done:not(.doors-gone) .hero .shot::before { opacity: .18; }
+.hero .shot::after { opacity: .061; }
+@media (max-aspect-ratio: 1/1) {
+    .hero .shot[data-plate="nave"] {
+        --shade: linear-gradient(#030408a8, #07070b10 22%, #09080724 38%, #070608ce 65%, #0c080885 85%, var(--join));
+    }
+}
+/* Match the upper edge of the resting face on the 16:9 card stage. */
+.card-rim {
+    position: absolute;
+    z-index: 2;
+    left: 42.5%;
+    top: 26.4%;
+    width: 42.5%;
+    transform-origin: 0 0;
+    transform: rotate(.76deg);
+    pointer-events: none;
+}
+.card-rim i {
+    position: absolute;
+    width: 25%;
+    height: 2px;
+    opacity: 0;
+    background: linear-gradient(90deg, transparent, #ffd37e, #fffce9, #ffd37e, transparent);
+    filter: drop-shadow(0 0 4px #ffb551);
+}
+.card-rim i::after {
+    content: "";
+    position: absolute;
+    inset: -1.6rem 0;
+    background: radial-gradient(ellipse, #ffc6755e, transparent 68%);
+}
+/* Align the person with the ember in the upper third of these prints.
+   Keep the invitation within the lower half, even above phone chrome. */
+@media (max-aspect-ratio: 4/3) {
+    .taper { width: min(58svh, 115vw); }
+    .keeper, .taper::before {
+        mask-image: linear-gradient(transparent, black 2% 65%, transparent 96%), linear-gradient(90deg, transparent, black 7% 80%, transparent);
+    }
+    .presenter::after { background: linear-gradient(transparent 42%, #04040696 66%, #010205af); }
+    .credit {
+        left: 50%;
+        top: calc(76% - env(safe-area-inset-bottom,0px) * .38);
+        gap: min(2.12svh,4.5vw);
+    }
+    .threshold-title { font-size: min(11.28vw,6.29svh); }
+    .signature { width: min(54vw,25svh); }
+    .presenter p { font-size: clamp(9px,min(2.55vw,1.29svh),18px); }
+    .invitation { margin-top: min(1.23svh, 3vw); }
+    #enter { font-size: clamp(12px,1.79svh,19px); }
+}
+@media (min-aspect-ratio:71/100) and (max-aspect-ratio:4/3) {
+    .credit { left: 50%; top: 75.5%; }
+    .taper { width: min(60svh,80vw); }
+}
+@media (max-height: 630px) {
+    .credit { gap: 1.61svh; }
+    #enter { padding: .7em 2.6em; }
+    .invitation { margin-top: 1.05svh; }
+}
+@media (max-height: 420px) and (min-aspect-ratio:4/3) {
+    .presenter p { font-size: 9px; }
+    #enter { font-size: 13px; min-height: 42px; }
+    .credit { gap: 3.5svh; }
+}
+/* The native video planes sit in exactly the space occupied by the
+   exterior canvas. Keep the credit and invitation at display resolution. */
+.screening .pre :is(.pre-door,.pre-owl,.exterior,.motes,.skyward),
+.pre.film :is(.pre-door,.pre-owl,.exterior,.motes,.skyward) { display: none; }
+.courtyard .reel {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+}
+html.pre-done .film.projected .courtyard::before { display: none; }

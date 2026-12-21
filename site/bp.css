@@ -100,6 +100,116 @@ html.js [data-r].in { opacity: 1; translate: 0 0; }
 
 .tag { font-size: 0.68rem; letter-spacing: 0.1em; }
 
+/* The opening is a pair of solid inward hinges and one slow move through
+   them. A longer apparent lens keeps the top and bottom rails outside
+   the frame. The revealed room and the controls are the actual page. */
+.portal { display: none; }
+html.arriving .portal {
+    --travel: 3000ms;
+    display: block;
+    position: fixed;
+    z-index: 110;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    perspective: max(78.6vw,59svh);
+    perspective-origin: 50% 50%;
+}
+.portal canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+html:not(.forged) .portal canvas, html.forged .portal-leaf,
+html.arriving:not(.posed) .portal-leaf { display: none; }
+html.arriving:not(.posed) .portal { background: #080708; }
+html.arriving:not(.opening) .portal { pointer-events: auto; touch-action: pan-y pinch-zoom; }
+html.arriving:not(.opening) :is(.top, .hero > :not(.shot)) { opacity: 0; }
+html.posed .portal { animation: welcome 195ms ease-out both; }
+@keyframes welcome { from { background-color: #080708; } to { background-color: transparent; } }
+.portal::before, .portal::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
+.portal::before {
+    background: radial-gradient(ellipse at 50% 47%, #100d0aab, #060405f2 77%);
+}
+.portal::after {
+    background: radial-gradient(ellipse at 50% 51%, #150e0905, #08060a27 52%, #020409b5 97%);
+}
+.portal-owl {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: min(36vw, 25.6svh, 18vw);
+    filter: drop-shadow(0 .2rem .46rem #000e) drop-shadow(0 0 .67rem #000c);
+}
+@media (max-aspect-ratio: 119/100) { .portal-owl { width: min(36vw, 25.6svh); } }
+.portal-leaf {
+    /* The print contains a quarter field of extra panelling at each
+       end, kept beyond the visible frame until the hinges turn. */
+    position: absolute;
+    inset-block: -25%;
+    right: 50%;
+    width: 50%;
+    transform-origin: left center;
+    transform-style: preserve-3d;
+    will-change: transform;
+}
+.portal-leaf + .portal-leaf {
+    left: 50%;
+    right: auto;
+    transform-origin: right center;
+}
+.portal-leaf i {
+    position: absolute;
+    inset: 0;
+    background: #100b08 var(--oak) left center / 200% 100% no-repeat;
+}
+.portal-leaf + .portal-leaf i { background-position: right center; }
+.portal-leaf i::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(#06070c6b,#04060c27 49%,#13090575);
+}
+.portal-leaf::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    width: max(16px, 2.5vw);
+    left: 100%;
+    transform-origin: left center;
+    transform: rotateY(90deg);
+    background: linear-gradient(90deg,#b47c42,#48301e 7%,#19100f 17%,#211611);
+}
+.portal-leaf + .portal-leaf::after {
+    right: 100%;
+    left: auto;
+    transform-origin: right center;
+    transform: rotateY(-90deg);
+}
+html.opening .portal-leaf i::after { animation: reflected-light 2620ms ease-in-out both; }
+html.opening .portal::before { animation: enter-nave 2660ms both; }
+html.opening .portal::after { animation: threshold-light var(--travel) both; }
+@keyframes enter-nave {
+    0%, 10% { opacity: 1; }
+    55% { opacity: .32; }
+    100% { opacity: 0; }
+}
+@keyframes reflected-light {
+    0% { opacity: .95; }
+    43% { opacity: .52; }
+    87%, 100% { opacity: 1; }
+}
+@keyframes threshold-light {
+    0%, 25% { opacity: 1; }
+    70% { opacity: .44; }
+    100% { opacity: 0; }
+}
+
 /* ---------------------------------------------------------------- preloader */
 /* The leaves share a vanishing point. Keep both halves of the wood and
    their banks of candlelight registered to the center of the opening. */
@@ -314,18 +424,110 @@ html.js .top { position: fixed; }
     z-index: 80;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
-    padding: 6rem var(--gutter) 2rem;
-    background: linear-gradient(160deg, #0d0d10, #000 68%);
-    color: var(--gold);
-    transform: translateY(-101%);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    height: 100dvh;
+    padding: calc(2rem + env(safe-area-inset-top)) var(--gutter) max(22px,env(safe-area-inset-bottom));
+    align-items: center;
+    gap: clamp(1rem,3.4svh,3rem);
+    background: #07080b;
+    color: var(--nave-ink);
+    opacity: 0;
+    pointer-events: none;
     visibility: hidden;
-    transition: transform var(--dur-slow) var(--ease-io), visibility 0s var(--dur-slow);
+    transition: opacity .49s ease, visibility 0s .49s;
 }
-html.menu-open .menu { transform: none; visibility: visible; transition: transform var(--dur-slow) var(--ease-io), visibility 0s; }
-.menu nav { display: grid; gap: 0.4rem; }
-.menu nav a { font-family: var(--font-display); font-weight: 600; font-size: 2.3rem; line-height: 1.12; letter-spacing: -0.01em; text-decoration: none; }
-.menu-close { align-self: flex-start; padding: 0.8rem 0; }
+html.menu-open,html.menu-open body { overflow: hidden; }
+html.menu-open .menu { visibility: visible; pointer-events: auto; opacity: 1; transition: opacity .58s ease; }
+.menu > .shot { transform: scale(1.12); transition: transform 1.5s cubic-bezier(.21,.52,.16,1); }
+html.menu-open .menu > .shot { transform: none; }
+.menu nav,.menu .menu-close,.menu-seal { width: min(100%,31rem); flex: none; }
+.menu-seal {
+    height: clamp(54px,9svh,102px);
+    background: url("cathedral/compass.svg") center / contain no-repeat;
+    margin-top: auto;
+    rotate: -40deg;
+    transition: rotate 1.45s var(--ease-out);
+}
+html.menu-open .menu-seal { rotate: 0deg; }
+.menu nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-bottom: auto;
+    text-shadow: 0 2px 7px #020304;
+}
+.menu nav a {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: max(46px,7svh);
+    font: 500 clamp(15px,4.1vw,21px)/1.18 var(--font-display);
+    letter-spacing: .055em;
+    text-decoration: none;
+    color: #eecf9b;
+    border-bottom: 1px solid #c096643d;
+    translate: 0 .9rem;
+    opacity: 0;
+    transition: opacity .32s,translate .55s var(--ease-out),color .39s,text-shadow .48s;
+}
+.menu nav a:nth-child(-n+4) {
+    grid-column: 1 / -1;
+    font-size: clamp(22px,6.98vw,44px);
+    min-height: max(51px,9svh);
+    letter-spacing: -.025em;
+    color: var(--nave-ink);
+}
+.menu nav a:nth-child(n+5) { padding-left: min(9.8vw,61px); }
+.menu nav a:nth-child(2) { --delay: .145s; }
+.menu nav a:nth-child(3) { --delay: .20s; }
+.menu nav a:nth-child(4) { --delay: .255s; }
+.menu nav a:nth-child(n+5) { --delay: .31s; }
+.menu nav a:nth-child(n+7) { --delay: .365s; }
+.menu nav i {
+    width: min(9.8vw,61px);
+    color: #d5af78;
+    font-size: .58em;
+    font-style: normal;
+    letter-spacing: .01em;
+}
+.menu nav a:is(.on,:hover,:focus-visible) { color: #ffe2a9; text-shadow: 0 0 .64em #eda04594; }
+.menu nav .on::after {
+    content: "";
+    position: absolute;
+    right: .25em;
+    width: .35em;
+    aspect-ratio: 1;
+    background: var(--leaf);
+    rotate: 45deg;
+    box-shadow: 0 0 .61em #d9a35e99;
+}
+.menu .menu-close { min-height: 48px; padding: .85rem 0; letter-spacing: .14em; }
+html.menu-open .menu nav a {
+    opacity: 1;
+    translate: none;
+    transition-delay: var(--delay,.09s),var(--delay,.09s),0s,0s;
+    transition-duration: .57s,.94s,.36s,.36s;
+}
+@media(max-height:530px) and (orientation:landscape) {
+    .menu-seal { display: none; }
+    .menu { padding-block: max(12px,env(safe-area-inset-top)) max(11px,env(safe-area-inset-bottom)); gap: 1rem; }
+    .menu nav {
+        width: min(95%,52rem);
+        margin-block: auto;
+        grid-template-columns: 1.15fr .85fr;
+        grid-template-rows: repeat(4,1fr);
+        grid-auto-flow: column;
+        gap: 0 6vw;
+    }
+    .menu nav a:nth-child(-n+4) {
+        grid-column: auto;
+        font-size: clamp(17px,3.74vw,28px);
+        min-height: max(44px,13svh);
+    }
+    .menu nav a:nth-child(n+5) { padding-left: .5rem; font-size: clamp(15px,3.2vw,22px); }
+    .menu nav i { width: 5vw; }
+    .menu .menu-close { width: min(45%,22rem); min-height: 44px; }
+}
 
 /* --------------------------------------------------------------------- hero */
 .hero { position: relative; height: 100vh; height: 100svh; min-height: 28rem; overflow: clip; background: #000; }
@@ -353,13 +555,35 @@ html.menu-open .menu { transform: none; visibility: visible; transition: transfo
 .stage-xray { z-index: 2; opacity: 0; clip-path: circle(0 at 40% 47%); transition: opacity 0.55s var(--ease-io); }
 .stage-xray.on { opacity: 1; }
 html.js .hero:not(.shown) .stage-still { opacity: 0; }
-/* the headline's two lines end together: a Greek key takes up what the second line leaves */
+/* The second line ends level with the first. The compass moves with the card. */
 .h1-l { display: block; white-space: nowrap; }
 .h1-l2 { display: flex; align-items: flex-start; gap: 0.2em; }
 .h1-mark { flex: 1 1 0; min-width: 0.9em; }
 .h1-mark > span { display: block; }
-.key { display: block; width: 0; min-width: calc(100% - 0.07em); height: 0.63em; margin: 0.108em 0.035em 0; overflow: visible; }
-.key path { fill: none; stroke: var(--gold); stroke-width: 0.07em; stroke-linecap: square; stroke-linejoin: miter; vector-effect: non-scaling-stroke; }
+.bearing {
+    display: flex;
+    align-items: center;
+    gap: .085em;
+    height: .91em;
+    margin-left: .04em;
+}
+.bearing::before,.bearing::after {
+    content: "";
+    flex: 1;
+    height: .14em;
+    background: linear-gradient(90deg,#9c672d,#ffe5a9,#b68441);
+    clip-path: polygon(0 50%,9% 0,18% 44%,88% 44%,100% 50%,88% 56%,18% 56%,9% 100%);
+}
+.bearing::after { transform: scaleX(-1); }
+.bearing i {
+    width: .87em;
+    aspect-ratio: 1;
+    background: url("cathedral/compass.svg") center / contain no-repeat;
+    rotate: var(--bearing,0deg);
+    filter: drop-shadow(0 0 .09em #ed9e4652);
+    transition: rotate 1.55s cubic-bezier(.29,.04,.13,1),filter .94s;
+}
+.inside .bearing i { filter: drop-shadow(0 0 .09em #9dc8ff78) saturate(.5); }
 
 /* small sky marks at the corners of things: the Little Dipper, its pole star steady while the others flicker */
 .hud-row { display: flex; justify-content: space-between; pointer-events: none; }
@@ -380,7 +604,6 @@ html.js .hero:not(.shown) .stage-still { opacity: 0; }
 .sec-hud { position: absolute; left: var(--gutter); right: var(--gutter); top: 2.4rem; }
 .close .sec-hud { top: auto; bottom: 2.4rem; }
 .what, .built, .how, .why { position: relative; }
-.foot-hud { margin-top: 3.4rem; }
 
 .lens {
     position: absolute;
@@ -604,11 +827,35 @@ html.js .band.end .band-cap { opacity: 1; }
 /* ---------------------------------------------------------------- built for */
 .built { display: grid; grid-template-columns: 1.4fr 1fr; gap: 3rem; align-items: start; padding: 7.5rem var(--gutter); background: var(--nave-ground); }
 .built .tag { margin-bottom: 2.2rem; }
-:root { interpolate-size: allow-keywords; }
+.acc { overflow-anchor: none; interpolate-size: allow-keywords; }
 .acc details { border-top: 1px solid var(--nave-line-strong); }
 .acc details:last-child { border-bottom: 1px solid var(--nave-line-strong); }
-.acc details::details-content { block-size: 0; overflow: hidden; }
-.acc details[open]::details-content { block-size: auto; }
+.acc details[data-moving] { overflow: hidden; overflow: clip; }
+.acc details[data-moving] summary:focus-visible { outline-offset: -.18rem; }
+/* The named group closes the previous item and opens its neighbour in
+   one layout. Keep the outgoing text paintable until that move ends. */
+@media (prefers-reduced-motion: no-preference) {
+    @supports selector(details::details-content) and (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete) {
+        .acc details::details-content {
+            display: flow-root;
+            block-size: 0;
+            overflow: clip;
+            opacity: 0;
+            translate: 0 -.44rem;
+            transition: block-size .86s cubic-bezier(.28,.015,.19,1),
+                content-visibility .86s allow-discrete,
+                opacity .31s ease-in, translate .57s cubic-bezier(.28,.015,.19,1);
+        }
+        .acc details[open]::details-content {
+            block-size: auto;
+            opacity: 1;
+            translate: 0 0;
+            transition: block-size .86s cubic-bezier(.28,.015,.19,1),
+                content-visibility .86s allow-discrete,
+                opacity .59s .12s ease-out, translate .73s .05s cubic-bezier(.28,.015,.19,1);
+        }
+    }
+}
 .acc summary { display: grid; grid-template-columns: 4.6rem 1fr auto; gap: 1rem; align-items: baseline; padding: 1.6rem 0; list-style: none; cursor: pointer; }
 .acc summary::-webkit-details-marker { display: none; }
 .acc .no { color: var(--gold); }
@@ -667,29 +914,6 @@ html.js .band.end .band-cap { opacity: 1; }
     letter-spacing: -0.02em;
     text-align: center;
 }
-
-/* ------------------------------------------------------------------- footer */
-.foot { padding: 4.5rem var(--gutter) 1.4rem; overflow: hidden; background: var(--nave-ground); border-top: 1px solid var(--nave-line); }
-/* the last column holds an address: it takes the address's own width, so the address never breaks */
-.foot-cols { display: grid; grid-template-columns: 1.7fr repeat(3, 1fr) max-content; gap: 2rem; }
-.foot-cols .tag { margin-bottom: 1rem; color: var(--nave-ink-3); }
-.foot-cols a { display: block; padding: 0.18rem 0; text-decoration: none; }
-.foot-cols a:hover { color: var(--gold); }
-.foot-brand img { width: 13rem; height: auto; }
-.foot-word {
-    position: relative;
-    margin: 2.2rem 0 0;
-    line-height: 0;
-    color: var(--nave-line-strong);
-    user-select: none;
-}
-/* the word is a drawing, set to the full measure of the page */
-.foot-svg { display: block; width: 100%; height: auto; }
-/* with a mouse the word is drawn on a canvas (bp.js): under the pointer it turns to gold and breaks into dust,
-   and the dust finds its way home. The drawing itself stays for every other case. */
-.foot-word.dusty .foot-svg { visibility: hidden; }
-.foot-dust { position: absolute; left: 0; top: -64px; width: 100%; height: calc(100% + 128px); pointer-events: none; }
-.foot-legal { display: flex; justify-content: space-between; gap: 2rem; margin-top: 1.6rem; padding-top: 1.2rem; border-top: 1px solid var(--nave-line); color: var(--nave-ink-3); font-size: max(0.58rem, 10px); }
 
 /* ------------------------------------------------- narrow and upright screens */
 /* A window narrower than about 3:2: the stage stops growing with the height, so the card keeps to about six tenths
@@ -789,9 +1013,6 @@ html.js .band.end .band-cap { opacity: 1; }
     .steps { grid-template-columns: 1fr 1fr; gap: 2.4rem 1.2rem; border-top: 0; }
     .steps li { border-top: 1px solid var(--paper-ink); }
     .steps h2 { margin-top: 1.4rem; font-size: 1.35rem; }
-    .foot-cols { grid-template-columns: 1fr 1fr; gap: 2.2rem 1.4rem; }
-    .foot-brand { grid-column: 1 / -1; }
-    .foot-legal { flex-direction: column; gap: 0.5rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -804,7 +1025,6 @@ html.js .band.end .band-cap { opacity: 1; }
 /* a phone's smallest texts */
 @media (max-width: 599.98px), (max-aspect-ratio: 1/1) {
     .lens-read { font-size: max(0.6rem, 9.5px); }
-    .foot-legal, .foot-legal p { font-size: max(0.66rem, 10px); }
 }
 
 /* a narrow phone: the two controls of the hero share one row, so the buttons and the count take a little less each */
@@ -879,10 +1099,7 @@ html.js .band.end .band-cap { opacity: 1; }
     .top > * { pointer-events: auto; }
     .top.scrolled .brand { pointer-events: none; }
     .top.scrolled .brand img { pointer-events: auto; }
-    /* the menu in a low window: its links in two columns */
-    .menu { padding: 4.2rem var(--gutter) 1.2rem; }
-    .menu nav { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.2rem 2rem; }
-    .menu nav a { font-size: 1.7rem; }
+
 }
 /* lower still (a phone held sideways with its browser's bars showing): the headline follows the height as well, and
    the note stands right under the header, in the place of the small stars, so the two keep clear of each other */

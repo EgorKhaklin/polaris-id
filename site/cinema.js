@@ -7,16 +7,22 @@
     const upright = matchMedia('(max-width: 599.98px), (max-aspect-ratio: 1/1)');
     const quiet = matchMedia('(prefers-reduced-motion: reduce)');
     const shots = [...document.querySelectorAll('.shot')];
-    const visible = new Map();
+    const visible = new Set();
+    let sampled = false;
     const nearby = new Set();
     const loaded = new WeakMap();
     let ready = false;
 
     function load(shot) {
         const plate = shot.dataset.plate;
+        if (plate === 'nave' && shot.closest('.hero')) {
+            const frame = shot.querySelector('.print');
+            return frame.decode().then(() => true, () => false);
+        }
         const portrait = { nave: 'portrait' };
         const name = (upright.matches && portrait[plate]) || plate;
-        const moving = !quiet.matches;
+        const single = ['ribs','cloister','masque','athena'].includes(name);
+        const moving = !quiet.matches && !single;
         const version = name + moving;
         const previous = loaded.get(shot);
         if (previous?.version === version) return previous.ready;
@@ -37,7 +43,8 @@
             image.className = bank === 'east' ? 'east' : bank ? 'print west' : 'print';
             if (plate === 'nave') image.fetchPriority = 'high';
             else if (bank === 'east') image.fetchPriority = 'low';
-            picture.append(source, image);
+            if (!single) picture.append(source);
+            picture.append(image);
             pictures.push(picture);
             image.src = new URL(file + '.webp', base);
             decodes.push(image.decode());
@@ -49,8 +56,10 @@
             const old = [...shot.children];
             for (const picture of pictures) picture.lastElementChild.classList.add('exposed');
             shot.append(...pictures);
+            previous?.air?.disconnect();
+            if (single || name==='gallery') pending.air = window.polarisAir?.(shot, name);
             const clear = () => old.forEach(picture => picture.remove());
-            if (quiet.matches || root.classList.contains('lock')) clear();
+            if (quiet.matches || root.classList.contains('lock') || !visible.has(shot)) clear();
             else {
                 const fade = pictures[0].lastElementChild.animate(
                     [{ opacity: 0 }, { opacity: 1 }], { duration: 850, easing: 'ease-in-out' });
@@ -66,26 +75,20 @@
         root.classList.toggle('sleeping', document.hidden);
         // Leave the opening's candlelight running until the first observer
         // sample. Clearing 'entered' even for one paint restarts the fade at 0.
-        if (!ready || (nave && !visible.has(nave))) return;
-        let current = null;
-        let most = 0;
+        if (!ready || !sampled) return;
+        const live = !document.hidden && !quiet.matches;
         for (const shot of shots) {
             const inMenu = shot.parentElement.id === 'menu';
-            const height = visible.get(shot) || 0;
-            if (!document.hidden && (inMenu ? menu : nearby.has(shot) || height)) {
+            const exposed = visible.has(shot);
+            if (!document.hidden && (inMenu ? menu : nearby.has(shot) || exposed)) {
                 shot.classList.add('develop');
                 load(shot);
             }
-            // A body background continues behind the opaque contact footer.
-            const area = shot.parentElement === document.body ? Math.min(height, innerHeight / 2) : height;
-            if (!document.hidden && !quiet.matches && inMenu === menu && area > most) {
-                current = shot;
-                most = area;
-            }
-            shot.classList.toggle('entered', height > 0 && !quiet.matches);
-        }
-        for (const shot of shots) {
-            shot.classList.toggle('running', shot === current);
+            // Both sides of a chapter boundary can be on screen at once.
+            // A preload only decodes the photograph. Convection and snowfall
+            // begin with the first exposed strip, never at a majority vote.
+            shot.classList.toggle('entered', exposed && !quiet.matches);
+            shot.classList.toggle('running', live && exposed && inMenu === menu);
         }
     }
     function observe() {
@@ -93,8 +96,10 @@
             const measure = () => {
                 for (const shot of shots) {
                     const rect = shot.getBoundingClientRect();
-                    visible.set(shot, Math.max(0, Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0)));
+                    if (rect.bottom > 0 && rect.top < innerHeight) visible.add(shot);
+                    else visible.delete(shot);
                 }
+                sampled = true;
                 render();
             };
             window.addEventListener('scroll', measure, { passive: true });
@@ -104,10 +109,12 @@
         }
         const viewport = new IntersectionObserver(entries => {
             for (const entry of entries) {
-                visible.set(entry.target, entry.intersectionRect.height);
+                if (entry.isIntersecting && entry.intersectionRatio > 0) visible.add(entry.target);
+                else visible.delete(entry.target);
             }
+            sampled = true;
             render();
-        }, { threshold: [0, .001, .25, .5, .75, 1] });
+        }, { threshold: [0, .000001] });
         const preload = new IntersectionObserver(entries => {
             for (const entry of entries) {
                 if (entry.isIntersecting) nearby.add(entry.target);

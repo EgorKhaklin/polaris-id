@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0
+     Copyright 2026 Egor Khaklin and the Polaris contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Polaris ID · Mobile preview</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/__review.css">
+<script defer src="/__review.js"></script>
+</head>
+<body>
+<main>
+    <aside>
+        <p class="logo"><img src="/mark.webp" alt="" width="34" height="34"> Polaris ID</p>
+        <h1>Mobile preview</h1>
+        <p class="notes">Choose Enter to hear the score. Tap the film to explore the site, or let it play through.</p>
+        <div class="options">
+            <label>Screen
+                <select id="sizes">
+                    <option value="320x568">Small · 320 × 568</option>
+                    <option value="375x667">Compact · 375 × 667</option>
+                    <option value="360x800">Narrow · 360 × 800</option>
+                    <option value="393x852" selected>Phone · 393 × 852</option>
+                    <option value="430x932">Large · 430 × 932</option>
+                    <option value="412x915">Tall · 412 × 915</option>
+                    <option value="768x1024">Tablet · 768 × 1024</option>
+                    <option value="1024x1366">Tablet · 1024 × 1366</option>
+                </select>
+            </label>
+            <label>Scene
+                <select id="scene"></select>
+            </label>
+        </div>
+        <div class="actions">
+            <button type="button" id="turn" aria-pressed="false">Rotate</button>
+            <button type="button" id="replay">Restart</button>
+            <a href="/?doors" id="visit" target="_blank" rel="noopener">Open site ↗</a>
+        </div>
+        <p class="detail">Live site in a resized browser frame. Your own browser controls touch and playback.</p>
+    </aside>
+    <div id="display">
+        <div class="phone"><iframe title="Polaris ID website" allow="autoplay"></iframe></div>
+    </div>
+</main>
+</body>
+</html>

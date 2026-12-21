@@ -4,7 +4,7 @@
 /* A fresh handoff covers the document even before the body has been parsed.
    The opaque canvas takes over in the same frame this layer comes off. Both
    sit above the header, so the dust covers the whole screen. */
-html.dust-entry { background: var(--nave-ground); }
+html.dust-entry { background: #05070b; }
 html.dust-entry body::before,
 .page-dust {
     display: block;
@@ -12,19 +12,19 @@ html.dust-entry body::before,
     inset: 0;
     width: 100%;
     height: 100%;
-    z-index: 70;
+    z-index: 125;
     pointer-events: none;
 }
 html.dust-entry body::before {
     content: "";
-    background: var(--nave-ground);
+    background: #05070b;
 }
 .correspondence .top { z-index: 60; }
 
 /* A first visit via Contact can still have the intro above the entire
    landing page, including its header. Reveal that intro on its own clock. */
 html.lock.dust-entry body::before,
-html.lock.dusting .page-dust { z-index: 101; }
+html.lock.dusting .page-dust { z-index: 125; }
 
 /* The phone menu normally closes over the header for 900ms. Let it start
    closing under the dust and finish out of sight at full coverage. */
