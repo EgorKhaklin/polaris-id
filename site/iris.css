@@ -1,0 +1,169 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 Egor Khaklin and the Polaris contributors */
+
+/* The dial can be wound on its own, tapped, or operated from the
+   four entries. Leave room for the lower edge and the cast shadow. */
+.night .how {
+    min-height: 100svh;
+    display: grid;
+    grid-template-columns: minmax(0,1.08fr) minmax(0,1fr);
+    grid-template-areas: "dial title" "dial stages";
+    column-gap: 5.2vw;
+    align-content: center;
+    align-items: center;
+    padding-block: max(6.4rem,10svh) max(3.6rem,6svh);
+    background: radial-gradient(ellipse 42% 47% at 27% 51%,#26313ee0,#11171d7a 68%,transparent),
+        radial-gradient(ellipse 44% 53% at 41% 52%,#652f102e,transparent),
+        var(--join);
+}
+.night .how-head {
+    grid-area: title;
+    align-self: end;
+    display: block;
+    margin: 0;
+}
+.how-head h2 {
+    margin: min(3svh,1.65rem) 0 min(4svh,2.3rem);
+    font: 500 min(4.59vw,9.3svh)/1.08 var(--font-display);
+    color: var(--nave-ink);
+    letter-spacing: -.04em;
+}
+.iris {
+    position: relative;
+    grid-area: dial;
+    width: min(110%,75svh);
+    justify-self: center;
+    margin: 0;
+    aspect-ratio: 1;
+    background: radial-gradient(ellipse closest-side at 48% 63%,#020406c4 62%,transparent);
+}
+.iris::before {
+    content: "";
+    position: absolute;
+    inset: -13%;
+    background: radial-gradient(ellipse closest-side at 47% 53%,#99531d54 6%,#7547224f 62%,transparent);
+    pointer-events: none;
+}
+.iris canvas,.iris img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    filter: drop-shadow(.8rem 1.8rem 1rem #04060893);
+}
+.iris img { object-fit: contain; }
+.iris.polished img { visibility: hidden; }
+.iris.polished canvas { touch-action: pan-y pinch-zoom; cursor: grab; }
+.iris.polished canvas:active { cursor: grabbing; }
+.disclosures {
+    grid-area: stages;
+    align-self: start;
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.disclosures li {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(2.8rem,4.1vw) minmax(0,1fr);
+    align-items: baseline;
+    padding-block: clamp(14px,1.96svh,42px);
+    row-gap: .36em;
+    border-top: 1px solid;
+    border-image: linear-gradient(90deg,#d7ab6259,#ddbf8f43 67%,transparent) 1;
+}
+.disclosures h3,.disclosures .index {
+    font: 500 clamp(21px,min(2vw,4.1svh),52px)/1.13 var(--font-display);
+    letter-spacing: -.014em;
+    color: #f7ead4;
+    margin: 0;
+}
+.disclosures .index {
+    color: #cba86d;
+    font-size: clamp(17px,min(1.46vw,2.8svh),38px);
+    text-align: center;
+    padding-right: 1.41vw;
+    letter-spacing: .015em;
+}
+.disclosures button { font: inherit; text-align: left; letter-spacing: inherit; }
+.disclosures button::after { content: ""; position: absolute; inset: 0; }
+.disclosures button:focus-visible::after { outline: 2px solid var(--rubric); }
+.disclosures button:focus-visible { outline: 0; }
+.disclosures button[aria-pressed=true], .disclosures .cued .index,
+.disclosures button:hover { color: #ffda91; }
+.disclosures li::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    width: 100%;
+    height: 1px;
+    background: linear-gradient(90deg,#ffd089,#e7ba7e78 56%,transparent);
+    opacity: 0;
+    transform-origin: left;
+    scale: .04 1;
+}
+.disclosures li.cued::before { opacity: 1; scale: 1; }
+.disclosures li::after {
+    content: "";
+    position: absolute;
+    top: -1px;
+    left: 0;
+    width: .43rem;
+    height: .43rem;
+    translate: -50% -50%;
+    rotate: 45deg;
+    pointer-events: none;
+    background: #996c35;
+}
+.disclosures .cued::after { background: #fff4ce; box-shadow: 0 0 .8rem .14rem #ee9b48; }
+.disclosures p {
+    grid-column: 2;
+    margin: 0;
+    font: 400 clamp(15px,1.11vw,24px)/1.5 var(--font-sans);
+    letter-spacing: .005em;
+    text-transform: none;
+    color: var(--paper-ink-2);
+    text-wrap: pretty;
+    max-width: 36em;
+}
+@media(prefers-reduced-motion:no-preference){
+    .disclosures li::after,.disclosures .index,.disclosures button {
+        transition: background .6s ease,box-shadow .72s ease,color .67s ease;
+    }
+    .disclosures li::before { transition: scale 1.64s cubic-bezier(.19,.51,.13,1),opacity .5s ease; }
+}
+@media(max-width:760px),(max-aspect-ratio: 4/5){
+    .night .how {
+        grid-template-columns: minmax(0,1fr);
+        grid-template-areas: "title" "dial" "stages";
+        padding-block: max(calc(var(--head,72px) + .5rem),9.8svh) 2.5rem;
+        background: radial-gradient(ellipse 84% 32% at 44% 32%,#202d3e8f,transparent),var(--join);
+    }
+    .how-head h2 { margin: 1.6svh 0 0; font-size: min(9vw,6.8svh); }
+    .night .how .sec-hud { display: none; }
+    .iris { width: min(76vw,34.7svh); margin: .5svh 0 2svh; }
+    .disclosures li { padding-block: max(9px,1.23svh); row-gap: .26em; grid-template-columns: 2.5rem minmax(0,1fr); }
+    .disclosures .index { font-size: 16px; padding-right: .78rem; }
+    .disclosures h3 { font-size: clamp(19px,5.3vw,28px); }
+    .disclosures p { font-size: clamp(14px,3.73vw,18px); line-height: 1.42; }
+}
+@media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
+    .night .how {
+        grid-template-columns: minmax(0,.86fr) minmax(0,1.14fr);
+        grid-template-areas: "title stages" "dial stages";
+        align-content: center;
+        align-items: center;
+        padding-block: 5.5svh;
+        background: radial-gradient(ellipse 50% 55% at 27% 54%,#1c293b94,transparent),var(--join);
+    }
+    .night .how .sec-hud { display: none; }
+    .night .how-head { justify-self: center; }
+    .how-head h2 { margin: 2svh 0 1svh; font-size: min(4.19vw,8.2svh); }
+    .iris { width: min(71svh,36vw); margin: 0; }
+    .disclosures { align-self: center; }
+    .disclosures li { grid-template-columns: 1.93rem auto; padding-block: clamp(7px,2svh,13px); row-gap: 2px; }
+    .disclosures .index { font-size: 15px; padding-right: .72rem; }
+    .disclosures h3 { font-size: clamp(16px,2.08vw,21px); }
+    .disclosures p { font-size: clamp(13px,1.69vw,17px); line-height: 1.36; }
+}

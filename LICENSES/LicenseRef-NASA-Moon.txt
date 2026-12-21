@@ -1,0 +1,9 @@
+NASA's Scientific Visualization Studio, Moon Phase and Libration, 2025.
+Source for site/luna.jpg
+https://svs.gsfc.nasa.gov/5415/
+
+The project claims no rights in this image. For the terms that apply to
+NASA images and third-party material, see NASA's media usage guidelines
+https://www.nasa.gov/nasa-brand-center/images-and-media/
+
+The image credit does not imply NASA endorsement of the project.

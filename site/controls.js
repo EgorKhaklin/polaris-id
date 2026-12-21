@@ -1,188 +1,261 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
+// Reflected light has a little inertia. Only the engraving and the
+// highlight move, leaving each interactive hit area where it was.
 (() => {
     'use strict';
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-    const active = new Map();
-    const EMPTY = 0, PLUS = 1, SOLID = 2;
-    const letters = window.Highlight && window.CSS?.highlights ? new Highlight() : null;
-    if (letters) CSS.highlights.set('control-fill', letters);
-    let frame = null;
-
-    function finish(button, filled) {
-        const state = active.get(button);
-        if (state) {
-            state.canvas.remove();
-            for (const { range } of state.label) letters.delete(range);
-            active.delete(button);
+    const still=matchMedia('(prefers-reduced-motion: reduce)');
+    const cast=new Map();
+    let frame=0,last=0;
+    const clamp=x=>Math.max(0,Math.min(1,x));
+    const coord=value=>({value,speed:0});
+    function advance(body,target,rate,dt){
+        const x=body.value-target;
+        const v=body.speed+x*rate;
+        const fade=Math.exp(-rate*dt);
+        body.value=target+(x+dt*v)*fade;
+        body.speed=(body.speed-dt*rate*v)*fade;
+        if(Math.abs(x)+Math.abs(body.speed)<.001) {
+            body.value=target;body.speed=0;
         }
-        button.classList.toggle('filled', filled);
-        button.classList.toggle('turned', filled);
+        return body.value;
+    }
+    function reset(){
+        cancelAnimationFrame(frame);
+        frame=last=0;
+        for(const [node] of cast){
+            for(const name of ['--spark-x','--spark-y','--spark','--press'])node.style.removeProperty(name);
+        }
+        cast.clear();
+    }
+    function tick(now){
+        frame=0;
+        const dt=last?Math.max(0,Math.min(.051,(now-last)*.001)):.017;
+        last=now;
+        let moving=false;
+        for(const [node,s] of cast) {
+            const hot=s.hot||now<s.afterglow;
+            const held=s.held||now<s.contact;
+            const light=advance(s.glow,hot?1:0,hot?13.2:7.64,dt);
+            const push=advance(s.depth,held?1:0,held?42:17,dt);
+            const x=advance(s.x,s.left,10.8,dt);
+            const y=advance(s.y,s.top,11.6,dt);
+            node.style.setProperty('--spark-x',(100*x).toFixed(2)+'%');
+            node.style.setProperty('--spark-y',(100*y).toFixed(2)+'%');
+            node.style.setProperty('--spark',light.toFixed(4));
+            node.style.setProperty('--press',push.toFixed(4));
+            if(!hot&&!light&&!push)cast.delete(node);
+            else if(now<s.afterglow||s.x.speed||s.y.speed||s.glow.speed||s.depth.speed)moving=true;
+        }
+        if(moving)frame=requestAnimationFrame(tick);
+        else last=0;
+    }
+    function update(node,e,hot,held){
+        if(still.matches||node.disabled&&hot)return;
+        let s=cast.get(node);
+        const bounds=node.getBoundingClientRect();
+        const left=e&&bounds.width?clamp((e.clientX-bounds.left)/bounds.width):.59;
+        const top=e&&bounds.height?clamp((e.clientY-bounds.top)/bounds.height):.42;
+        if(!s){
+            s={x:coord(held?left:left<.5?-.16:1.16),y:coord(.34),glow:coord(0),depth:coord(0),afterglow:0,contact:0};
+            cast.set(node,s);
+        }
+        if(held) {
+            const now=performance.now();
+            s.contact=now+74;
+            s.afterglow=now+150;
+        }
+        s.hot=hot;s.held=held;
+        s.left=hot?left:e?.pointerType==='touch'?s.left:left<.5?-.08:1.08;
+        s.top=top;
+        if(!frame)frame=requestAnimationFrame(tick);
+    }
+    const buttons=document.querySelectorAll('.btn,.copy,.seg button,.scenarios button,.menu-btn,.menu-close,.pager-btn,#enter');
+    for(const node of buttons) {
+        let hovering=false;
+        const move=e=>{
+            if(e.pointerType==='touch')return;
+            hovering=true;update(node,e,true,!!e.buttons);
+        };
+        const leave=e=>{hovering=false;update(node,e,false,false);};
+        node.addEventListener('pointerenter',move);
+        node.addEventListener('pointermove',move);
+        node.addEventListener('pointerdown',e=>update(node,e,true,true));
+        node.addEventListener('pointerup',e=>update(node,e,hovering,false));
+        node.addEventListener('pointerleave',leave);
+        node.addEventListener('pointercancel',leave);
+        node.addEventListener('focus',()=>{if(node.matches(':focus-visible'))update(node,null,true,false);});
+        node.addEventListener('blur',()=>{if(!hovering)update(node,null,false,false);});
+        node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')update(node,null,true,true);});
+        node.addEventListener('keyup',e=>{if(e.key==='Enter'||e.key===' ')update(node,null,true,false);});
+    }
+    still.addEventListener('change',reset);
+    window.addEventListener('pagehide',reset);
+    document.addEventListener('visibilitychange',reset);
+
+    // One north star for the whole chart. Measurements change with the
+    // type and viewport, never with the reflection or during the glide.
+    const chart=document.querySelector('#top .nav');
+    if(chart&&window.ResizeObserver&&window.MutationObserver) {
+        const links=Array.from(chart.querySelectorAll('a'));
+        const marker=document.createElement('i');
+        marker.className='north';
+        marker.setAttribute('aria-hidden','true');
+        chart.append(marker);
+        let pointed=null,focused=null;
+        const centres=new Map();
+        function trace() {
+            const link=focused||pointed||links.find(el=>el.hasAttribute('aria-current'));
+            if(link&&centres.has(link))marker.style.setProperty('--north',centres.get(link)+'px');
+            marker.classList.toggle('guiding',!!link);
+        }
+        const measure=new ResizeObserver(()=>{
+            if(!chart.offsetWidth)return;
+            for(const link of links)centres.set(link,link.offsetLeft+.5*link.offsetWidth);
+            trace();
+        });
+        measure.observe(chart);
+        new MutationObserver(trace).observe(chart,{subtree:true,attributes:true,attributeFilter:['aria-current']});
+        for(const link of links) {
+            measure.observe(link);
+            link.addEventListener('pointerenter',e=>{
+                if(e.pointerType!=='touch'){pointed=link;trace();}
+            });
+            link.addEventListener('focus',()=>{
+                focused=link.matches(':focus-visible')?link:null;
+                trace();
+            });
+            link.addEventListener('blur',()=>{focused=null;trace();});
+        }
+        chart.addEventListener('pointerleave',()=>{pointed=null;trace();});
+        chart.classList.add('mapped');
     }
 
-    function create(button, filled) {
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return null;
-        canvas.className = 'control-dust';
-        canvas.setAttribute('aria-hidden', 'true');
-        button.append(canvas);
-
-        const rect = canvas.getBoundingClientRect();
-        const scale = window.devicePixelRatio || 1;
-        canvas.width = Math.round(rect.width * scale);
-        canvas.height = Math.round(rect.height * scale);
-        const size = Math.max(4, Math.round(6 * scale));
-        const cells = [];
-        for (let y = 0; y < canvas.height; y += size) {
-            for (let x = 0; x < canvas.width; x += size) {
-                cells.push({ x, y, noise: Math.random(), phase: filled ? SOLID : EMPTY });
-            }
+    // One piece of brass travels under all the engravings. Reveal only the
+    // portion of the dark ink directly over it, including during reversals.
+    // Read sizes only when the group changes size, never inside the spring.
+    function selector(group) {
+        const choices=[...group.querySelectorAll('button')];
+        const edge=coord(0),width=coord(0);
+        let previous=0,frame=0,bounds=[],destination;
+        for(const button of choices) {
+            const cover=document.createElement('span');
+            cover.setAttribute('aria-hidden','true');
+            cover.className='inlay';
+            cover.dataset.ink=button.textContent;
+            button.append(cover);
         }
-        function cellAt(box) {
-            const col = Math.floor((box.left + box.width / 2 - rect.left) * scale / size);
-            const row = Math.floor((box.top + box.height / 2 - rect.top) * scale / size);
-            return cells[row * Math.ceil(canvas.width / size) + col];
+        function draw() {
+            group.style.setProperty('--edge-x',edge.value.toFixed(3)+'px');
+            group.style.setProperty('--band',width.value.toFixed(3)+'px');
         }
-        const arrow = button.querySelector('.btn-arrow, .turn');
-        const pivot = arrow && cellAt(arrow.getBoundingClientRect());
-        // Measure actual typeset letters, including wrapped rows. Highlighting the
-        // existing text keeps kerning, accessible names and line breaks intact.
-        const label = [];
-        if (letters) {
-            const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
-            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-                if (arrow?.contains(node)) continue;
-                for (let i = 0; i < node.length; i++) {
-                    if (!node.data[i].trim()) continue;
-                    const range = new Range();
-                    range.setStart(node, i);
-                    range.setEnd(node, i + 1);
-                    const cell = cellAt(range.getBoundingClientRect());
-                    if (cell) label.push({ range, cell });
-                }
-            }
+        function finish() {
+            cancelAnimationFrame(frame);
+            frame=previous=0;
+            if(!destination)return;
+            edge.value=destination.x;
+            width.value=destination.width;
+            edge.speed=width.speed=0;
+            draw();
         }
-        return { canvas, ctx, label, scale, size, cells, pivot };
+        function move(now) {
+            const dt=previous?Math.min(.08,Math.max(0,(now-previous)*.001)):.012;
+            previous=now;
+            advance(edge,destination.x,13.5,dt);
+            advance(width,destination.width,13.5,dt);
+            draw();
+            if(edge.speed||width.speed) frame=requestAnimationFrame(move);
+            else finish();
+        }
+        function choose() {
+            const i=choices.findIndex(button=>button.getAttribute('aria-pressed')==='true');
+            if(!bounds[i]||destination===bounds[i])return;
+            destination=bounds[i];
+            if(still.matches||document.hidden||!group.classList.contains('sliding'))finish();
+            else if(!frame)frame=requestAnimationFrame(move);
+        }
+        function measure() {
+            const rects=choices.map(button=>button.getBoundingClientRect());
+            if(!rects[0].width)return;
+            bounds=rects.map(r=>({x:r.left-rects[0].left,width:r.width}));
+            choices.forEach((button,i)=>button.style.setProperty('--origin',bounds[i].x+'px'));
+            choose();
+            finish();
+            group.classList.add('sliding');
+        }
+        const observer=new MutationObserver(choose);
+        observer.observe(group,{subtree:true,attributes:true,attributeFilter:['aria-pressed']});
+        const sizes=new ResizeObserver(measure);
+        for(const button of choices)sizes.observe(button);
+        still.addEventListener('change',finish);
+        document.addEventListener('visibilitychange',finish);
+        measure();
+    }
+    if(window.ResizeObserver&&window.MutationObserver&&CSS.supports('clip-path','inset(0)')) {
+        document.querySelectorAll('.seg,.scenarios').forEach(selector);
     }
 
-    // Only schedule unfinished cells. Reversals keep the exact visible pattern.
-    function animate(button, fill, event) {
-        if (button.matches(':focus-visible')) return finish(button, false);
-        if (reduced.matches) return finish(button, fill);
-        const filled = button.classList.contains('filled');
-        if (!active.has(button) && filled === fill) return;
-        const state = active.get(button) || create(button, filled);
-        if (!state) return finish(button, fill);
-        const { canvas, size, scale, cells } = state;
-        const rect = canvas.getBoundingClientRect();
-        const cx = (event.clientX - rect.left) * scale;
-        const cy = (event.clientY - rect.top) * scale;
-        const target = fill ? SOLID : EMPTY;
-        let near = Infinity, far = 0, count = 0;
-        for (const cell of cells) {
-            if (cell.phase === target) continue;
-            cell.distance = Math.hypot(cell.x + size / 2 - cx, cell.y + size / 2 - cy)
-                + cell.noise * size * 1.35;
-            near = Math.min(near, cell.distance);
-            far = Math.max(far, cell.distance);
-            count++;
+    // Where the browser can interpolate ::details-content, let the
+    // native named group do the work. Other engines need both rows
+    // paintable while one opens and the previous one folds away.
+    const group=document.querySelector('.acc');
+    if(!group || !Element.prototype.animate ||
+        CSS.supports('selector(details::details-content) and (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete)')) return;
+    const rows=[...group.querySelectorAll('details')];
+    const moving=new Map();
+    function settle(row,show){
+        const active=moving.get(row);
+        if(active) {
+            active.size.cancel();
+            active.text.cancel();
+            moving.delete(row);
         }
-        active.set(button, state);
-        if (!count) return finish(button, fill);
-        const duration = 450 * Math.sqrt(count / cells.length);
-        const band = Math.min(72, duration * .3, 450 * size * 5 / Math.max(size, far));
-        for (const cell of cells) {
-            cell.from = cell.phase;
-            if (cell.from === target) continue;
-            const offset = fill ? cell.distance - near : far - cell.distance;
-            cell.start = offset / (far - near || 1) * (duration - band);
-            cell.end = cell.start + band;
-            if (fill && offset < size * 1.6) cell.start = 0;
-            if (cell.from === PLUS) cell.end = Math.min(cell.end, band * (.4 + .6 * cell.noise));
-        }
-        state.target = target;
-        state.start = performance.now();
-        button.classList.remove('filled');
-        paint(button, state, 0);
-        if (active.size && frame === null) frame = requestAnimationFrame(draw);
+        row.open=show;
+        row.firstElementChild.removeAttribute('aria-expanded');
+        row.lastElementChild.inert=false;
+        row.removeAttribute('data-closing');
+        row.removeAttribute('data-moving');
     }
-
-    function paint(button, state, time) {
-        const { ctx, canvas, label, cells, size, scale, pivot, target } = state;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        const stroke = Math.max(1, Math.round(scale));
-        const mid = Math.round((size - stroke) / 2);
-        ctx.fillStyle = getComputedStyle(canvas).color;
-        let pending = false;
-        for (const cell of cells) {
-            const { x, y, from, start, end } = cell;
-            if (from === target || time >= end) cell.phase = target;
-            else {
-                pending = true;
-                cell.phase = time >= start && (time > 0 || target === SOLID) ? PLUS : from;
-            }
-            if (cell.phase === SOLID) {
-                ctx.fillRect(x, y, size, size);
-            } else if (cell.phase === PLUS) {
-                const arm = Math.max(1, Math.round(scale * (1 + cell.noise)));
-                ctx.fillRect(x + mid - arm, y + mid, stroke + 2 * arm, stroke);
-                ctx.fillRect(x + mid, y + mid - arm, stroke, stroke + 2 * arm);
-            }
-        }
-        if (!pending || !canvas.isConnected) return finish(button, target === SOLID);
-
-        for (const { range, cell } of label) {
-            if (cell.phase === SOLID) {
-                if (!letters.has(range)) letters.add(range);
-            } else if (letters.has(range)) letters.delete(range);
-        }
-        if (pivot) button.classList.toggle('turned', pivot.phase === SOLID);
+    function change(row,show){
+        const active=moving.get(row);
+        if((active?.show??row.open)===show)return;
+        if(still.matches)return settle(row,show);
+        const label=row.firstElementChild,copy=row.lastElementChild;
+        const current=row.getBoundingClientRect().height;
+        const alpha=row.open?Number(getComputedStyle(copy).opacity):0;
+        const y=row.open?getComputedStyle(copy).transform:'translateY(-7px)';
+        settle(row,true);
+        row.toggleAttribute('data-closing',!show);
+        row.setAttribute('data-moving','');
+        copy.inert=!show;
+        label.setAttribute('aria-expanded',String(show));
+        const style=getComputedStyle(row);
+        const low=label.getBoundingClientRect().height+parseFloat(style.borderTopWidth)+parseFloat(style.borderBottomWidth);
+        const high=low+copy.getBoundingClientRect().height+parseFloat(getComputedStyle(copy).marginBottom);
+        const target=show?high:low;
+        const amount=clamp(Math.abs(target-current)/Math.max(1,high-low));
+        const duration=260+600*Math.sqrt(amount);
+        const size=row.animate([{height:current+'px'},{height:target+'px'}],{
+            duration,easing:'cubic-bezier(.28,.015,.19,1)',fill:'both'
+        });
+        const text=copy.animate([{opacity:alpha,transform:y},
+            {opacity:show?1:0,transform:show?'none':'translateY(-7px)'}],{
+            duration:duration*(show?.74:.46),delay:show&&alpha<.01?duration*.12:0,
+            easing:show?'ease-out':'ease-in',fill:'both'
+        });
+        moving.set(row,{size,text,show});
+        size.onfinish=()=>{if(moving.get(row)?.size===size)settle(row,show);};
     }
-
-    function draw(now) {
-        frame = null;
-        for (const [button, state] of active) paint(button, state, Math.max(0, now - state.start));
-        if (active.size) frame = requestAnimationFrame(draw);
+    for(const row of rows){
+        row.removeAttribute('name');
+        row.firstElementChild.addEventListener('click',e=>{
+            if(e.defaultPrevented)return;
+            e.preventDefault();
+            const show=!(moving.get(row)?.show??row.open);
+            for(const other of rows)change(other,other===row&&show);
+        });
     }
-
-    document.querySelectorAll('.btn, .copy, .seg button').forEach(button => {
-        if (button.matches('.pager-btn')) {
-            const arrow = document.createElement('span');
-            arrow.className = 'turn';
-            arrow.textContent = button.textContent;
-            button.replaceChildren(arrow);
-        }
-        let hovering = false;
-        button.addEventListener('pointerdown', event => {
-            if (event.pointerType !== 'touch') return;
-            hovering = false;
-            finish(button, false);
-            button.classList.add('pressed');
-        });
-        button.addEventListener('pointerup', () => button.classList.remove('pressed'));
-        button.addEventListener('pointerenter', event => {
-            if (event.pointerType === 'touch') return;
-            hovering = true;
-            animate(button, true, event);
-        });
-        button.addEventListener('pointerleave', event => {
-            button.classList.remove('pressed');
-            if (event.pointerType === 'touch') return;
-            hovering = false;
-            animate(button, false, event);
-        });
-        button.addEventListener('pointercancel', () => {
-            button.classList.remove('pressed');
-            hovering = false;
-            finish(button, false);
-        });
-        button.addEventListener('focus', () => {
-            if (button.matches(':focus-visible')) finish(button, false);
-        });
-        button.addEventListener('blur', () => {
-            if (!active.has(button)) finish(button, hovering);
-        });
-        reduced.addEventListener('change', () => finish(button, hovering));
+    still.addEventListener('change',()=>{
+        if(still.matches)for(const [row,{show}] of moving)settle(row,show);
     });
 })();

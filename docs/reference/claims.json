@@ -481,7 +481,7 @@
     {
       "id": "site-six-wallets-description",
       "kind": "statement",
-      "claim": "Eight wallets written by others presented to Polaris, unmodified, and were accepted.",
+      "claim": "In testing, Polaris accepted credentials from eight independently built wallets without any changes to those wallets.",
       "surfaces": [
         "site/index.html"
       ],
@@ -554,7 +554,7 @@
     {
       "id": "site-openid-certified-caption",
       "kind": "statement",
-      "claim": "OpenID Certified mark: polaris-oid4vp 1.0.0rc7 is OpenID Certified to the OpenID4VP 1.0 + HAIP 1.0 Verifier profile for SD-JWT VC",
+      "claim": "OpenID Certified polaris-oid4vp 1.0.0rc7 OpenID4VP 1.0 + HAIP 1.0 Verifier profile for SD-JWT VC",
       "surfaces": [
         "site/index.html"
       ],
@@ -562,7 +562,7 @@
         "file:docs/reference/SPEC-COMPLIANCE.md",
         "url:https://openid.net/certification/certified-oid4vp-haip-final/"
       ],
-      "reproduce": "The mark on site/index.html links to https://openid.net/certification/certified-oid4vp-haip-final/ and its text alternative is this sentence; the listing names Egor Khaklin, polaris-oid4vp 1.0.0rc7, 24-Sep-2026, under OID4VP-1.0+HAIP-1.0 Verifier, sd_jwt_vc, direct_post.jwt."
+      "reproduce": "The mark on site/index.html links to https://openid.net/certification/certified-oid4vp-haip-final/ and names the implementation and profile beside its text alternative. The listing names Egor Khaklin, polaris-oid4vp 1.0.0rc7, 24-Sep-2026, under OID4VP-1.0+HAIP-1.0 Verifier, sd_jwt_vc, direct_post.jwt."
     },
     {
       "id": "openid-certified-3e",
@@ -669,7 +669,7 @@
     {
       "id": "site-offline-check",
       "kind": "statement",
-      "claim": "The signatures are checked against public keys. No call home.",
+      "claim": "Check the issuer’s signature anywhere, even without a connection.",
       "surfaces": [
         "site/index.html"
       ],
@@ -682,7 +682,7 @@
     {
       "id": "site-zk-hold",
       "kind": "statement",
-      "claim": "The check keeps no identifier of the credential it checked.",
+      "claim": "The verifier checks the proof without keeping a credential ID.",
       "surfaces": [
         "site/index.html"
       ],
@@ -695,7 +695,7 @@
     {
       "id": "site-status-assertion",
       "kind": "statement",
-      "claim": "Answered live, or by a short-lived signed status.",
+      "claim": "It can check revocation live or use a short-lived signed status report.",
       "surfaces": [
         "site/index.html"
       ],
@@ -708,7 +708,7 @@
     {
       "id": "site-migration-two-signatures",
       "kind": "statement",
-      "claim": "A new algorithm arrives by audited migration: two signatures, never none.",
+      "claim": "When the issuer changes algorithms, the old and new signatures can travel together.",
       "surfaces": [
         "site/index.html"
       ],
@@ -721,7 +721,7 @@
     {
       "id": "site-refusal-tests-run-elsewhere",
       "kind": "statement",
-      "claim": "Other projects run them in their own pipelines.",
+      "claim": "The OpenWallet Foundation’s Multipaz runs 15 tests based on these examples.",
       "surfaces": [
         "site/index.html"
       ],
@@ -732,12 +732,12 @@
         "url:https://github.com/openwallet-foundation-labs/identity-common-ts/pull/455",
         "url:https://github.com/openeudi/openid4vp/pull/82"
       ],
-      "reproduce": "The Use section of lab/EXTERNAL-NOUNS.md names each project that merged Polaris's refusal tests into its own CI, with the pull request and its merge date."
+      "reproduce": "The Use section of lab/EXTERNAL-NOUNS.md identifies the 15 Multipaz cases and links to PR 2124 and a successful run."
     },
     {
       "id": "site-mdoc-experimental",
       "kind": "statement",
-      "claim": "In an experimental mode, Polaris reads a mobile driver's license from a phone and checks every signature on it.",
+      "claim": "In an experimental mode, Polaris reads a driver’s license from a phone and checks each signature.",
       "surfaces": [
         "site/index.html"
       ],
@@ -752,7 +752,7 @@
     {
       "id": "site-duress-second-code",
       "kind": "statement",
-      "claim": "A second code, quietly on the record.",
+      "claim": "A second PIN records a duress signal. The reader sees the same response.",
       "surfaces": [
         "site/index.html"
       ],
@@ -766,7 +766,7 @@
     {
       "id": "site-signed-ml-dsa-65",
       "kind": "statement",
-      "claim": "Signed with ML-DSA-65 today.",
+      "claim": "The issuer signs your credential with ML-DSA-65.",
       "surfaces": [
         "site/index.html"
       ],
@@ -780,7 +780,7 @@
     {
       "id": "site-grant-for-a-program",
       "kind": "statement",
-      "claim": "a program that acts for a person carries that person's signed, limited grant",
+      "claim": "When software acts on your behalf, it carries a signed grant that sets the limits of your permission.",
       "surfaces": [
         "site/index.html"
       ],

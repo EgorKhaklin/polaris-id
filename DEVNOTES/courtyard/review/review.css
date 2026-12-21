@@ -1,0 +1,57 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 Egor Khaklin and the Polaris contributors */
+@font-face {font-family:Cinzel;src:url('/fonts/cinzel.6eb9f004.woff2')}
+@font-face {font-family:Inter;src:url('/fonts/inter.ce552fd9.woff2')}
+* {box-sizing:border-box}
+body {
+    margin:0;
+    font:15px/1.6 Inter,sans-serif;
+    background:radial-gradient(ellipse at 77% 32%,#20304b50,transparent 58%),
+        radial-gradient(ellipse at 24% 64%,#39231459,transparent 51%),#07080b;
+    color:#fff2e1;
+    color-scheme:dark;
+}
+main {margin:auto; width:min(92vw,1250px);min-height:100vh;display:grid;grid-template-columns:min(28vw,326px) minmax(0,1fr);gap:4vw;align-items:center}
+.logo {display:flex;gap:.8em;align-items:center;font:600 17px Cinzel,serif;letter-spacing:.22em;color:#eec78c}
+h1 {font:500 clamp(24px,2.1vw,34px)/1.14 Cinzel,serif;margin:1.6em 0 .64em}
+p {color:#d0c8bf}
+.detail {font-size:12px;color:#aa9f92;margin-top:2em}
+.options {display:grid;gap:16px;margin:29px 0 16px}
+label {font-size:12px;letter-spacing:.14em;color:#d7b87e;text-transform:uppercase}
+button,select,a {
+    box-sizing:border-box;
+    font:500 14px/1.5 Inter,sans-serif;
+    color:#fff3e1;
+    background:#100f10;
+    cursor:pointer;
+    text-decoration:none;
+    border:1px solid #d8b9824f;
+    padding:10px 12px;
+    min-height:44px;
+    border-radius:4px;
+}
+select {width:100%;margin:6px 0 0}
+.actions {display:flex;gap:8px;flex-wrap:wrap}
+.actions > * {flex:auto;text-align:center}
+a {background:#ddbd8b;color:#191007}
+:is(button,select,a):is(:hover,:focus-visible),button[aria-pressed=true] {border-color:#ffe3aa;box-shadow:0 0 20px #eabd6929}
+#display {position:relative;min-width:0;height:100vh;height:100dvh;min-height:380px;overflow:clip}
+.phone {
+    position:absolute;
+    top:50%;
+    left:50%;
+    transform-origin:center;
+    border-radius:38px;
+    padding:9px;
+    background:linear-gradient(117deg,#3e3932,#0d0c0c 28%,#443b32 67%,#181919);
+    box-shadow:0 0 0 1px #a18a68,0 0 0 4px #040406,0 25px 80px #0009;
+}
+iframe {display:block;border:0;border-radius:30px;box-shadow:0 0 0 3px #06070a;background:#08080a}
+@media(max-width:810px), (max-height:540px) {
+    main {display:flex;flex-direction:column;gap:0}
+    aside {width:100%;padding-top:8px}
+    .logo,.notes,.detail,h1 {display:none}
+    .options {grid-template-columns:1fr 1fr;gap:10px;margin:0 0 6px}
+    select,a,button {padding:6px;font-size:13px}
+    #display {width:100%;height:calc(100dvh - 140px)}
+}

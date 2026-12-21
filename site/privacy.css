@@ -1,25 +1,58 @@
-/* The styles for privacy.html, kept out of the page so the site's Content-Security-Policy
-   (site/_headers) can refuse inline styles. The palette lives in tokens.css; the fonts are
-   the files in fonts/ that bp.css declares, declared again here because this page does not
-   load bp.css. The type is the landing page's: JetBrains Mono in capitals for the text,
-   Cinzel 600 in capitals for the headings. */
-@font-face { font-family: "Cinzel"; src: url("/fonts/cinzel.6eb9f004.woff2") format("woff2");
-             font-weight: 400 900; font-display: swap; }
-@font-face { font-family: "JetBrains Mono"; src: url("/fonts/jetbrains-mono.0c051e48.woff2") format("woff2");
-             font-weight: 400; font-display: swap; }
-* { box-sizing: border-box; }
-html, body { margin: 0; }
-body { color: var(--nave-ink-2); font: 400 14px/1.75 var(--font-mono); text-transform: uppercase; letter-spacing: 0.06em;
-       -webkit-font-smoothing: antialiased;
-       background: var(--nave-ground); }
-main { max-width: 640px; margin: 0 auto; padding: 64px 16px; }
-h1 { font: 600 28px/1.15 var(--font-display); letter-spacing: -0.01em; color: var(--nave-ink); margin: 0 0 24px; }
-h2 { font: 600 19px/1.2 var(--font-display); letter-spacing: 0; color: var(--nave-ink); margin: 32px 0 8px; }
-p { margin: 0 0 12px; }
-a { color: var(--gold); }
-a:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
-.foot { margin: 40px 0 0; font-size: 13px; }
-/* every link a 44 px target: the one on its own line by its box, the one inside a sentence by padding
-   that its negative margin takes back, so the line keeps its height */
-.foot a { display: inline-flex; align-items: center; min-height: 44px; }
-p:not(.foot) a { display: inline-block; padding-block: 9px; margin-block: -9px; }
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 Egor Khaklin and the Polaris contributors */
+.notice .setting {
+    position: fixed;
+    height: 100lvh;
+    mask-image: linear-gradient(90deg,transparent 4%,#0004 39%,#000 72%);
+}
+.notice .setting img { object-position: 75% 54%; }
+.notice .setting::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: linear-gradient(#07080b70,transparent 24%,transparent 74%,#07080b88),
+        linear-gradient(90deg,#07080bc2 37%,transparent 72%);
+}
+.notice main {
+    position: relative;
+    padding: clamp(2.5rem,7svh,7rem) var(--gutter) 4.5rem;
+    width: min(65vw,calc(42em + var(--gutter) * 2));
+}
+.notice h1 { margin-bottom: .4em; }
+.notice p:not(.tag) {
+    color: #e5dfd4;
+    font-size: max(16px,1em);
+    line-height: 1.76;
+    max-width: 66ch;
+    margin: .7em 0 0;
+    text-wrap: pretty;
+}
+.notice strong { color: var(--nave-ink); font-weight: 550; }
+.notice a:not(.btn,.brand,.top-link) { color: var(--gold); overflow-wrap: anywhere; }
+.notice h2 {
+    font: 500 clamp(22px,1.89vw,40px)/1.22 var(--font-display);
+    letter-spacing: -.015em;
+    margin: 1.8em 0 .6em;
+    text-wrap: balance;
+}
+.notice h2::before {
+    display: block;
+    content: "";
+    width: 100%;
+    height: 1px;
+    margin-bottom: 1.16em;
+    background: linear-gradient(90deg,#e3aa5394,transparent);
+}
+.notice .folio-links { margin-top: 2.2rem; border-top: 1px solid var(--edge); padding-top: 1rem; }
+@media(max-width:900px),(max-aspect-ratio:9/10) {
+    .notice .setting {
+        position: absolute;
+        height: min(78svh,111vw);
+        mask-image: linear-gradient(#000 3% 42%,transparent);
+    }
+    .notice .setting img { object-position: 85% 45%; }
+    .notice .setting::before { background: linear-gradient(0deg,#07080b8e,transparent 61%); }
+    .notice main { width: 100%; max-width: 42rem; margin: auto; padding-top: max(6rem,min(28svh,38vw)); }
+    .notice h1 { font-size: min(9.88vw,4.3rem); }
+}

@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0
+     Copyright 2026 Egor Khaklin and the Polaris contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Polaris ID · Print master</title>
+<style>
+@font-face {font-family:Cinzel;src:url("/fonts/cinzel.6eb9f004.woff2");font-weight:400 900}
+@font-face {font-family:"JetBrains Mono";src:url("/fonts/jetbrains-mono.0c051e48.woff2");font-weight:100 900}
+#object {width:1920px;height:1296px}
+</style>
+</head>
+<body>
+<canvas id="object"></canvas>
+<script src="/scene.js"></script>
+<script src="/foil.js"></script>
+<script src="/laminate.js"></script>
+<script src="/art/artwork.js"></script>
+<script>
+'use strict';
+// Expose the card once at 3840 pixels, with a transparent background.
+// This image travels inside the standalone studio so it too works offline.
+window.printMaster=async function(){
+    const surface=document.getElementById('object');
+    const card=window.polarisLaminator(surface);
+    if(!await card.prime())throw Error('Could not light PC-0001');
+    await new Promise(requestAnimationFrame);
+    card.render(7.92,w=>[.559,.098,.091,.49,.504,w*.909,0],null,[.29,-.34]);
+    return surface.toDataURL('image/webp',.989);
+};
+</script>
+</body>
+</html>
