@@ -4,7 +4,7 @@
 #
 #    pip-compile --allow-unsafe --generate-hashes --no-emit-index-url --output-file=requirements-pqc.txt --strip-extras requirements-pqc.in
 #
-liboqs-python==0.16.0.2 \
-    --hash=sha256:7ab4dee5f84536417a8d0ff0c37238ef440ce22cd8f62d3236370320894c92e7 \
-    --hash=sha256:8e80da56cd409600a8366c5cf5099acd08eea4c031e4af225b63ba0c53433d76
+liboqs-python==0.17.0 \
+    --hash=sha256:0d425ddd82edf8e11c2924004cd29bf3dae7d336046126f1003af53c28e28b14 \
+    --hash=sha256:1a640bdc77ebd8a8bf164b01e4412a19c1a1edaf8011213a5278444031c131fe
     # via -r requirements-pqc.in
