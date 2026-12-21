@@ -11,11 +11,6 @@ from urllib.parse import unquote, urlsplit
 
 SITE = Path(os.getenv("POLARIS_SITE", ".")).resolve()
 STUDIO = Path(__file__).resolve().parent / "review"
-HEADERS = dict(
-    line.strip().split(": ", 1)
-    for line in (SITE / "_headers").read_text().split("/*\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    if line.startswith("  ")
-)
 RELOAD = b"""
 const rev=document.currentScript.dataset.rev;
 let pending;
@@ -32,13 +27,55 @@ check();
 """
 
 
-def revision():
-    return str(max(p.stat().st_mtime_ns for p in SITE.rglob("*") if p.is_file()))
+CUTS = (
+    "wide.mp4", "tall.mp4", "square.mp4", "scope.mp4", "premiere.mp4", "phone.mp4",
+    "Vigil.flac", "Vigil.mp3", "Polaris-Previews.zip", "studio.html",
+)
+VIEWER = {
+    "__phone": STUDIO / "phone.html",
+    "__review.css": STUDIO / "review.css",
+    "__review.js": STUDIO / "review.js",
+}
+
+
+def headers_for_site(site):
+    return dict(
+        line.strip().split(": ", 1)
+        for line in (site / "_headers").read_text().split("/*\n", 1)[1].split("\n\n", 1)[0].splitlines()
+        if line.startswith("  ")
+    )
+
+
+def catalog(site):
+    """Choose every servable path from the local tree before handling URLs."""
+    assets = {}
+    newest = 0
+    for path in site.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            modified = path.stat().st_mtime_ns
+        except FileNotFoundError:
+            continue  # an editor replaced the file while we were scanning
+        newest = max(newest, modified)
+        assets[path.relative_to(site).as_posix()] = path
+    for name in ("privacy", "contact"):
+        if name + ".html" in assets:
+            assets[name] = assets[name + ".html"]
+    return assets, f"{newest}-{len(assets)}"
+
+
+def lookup(assets, name):
+    """The request is only a lookup key. The catalog supplies the file."""
+    page = assets.get(name or "index.html")
+    if page is None or page.is_symlink() or not page.is_file():
+        return assets["404.html"], 404
+    return page, 200
 
 
 def interval(value, size):
     """Return [start, end) for the browser's single range or None for a full response."""
-    match = re.fullmatch(r"bytes=(\d*)-(\d*)", value)
+    match = re.fullmatch(r"bytes=([0-9]{0,19})-([0-9]{0,19})", value)
     if not match or not any(match.groups()):
         return None
     left, right = match.groups()
@@ -55,12 +92,14 @@ class Preview(BaseHTTPRequestHandler):
 
     def headers_for(self, code, mime, length, region=None):
         self.send_response(code)
+        if not re.fullmatch(r"[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+(?:; charset=utf-8)?", mime):
+            mime = "application/octet-stream"
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(length))
         self.send_header("Accept-Ranges", "bytes")
         if region:
             self.send_header("Content-Range", region)
-        for key, value in HEADERS.items():
+        for key, value in self.server.policy.items():
             # Only the optional loopback review server can frame its own
             # pages. Both the normal preview and site/_headers keep DENY.
             if self.server.review:
@@ -78,37 +117,32 @@ class Preview(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def serve(self):
-        name = unquote(urlsplit(self.path).path).lstrip("/") or "index.html"
-        # The optional screening room lives outside the deployable tree.
-        # Expose only finished prints, never source plates or working files.
-        if self.server.screening and name.startswith("__cut/"):
-            filename = name[6:]
-            if filename in {
-                "wide.mp4", "tall.mp4", "square.mp4", "scope.mp4", "premiere.mp4", "phone.mp4",
-                "Vigil.flac", "Vigil.mp3", "Polaris-Previews.zip", "studio.html",
-            }:
-                file = (self.server.screening / filename).resolve()
-                if file.parent == self.server.screening and file.is_file():
-                    return self.stream(file, 200)
+        name = unquote(urlsplit(self.path).path).lstrip("/")
+        # Resolve names only against known files. The screening directory
+        # can also contain sources and unfinished renders.
+        if self.server.cuts and name.startswith("__cut/"):
+            film = self.server.cuts.get(name)
+            if film and not film.is_symlink() and film.is_file():
+                return self.stream(film, 200)
             return self.send(b"Preview unavailable.", "text/plain", 404)
-        if self.server.review and name in ("__phone", "__review.css", "__review.js"):
-            filename = {"__phone": "phone.html", "__review.css": "review.css", "__review.js": "review.js"}[name]
-            return self.send((STUDIO / filename).read_bytes(), mimetypes.guess_type(filename)[0])
+        if self.server.review and name in VIEWER:
+            page = VIEWER[name]
+            mime = "text/html" if page.suffix == ".html" else (
+                "text/css" if page.suffix == ".css" else "text/javascript"
+            )
+            return self.send(page.read_bytes(), mime)
         if self.server.reload:
             if name == "__revision":
-                return self.send(revision().encode(), "text/plain")
+                self.server.catalog = catalog(SITE)
+                return self.send(self.server.catalog[1].encode(), "text/plain")
             if name == "__reload.js":
                 return self.send(RELOAD, "text/javascript")
-        if name in ("privacy", "contact"):
-            name += ".html"
-        file = (SITE / name).resolve()
-        code = 200
-        if SITE not in file.parents or not file.is_file():
-            file, code = SITE / "404.html", 404
+        files, revision = self.server.catalog
+        file, code = lookup(files, name)
         if file.suffix == ".html":
             data = file.read_bytes()
             if self.server.reload:
-                tag = f'<script src="/__reload.js" data-rev="{revision()}" defer></script>'
+                tag = f'<script src="/__reload.js" data-rev="{revision}" defer></script>'
                 data = data.replace(b"</head>", tag.encode() + b"</head>")
             return self.send(data, "text/html; charset=utf-8", code)
         return self.stream(file, code)
@@ -152,6 +186,11 @@ if __name__ == "__main__":
     with ThreadingHTTPServer(("127.0.0.1", args.port), Preview) as server:
         server.reload = args.reload
         server.review = args.review
-        server.screening = args.screening.resolve() if args.screening else None
+        server.policy = headers_for_site(SITE)
+        server.catalog = catalog(SITE)
+        server.cuts = {}
+        if args.screening:
+            screen = args.screening.resolve()
+            server.cuts = {"__cut/" + title: screen / title for title in CUTS}
         print(f"http://127.0.0.1:{args.port}/" + ("__phone" if args.review else "?doors"), flush=True)
         server.serve_forever()

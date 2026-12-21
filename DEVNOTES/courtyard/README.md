@@ -18,6 +18,9 @@ tools="$PWD/DEVNOTES/courtyard"
 mkdir -p "$POLARIS_SET" "$POLARIS_ART_OUT"
 ```
 
+To check the preview catalog, page aliases and media ranges, run
+`python3 "$tools/preview_test.py"` with the variables above.
+
 ## Door and artwork
 
 - `threshold.py` uses NumPy and `cwebp` to make a height map of the owl

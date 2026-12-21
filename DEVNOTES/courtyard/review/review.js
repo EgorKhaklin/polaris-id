@@ -8,6 +8,14 @@
     const sizes=document.querySelector('#sizes');
     const scene=document.querySelector('#scene');
     const visit=document.querySelector('#visit');
+    const scenes=[
+        ['/?doors','The doors'], ['/?intro','Full film'], ['/#hero','The card'],
+        ['/#what-we-do','What we do'], ['/#evidence','Test results'],
+        ['/#built-for','Built for'], ['/#how-it-works','How it works'],
+        ['/#reader','Reader'], ['/#close','Cloister'], ['/#credits','End credits'],
+        ['/contact','Contact'], ['/privacy','Privacy'], ['/404.html','Missing page']
+    ];
+    for(const [url,label] of scenes) scene.add(new Option(label,url));
     const params=new URLSearchParams(location.search);
     let horizontal=params.has('landscape');
     for(const [key,select] of [['size',sizes],['scene',scene]]) {
@@ -25,7 +33,11 @@
         frame.parentElement.style.transform='translate(-50%,-50%) scale('+scale+')';
     }
     function visitScene(){
-        visit.href=frame.src=scene.value;
+        // Both destinations come from the choices above. The URL and the
+        // form can only select a scene, never supply a new destination.
+        const [url]=scenes[scene.selectedIndex] || scenes[0];
+        visit.href=url;
+        frame.src=url;
     }
     sizes.addEventListener('change',fit);
     scene.addEventListener('change',visitScene);
