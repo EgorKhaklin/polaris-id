@@ -2,9 +2,10 @@
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 """Vigil. The original score for Polaris ID, in seconds and MIDI pitches."""
 
+import numpy as np
 import soundfile as sf
 
-from acoustics import RATE
+from acoustics import RATE, clock, ease, samples
 from seating import Orchestra, note
 
 SILVER=628800
@@ -185,9 +186,128 @@ def procession(o):
     o.key(35.408,'A5',2.324,-37.351,.31,.787,'harp')
 
 
+def lifting(o):
+    # Five layers rise from the card and settle again. The harp climbs with
+    # them and comes back down the same steps.
+    # The bow does not leave the string while the picture is dark.
+    o.desk(36.62,'D2',2.74,-32.6,.2,'cello',1.02,.5)
+    o.desk(37.08,'A3',2.31,-37.6,-.3,'violas',1.1,.62)
+    strings(o,38.52,3.61,['Bb2','F3','D4','C5','Bb2'],-31.4,1.02)
+    o.key(38.47,'Bb2',3.3,-31.2,-.12,.52)
+    rise=[(38.62,'Bb3'),(38.99,'D4'),(39.36,'F4'),(39.75,'A4'),(40.17,'C5')]
+    for i,(t,n) in enumerate(rise):
+        o.key(t,n,2.6,-29.8+i*.5,-.3+.16*i,.6,'harp')
+        o.course(t+.012,n,1.5,-34.2+i*.4,-.24,.58)
+    choir(o,40.06,[[(.92,'F4',.66,ASH),(.61,'G4',.74,HONEY),(1.34,'A4',.85,SILVER),(.83,'F4',.68,ASH)]],
+          -28.4,.06,.66,True)
+    strings(o,42.02,2.55,['G2','D3','Bb4','A4','G2'],-32.2,.94)
+    for i,(t,n) in enumerate([(42.14,'C5'),(42.5,'A4'),(42.88,'G4'),(43.27,'D4'),(43.68,'Bb3')]):
+        o.key(t,n,2.3,-30.6-i*.35,.34-.16*i,.6,'harp')
+    o.drum(43.7,'stone',-31.4,.04,-2.2,.42)
+    o.key(43.71,'G2',2.4,-30.4,-.08,.46)
+
+
+def reckoning(o):
+    # The dial. A dry pulse like a clock, then the blades draw together.
+    beat=.4664
+    for i in range(10):
+        t=45.02+i*beat
+        o.drum(t,'rim' if i%2 else 'grain',-37.4+i*.42,.2 if i%2 else -.2,-1.4+.2*(i%3),.3)
+    strings(o,44.93,2.7,['A2','E3','A4','G4','A2'],-31.8,.86)
+    motif(o,45.02,['A2','E3','G4','E4','A4',None,'G4'],-29.2,pan=-.27,speed=.92)
+    strings(o,47.46,2.26,['A2','E3','C#5','G4','E3'],-29.6,1.12)
+    for i,n in enumerate(['E4','G4','A4','C#5','E5']):
+        o.course(47.63+i*.335,n,1.1,-31.4+i*.75,-.3+.1*i,.52)
+    o.drum(48.63,'dark',-36.2,.2,-2.4,.5)
+    o.drum(48.95,'dark',-33.8,.12,-1.4,.5)
+    # The latch falls. Only the bell is left ringing.
+    o.drum(49.3,'rim',-25.6,.06,3.2,.44)
+    o.drum(49.302,'frame',-29.9,-.1,-1.2,.42)
+    o.toll(49.306,'A4',-35.4,.24)
+    o.key(49.31,'A2',1.9,-28.8,-.1,.5)
+
+
+def lights(o):
+    # Five windows, five notes, and the wall is lit.
+    steps=[(50.7,'C4'),(51.08,'F4'),(51.46,'G4'),(51.84,'A4'),(52.22,'C5')]
+    o.desk(50.28,'C3',2.2,-34.6,.24,'cello',.9,.46)
+    for i,(t,n) in enumerate(steps):
+        o.key(t,n,2.9,-26.9+i*.5,-.36+.18*i,.6)
+        o.key(t+.009,note(n)+12,2.5,-32.4+i*.5,-.36+.18*i,.7,'harp')
+        o.course(t+.014,n,1.4,-31.6+i*.45,-.28,.54)
+    timpani(o,52.31,-27.2,'F2')
+    strings(o,52.26,3.3,['F2','C4','A4','G4','C3','C5'],-27.6,.62)
+    choir(o,52.18,[[(.98,'A4',.76,SILVER),(.52,'G4',.78,HONEY),(.46,'A4',.83,COLD),(1.32,'C5',.93,COLD),
+                (.38,'Bb4',.76,COLD),(.62,'A4',.68,SILVER)]],-25.8,-.04,.62)
+    o.key(53.41,'F5',2.2,-32.2,.38,.66,'harp')
+    o.key(54.33,'E5',2.1,-34.1,.34,.68,'harp')
+
+
+def answer(o):
+    # The card is laid on the reader. One clear chord says yes. The next
+    # breath takes the third away and the floor drops.
+    o.desk(56.02,'D2',2.9,-32.2,.22,'cello',.92,.4)
+    o.desk(56.3,'A3',2.6,-36.2,-.3,'violas',.9,.5)
+    o.course(57.02,'A3',1.4,-30.2,-.28,.56)
+    o.drum(57.8,'brush',-33.2,.1,.4,.44)
+    o.key(57.81,'D3',1.5,-28.4,.04,.5)
+    o.course(58.38,'E4',.8,-30.6,-.28,.54)
+    strings(o,58.88,1.28,['D3','A3','F#4','A4','D3'],-28.2,.3)
+    for t,n,v in [(58.9,'D4',-26.4),(58.915,'F#4',-27.6),(58.93,'A4',-28.6),(58.95,'D5',-30.4)]:
+        o.key(t,n,1.9,v,.12,.56)
+    o.toll(58.91,'D4',-35.2,.4)
+    timpani(o,60.06,-25.4,'Bb1',True)
+    o.key(60.065,'D2',3.4,-26.8,-.14,.5)
+    strings(o,60.05,3.1,['Bb2','F3','E4','D4','Bb2'],-29.2,.42)
+    o.desk(60.12,'C2',2.9,-33.4,.1,'cello',.7,.42)
+    for t,n,v,d in [(60.84,'F4',-31.2,1.3),(61.4,'E4',-32.4,1.4),(62.06,'D4',-33.9,1.8)]:
+        o.course(t,n,d,v,-.26,.58)
+    o.drum(61.42,'low',-34.2,-.06,-2.4)
+
+
+def pole(o):
+    # Snow, and almost nothing. One note for the star, then the voice that
+    # opened the film returns alone and is answered at last by the fifth.
+    o.desk(64.1,'A3',3.3,-41.2,-.28,'violas',1.5,.74)
+    o.key(65.9,'A5',3.4,-30.2,.3,.82,'harp')
+    o.key(65.93,'D5',3.2,-35.6,.18,.84,'harp')
+    o.toll(65.92,'A4',-39.4,.34)
+    o.desk(66.72,'D2',4.1,-34.6,.2,'cello',1.4,.44)
+    o.desk(66.9,'A3',3.7,-38.2,-.32,'violas',1.3,.58)
+    choir(o,66.98,[[(.88,'D4',.62,ASH),(.72,'F4',.72,ASH),(.44,'G4',.76,HONEY),(1.08,'A4',.88,SILVER)]],
+          -25.6,.04,.66,True)
+    o.key(68.62,'F4',2.4,-31.4,.2,.6)
+    o.key(69.31,'E4',2.2,-33.2,.1,.6)
+    strings(o,69.84,2.3,['G2','D3','Bb4','A4','D3'],-31.4,1.16)
+    for i,n in enumerate(['D4','G4','A4','Bb4','D5']):
+        o.key(70.2+i*.33,n,2.4,-33.4+i*.55,-.28+.15*i,.7,'harp')
+    # The name. The same chord that opened the doors, now major and still.
+    o.drum(71.92,'stone',-29.8,.02,-1.9,.46)
+    o.pulse(71.93,'D2',1.9,-30.6,.08)
+    strings(o,71.88,3.72,['D2','A3','F#4','E4','A2','D5'],-27.8,.84)
+    fall(o,71.93,'D2','A2',-.08,-28.4,.56)
+    choir(o,71.72,[[(.52,'A4',.74,SILVER),(.48,'B4',.8,COLD),(2.5,'D5',.94,COLD)]],-25.9,.03,.7)
+    o.key(72.9,'A4',2.8,-32.4,.24,.7)
+    o.key(73.52,'D5',2.8,-33.8,.3,.76,'harp')
+    o.key(74.42,'A5',3.1,-36.2,.32,.86,'harp')
+    o.desk(75.0,'D2',2.7,-36.2,.16,'cello',.9,.5)
+
+
+def film(o):
+    # The second reel has its own chance, so the first one keeps every bow
+    # and every breath it had.
+    o.rng,first=np.random.default_rng(1913),o.rng
+    for scene in (lifting,reckoning,lights,answer,pole):
+        scene(o)
+    o.rng=first
+
+
 if __name__ == '__main__':
-    ensemble = Orchestra(39.5)
+    ensemble = Orchestra(79.2)
     prelude(ensemble)
+    film(ensemble)
     performance = ensemble.mix()
+    # The room is let go before the file ends.
+    performance[-samples(2.4):] *= ease(1-clock(2.4)/2.4)[:,None]
     master = performance * .872 / abs(performance).max()
     sf.write('Vigil.flac', master, RATE, subtype='PCM_24')

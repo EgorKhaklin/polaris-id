@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
-// Three cases from polaris_card/test_verifier_device.py, illustrated
-// locally. This scene never talks to a reader or handles a credential.
+// A card on a reader, illustrated locally: active, revoked and under duress.
+// This scene never talks to a reader or handles a credential.
 (() => {
     'use strict';
     const section=document.getElementById('reader');
     if(!section) return;
     const canvas=section.querySelector('canvas'),home=canvas.parentElement;
-    const {min,max,sin,cos}=Math;
+    const {min,max,sin}=Math;
     const clip=x=>min(1,max(0,x));
     const ease=x=>clip(x)**2*(3-2*clip(x));
     const rise=(t,a,b)=>ease((t-a)/(b-a));
     const quiet=matchMedia('(prefers-reduced-motion: reduce)');
+    const stacked=matchMedia('(max-width: 860px), (max-aspect-ratio: 1.08)');
 
     // Millimetres, front of the glass at z = 0. Five concentric parts in
     // the case, a bezel, three isolated windows and four recessed screws.
@@ -41,7 +42,7 @@
     uniform vec4 offset;
     uniform vec3 lamps;
     uniform float time,signalAge,refused;
-    uniform sampler2D room,printing;
+    uniform sampler2D room;
     varying vec3 local,N0,toEye;
     varying vec2 id;
     const vec3 brass=vec3(1.,.697,.328);
@@ -97,16 +98,13 @@
         } else if(kind<4.5) {
             vec2 a=p-vec2(0.,2.8);
             float dist=length(a);
-            float ang=atan(a.y,a.x);
             float bezel=box(p,vec2(52.45,38.45),6.45);
-            float field=box(a,vec2(45.,29.57),5.);
-            float tick=pow(abs(cos(ang*56.)),16.)*lobe(dist-23.7,.9);
-            float die=lobe(dist-22.42,.065)+.41*lobe(dist-24.8,.149)+.52*tick;
-            float incise=texture2D(printing,vec2(.5,.25)+vec2(18.84+.674*a.x,-4.48-.674*a.y)/vec2(85.6,107.96)).a;
-            float logo=incise*(1.-smoothstep(10.02,10.7,dist));
-            float contour=.46*lobe(bezel,.116)+.53*lobe(field,.096);
+            // Only the rings of the antenna's field are cut into the glass.
+            // An emblem or a frame here would pass for a card left behind.
+            float die=.62*lobe(dist-6.4,.075)+.5*lobe(dist-12.6,.07)+.38*lobe(dist-18.8,.065)+.27*lobe(dist-25.,.06);
+            float contour=.46*lobe(bezel,.116);
             color=vec3(.041,.043,.052)+vec3(.024*grain)+(.186+.25*rim)*rays;
-            color+=brass*(.21+.213*top+.086*brush)*(logo+die+contour);
+            color+=brass*(.21+.213*top+.086*brush)*(die+contour);
             float c=cos(offset.w),s=sin(offset.w);
             vec2 shift=offset.xy+vec2(.24,-.238)*offset.z;
             float signedDist=box(mat2(c,-s,s,c)*(p-shift),vec2(42.8,26.99),3.18);
@@ -137,7 +135,6 @@
         const {prepare,mesh}=window.PolarisGL;
         const {object,u}=await prepare(gl,vertex,shade,'Contactless reader');
         const body=mesh(gl,object,make(casework),{at:3,normal:3,part:2});
-        gl.uniform1i(u.printing,0);
         gl.uniform1i(u.room,1);
         return (setup,state)=>{
             gl.useProgram(object);
@@ -149,150 +146,285 @@
             gl.drawArrays(gl.TRIANGLES,0,body.count);
         };
     }
-    const model=window.polarisLaminator?.(canvas,()=>home.classList.remove('lit'),mount);
+    const model=window.polarisLaminator?.(canvas,()=>{
+        home.classList.remove('lit');
+        ready=false;
+        still=true;
+        photograph();
+        schedule();
+    },mount);
     const prime=()=>model?.prime()||Promise.resolve(false);
-    const beats=[1.29,1.96,2.67];
+    const lerp=(a,b,k)=>a+(b-a)*k;
+    // One clock carries the card, its light, the lamps, the rows, the word and
+    // the candles. It counts seconds from the touch and is negative in the air.
+    // The two answers share their first two beats. Then a yes comes on the next
+    // one, and a no holds its breath.
+    // Quick enough that a visitor who swipes on has read the yes before the card is gone.
+    const passes=[.15,.3,.45],fails=[.15,.3,1.05];
+    const fall=.45,rested=3;
+    // Millimeters and radians: held over the glass, on it, and thrown off.
+    const above=[3.279,-9.67,32.945,.2068],down=[0,3.11,1.18,.019],off=[10.279,7.33,39.945,.2538];
+    // The engraved line from the chip through the stars to the sun, in
+    // millimeters, and how much of it there is before the sun.
+    const journey=48.44,laststar=34.59;
+    // It stands on the stone of ledge.py, turned nine degrees, and does not sway.
+    const stand=[.8846,.1946,-.2495];
     const controls=section.querySelector('.scenarios');
-    const rows=[...section.querySelectorAll('dd')];
-    const output=section.querySelector('.decision');
-    const buttons=[...controls.querySelectorAll('button')];
+    const choices=[...controls.querySelectorAll('input')];
+    const rows=[...section.querySelectorAll('.findings > div')];
+    const panel=section.querySelector('.reader-panel');
+    const word=section.querySelector('.decision strong');
+    const reason=section.querySelector('.reason');
+    const aside=section.querySelector('.aside');
+    const active={beats:passes,refused:false,label:'Active',word:'Yes.',
+        reason:'Accepted. The issuer confirms that the card is active.'};
     const examples={
-        active:{label:'Active',refused:false,reason:'The card is active and the signed report is current.'},
-        revoked:{label:'Revoked',refused:true,reason:'The card responds, but its issuer has revoked it.'},
-        stale:{label:'Too old',refused:true,reason:'The report is too old to confirm the card is active.'}
+        active,
+        // The very same answer. The second PIN is known to the visitor and to the
+        // issuer, which holds the other key and is asked in every one of these cases.
+        duress:{...active,aside:'A second PIN recorded a duress signal. The reader saw the same response.'},
+        revoked:{beats:fails,refused:true,label:'Revoked',word:'No longer.',
+            reason:'Declined. The card responds, but its issuer has revoked it.'}
     };
-    let target=0,pan=0,previous=null,returning=null;
-    function pose(t,progress,refused,interactive=false) {
-        const stopped=quiet.matches;
-        if(stopped) { progress=8;t=2; }
-        const onset=rise(progress,0,1.42);
-        const lift=rise(progress,3.49,5.34);
-        const up=1-onset+lift;
-        const touch=max(0,progress-1.33);
-        const water=stopped?0:.78*sin(t*.884);
-        const distance=1.18+((interactive?31:41)+water)*up+1.11*Math.exp(-touch*7)*Math.abs(sin(touch*13));
-        const x=up*((interactive?2.71:4.71)+.744*water);
-        const y=3.11-.78*up;
-        const angle=.019+up*((interactive?.107:.173)+.03*sin(t*.594));
+    let target=0,pan=0;
+    // The optics of the last frame, and how far the card is off the reader.
+    let stance=null,lent=0;
+    // Where the card was let go, and how long it takes to come down from there.
+    let last=null,from=null,drop=fall,calm=false;
+    // The card on the page at one moment of the clock.
+    function trial(T,refused) {
+        const [,,verdict]=refused?fails:passes;
+        const u=clip(1+T/drop),w=T<0?u**2.2:1,start=from?.offset||above;
+        const offset=down.map((v,i)=>lerp(start[i],v,w)+(from?from.speed[i]*drop*u*(1-u)**2:0));
+        const touch=max(0,T),said=touch-verdict;
+        offset[2]=max(down[2],offset[2])+1.9*clip((start[2]-down[2])/20)*Math.exp(-touch*10.5)*Math.abs(sin(touch*19.5));
+        if(refused&&said>0) {
+            const k=1-(1-clip(said/.6))**3;
+            offset.forEach((v,i)=>{offset[i]=lerp(v,off[i],k);});
+        }
+        const no=refused&&said>=0;
+        // The light sets out from the chip and is at the sun with the yes. A card
+        // that is refused keeps it waiting at the last star.
+        const run=refused?laststar*ease(touch/.5):journey*ease(touch/verdict);
         const data={
-            offset:[x,y,distance,angle],
+            offset,
+            age:T<0?0:T*1.5+.35,
+            // A lamp strikes brighter than it burns. The ember does not, or it would be yellow.
+            lamps:(refused?fails:passes).map((v,i)=>touch>=v?1+(refused&&i===2?0:.8)*Math.exp(-7*(touch-v)):0),
+            refused:+no,
+            // Gold means valid. It goes out of a card that is refused, all at once.
+            spent:+no,
+            trace:[run,T<0||no?0:said<0?1:Math.exp(-3.2*said)],
+            expose:0
+        };
+        if(from&&T<0) {
+            data.refused=from.refused*(1-w);
+            data.spent=from.spent*(1-w);
+        }
+        // Given back for the last scene it is simply a good card again.
+        if(calm) {
+            data.lamps=(from?.lamps||[1,1,1]).map(v=>lerp(v,1,w));
+            data.trace=[0,0];
+        }
+        return data;
+    }
+    // The same reader in the film, which takes its time.
+    function scene(t,progress,refused) {
+        const beats=[1.29,1.96,2.67];
+        const up=1-rise(progress,0,1.42)+(refused?rise(progress,3.49,5.34):0);
+        const touch=max(0,progress-1.33),water=.78*sin(t*.884);
+        return {
+            offset:[up*(4.71+.744*water),3.11-.78*up,
+                1.18+(41+water)*up+1.11*Math.exp(-touch*7)*Math.abs(sin(touch*13)),
+                .019+up*(.173+.03*sin(t*.594))],
             age:progress-1.07,
             lamps:beats.map(v=>rise(progress,v-.13,v+.14)),
             refused:+refused,
+            spent:refused?rise(progress,2.67,3.7):0,
             expose:rise(progress,1.31,1.99)*(1-rise(progress,2.93,3.95))
         };
-        // The reader on the page and the one in the film share the same
-        // optics. Only the interactive one can be interrupted mid-approach.
+    }
+    function pose(t,progress,refused,interactive=false) {
+        if(quiet.matches) { progress=8;t=2; }
+        const data=interactive?trial(progress-fall,refused):scene(t,progress,refused);
         if(interactive) {
-            if(returning&&progress<reportBeat&&!stopped) {
-                const {from,duration}=returning;
-                const u=clip(1+(progress-reportBeat)/duration),weight=ease(u);
-                const decay=1-rise(u,0,.73);
-                for(let i=0;i<data.offset.length;i++) {
-                    const tangent=from.velocity[i]*duration*u*(1-u)**2;
-                    data.offset[i]=from.offset[i]*(1-weight)+data.offset[i]*weight+tangent;
-                }
-                data.offset[2]=max(1.18,data.offset[2]);
-                data.lamps=from.lamps.map((v,i)=>i===2?decay*v:v+(1-v)*weight);
-                data.refused=from.refused;
-                data.expose=from.expose+(data.expose-from.expose)*weight;
-                data.age=from.age*(1-weight)+data.age*weight;
-            } else returning=null;
-            const dt=previous?t-previous.time:0;
-            data.velocity=data.offset.map((x,i)=>dt>.001&&dt<.1?(x-previous.offset[i])/dt:0);
+            const dt=last?t-last.time:0;
+            data.speed=data.offset.map((x,i)=>dt>.001&&dt<.1?(x-last.offset[i])/dt:0);
             data.time=t;
-            previous=data;
+            last=data;
         }
+        // Its shadow on the glass gets softer and goes as the card is lifted,
+        // and the lamps go out behind it.
+        const state=interactive&&lent?{...data,lent:true,
+            offset:data.offset.map((x,i)=>i===2?min(76,x+150*lent):x),
+            lamps:data.lamps.map((v,i)=>v*(1-rise(lent,.1+.05*i,.34+.05*i)))}:data;
         return model?.render(t,(w,h)=>{
-            const pitch=.847+.039*cos(t*.459);
-            const yaw=-.213+.043*sin(t*.611)+pan*.185;
-            const roll=.038+.03*cos(t*.413);
+            const [pitch,yaw,roll]=stand;
             const span=min(.575*w,(interactive?.658:.687)*h);
+            if(interactive) stance={angles:[pitch,yaw,roll],x:.489*w,y:.505*h,span,offset:data.offset,spent:data.spent};
             return [pitch,yaw,roll,.489,interactive?.505:.481,span,0];
-        },[.5,.5,2,data.expose],[pan,0],data);
+        },[.5,.5,2,data.expose],[pan,0],state);
     }
-    let ready=false,visible=false,inFrame=false,cued=!('IntersectionObserver' in window),started=null,frameId=0,old=0,paused=null,sceneTime=2;
-    const reportBeat=2.12;
-    let example=examples.active,step=-1,reportOnly=false;
-    const captions=new WeakMap();
-    // Write the new text at once and let it come up to full strength. There
-    // is never an old verdict, or an empty line, beside a new choice.
-    function inscribe(node,text,tone='',complete) {
-        const changed=node.textContent!==text;
-        captions.get(node)?.cancel();
-        captions.delete(node);
-        node.textContent=text;
-        node.className=tone;
-        complete?.();
-        if(quiet.matches||!node.animate||!visible||!changed)return;
-        const reveal=node.animate([{opacity:.24,translate:'0 .17em'},{opacity:1,translate:'none'}],
-            {duration:310,easing:'cubic-bezier(.15,.61,.23,1)'});
-        captions.set(node,reveal);
-        reveal.onfinish=()=>{if(captions.get(node)===reveal)captions.delete(node);};
+    let ready=false,still=false,late=false,visible=false,inFrame=false,begun=false,toured=false;
+    // At least 60% of the reader is in the window, and all of it.
+    let fair=!('IntersectionObserver' in window),whole=false;
+    let time=-fall,sceneTime=2,frameId=0,old=0,turn=0,patience=0;
+    let example=active,step=-1;
+    const print=home.querySelector('img');
+    // The same photograph without its card, for a visitor who goes on to the
+    // last scene before the live reader has taken the photograph's place.
+    const bare=new Image();
+    bare.alt='';
+    bare.className='bare';
+    function unload() {
+        if(bare.src||ready||quiet.matches) return;
+        bare.src='card/reader-bare.webp';
+        bare.decode().then(()=>print.after(bare),()=>{});
     }
+    // The photograph shows what the live reader shows once it is at rest.
+    function photograph() {
+        const src='card/reader'+(step<3?'.webp?2':(example.refused?'-refused':'-rest')+'.webp');
+        if(print.getAttribute('src')!==src) print.src=src;
+    }
+    function write(node,text) {
+        if(node.textContent!==text) node.textContent=text;
+    }
+    // The rows change in the frame in which their lamp does, and so does the word.
     function update(next) {
         if(next===step) return;
         step=next;
-        const finished=next===3;
-        const values=['Verified','Verified',example.label];
-        rows.forEach((value,i)=>{
-            inscribe(value,next>i?values[i]:next===i?'Checking':'—',
-                next>i?(i===2&&example.refused?'no-match':'confirmed'):'');
+        const finished=next===3,values=['Verified','Verified',example.label];
+        rows.forEach((row,i)=>{
+            write(row.lastElementChild,next>i?values[i]:'Checking');
+            row.className=next>i?(i===2&&example.refused?'no-match':'confirmed'):'';
         });
-        if(!finished)output.setAttribute('aria-busy','true');
-        const title=finished?(example.refused?'Declined':'Accepted'):'Reading';
-        if(next===0||finished||(reportOnly&&next===2)) {
-            inscribe(output.firstElementChild,title,'',()=>output.classList.toggle('declined',finished&&example.refused));
-            const pending=reportOnly?'Checking the new signed status report.':'Checking the card, the issuer’s signature and the status report.';
-            inscribe(output.lastElementChild,finished?example.reason:pending,
-                '',()=>{if(finished)output.setAttribute('aria-busy','false');});
-        }
+        write(aside,finished&&example.aside||'');
+        aside.classList.toggle('told',!!aside.textContent);
+        if(!finished) return;
+        word.textContent=example.word;
+        reason.textContent=example.reason;
+        section.classList.add('read');
+        section.classList.toggle('refused',example.refused);
+        if(!ready||quiet.matches) photograph();
+        // The word is driven home like a seal and stops dead.
+        if(!calm&&visible&&!quiet.matches) word.animate?.([{scale:1.05},{scale:1}],{duration:130,easing:'cubic-bezier(.7,0,1,1)'});
+        arm();
+    }
+    // A visitor who only watches is shown the other answer too, once: when the
+    // yes has stood for two seconds in a page that is not moving.
+    function arm() {
+        clearTimeout(turn);
+        turn=0;
+        if(toured||step!==3||example!==active||!fair||!visible||document.hidden||quiet.matches) return;
+        turn=setTimeout(()=>{
+            turn=0;
+            if(toured||!fair||!visible||panel.inert||lent>0||panel.contains(document.activeElement)) return;
+            toured=true;
+            // Nobody asked for this one, so it is shown and not announced.
+            reason.setAttribute('aria-live','off');
+            select('revoked');
+        },2000);
     }
     function schedule() {
         if(!frameId&&visible&&!document.hidden&&canvas.parentElement===home) frameId=requestAnimationFrame(play);
     }
     function play(now) {
         frameId=0;
-        if(!visible||document.hidden||canvas.parentElement!==home) return;
-        // The card hovers until half of the instrument is on screen, so
-        // that its approach is seen. A deliberate choice starts it early
-        // and still finishes if someone scrolls down to the verdict.
-        if(started===null) {
-            if(!inFrame) return;
-            if(cued||quiet.matches) started=now+180;
-        }
-        const dt=old?min(.11,max(0,(now-old)*.001)):0;
-        sceneTime+=dt;
-        const elapsed=started===null?0:(now-started)*.001;
-        const progress=quiet.matches?8:reportOnly?reportBeat+elapsed:max(0,elapsed*1.18);
-        pan+=(target-pan)*(1-Math.exp(-5*dt));
+        if(!visible||document.hidden||canvas.parentElement!==home) { old=0; return; }
+        const dt=old?min(.07,max(0,(now-old)*.001)):0;
         old=now;
-        if(!quiet.matches && ready && inFrame && pose(sceneTime,progress,example.refused,true)) home.classList.add('lit');
-        update(max(reportOnly?2:0,beats.filter(v=>progress>=v).length));
-        if(!quiet.matches && ((ready&&inFrame)||progress<3)) schedule();
+        const live=ready&&inFrame&&!quiet.matches;
+        // The card hovers until the reader is in the window. For a photograph
+        // there is no fall to wait for.
+        if(!begun&&fair&&!panel.inert&&(live||still||late)) begun=true;
+        if(begun&&time<rested) {
+            // Someone who has all of the reader in view already is kept waiting
+            // less. After the touch nothing is ever hurried.
+            time=min(rested,time+dt*(time<0&&whole?2.2:1));
+            if(!live&&time<0) time=0;
+        }
+        sceneTime+=dt;
+        pan+=(target-pan)*(1-Math.exp(-5*dt));
+        if(live&&pose(sceneTime,time+fall,example.refused,true)) home.classList.add('lit');
+        if(begun&&!calm) update(example.beats.filter(v=>time>=v).length);
+        // At rest nothing is drawn.
+        if(begun&&time<rested||live&&Math.abs(target-pan)>.002) schedule();
+        else old=0;
     }
-    function select(button) {
-        if(step>=0&&step<3&&example===examples[button.dataset.case])return;
-        buttons.forEach(b=>b.setAttribute('aria-pressed',String(button===b)));
-        example=examples[button.dataset.case];
-        // It is still the same card. A new report leaves both completed
-        // checks intact. If the first read is in flight, finish that read.
-        if(step<2 && started!==null && !quiet.matches)return;
-        reportOnly=step>=2;
-        returning=reportOnly&&previous&&!quiet.matches?
-            {from:previous,duration:.23+.39*clip(previous.offset[2]/32)}:null;
-        started=performance.now()+(returning?returning.duration*1000:0);
-        step=-1;
-        update(quiet.matches?3:reportOnly?2:0);
+    // The verdict stands at once. Nobody leaves on a row that is still waiting.
+    function finish() {
+        if(quiet.matches||!begun||step===3) return;
+        time=rested;
+        update(3);
         schedule();
     }
-    for(const button of buttons) button.addEventListener('click',()=>select(button));
-    update(quiet.matches?3:0);
-    controls.hidden=false;
-    section.addEventListener('pointermove',e=>{
-        if(!quiet.matches&&e.pointerType==='mouse') target=e.clientX/innerWidth-.5;
+    function select(name) {
+        for(const choice of choices) choice.checked=choice.value===name;
+        example=examples[name];
+        clearTimeout(turn);
+        turn=0;
+        calm=false;
+        if(quiet.matches) {
+            step=-1;
+            update(3);
+            return;
+        }
+        // Still on its way down, it lands as the card that was chosen last.
+        if(begun&&time<0) return;
+        // What lies on the glass is read again from there. What was thrown off
+        // comes down. Neither has a verdict until the new check has given one.
+        const height=begun&&last?last.offset[2]-down[2]:begun?0:above[2];
+        from=begun&&last?{...last,offset:[...last.offset]}:null;
+        if(begun) {
+            drop=.2+.3*clip(height/38);
+            time=height>.5?-drop:0;
+            section.classList.remove('read','refused');
+        }
+        begun=true;
+        step=-1;
+        update(0);
+        schedule();
+    }
+    // The card that goes up to the star is one that passed. Once the words have
+    // gone, the reader is as it was for a good card, and it stays so.
+    function settle() {
+        if(quiet.matches||example===active&&step===3) return;
+        reason.setAttribute('aria-live','off');
+        const fell=last&&last.offset[2]-down[2]>.5;
+        from=last&&{...last,speed:[0,0,0,0],offset:[...last.offset]};
+        for(const choice of choices) choice.checked=choice.value==='active';
+        example=active;
+        toured=begun=calm=true;
+        drop=.2;
+        time=fell||last?.refused?-drop:rested;
+        step=-1;
+        update(3);
+        photograph();
+        schedule();
+    }
+    controls.addEventListener('click',event=>{
+        if(event.target.name!=='case') return;
+        toured=true;
+        reason.removeAttribute('aria-live');
+        select(event.target.value);
     });
-    section.addEventListener('pointerleave',()=>{ target=0; });
+    controls.addEventListener('change',event=>{
+        if(examples[event.target.value]===example) return;
+        toured=true;
+        reason.removeAttribute('aria-live');
+        select(event.target.value);
+    });
+    panel.addEventListener('focusout',arm);
+    addEventListener('scroll',()=>{if(turn)arm();},{passive:true});
+    choices[0].checked=true;
+    if(quiet.matches) { begun=true; time=rested; }
+    update(quiet.matches?3:0);
+    addEventListener('pointermove',e=>{
+        if(!inFrame||quiet.matches||e.pointerType!=='mouse') return;
+        target=e.clientX/innerWidth-.5;
+        if(ready&&!frameId) schedule();
+    },{passive:true});
+    document.documentElement.addEventListener('pointerleave',()=>{ target=0; schedule(); });
     const soon=window.PolarisGL?.quietly||(work=>work());
     let asked=false;
     function wake() {
@@ -301,51 +433,88 @@
         asked=true;
         soon(()=>{
             asked=false;
-            prime().then(loaded=>{ready=loaded;schedule();});
+            prime().then(loaded=>{
+                ready=loaded;
+                still=!loaded;
+                if(still) photograph();
+                schedule();
+            });
         },true);
     }
     function expose(on) {
         visible=on;
         if(on) {
-            if(started!==null&&paused!==null)started+=performance.now()-paused;
-            paused=null;
+            unload();
             wake();
+            arm();
         } else {
-            paused=performance.now();
             cancelAnimationFrame(frameId);
             frameId=old=0;
+            finish();
+            arm();
         }
     }
     if(window.PolarisGL) {
         window.PolarisGL.observe(home,on=>{inFrame=on;if(on)schedule();},()=>{if(!quiet.matches)prime();});
         window.PolarisGL.observe(section,expose);
-        if(!cued) {
-            const cue=new IntersectionObserver(entries=>{
-                if(!entries.some(entry=>entry.isIntersecting))return;
-                cue.disconnect();
-                cued=true;
-                schedule();
-            },{threshold:.55});
-            cue.observe(home);
-        }
-    }
-    else { inFrame=cued=true; expose(true); }
-    quiet.addEventListener('change',()=>{
-        started=performance.now()-8000;
-        target=pan=0;
-        returning=previous=null;
-        if(quiet.matches){
+        window.PolarisGL.leave([section],()=>{
+            if(!ready||canvas.parentElement!==home) return;
+            // Coming back, the live reader takes over at once.
+            photograph();
             home.classList.remove('lit');
-            update(3);
-        }
+            home.classList.add('returned');
+            model.rest();
+        });
+    }
+    else { inFrame=true; expose(true); }
+    if('IntersectionObserver' in window) {
+        new IntersectionObserver(entries=>{
+            const seen=entries[entries.length-1].intersectionRatio;
+            fair=seen>=.6;
+            whole=seen>.97;
+            if(seen<.2) finish();
+            // A slow machine is not waited for: the photograph answers first.
+            clearTimeout(patience);
+            if(fair&&!begun&&!ready) patience=setTimeout(()=>{late=true;schedule();},1500);
+            arm();
+            schedule();
+        },{threshold:[0,.2,.6,.98]}).observe(home);
+    }
+    quiet.addEventListener('change',()=>{
+        target=pan=0;
+        begun=true;
+        time=rested;
+        from=null;
+        if(quiet.matches) home.classList.remove('lit');
+        step=-1;
+        update(3);
         if(visible)wake();
     });
     new ResizeObserver(schedule).observe(home);
     canvas.addEventListener('webglcontextrestored',()=>{ready=false;wake();});
+    // Where the card is in the photograph of the reader.
+    let screen={width:0,height:0};
+    new ResizeObserver(()=>{screen={width:canvas.clientWidth,height:canvas.clientHeight};}).observe(canvas);
+    const printed=()=>({angles:stand,x:.489*screen.width,y:.505*screen.height,span:min(.575*screen.width,.658*screen.height),
+        offset:step<3?above:example.refused?off:down,spent:+(step===3&&example.refused)});
     function relocate(container) {
         if(canvas.parentElement===(container||home)) return;
         (container||home).append(canvas);
         if(!container) schedule();
     }
-    window.polarisReader={prime,relocate,draw:pose};
+    // The closing scene takes the card from the reader and gives it back.
+    // What a visitor has chosen stands for as long as its words can be read.
+    function lend(amount) {
+        if(amount>0) {
+            if(panel.inert||example===active) settle();
+            else finish();
+        }
+        home.classList.toggle('lent',amount>0&&bare.isConnected);
+        if(amount===lent) return;
+        lent=amount;
+        schedule();
+    }
+    window.polarisReader={prime,relocate,lend,settle,draw:pose,
+        get bare(){return bare.isConnected;},
+        get stance(){return canvas.parentElement!==home?null:home.classList.contains('lit')?stance:bare.isConnected?printed():null;}};
 })();

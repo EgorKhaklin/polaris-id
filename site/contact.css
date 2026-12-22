@@ -1,56 +1,88 @@
 /* SPDX-License-Identifier: Apache-2.0
    Copyright 2026 Egor Khaklin and the Polaris contributors */
-.correspondence { --lambda: #af3023; --edge: #daa85a44; }
+.correspondence { --lambda: #af3023; --edge: #daa85a44; position: relative; isolation: isolate; }
+/* One photograph lies under the whole page. The camera stands over the lamp
+   and the letter, and the front of the desk carries the credits. */
+.study {
+    --wide: max(100vw,177.68svh);
+    --from-x: calc((100% - var(--wide))*.31);
+    --from-y: calc((100svh - var(--wide)*941/1672)*.7);
+    z-index: -1;
+    margin: 0;
+}
+.study img {
+    object-fit: fill;
+    inset: auto;
+    width: var(--wide);
+    height: auto;
+    max-width: none;
+    left: var(--from-x);
+    top: var(--from-y);
+}
+.study::after { opacity: .058; }
+.study::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: linear-gradient(transparent 82svh,#07080b8c 128svh,#07080ba6);
+}
+/* The shade behind the letter goes out down the page. It has no edge there. */
+.study picture::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 128svh;
+    background: linear-gradient(90deg,transparent 39%,#08090c66 53%,#06080b9c 66%,#06070a66);
+    mask-image: linear-gradient(#000 66%,transparent);
+}
+.correspondence footer.foot { background: none; }
+/* When a letter is on its way, the light finds the seal once. */
+.study picture::before {
+    content: "";
+    position: absolute;
+    z-index: 2;
+    width: calc(.15*var(--wide));
+    aspect-ratio: 1;
+    left: calc(var(--from-x) + .1806*var(--wide));
+    top: calc(var(--from-y) + .4767*var(--wide));
+    translate: -50% -50%;
+    opacity: 0;
+    background: url("cathedral/seal-lit.webp") center/52% no-repeat,radial-gradient(#ffb45c1f,#ff9c3c14 40%,transparent 70%);
+}
 .writing {
     min-height: 100svh;
     display: grid;
-    grid-template-columns: 54% minmax(0,1fr);
+    grid-template-columns: 58% minmax(0,1fr);
     align-items: center;
     position: relative;
     margin-top: calc(-1 * var(--bar));
     padding: calc(var(--bar) + 2.3svh) var(--gutter) max(5.5svh,2.65rem);
-    background: #07080b;
 }
-.writing .setting img { object-position: 31% 70%; }
-.writing .setting {
-    mask-image: linear-gradient(#000 85%,transparent);
-}
-.writing .setting::after {
-    opacity: .058;
-}
-.writing::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(90deg,transparent 39%,#08090c66 53%,#06080b9c 66%,#06070a66);
-    pointer-events: none;
-}
-.letter { grid-column: 2; width: 100%; max-width: 46rem; z-index: 1; position: relative; justify-self: center; }
-.address { display: flex; align-items: center; gap: 1.36rem; flex-wrap: wrap; margin: .55rem 0 clamp(21px,4.2svh,56px); }
+.letter { grid-column: 2; width: 100%; z-index: 1; position: relative; }
+.address { display: flex; align-items: baseline; gap: 1.36rem; flex-wrap: wrap; margin: .55rem 0 clamp(21px,4.2svh,56px); }
 .address a {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
-    text-decoration: none;
-    color: var(--nave-ink-2);
-    text-transform: none;
     letter-spacing: .009em;
 }
-.address a:hover { text-decoration: underline; }
 .address .copy {
     display: inline-grid;
     place-items: center;
     min-height: 44px;
-    padding: .57em 1.24em;
-    border: 1px solid #e1b46c6e;
-    font-size: max(12px,var(--label));
-    color: var(--gilt);
-    background: linear-gradient(145deg,#41250952,#25170826);
+    letter-spacing: .065em;
+    text-underline-offset: .4em;
 }
-.copy span { grid-area: 1/1; }
+.address .copy:focus-visible { outline-offset: 5px; }
+.address .copy::before { content: none; }
+.copy span,.say span { grid-area: 1/1; }
 .copy:not(.copied) span + span,.copy.copied span:first-child { opacity: 0; }
 #copy-result { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-.contact-form { min-width: 0; }
+.contact-form { position: relative; min-width: 0; }
 .compose { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(24px,4svh,55px) 6%; }
 .contact-website { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 .field {
@@ -58,7 +90,7 @@
     display: grid;
     align-content: start;
     min-width: 0;
-    border-bottom: 1px solid #dbc4965e;
+    border-bottom: 1px solid #807056;
 }
 .field:last-child { grid-column: 1 / -1; }
 .field .tag { margin-bottom: .44em; }
@@ -74,7 +106,16 @@
     border-radius: 0;
 }
 .field :is(input,textarea):focus { outline: none; }
+/* A letter longer than its field goes out of sight softly, not through a hard edge.
+   The line that is being written stays clear of both ends. */
+.field textarea { scroll-padding-block: 1.9em 1.3em; }
+.field textarea.under { --head: 1.9em; }
+.field textarea.over { --foot: 1.3em; }
+.field textarea:is(.under,.over) { mask-image: linear-gradient(transparent,#000 var(--head,0px) calc(100% - var(--foot,0px)),transparent); }
 .field textarea { min-height: 5.6em; height: clamp(6.55em,14.6svh,12.5em); resize: vertical; }
+@supports (field-sizing: content) {
+    .field textarea { field-sizing: content; height: auto; min-height: clamp(6.55em,14.6svh,12.5em); max-height: 60svh; resize: none; }
+}
 .field :is(input,textarea)::placeholder { opacity: 1; color: #b7b2ab; }
 .field::after,.field::before {
     content: "";
@@ -97,37 +138,82 @@
     opacity: 0;
     box-shadow: 0 0 12px 1px #f5a237e0;
 }
-.field:focus-within::after { scale: 1; }
+.field:focus-within::after { scale: 1; box-shadow: 0 1px #ffda90; }
 .field:focus-within::before { left: 100%; opacity: 1; }
-.count { position: absolute; top: .1em; right: 0; font: 400 var(--label)/1.44 var(--font-mono); color: #dccfb9; }
+/* What is missing is said beside the name of its line, and the line warms. */
+.wrong {
+    position: absolute;
+    top: 0;
+    right: 0;
+    font: 400 var(--small)/1.2 var(--font-sans);
+    color: #ffb7a1;
+}
+.field:has([aria-invalid=true]) { border-bottom-color: #e98a6c; }
+/* The count comes up when the end is near. */
+.count:not(.near) { visibility: hidden; }
+.wrong:not([hidden]) + .count { visibility: hidden; }
+.count { position: absolute; top: 0; right: 0; font: 400 var(--label)/1.4 var(--font-sans); color: var(--nave-ink-2); }
 .contact-send { display: flex; align-items: center; gap: 1.35rem; margin-top: max(4svh,1.85rem); }
-.contact-send .btn { min-height: 50px; gap: 2.73em; flex-shrink: 0; }
-.contact-send .btn[disabled] { cursor: wait; opacity: .72; }
-.contact-note { font-size: .93em; text-wrap: pretty; line-height: 1.51; overflow-wrap: anywhere; }
+.contact-send .btn { min-height: 50px; flex-shrink: 0; }
+/* The light that runs over the plate ends at its edge, or the page grows wider with it. */
+.contact-send .btn[aria-busy=true] { cursor: progress; overflow: hidden; overflow: clip; }
+.say { display: grid; justify-items: center; }
+.btn:not([aria-busy=true]) .say span + span,.btn[aria-busy=true] .say span:first-child { opacity: 0; }
+.compose.busy { opacity: .5; }
+/* Beside the button the note takes no height, so nothing moves when it speaks. */
+.contact-note { margin-block: -1.5em; text-wrap: pretty; line-height: 1.5; overflow-wrap: anywhere; }
+.contact-note { scroll-margin-bottom: 1.5rem; }
 .contact-note #failed { color: #ffc5b5; }
-.contact-note #sent { color: var(--gilt); }
+/* The way to the mail app wraps. Each of its lines is a thumb tall. */
+@media (pointer: coarse) { #by-mail { padding-block: .75em; } }
+/* The letter has gone: the answer stands in the middle of the place it left. */
+.sealed { position: absolute; z-index: 1; inset: 50% 0 auto; translate: 0 -50%; }
+.sealed:focus { outline: none; }
+/* In a low window the form is taller than the view, and the answer stands at its top. */
+@media (max-height: 600px) { .sealed { inset: 0 0 auto; translate: none; } }
+.sealed-line { font: 500 min(4.59vw,10svh)/1.08 var(--font-display); letter-spacing: -.02em; text-wrap: balance; }
+.again { min-height: 44px; margin-top: .6rem; }
+.gone h1 { opacity: 0; }
+.gone :is(.address,.compose,.contact-send) { opacity: 0; visibility: hidden; }
+/* The form keeps its place until its script is awake, so nothing below it
+   moves. If the script never comes, the way by mail does. */
+@media (scripting: enabled) {
+    .compose[hidden] { display: grid !important; visibility: hidden; }
+    #send[hidden] { display: inline-flex !important; visibility: hidden; }
+    .contact-note[hidden] { display: block !important; visibility: hidden; }
+    #draft { position: absolute; top: 0; left: 0; animation: late 0s 5s both; }
+    @keyframes late { from { visibility: hidden; } to { visibility: visible; } }
+}
 .directory {
     padding: max(4.6svh,2rem) var(--gutter) max(8svh,3.5rem);
     display: grid;
-    grid-template-columns: 54% 46%;
+    grid-template-columns: 58% 42%;
     color: var(--nave-ink-2);
     line-height: 1.7;
 }
 .directory .tag { margin-bottom: .82rem; }
 .directory a { display: block; width: fit-content; }
+@media (pointer: coarse) { .directory a { display: flex; align-items: center; min-height: 44px; } }
 @media(prefers-reduced-motion:no-preference){
     .copy span { transition: opacity .38s .09s ease-out,translate .51s cubic-bezier(.16,.72,.16,1); }
     .copy:not(.copied) span + span,.copy.copied span:first-child { translate: 0 -.33em; transition-delay: 0s; }
-    .address .copy { transition: border-color .41s,color .41s; }
-    .address .copy:is(.copied,:hover,:focus-visible) { color: #fff0d4; border-color: #edc582e7; }
     .field .tag,.field ::placeholder { transition: color .52s,opacity .44s,letter-spacing .68s; }
-    .field:focus-within .tag { color: #ffdf9e; letter-spacing: .22em; }
+    .field:focus-within .tag { color: #ffdf9e; }
+    /* The name keeps its width while a warning stands beside it. */
+    .field:focus-within:not(:has([aria-invalid=true])) .tag { letter-spacing: .22em; }
     .field :is(input,textarea):focus::placeholder { opacity: .55; }
-    .contact-send .btn { transition: opacity .31s; }
+    .compose { transition: opacity .5s ease,visibility 0s; }
+    .letter :is(h1,.address) { transition: opacity .5s ease,visibility 0s; }
+    .gone :is(h1,.address,.compose,.contact-send) { transition: opacity .22s ease,visibility 0s .22s; }
+    .say span { transition: opacity .3s; }
+    .sealed { animation: arrive .9s .2s cubic-bezier(.23,.69,.19,1) both; }
+    .study.lit picture::before { animation: gleam 3.2s .7s ease-in-out both; }
+    @keyframes gleam { 0% { opacity: 0; } 34% { opacity: .96; } 100% { opacity: .7; } }
     .contact-send .btn[aria-busy=true]::after {
         position: absolute;
         content: "";
         inset: 0;
+        z-index: -1;
         background: linear-gradient(105deg,transparent 28%,#fff6cdb3,transparent 69%);
         animation: sending 1.57s ease-in-out infinite;
         pointer-events: none;
@@ -137,22 +223,48 @@
     .field::before { transition: left .81s cubic-bezier(.34,.02,.15,1),opacity .32s; }
 }
 
-@media(max-width:1060px){
+@media(prefers-reduced-motion:reduce){ .study.lit picture::before { opacity: .96; } }
+/* An address is longer than a name, and so is what is said about it. */
+@media(max-width:1320px){ .compose { grid-template-columns: minmax(0,4fr) minmax(0,5fr); } }
+@media(max-width:1180px){
     .compose { grid-template-columns: minmax(0,1fr); gap: 1.5rem; }
-    .writing { grid-template-columns: 52% 48%; }
     .contact-send { flex-wrap: wrap; gap: .79em; }
-    .contact-note { flex-basis: 100%; min-height: 3.02em; }
+    .contact-note { flex-basis: 100%; height: 3.02em; margin-block: 0; }
 }
+/* The desk stands further left, so the window ends before the words begin. */
+@media(max-width:1060px){ .study { --from-x: calc((100% - var(--wide))*.47); } }
 @media(max-width:760px),(max-aspect-ratio: 4/5){
-    .writing { display: block; padding-top: min(45svh,72vw); }
-    .writing .setting { height: min(45svh,74vw); mask-image: linear-gradient(#000 76%,#000b 87%,transparent); }
-    .writing .setting img { object-position: 24% 66%; }
-    .writing::after { display: none; }
-    .letter { max-width: 38rem; margin-inline: auto; }
-    .letter h1 { font-size: min(10.4vw,66px); }
-    .letter .kicker { margin-bottom: .72em; text-shadow: 0 1px 5px #050404; }
+    .writing { display: block; padding-block: min(45svh,72vw) 1.2rem; }
+    /* The candle is out of sight here. Its light still reaches the letters. */
+    .correspondence footer.foot { background: radial-gradient(ellipse 96% 8.6rem at 38% 8.6rem,#4a2a1259,#2a180c2e 52%,transparent); }
+    .study picture::after { display: none; }
+    .study {
+        --tall: min(45svh,74vw);
+        --wide: max(100vw,var(--tall)*1.7768);
+        --from-x: calc((100% - var(--wide))*.24);
+        --from-y: calc((var(--tall) - var(--wide)*941/1672)*.66);
+    }
+    .study::before { background: linear-gradient(transparent calc(.7*var(--tall)),#07080bb8 calc(1.12*var(--tall)),#07080bd1 calc(1.6*var(--tall)),#07080b calc(1.98*var(--tall))); }
+    .letter :is(h1,.sealed-line) { font-size: min(8.97vw,66px); }
     .field textarea { height: 7.9em; }
+    @supports (field-sizing: content) { .field textarea { height: auto; min-height: 7.9em; } }
     .address { margin-bottom: 1.92rem; gap: 1rem; }
-    .contact-send .btn { flex: 1 0 100%; }
+    .contact-send .btn { flex: 1 0 100%; justify-content: center; }
+    .contact-note { height: auto; min-height: 3.02em; }
+    #draft { width: 100%; }
+    /* Here the page closes up behind the letter that went. */
+    .shut :is(.address,.contact-form) { display: none; }
+    .shut h1 { position: absolute; }
+    .sealed { inset: 0 0 auto; translate: none; }
+    .shut .sealed { position: static; }
+    .writing:has(.shut) { min-height: 0; }
     .directory { gap: 2rem; grid-template-columns: minmax(0,1fr); padding-block: .8rem 3rem; }
+}
+/* Without scripts there is no form here, and the page is only as tall as its words. */
+@media (scripting: none) and (max-width:760px),(scripting: none) and (max-aspect-ratio: 4/5) { .writing { min-height: 0; } }
+/* The browser fills a name in on its own blue ground. It keeps ours. */
+.field input:-webkit-autofill {
+    -webkit-text-fill-color: var(--nave-ink);
+    caret-color: #ffcc75;
+    transition: background-color 100000s 0s;
 }

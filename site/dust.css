@@ -8,12 +8,14 @@ footer.foot {
     overflow: clip;
     background: #07080b;
     color: #f4e8d5;
-    padding: clamp(51px,6.3vw,124px) max(4.1vw,20px) max(27px,env(safe-area-inset-bottom));
-    border-top: 1px solid #bd915a4d;
+    padding: clamp(51px,10.4vw,210px) max(6vw,20px,var(--gutter,0px)) max(22px,env(safe-area-inset-bottom));
+}
+@media (min-aspect-ratio: 1.08/1) and (min-height: 541px) {
+    .night footer.foot { padding-top: calc(clamp(51px,10.4vw,210px) + 6svh); }
 }
 .foot .setting { z-index: -1; }
 /* Hold the text above the moving vault in Safari. See reader.css. */
-.foot > :is(.foot-cols,.foot-line,.foot-legal) { position: relative; z-index: 1; }
+.foot > :is(.foot-cols,.foot-legal) { position: relative; z-index: 1; }
 .foot .setting img { object-position: center 64%; }
 .foot .setting::before {
     z-index: 1;
@@ -24,10 +26,10 @@ footer.foot {
 }
 .foot .foot-cols {
     display: grid;
-    grid-template-columns: minmax(0,1.85fr) repeat(3,minmax(0,1fr)) max-content;
-    gap: clamp(22px,3.33vw,84px);
-    font: 400 clamp(13px,.97vw,18px)/1.42 var(--font-mono);
-    letter-spacing: .06em;
+    grid-template-columns: minmax(0,359fr) repeat(3,minmax(max-content,228.5fr)) max-content;
+    gap: clamp(20px,1.5vw,44px);
+    font: 500 clamp(14px,1.01vw,19px)/1.42 var(--font-display);
+    letter-spacing: .045em;
     text-transform: uppercase;
 }
 .foot .foot-brand img {
@@ -37,10 +39,10 @@ footer.foot {
     filter: drop-shadow(0 .36em .72em #02040a8a);
 }
 .foot .foot-cols .tag {
-    color: #edc98e;
+    color: #f4c982;
     margin: 0 0 .65em;
-    font: 400 clamp(11px,.84vw,17px)/1.53 var(--font-mono);
-    letter-spacing: .16em;
+    font: 600 clamp(13px,.93vw,19px)/1.53 var(--font-display);
+    letter-spacing: .1em;
 }
 .foot .foot-cols a {
     position: relative;
@@ -76,23 +78,17 @@ footer.foot {
 }
 .foot .foot-cols a:is(:hover,:focus-visible) { color: #ffdc96; text-decoration: none; }
 .foot .foot-cols a:is(:hover,:focus-visible)::after { scale: 1; }
-.foot .foot-line {
-    height: 1px;
-    margin: calc(clamp(24px,3.9vw,86px) + .47rem) 0 calc(clamp(20px,2.15vw,56px) + .47rem);
-    background: linear-gradient(90deg,transparent,#cd965969,#ffe5ac94,#cd965969,transparent);
-}
-.foot .foot-word { position: relative; margin: 0; line-height: 0; user-select: none; }
+/* The stem of the P and the last curve of the S stand on the page's margin. */
+.foot .foot-word { position: relative; margin: 0 -1.26% clamp(32px,3.7vw,92px) -1.34%; line-height: 0; user-select: none; }
 .foot-svg { display: block; width: 100%; height: auto; }
-.foot-svg > path { fill: currentColor; }
-.foot-svg defs,.foot-svg .foot-a { display: none; fill: none; }
+/* The outline wears the finished metal's own colors until it is cast. */
+.foot-svg .foot-a { display: none; fill: none; }
 .foot .foot-legal {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    margin-top: clamp(22px,2.4vw,56px);
-    padding-top: clamp(18px,1.6vw,36px);
+    margin-top: clamp(16px,1.5vw,38px);
     gap: 2.5em;
-    border-top: 1px solid #f0c28636;
     color: #d7c9b8;
     text-transform: none;
 }
@@ -105,16 +101,18 @@ footer.foot {
 @media (pointer:coarse) {
     .foot .foot-cols a { min-height: 44px; min-width: 44px; }
 }
+@media(max-width:1290px) {
+    .foot .foot-legal { flex-direction: column; gap: .62em; }
+    .foot .foot-legal p:last-child { text-align: left; }
+}
 @media(max-width:970px) {
     .foot .foot-cols { grid-template-columns: 1fr 1fr 1fr max-content; gap: 20px; }
     .foot .foot-brand { grid-column: 1/-1; }
     .foot .foot-cols > div:last-child,.foot .foot-cols > div:nth-child(4) { grid-column: auto; }
-    .foot .foot-legal { flex-direction: column; gap: .62em; }
-    .foot .foot-legal p:last-child { text-align: left; }
 }
 @media(max-width:660px) {
     /* Run the cast title into the closing shot. Navigation follows the
-       two halves of the vault, with a single maker's signature below. */
+       the word in two columns, with a single maker's signature below. */
     html body footer.foot {
         display: flex;
         flex-direction: column;
@@ -128,9 +126,8 @@ footer.foot {
         --shade: linear-gradient(#07080b, #06070bbe 15%,#06080caf 34%,#06070be6 66%, #07080b 92%);
     }
     .foot .setting::before { background: var(--shade); }
-    .foot .foot-line { display: none; }
     .foot .foot-word {
-        order: -1;
+        margin: 0;
         align-self: center;
         width: min(100%,460px);
     }
@@ -156,22 +153,24 @@ footer.foot {
         margin-inline: auto;
         min-height: 46px;
     }
-    .foot .foot-cols > div:nth-last-child(-n+2) a {
-        font: 400 clamp(13px,3.55vw,16px)/1.4 var(--font-sans);
+    .foot .foot-cols > div:last-child a {
+        font: 400 14px/1.4 var(--font-sans);
         text-transform: none;
         letter-spacing: 0;
     }
-    .foot .foot-cols .tag { letter-spacing: .18em; margin: 0 0 .29em; }
+    .foot .foot-cols .tag { letter-spacing: .115em; margin: 0 0 .29em; }
     .foot .foot-brand {
         grid-area: maker;
-        display: flex;
-        gap: 5%;
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        column-gap: 5%;
         align-items: center;
         margin-block-start: clamp(4px,1svh,10px);
     }
+    .foot .foot-cols a.foot-score { order: 2; grid-column: 1/-1; justify-self: center; }
+    .foot .foot-brand::after { order: 1; }
     .foot .foot-brand::before,.foot .foot-brand::after {
         content: "";
-        flex: 1;
         height: 1px;
         background: linear-gradient(90deg,transparent,#ce995a9c);
     }
@@ -185,23 +184,25 @@ footer.foot {
         gap: .93em;
     }
     .foot .foot-legal p,.foot .foot-legal p:last-child {
-        font-size: clamp(12px,3.22vw,15px);
-        color: #d6cabb;
+        font-size: 13px;
+        color: #e2d3bc;
         max-width: 42ch;
-        line-height: 1.6;
+        line-height: 1.5;
         text-align: center;
         text-wrap: balance;
         letter-spacing: .003em;
     }
-    .foot .foot-legal p:last-child { color: #bab1a5; }
+    /* Two lines on a phone, and the point between them is the break. */
+    .foot .foot-legal .mid { display: block; height: 0; overflow: hidden; }
 }
 @media(max-width:355px) {
-    .foot .foot-cols > div:nth-last-child(-n+2) a { font-size: 12px; }
+    .foot .foot-cols > div:last-child a { font-size: 12px; }
 }
-@media(max-width:540px) and (max-height:620px) {
-    html body footer.foot { gap: 20px; padding-block: 30px calc(28px + env(safe-area-inset-bottom)); }
+@media(max-width:540px) and (max-height:700px) {
+    html body footer.foot { gap: 14px; padding-block: 22px calc(18px + env(safe-area-inset-bottom)); }
     .foot .foot-cols a { min-height: 44px; }
-    .foot .foot-cols { row-gap: 16px; }
+    .foot .foot-cols a.foot-score { margin-top: .5rem; }
+    .foot .foot-cols { row-gap: 8px; }
     .foot .foot-legal { gap: .66em; }
 }
 @media(max-height:540px) and (min-width:540px) and (orientation:landscape) {
@@ -226,12 +227,19 @@ footer.foot {
     pointer-events: none;
     opacity: 0;
 }
+/* Internet.nl's own badge, in the gold of this page. */
+.foot .foot-cols a.foot-score { display: block; width: fit-content; margin: calc(1.5rem - 9px) 0 -9px; padding: 9px 0; transition: filter .3s; }
+.foot-score img { display: block; width: 12.75rem; height: auto; }
+.foot .foot-cols a.foot-score::after { content: none; }
+@media (hover: hover) { .foot .foot-cols a.foot-score:hover { filter: brightness(1.16); } }
 @media (prefers-reduced-motion: no-preference) {
     .foot-svg, .foot-dust { transition: opacity .62s cubic-bezier(.35,.04,.24,1); }
     .dusty .foot-dust { opacity: 1; }
     .dusty .foot-svg { opacity: 0; }
 }
+@media (forced-colors: active) { .foot .foot-word, .top .brand { forced-color-adjust: none; } }
 @media (forced-colors: active), print {
+    .foot-svg > path { fill: currentColor; }
     .dusty .foot-svg { opacity: 1; }
     .foot-dust { display: none; }
 }

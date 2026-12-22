@@ -118,6 +118,8 @@
     const projection=`
         uniform vec3 sensor;
         uniform float time;
+        // This camera looks up from the origin of the snow's own space.
+        const vec3 eye=vec3(0.);
         float windAt(vec3 p,float t) {
             float phi=t+.0035*p.x-.0027*p.z+.0014*p.y;
             return .59*sin(1.64*phi+.31)+.31*sin(2.567*phi+1.8)
@@ -161,9 +163,9 @@
                 vec3 blue=vec3(.476,.655,.961);
                 float rim=max(0.,d-117.);
                 vec3 clear=vec3(.018,.041,.066)+vec3(.048,.064,.084)*smoothstep(-50.,710.,at.y);
-                clear+=vec3(.208,.27,.36)*exp(-rim*.0079);
-                clear+=vec3(.253,.297,.37)*exp(-rim*.024);
-                clear+=vec3(.147,.172,.216)*exp(-rim*.142);
+                clear+=vec3(.139,.18,.24)*exp(-rim*.0079);
+                clear+=vec3(.169,.198,.247)*exp(-rim*.024);
+                clear+=vec3(.098,.115,.144)*exp(-rim*.142);
                 clear+=blue*scatter(at)*(1.-exp(-rim*.009));
                 core+=vec3(.159,.189,.207)*exp(-abs(117.-d)*.114);
                 vec3 light=mix(clear,core,disk);
@@ -178,6 +180,9 @@
             gl_FragColor=vec4(col,1.);
         }`;
     let paint,frame,loading=false;
+    // The still picture is this sky at its first moment, so the clock starts there.
+    const dusk=75;
+    let since,seen=true;
     async function prime(){
         loading=true;
         const gl=canvas.getContext('webgl',{antialias:true,depth:true,alpha:true});
@@ -218,8 +223,10 @@
                 canvas.height=Math.round(h*ratio);
                 gl.viewport(0,0,canvas.width,canvas.height);
                 scale=Math.max(w/1672,h/941);
-                const [x,y]=getComputedStyle(print).objectPosition.split(' ').map(a=>parseFloat(a)/100);
-                crop=[w/scale,h/scale,(1672-w/scale)*x,(941-h/scale)*y];
+                // The place of the picture is a share of what the window leaves out, or pixels.
+                const at=(place,rest)=>parseFloat(place)*(place.endsWith('px')?-1/scale:rest/100);
+                const [x,y]=getComputedStyle(print).objectPosition.split(' ');
+                crop=[w/scale,h/scale,at(x,1672-w/scale),at(y,941-h/scale)];
                 gl.uniform4fv(surface.u.crop,crop);
             }
             gl.uniform1f(surface.u.t,t);
@@ -245,15 +252,21 @@
     }
     function frameAt(now){
         frame=0;
-        if(!paint||quiet.matches||document.hidden)return;
-        paint(now*.001);
+        if(!paint||quiet.matches||document.hidden||!seen)return;
+        since??=now;
+        paint(dusk+(now-since)*.001);
+        canvas.classList.add('awake');
         frame=requestAnimationFrame(frameAt);
     }
     function wake(){
         canvas.hidden=quiet.matches;
-        if(quiet.matches||document.hidden)return;
+        if(quiet.matches||document.hidden||!seen)return;
         if(!loading)prime().catch(err=>{console.warn('Using still winter sky.',err);canvas.hidden=true;});
         else if(paint&&!frame)frame=requestAnimationFrame(frameAt);
+    }
+    // It rests while the credits fill the window.
+    if('IntersectionObserver' in window) {
+        new IntersectionObserver(([entry])=>{seen=entry.isIntersecting;wake();}).observe(canvas.parentNode);
     }
     document.addEventListener('visibilitychange',wake);
     quiet.addEventListener('change',wake);

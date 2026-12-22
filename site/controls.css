@@ -8,11 +8,11 @@ img, svg, canvas, .shot, .stage, .band-tile, .atlas, .iris, .terminal, .close-bg
     user-select: none;
     -webkit-user-drag: none;
 }
-html { -webkit-tap-highlight-color: #ffd68917; }
+html { -webkit-tap-highlight-color: #ffd68917; scrollbar-color: #78552f #0d0a08; }
 
 /* A narrow glint sweeps across the chamfer, behind the label. Keep
    the fine cuts legible on both gold and dark enamel. */
-:is(.btn,.copy,.seg button,.scenarios button,.menu-btn,.menu-close,.pager-btn), #enter {
+:is(.btn,.copy,.seg button,.menu-btn,.menu-close,.pager-btn), #enter {
     position: relative;
     isolation: isolate;
     --over-fill: #241304;
@@ -30,18 +30,18 @@ html { -webkit-tap-highlight-color: #ffd68917; }
 }
 /* Use the stone-cut capitals on signs. Keep tabular type on coordinates,
    part numbers and reader output. */
-.top :is(.nav,.btn,.menu-btn,.top-link),.menu-close,.way .btn,.contact-send .btn,.address .copy {
+.top :is(.nav,.btn,.menu-btn,.top-link),.menu-close,.close .close-ask,.forge .btn,.way .btn,.contact-send .btn {
     font: 600 clamp(13px,1.01vw,19px)/1.28 var(--font-display);
     letter-spacing: .065em;
 }
-.top .btn,.way .btn,.contact-send .btn {
+.top .btn,.close .close-ask,.forge .btn,.way .btn,.contact-send .btn {
     isolation: isolate;
     color: #23150a;
-    background: linear-gradient(169deg,#fffcdd6e,transparent 33%,#7a462011 64%,#5c34122b),
-        url("grain.png") 58% 50% / 150px, var(--leaf);
-    background-blend-mode: normal,soft-light,normal;
-    text-shadow: 0 1px 0 #fff7cb91;
-    box-shadow: inset 0 1px 0 #fff4be,inset 0 -2px 0 #7d542bbe,inset 0 0 2px 1px #ffebae;
+    /* One matte gold, and it stands still: a hand on it warms the whole plate. */
+    background: url("grain.png") 58% 50% / 150px, #dcb673;
+    background-blend-mode: soft-light;
+    text-shadow: none;
+    box-shadow: inset 0 1px 0 #f3d9a4,inset 0 -1px 0 #7d542b;
 }
 .btn:not([aria-busy=true])::after {
     content: "";
@@ -52,15 +52,18 @@ html { -webkit-tap-highlight-color: #ffd68917; }
     border-top-color: #77512c35;
     clip-path: polygon(0 0,calc(100% - var(--cut)) 0,100% var(--cut),100% 100%,var(--cut) 100%,0 calc(100% - var(--cut)));
 }
-.address .copy { font-size: clamp(12px,.88vw,17px); }
-.top .menu-btn,.menu .menu-close,.address .copy {
+.top .menu-btn,.menu .menu-close {
     color: #f7dfb5;
     background: linear-gradient(155deg,#25222be3,#0d0d12f0 51%,#151313eb);
     box-shadow: inset 0 0 0 1px #d5a7638a,inset 0 1px 0 #f8e4ba59;
     border-radius: 2px;
 }
-.top .top-link { color: #eee1ca; }
-.top-r .top-link::after,.folio-links a::after {
+.top .brand { min-height: 44px; }
+.top .top-link { display: inline-flex; align-items: center; min-height: 44px; color: #eee1ca; }
+:is(.top-link,.menu nav a) .btn-arrow { width: .62em; height: .62em; margin-left: .55em; }
+html body :is(.top,.close,.forge,.way,.contact-send) .btn::before { background: #ffe9bd6b; box-shadow: none; }
+#top .menu-btn::before,#menu .menu-close::before { background: #ffe9bd21; box-shadow: none; }
+.top-r .top-link::after {
     content: "";
     position: absolute;
     inset: auto 0 .42em;
@@ -70,7 +73,6 @@ html { -webkit-tap-highlight-color: #ffd68917; }
     transition: transform .63s cubic-bezier(.19,.76,.16,1);
 }
 .top-r .top-link:is(:hover,:focus-visible)::after,
-.folio-links a:is(:hover,:focus-visible)::after { transform: scaleX(1); }
 .top-r .top-link { position: relative; padding-block: .94em; }
 @media(min-width:960px) and (min-height:500px) {
     .night .top .nav {
@@ -124,14 +126,14 @@ html { -webkit-tap-highlight-color: #ffd68917; }
 .seg,.menu-btn,.copy { border-radius: 2px; }
 .seg { overflow: hidden; }
 .inlay { display: none; }
-:is(.seg,.scenarios).sliding {
+.seg.sliding {
     isolation: isolate;
     border-radius: 3px;
     background: linear-gradient(154deg,#251e16b8,#0b0d12e8 56%,#17130fec);
     box-shadow: 0 4px 15px #06050536,inset 0 1px 0 #ffecbe22;
 }
-:is(.seg,.scenarios).sliding button,
-:is(.seg,.scenarios).sliding button:is(.on,[aria-pressed]) {
+.seg.sliding button,
+.seg.sliding button:is(.on,[aria-pressed]) {
     border: 0;
     background: none;
     color: var(--nave-ink);
@@ -139,7 +141,7 @@ html { -webkit-tap-highlight-color: #ffd68917; }
     transition: none;
     font-variant-numeric: tabular-nums;
 }
-.sliding:is(.seg,.scenarios) button + button { box-shadow: inset 1px 0 #cda46852; }
+.sliding.seg button + button { box-shadow: inset 1px 0 #cda46852; }
 .sliding button .inlay {
     --start: calc(var(--edge-x) - var(--origin));
     --end: calc(var(--start) + var(--band));
@@ -149,10 +151,9 @@ html { -webkit-tap-highlight-color: #ffd68917; }
     inset: 0;
     pointer-events: none;
     color: #211407;
-    text-shadow: 0 1px 0 #fff4cf66;
-    background: linear-gradient(174deg,#fff6dc4f,transparent 51%,#9f540f21) var(--start) 0 / var(--band) 100% no-repeat,
-        var(--leaf) var(--start) 0 / var(--band) 100% no-repeat;
-    box-shadow: inset 0 1px 0 #fff4cc,inset 0 -1px 0 #8b6026;
+    background: url("grain.png") 58% 50% / 150px, #dcb673;
+    background-blend-mode: soft-light;
+    box-shadow: inset 0 1px 0 #f3d9a4,inset 0 -1px 0 #7d542b;
     clip-path: inset(0 max(0px,100% - var(--end)) 0 max(0px,var(--start)));
 }
 .inlay::after { content: attr(data-ink); }
@@ -165,18 +166,30 @@ html { -webkit-tap-highlight-color: #ffd68917; }
     box-shadow: inset 0 2px calc(15px * var(--press)) #85400436;
     z-index: -1;
 }
-.sliding:is(.seg,.scenarios) button:focus-visible,
+.sliding.seg button:focus-visible,
 .sliding button:focus-visible .inlay { outline: 2px solid currentColor; outline-offset: -5px; }
 @media(forced-colors:active) {
     .sliding button .inlay { display: none; }
     .sliding button[aria-pressed=true] { text-decoration: underline; }
 }
-:is(.seg button,.scenarios button,.menu-btn,.menu-close,.copy,.pager-btn):focus-visible {
+:is(.seg button,.menu-btn,.menu-close,.copy,.pager-btn):focus-visible {
     outline: 2px solid currentColor;
     outline-offset: -5px;
 }
 .btn:focus-visible { outline: 2px solid #281505; outline-offset: -6px; }
-:is(.btn,.seg button,.scenarios button,.menu-btn,.menu-close,.copy,.pager-btn)::before, #enter::before {
+/* The ring is the engraved line itself, cut corners and all. */
+@media(forced-colors:none) {
+    .btn:not([aria-busy=true]):focus-visible { outline: none; }
+    .btn:not([aria-busy=true]):focus-visible::after {
+        inset: 4px;
+        border: 2px solid #281505;
+        background: linear-gradient(45deg,#0000 calc(50% - 2px),#281505 calc(50% - 1.5px)) 100% 0,linear-gradient(45deg,#281505 calc(50% + 1.5px),#0000 calc(50% + 2px)) 0 100%;
+        background-size: var(--cut) var(--cut);
+        background-repeat: no-repeat;
+        background-origin: border-box;
+    }
+}
+:is(.btn,.seg button,.menu-btn,.menu-close,.copy,.pager-btn)::before, #enter::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -189,7 +202,7 @@ html { -webkit-tap-highlight-color: #ffd68917; }
         #fff9d437 var(--spark-x),#fff3c711 calc(var(--spark-x) + 14%),transparent calc(var(--spark-x) + 30%));
     box-shadow: inset 0 0 0 1px #efba6e87,inset 0 -1px 8px #fca4352b;
 }
-:is(.btn,.seg button.on,.scenarios button[aria-pressed=true])::before, #enter::before {
+:is(.btn,.seg button.on)::before, #enter::before {
     background: radial-gradient(ellipse 54% 157% at var(--spark-x) var(--spark-y),#fffbe6b9,#ffce672f 52%,transparent),
         linear-gradient(110deg,transparent calc(var(--spark-x) - 25%),#fff6d152 calc(var(--spark-x) - 12%),
         #fffdeac9 var(--spark-x),#fffeda33 calc(var(--spark-x) + 13%),transparent calc(var(--spark-x) + 26%));
@@ -200,12 +213,10 @@ html { -webkit-tap-highlight-color: #ffd68917; }
         translate: calc(.13em * var(--spark)) calc(-.13em * var(--spark));
         scale: calc(1 + .076 * var(--spark) - .18 * var(--press));
     }
-    .brand img:first-child { transition: rotate 1.42s cubic-bezier(.16,.72,.15,1),filter .67s ease; }
-    .brand:is(:hover,:focus-visible) img:first-child { rotate: 22.5deg; filter: drop-shadow(0 0 .28rem #efae498c); }
-    .foot-cols a,.folio-links a,.top-link { transition: color .38s,text-shadow .48s; }
-    :is(.foot-cols a,.folio-links a,.top-link):is(:hover,:focus-visible) { text-shadow: 0 0 1em #e9b86b93; }
+    .foot-cols a,.top-link { transition: color .38s,text-shadow .48s; }
+    :is(.foot-cols a,.top-link):is(:hover,:focus-visible) { text-shadow: 0 0 1em #e9b86b93; }
     .pager-btn::after { transition: box-shadow .32s,border-color .39s; }
 }
 @media(prefers-reduced-motion:reduce) {
-    :is(.btn,.copy,.seg button,.scenarios button,.menu-btn,.menu-close,.pager-btn,#enter):is(:hover,:focus-visible)::before { opacity: .59; }
+    :is(.btn,.copy,.seg button,.menu-btn,.menu-close,.pager-btn,#enter):is(:hover,:focus-visible)::before { opacity: .59; }
 }

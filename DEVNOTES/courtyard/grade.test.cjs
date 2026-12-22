@@ -12,13 +12,14 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../../site/scene.js'), 'utf8');
 
-function stage() {
+function stage(fine = 2) {
     const kept = [];
     const queue = [];
     let now = 1000;
     const window = {};
     vm.runInContext(source, vm.createContext({
         window,
+        devicePixelRatio: fine,
         document: { hidden: false, documentElement: { classList: { contains: () => false } }, addEventListener() {} },
         performance: { now: () => now },
         addEventListener() {},
@@ -28,6 +29,7 @@ function stage() {
     const share = window.PolarisGL.share;
     return {
         kept,
+        share,
         // The clock stops for good once the question is closed.
         open: () => { share(); return queue.length > 0; },
         rest(ms) { now += ms; for (const fn of queue.splice(0)) fn(now); },
@@ -103,6 +105,17 @@ test('half a second of trouble is forgiven', () => {
     for (let i = 0; i < 10; i++) {
         assert.equal(view.play(3, steady).last, 1);
         assert.equal(view.play(.5, () => 45).last, 1);
+    }
+});
+
+test('the lines of the card keep the pixels they need', () => {
+    // A scene says how many pixels it has to a point. On a slow display it is
+    // still given 1.4 of them where they are small, and one where they are not.
+    for (const [fine, worth, least] of [[2, 2, .7], [3, 2, .7], [1, 1, 1], [1, 2, .5]]) {
+        const view = stage(fine);
+        assert.equal(view.share(worth), 1, 'nothing is given up without need');
+        assert.equal(view.play(25, share => 330 * share * share).last, .48);
+        assert.ok(Math.abs(view.share(worth) - least) < 1e-9, `${fine} and ${worth} left ${view.share(worth)}`);
     }
 });
 

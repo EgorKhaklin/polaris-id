@@ -2,7 +2,92 @@
    Copyright 2026 Egor Khaklin and the Polaris contributors */
 
 @media (prefers-reduced-motion: no-preference) {
-    html.js .band { height: 226svh; }
+    /* The vault holds still and goes out while the statue's own arches rise
+       in its place: nothing of it is left when she arrives. The card goes up
+       with the page. --over is how far she comes before the vault does too. */
+    html.js { --over: 100svh; }
+    html.js .band { height: calc(172svh + var(--over)); }
+    html.js.flat .band { height: calc(100svh + var(--over)); }
+    /* The opening stands still and goes out in the same way, and the vault
+       comes up out of the dark where it stands. */
+    html.js.night .prologue { height: calc(max(100svh,28rem) + 110svh); }
+    html.js.night .hero { position: sticky; top: 0; opacity: calc(1 - var(--leave,0)); }
+    html.js.night .hero.away :is(.callout,.seg,.pager,.vouch) { filter: opacity(calc(1 - var(--hush,0))); }
+    /* Its card stays, over both rooms, and turns into the one that opens.
+       Until that one can take over the vault keeps its own back. */
+    html.js.night .hero.carried { z-index: 1; opacity: 1; background: none; }
+    html.js.night .hero.carried > .shot { opacity: calc(1 - var(--leave,0)); }
+    html.js.night .hero.hushed { pointer-events: none; }
+    html.js.night .hero.carried.unseen { opacity: 0; }
+    html.js #band.waiting .band-tile { visibility: hidden; }
+    /* The mask takes the edge off the print. The live card has edges of its own. */
+    html.js #band.ready .band-stage, html.js .stage.machined { mask: none; }
+    html.js.night .band { margin-top: -110svh; }
+    html.js.night :is(.band,.band-pin) { background: none; pointer-events: none; }
+    html.js.night .band-pin { overflow: visible; }
+    html.js.night #band {
+        --wide: max(124vw,182lvh);
+        --boss: 63.5vw;
+        /* The photograph begins 731 rows down its print. */
+        --lift: min(0px,62lvh - .2713*var(--wide));
+    }
+    html.js.night #band .shot {
+        position: fixed;
+        height: 100lvh;
+        background: none;
+        opacity: calc(var(--enter,0)*(1 - var(--away,0)));
+        transform: scale(calc(1.08 - .08*var(--enter,0)));
+        transform-origin: var(--boss) 60%;
+    }
+    /* The moon leaves its windows before the next room is there. */
+    html.js.night #band .band-pin::after {
+        content: "";
+        position: fixed;
+        inset: 0;
+        z-index: -1;
+        opacity: calc(var(--lid,0)*(1 - var(--away,0)));
+        background:
+            radial-gradient(ellipse calc(.15*var(--wide)) calc(.12*var(--wide)) at calc(var(--boss) - .28*var(--wide)) calc(var(--lift) + .035*var(--wide)), #07080b 50%, #07080b00),
+            radial-gradient(ellipse calc(.075*var(--wide)) calc(.17*var(--wide)) at calc(var(--boss) - .41*var(--wide)) calc(var(--lift) + .263*var(--wide)), #07080b 50%, #07080b00),
+            radial-gradient(ellipse calc(.14*var(--wide)) calc(.13*var(--wide)) at calc(var(--boss) + .3*var(--wide)) calc(var(--lift) + .04*var(--wide)), #07080b 45%, #07080b00);
+    }
+    /* In a wide window the card passes in front of the statue's arches. */
+    @media (min-width: 600px) and (min-aspect-ratio: 1.001/1) { html.js.night #band.held { z-index: 1; } }
+    html.js.night #band :is(.band-label,.band-cap,.band-note,.forge) { position: fixed; }
+    html.js.night #band .print {
+        object-fit: fill;
+        object-position: 0 0;
+        inset: auto;
+        width: var(--wide);
+        height: auto;
+        /* The ribs of the ceiling meet behind the card that opens. */
+        left: calc(var(--boss) - var(--wide)/2);
+        top: calc(var(--lift) - .4372*var(--wide));
+        transform-origin: 50% 71.8%;
+    }
+    html.js.night #band .band-tile { opacity: calc(1 - var(--gone,0)); }
+    /* The printed card has no way of its own from the nave. It comes with the words. */
+    html.js.night.flat #band .band-tile {
+        position: fixed;
+        height: 100svh;
+        opacity: calc(var(--greet,0)*(1 - var(--gone,0)));
+        transform: translateY(calc(-100svh*var(--rise,0)));
+    }
+    html.js.night #band :is(.band-label,.band-note,.band-cap) { opacity: calc(var(--greet,0)*(1 - var(--quit,0))); transform: translateY(calc(-100svh*var(--rise,0))); }
+    /* The two lines give their place to the test, once the card is whole. */
+    html.js.night #band.answered .band-cap { transition: none; opacity: calc(var(--greet,0)*(1 - var(--quit,0))*clamp(0,1 - 2.4*var(--test,0),1)); }
+    html.js.night #band .forge { opacity: calc((1 - var(--quit,0))*clamp(0,1.7*var(--test,0) - .7,1)); transform: translateY(calc(-100svh*var(--rise,0))); }
+    html.js.night .why {
+        --melt: min(66svh,.425*var(--wide));
+        /* Where the window is wider than it is tall, more of her ceiling
+           comes ahead of her, so the card leaves in front of stone and not of a black field. */
+        --ahead: calc(var(--melt) - min(42svh,.425*var(--wide)));
+        margin-top: calc(-1*var(--over) - var(--ahead));
+        /* Her ceiling is dark at its top by itself and needs a shorter one. */
+        --dawn: calc(.55*var(--melt));
+        /* A link here, and the script, take the middle of the change as the top. */
+        scroll-margin-top: calc(-.5*var(--melt) - .5*var(--ahead));
+    }
     html.js #band .band-pin { isolation: isolate; }
     html.js #band .band-tile {
         position: absolute;
@@ -27,16 +112,18 @@
     html.js #band .band-stage .band-poster {
         object-fit: contain;
         object-position: center;
-        width: min(67vw, 109vh);
+        --print: min(80vw,136svh);
+        width: var(--print);
+        max-width: none;
         height: 100%;
-        left: auto;
-        mix-blend-mode: lighten;
+        left: calc(68.9% - .5*var(--print));
+        mix-blend-mode: normal;
     }
     html.js #band .band-label, .score-card-copy {
         position: absolute;
         z-index: 2;
         left: max(var(--gutter), 6vw);
-        top: 48%;
+        top: 34svh;
         translate: 0 -50%;
         max-width: 35.5vw;
         text-align: left;
@@ -46,35 +133,36 @@
         text-shadow: 0 1px 17px #080504bf;
         pointer-events: none;
     }
-    html.js #band .band-label > span + i + span {
-        margin-top: .55em;
-        font-size: .58em;
-        letter-spacing: .005em;
-    }
     html.js #band .band-cap {
-        top: auto;
-        bottom: 9%;
+        top: calc(34svh + min(5.6vw,12svh) + .8rem);
+        bottom: auto;
         left: max(var(--gutter),6vw);
         right: auto;
-        min-width: 19.1vw;
-        align-items: center;
-        letter-spacing: .17em;
-        opacity: .84;
-        font-size: clamp(10px,.84vw,17px);
+        gap: .15em;
+        flex-direction: column;
+        align-items: flex-start;
+        font: 400 clamp(16px,1.36vw,30px)/1.56 var(--font-sans);
+        letter-spacing: 0;
+        text-transform: none;
+        color: #fff2dd;
+        opacity: 1;
     }
-    #band .band-cap::before {
-        content: "";
-        background: linear-gradient(90deg, #b9955b54, #f3c97d, #b9955b54);
-        flex: 1;
-        height: 1px;
-        order: 1;
+    html.js #band .forge {
+        position: absolute;
+        z-index: 2;
+        top: calc(34svh + min(5.6vw,12svh) + .8rem);
+        left: max(var(--gutter),6vw);
+        width: min(35vw,40rem);
     }
-    #band .band-cap span:last-child { order: 2; }
+    html.js #band .band-note { position: absolute; z-index: 2; margin: 0; left: max(var(--gutter),6vw); top: calc(34svh - min(4.46vw,9.63svh)); translate: 0 calc(-100% - 1.15em); }
+    #band .band-cap::before { content: none; }
+    #band .band-cap span:last-child { order: 0; }
+    #band .band-cap span { text-wrap: balance; }
     .shot[data-plate="ribs"] {
         --quick: url("cathedral/ribs-small.webp");
-        --shade: linear-gradient(var(--join), #06070b18 23%, #03030930 77%, var(--join)),
-            radial-gradient(ellipse 55% 63% at 15% 46%, #06070bd9, #07070a06),
-            radial-gradient(ellipse at 68% 44%, #26170561, #05050a3b);
+        --shade: linear-gradient(#07080b1f var(--bay,0svh), #06070b08 calc(100% - 77svh), #03030918 calc(100% - 23svh), var(--join)),
+            radial-gradient(ellipse 44vw 58svh at 14% calc(100% - 50svh), #06070be0 30%, #07070a00),
+            radial-gradient(ellipse 34vw 46svh at 69% calc(100% - 48svh), #08070a94 35%, #05050a14);
     }
     .shot[data-plate="ribs"] .print {
         animation: vault-breath 15s ease-in-out infinite alternate paused;
@@ -85,81 +173,398 @@
         to { transform: scale(1.132) rotate(1.55deg); }
     }
 }
+@media (prefers-reduced-motion: no-preference) and (min-aspect-ratio: 1.08) and (max-height: 499px) {
+    html.js #band .band-cap { width: auto; font-size: clamp(13px,1.7vw,18px); }
+}
 @media (prefers-reduced-motion: no-preference) and (max-aspect-ratio: 1.08) {
+    html.js.night #band { --wide: max(100vw,177.68lvh); --boss: 50vw; }
+    html.js.night #band .band-pin::after { content: none; }
+    #band .shot[data-plate="ribs"] {
+        --shade: linear-gradient(#07080b00 var(--bay,0svh), #06070b8c calc(100% - 84svh), #06070b70 calc(100% - 72svh), #06070b00 calc(100% - 62svh) calc(100% - 28svh), #06070bb3 calc(100% - 12svh), var(--join));
+    }
     html.js #band .band-label, .score-card-copy {
-        left: 5vw;
-        right: 5vw;
+        left: 6vw;
+        right: 6vw;
         max-width: none;
         top: 18%;
         font-size: min(8.95vw,5.9vh);
         text-align: center;
     }
+    html.js #band .band-label { top: 18svh; text-align: left; }
     html.js #band .band-stage .band-poster {
-        width: 100%;
-        top: 9%;
+        --print: min(158vw,93svh);
+        left: calc(50% - .5*var(--print));
+        top: 7%;
     }
-    html.js #band .band-cap { left: var(--gutter); right: var(--gutter); bottom: 6%; }
+    html.js #band .band-cap { left: 6vw; right: 6vw; top: auto; bottom: 8svh; align-items: flex-start; gap: .2em; text-align: left; font-size: clamp(16px,4.2vw,26px); }
+    html.js #band .forge { left: 6vw; right: 6vw; width: auto; top: auto; bottom: max(3.4svh,env(safe-area-inset-bottom)); }
+    html.js #band .band-note { left: 6vw; top: calc(18svh - min(9.6vw,6.3svh)); }
+}
+
+/* The answer that may be tried. */
+.night .forge p, .night h2.band-label { margin: 0; }
+.night .forge :is(p,button) { pointer-events: auto; }
+.night .forge.closed * { pointer-events: none; }
+.night #band .forge p { text-transform: none; }
+.night .forge .forge-answer { font: 500 clamp(31px,3.35vw,68px)/1.1 var(--font-display); letter-spacing: -.02em; color: var(--nave-ink); }
+.night .forge .forge-answer b { font-weight: inherit; color: #ffda9d; }
+.night .forge.broken .forge-answer b { color: #ff7f50; }
+.night .forge .forge-finding { white-space: pre-line; text-wrap-style: balance; min-height: 3em; margin-top: .7em; letter-spacing: 0; font: 400 clamp(16px,1.36vw,30px)/1.5 var(--font-sans); color: #fff2dd; }
+.night .forge .btn { min-height: 52px; margin-top: 1rem; }
+.night .forge .forge-how { font: 400 clamp(14px,1vw,20px)/1.5 var(--font-sans); letter-spacing: 0; color: var(--nave-ink-2); }
+.night .band-note { font: 600 clamp(12px,.9vw,18px)/1.4 var(--font-display); letter-spacing: .1em; text-transform: uppercase; color: #ffd98a; }
+.night .forge .forge-how { margin-top: 1.1rem; max-width: 34em; text-wrap: balance; }
+.night .forge .forge-how span { white-space: nowrap; }
+@media (min-aspect-ratio: 1.081/1) { .night .forge .forge-how span:last-child { display: block; } }
+@media (max-aspect-ratio: 1.08) {
+    .night .forge .forge-answer { font-size: clamp(31px,5.4vw,64px); }
+    .night .forge .forge-finding { margin-top: .45em; font-size: clamp(16px,2.35vw,28px); }
+    .night .forge .btn { width: 100%; margin-top: .7rem; justify-content: center; }
+    @media (min-width: 601px) { .night .forge .btn { width: fit-content; min-width: 15rem; } }
+    .night .forge .forge-how { margin-top: .75rem; }
+}
+
+@media (prefers-reduced-motion: no-preference) and (min-aspect-ratio: 1.081/1) and (max-height: 540px) {
+    html.js #band .band-label { top: 21svh; font-size: min(4.1vw,8.6svh); }
+    html.js #band :is(.forge,.band-cap) { top: calc(21svh + 13.4svh); width: 39vw; }
+    html.js #band .band-note { top: calc(21svh - min(4.4vw,9.2svh)); translate: 0 calc(-100% - .5em); }
+    .night .forge .forge-answer { font-size: clamp(20px,6.9svh,34px); }
+    .night .forge .forge-finding { margin-top: .35em; font-size: clamp(13px,3.7svh,17px); line-height: 1.4; min-height: 2.8em; }
+    .night .forge .btn { min-height: 44px; margin-top: .4rem; }
+    .night .forge .forge-how { margin-top: .45rem; font-size: clamp(12px,3.2svh,15px); line-height: 1.35; }
+}
+/* Without motion, or without scripts, the card stands open beside its words. */
+@media (prefers-reduced-motion: reduce), (scripting: none) {
+    #band .band-pin {
+        display: grid;
+        grid-template: 1fr auto auto auto auto 1fr / 36vw minmax(0,1fr);
+        column-gap: 3vw;
+        height: auto;
+        min-height: 100svh;
+        padding: 5.5rem max(var(--gutter),6vw) 3.5rem;
+    }
+    /* The ribs meet behind the card here too, and only the left window is lit. */
+    #band .shot {
+        --wide: max(124vw,182svh);
+        --boss: 62vw;
+        --head: calc(min(0px,62svh - .2713*var(--wide)) - .4372*var(--wide));
+        --position: calc(var(--boss) - var(--wide)/2) var(--head);
+        --shade: linear-gradient(#07080b1f, #06070b08 23%, #03030918 77%, var(--join)),
+            linear-gradient(90deg, #0000 74%, #06070bd9 94%),
+            radial-gradient(ellipse 44vw 58svh at 14% 50%, #06070be0 30%, #07070a00),
+            radial-gradient(ellipse 34vw 46svh at 69% 52%, #08070a94 35%, #05050a14);
+        background-size: var(--wide) auto;
+        background-repeat: no-repeat;
+    }
+    html.js #band .shot { background-image: none; }
+    #band .print { inset: auto; left: calc(var(--boss) - var(--wide)/2); top: var(--head); width: var(--wide); height: auto; object-position: 0 0; }
+    #band .band-label {
+        display: flex;
+        flex-direction: column;
+        grid-area: 3/1;
+        position: static;
+        max-width: none;
+        padding: 0;
+        font: 500 min(4.17vw,9svh)/1.07 var(--font-display);
+        letter-spacing: -.038em;
+        color: var(--nave-ink);
+        text-align: left;
+    }
+    #band .band-cap {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        grid-area: 4/1;
+        position: static;
+        margin: 1.4rem 0 0;
+        gap: .15em;
+        font: 400 clamp(14px,1.36vw,30px)/1.56 var(--font-sans);
+        letter-spacing: 0;
+        text-transform: none;
+        text-wrap: balance;
+        color: #fff2dd;
+    }
+    #band .band-cap::before { content: none; }
+    #band .band-cap span:last-child { order: 0; }
+    #band .band-note { grid-area: 2/1; margin: 0 0 1.1em; }
+    #band .forge { grid-area: 5/1; margin-top: 2.2rem; }
+    #band .band-tile { grid-area: 1/2/7/3; align-self: center; position: relative; height: auto; margin: 0; aspect-ratio: auto; overflow: visible; mix-blend-mode: normal; }
+    #band .band-stage { position: relative; width: min(150%,150svh); height: auto; left: 50%; translate: -50% 0; aspect-ratio: 16/9; mask: none; }
+    #band .band-stage .band-poster { position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; margin: 0; object-fit: contain; }
+    @media (min-aspect-ratio: 1.08) and (max-height: 499px) {
+        #band .band-pin { padding-block: 4.6rem 1rem; }
+        #band .band-stage { width: min(150%,136svh); }
+    }
+    @media (max-aspect-ratio: 1.08) {
+        #band .shot { --wide: 228svh; --boss: 50vw; }
+        #band .band-pin { grid-template: repeat(5,auto)/minmax(0,1fr); min-height: 0; padding: 6rem 6vw 11rem; }
+        #band .band-note { grid-area: 1/1; }
+        #band .band-label { grid-area: 2/1; font-size: min(8.95vw,5.9vh); }
+        #band .band-tile { grid-area: 3/1; }
+        #band .band-stage { width: 170%; }
+        #band .band-cap { grid-area: 4/1; font-size: clamp(16px,4.2vw,26px); }
+    }
 }
 
 /* Hold the text above the moving photographs in Safari. See reader.css. */
-.why > :is(.tag,.why-row), .built > .built-l, .menu > :is(.menu-seal,nav) { position: relative; z-index: 1; }
+.why > :is(.tag,.why-row), .built > .built-l, .menu > nav { position: relative; z-index: 1; }
 
 /* Without scripts there is no second exposure to wait for. */
-html.night:not(.js) .shot[data-plate="nave"] { --quick: url("cathedral/basilica.webp"); }
-html.night:not(.js) .shot[data-plate="ribs"] { --quick: url("cathedral/ribs.webp"); }
-html.night:not(.js) .shot[data-plate="athena"] { --quick: url("cathedral/athena.webp"); }
-html.night:not(.js) .shot[data-plate="cloister"] { --quick: url("cathedral/cloister.webp"); }
-html.night:not(.js) .shot[data-plate="masque"] { --quick: url("cathedral/masque.webp"); }
+html.night:not(.js) .shot[data-plate="nave"] { --quick: url("cathedral/basilica.webp?2"); }
+html.night:not(.js) .shot[data-plate="ribs"] { --quick: url("cathedral/ribs-tall.webp"); }
+html.night:not(.js) .shot[data-plate="athena"] { --quick: url("cathedral/athena.webp?2"); }
+html.night:not(.js) .shot[data-plate="cloister"] { --quick: url("cathedral/cloister-night.webp"); }
+html.night:not(.js) .shot[data-plate="masque"] { --quick: url("cathedral/masque-tall.webp"); }
+html.night:not(.js) footer.foot .shot {
+    --quick: url("cathedral/floor-night.webp");
+    --position: calc(var(--lean)*100%) calc(var(--melt) - var(--wide)*260/1672);
+    background-size: var(--wide) auto;
+}
 
 /* After the nave the light shifts through the vault, the winter cloister
-   and the candle at the lectern. Preserve a single dark ground throughout. */
+   and the candle at the lectern. The visitor walks through one building, so
+   no line is drawn between two rooms. Each section starts inside the end of
+   the one before and comes up through it, as two shots do in a film. */
 .night {
     --join: #07080b;
+    --rest: clamp(76px,17svh,200px);
+    --lip: 0%;
     --night-gold: #efc889;
     --deep-blue: #101925;
 }
+.night, .night body { background: var(--join); }
+/* --melt is the length of a section's entrance, --rest that of its exit. */
+.night :where(.why,.paper,.built,.reader,#close,footer.foot) { --melt: var(--rest); }
+.night :is(.why,.paper,.built,.reader,#close,footer.foot) {
+    --come: #0000 calc(var(--lip)),#00000010 calc(var(--lip) + 0.14*var(--dawn,var(--melt))),#00000047 calc(var(--lip) + 0.32*var(--dawn,var(--melt))),#00000080 calc(var(--lip) + 0.5*var(--dawn,var(--melt))),#000000b8 calc(var(--lip) + 0.68*var(--dawn,var(--melt))),#000000ef calc(var(--lip) + 0.86*var(--dawn,var(--melt))),#000 calc(var(--lip) + 1*var(--dawn,var(--melt)));
+    --go: #000 calc(100% - var(--lip) - 1*var(--rest)),#000000ef calc(100% - var(--lip) - 0.86*var(--rest)),#000000b8 calc(100% - var(--lip) - 0.68*var(--rest)),#00000080 calc(100% - var(--lip) - 0.5*var(--rest)),#00000047 calc(100% - var(--lip) - 0.32*var(--rest)),#00000010 calc(100% - var(--lip) - 0.14*var(--rest)),#0000 calc(100% - var(--lip));
+    margin-top: calc(-1 * var(--melt));
+    background: none;
+}
+.night :is(.why,.built,.reader,#close,footer.foot) > :is(.shot,.setting), .night .paper::before {
+    mask-image: linear-gradient(var(--come),var(--go));
+}
+/* The snow and the floor under the credits are one picture in two parts.
+   They share a scale and meet at the end of this section, so the second
+   comes in over the first without a change in what is seen. */
+.night :is(#close,footer.foot) { --lip: 0%; }
+.night :is(#close,footer.foot) > .shot { mask-image: linear-gradient(var(--come)); }
+.night footer.foot .shot {
+    --quick: none;
+    --lean: .53;
+    --wide: max(100vw,177.68svh);
+    --shade: linear-gradient(#0000,#07080b52 38%,#07080b7a 62%,var(--join) 97%);
+}
+.night footer.foot .print {
+    object-fit: fill;
+    object-position: 0 0;
+    inset: auto;
+    width: var(--wide);
+    height: auto;
+    left: calc((100% - var(--wide))*var(--lean));
+    top: calc(var(--melt) - var(--wide)*260/1672);
+}
+/* The statue stands under the last ribs of the vault. The photograph runs
+   on above her and down to the hem: 731 rows more at each end. */
+.night .why {
+    --melt: clamp(100px,24svh,270px);
+    --wide: min(100vw,190svh);
+}
+/* The hall behind the mask is carried on above the flame, and the table
+   down over its edge, in the same way. */
+.night .built {
+    --melt: clamp(100px,24svh,270px);
+    --wide: min(100vw,178svh);
+    /* The rows of the list: under the label, above and below each, between
+       its two lines, and the size of the second. */
+    --under: clamp(.8rem,2.2svh,1.8rem);
+    --pad: clamp(.8rem,1.9svh,1.7rem);
+    --gap: .4rem;
+    --line: clamp(16px,min(1.22vw,2.3svh),27px);
+    --name: clamp(22px,min(2.31vw,4.25svh),56px);
+    scroll-margin-top: calc(-.6*var(--melt));
+}
+.night :is(.why,.built) .shot { background-size: var(--wide) auto; }
+.night :is(.why,.built) .print {
+    object-fit: fill;
+    object-position: 0 0;
+    inset: auto;
+    width: var(--wide);
+    height: auto;
+    right: 0;
+    top: calc(var(--melt) - var(--wide)*731/1672);
+}
+/* The camera moves in while a room passes. */
+@supports (animation-timeline: view()) {
+    /* Large words go out under the header, not through it. */
+    @media (prefers-reduced-motion: no-preference) and (min-width: 960px) and (min-height: 500px) {
+        @keyframes depart { from { opacity: 1; } to { opacity: 0; } }
+        .night :is(.why .statement > span,.why-body,.what-intro .tag,.what-intro .statement > span,.score,.how-head,.reader-title) {
+            animation: depart linear forwards;
+            animation-timeline: view(block 5svh 0px);
+            animation-range: exit 0% exit 90%;
+        }
+    }
+    /* She is gone before the dial is there: none of her robe hangs over its first line. */
+    @media (prefers-reduced-motion: no-preference) and (min-aspect-ratio: 1.001/1) {
+        @keyframes leave { to { opacity: 0; } }
+        .night .why > .shot { animation: leave linear forwards; animation-timeline: view(); animation-range: exit 17% exit 51%; }
+        @media (max-height: 540px) { .night .why > .shot { animation-range: exit 28% exit 72%; } }
+    }
+    @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+        /* The move reaches past both ends of the section by this much. */
+        .night { --lip: 4.2%; }
+        .night :is(.why,.built,.reader) > .shot, .night .paper::before {
+            animation: walk linear both;
+            animation-timeline: view();
+        }
+        @keyframes walk { from { scale: 1.09; } to { scale: 1; } }
+        @media (min-width: 960px) {
+            .night .why > .shot { animation: walk linear both,leave linear forwards; animation-timeline: view(),view(); animation-range: normal,exit 17% exit 51%; }
+        }
+    }
+}
+/* Where nothing fades with the page, the dial stands further below her. */
+@media (min-aspect-ratio: 1.001/1) {
+    @media (prefers-reduced-motion: reduce) { .night #how-it-works { margin-top: calc(-.3*var(--melt)); } }
+    @supports not (animation-timeline: view()) { .night #how-it-works { margin-top: calc(-.3*var(--melt)); } }
+}
+@media (min-aspect-ratio: 1.001/1) and (max-height: 540px) {
+    @media (prefers-reduced-motion: reduce) { .night #how-it-works { margin-top: 0; } }
+    @supports not (animation-timeline: view()) { .night #how-it-works { margin-top: 0; } }
+}
 .night .shot[data-plate="ribs"] { --quick: url("cathedral/ribs-small.webp"); }
 .night .shot[data-plate="athena"] {
-    --quick: url("cathedral/athena-small.webp");
-    --position: 41% 13%;
-    --shade: linear-gradient(var(--join), transparent 13%, transparent 76%,var(--join)),
-        linear-gradient(90deg,#07080b9e,#07080b7d 27%,transparent 48%);
+    --quick: url("cathedral/athena-air.webp");
+    --position: right 0 top calc(var(--melt) - var(--wide)*731/1672);
+    --shade: linear-gradient(90deg,var(--join) calc(100% - var(--wide)),#07080b9e calc(100% - .93*var(--wide)),#07080b7d calc(100% - .73*var(--wide)),transparent calc(100% - .6*var(--wide)));
 }
 .night .shot[data-plate="athena"]::after { opacity: .057; }
+/* A lamp is carried past her: the brow, the arm, the owl, the hand. lamp.py
+   makes the four prints, cut to one frame of the photograph. */
+.night .lamp {
+    position: absolute;
+    top: calc(var(--melt) - var(--wide)*15/1672);
+    right: 0;
+    width: calc(var(--wide)*1082/1672);
+    aspect-ratio: 1082/1244;
+    opacity: 0;
+    transition: opacity .6s ease;
+}
+.night .lamp.lit { opacity: 1; }
+/* Out of the window her light is put away. */
+.night .shot:not(.entered) .lamp { visibility: hidden; }
+/* The dark takes her robe first. Her hand stays in the light over the dial. */
+.night #why-now > .shot {
+    mask-image: radial-gradient(ellipse calc(.115*var(--wide)) calc(.15*var(--wide)) at calc(100% - .617*var(--wide)) calc(var(--melt) + .485*var(--wide)),#000 50%,#0000),
+        linear-gradient(var(--come),var(--go));
+}
+.night .lamp img { object-fit: fill; object-position: 0 0; transition: opacity 1.7s ease-in-out; }
+.night .why:has(.statement .in) .lamp .brow { opacity: 1; }
+.night .why:has(.why-body.in) .lamp :is(.arm,.owl) { opacity: 1; }
+.night .why:has(+ .how .in) .lamp .hand { opacity: 1; }
+.night .lamp .arm { transition-delay: .4s; }
+.night .lamp .owl { transition-delay: 1s; }
+/* The words about the grant hold the light on the owl. */
+@supports (animation-timeline: view()) and (timeline-scope: --grant) {
+    .night .why { timeline-scope: --grant; }
+    .night .why-body { view-timeline: --grant block; }
+    .night .lamp img {
+        opacity: 0;
+        transition: none;
+        animation: lamplight ease-in-out both;
+        animation-timeline: --grant;
+    }
+    .night .lamp .brow { animation-range: cover -14% cover 5%; }
+    .night .lamp .arm { animation-range: cover 24% cover 36%; }
+    .night .lamp .owl { animation-range: cover 37% cover 48%; }
+    .night .lamp .hand { animation-range: cover 54% cover 70%; }
+    /* In a squarer window the owl is in full view sooner. */
+    @media (min-width: 761px) and (min-aspect-ratio: 1.001/1) and (max-aspect-ratio: 3/2) {
+        .night .lamp .arm { animation-range: cover 10% cover 21%; }
+        .night .lamp .owl { animation-range: cover 19% cover 31%; }
+    }
+    @media (min-width: 540px) and (max-height: 540px) and (orientation: landscape) {
+        .night .lamp .arm { animation-range: cover 15% cover 27%; }
+        .night .lamp .owl { animation-range: cover 26% cover 38%; }
+    }
+    /* Upright, the words stand under the picture and come later than it does. */
+    @media (max-width: 760px) and (min-height: 541px), (max-aspect-ratio: 1/1) {
+        .night .lamp .brow { animation-range: cover -36% cover -14%; }
+        .night .lamp .arm { animation-range: cover -9% cover 7%; }
+        .night .lamp .owl { animation-range: cover 5% cover 17%; }
+        .night .lamp .hand { animation-range: cover 47% cover 60%; }
+    }
+    @keyframes lamplight { from { opacity: 0; } to { opacity: 1; } }
+}
 .night .shot[data-plate="cloister"] {
-    --quick: url("cathedral/cloister-small.webp");
-    --position: 63% 55%;
-    --shade: linear-gradient(var(--join), transparent 21%, transparent 70%,var(--join)),
-        linear-gradient(90deg, #03050998 2%, #02060b4d 49%, #04101b0a 65%, #04050990);
+    --quick: url("cathedral/cloister-night-air.webp");
+    --position: 53% 100%;
+    --shade: linear-gradient(90deg, #03050998 2%, #02060b4d 49%, #04101b0a 65%, #04050990);
 }
 .night .shot[data-plate="masque"] {
-    --quick: url("cathedral/masque-small.webp");
-    --position: 85% 27%;
-    --shade: linear-gradient(var(--join), transparent 9% 79%,var(--join)),
-        linear-gradient(90deg, var(--join), #06080bd9 12%, #06080b99 36%, transparent 59%);
-    height: min(calc(100svh - max(50px,4.5rem)),62vw);
-    top: calc(50% + max(25px,2.25rem));
-    left: auto;
-    width: min(100%,161svh);
-    translate: 0 -50%;
+    --quick: url("cathedral/masque-air.webp");
+    --position: right 0 top calc(var(--melt) - var(--wide)*731/1672);
+    /* The far candles are dim where the signs of the list stand on them. */
+    --hush: radial-gradient(ellipse calc(.055*var(--wide)) calc(.13*var(--wide)) at calc(100% - .548*var(--wide)) calc(var(--melt) + .222*var(--wide)),#06080bfa 72%,#06080b00);
+    --shade: var(--hush),linear-gradient(90deg,var(--join) calc(100% - var(--wide)),#06080bd9 calc(100% - .8*var(--wide)),#06080b99 calc(100% - .58*var(--wide)),transparent calc(100% - .37*var(--wide)));
 }
 .night .shot[data-plate="masque"]::after, .night .shot[data-plate="cloister"]::after { opacity: .065; }
 .night .why, .night .built {
-    min-height: 94svh;
+    min-height: calc(var(--melt) + var(--wide)*.5628 + var(--rest)*.9);
     display: grid;
     align-content: center;
     align-items: center;
     padding-block: max(8svh,6.7rem);
     padding-inline: max(var(--gutter),6vw);
 }
+/* On a wide screen two rooms share nearly half a window: her robe and the
+   carved front of the table carry on under the next heading. */
+@media (min-aspect-ratio: 1.001/1) and (min-width: 761px) and (min-height: 541px) {
+    .night { --share: 44svh; }
+    .night :is(.why,.built) {
+        --rest: var(--share);
+        padding-top: calc(var(--melt) - 11svh);
+        padding-bottom: calc(.6*var(--share) + 8svh);
+    }
+    /* Her words stand beside her face, not under it. */
+    .night .why {
+        min-height: calc(var(--melt) + var(--wide)*.5628 + var(--rest)*.32);
+        padding-bottom: calc(.3*var(--share) + 48svh);
+    }
+    .night .built { --melt: min(var(--share),.425*var(--wide)); padding-top: calc(var(--melt) - 5svh); }
+    /* The page centers a box of one height. A row stays under the pointer
+       that opened it, and its answer unrolls downward. */
+    .night .built-l {
+        height: calc(5.9rem + var(--under) + 4*(1.05*var(--name) + var(--gap) + 1.45*var(--line) + 2*var(--pad) + 2px));
+    }
+    @media (max-height: 700px) { .night .built { --pad: .6rem; --gap: .25rem; --line: clamp(15px,1.1vw,24px); } }
+    .night .reader { --come-in: var(--share); }
+    .night .how { --melt: var(--share); }
+    /* Its dark comes up below her fingertips, not across them. */
+    .night .how::before { --come: #0000 25svh,#0000001f 29svh,#00000080 35svh,#000000e0 41svh,#000 44svh; }
+    .night .what {
+        padding-block: calc(1.1*var(--rest)) calc(.36*var(--share));
+    }
+    .night .how { scroll-margin-top: 0px; }
+}
 .night .why-row { grid-template-columns: 1fr; gap: max(1.9rem,3.6vh); border: 0; padding: 0; }
-.night .why .statement { max-width: 6.2em; font-size: min(7.36vw,13.37vh); letter-spacing: -.042em; line-height: 1.03; }
+.night .why .statement { max-width: 6.2em; font-size: min(6vw,11vh); letter-spacing: -.042em; line-height: 1.03; }
 .night .why .statement > span { display: block; white-space: nowrap; }
-.night .why-body { max-width: min(32em,34vw); font: 400 clamp(15px,1.18vw,26px)/1.65 var(--font-sans); color: #f0e6d8; }
-.night .built { min-height: 100svh; grid-template-columns: minmax(0, 51%) 1fr; }
-.night .built .ti { font-size: clamp(22px,2.31vw,56px); font-weight: 500; color: var(--nave-ink); }
-.night .built details[open]:not([data-closing]) .ti { color: #ffda9d; }
-.night .built details > p { font: 400 clamp(15px,1.1vw,24px)/1.63 var(--font-sans); }
+.night .sting { display: block; margin-bottom: .5em; font: 500 min(1.72em,2.42vw)/1.16 var(--font-display); letter-spacing: -.01em; color: #ffda9d; }
+.night .why-body { max-width: min(32em,32vw); font: 400 clamp(17px,1.43vw,31px)/1.54 var(--font-sans); color: #fff2dd; text-wrap: balance; }
+/* Few words, whole until they leave the window. */
+.night .why :is(.statement > span,.why-body) { animation: none; }
+.night .built { grid-template-columns: minmax(0, 51%) 1fr; }
+.night .built .ti { font-size: var(--name,clamp(22px,2.31vw,56px)); font-weight: 500; color: var(--nave-ink); }
+/* Each row names its reader and says what is there for them. */
+.night .built .tag { margin-bottom: var(--under); }
+.night .built .acc summary { grid-template-columns: minmax(0,1fr) auto; row-gap: var(--gap); padding-block: var(--pad); }
+.night .built .gets { grid-column: 1; font: 400 var(--line)/1.45 var(--font-sans); letter-spacing: .006em; text-transform: none; text-wrap: balance; color: #f7e8d3; }
+.night .built .vw { grid-area: 1/2/3; }
+.night .built :is(details[open]:not([data-closing]) .ti,summary:focus-visible .ti) { color: #ffda9d; }
+.night .built details > p { font: 400 clamp(15px,min(1.1vw,2.1svh),24px)/1.63 var(--font-sans); }
+.night .built .acc details > p { color: #dccdb9; }
 .night .paper {
     --paper-ink: #fff2dd;
     --paper-ink-2: #dccdb9;
@@ -171,22 +576,50 @@ html.night:not(.js) .shot[data-plate="masque"] { --quick: url("cathedral/masque.
     --fillet: linear-gradient(90deg, #9b774405, #edc48d9e, #fbe2b954, #7850231a);
     position: relative;
     overflow: clip;
-    background: radial-gradient(ellipse 52% 36rem at 74% 29rem, #151e2aab, transparent),
-        radial-gradient(ellipse 49% 38rem at 8% 54%, #271e1470, transparent), var(--join);
+    box-shadow: none;
     color: var(--paper-ink);
     padding-inline: max(6vw,var(--gutter));
     padding-block: max(7rem,9svh);
 }
+/* A scene comes in behind the last words of the one before it, never over
+   them. */
+.night .paper { isolation: auto; }
+.night .paper > * { position: relative; z-index: 1; }
+/* The sphere stands in the same building, in front of a room that is out of
+   focus. */
 .night .paper::before {
-    background: var(--grain);
-    mask-image: none;
-    opacity: .074;
-    mix-blend-mode: screen;
+    inset: 0 0 auto;
+    z-index: 0;
+    height: min(100%,max(118svh,46rem));
+    mix-blend-mode: normal;
+    opacity: 1;
+    /* Its lights come up below the heading, out of the dark that the scene
+       before it has left, so no color starts at an edge. */
+    background: linear-gradient(var(--join) 16%,#07080bd9 32%,#07080b85 50%,#07080b2e 72%,#07080b00),
+        var(--dim), var(--air) var(--at,50% 50%) / cover no-repeat var(--join);
 }
+.night .what { --at: 62% 50%; --dim: radial-gradient(ellipse 44% 40% at 79% 50%,#07080bc2,#07080bf7); }
 .night .paper::after { display: none; }
+/* Behind the nations, the certificate and the projects the wall goes on, dark:
+   the candle under it has not been lit yet. */
+.night .what::after {
+    display: block;
+    z-index: 0;
+    inset: calc(var(--melt) + 78svh) 0 0;
+    border: 0;
+    outline: 0;
+    opacity: 1;
+    background: linear-gradient(#0a1220c7,#07080bd9 38%,#070a10cf), var(--stone) 50% 0/clamp(620px,54vw,1300px) auto;
+    mask-image: linear-gradient(#0000,#000 46svh,#000 calc(100% - var(--rest)),#0000);
+}
+.what.develop, html:not(.js) .what { --air: url("cathedral/cloister-air.webp"); }
 .night .what-intro { grid-template-columns: minmax(0,1.42fr) minmax(0,1fr); margin-bottom: 5vw; }
 .night .what-intro > div { container-type: inline-size; }
 .night .what-intro .statement > span { display: block; text-wrap: nowrap; }
+.night .what-intro .statement { margin-bottom: 0; }
+/* The lamplight on the floor lies over the dark that the next wall brings. */
+.night .what > .what-intro { z-index: 2; }
+.night .gloss { max-width: 32em; margin: 1.5em 0 0; text-transform: none; letter-spacing: normal; font: 400 clamp(16px,1.36vw,30px)/1.56 var(--font-sans); color: #fff2dd; text-wrap: pretty; }
 .night .paper .statement {
     font-weight: 500;
     font-size: min(4.2vw,9.3svh,125px);
@@ -200,7 +633,8 @@ html.night:not(.js) .shot[data-plate="masque"] { --quick: url("cathedral/masque.
     place-items: center;
     position: relative;
     margin: 0;
-    width: 100%;
+    width: min(100%,64svh);
+    justify-self: center;
     aspect-ratio: 1;
     isolation: isolate;
     background: radial-gradient(ellipse closest-side,#481f033b,transparent);
@@ -212,16 +646,16 @@ html.night:not(.js) .shot[data-plate="masque"] { --quick: url("cathedral/masque.
     background: radial-gradient(ellipse 37% 31% at 32% 42%, #ffd9a113, transparent 97%);
     pointer-events: none;
 }
-.atlas.modelled .armillary { opacity: 0; }
+.atlas.modeled .armillary { opacity: 0; }
+/* A canvas that has lost its graphics would show as a white box over the engraving. */
+.atlas:not(.modeled) #armillary { visibility: hidden; }
 .instrument, .armillary, #armillary { position: absolute; width: 100%; height: 100%; inset: 0; }
-.night .caps figure,.night .how-fig { position: relative; background: transparent; box-shadow: none; overflow: hidden; }
-.night .caps img,.night .how-fig img {
-    filter: invert() sepia(1) brightness(1.26);
-    mix-blend-mode: screen;
-}
-.night .caps figure { aspect-ratio: 1.57; padding: 1rem; border-block: 1px solid #b9905559; }
-.night .caps h2, .night .steps h2 { font-weight: 500; color: var(--nave-ink); }
-.night .caps li > p:last-child, .night .steps li > p:last-child { font: 400 clamp(15px,1.09vw,25px)/1.57 var(--font-sans); }
+/* The floor under the sphere, where its shadow turns. */
+.atlas .instrument { inset: 0 -20% -32%; width: auto; height: auto; pointer-events: none; }
+.atlas .armillary { inset: 0 auto auto -20%; width: 140%; max-width: none; height: 132%; }
+.night .how-fig { position: relative; background: transparent; box-shadow: none; overflow: hidden; }
+.night .steps h2 { font-weight: 500; color: var(--nave-ink); }
+.night .steps li > p:last-child { font: 400 clamp(15px,1.09vw,25px)/1.57 var(--font-sans); }
 .night .steps li > .no { font-size: clamp(27px,2.62vw,68px); font-weight: 500; }
 .night .how { min-height: 98svh; display: grid; align-content: center; }
 .night .how-head { align-items: center; }
@@ -231,27 +665,42 @@ html.night:not(.js) .shot[data-plate="masque"] { --quick: url("cathedral/masque.
     .night .built { grid-template-columns: minmax(0,56%) auto; }
 }
 @media (max-aspect-ratio: 1/1), (max-width: 760px) {
+    .night { --rest: clamp(76px,13svh,150px); }
+    .night .paper { padding-bottom: calc(.8*var(--rest) + 1.6rem); }
     .night .what-intro, .night .how-head { grid-template-columns: 1fr; }
     .night .atlas { width: min(76vw,42svh); justify-self: center; }
-    .night .built { grid-template-columns: 1fr; align-content: start; min-height: 95svh; padding-block: min(82vw,51svh) max(3.7rem,8svh); }
+    .night .built { grid-template-columns: 1fr; align-content: start; min-height: 0; padding-block: calc(var(--melt) + var(--wide)*.49) calc(.8*var(--rest) + 1.6rem); }
+    .night .built {
+        --melt: clamp(84px,17svh,190px);
+        --wide: min(164vw,94svh);
+        --under: .9rem;
+        --pad: clamp(.72rem,1.5svh,1.3rem);
+        --gap: .3rem;
+        --line: clamp(14px,3.9vw,15px);
+    }
+    /* A tablet has room to lay the list a little under the chin. */
+    @media (min-width: 601px) { .night .built { --under: 1.6rem; --line: clamp(15px,2vw,19px); padding-top: calc(var(--melt) + var(--wide)*.46); } }
     .night .built .shot {
-        top: min(5.2rem,9svh);
-        translate: none;
-        height: min(92vw,53svh);
-        width: 100%;
-        --position: 91% 20%;
-        --shade: linear-gradient(var(--join),transparent 12% 64%,var(--join));
+        --shade: linear-gradient(90deg,var(--join) calc(100% - var(--wide)),transparent calc(100% - .75*var(--wide))),
+            linear-gradient(#0000 calc(var(--melt) + var(--wide)*.44),#07080bc4 calc(var(--melt) + var(--wide)*.58),var(--join) calc(var(--melt) + var(--wide)*.84));
     }
     .night .built-l { padding-top: 0; }
+    .night .built .acc details > p { padding-bottom: 1.2rem; }
     .night .why .statement { font-size: min(11vw,8.7svh); }
-    .night .why .shot {
-        height: min(102vw,55svh);
-        --position: 87% 9%;
-        --shade: linear-gradient(var(--join), transparent 16% 62%,var(--join));
+    .night .why {
+        --melt: clamp(84px,17svh,190px);
+        --wide: min(142vw,89svh);
+        align-content: end;
+        min-height: 0;
+        padding-top: calc(var(--melt) + var(--wide)*.545 + 1.8svh);
+        padding-bottom: calc(.8*var(--rest) + 1.6rem);
     }
-    .night .why { align-content: end; padding-top: min(83vw,45svh); padding-bottom: max(3rem,6svh); }
-    .night .why-body { max-width: 35em; }
-    .night .caps { gap: 4rem; grid-template-columns: 1fr; }
+    .night .why .shot {
+        --shade: linear-gradient(90deg,var(--join) calc(100% - var(--wide)),transparent calc(100% - .75*var(--wide))),
+            linear-gradient(#0000 calc(var(--melt) + var(--wide)*.42),#07080bc4 calc(var(--melt) + var(--wide)*.6),var(--join) calc(var(--melt) + var(--wide)*.86));
+    }
+    .night .why-body { max-width: 30em; font-size: clamp(17px,2.5vw,25px); }
+    .night .sting { font-size: min(1.72em,6.6vw); }
     .night .steps { grid-template-columns: 1fr 1fr; row-gap: 3.24rem; }
 }
 @media (max-width: 540px) {
@@ -259,17 +708,14 @@ html.night:not(.js) .shot[data-plate="masque"] { --quick: url("cathedral/masque.
     .night .steps li { padding-left: 4rem; }
     .night .steps li .no { position: absolute; left: .32rem; top: .82rem; }
     .night .steps h2 { margin: 0 0 .44rem; }
-    .night .caps { margin-top: 3.6rem; }
-    .night .caps figure { margin-bottom: 1.52rem; }
 }
 .night .built .shot { transform: none; }
 .night :is(.why-body,.caps li > p:last-child,.steps li > p:last-child,.acc details > p,.ledger li,.tally span) {
     text-transform: none;
     letter-spacing: .006em;
 }
-.night .how-fig,.night .caps figure { mix-blend-mode: screen; }
-.night .how-fig img, .night .caps img { background: #fff; }
-.night .caps figure, .night .how-fig {
+.night .how-fig { mix-blend-mode: screen; }
+.night .how-fig {
     padding: 0;
     isolation: isolate;
     background: radial-gradient(ellipse closest-side,#b7814310,transparent);
@@ -289,61 +735,74 @@ html.night:not(.js) .shot[data-plate="masque"] { --quick: url("cathedral/masque.
 .night .steps .cued::before { box-shadow: 0 0 .9em .16em #ee9b48; background-color: #fff5ce; }
 /* Keep the same transparent layer over the nave and the chapters.
    bp.js meters the light continually as the card passes behind the type. */
-html.js.night .hero.carousel :is(.callout,.seg-tag) { transition: none; }
+html.js.night .hero.carousel .callout { transition: none; }
 @media (min-width: 960px) and (min-height: 500px) {
     .night #top::before {
         display: block;
-        bottom: -4.25rem;
+        bottom: -2.6rem;
         opacity: var(--veil,0);
-        background: linear-gradient(#040608cb,#06080b96 37%,#080a0f48 61%,#090c1000);
-        -webkit-backdrop-filter: blur(8px);
-        backdrop-filter: blur(8px);
-        mask-image: linear-gradient(#000 16%,#000b 42%,#0003 72%,transparent);
+        background: linear-gradient(#040608 71%,#050709c4 79%,#07090d6b 88%,#090b0f1f 95%,#090c1000);
         transition: none;
     }
 }
+/* Until bp.js has looked at the page once, the browser keeps the header where it
+   belongs: a page refreshed further down does not print its text through it. */
+@supports (animation-timeline: scroll()) {
+    @keyframes veil { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes tuck { from { translate: none; } to { translate: 0 calc(-100% - 5rem); } }
+    html.js.night:not(.awake) body:not(.correspondence) #top::before {
+        animation: veil linear both;
+        animation-timeline: scroll(root);
+        animation-range: 0 50svh;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        html.js.night.again:not(.awake) body:not(.correspondence) #top {
+            animation: tuck linear both;
+            animation-timeline: scroll(root);
+            animation-range: 0 30svh;
+        }
+    }
+}
+/* While the pole star stands in the window the header comes back without its shade: it would put the star out. */
+html.js.night.starlit #top::before { opacity: 0; }
+/* The header goes up as the page goes down, and comes back on the way up. */
+.night body:not(.correspondence) #top { transition: translate .57s cubic-bezier(.22,.66,.24,1); }
+html.js.night #top.tucked:not(:has(:focus-visible)) {
+    translate: 0 calc(-100% - 5rem);
+    transition-duration: .71s;
+}
 @media (max-width: 959px), (max-height: 499px) {
-    .night body:not(.correspondence) #top {
-        position: fixed;
-        transition: translate .57s cubic-bezier(.22,.66,.24,1);
-    }
-    html.js.night #top.tucked:not(:has(:focus-visible)) {
-        translate: 0 calc(-100% - 48px);
-        transition-duration: .71s;
-    }
+    .night body:not(.correspondence) #top { position: fixed; }
     .night #top.scrolled .brand { pointer-events: auto; }
     .night #top.scrolled .brand-word { opacity: 1; }
     .night body:not(.correspondence) #top::before {
         display: block;
-        bottom: -45px;
+        bottom: -24px;
         opacity: var(--veil,0);
-        background: linear-gradient(#040507fa, #05070af0 34%, #06080ac9 52%, #07090b38 82%, transparent);
+        background: linear-gradient(#040507 75%, #05070ac4 82%, #06080a6b 90%, #07090b1f 96%, transparent);
         transition: none;
     }
 }
 .night .steps li { display: block; min-width: 0; }
-.night .caps { grid-template-columns: repeat(3,minmax(0,1fr)); }
-.night .caps h2 { font-size: clamp(19px,1.65vw,39px); line-height: 1.16; }
 .night .steps h2 { font-size: clamp(20px,2.03vw,54px); line-height: 1.08; }
-.night .caps li { min-width: 0; }
-.night .ledger a { text-wrap: pretty; }
-.night .ledger li { line-height: 1.47; }
 .night .why-body { text-transform: none; }
 @media (max-width: 900px), (max-aspect-ratio: 1/1) {
-    .night .caps { grid-template-columns: minmax(0,1fr); }
     .night .steps li { border-top: 1px solid; border-image: var(--fillet) 1; }
     .night .steps { border: none; }
 }
 @media (max-width: 540px) {
     .night .steps h2 { font-size: clamp(21px,6.32vw,30px); }
     .night .steps li { padding-left: 3.6rem; }
-    .night .caps h2 { font-size: min(6.25vw,30px); }
 }
 .airfield { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; }
 
-/* The music follows Enter once. During the film, even the transparent
-   navigation and inspection ring must let a viewer touch the screen. */
-.recital, .recital .movement, .recital .place, .recital-shade, .recital-grain,
+/* The film. From the invitation to the last picture nothing of the page is
+   there but the hall, the card and its motto. A touch still gives it back. */
+html.playing :is(.top,.hero .seg,.hero .pager,.hero .callout,.hero .vouch,.hero .lens),
+html.playing :is(.top,.hero .seg,.hero .pager,.hero .callout,.hero .vouch) * { visibility: hidden !important; }
+/* The room below is not in the film, and its shade must not fall on the nave. */
+html.playing .band, html.js.night.pre-done:not(.awake) .band { visibility: hidden; }
+.recital, .recital .movement, .recital .room, .recital .place, .recital-ground, .recital-grain, .recital-dark,
 .recital .construction, .recital #laminate {
     position: absolute;
     inset: 0;
@@ -351,142 +810,182 @@ html.js.night .hero.carousel :is(.callout,.seg-tag) { transition: none; }
     height: 100%;
     pointer-events: none;
 }
-.hero.performing > :is(.stage, .seg, .pager, .callout), .night #top[inert],
-.night #top[inert] *, .hero.performing .lens { pointer-events: none; }
-.hero.performing > :is(.seg,.pager) button { pointer-events: none; }
+.hero.performing > :is(.stage, .seg, .pager, .callout, .vouch), .hero.performing .lens { pointer-events: none; }
 .recital {
+    --under: 77svh;
     z-index: 28;
     opacity: 0;
     isolation: isolate;
     overflow: hidden;
-    background: #07080b;
-    color: #fef3dc;
+    color: #fff0d8;
 }
-.recital .movement { opacity: 0; overflow: hidden; }
+/* The card has gone over to the film. */
+html.playing .hero.covered .specimen { visibility: hidden; }
+.recital .movement { opacity: 0; visibility: hidden; overflow: hidden; }
 .recital .place { object-fit: cover; object-position: 50% 50%; }
-.recital .masque .place { object-position: 85% 29%; }
-.recital .cloister .place { object-position: 63% 55%; }
-.recital .swan .place { object-position: 68% 49%; }
-.recital .ribs::after {
+.recital-grain { background: var(--grain); opacity: .06; }
+.recital-ground, .recital-dark { background: #050609; opacity: 0; }
+/* Every shot has the same two places: the thing in the middle, and the line
+   under it. */
+.recital p { margin: 0; }
+.recital-line, .recital-body, .recital-note {
+    position: absolute;
+    left: 6vw;
+    right: 6vw;
+    text-align: center;
+    text-shadow: 0 .04em .5em #030406, 0 0 1.4em #030406b0;
+}
+.recital-line {
+    left: 4vw;
+    right: 4vw;
+    top: var(--under);
+    opacity: 0;
+    font: 500 min(3.7vw,7.2svh)/1.14 var(--font-display);
+    letter-spacing: -.022em;
+    text-wrap: balance;
+}
+.recital-body {
+    top: calc(var(--under) + 1.42*min(3.7vw,7.2svh));
+    opacity: 0;
+    font: 400 clamp(15px,min(1.5vw,3svh),34px)/1.45 var(--font-sans);
+    color: #f6e2c0;
+    text-transform: none;
+    text-wrap: balance;
+}
+.recital-note {
+    bottom: max(2.6svh,env(safe-area-inset-bottom,0px));
+    font: 500 clamp(15px,min(1.22vw,2.3svh),26px)/1.4 var(--font-sans);
+    color: #f0dfbd;
+    text-transform: none;
+}
+/* The vault turns slowly about its boss, and the card opens in front of it. */
+.recital .vault .room::after {
     content: "";
     position: absolute;
     inset: 0;
-    background: radial-gradient(ellipse 87% 92% at 74% 57%,#10223b47, #05050aaa 81%),
-        linear-gradient(90deg, #06080f91, transparent 71%);
-}
-.recital-shade {
-    background: linear-gradient(#030509ac, transparent 21% 77%, #0405088a),
-        linear-gradient(90deg, #03060baf, #05050950 47%, transparent 68%),
-        radial-gradient(ellipse,#05050b0a 53%,#07061177);
-}
-.recital-grain { background: var(--grain); opacity: .079; }
-.recital .axis {
-    position: absolute;
-    left: 73%;
-    top: 51.7%;
-    width: min(45vw,81svh);
-    aspect-ratio: 1;
-    translate: -50% -50%;
-    background: radial-gradient(ellipse closest-side,#09060a9e,#0b06085c 66%,transparent);
-}
-.recital .axis, .recital .construction { opacity: 0; }
-.recital-verse {
-    position: absolute;
-    width: 47%;
-    left: 7.5%;
-    top: 51%;
-    translate: 0 -50%;
-    text-wrap: balance;
-    text-transform: none;
-    text-shadow: 0 2px 1.1rem #01050a;
-}
-.recital-verse p { margin: 0; }
-.recital-verse .recital-kicker {
-    margin-bottom: clamp(20px,4vh,55px);
-    display: flex;
-    align-items: center;
-    gap: 1.4em;
-    font: 500 clamp(11px,.86vw,19px)/1.3 var(--font-mono);
-    letter-spacing: .193em;
-    text-transform: uppercase;
-    color: #f2cf8e;
-}
-.recital-kicker::after {
-    content: "";
-    width: max(3.9em,7vw);
-    height: 1px;
-    background: linear-gradient(90deg,#d2a760,transparent);
-}
-.recital-verse .recital-line {
-    font: 500 min(5.17vw,10.4svh)/1.048 var(--font-display);
-    letter-spacing: -.04em;
-}
-.recital .opening-verse .recital-line { font-size: min(3.436vw,7.94vh); line-height: 1.37; }
-.recital .line-2 { color: #f2cb80; }
-.recital-verse .recital-body {
-    font: 400 clamp(17px,min(1.53vw,3vh),34px)/1.56 var(--font-sans);
-    color: #fae3bd;
-    letter-spacing: 0;
-    text-wrap: pretty;
-    max-width: min(27em,36vw);
-    margin-top: clamp(20px,3vh,48px);
-}
-.recital .verification { width: 50%; }
-.recital .dissection { width: 37%; }
-.recital .finale { width: 46%; }
-.recital .finale .recital-line { font-size: min(4.66vw,9.5svh); }
-.recital-sun {
-    width: min(7vw,11vh);
-    margin-bottom: 4svh;
-    aspect-ratio: 1;
-    mask: url("mark.webp") center/contain no-repeat;
-    background: var(--leaf);
+    background: radial-gradient(ellipse 62% 66% at 50% 42%,#05060aa6,#05060a7a 56%,#05060ae0);
 }
 @media (max-aspect-ratio: 1.08) {
-    .recital-shade { background: linear-gradient(#05070acf, #0405078c 34%,transparent 64%,#07070b90); }
-    .recital .axis { width: min(92vw,53svh); left: 50%; top: 68%; }
-    .recital-verse, .recital .dissection, .recital .finale, .recital .verification {
-        left: 6%;
-        width: 88%;
-        top: 26%;
-        text-align: center;
-    }
-    .recital .construction { top: 5%; }
-    .recital-verse .recital-kicker { justify-content: center; margin-bottom: 2svh; }
-    .recital-verse .recital-kicker::before {
+    .recital .vault .room::after { background: radial-gradient(ellipse 80% 34% at 50% 38%,#05060a80,#05060a33 60%,transparent),linear-gradient(transparent 58%,#05060ab3 82%); }
+}
+/* The dial hangs on the wall. One candle, out of the picture on the left. */
+.recital .answer .room::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 46% 62% at 33% 30%,#d98a3a3d,#b8682026 48%,transparent),
+        radial-gradient(ellipse 70% 78% at 44% 40%,transparent 30%,#050609d9 88%);
+}
+.recital .escapement {
+    --size: min(68svh,86vw);
+    position: absolute;
+    width: var(--size);
+    height: var(--size);
+    left: 50%;
+    top: 39svh;
+    translate: -50% -50%;
+}
+.recital .escapement::before {
+    content: "";
+    position: absolute;
+    inset: -8% -14% -16% -5%;
+    background: radial-gradient(circle closest-side at 51% 51%,#010203f2 72%,#010203a6 82%,transparent);
+}
+.recital .escapement canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* A wall with five windows over a wet floor. Each lit one is the same wall
+   at night, seen through a soft edge that falls between two of them. */
+.recital .nations .room {
+    --wall: max(100vw,177.8svh);
+    width: var(--wall);
+    height: calc(var(--wall)*9/16);
+    left: 50%;
+    transform: translate3d(-50%,0,0);
+    transform-origin: 50% 40%;
+}
+/* Only its own fifth of the wall, so that a light coming up repaints nothing. */
+.recital .pane {
+    --edge: calc(400%/var(--part));
+    position: absolute;
+    top: 0;
+    left: calc(1%*var(--from));
+    width: calc(1%*var(--part));
+    height: 100%;
+    overflow: hidden;
+    opacity: 0;
+    mask-image: linear-gradient(90deg,transparent,#000 var(--edge) calc(100% - var(--edge)),transparent);
+}
+.recital .on .pane { will-change: opacity; }
+.recital .pane .place { inset: 0 auto auto calc(-100%*var(--from)/var(--part)); width: calc(10000%/var(--part)); }
+.recital .pane-1 { --from: 0; --part: 22.6; mask-image: linear-gradient(270deg,transparent,#000 var(--edge)); }
+.recital .pane-2 { --from: 18.6; --part: 23.7; }
+.recital .pane-3 { --from: 38.3; --part: 23.5; }
+.recital .pane-4 { --from: 57.8; --part: 23.7; }
+.recital .pane-5 { --from: 77.5; --part: 22.5; mask-image: linear-gradient(90deg,transparent,#000 var(--edge)); }
+/* The reflections calm down behind the line. */
+.recital .nations::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(transparent 66%,#050609b8 77% 85%,transparent 97%);
+}
+.recital .nations .recital-line { z-index: 1; }
+/* The near end of the wall stands at the left edge of the window. */
+@media (max-aspect-ratio: 1.7) {
+    .recital .nations { perspective-origin: 0 47%; }
+    .recital .nations .room { left: 0; transform-origin: 0 47%; }
+    .recital .nations .room::after {
         content: "";
-        width: 3.9em;
-        height: 1px;
-        background: linear-gradient(90deg,transparent,#d2a760);
-    }
-    .recital-verse .recital-kicker::after { width: 3.9em; }
-    .recital-verse .recital-line { font-size: min(9.72vw,6.6svh); }
-    .recital .opening-verse .recital-line { font-size: min(6.2vw,4.42svh); }
-    .recital-verse .recital-body {
-        margin: 1.65svh auto 0;
-        max-width: 21em;
-        font-size: clamp(16px,min(4.52vw,2.68svh),28px);
-        line-height: 1.42;
-        text-wrap: balance;
-    }
-    .recital .verification { top: 68%; }
-    .recital .movement.masque { height: 63%; }
-    .recital .masque .place { object-position: 90% 32%; }
-    .recital .masque::after {
         position: absolute;
-        content: "";
-        inset: 0;
-        background: linear-gradient(transparent 55%,#07080b 100%);
+        inset: -1px;
+        background: linear-gradient(270deg,#050609,transparent 4%),linear-gradient(#050609,transparent 4%),linear-gradient(0deg,#050609,transparent 14%);
     }
-    .recital .finale { top: 73%; }
-    .recital .finale .recital-line { font-size: min(9.1vw,6.4svh); }
-    .recital-sun { margin: 0 auto 3svh; width: min(19vw,11svh); }
-    .recital .cloister::after, .recital .swan::after {
-        position: absolute;
-        inset: 0;
-        content: "";
-        background: linear-gradient(transparent 43%,#05060a99 61%,#07070ace);
-    }
+}
+/* The whole photograph of the cloister, set so that the pole star stands
+   over the middle of the window. */
+.recital .firmament {
+    --wide: max(128vw,232svh);
+    position: absolute;
+    width: var(--wide);
+    height: calc(var(--wide)*941/1672);
+    left: calc(50% - .6068*var(--wide));
+    top: calc(19.6svh - .08457*var(--wide));
+}
+.recital .night-fall { position: absolute; inset: -20% 0 0; background: #050609; }
+.recital .cloister .room::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(#050609,transparent 13%),
+        radial-gradient(ellipse 34% 15% at 60.68% 50%,#04060bc4,#04060b8a 55%,transparent);
+}
+.film-bear, .film-pole { position: absolute; overflow: visible; opacity: 0; }
+.film-bear { left: 57.656%; top: 9.564%; width: 10.766%; fill: #fff1d6; }
+/* Drawn at its full size and scaled down, so that it is sharp at the end. */
+.film-pole { left: 60.682%; top: 15.027%; width: 34svh; }
+.recital .on :is(.film-bear,.night-fall) { will-change: opacity; }
+.recital .on .film-pole { will-change: transform,opacity; }
+.film-bear path { fill: none; stroke: #efc889; stroke-width: 1; stroke-linejoin: round; opacity: .55; }
+.recital .peace { top: 58svh; left: calc(50% - 6.4em); right: calc(50% - 6.4em); font-size: min(4.6vw,8.6svh); }
+/* Under the star, once the look up has ended. */
+.recital .signed {
+    top: 53svh;
+    font-size: min(6vw,11.4svh);
+    letter-spacing: .06em;
+    text-indent: .06em;
+    text-transform: uppercase;
+}
+@media (max-height: 500px) and (min-aspect-ratio: 1.08) {
+    .recital { --under: 73svh; }
+    .recital .signed { top: 56svh; }
+}
+@media (max-aspect-ratio: 1.08) {
+    .recital { --under: 72svh; }
+    .recital-line { left: 6vw; right: 6vw; font-size: min(7.9vw,4.9svh); line-height: 1.16; }
+    .recital-body { left: max(13vw,50% - 8.6em); right: max(13vw,50% - 8.6em); top: calc(var(--under) + 1.7*min(7.9vw,4.9svh)); font-size: clamp(15px,min(4.3vw,2.4svh),28px); }
+    .recital-note { font-size: clamp(15px,min(2.4vw,1.8svh),26px); }
+    .recital .escapement { top: 41svh; }
+    .recital .peace { top: 57svh; left: 6vw; right: 6vw; font-size: min(8.8vw,5.6svh); }
+    .recital .signed { font-size: min(11.6vw,7.4svh); }
 }
 .incense {
     position: fixed;
@@ -506,7 +1005,6 @@ html.js.night .hero.carousel :is(.callout,.seg-tag) { transition: none; }
     gap: 1.6rem;
     padding-block: clamp(1.2rem,3.4svh,2.2rem);
 }
-.night .acc .no { white-space: nowrap; letter-spacing: .06em; }
 .night .acc .vw {
     grid-column: 3;
     position: relative;
@@ -527,12 +1025,14 @@ html.js.night .hero.carousel :is(.callout,.seg-tag) { transition: none; }
 }
 .night .acc .vw::after { rotate: 90deg; }
 .night .acc details[open]:not([data-closing]) .vw::after { rotate: 0deg; }
-.night .acc summary:is(:hover,:focus-visible) .vw,
+@media (hover: hover) { .night .acc summary:hover .vw { box-shadow: inset 0 0 0 1px #f3d79dbd, 0 0 18px #d2883838; background-color: #e0b46b17; } }
+.night .acc summary:focus-visible .vw,
 .night .acc details[open]:not([data-closing]) .vw {
     box-shadow: inset 0 0 0 1px #f3d79dbd, 0 0 18px #d2883838;
     background-color: #e0b46b17;
 }
-.night .acc details > p { margin: 0 0 0 4.12rem; padding-bottom: 1.7rem; color: #f7e8d3; }
+.night .acc details[open] summary:focus-visible { outline-offset: -2px; }
+.night .acc details > p { margin: 0; padding-bottom: 1.7rem; color: #f7e8d3; }
 .night .ledger a:is(:hover,:focus-visible) { color: #ffe0a9; }
 .night .ledger li::before,.night .tally b,.night .steps .no,.night .caps .no {
     text-shadow: none;
@@ -541,6 +1041,13 @@ html.js.night .hero.carousel :is(.callout,.seg-tag) { transition: none; }
 .night .steps li > .no { color: #f4ce91; }
 .night .seg,.night .btn,.night .menu-btn { border-radius: 2px; }
 .night .seg button { line-height: 1.15; }
+.night .seg button.on { background: #17120c; color: #ffda91; box-shadow: inset 0 -2px 0 #e8b867; text-shadow: none; }
+.night .seg.sliding button .inlay {
+    color: #ffda91;
+    text-shadow: none;
+    background: linear-gradient(#1d160ef5,#1d160ef5) var(--start) 0/var(--band) 100% no-repeat;
+    box-shadow: inset 0 -2px 0 #e8b867;
+}
 .night .seg button:focus-visible { outline-offset: -4px; }
 .night .pager-btn {
     --dial: 1.99rem;
@@ -566,25 +1073,103 @@ html.js.night .hero.carousel :is(.callout,.seg-tag) { transition: none; }
     pointer-events: none;
 }
 .night .pager-btn::before { clip-path: circle(50%); }
-.night .pager-btn::after { border: 1px solid #efd59842; }
+.night .pager-btn::after { border: 1px solid #efd598a6; }
 .night .pager-btn:is(:hover,:focus-visible)::after { border-color: #ffe1a8; box-shadow: 0 0 14px #edba662b; }
 .night .pager-btn:focus-visible { outline: none; }
 .night .pager-btn:focus-visible::after { outline: 2px solid currentColor; outline-offset: 3px; }
 .night :is(.callout .line,.recital-body) { text-wrap: pretty; }
 .night .callout .line {
-    font: 400 clamp(14px,1.08vw,24px)/1.49 var(--font-sans);
-    letter-spacing: .01em;
+    font: 400 clamp(16px,1.3vw,29px)/1.45 var(--font-sans);
+    letter-spacing: .005em;
     text-transform: none;
-    color: #f4e8d6;
+    color: #fdf1df;
     text-shadow: 0 1px 8px #090605;
 }
+.night .callout .line b { font-weight: 600; color: #ffd68f; }
+.night .callout .code { white-space: nowrap; }
+/* The question is as wide as the headline under it: .702 of its size. */
+.night .callout .name { font-size: calc(.702*var(--motto,var(--h1))); }
+.night .callout [data-for="inside"] .name { white-space: nowrap; }
+@media (min-width: 1024px) and (min-aspect-ratio: 29/20) { .hero { --motto: 4.45rem; } }
+.callout .yes { font-weight: inherit; color: #ffd68f; }
+html.js .hero:not(.carousel) :is(.yes,.seg,.pager,.vouch,.callout-item[data-v="0"] .line) { opacity: 0; }
+/* On a slow line the question and its answer come with the headline, and the card when it can. */
+html.js.pre-skip:not(.arriving,.pre-done) .hero:not(.carousel) :is(.callout,.yes,.vouch,.callout-item[data-v="0"] .line) { opacity: 1; transition: none; }
+/* The foot of the first picture is one quiet row: who has let it in, and the
+   two ways to handle the card. It has no plates and no rings of its own. */
+.vouch {
+    position: absolute;
+    left: var(--gutter);
+    bottom: 1.5rem;
+    display: flex;
+    align-items: center;
+    height: 2.55rem;
+    margin: 0;
+    font: 500 clamp(15px,min(1.16vw,2.2svh),26px)/1.2 var(--font-sans);
+    letter-spacing: .005em;
+    text-transform: none;
+}
+.vouch a {
+    display: inline-flex;
+    align-items: center;
+    gap: .6em;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    color: #efc582;
+    text-decoration: none;
+    text-shadow: 0 1px 8px #060402;
+    transition: color .4s;
+}
+.vouch .btn-arrow { width: .5em; height: .5em; rotate: 135deg; transition: translate .5s var(--ease-out); }
+.vouch a:is(:hover,:focus-visible) { color: #ffe2ab; }
+.vouch a:is(:hover,:focus-visible) .btn-arrow { translate: 0 .2em; }
+/* Its link lands with the heading clear of the header. */
+.admitted { scroll-margin-top: max(56px,8svh); }
+.hero { --pad: .8rem; --row: 2.55rem; }
+.night .hero .seg, .night .hero .seg.sliding { align-items: center; height: var(--row); overflow: visible; border: 0; background: none; box-shadow: none; }
+.night .hero .seg button, .night .hero .seg.sliding button { min-height: 44px; padding: 0 var(--pad); color: #d5c2a2; text-shadow: 0 1px 6px #060402; }
+.night .hero .seg button:last-child { margin-right: calc(-1*var(--pad)); }
+.night .hero .seg button.on, .night .hero .seg.sliding button .inlay { background: linear-gradient(#e8b867,#e8b867) 50% calc(50% + .92em)/calc(100% - 2*var(--pad)) 1px no-repeat; box-shadow: none; color: #ffda91; text-shadow: none; }
+.night .hero .seg.sliding button.on { background: none; }
+.night .hero .seg :is(button,.inlay)::before { content: none; }
+.night .hero .pager-n { padding-bottom: 0; }
+.night .hero .seg button:is(:hover,:focus-visible) { color: #fff0d8; }
+.night .hero .pager-btn { color: #d5c2a2; }
+.night .hero .pager-btn:is(:hover,:focus-visible) { color: #ffe1a8; }
+.night .hero .pager-btn:not(:hover,:focus-visible)::after { border-color: #efd59800; }
+/* Upright, the switch stands on the left line and the quiet line over both. */
+@media (max-width: 599.98px), (max-aspect-ratio: 1/1) {
+    .vouch { bottom: 3.75rem; }
+    .hero .h1 { bottom: 6.5rem; }
+    .night .hero .seg button:first-child { margin-left: calc(-1*var(--pad)); }
+    .night .callout [data-for="inside"] .name { font-size: calc(.63*var(--motto,var(--h1))); }
+}
+@media (max-width: 600px) {
+    .hero { --pad: clamp(8px,2.8vw,14px); --row: 48px; }
+    .vouch { bottom: calc(var(--toe) + 48px); height: 44px; font-size: clamp(14px,4vw,17px); }
+    .hero .h1 { bottom: calc(var(--toe) + 94px); }
+    .night .hero .pager { height: var(--row); align-items: center; margin-right: -12px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .hero.asking .yes { display: inline-block; animation: say .7s 1.75s cubic-bezier(.2,.7,.2,1) backwards; }
+    .hero.asking .callout-item[data-v="0"] .line { animation: say .8s 2.25s cubic-bezier(.2,.7,.2,1) backwards; }
+    .hero.asking :is(.seg,.pager,.vouch) { animation: arrive .8s 2.9s ease-out backwards; }
+    @keyframes say { from { opacity: 0; translate: 0 .35em; } }
+    @keyframes arrive { from { opacity: 0; } }
+}
+@media (min-width: 1024px) and (min-aspect-ratio: 1/1) {
+    .night .callout { width: clamp(19rem,43vw,64rem); }
+    .night .callout .name { margin-block: 0 .36em; }
+    .night .callout .line { font-size: clamp(17px,min(1.5vw,2.8svh),33px); max-width: 25em; }
+}
 @media (max-width: 960px), (max-aspect-ratio: 1/1) {
-    .night .acc summary { gap: .79rem; grid-template-columns: 2.64rem minmax(0,1fr) 1.62rem; }
+    .night .acc summary { gap: .79rem; grid-template-columns: minmax(0,1fr) 1.62rem; }
     .night .acc .vw { width: 1.62rem; }
     .night .acc .ti { font-size: clamp(17px,5.2vw,27px); }
-    .night .acc details > p { margin-left: 3.43rem; }
-    .night .pager-btn { --dial: 34px; min-width: 44px; height: 44px; font-size: 18px; }
-    .night .callout .line { font-size: clamp(13px,3.66vw,17px); }
+    .night .pager-btn { --dial: 36px; min-width: 44px; height: 44px; font-size: 18px; }
+    .night .pager-btn:focus-visible::after { outline-offset: 1px; }
+    .night .callout .line { font-size: clamp(14px,3.9vw,19px); }
 }
 @media (max-width: 370px) {
     .night .pager { gap: 0; right: calc(var(--gutter) - 4px); }
@@ -592,7 +1177,7 @@ html.js.night .hero.carousel :is(.callout,.seg-tag) { transition: none; }
     .night .pager-n { letter-spacing: .015em; }
 }
 @media (prefers-reduced-motion: no-preference) {
-    .night .acc .ti { transition: translate .68s var(--cut-ease), color .57s ease; }
+    .night .acc .ti { transition: color .57s ease; }
     .night .acc .vw,.night .pager-btn::after {
         transition: box-shadow .56s, border-color .54s, background-color .48s, color .48s;
     }
@@ -600,8 +1185,7 @@ html.js.night .hero.carousel :is(.callout,.seg-tag) { transition: none; }
     .night .ledger a { transition: color .3s; }
 }
 @media (max-width: 960px), (max-aspect-ratio: 1/1) {
-    .night .acc summary { grid-template-columns: max-content minmax(0,1fr) 1.62rem; gap: 1rem; }
-    .night .acc .no { font-size: .69rem; }
+    .night .acc summary { gap: 1rem; }
 }
 
 /* Keep the printed exposures available for context loss and reduced motion. */
@@ -616,32 +1200,91 @@ html.js.night .hero.carousel :is(.callout,.seg-tag) { transition: none; }
 .shown .stage.machined .specimen { visibility: visible; }
 .stage.machined { touch-action: pan-y pinch-zoom; }
 .stage.machined.held { cursor: grabbing; }
-html.js .hero.live.carousel :is(.lens,.wire) {
+html.js .hero.live.carousel .lens {
     opacity: var(--face-on,1);
     transition: none;
 }
-html.js .hero.live.carousel.away :is(.lens,.wire) { pointer-events: none; }
+html.js .hero.live.carousel.away .lens { pointer-events: none; }
 /* The glass comes with something to look into. The band and the last scene
    keep their prints back until it is known that no card can be drawn. */
-html.js .stage:not(.machined,.printed) > .lens, html.js .stage:not(.machined,.printed) ~ .wire { visibility: hidden; }
-html.js:not(.flat) :is(.band-poster,.close-bg) { visibility: hidden; }
+html.js .stage:not(.machined,.printed) > .lens { visibility: hidden; }
+html.js:not(.flat) .band-poster { visibility: hidden; }
 .stage.machined > :is(img,.aperture,.card-rim) { visibility: hidden !important; }
+/* The gallery goes out under the ceiling of the walk. The camera comes down
+   from there to the snow, --sky higher up than the last window. The words
+   and the card come in --early and stay in view while the window passes. */
+.night { --fall: 44svh; --come-in: var(--rest); }
+/* How far the closing picture stops short of the sill, so that its star stays
+   in a low window, and how far down the window the star then stands. */
+.night :is(#close,footer.foot) {
+    --wide: max(100vw,177.68svh);
+    --high: 87svh;
+    --drop: max(0px,.47823*var(--wide) - var(--high));
+    --pole: calc(100svh - .47823*var(--wide) + var(--drop));
+}
+.night .reader {
+    --rest: var(--fall);
+    --melt: var(--come-in);
+    min-height: calc(100svh + .66*var(--fall));
+    padding-bottom: calc(max(2.9rem,6svh) + .66*var(--fall));
+}
+@media (max-aspect-ratio: 1/1), (max-width: 760px) {
+    .night { --fall: 30svh; }
+    .night .reader { padding-bottom: calc(.7*var(--fall) + 1.2rem); }
+}
 .night #close {
-    min-height: 88svh;
-    height: 100svh;
-    background: var(--join);
-    justify-content: center;
-    justify-items: start;
+    --melt: var(--fall);
+    --sky: 70svh;
+    --early: 13svh;
+    --wide: max(100vw,177.68svh);
+    --lean: .53;
+    --hold: 0svh;
+    --sunk: 0px;
+    --sides: linear-gradient(90deg,#08090bf7,#060911bc 38%,transparent 69%,#05070c8c);
+    /* The moon is on the vault before its window is in sight. */
+    --haze: radial-gradient(ellipse 78vw 52svh at 50% 56svh,#86a9dc30,#86a9dc1c 42%,#86a9dc0a 74%,#86a9dc00);
+    display: grid;
+    grid-template: minmax(0,1fr)/100%;
+    align-items: start;
+    min-height: 0;
+    height: calc(100svh + var(--sky) + var(--hold));
+    padding: var(--early) 0 0;
+    /* The ceiling lies over the end of the reader and its links. */
+    pointer-events: none;
 }
+/* The photograph and what is drawn on it come to rest together. */
+.night #close > * { grid-area: 1/1; min-width: 0; }
+.night #close > :is(.shot,.heaven) {
+    position: sticky;
+    inset: calc(var(--drop) - var(--sky)) auto auto;
+    width: 100%;
+    height: calc(100svh + var(--sky) - var(--sunk));
+    margin-top: calc(-1*var(--early));
+}
+.night #close > .heaven { pointer-events: none; overflow: clip; }
+.night #close .close-frame { position: sticky; top: 0; width: 100%; height: 100svh; }
 .night #close .shot {
-    --position: 53% 50%;
-    --shade: linear-gradient(var(--join),#07080b34 25% 74%,var(--join)),
-        linear-gradient(90deg,#08090bf7,#060911bc 38%,transparent 69%,#1208036e);
+    --position: calc(var(--lean)*100%) calc(100% + var(--sunk));
+    --shade: var(--haze),linear-gradient(#07080b34,#0000),
+        var(--sides);
+    background-size: var(--wide) auto;
 }
+.night #close .print {
+    object-fit: fill;
+    object-position: 0 0;
+    inset: auto;
+    width: var(--wide);
+    height: auto;
+    left: calc((100% - var(--wide))*var(--lean));
+    bottom: calc(-1*var(--sunk));
+}
+.night #close .assembly { inset: 0; height: 100svh; pointer-events: auto; }
 .night #close .close-line {
+    margin: 0;
+    pointer-events: auto;
     position: absolute;
-    top: 50%;
-    left: 6vw;
+    top: 50svh;
+    left: max(6vw,var(--gutter));
     width: 42vw;
     translate: 0 -50%;
     text-align: left;
@@ -651,50 +1294,261 @@ html.js:not(.flat) :is(.band-poster,.close-bg) { visibility: hidden; }
     line-height: 1.09;
     padding: 0;
 }
-.night #close.ready .close-bg { visibility: hidden; }
-.night #close .assembly { filter: drop-shadow(0 1.45rem 1.67rem #05030778); }
-#close.ready #laminate, #band.ready #laminate { animation: come-up .6s ease-out backwards; }
-@media(max-aspect-ratio: 1.08) {
-    .night #close .shot {
-        --position: 58% 50%;
-        --shade: linear-gradient(var(--join),transparent 24%,#09070691 56%,#020307bc 72%,var(--join));
+.night #close .close-ask {
+    position: absolute;
+    left: max(6vw,var(--gutter));
+    top: calc(50svh + 1.64*min(4.59vw,9.4svh) + 2.1rem);
+    min-height: 48px;
+    padding: 0 1.7em;
+    gap: 1.2em;
+    pointer-events: auto;
+}
+.close-ask .btn-arrow { width: .75em; height: .75em; }
+/* The Little Dipper of the photograph's sky, joined up from the pole star. */
+.night #close .polestar {
+    position: absolute;
+    pointer-events: none;
+    overflow: visible;
+    width: calc(.10766*var(--wide));
+    height: auto;
+    aspect-ratio: 180/150;
+    left: calc((100% - var(--wide))*var(--lean) + .57656*var(--wide));
+    bottom: calc(.4192*var(--wide) - var(--sunk));
+}
+.polestar .bear { fill: #fff1d6; }
+.polestar .bear > path { fill: none; stroke: #efc889; stroke-width: 1; stroke-linejoin: round; stroke-linecap: round; opacity: .5; }
+.polestar .flare { transform-origin: 1014.6px 123.4px; }
+/* The sky that turns about the star that stays: firmament.js. It is seen
+   between the stone and the firs, from .4665 of the picture's width on. */
+.night #close .firmament {
+    position: absolute;
+    left: calc((100% - var(--wide))*var(--lean) + .46651*var(--wide));
+    bottom: calc(.38337*var(--wide) - var(--sunk));
+    width: calc(.2512*var(--wide));
+    height: calc(.17943*var(--wide));
+}
+/* Between the reader and the cloister it is dark, and only the card's stars
+   are left: firmament.js. */
+.close-frame > :is(.between,.crossing) { position: absolute; pointer-events: none; visibility: hidden; }
+.close-frame > .between { inset: -14svh 0; background: #04060b; opacity: 0; will-change: opacity; }
+.close-frame > .crossing { top: 0; left: 0; width: 100%; height: 100%; }
+/* What lies on the snow is the star's own light. */
+.close .shine {
+    position: absolute;
+    left: calc((100% - var(--wide))*var(--lean) + .5268*var(--wide));
+    bottom: calc(.0688*var(--wide) - var(--sunk));
+    width: calc(.16*var(--wide));
+    height: calc(.082*var(--wide));
+    background: radial-gradient(ellipse 50% 50%,#e9eefc33,#cfdcf514 50%,#cfdcf500);
+    mix-blend-mode: screen;
+}
+/* One line of footprints goes home over the snow, and nobody is named. */
+.night #close .walk {
+    position: absolute;
+    overflow: visible;
+    width: calc(.16746*var(--wide));
+    aspect-ratio: 280/220;
+    left: calc((100% - var(--wide))*var(--lean) + .47847*var(--wide));
+    bottom: calc(.07237*var(--wide) - var(--sunk));
+}
+.walk mask path { fill: none; stroke: #fff; stroke-width: 26; stroke-dasharray: 1 1.2; }
+.walk .prints { display: none; fill: #0b1729; opacity: .8; }
+/* The far lip of a print catches the light. */
+.walk .prints .lip { fill: #b9cdea; opacity: .4; }
+.walk .home { mix-blend-mode: screen; }
+#band.ready:not(.waiting,.met) #laminate { animation: come-up .6s ease-out backwards; }
+@media (prefers-reduced-motion: no-preference) {
+    html.js.night:not(.flat) .reader-panel { opacity: calc(1 - var(--part,0)); }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+    /* The scene stands in the window from the last look at the reader on. The
+       card is lifted off it there, and the words are said in place. It is held
+       for --hold and for the window's height in which the credits come over it. */
+    html.js.night #close {
+        --hold: 64svh;
+        /* What of the picture lies below the window is left out, or it would
+           come to the end of its hold too early. */
+        --sunk: var(--drop);
+        height: calc(200svh + var(--sky) + var(--hold));
+        overflow: clip visible;
     }
-    .night #close .close-line { top: 69%; left: 6vw; width: 88vw; font-size: min(9vw,6.3svh); text-align: center; }
-    .night #close .close-bg { position: absolute; top: 29%; translate: 0 -50%; }
+    html.js.night #close .close-frame { margin-top: -108svh; }
+    html.js.night #close :is(.assembly,.close-line) { pointer-events: none; }
+    /* The star is a spark until the card has come to it. */
+    html.js.night #close .flare { opacity: 0; transform: scale(.12); transition: opacity .45s ease-out,transform .8s cubic-bezier(.16,.8,.3,1); }
+    html.js.night #close .shine { opacity: 0; transition: opacity 1.1s ease-out; }
+    .turning .bear { visibility: hidden; }
+    html.js.night #close.lit .flare { opacity: 1; transform: none; }
+    html.js.night #close.lit .shine { opacity: 1; }
+    html.js.night #close .close-line:not(:has(.w)) { visibility: hidden; }
+    html.js.night #close .close-line .w > span { opacity: 0; translate: none; transition: opacity .3s ease-out; transition-delay: 0s !important; }
+    html.js.night #close.said .close-line .w > span { opacity: 1; }
+    html.js.night #close .close-ask { opacity: 0; pointer-events: none; transition: opacity .3s ease-out; }
+    html.js.night #close.asked .close-ask { opacity: 1; pointer-events: auto; }
+    html.js.night .walk .prints { display: inline; }
+    /* The room and its star hold still, and the credits come up over them with
+       a shade of their own. --stand is where the name comes to rest. What is
+       taller than the window takes the picture along after that. */
+    html.js.night #credits.foot {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        margin-top: -100svh;
+        min-height: 100svh;
+        padding-top: calc(var(--pole) + .045*var(--wide) + 7svh);
+        pointer-events: none;
+        background: linear-gradient(#07080b00 calc(var(--stand,36svh) - 9svh),#07080b33 calc(var(--stand,36svh) - 1svh),#07080b85 calc(var(--stand,36svh) + 13svh),#07080bcf calc(var(--stand,36svh) + 32svh),#07080bf0 calc(var(--stand,36svh) + 50svh),#07080b);
+    }
+    html.js.night #credits.foot > :not(.shot) { pointer-events: auto; }
+    html.js.night #credits.foot > .shot { display: none; }
+}
+/* A still page keeps its header. The star hangs clear of it. */
+@media (prefers-reduced-motion: reduce) {
+    .night :is(#close,footer.foot) { --high: 77svh; }
+    .night #close .firmament { display: none; }
+}
+/* In a tall window the wall comes to rest above the words. */
+@media screen and (prefers-reduced-motion: no-preference) and (max-aspect-ratio: 1.08) and (min-width: 661px) {
+    html.js.night #credits.foot { justify-content: flex-start; padding-top: calc(34.4svh + .024*var(--wide)); }
+    html.js.night #credits .foot-cols { margin-block: auto; row-gap: 5svh; }
+    .night #credits .foot-brand { display: flex; justify-content: space-between; align-items: center; }
+    .night #credits a.foot-score { margin: 0; }
+}
+/* In a low one the lists stand side by side and the star a little lower. */
+@media (max-height: 540px) and (min-width: 661px) and (aspect-ratio > 1) {
+    .night :is(#close,footer.foot) { --high: 80svh; }
+    .night #credits .foot-word { margin-bottom: 14px; }
+    .night #credits .foot-cols { grid-template-columns: minmax(0,1.2fr) max-content repeat(3,max-content); justify-content: space-between; gap: 22px; }
+    .night #credits .foot-brand { grid-column: auto; }
+    .night #credits .foot-brand > img { width: min(100%,150px); }
+    .night #credits a.foot-score { width: min(100%,150px); margin-top: .8rem; }
+    .night #credits .foot-score img { width: 100%; }
+    .night #credits .foot-cols > div:nth-child(2) { display: grid; grid: repeat(3,auto)/auto-flow max-content; column-gap: 16px; align-content: start; }
+    .night #credits .foot-cols > div:nth-child(2) > .tag { grid-column: 1/3; }
+    .night #credits .foot-legal { margin-top: 10px; gap: 0; }
+    .night #credits .foot-legal p { font-size: 12px; }
+}
+@media (max-height: 540px) and (661px <= width <= 820px) and (aspect-ratio > 1) {
+    /* The marks stand under the two short lists, or the name would be pushed out of the window. */
+    .night #credits .foot-cols { grid-template-columns: repeat(4,max-content); row-gap: 10px; }
+    .night #credits .foot-cols > div:nth-child(2) { grid-area: 1/1; }
+    .night #credits .foot-cols > div:nth-child(3) { grid-area: 1/2; }
+    .night #credits .foot-cols > div:nth-child(4) { grid-area: 1/3; }
+    .night #credits .foot-cols > div:nth-child(5) { grid-area: 1/4; }
+    .night #credits .foot-brand { grid-area: 1/3/2/5; align-self: end; width: 0; min-width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .night #credits .foot-brand > img, .night #credits a.foot-score { width: calc(50% - 8px); margin: 0; }
+}
+@media (prefers-reduced-motion: reduce) and (max-height: 540px) and (aspect-ratio > 1) {
+    .night :is(#close,footer.foot) { --high: 68svh; }
+}
+/* On a phone the two makers' marks share a line, so that the star stays in
+   the window with the credits. */
+@media (max-width: 660px) {
+    .night #credits.foot { gap: clamp(14px,2.9svh,30px); padding-bottom: calc(clamp(18px,3svh,30px) + env(safe-area-inset-bottom)); }
+    html.js.night #credits.foot { background: linear-gradient(#07080b00 calc(var(--stand,36svh) - 9vw),#07080b8c calc(var(--stand,36svh) + 13vw),#07080bc7 calc(var(--stand,36svh) + 30vw),#07080bdb calc(var(--stand,36svh) + 90vw),#07080b); }
+    .night #credits .foot-cols { background: none; row-gap: clamp(8px,1.9svh,20px); }
+    .night #credits .foot-cols a { min-height: 44px; }
+    /* The two notices share a row, so that both lists have three. */
+    .night #credits .foot-cols > div:nth-child(2) { display: grid; grid-template-columns: auto auto; justify-content: center; align-content: start; column-gap: 1.1em; }
+    .night #credits .foot-cols > div:nth-child(2) > :nth-last-child(n+3) { grid-column: 1/-1; }
+    .night #credits .foot-brand { display: flex; justify-content: space-between; column-gap: 6%; }
+    .night #credits .foot-brand::before,.night #credits .foot-brand::after { content: none; }
+    .night #credits .foot-brand > img { width: 47%; }
+    .night #credits a.foot-score { width: 46%; margin: 0; min-height: 0; }
+    .night #credits .foot-score img { width: 100%; }
+    /* On a small one the rows stand closer, or the star would leave the window. */
+    @media (max-height: 700px) {
+        html body #credits.foot { gap: 7px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+        .night #credits .foot-cols { row-gap: 8px; }
+        .night #credits .foot-legal p { line-height: 1.4; }
+    }
+    @media (max-height: 600px) and (max-width: 340px) {
+        .night #credits .foot-legal p { font-size: 12px; }
+    }
+}
+@media(max-aspect-ratio: 1.08) {
+    .night #close { --lean: .58; --sky: 74svh; --early: 16svh; }
+    .night #close .shot {
+        --shade: var(--haze),linear-gradient(transparent calc(100% - 66svh),#04060c70 calc(100% - 58svh),#04060c70 calc(100% - 44svh),#0203074d calc(100% - 34svh),#02030724);
+        --sides: none;
+    }
+    .night footer.foot .shot { --lean: .58; --shade: linear-gradient(#0000,#07080b66 26%,#07080b94 52%,var(--join) 90%); }
+    /* The words stand in the firs, over the roof, and leave the court free. */
+    .night #close .close-line { top: 41svh; left: 6vw; width: 88vw; max-width: none; font-size: min(9vw,5.4svh); text-align: center; }
+    .night #close .close-ask { left: 50%; translate: -50% 0; top: calc(41svh + 1.64*min(9vw,5.4svh) + 1.3rem); }
+}
+/* Where nothing is held, the words travel with the picture on their own place in it. */
+@media (prefers-reduced-motion: reduce) and (max-aspect-ratio: 1.08) { .night #close .close-frame { position: relative; align-self: end; } }
+@media (max-aspect-ratio: 1.08) { html.night:not(.js) #close .close-frame { position: relative; align-self: end; } }
+/* A very wide window is low for its star. The credits take fewer lines there,
+   so that the name rests under the whole of the Bear. */
+@media (min-aspect-ratio: 2.1) and (min-height: 541px) {
+    .night :is(#close,footer.foot) { --high: 88.5svh; }
+    html.js.night #credits.foot { padding-top: calc(var(--pole) + .045*var(--wide) + 3svh); padding-bottom: 2.2svh; }
+    .night #credits .foot-word { margin-bottom: 3.8svh; }
+    .night #credits .foot-brand > img { width: min(16.8vw,28svh); }
+    .night #credits a.foot-score { margin-top: 1.9svh; }
+    .night #credits .foot-cols > div:nth-child(2) { display: grid; grid: repeat(3,auto)/auto-flow max-content; column-gap: 2.4vw; align-content: start; }
+    .night #credits .foot-cols > div:nth-child(2) > .tag { grid-column: 1/3; }
+    .night #credits .foot-cols a:not(.foot-score) { min-height: 4svh; padding: .2em 0; }
+    .night #credits .foot-legal { margin-top: 1.8svh; }
 }
 .algorithm { white-space: nowrap; }
 
 /* The two columns stay independent when a short window has a relatively
    large root type size. Reserve the width of the two controls together. */
 @media (600px < width < 1024px) and (aspect-ratio > 1) {
-    .night .hero { --pair: clamp(131px,10.45rem,212px); }
-    .night .hero .h1 { font-size: min(6.46vw,10.4svh); }
+    .night .hero { --pair: clamp(131px,10.45rem,212px); --pad: 9px; --row: 44px; --motto: min(6.46vw,10.4svh); }
+    .night .hero .h1 { font-size: var(--motto); bottom: calc(1.41rem + 50px); }
+    .night .vouch { bottom: 1.41rem; height: 44px; font-size: clamp(13px,1.66vw,16px); }
     .night .stage {
-        --sw: min(99vw,150svh);
-        left: calc(69vw - .626 * var(--sw));
+        --sw: min(88vw,150svh);
+        left: calc(71vw - .626 * var(--sw));
         top: 49%;
         translate: 0 -50%;
     }
-    .night .callout { width: min(33.5vw,330px); top: max(22%,124px); }
-    .night .callout .name { font-size: clamp(17px,2.28vw,25px); }
+    .night .callout { width: 45vw; top: max(22%,124px); }
     .night .callout .line { font-size: clamp(14px,1.66vw,16px); }
-    .night .callout .code,.night .seg-tag,.night .pager { font-size: clamp(11px,1.27vw,13px); }
+    .night .callout .code,.night .pager { font-size: clamp(11px,1.27vw,13px); }
     .night .seg,.night .pager { height: 44px; bottom: 1.41rem; }
-    .night .seg { width: var(--pair); }
-    .night .seg button { font-size: clamp(11px,1.39vw,13px); padding: 0; flex: 1; }
-    .night .seg button:first-child { flex-grow: 1.16; }
-    .night .seg-tag { bottom: calc(2.44rem + 44px); }
+    .night .seg { left: auto; right: var(--gutter); }
+    .night .hero .seg button { font-size: clamp(11px,1.39vw,13px); padding: 0 var(--pad); }
     .night .pager { right: calc(var(--gutter) + var(--pair) + max(12px,1.61vw)); gap: .26rem; }
     .night .pager .pager-btn { display: grid; width: clamp(38px,4.7vw,47px); height: 44px; }
+}
+/* In a nearly square window the question stands over the card, not beside it. */
+@media (min-width: 761px) and (min-aspect-ratio: 1.001/1) and (max-aspect-ratio: 1.45/1) {
+    .night .hero { --motto: min(6.46vw,10.4svh); }
+    .night .hero .h1 { font-size: var(--motto); }
+    .night .hero .stage { --sw: min(99vw,150svh); left: calc(69vw - .626*var(--sw)); top: 54.5%; }
+    .night .hero .callout { top: max(13.6%,96px); width: 60vw; }
+    .night .hero .callout .line { max-width: none; font-size: clamp(16px,1.66vw,22px); }
+}
+/* The printed card stands over the same floor, and has its reflection printed too. */
+html:is(.flat,:not(.js)) :is(.stage,.hero-shade)::before {
+    content: "";
+    position: absolute;
+    aspect-ratio: 901/200;
+    background: url("card/hero-floor.webp") center/100% 100% no-repeat;
+}
+html:is(.flat,:not(.js)) .stage::before { left: 33.7%; top: 73.2%; width: 56.3%; mask-image: linear-gradient(90deg, #000 58%, transparent 84%); }
+html:is(.flat,:not(.js)) .hero-shade::before { display: none; left: calc(50vw - .29*var(--csw)); top: 69svh; width: calc(.563*var(--csw)); }
+@media (max-width: 599.98px), (max-aspect-ratio: 1/1) {
+    html:is(.flat,:not(.js)) .stage::before { display: none; }
+    html:is(.flat,:not(.js)) .hero-shade::before { display: block; }
+}
+/* In a very wide one the card comes in from the piers and hangs over the aisle. */
+@media (min-width: 1900px) and (min-aspect-ratio: 21/10) {
+    .night .hero .stage { left: calc(67vw - .628*var(--sw)); }
 }
 @media (max-width:600px) and (max-height:706px) and (aspect-ratio <= 1) {
     .night .hero {
         --csw: min(162vw,86svh);
         --ca: max(32.1svh, var(--head) + 19px + .168 * var(--csw));
         --crow: max(49.2svh, var(--ca) + .191 * var(--csw));
-        min-height: calc(var(--crow) + 116px + 2 * var(--h1) + 61px + var(--toe));
+        min-height: calc(var(--crow) + 104px + 2 * var(--h1) + 94px + var(--toe));
     }
-    .night .hero .h1 { bottom: calc(var(--toe) + 61px); }
+    .night .hero .h1 { bottom: calc(var(--toe) + 94px); }
     .night .callout .line { font-size: clamp(13px,3.57vw,15px); }
 }
 @media (min-width:601px) and (aspect-ratio <= 1) {
@@ -704,8 +1558,10 @@ html.js:not(.flat) :is(.band-poster,.close-bg) { visibility: hidden; }
         --ca: 32.6svh;
         --crow: max(49.8svh, var(--ca) + .19 * var(--csw));
     }
-    .night .hero .callout .line { max-width: min(89vw,34em); text-wrap: pretty; }
-    .night .hero .h1 { bottom: max(76px,11svh); }
+    .night .hero .callout .line { max-width: min(89vw,34em); font-size: clamp(17px,2.6vw,27px); text-wrap: pretty; }
+    .vouch { font-size: clamp(15px,2.2vw,23px); }
+    .night .hero .pager { margin-right: -22px; }
+    .night .hero .h1 { bottom: 6.5rem; }
 }
 @media (aspect-ratio > 1) and (max-height:499.98px),
        (aspect-ratio > 1) and (max-width:600px) {
@@ -713,291 +1569,762 @@ html.js:not(.flat) :is(.band-poster,.close-bg) { visibility: hidden; }
     .night .top.scrolled .brand-word { opacity: 1; }
     .night .top.scrolled .brand { pointer-events: auto; }
     .night .hero { min-height: 307px; }
-    .night .lens-read { display: none; }
     .night .stage {
         --sw: min(89vw,143svh);
         top: 47%;
-        left: calc(70vw - .626 * var(--sw));
+        left: calc(100vw - var(--gutter) - .888 * var(--sw));
         translate: 0 -50%;
     }
-    .night .hero .h1 { font-size: min(5.68vw,10.94svh); }
-    .night .callout { top: max(21%,calc(68px + env(safe-area-inset-top))); width: 36.5vw; }
-    .night .callout .name { font-size: clamp(16px,2.46vw,22px); margin-block: .31em; }
+    .night .hero { --motto: min(5.68vw,10.94svh); }
+    .night .hero .h1 { font-size: var(--motto); }
+    .night .callout { top: max(21%,calc(68px + env(safe-area-inset-top))); width: 41vw; }
+    .night .callout .name { margin-block: .28em; }
+    @media (max-width: 600px) { .vouch { display: none; } }
     .night .callout .line { font-size: clamp(12px,1.83vw,15px); line-height: 1.4; }
-    .night .callout .code,.night .seg-tag { font-size: clamp(10px,1.49vw,13px); }
+    .night .callout .code { font-size: clamp(10px,1.49vw,13px); }
 }
 
-/* The evidence and its source share a spread. The wax is the link to
-   the measured runs. The certification mark has its own white ground. */
-.night .proof {
-    grid-template-columns: minmax(0,28%) minmax(0,1fr);
-    grid-template-areas: "owl tested" "owl projects" "owl admitted" "owl countries" "cert cert";
-    gap: clamp(14px,1.7vw,44px) clamp(26px,5.2vw,110px);
-    align-items: center;
-    padding-top: max(6.85vw,104px);
+/* On a small phone the sphere stands whole under its words. */
+@media (max-width: 760px) and (max-aspect-ratio: 4/5) and (max-height: 700px) { .night .atlas { width: 34svh; } }
+/* Five nations: one wall and a window for each. The page holds the wall still
+   while a lamp is lit behind one window after another. */
+.admitted {
+    --run: 0svh;
+    --tall: min(72svh,94cqw);
+    margin-inline: calc(-1*max(6vw,var(--gutter)));
+    scroll-margin-top: calc(-1*var(--run));
+    container-type: inline-size;
 }
-.impression {
-    grid-area: owl;
+html.js .admitted { --run: 62svh; height: calc(100svh + var(--run)); }
+.five {
+    position: sticky;
+    top: 0;
     display: grid;
-    place-items: center;
-    color: #f6cf91;
-    text-decoration: none;
+    align-content: center;
+    min-height: 100svh;
+    padding-top: 2svh;
     isolation: isolate;
-    width: min(100%,495px);
+}
+.five::before {
+    content: "";
+    position: absolute;
+    inset: -16svh 0 -24svh;
+    z-index: -4;
+    background: linear-gradient(#07080b00,var(--join) 16svh calc(100% - 24svh),#07080b00);
+}
+.admitted h2 {
+    margin: 0;
+    padding-inline: max(6vw,var(--gutter));
+    font: 500 min(4.55vw,5.18cqw,9.4svh)/1.05 var(--font-display);
+    letter-spacing: -.025em;
+    text-transform: uppercase;
+    color: #fff0d8;
+}
+.admitted h2 span { display: block; }
+.admitted .plainly { position: relative; z-index: 1; margin-top: 12px; padding-inline: max(6vw,var(--gutter)); }
+.record { margin: 0; padding-top: 28px; }
+.record a { display: inline-flex; align-items: center; min-height: 44px; gap: .6em; font: 400 clamp(16px,1.36vw,30px)/1.5 var(--font-sans); letter-spacing: 0; text-transform: none; color: inherit; text-decoration: none; }
+.record .btn-arrow { width: .56em; height: .56em; transition: translate .5s var(--ease-out); }
+.record a:is(:hover,:focus-visible) { color: #ffe2ab; }
+.record a:is(:hover,:focus-visible) .btn-arrow { translate: .17em -.17em; }
+.admitted h2 span + span { margin-top: .09em; }
+.admitted h2 b { display: inline-block; margin-left: -.03em; font-size: 1.32em; line-height: 0; font-weight: 500; color: #f4c982; transform: skewX(8deg); }
+/* The wall is one picture, dark, and once more with its lamps lit. Each window
+   is cut out of the two, so a narrow window can bring the five together. The
+   first sill begins on the left line of the page and the last ends on the right. */
+.admitted ul {
+    --bay: min(.64*var(--tall),(50cqw - max(6vw,var(--gutter)) - .155*var(--tall))/2);
+    --span: calc(5*var(--bay));
+    --pitch: min(max(.5995*var(--tall),var(--bay)),2.06*var(--bay));
+    /* The stone goes on past the outer windows, as far as the picture or the page. */
+    --past: max(0px,min((var(--pitch) - var(--bay))/2,(100cqw - var(--span))/2));
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(5,minmax(0,1fr));
     justify-self: center;
+    width: var(--span);
+    margin: clamp(4px,1.2svh,16px) 0 0;
+    padding: calc(.785*var(--tall)) 0 0;
+    list-style: none;
+}
+.admitted li { --at: 0; --west: 0px; --east: 0px; padding-inline: .3vw; text-align: center; }
+.admitted li:first-child { --west: var(--past); }
+.admitted li:last-child { --east: var(--past); }
+.admitted li:nth-child(2) { --at: 1; }
+.admitted li:nth-child(3) { --at: 2; }
+.admitted li:nth-child(4) { --at: 3; }
+.admitted li:nth-child(5) { --at: 4; }
+.admitted li::before, .admitted li::after, .admitted li > span::before, .flame {
+    content: "";
+    position: absolute;
+    z-index: -3;
+    top: 0;
+    left: calc(var(--at)*var(--bay) - var(--west));
+    width: calc(var(--bay) + 1px + var(--west) + var(--east));
+    height: var(--tall);
+    background: 0 0/calc(5*var(--pitch)) 100% no-repeat;
+    background-position-x: calc(var(--west) + .5*var(--bay) - (var(--at) + .5)*var(--pitch));
+}
+.what.develop .admitted li::before, html:not(.js) .admitted li::before {
+    background-image: url("cathedral/lancets-dark.webp");
+    background-image: image-set(url("cathedral/lancets-dark.avif") type("image/avif"), url("cathedral/lancets-dark.webp") type("image/webp"));
+}
+.what.develop .admitted li::after, html:not(.js) .admitted li::after {
+    background-image: url("cathedral/lancets-lit.webp");
+    background-image: image-set(url("cathedral/lancets-lit.avif") type("image/avif"), url("cathedral/lancets-lit.webp") type("image/webp"));
+}
+/* The light of the candle behind each window, leaning left and leaning right. */
+.flame { z-index: -2; opacity: 0; pointer-events: none; }
+.what.develop .flame { background-image: image-set(url("cathedral/lancets-left.avif") type("image/avif"), url("cathedral/lancets-left.webp") type("image/webp")); }
+.what.develop .flame.bent { background-image: image-set(url("cathedral/lancets-right.avif") type("image/avif"), url("cathedral/lancets-right.webp") type("image/webp")); }
+.admitted li > span {
+    display: block;
+    font: 500 min(2.05vw,2.3cqw,4.6svh)/1.15 var(--font-display);
+    letter-spacing: .012em;
+    text-transform: uppercase;
+    color: #ffdc9c;
+}
+.admitted small {
+    display: block;
+    margin-top: .42em;
+    font: 400 clamp(13px,1.06vw,23px)/1.42 var(--font-sans);
+    letter-spacing: normal;
+    text-transform: none;
+    color: #e6dcd0;
+}
+.admitted time { display: block; }
+/* When all five burn, the wall answers: its stones and sills once more, in the
+   light of all the lamps, everywhere but on the glass. */
+.admitted li > span::before {
+    --mid: calc(var(--west) + .5*var(--bay));
+    z-index: -1;
+    mask-image: linear-gradient(#0000 70.5%,#000 73%),
+        linear-gradient(90deg,#000 calc(var(--mid) - .194*var(--pitch)),#0000 calc(var(--mid) - .15*var(--pitch)) calc(var(--mid) + .15*var(--pitch)),#000 calc(var(--mid) + .194*var(--pitch)));
+}
+.what.develop .admitted li > span::before, html:not(.js) .admitted li > span::before {
+    background-image: url("cathedral/lancets-glow.webp");
+    background-image: image-set(url("cathedral/lancets-glow.avif") type("image/avif"), url("cathedral/lancets-glow.webp") type("image/webp"));
+}
+.lamps { display: none; }
+.admitted > i { position: absolute; top: calc((var(--cue) + .5)*100svh); width: 1px; height: 1px; }
+/* Before its lamp is lit a window is dark and its name is stone. */
+@media screen and (prefers-reduced-motion: no-preference) {
+    .admitted.vigil li::after { opacity: 0; }
+    .admitted.vigil li > span { color: #b9b3a9; transition: color .9s var(--wait,0s); }
+    .admitted.vigil li.lit::after { opacity: 1; animation: kindle 1.1s var(--wait,0s) backwards; }
+    .admitted.vigil li.lit > span { color: #ffdc9c; }
+    .admitted.vigil li > span::before { opacity: 0; }
+    .admitted.vigil ul:has(li.lit:last-child) li > span::before { opacity: 1; transition: opacity 1.5s ease-in-out calc(var(--answer,0s) + .35s); }
+    @keyframes kindle {
+        from { opacity: 0; }
+        22% { opacity: .5; animation-timing-function: ease-in-out; }
+        36% { opacity: .36; animation-timing-function: ease-out; }
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    html.js .admitted { --run: 0svh; height: auto; }
+    /* The header stays, so the headline stands below it and its shade. */
+    .five { min-height: 0; padding-block: 118px 4svh; }
+}
+@media (prefers-reduced-motion: reduce) and (min-width: 960px) { .five { padding-top: 168px; } }
+@media (prefers-reduced-motion: reduce) and (min-aspect-ratio: 1/1) { .admitted { --tall: 50svh; } }
+/* In a narrow window the dates stand first, on one line, whatever the length
+   of what follows them. */
+@media (max-width: 1100px) {
+    .admitted small { text-wrap: balance; }
+}
+/* Where the windows stand close, the light of one runs over into the wall of
+   the next and has no edge there. */
+@media (601px <= width <= 1100px) {
+    .admitted li:not(:first-child)::after, .admitted li:not(:first-child) .flame { --west: calc(.12*var(--bay)); }
+    .admitted li:not(:last-child)::after, .admitted li:not(:last-child) .flame { --east: calc(.12*var(--bay)); }
+    .admitted li:is(li,#five)::after, .admitted li:is(li,#five) .flame { mask-image: linear-gradient(90deg,#0000,#000 19% 81%,#0000); }
+}
+/* In a tall window the five stand side by side. On a phone their names are a
+   list below the sill. */
+@media (max-width: 760px), (max-aspect-ratio: 4/5) {
+    .admitted h2 { font-size: min(5.25vw,58px); }
+    .admitted ul { --bay: 20cqw; }
+    .admitted li { padding-inline: 10px; }
+    /* Under the sill every window throws a pool of its own, with no line between two. */
+    .admitted li::after { mask-image: linear-gradient(#000 73%,#0000 76%),linear-gradient(90deg,#0000,#000 20% 80%,#0000); }
+    .admitted li > span { font-size: min(2.7vw,30px); }
+    .admitted small { font-size: clamp(13px,1.75vw,17px); }
+}
+@media (max-width: 760px) and (max-aspect-ratio: 4/5) {
+    .admitted { --tall: min(44svh,98cqw); }
+    .admitted h2 { font-size: min(8vw,9cqw,5.2svh); }
+    .admitted h2 span { max-width: 10.9em; }
+    .admitted ul { display: block; }
+    .admitted li {
+        display: grid;
+        grid-template-columns: minmax(0,1fr) minmax(0,1.75fr);
+        align-items: baseline;
+        column-gap: 3vw;
+        margin-inline: max(6vw,var(--gutter));
+        padding: min(1svh,9px) 0;
+        text-align: left;
+    }
+    .admitted li > span { font-size: min(5.3vw,3.2svh); }
+    .admitted small { display: block; margin: 0; font-size: clamp(13px,2vw,15px); line-height: 1.36; }
+}
+/* A phone sees one window at a time. The page stands still, the wall passes by,
+   and every window has its name under its sill. The picture of one window is set
+   beside its own mirror image, so the courses of the wall run on. */
+@media screen and (max-width: 600px) and (max-aspect-ratio: 4/5) and (prefers-reduced-motion: no-preference) {
+    /* One picture of a window is --plate wide, and the wall takes .82 of it for each. */
+    .night .what { --plate: min(96vw,43.5svh - 18px); --bay: calc(.82*var(--plate)); }
+    html.js .admitted {
+        --run: 188svh;
+        scroll-margin-top: 0px;
+        view-timeline: --wall;
+    }
+    html.js .five { grid-template-columns: minmax(0,1fr); padding-top: 0; overflow: clip; }
+    html.js .five::before { inset: 0 0 -12svh; }
+    html.js .admitted h2 { position: relative; z-index: 1; text-align: center; font-size: min(8.1vw,4.5svh); }
+    html.js .admitted h2 span { max-width: none; }
+    html.js .admitted h2 span + span { max-width: 11em; margin-inline: auto; }
+    html.js .admitted ul {
+        --bay: calc(.82*var(--plate));
+        --along: 0;
+        display: flex;
+        justify-self: start;
+        width: max-content;
+        margin: calc(-.035*var(--plate)) 0 0 calc(50cqw - .5*var(--bay));
+        padding: 0;
+        translate: calc(-1*var(--along)*var(--bay)) 0;
+    }
+    html.js .admitted ul::after { content: none; }
+    /* The bare stone behind the windows: it goes on past the first and the last, and
+       down under the names, and the same stone goes on under this scene. */
+    html.js .admitted ul::before {
+        content: "";
+        position: absolute;
+        z-index: -3;
+        inset: 0 calc(-2*var(--bay)) auto;
+        height: 100svh;
+        background: 0 0/calc(2*var(--bay)) calc(3*var(--plate));
+        mask-image: linear-gradient(#0000,#000 calc(.117*var(--plate)));
+    }
+    html.js .admitted li {
+        position: relative;
+        display: block;
+        flex: none;
+        width: var(--bay);
+        margin: 0;
+        padding: calc(1.292*var(--plate)) 0 0;
+        text-align: center;
+    }
+    html.js .admitted li::before, html.js .admitted li::after, html.js .flame {
+        left: 0;
+        width: calc(var(--bay) + .5px);
+        height: calc(1.5*var(--plate));
+        background-size: var(--plate) 100%;
+        background-position: 50% 0;
+    }
+    html.js .admitted li > span::before { content: none; }
+    html.js .admitted li::after { mask-image: none; }
+    html.js .admitted li:nth-child(even)::before, html.js .admitted li:nth-child(even)::after, html.js .admitted li:nth-child(even) .flame { scale: -1 1; }
+    html.js .what.develop .admitted ul::before { background-image: image-set(url("cathedral/lancet-wall.avif") type("image/avif"), url("cathedral/lancet-wall.webp") type("image/webp")); }
+    html.js .what.develop .admitted li::before { background-image: image-set(url("cathedral/lancet-dark.avif") type("image/avif"), url("cathedral/lancet-dark.webp") type("image/webp")); }
+    html.js .what.develop .admitted li::after { background-image: image-set(url("cathedral/lancet-lit.avif") type("image/avif"), url("cathedral/lancet-lit.webp") type("image/webp")); }
+    html.js .what.develop .flame { background-image: image-set(url("cathedral/lancet-left.avif") type("image/avif"), url("cathedral/lancet-left.webp") type("image/webp")); }
+    html.js .what.develop .flame.bent { background-image: image-set(url("cathedral/lancet-right.avif") type("image/avif"), url("cathedral/lancet-right.webp") type("image/webp")); }
+    html.js .admitted li > span { font-size: min(9.4vw,5.1svh); line-height: 1.1; }
+    /* The names do not travel with the wall. They stand in the middle, and halfway
+       from one window to the next one goes and the other comes, quickly. */
+    html.js .admitted li > :is(span,small) {
+        opacity: clamp(0,2.5 - 5*max(var(--along) - var(--n,0),var(--n,0) - var(--along)),1);
+        translate: calc((var(--along) - var(--n,0))*var(--bay)) 0;
+        text-shadow: 0 0 .9em #04060a,0 0 .4em #04060a;
+    }
+    html.js .admitted small { margin-top: .5em; font-size: clamp(14px,4.1vw,17px); line-height: 1.42; }
+    .admitted > i { top: calc((var(--pass) + .5)*100svh); }
+    .lamps { display: flex; justify-content: center; gap: 14px; margin: clamp(14px,3.4svh,34px) 0 0; }
+    .lamps i { width: 6px; height: 6px; rotate: 45deg; background: #8f8a80; opacity: .5; transition: background .9s .3s, opacity .9s .3s, box-shadow .9s .3s; }
+    .lamps .lit { background: #ffd98a; opacity: 1; box-shadow: 0 0 9px 1px #ffb04a8c; }
+    @supports (animation-timeline: view()) {
+        html.js .admitted ul {
+            animation: pass-by linear both;
+            animation-timeline: --wall;
+            animation-range: contain 0% contain 100%;
+        }
+        html.js .admitted li > :is(span,small) {
+            opacity: 1;
+            animation: come-and-go linear both,stay linear both;
+            animation-timeline: --wall,--wall;
+            animation-range: contain calc(23.5%*var(--n,0) - 8.75%) contain calc(23.5%*var(--n,0) + 14.75%),contain 0% contain 100%;
+        }
+        html.js .admitted li:first-child > :is(span,small) { animation-name: go-by,stay; }
+        html.js .admitted li:last-child > :is(span,small) { animation-name: come-by,stay; }
+    }
+}
+@keyframes come-and-go { 0%, 100% { opacity: 0; } 10%, 90% { opacity: 1; } }
+@keyframes go-by { 0%, 90% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes come-by { 0% { opacity: 0; } 10%, 100% { opacity: 1; } }
+/* Step for step against the wall. */
+@keyframes stay {
+    0%, 6% { translate: calc((0 - var(--n,0))*var(--bay)); animation-timing-function: cubic-bezier(.45,0,.55,1); }
+    23.5%, 29.5% { translate: calc((1 - var(--n,0))*var(--bay)); animation-timing-function: cubic-bezier(.45,0,.55,1); }
+    47%, 53% { translate: calc((2 - var(--n,0))*var(--bay)); animation-timing-function: cubic-bezier(.45,0,.55,1); }
+    70.5%, 76.5% { translate: calc((3 - var(--n,0))*var(--bay)); animation-timing-function: cubic-bezier(.45,0,.55,1); }
+    94%, 100% { translate: calc((4 - var(--n,0))*var(--bay)); }
+}
+@keyframes pass-by {
+    0%, 6% { translate: 0; animation-timing-function: cubic-bezier(.45,0,.55,1); }
+    23.5%, 29.5% { translate: calc(-1*var(--bay)); animation-timing-function: cubic-bezier(.45,0,.55,1); }
+    47%, 53% { translate: calc(-2*var(--bay)); animation-timing-function: cubic-bezier(.45,0,.55,1); }
+    70.5%, 76.5% { translate: calc(-3*var(--bay)); animation-timing-function: cubic-bezier(.45,0,.55,1); }
+    94%, 100% { translate: calc(-4*var(--bay)); }
+}
+/* In a shallow window the headline is one line over the wall. */
+@media (min-aspect-ratio: 1.001/1) and (max-height: 540px) {
+    .admitted { --tall: 76svh; }
+    .admitted h2 { font-size: min(3.6cqw,9svh); }
+    .admitted h2 span { display: inline; }
+    .admitted h2 b { margin-left: .04em; }
+    .admitted li > span { font-size: min(2.2vw,5.2svh); }
+    .admitted small { margin-top: .2em; font-size: clamp(12.5px,1.4vw,14px); line-height: 1.3; }
+}
+@media (prefers-reduced-motion: reduce) and (max-width: 760px) and (max-aspect-ratio: 4/5) { .admitted { --tall: 30svh; } }
+@media (prefers-reduced-motion: reduce) and (min-aspect-ratio: 1.001/1) and (max-height: 540px) { .admitted { --tall: 48svh; } }
+/* The wall under the five windows goes on down. The certificate hangs on
+   it, the sixteen names stand on one tablet let into it, and the drawings
+   come last. One low light rakes it from the left. */
+.wall { --aside: max(6vw,var(--gutter)); }
+.wall::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -3svh calc(-1*var(--aside)) calc(-1*max(3rem,4svh));
+    background: linear-gradient(90deg,#07080b1f,#07080b8c 46%,#07080be0);
+    mask-image: linear-gradient(#0000,#000 34svh,#000 calc(100% - var(--rest)*1.5),#0000);
+}
+.paper.develop .wall::before, html:not(.js) .wall::before {
+    background-image: linear-gradient(90deg,#07080b1f,#07080b8c 46%,#07080be0), url("cathedral/masonry.webp");
+    background-image: linear-gradient(90deg,#07080b1f,#07080b8c 46%,#07080be0),
+        image-set(url("cathedral/masonry.avif") type("image/avif"),url("cathedral/masonry.webp") type("image/webp"));
+    background-size: auto,max(128vw,1500px) auto;
+}
+.night .proof { display: block; border: 0; padding-top: max(3.4vw,44px); }
+/* The certification mark keeps its own colors. */
+.night .proof .certification {
+    scroll-margin: 90px 0 20px;
+    display: grid;
+    grid-template-columns: clamp(210px,21.5vw,420px) minmax(0,1fr);
+    gap: clamp(26px,4.4vw,96px);
+    text-decoration: none;
+    align-items: center;
+    color: var(--night-gold);
+}
+.certification .profile {
+    display: grid;
+    gap: .34em;
+    font: 400 clamp(16px,1.36vw,30px)/1.42 var(--font-sans);
+    text-transform: none;
+    letter-spacing: 0;
+    color: #fff0d8;
+}
+.certification .plain {
+    margin-bottom: .22em;
+    font: 500 clamp(23px,2.5vw,56px)/1.16 var(--font-display);
+    letter-spacing: -.012em;
+    text-wrap: balance;
+}
+.profile strong {
+    font: 450 1em/1.4 var(--font-mono);
+    color: #f1cd91;
+}
+.profile :is(strong,.whole,.goes) { white-space: nowrap; }
+.profile .goes { margin-top: .5em; color: #f4c982; }
+.certification .btn-arrow { display: inline-block; width: .56em; height: .56em; margin-left: .6em; transition: translate .5s var(--ease-out); }
+.certification:is(:hover,:focus-visible) .btn-arrow { translate: .17em -.17em; }
+.night .proof .oidc {
+    width: 100%;
+    padding: 0;
+    overflow: hidden;
+    background: none;
+    box-shadow: .5rem .8rem 1.8rem #000000b8;
+}
+/* The picture carries a white margin outside the mark's own frame. The mark
+   is shown whole, up to that frame, and the margin stays outside. */
+.night .proof .oidc img {
+    display: block;
+    width: calc(100%*562/530);
+    max-width: none;
+    margin: calc(-100%*16/530);
+}
+/* Behind the sixteen the stone goes into the dark and comes back after them.
+   No course and no bar marks the place. */
+.roll {
+    margin: 40px calc(-1*var(--aside)) 0;
+    padding: calc(clamp(46px,8svh,120px) + clamp(44px,7.6svh,110px) + clamp(18px,1.9vw,40px) - 40px) var(--aside) calc(clamp(34px,5.4svh,84px) + clamp(18px,1.9vw,40px));
+    background: linear-gradient(#080a0f00,#080a0f 160px calc(100% - 160px),#080a0f00);
+}
+.night .proof .tested {
+    display: grid;
+    grid-template: "count label" 1fr "count name" auto/auto minmax(0,1fr);
+    column-gap: clamp(18px,2.4vw,56px);
+}
+.night .proof .tally { display: contents; }
+.night .proof .tag,.night .proof .tally span {
+    grid-area: name;
+    align-self: last baseline;
+    margin: 0;
+    font: 500 min(3.5vw,7.2svh)/1.05 var(--font-display);
+    letter-spacing: -.025em;
+    text-transform: uppercase;
+    color: #fff0d8;
+}
+.night .proof .tally span { grid-area: label; align-self: end; }
+.night .proof .tested .plainly { grid-column: 2; margin-top: 16px; text-wrap: balance; }
+/* The other eleven names, folded away on a phone. */
+.ledger .more { display: none !important; }
+.night .proof .tally b {
+    grid-area: count;
+    align-self: last baseline;
+    margin-left: -.05em;
+    font: 500 min(12.4vw,25.6svh)/.74 var(--font-display);
+    letter-spacing: -.04em;
+    color: #f4c982;
+}
+.night .proof .ledger {
+    display: grid;
+    grid: auto-flow/repeat(2,minmax(0,1fr));
+    column-gap: clamp(28px,4.4vw,96px);
+    margin-top: clamp(20px,3.6svh,56px);
+    font: 450 clamp(18px,1.36vw,30px)/1.3 var(--font-sans);
+}
+.night .proof .ledger li {
+    position: relative;
+    display: block;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: linear-gradient(#e8b8673d 0 0) 0 100%/100% 1px no-repeat;
+    view-timeline: --name block;
+}
+.night .proof .ledger li::before {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 1px;
+    background: linear-gradient(90deg,#f0c274,#d9a65a66);
+    transform-origin: 0 50%;
+}
+.night .proof .ledger li a {
+    display: flex;
+    align-items: center;
+    gap: .9em;
+    margin: 0;
+    min-height: max(2.6em,46px);
+    padding-block: .5em;
+    text-decoration: none;
+    overflow-wrap: normal;
+    color: #fff0d8;
+    transition: color .43s;
+}
+.night .proof .ledger a > span { flex: 1; text-wrap: balance; }
+.night .proof .ledger small {
+    font: 400 max(.68em,14px)/1.2 var(--font-sans);
+    color: #f4c982;
+}
+.night .proof .ledger a::after {
+    content: "";
+    border-top: 1px solid;
+    border-right: 1px solid;
+    width: .42em;
+    height: .42em;
+    flex: none;
+    margin: 0 .16em 0 -.42em;
+    color: #f4c982;
+    background: linear-gradient(to bottom right,#0000 calc(50% - .55px),currentColor 0 calc(50% + .55px),#0000 0);
+    transition: translate .57s var(--ease-out);
+}
+.night .proof .ledger a:is(:hover,:focus-visible) { color: #ffe0a9; }
+.night .proof .ledger a:is(:hover,:focus-visible)::after { translate: .14em -.14em; }
+/* The names are whole from the start. The light runs along the rule under
+   each one as the page passes. */
+@media screen and (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: --name) {
+        .night .proof .ledger li::before { animation: cut-line linear both; animation-timeline: --name; animation-range: cover var(--from,12%) cover calc(var(--from,12%) + 22%); }
+        .night .proof .ledger li:nth-child(2n) { --from: 16%; }
+    }
+    @keyframes cut-line { from { transform: scaleX(0); } }
+}
+/* The seal closes the report it stands beside. */
+.impression {
+    display: inline-flex;
+    align-items: center;
+    gap: clamp(12px,1.2vw,28px);
+    margin-top: clamp(22px,4.2svh,64px);
+    color: #f4c982;
+    text-decoration: none;
 }
 .impression .matrix {
     position: relative;
-    display: block;
-    width: 100%;
+    flex: none;
+    width: clamp(64px,5.6vw,120px);
     aspect-ratio: 1;
+    margin-left: -.3rem;
     transform: perspective(65rem) rotateX(4deg) rotateY(-3deg) rotateZ(-5deg);
-}
-.impression .matrix::before {
-    content: "";
-    position: absolute;
-    inset: -12%;
-    z-index: -2;
-    background: center / cover no-repeat;
-    mask-image: radial-gradient(ellipse closest-side, #000 40%, #000e 61%, #0009 76%, #0002 92%, transparent);
-}
-/* The engraved ground is deep in the page. Fetch it as the section nears. */
-.paper.develop .matrix::before, html:not(.js) .matrix::before {
-    background-image: url("cathedral/register.webp");
-    background-image: image-set(url("cathedral/register.avif") type("image/avif"), url("cathedral/register.webp") type("image/webp"));
-}
-.impression .matrix::after {
-    content: "";
-    position: absolute;
-    inset: 9% 12% 6% 6%;
-    z-index: -1;
-    background: radial-gradient(ellipse closest-side, #050205e8 58%, #070406cb 72%, transparent);
 }
 .matrix img,.matrix canvas {
     position: absolute;
-    inset: 13% auto auto 14%;
-    width: 72%;
-    height: 72%;
-    filter: drop-shadow(-.18rem .39rem .27rem #030204df);
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    filter: drop-shadow(.1rem .22rem .2rem #000000d9);
 }
 .matrix canvas,.struck .matrix img { visibility: hidden; }
 .struck .matrix canvas { visibility: visible; }
 .results {
     display: flex;
     align-items: center;
-    gap: .75em;
-    margin-top: .34rem;
-    font: 500 clamp(13px,1.16vw,24px)/1.4 var(--font-display);
-    letter-spacing: .059em;
-    min-height: 44px;
-    color: #f8ce8f;
-    transition: color .4s,text-shadow .5s;
+    gap: .6em;
+    min-height: 48px;
+    font: 500 clamp(min(5vw,20px),1.9vw,42px)/1.3 var(--font-display);
+    letter-spacing: .01em;
+    white-space: nowrap;
+    transition: color .4s;
 }
-.results .btn-arrow { width: .66em; height: .66em; }
-.impression:is(:hover,:focus-visible) .results { color: #ffebbf; text-shadow: 0 0 1em #ffbf6f93; }
+.results .btn-arrow { width: .52em; height: .52em; transition: translate .5s var(--ease-out); }
+.impression:is(:hover,:focus-visible) .results { color: #ffebbf; }
 .impression:is(:hover,:focus-visible) .btn-arrow { translate: .16em -.16em; }
-.night .proof .certification {
-    grid-area: cert;
+/* One person in danger has the wall alone. The other two drawings follow. */
+.night .caps {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: clamp(44px,10svh,130px) clamp(28px,4.4vw,96px);
+    margin-top: clamp(24px,5svh,72px);
+}
+.night .caps li {
     display: grid;
-    grid-template-columns: minmax(0,28%) minmax(0,1fr) auto;
-    gap: 5.2vw;
-    text-decoration: none;
-    align-items: center;
-    border-top: 1px solid;
-    border-image: linear-gradient(90deg,transparent,#d0a66065 28%,#d6a67027 95%,transparent) 1;
-    padding-top: clamp(22px,2.6vw,55px);
-    margin-top: clamp(11px,1.6vw,35px);
-    color: var(--night-gold);
+    grid-template-columns: minmax(0,1fr);
+    align-content: start;
+    justify-items: start;
 }
-.certification .profile {
-    display: grid;
-    gap: .38em;
-    font: 400 clamp(14px,1.08vw,21px)/1.51 var(--font-sans);
-    text-wrap: pretty;
-    text-transform: none;
-    letter-spacing: 0;
-    color: #e6dcd0;
-}
-.profile strong {
-    font: 450 1em/1.4 var(--font-mono);
-    color: #f1cd91;
-}
-.certification .btn-arrow { margin-right: .4em; transition: translate .5s var(--ease-out); }
-.certification:is(:hover,:focus-visible) .btn-arrow { translate: .17em -.17em; }
-.night .proof .oidc {
-    justify-self: center;
-    width: clamp(116px,9.3vw,192px);
-    padding: .47rem;
-    box-shadow: 0 0 0 1px #c68d51,0 0 0 4px #0a0706,0 0 0 5px #bc8f5243;
-}
-.night .proof .tested {
-    display: flex;
-    gap: 1.42em;
-    align-items: baseline;
-    grid-area: tested;
-}
-.night .proof .tested ~ .tested { grid-area: admitted; margin-top: 1.5rem; }
-.night .proof .tag,.night .proof .tally span {
-    font: 500 clamp(18px,1.71vw,42px)/1.35 var(--font-display);
-    letter-spacing: -.012em;
-    text-transform: none;
-    color: #faead4;
-    margin: 0;
-}
-.night .proof .tally { display: flex; align-items: baseline; gap: 1.42em; }
-.night .proof .tally b {
-    font: 500 clamp(39px,4vw,92px)/.96 var(--font-display);
-    color: #f4c982;
-    letter-spacing: -.04em;
-}
-.night .proof ol { grid-area: projects; }
-.night .proof .ledger {
-    font: 400 clamp(14px,1.04vw,21px)/1.45 var(--font-sans);
-    columns: 2;
-    column-gap: clamp(21px,2.75vw,80px);
-}
-.night .proof .ledger li {
-    display: flex;
-    gap: 1.1em;
+.night .caps figure {
+    position: relative;
+    grid-row: auto;
+    width: 100%;
+    margin: 0 0 clamp(14px,2svh,30px);
+    aspect-ratio: 2.36;
     padding: 0;
-    align-items: baseline;
-    color: #e6dcd0;
-    border-image: linear-gradient(90deg,#dbb57852,#dfc79d10) 1;
-    margin: 0;
+    overflow: visible;
+    background: none;
+    box-shadow: none;
+    mix-blend-mode: normal;
 }
-.night .proof .ledger li::before {
-    min-width: 2ch;
-    font: 400 .79em/1.25 var(--font-mono);
-    color: var(--night-gold);
-    letter-spacing: .04em;
+.night .caps figure :is(img,canvas) { position: absolute; inset: 0; width: 106%; max-width: none; height: 100%; filter: none; mix-blend-mode: normal; background: none; }
+.night .caps h3 {
+    margin: 0 0 .42em;
+    font: 500 clamp(20px,1.9vw,44px)/1.14 var(--font-display);
+    text-wrap: balance;
+    color: #fff0d8;
 }
-.night .proof .ledger li a {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    gap: .49em;
-    margin: 0;
-    min-height: max(2.96em,44px);
-    text-decoration: none;
-    padding-block: .55em;
-    justify-content: space-between;
-    transition: color .43s;
+.night .caps li > p:last-child {
+    max-width: 27em;
+    font: 400 clamp(16px,1.16vw,26px)/1.55 var(--font-sans);
+    text-wrap: balance;
+    color: #f7e8d3;
 }
-.night .proof ol li:has(a:is(:hover,:focus-visible)) { background-color: transparent; }
-.night .proof .ledger a::after {
-    content: "";
-    border-top: 1px solid;
-    border-right: 1px solid;
-    width: .455em;
-    height: .455em;
-    flex: none;
-    rotate: 45deg;
-    opacity: .29;
-    color: var(--gilt);
-    margin-right: .26em;
-    transition: opacity .42s,translate .57s var(--ease-out);
+.night .caps li:first-child {
+    grid-column: 1/-1;
+    grid-template: "title figure" 1fr "words figure" 1fr/minmax(0,38%) minmax(0,1fr);
+    column-gap: clamp(28px,4.4vw,96px);
+    min-height: min(74svh,50vw);
 }
-.night .proof .ledger a:is(:hover,:focus-visible)::after { opacity: 1; translate: .21em 0; }
-.night .proof ul.ledger {
-    grid-area: countries;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1em;
-    line-height: 1.6;
+.night .caps li:first-child figure { grid-area: figure; align-self: center; margin: 0; aspect-ratio: 1.65; }
+.night .caps li:first-child h3 {
+    grid-area: title;
+    align-self: end;
+    margin: 0 0 .42em -.045em;
+    font-size: min(4.55vw,9.4svh);
+    line-height: 1.02;
+    letter-spacing: -.025em;
+    text-transform: uppercase;
 }
-.night .proof ul.ledger li { border: 0; align-items: center; gap: 1em; min-height: 0; }
-.night .proof ul.ledger li::before {
-    min-width: 0;
-    content: "";
-    width: .36em;
-    height: .36em;
-    background: var(--leaf);
-    rotate: 45deg;
+.night .caps li:first-child > p:last-child { grid-area: words; max-width: 23em; font-size: clamp(18px,1.6vw,36px); line-height: 1.5; color: #fff0d8; }
+@media (max-width: 900px) and (min-height: 541px), (max-aspect-ratio: 1/1) {
+    .night .caps { gap: clamp(64px,10.4svh,104px) 0; grid-template-columns: minmax(0,1fr); }
+    .night .caps li, .night .caps li:first-child { grid-template: "title" "figure" "words"/minmax(0,1fr); min-height: 0; row-gap: 24px; }
+    .night .caps li h3 { grid-area: title; margin: 0; }
+    .night .caps li figure { grid-area: figure; margin: 0; }
+    .night .caps li > p:last-child { grid-area: words; }
+    .night .caps li:first-child h3 { margin: 0; font-size: min(10.6vw,84px); }
+    .night .caps li:first-child > p:last-child { max-width: 27em; font-size: clamp(18px,2.7vw,28px); }
+    .night .caps h3 { font-size: clamp(22px,3.4vw,36px); }
+    .night .caps li > p:last-child { font-size: clamp(16px,2.2vw,22px); }
+    .night .proof .tag,.night .proof .tally span { font-size: min(7vw,52px); }
+    .night .proof .tally b { font-size: min(26vw,200px); }
+    .night .proof .ledger { font-size: clamp(17px,2.15vw,28px); }
 }
-.night .proof ul.ledger li:first-child::before { display: none; }
-@media (max-width:1030px) {
-    .night .proof {
-        grid-template-columns: 1fr minmax(0,2fr);
-        grid-template-areas: "owl tested" "projects projects" "admitted admitted" "countries countries" "cert cert";
-        align-items: center;
+@media (max-width: 760px) and (orientation: portrait) {
+    .night .proof .certification { grid-template-columns: minmax(0,1fr); row-gap: 1.35rem; }
+    .night .proof .tag,.night .proof .tally span { font-size: 5.5vw; white-space: nowrap; }
+    .night .proof { padding-top: 14px; }
+    .night .proof .oidc { justify-self: start; width: min(58vw,310px); }
+    .night .proof .ledger { grid-template-columns: minmax(0,1fr); font-size: clamp(16px,4.4vw,25px); }
+    .night .proof .ledger li a { gap: .7em; }
+    /* The rim goes out to the edge, so that the names stand clear of it. */
+    .night .roll::before { inset-inline: calc(-.84*var(--aside)); border-image-width: 16px; }
+}
+@media (max-height: 540px) and (min-width: 540px) and (orientation: landscape) {
+    .night .proof .ledger { font-size: clamp(16px,2.1vw,18px); }
+    .night .caps { padding-bottom: 60px; }
+}
+/* On a phone the certificate hangs on the windows' own wall, under the last of
+   them, and the names of the sixteen are cut into it. No ledge comes between. */
+@media screen and (max-width: 600px) and (max-aspect-ratio: 4/5) {
+    .wall::before {
+        inset: 0 calc(-1*var(--aside)) -4svh;
+        background: none;
+        mask-image: linear-gradient(#0000 20px,#000 190px calc(100% - 52svh),#0000);
     }
-    .night .proof .tested { flex-direction: column; gap: .55rem; }
-    .night .proof .tested ~ .tested { flex-direction: row; align-items: center; gap: 1.2rem; }
-    .night .proof .tally { align-items: center; gap: .7rem; }
-    .night .proof .tally b { font-size: clamp(43px,6.8vw,68px); }
-    .night .proof .tag,.night .proof .tally span { font-size: clamp(19px,2.9vw,35px); }
-    .night .proof .oidc { width: min(75%,145px); }
-    .night .proof ul.ledger { gap: .65em; }
-    .night .proof ul.ledger li { gap: .65em; }
+    /* Bricks of one wall, none of them the mirror of another. */
+    .paper.develop .wall::before, html:not(.js) .wall::before {
+        background: image-set(url("cathedral/masonry.avif") type("image/avif"),url("cathedral/masonry.webp") type("image/webp")) 38% 0/1300px auto, #07080b;
+        background: linear-gradient(#07080b38,#07080b38), image-set(url("cathedral/masonry.avif") type("image/avif"),url("cathedral/masonry.webp") type("image/webp")) 38% 0/1300px auto;
+    }
+    /* The stone of the windows goes on under their names and gives way to it. */
+    .wall::after {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        inset: 0 calc(-1*var(--aside)) auto;
+        height: 210px;
+        mask-image: linear-gradient(#000 20px,#0000 190px);
+    }
+    .paper.develop .wall::after, html:not(.js) .wall::after {
+        background: image-set(url("cathedral/lancet-wall.avif") type("image/avif"),url("cathedral/lancet-wall.webp") type("image/webp"))
+            calc(50vw - .5*var(--bay)) calc(-1*var(--under,0px))/calc(2*var(--bay)) calc(3*var(--plate));
+    }
+    .night .proof { padding-top: clamp(64px,12.3svh,104px); }
+    .night .proof .certification { justify-items: center; text-align: center; }
+    .night .record { padding-top: 0; text-align: center; }
+    .night .proof .tested .plainly { grid-column: 1; margin-top: 10px; }
+    .night .ledger.folded li:nth-child(n+7) { display: none; }
+    .night .ledger .more { display: block !important; }
+    .ledger .more button {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        min-height: 56px;
+        font: 500 5.13vw/1.15 var(--font-display);
+        text-transform: uppercase;
+        text-align: left;
+        color: var(--gold);
+        cursor: pointer;
+    }
+    .ledger .more .vw { position: relative; flex: none; width: 1.62rem; aspect-ratio: 1; border: 1px solid #e9bd7a9e; border-radius: 50%; }
+    .ledger .more .vw::before, .ledger .more .vw::after { content: ""; position: absolute; inset: calc(50% - .5px) 28%; background: currentColor; }
+    .ledger .more .vw::after { rotate: 90deg; }
+    .ledger:not(.folded) .more .vw::after { content: none; }
+    .night .proof .oidc { justify-self: center; }
+    .night .proof .tested { grid-template: "count" auto "label" auto "name" auto/minmax(0,1fr); justify-items: center; row-gap: .1em; text-align: center; }
+    .night .proof .tally b { margin: 0 0 .2em; }
+    .roll { margin-top: clamp(64px,12.3svh,104px); padding-top: 0; background: none; border: 0; }
 }
-@media(max-width:710px) {
-    .night .proof { grid-template-columns: 34% minmax(0,1fr); column-gap: 5vw; padding-top: max(84px,5rem); }
-    .night .proof ol.ledger { columns: 1; display: block; }
-    .night .proof .tag,.night .proof .tally span { font-size: clamp(17px,4.26vw,25px); line-height: 1.19; }
-    .night .proof .tally { gap: .52rem; }
-    .night .proof .tally b { font-size: clamp(37px,9.54vw,52px); }
-    .night .proof .ledger a { min-height: 48px; }
-    .night .proof .certification { grid-template-columns: 29% auto; column-gap: 4.5vw; }
-    .night .proof .certification .btn-arrow { display: none; }
-    .night .proof .oidc { width: 94%; padding: .25rem; }
-    .night .proof .results { font-size: clamp(11px,2.99vw,15px); gap: .5em; letter-spacing: .01em; }
-    .night .proof ul.ledger { column-gap: 0; row-gap: .56em; justify-content: space-between; }
-    .night .proof ul.ledger li { gap: 1.72vw; font-size: clamp(12px,3.12vw,16px); }
-    .night .proof .tested ~ .tested { margin-top: 1.52rem; flex-direction: column; align-items: start; gap: .62em; }
-    .night .proof .profile { font-size: clamp(13px,3.2vw,16px); }
-}
-@media(max-width:369px) {
-    .night .proof .profile strong { font-size: .91em; }
-    .night .proof ul.ledger li { gap: 1vw; }
-}
+
 
 /* In a shallow window there is room beside the copy, not above it.
    Leave the full length of the mask and the owl visible when turning
    a handset or opening the first three lines of an answer. */
 @media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
+    /* The footer is longer than the photograph of its floor. */
+    .night footer.foot .print { mask-image: linear-gradient(#000 calc(100% - 130px),transparent); }
     .night :is(.why,.built) {
         display: grid;
         align-content: center;
         min-height: 100svh;
         padding-block: max(5svh,20px);
     }
-    .night .why .shot {
-        height: 100%;
-        left: 16vw; /* The owl stands clear of the last words of the paragraph. */
-        --position: 76% 23%;
-        --shade: linear-gradient(var(--join),transparent 16% 78%,var(--join)),
-            linear-gradient(90deg,var(--join),#06070ad9 27%,#06070a95 47%,transparent 64%);
-    }
-    .night .why > .tag,.night .built .tag,.night .what-intro .tag { margin-bottom: 4svh; }
+    /* The owl stands clear of the last words of the paragraph. */
+    .night .why { --wide: min(84vw,170svh); min-height: calc(var(--melt) + var(--wide)*.5628 + var(--rest)*.8); }
+    .night .what-intro .tag { margin-bottom: 4svh; }
     .night .why-row { gap: 3.8svh; }
     .night .why .statement { font-size: min(5.3vw,10.8svh); }
     .night .why-body { max-width: 39vw; font-size: clamp(13px,1.72vw,17px); line-height: 1.48; }
-    .night .what { padding-block: 7svh; }
+    .night .sting { font-size: 1.72em; }
+    /* The last drawing is out of the window when a link has brought the mask. */
+    /* The lamps behind the dial are out of it too, once the globe is there. */
+    .night .what { padding-block: calc(7svh + 44px) calc(9svh + 60px); }
     .night .what-intro {
         display: grid;
         align-items: center;
         grid-template-columns: minmax(0,1.32fr) minmax(0,1fr);
         margin-bottom: 7svh;
         gap: 5vw;
-        min-height: 86svh;
+        min-height: 75svh;
     }
     .night .what-intro .statement { margin: 0; }
-    .night .atlas { width: min(100%,77svh); }
+    .night .atlas { width: min(100%,60svh); }
     .night .built { grid-template-columns: minmax(0,57%) minmax(0,1fr); }
-    .night .built .shot {
-        top: 50%;
-        width: min(100%,158svh);
-        height: min(100%,104svh);
-        translate: 0 -50%;
-        --position: 94% 27%;
-        --shade: linear-gradient(var(--join),transparent 15% 76%,var(--join)),
-            linear-gradient(90deg,var(--join),#06070ade 20%,#06070a9e 43%,transparent 68%);
+    .night .built { --wide: min(84vw,170svh); min-height: calc(var(--melt) + var(--wide)*.5628 + var(--rest)*.8); align-content: start; padding-top: calc(1.3*var(--melt)); --under: 2.1svh; --pad: 5px; --gap: 2px; --line: 13px; }
+    .night .built-l {
+        padding: 0;
+        min-height: calc(21px + var(--under) + 4*(1.05*clamp(16px,2.39vw,24px) + 33px) + 46px);
     }
-    .night .built-l { padding: 0; }
+    .night .built { padding-bottom: calc(var(--rest) + 14px); }
     .night .acc summary { padding-block: max(11px,3.5svh); gap: clamp(7px,1.2vw,15px); }
     .night .acc .ti { font-size: clamp(16px,2.39vw,24px); }
     .night .acc .vw { width: 23px; }
-    .night .acc details > p { font-size: clamp(14px,1.7vw,17px); line-height: 1.52; margin-left: 3.12rem; }
-    .night .proof { padding-top: 4.6rem; }
-    .night .proof ol.ledger { columns: 2; display: block; }
+    .night .acc details > p { font-size: clamp(14px,1.7vw,17px); line-height: 1.52; }
+    .night .built .acc details > p { max-width: none; padding-bottom: 8px; font-size: 13px; line-height: 1.45; text-wrap: wrap; }
+}
+
+/* The dial rises under the table. The mask waits until the captions have been read. */
+@media (min-aspect-ratio: 1.001/1) and (min-width: 761px) and (min-height: 541px) {
+    .night .what { padding-bottom: calc(.82*var(--share)); }
+    .night .built { min-height: calc(var(--melt) + var(--wide)*.5628 + var(--rest)*.6); }
+}
+/* On a phone on its side the photographs stand at the right again, and
+   their left edge goes out as it does in a wide window. */
+@media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
+    .night .why .shot { --shade: linear-gradient(90deg,var(--join) calc(100% - var(--wide)),#07080b9e calc(100% - .93*var(--wide)),#07080b7d calc(100% - .73*var(--wide)),transparent calc(100% - .6*var(--wide))); }
+    .night .built .shot { --shade: var(--hush),linear-gradient(90deg,var(--join) calc(100% - var(--wide)),#06080bd9 calc(100% - .8*var(--wide)),#06080b99 calc(100% - .58*var(--wide)),transparent calc(100% - .37*var(--wide))); }
+}
+/* On a slow line the headline does not wait for the instruments. */
+@media (prefers-reduced-motion: no-preference) {
+    html.js:not(.arriving,.lock) .hero:not(.shown) .h1 { animation: late-title .5s .2s forwards; }
+    @keyframes late-title { to { opacity: 1; } }
+}
+/* Without scripts nothing opens the menu, and the header stays with its page. */
+html:not(.js).night body #top { position: absolute; }
+html:not(.js) body .top .menu-btn { display: none; }
+/* What needs a script to work, or to have a picture, is not there without one. */
+html:not(.js) :is(#seg,#band-poster,#xray,.stage-xray) { display: none; }
+html:not(.js) .band-stage img { display: block; width: 100%; height: auto; }
+@media (max-width: 600px) { html:not(.js) .band-stage img { width: 200%; max-width: none; margin-left: -50%; } }
+/* A link takes the reading place along with it. The scene itself wears no ring. */
+main [tabindex="-1"]:focus { outline: none; }
+/* The story ends on the star. The printed card is not needed there. */
+.night #close .close-bg { display: none; }
+@media (forced-colors: active) {
+    .night #close .close-line { forced-color-adjust: none; }
+    .night .caps figure { forced-color-adjust: none; background: #07080b; }
+    .admitted li { forced-color-adjust: none; }
+}
+@media print {
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    html.js :is([data-r],.w > span,[data-split]), #close .close-line .w > span { opacity: 1 !important; translate: none !important; visibility: visible !important; transition: none !important; }
+    html.js .band, html.js.night .prologue { height: auto; }
+    html.js .admitted { --run: 0svh; height: auto; }
+    .five { position: static; min-height: 0; }
+    .night .admitted li::after { opacity: 1; animation: none; background-image: url("cathedral/lancets-lit.webp"); }
+    html.js.night :is(#hero,#hero .h1,#hero > .shot,#hero .callout,#band .band-label,#band .band-cap,#band .band-cap span,.reader-panel,.close-ask) { opacity: 1 !important; transform: none !important; translate: none !important; visibility: visible !important; }
+    html.js :is(.decision,.findings dd) { visibility: visible !important; }
+    html.js.night:not(.flat) #close .close-frame { margin-top: 0; }
+    html.js.night #band + .why { margin-top: 0 !important; }
+    html.js.night #band { margin-top: 0; break-before: page; }
+    html.js.night #band .band-pin { position: relative; height: auto; min-height: 0; padding: 5rem 6vw; break-inside: avoid; }
+    html.js.night #band .shot { position: absolute; height: 100%; opacity: 1; transform: none; }
+    html.js.night #band :is(.band-label,.band-cap,.band-note,.forge) { position: static; translate: none; }
+    html.js.night #band .band-cap { margin-top: 1.4rem; }
+    html.js.night #band .band-tile, html.js.night #band .band-pin::after { display: none; }
+    .night body #top { position: absolute !important; }
+    html, body { background: #07080b !important; }
+    html.js.night #close { break-before: page; break-inside: avoid; }
+    .night #close .close-ask { display: none; }
 }

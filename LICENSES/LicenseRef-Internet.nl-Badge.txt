@@ -1,0 +1,5 @@
+The 100% badge belongs to Internet.nl, an initiative of the Internet community and the Dutch
+government. A domain that scores 100% in the website test may show it while it keeps that score,
+under the rules at https://internet.nl/faqs/badges/. The site shows it in its own colors and links
+it to the current test report of polaris-id.org. It is not licensed under the Apache License, and
+nothing in this repository grants any right to it.

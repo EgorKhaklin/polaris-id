@@ -6,16 +6,17 @@
 .night .how {
     min-height: 100svh;
     display: grid;
-    grid-template-columns: minmax(0,1.08fr) minmax(0,1fr);
-    grid-template-areas: "dial title" "dial stages";
+    /* The dial and the shadow it throws, then the words. */
+    --leaf: min(48.8%,69svh + 12vw);
+    grid-template-columns: var(--leaf) minmax(0,1fr);
+    grid-template-areas: "dial title" "dial stages" "entry entry";
     column-gap: 5.2vw;
     align-content: center;
     align-items: center;
     padding-block: max(6.4rem,10svh) max(3.6rem,6svh);
-    background: radial-gradient(ellipse 42% 47% at 27% 51%,#26313ee0,#11171d7a 68%,transparent),
-        radial-gradient(ellipse 44% 53% at 41% 52%,#652f102e,transparent),
-        var(--join);
 }
+/* The dial hangs on the wall, so nothing behind it moves on its own. */
+.night .how::before { animation: none; background: var(--join); }
 .night .how-head {
     grid-area: title;
     align-self: end;
@@ -23,7 +24,7 @@
     margin: 0;
 }
 .how-head h2 {
-    margin: min(3svh,1.65rem) 0 min(4svh,2.3rem);
+    margin: min(2.2svh,1.65rem) 0 min(3svh,2.3rem);
     font: 500 min(4.59vw,9.3svh)/1.08 var(--font-display);
     color: var(--nave-ink);
     letter-spacing: -.04em;
@@ -31,30 +32,57 @@
 .iris {
     position: relative;
     grid-area: dial;
-    width: min(110%,75svh);
-    justify-self: center;
-    margin: 0;
+    /* Its rim stands on the left line of the page. */
+    --face: min(110%,69svh);
+    width: var(--face);
+    margin: 0 0 0 calc(var(--face)*-.055);
     aspect-ratio: 1;
-    background: radial-gradient(ellipse closest-side at 48% 63%,#020406c4 62%,transparent);
 }
+.night .how > .iris { z-index: 0; }
+/* The wall it is fixed to, lit from the left by one lamp, with the shadow
+   the dial throws on it. The picture is measured in widths of the dial. */
 .iris::before {
     content: "";
     position: absolute;
-    inset: -13%;
-    background: radial-gradient(ellipse closest-side at 47% 53%,#99531d54 6%,#7547224f 62%,transparent);
+    inset: -40%;
+    background: center/100% no-repeat;
+    mask-image: radial-gradient(closest-side,#000 64%,#0000 98%),linear-gradient(#0000 10%,#000 30%,#000 76%,#0000 92%);
+    mask-composite: intersect;
     pointer-events: none;
+}
+.how.develop .iris::before, html:not(.js) .iris::before {
+    background-image: url("cathedral/wall.webp");
+    background-image: image-set(url("cathedral/wall.avif") type("image/avif"),url("cathedral/wall.webp") type("image/webp"));
+}
+/* Beside the dial the statue's hand still hangs into this scene. No stone is
+   lit behind it, and the folds of her robe end above the title. */
+@media (min-aspect-ratio: 1.001/1) and (min-width: 761px) and (min-height: 541px) {
+    .iris::before { mask-image: radial-gradient(closest-side,#000 64%,#0000 98%),linear-gradient(#0000 13%,#000 32%,#000 76%,#0000 92%),radial-gradient(circle at 78% 11%,#0000 15%,#000 32%); }
+    .night .how::after {
+        display: block;
+        inset: 0 0 auto;
+        height: var(--melt);
+        z-index: 0;
+        border: 0;
+        outline: 0;
+        opacity: 1;
+        background: var(--join);
+        mask-image: linear-gradient(90deg,#0000 43%,#00000080 47%,#000 51%),linear-gradient(#0000,#00000047 5svh,#000000b8 11svh,#000 16svh);
+        mask-composite: intersect;
+        pointer-events: none;
+    }
 }
 .iris canvas,.iris img {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
-    filter: drop-shadow(.8rem 1.8rem 1rem #04060893);
 }
-/* The print shows the dial's own first pose. The live one comes up over it. */
+/* The print shows the dial closed on its answer. The live one comes up over it. */
 .iris canvas { opacity: 0; transition: opacity .38s ease; }
 .iris.polished canvas { opacity: 1; }
 .iris.polished img { visibility: hidden; transition: visibility 0s .4s; }
+.iris.unprinted img { visibility: hidden; transition: none; }
 .iris.polished canvas { touch-action: pan-y pinch-zoom; cursor: grab; }
 .iris.polished canvas:active { cursor: grabbing; }
 .disclosures {
@@ -70,7 +98,7 @@
     display: grid;
     grid-template-columns: minmax(2.8rem,4.1vw) minmax(0,1fr);
     align-items: baseline;
-    padding-block: clamp(14px,1.96svh,42px);
+    padding-block: clamp(12px,1.62svh,42px);
     row-gap: .36em;
     border-top: 1px solid;
     border-image: linear-gradient(90deg,#d7ab6259,#ddbf8f43 67%,transparent) 1;
@@ -122,15 +150,59 @@
 .disclosures p {
     grid-column: 2;
     margin: 0;
-    font: 400 clamp(15px,1.11vw,24px)/1.5 var(--font-sans);
+    font: 400 clamp(16px,1.22vw,27px)/1.5 var(--font-sans);
     letter-spacing: .005em;
     text-transform: none;
     color: var(--paper-ink-2);
     text-wrap: pretty;
-    max-width: 36em;
+    max-width: 34em;
 }
+.disclosures .cued p { color: #fff2dd; }
+/* What the dial has shown, written down: one ruled line in the book. */
+.entry {
+    grid-area: entry;
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--leaf) minmax(0,1fr);
+    column-gap: 5.2vw;
+    align-items: baseline;
+    margin-top: 1.2svh;
+    padding-top: clamp(12px,1.9svh,30px);
+}
+.entry::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 1px;
+    background: #d7ab62;
+    transform-origin: left;
+}
+.entry h3 {
+    margin: 0;
+    font: 500 clamp(19px,min(1.7vw,3.4svh),44px)/1.2 var(--font-display);
+    letter-spacing: -.01em;
+    color: #ffda91;
+}
+.entry dl { display: flex; justify-content: space-between; gap: 1.4rem; margin: 0; }
+.entry dl > div { white-space: nowrap; }
+.entry :is(dt,dd) { margin: 0; font: 400 clamp(15px,1.1vw,25px)/1.4 var(--font-sans); letter-spacing: .005em; text-transform: none; color: var(--paper-ink-2); }
+.entry dd { font-weight: 500; color: #fff2dd; }
+.entry dl > div:first-child dd { color: #ffda91; }
 @media(prefers-reduced-motion:no-preference){
-    .disclosures li::after,.disclosures .index,.disclosures button {
+    /* The breath: the wall goes dark with the brass, and the steps sink but
+       for the one that says what is happening. */
+    .iris::before { transition: opacity .8s ease; }
+    .disclosures li { transition: opacity .5s ease; }
+    .sunk .iris::before { opacity: .16; transition-duration: .3s; }
+    .sunk .disclosures li:not(:nth-child(2)) { opacity: .68; transition-duration: .3s; }
+    .entry::before { transition: scale .55s cubic-bezier(.3,.1,.2,1); }
+    .entry :is(h3,dl > div) { transition: opacity .3s ease; }
+    .entry dl > div:nth-child(1) { transition-delay: .1s; }
+    .entry dl > div:nth-child(2) { transition-delay: .25s; }
+    .entry dl > div:nth-child(3) { transition-delay: .4s; }
+    .live:not(.written) .entry::before { scale: 0 1; transition: none; }
+    .live:not(.written) .entry :is(h3,dl > div) { opacity: 0; transition: none; }
+    .disclosures li::after,.disclosures .index,.disclosures button,.disclosures p {
         transition: background .6s ease,box-shadow .72s ease,color .67s ease;
     }
     .disclosures li::before { transition: scale 1.64s cubic-bezier(.19,.51,.13,1),opacity .5s ease; }
@@ -138,31 +210,53 @@
 @media(max-width:760px),(max-aspect-ratio: 4/5){
     .night .how {
         grid-template-columns: minmax(0,1fr);
-        grid-template-areas: "title" "dial" "stages";
-        padding-block: max(calc(var(--head,72px) + .5rem),9.8svh) 2.5rem;
-        background: radial-gradient(ellipse 84% 32% at 44% 32%,#202d3e8f,transparent),var(--join);
+        grid-template-areas: "title" "dial" "stages" "entry";
+        padding-block: calc(.5*var(--melt) + 1rem) calc(.8*var(--rest) + 1.6rem);
     }
     .how-head h2 { margin: 1.6svh 0 0; font-size: min(9vw,6.8svh); }
-    .iris { width: min(76vw,34.7svh); margin: .5svh 0 2svh; }
-    .disclosures li { padding-block: max(9px,1.23svh); row-gap: .26em; grid-template-columns: 2.5rem minmax(0,1fr); }
+    .iris { --face: min(76vw,30svh); justify-self: center; margin: .5svh 0 1.2svh; }
+    .disclosures li { padding-block: max(6px,.74svh); row-gap: .26em; grid-template-columns: 2.5rem minmax(0,1fr); }
     .disclosures .index { font-size: 16px; padding-right: .78rem; }
     .disclosures h3 { font-size: clamp(19px,5.3vw,28px); }
-    .disclosures p { font-size: clamp(14px,3.73vw,18px); line-height: 1.42; }
+    .disclosures p { font-size: clamp(15px,3.95vw,19px); line-height: 1.42; }
+    .entry { grid-template-columns: minmax(0,1fr); row-gap: 20px; margin-top: clamp(20px,3.6svh,32px); padding-top: 20px; }
+    .entry dl { flex-direction: column; justify-content: start; }
+    .entry dl > div { display: flex; justify-content: space-between; }
+    /* The dial keeps its light while the steps below it are read. */
+    .sunk .iris::before { opacity: .7; }
+    .entry h3 { font-size: clamp(18px,5vw,26px); }
+    .entry dl { gap: 10px; }
+    .entry :is(dt,dd) { font-size: clamp(14px,3.8vw,19px); }
+}
+/* On a phone, and in a long low window, the link that leads here has just
+   said the small line over the title. Without it the dial, the steps and the entry share one window. */
+@media(max-width:760px) and (orientation:portrait),(max-height:540px) and (orientation:landscape){
+    .night .how-head .tag { display: none; }
+    .night .how-head h2 { margin-top: 0; padding-top: 2.5svh; }
+}
+@media(min-width:961px) and (min-aspect-ratio: 2/1){
+    .night .how-head .tag { display: none; }
+    .night .how-head h2 { margin-top: 0; padding-top: 4svh; }
+}
+@media(max-width:760px) and (max-height:700px) and (orientation:portrait){
+    .iris { --face: min(76vw,28.6svh); margin-bottom: .4svh; }
+    .disclosures li { padding-block: 5px; }
 }
 @media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
     .night .how {
         grid-template-columns: minmax(0,.86fr) minmax(0,1.14fr);
-        grid-template-areas: "title stages" "dial stages";
+        grid-template-areas: "title stages" "dial stages" "entry entry";
         align-content: center;
         align-items: center;
         padding-block: 5.5svh;
-        background: radial-gradient(ellipse 50% 55% at 27% 54%,#1c293b94,transparent),var(--join);
     }
-    .night .how-head { justify-self: center; }
+    html.js.night .how { padding-bottom: calc(var(--rest) + 1rem); --dawn: 9svh; }
+    .night .how-head { justify-self: start; padding-top: 2svh; }
     .how-head h2 { margin: 2svh 0 1svh; font-size: min(4.19vw,8.2svh); }
-    .iris { width: min(71svh,36vw); margin: 0; }
-    .disclosures { align-self: center; }
-    .disclosures li { grid-template-columns: 1.93rem auto; padding-block: clamp(7px,2svh,13px); row-gap: 2px; }
+    .iris { --face: min(63svh,35vw); justify-self: start; margin-block: 0; }
+    /* The first step starts below the header. */
+    .disclosures { align-self: center; padding-top: 5.6svh; }
+    .disclosures li { grid-template-columns: 1.93rem auto; padding-block: clamp(5px,1.4svh,13px); row-gap: 1px; }
     .disclosures .index { font-size: 15px; padding-right: .72rem; }
     .disclosures h3 { font-size: clamp(16px,2.08vw,21px); }
     .disclosures p { font-size: clamp(13px,1.69vw,17px); line-height: 1.36; }

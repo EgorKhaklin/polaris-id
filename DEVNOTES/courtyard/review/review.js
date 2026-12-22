@@ -13,7 +13,7 @@
         ['/#what-we-do','What we do'], ['/#evidence','Test results'],
         ['/#built-for','Built for'], ['/#how-it-works','How it works'],
         ['/#reader','Reader'], ['/#close','Cloister'], ['/#credits','End credits'],
-        ['/contact','Contact'], ['/privacy','Privacy'], ['/404.html','Missing page']
+        ['/contact','Contact'], ['/privacy','Privacy'], ['/rights','Rights'], ['/404.html','Missing page']
     ];
     for(const [url,label] of scenes) scene.add(new Option(label,url));
     const params=new URLSearchParams(location.search);

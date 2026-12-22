@@ -10,5 +10,8 @@ python3 "$here/vigil.py"
 python3 "$here/footsteps.py"
 for track in Vigil Threshold; do
     out=$(printf "%s" "$track" | tr '[:upper:]' '[:lower:]')
-    ffmpeg -nostdin -v error -y -i "$track.flac" -map_metadata -1 -codec:a libmp3lame -b:a 320k "$out.mp3"
+    # The score is twice as long as it was and carries nothing above 16 kHz.
+    rate=320k
+    [ "$track" != Vigil ] || rate=224k
+    ffmpeg -nostdin -v error -y -i "$track.flac" -map_metadata -1 -codec:a libmp3lame -b:a "$rate" "$out.mp3"
 done

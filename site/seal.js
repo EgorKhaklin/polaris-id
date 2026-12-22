@@ -73,6 +73,7 @@
             gl_FragColor=vec4(pow(max(colour,vec3(0.)),vec3(.51)),1.);
         }`;
     async function mould(){
+        canvas.width=canvas.height=1;
         const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true});
         if(!gl || !gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS)) return;
         const [{object,u},map]=await Promise.all([
@@ -178,7 +179,7 @@
         if(event.pointerType==='touch'||!visible||still.matches)return;
         const box=link.getBoundingClientRect();
         px=2*(event.clientX-box.left)/box.width-1;
-        py=Math.min(1,2*(event.clientY-box.top)/box.width-1);
+        py=2*(event.clientY-box.top)/box.height-1;
     });
     const leave=()=>{px=py=press=0;};
     link.addEventListener('pointerleave',leave);
@@ -194,4 +195,10 @@
     new ResizeObserver(()=>{dirty=true;}).observe(canvas);
     still.addEventListener('change',()=>expose(visible));
     glue.observe(canvas,expose,warm,420);
+    glue.leave([link],()=>{
+        if(!render) return;
+        link.classList.remove('struck');
+        canvas.width=canvas.height=1;
+        ready=false;
+    });
 })();

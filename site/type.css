@@ -1,0 +1,126 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 Egor Khaklin and the Polaris contributors */
+
+/* One hand for the whole page. Every size and every color of its words is
+   set here, after the scenes have placed them.
+
+   Gold is what may be followed and what is counted. The brighter gold means
+   answered, chosen or lit, and nothing else. Cream is read first, quiet
+   cream second. */
+.night {
+    --gold: #f4c982;
+    --lit: #ffda90;
+    --cream: #fff2dd;
+    --quiet: #e2d3bc;
+    --brass: rgb(153,108,53);
+}
+.night :is(main,.top,.menu,footer,.paper) { --gold: #f4c982; }
+.night, .night body, .night .paper { --nave-ink: #fff2dd; --nave-ink-2: #e2d3bc; --paper-ink: #fff2dd; --paper-ink-2: #e2d3bc; --rubric: #f4c982; }
+
+/* ---- what is read first --------------------------------------------- */
+.night :is(.h1,.callout .name,.statement,.band-label,.how-head h2,.admitted h2,.caps h3,.built h2,.built .ti,.reader-title h2,.close-line),
+.night .forge .forge-answer, .night :is(.disclosures h3,.disclosures button),
+.night .proof :is(.tag,.tally span,.ledger li a), .night .certification :is(.plain,.profile),
+.night :is(.callout .line,.why-body,.gloss,.forge .forge-finding,.disclosures .cued p,.entry dd,.caps li > p:last-child,.built details > p,.reason,.findings .confirmed dd),
+html.js.night #band .band-cap { color: var(--cream); }
+
+/* ---- what may be followed, and what is counted ----------------------- */
+.night :is(.tag,.band-note,.callout .code,.goes,.impression,.results,.reader-source a,.built details a),
+.night .vouch a, .night .admitted h2 b, .night .proof .tally b, .night .profile strong,
+.night .proof .ledger small, .night .proof .ledger a::after, .night .record { color: var(--gold); }
+
+/* ---- answered, chosen, lit ------------------------------------------- */
+.night :is(.callout .yes,.sting,.entry h3,.entry dl > div:first-child dd),
+.night .forge:not(.changed) .forge-answer b,
+.night .disclosures :is(button[aria-pressed=true],.cued .index,button:hover),
+.night .built :is(details[open]:not([data-closing]) .ti,summary:focus-visible .ti),
+.night .reader:not(.refused) .decision strong,
+.night .hero .seg button.on, .night .hero .pager-n b { color: var(--lit); }
+@media (hover: hover) { .night .built summary:hover .ti { color: var(--lit); } }
+.night .built details > p { text-wrap: pretty; }
+.night .built details > p a { white-space: nowrap; }
+/* A forged answer never wears the color of a true one. */
+.night .forge.changed .forge-answer b { color: #ff7f50; }
+
+/* ---- what is read second --------------------------------------------- */
+.night :is(.disclosures li:not(.cued) p,.entry dt,.built .gets,.admitted small,.plainly,.findings dt,.forge .forge-how,.foot .foot-legal p,.foot .foot-legal p:last-child) { color: var(--quiet); }
+.night :is(.disclosures li:not(.cued)::after,.lamps i:not(.lit)) { background: var(--brass); opacity: 1; }
+
+/* ---- the letters ------------------------------------------------------ */
+.night :is(.why .statement,.paper .statement,.how-head h2,.admitted h2,.caps li:first-child h3,.built h2,.reader-title h2,.close-line),
+html.js.night #band .band-label, .night #band .band-label, .night .proof :is(.tag,.tally span) { letter-spacing: -.02em; }
+.night :is(.callout .line,.why-body,.gloss,.plainly,.disclosures p,.entry dt,.entry dd,.caps li > p:last-child,.built .gets,.built details > p,.reader-panel,.findings dd,.vouch) { letter-spacing: 0; }
+/* A question asked twice is set the same way twice. */
+.night #band .forge .forge-answer { font-weight: 600; letter-spacing: 0; text-transform: uppercase; }
+/* One label. */
+.night :is(.how-head .tag,.what-intro .tag,.reader-title .tag,.band-note,.callout .code,.foot .foot-cols .tag) {
+    font: 600 clamp(13px,.93vw,19px)/1.4 var(--font-display);
+    letter-spacing: .1em;
+    text-transform: uppercase;
+}
+.night .built h2 {
+    margin: 0 0 clamp(20px,3.4svh,44px);
+    font: 500 min(4.24vw,8.8svh)/1.14 var(--font-display);
+    text-transform: uppercase;
+}
+/* Three sentences under three lines: each has a line of its own. */
+.night .gloss > span { display: block; text-wrap: balance; }
+.night .plainly { margin: 0; font: 400 clamp(16px,1.36vw,30px)/1.5 var(--font-sans); text-transform: none; }
+/* The names stand as their owners write them. */
+.night .proof .ledger { font: 500 clamp(16px,1.36vw,30px)/1.3 var(--font-sans); letter-spacing: 0; text-transform: none; }
+
+/* ---- the wide window --------------------------------------------------- */
+@media (min-aspect-ratio: 1.081/1) and (min-height: 541px) {
+    /* From the foot of a label to the head of its heading. */
+    .night .what-intro .tag { margin-bottom: 0; }
+    .night .what-intro .statement { margin-top: clamp(16px,2.2svh,30px); }
+    .night .reader-title h2 { margin-top: clamp(14px,2svh,26px); }
+    html.js #band .band-cap { max-width: 24em; }
+    html.js.night .admitted ul { margin-top: clamp(16px,3svh,40px); }
+    .night .record { padding-top: clamp(28px,6svh,60px); }
+    /* The third side of the card is set like the other two. Its label stands over it. */
+    .night .callout [data-for="inside"] .name { margin-top: 0; font-size: calc(.702*var(--motto,var(--h1))); }
+    .night .callout [data-for="inside"] { position: relative; }
+    .night .callout [data-for="inside"] .code { position: absolute; bottom: calc(100% + 12px); margin: 0; }
+    /* The columns of the project list are the columns of what follows it. */
+    .night .built { grid-template-columns: minmax(0,47.5%) 1fr; }
+}
+
+/* ---- the phone --------------------------------------------------------- */
+/* Headings follow the width, so their lines break in the same places. */
+@media (max-width: 600px) and (max-aspect-ratio: 4/5) {
+    .night { --one: 11vw; --two: min(8.97vw,5svh); --three: 7.46vw; --four: 5.64vw; --five: 5.13vw; }
+    .night .why .statement, .night .caps li:first-child h3 { font-size: var(--one); line-height: 1.04; }
+    html.js.night #band .band-label, .night #band .band-label, .night .how-head h2, html.js.night .admitted h2, .night .admitted h2 { font-size: var(--two); line-height: 1.08; }
+    .night .paper .statement, .night .built h2, .night .reader-title h2 { font-size: var(--three); line-height: 1.14; }
+    @media (prefers-reduced-motion: no-preference) { html.js.night .admitted li > span { font-size: var(--three); line-height: 1.14; } }
+    .night .certification .plain, .night .proof :is(.tag,.tally span), .night .caps li:not(:first-child) h3 { font-size: var(--four); line-height: 1.15; }
+    .night :is(.disclosures h3,.entry h3,.results), .night .built .acc .ti { font-size: var(--five); line-height: 1.15; }
+    .night .why-body, .night .caps li:first-child > p:last-child { font-size: 18px; line-height: 1.5; }
+    .night .callout .line, html.js.night #band .band-cap, .night #band .band-cap, .night .forge .forge-finding, .night .gloss, .night .plainly,
+    .night :is(.disclosures p,.entry dt,.entry dd,.built details > p,.reason,.findings dd), .night .caps li > p:last-child:not(:first-child),
+    .night .built .gets, html.js.night .admitted small, .night .certification .profile, .night .record { font-size: 16px; line-height: 1.5; }
+    .night .vouch { font-size: min(16px,4.2vw); }
+    .night .caps li:first-child > p:last-child { font-size: 18px; }
+    .night .forge .forge-how, .night .proof .ledger small, .night .reader-source a, .night .findings dt, .night .aside, .night .foot .foot-cols > div:last-child a { font-size: 14px; line-height: 1.5; }
+    .night .foot .foot-legal p, .night #credits .foot-legal p { font-size: 13px; line-height: 1.5; }
+    .night :is(.how-head .tag,.what-intro .tag,.reader-title .tag,.band-note,.callout .code,.foot .foot-cols .tag) { font-size: 13px; letter-spacing: .115em; }
+    .night :is(.hero .seg button,.hero .pager-n) { font-size: 13px; letter-spacing: .065em; }
+    .night :is(.how-head .tag,.what-intro .tag,.reader-title .tag) { margin: 0; }
+    .night :is(.how-head h2,.what-intro .statement,.reader-title h2) { margin: 12px 0 0; }
+    html.js.night #band .band-label { bottom: auto; }
+    html.js.night #band .band-note { top: calc(18svh - 1.08*var(--two) - 11px); translate: 0 -100%; }
+    html.js.night .admitted h2 { text-wrap: balance; }
+    html.js.night .admitted h2 span { display: inline; max-width: none; margin: 0; }
+    .night .admitted .plainly { margin: 10px 0 0; text-align: center; }
+    .night .scenarios { grid-template-columns: 3fr 3fr 4fr; }
+    html.js.night .admitted ul { margin-top: 0; }
+    .night .built h2 { margin-bottom: 20px; }
+    /* The smallest phones, and those whose browser leaves little of the window. */
+    @media (max-width: 371px) {
+        .night .callout .line, .night .forge .forge-finding { font-size: 14.5px; line-height: 1.45; }
+        .night .findings dt { font-size: 12px; letter-spacing: -.01em; }
+        .night .forge .forge-answer { font-size: 8vw; white-space: nowrap; }
+    }
+    @media (max-height: 620px) { .night .callout .line { font-size: min(15px,4.3vw); line-height: 1.42; } }
+}

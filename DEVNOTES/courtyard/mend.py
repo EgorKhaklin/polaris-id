@@ -209,4 +209,10 @@ for a, b, top, foot, depth, rise in (
     bare(a, b, top, foot, depth, rise)
 for candle in STANDS + FAR + STEPS + SHELVES:
     light(*candle)
+
+# At night only the candles behind the eye show the rose window: dark tracery
+# with a few embers in it, so that it does not outshine the answer beside it.
+v, u = np.mgrid[0:nave.shape[0], 0:nave.shape[1]]
+rose = 1 - smooth((np.hypot(u - 837, (v - 316) * .93) - 96) / 32)
+nave *= 1 - rose[..., None] * [.62, .58, .42]
 save(NAVE_OUT, nave)

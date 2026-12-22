@@ -94,11 +94,6 @@ main, .top, .menu, footer { --gold: var(--gilt); }
     text-shadow: .016em 0 #0d0a08, -.016em 0 #0d0a08, 0 .016em #0d0a08, 0 -.016em #0d0a08,
         0 .025em .05em #070403c7, 0 0 .28em #140a0466;
 }
-.lens-read {
-    opacity: 1;
-    color: var(--nave-ink);
-    text-shadow: 1px 0 #0d0a08, -1px 0 #0d0a08, 0 1px #0d0a08, 0 -1px #0d0a08, 0 0 3px #080402;
-}
 
 /* Clear of the outer foil, including the first and last frames. */
 .band-stage {
@@ -120,7 +115,7 @@ main, .top, .menu, footer { --gold: var(--gilt); }
 }
 .paper .tag, .paper .no, .ledger li::before, .steps li > p:first-child { color: var(--rubric); }
 .paper a:hover { color: var(--rubric); }
-.proof, .steps, .steps li { border-image: var(--fillet) 1; }
+.steps, .steps li { border-image: var(--fillet) 1; }
 .ledger li { border-image: linear-gradient(100deg, #956127ac, #d3ad6a85, #88581c96) 1; }
 .steps li::before {
     background: #936124 linear-gradient(125deg, #74410e, #bd8837 45%, #ffe3a1 54%, #8b521c 78%);
@@ -173,7 +168,7 @@ footer.foot, body:has(> .shot) { position: relative; }
 .shot[data-plate="nave"] { --quick: url("cathedral/nave-small.webp"); }
 .shot[data-plate="vault"] { --quick: url("cathedral/vault-small.webp"); }
 .shot[data-plate="aisle"] { --quick: url("cathedral/aisle-small.webp"); }
-.shot[data-plate="gallery"] { --quick: url("cathedral/gallery-small.webp"); }
+.shot[data-plate="gallery"] { --quick: url("cathedral/gallery-small.webp?2"); }
 .shot img, .shot::before, .shot::after {
     position: absolute;
     inset: 0;
@@ -254,24 +249,15 @@ footer.foot, body:has(> .shot) { position: relative; }
 .why .statement, .band-label, .callout .name {
     text-shadow: .018em 0 #0d0805, -.018em 0 #0d0805, 0 .018em #0d0805, 0 -.018em #0d0805, 0 0 .15em #0d0805;
 }
-.callout .code, .tag, .seg-tag { letter-spacing: .145em; }
+.callout .code, .tag { letter-spacing: .1em; }
 .callout .name { color: var(--nave-ink); }
-.callout .line, .callout .code, .seg-tag, .band-cap, .pager-n {
+.callout .line, .callout .code, .band-cap, .pager-n {
     text-shadow: 1px 0 1px #0a0605,-1px 0 1px #0a0605,0 1px 1px #0a0605,0 -1px 1px #0a0605,0 0 4px #0a0605;
-}
-.callout .code::after, :is(.what-intro > div,.why,.built-l,.how-head,.contact) > .tag::after {
-    content: "";
-    display: inline-block;
-    width: 3.4rem;
-    height: 1px;
-    margin-left: 1rem;
-    vertical-align: middle;
-    background: linear-gradient(90deg,currentColor,transparent);
 }
 @media (min-width: 1024px) and (min-aspect-ratio: 29/20) {
     /* The height cap keeps the whole card in a short window; the stage still
        runs 2rem past the right edge (the pointer parallax moves it up to .7rem). */
-    .stage { --sw: min(104vw,161svh); --fx: .47; left: max(calc(50vw - var(--fx) * var(--sw)), calc(100vw + 2rem - var(--sw))); }
+    .stage { --sw: min(95vw,148svh); --fx: .47; left: max(calc(50vw - var(--fx) * var(--sw)), calc(100vw + 2rem - var(--sw))); }
     .hero .h1 { font-size: 4.45rem; }
     .callout { width: 14.5rem; }
 }
@@ -282,8 +268,7 @@ footer.foot, body:has(> .shot) { position: relative; }
         --shade: linear-gradient(#090605b0, transparent 15% 38%, #0b060525 44%, #0a0705d6 var(--crow), #100905d6 69%, #0a060559 82%, var(--join));
     }
     .lens { width: 21%; }
-    .callout .code::after { display: none; }
-    .seg-tag, .callout .code { letter-spacing: .07em; }
+    .callout .code { letter-spacing: .07em; }
 }
 
 /* The low camera starts on the rib vault and settles on the polished flags. */
@@ -402,44 +387,13 @@ html.js .band-label { font-size: 3.9rem; max-width: 59vw; }
     box-shadow: 0 0 0 1px #805528, 0 0 0 4px #fff1d170, 0 0 0 5px #9a642756, .08rem .4rem .82rem #411f0829;
 }
 .caps .no { letter-spacing: .18em; }
-.caps h2, .steps h2 { text-wrap: balance; }
+.caps h3, .steps h2 { text-wrap: balance; }
 .steps li::before { transform: rotate(45deg); }
 .steps li > .no { font: 600 2.1rem/1 var(--font-display); letter-spacing: -.015em; }
 .steps h2 { margin-top: 1.45rem; }
-.proof, .steps { position: relative; }
-.proof::after, .steps::after {
-    content: "";
-    position: absolute;
-    top: -2px;
-    left: 0;
-    width: 100%;
-    height: 2px;
-    background: linear-gradient(90deg, #9b602907, #ecca7c, #fff4cc 72%, transparent);
-    transform-origin: left;
-    opacity: 0;
-}
-@media (prefers-reduced-motion: no-preference) {
-    .paper .glint::after { animation: gild 1.46s var(--cut-ease); }
-    .paper .glint:not(.visible-rule)::after, .sleeping .paper .glint::after { animation-play-state: paused; }
-    @keyframes gild {
-        from { transform: scaleX(.08); opacity: 0; }
-        42% { opacity: .95; }
-        to { transform: scaleX(1); opacity: 0; }
-    }
-}
-.proof::before, .steps::before {
-    content: "";
-    position: absolute;
-    top: -4px;
-    left: 0;
-    width: 100%;
-    height: 1px;
-    background: var(--fillet);
-}
 @media (max-width: 599.98px), (max-aspect-ratio: 1/1) {
     .paper::before { background-size: 118% auto; mask-image: linear-gradient(#000, transparent 19rem); opacity: .37; }
     .how::before { mask-image: linear-gradient(transparent, #000); opacity: .23; }
-    .steps::before, .steps::after { display: none; }
     .steps h2 { margin-top: 1rem; font-size: min(1.27rem, 5.25vw); }
     .steps li > .no { font-size: 1.72rem; }
     .caps figure { margin-bottom: 1.55rem; }
@@ -559,7 +513,7 @@ body:has(.sky) > .shot:not(.running) ~ main .trail { animation-play-state: pause
         padding-inline: clamp(7px, 50% - 165px, var(--gutter));
     }
     @container (max-width: 384px) {
-        body:not(.correspondence) .top-r { gap: 6px; }
+        body:not(.correspondence) .top-r { gap: 8px; }
         body:not(.correspondence) .top .btn { gap: .4em; }
         body:not(.correspondence) .top :is(.btn, .menu-btn) { padding-inline: clamp(6px, 15cqw - 44px, 12px); }
     }
@@ -597,27 +551,24 @@ html.js [data-r]:focus-within { opacity: 1; translate: none; transition: none; }
     html.js .band .band-cap { opacity: 1; }
     .band.ready .band-stage .band-poster { visibility: visible; }
     .band.ready .band-stage > canvas { opacity: 0; }
-    .close-bg, .acc summary:hover .ti { transform: none !important; }
-    .acc summary:hover .ti { translate: none; }
+    .close-bg { transform: none !important; }
     .shot .east { display: none; }
 }
 
 /* bp.js schedules the first entrance on the document timeline. The normal
-   transitions are only for subsequent interactions. Nothing moves the tag
-   away from its measured wire endpoint while the instruments settle. */
-html.js .hero .w > span { translate: none; transition: none; }
+   transitions are only for subsequent interactions. */
+html.js .hero .w > span { opacity: 1; translate: none; transition: none; }
 html.js .hero:not(.shown) .h1 { opacity: 0; }
 html.js .hero:not(.live) .aperture { visibility: hidden; }
-html.js .hero:not(.carousel) :is(.lens, .wire, .callout, .seg-tag, .seg, .pager, .stage-xray) {
+html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
     transition: none;
 }
-html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
 
 /* Phones. Keep a short, fine-pointer desktop on the original composition.
    --head reserves the same clear strip in each chapter as on the first frame. */
 @media (max-width: 600px), (min-width: 601px) and (max-width: 959px) and (max-height: 499px) and (orientation: landscape) and (pointer: coarse) {
     :root {
-        --gutter: max(5vw, env(safe-area-inset-left), env(safe-area-inset-right));
+        --gutter: max(6vw, env(safe-area-inset-left), env(safe-area-inset-right));
         --head: calc(72px + env(safe-area-inset-top));
         --toe: max(16px, env(safe-area-inset-bottom) + 8px);
         --doors: url("cathedral/doors-small.webp");
@@ -657,8 +608,8 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .top .nav, body:not(.correspondence) .top-link { display: none; }
     .top.scrolled .brand { pointer-events: auto; }
     .top.scrolled .brand-word { opacity: 1; }
-    .top .brand-word, .top-link, .acc .ti, .acc .vw, .btn-arrow, .turn { transition: none; }
-    .tag, .no, .acc .vw, .code, .band-cap, .seg-tag { font-size: 13px; }
+    .top .brand-word, .top-link, .acc .vw, .btn-arrow, .turn { transition: none; }
+    .tag, .acc .vw, .code, .band-cap { font-size: 13px; }
     .tag { letter-spacing: .115em; }
 
     /* A shared baseline for the switch and the side selector. The time marks
@@ -671,11 +622,8 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .pager-btn, .pager-btn.prev { display: block; width: 44px; height: 48px; padding: 0; font-size: 21px; }
     .pager-btn::after { content: none; }
     .pager-n { text-align: center; padding-bottom: 10px; white-space: nowrap; }
-    .hatch { display: flex; position: absolute; bottom: 7px; left: 50%; translate: -50% 0; }
-    .hatch i { width: 5px; height: 5px; }
     .callout .line { max-width: 34ch; text-wrap: pretty; }
-    .callout .code::after { display: none; }
-    .callout .code, .seg-tag { letter-spacing: .055em; }
+    .callout .code { letter-spacing: .055em; }
 
     /* The vault is one exposure for the entire shot. The studio frames have
        black margins, with the top foil starting 5.5% down the last frame.
@@ -761,15 +709,13 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .ledger a { flex: 1; text-wrap: pretty; }
     .caps { grid-template-columns: minmax(0,1fr); margin-top: 3rem; gap: 2.8rem; }
     .caps figure { margin-bottom: 1.35rem; }
-    .caps h2 { font-size: min(6.25vw, 30px); line-height: 1.1; text-wrap: balance; }
+    .caps h3 { font-size: min(6.25vw, 30px); line-height: 1.1; text-wrap: balance; }
     .caps li > p:last-child { max-width: 42ch; }
     .built { gap: 2.25rem; }
     .built-fig { max-width: min(80%, 19rem); justify-self: center; }
-    .acc summary { gap: .65rem .75rem; padding: 1.35rem 0; grid-template-columns: 3.25rem minmax(0,1fr); }
+    .acc summary { gap: .65rem .75rem; padding: 1.35rem 0; }
     .acc .ti { font-size: min(6vw, 29px); line-height: 1.1; text-wrap: balance; }
-    .acc .vw { grid-column: 2; }
-    .acc summary:hover .ti { translate: none; }
-    .acc details > p { margin: 0 0 1.5rem 4rem; }
+    .acc details > p { margin: 0 0 1.5rem; }
     .how-head { gap: 1.3rem; margin-bottom: 2.4rem; }
     .steps { grid-template-columns: minmax(0,1fr); gap: 1.7rem; border: 0; }
     .steps li {
@@ -781,7 +727,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
         border-top: 1px solid;
         border-image: var(--fillet) 1;
     }
-    .steps::before, .steps::after { display: none; }
     .steps li > .no { font-size: 1.65rem; }
     .steps h2 { margin: 0; font-size: clamp(20px, 5.8vw, 26px); line-height: 1.12; }
     .steps li > p:last-child { grid-column: 2; max-width: 36ch; }
@@ -832,7 +777,7 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
         --ca: max(36.5svh, var(--head) + 32px + .21 * var(--csw));
         --crow: max(54.5svh, var(--ca) + .197 * var(--csw));
         /* Leave room for the longest caption, also with the browser bars up. */
-        min-height: calc(var(--crow) + 138px + 2 * var(--h1) + 70px + var(--toe));
+        min-height: calc(var(--crow) + 118px + 2 * var(--h1) + 94px + var(--toe));
     }
     .hero .h1 { bottom: calc(var(--toe) + 70px); }
     .stage {
@@ -841,7 +786,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     }
     .callout .name { font-size: min(5.25vw, 24px); line-height: 1.1; }
     .callout .line { text-wrap: balance; }
-    .lens-read { font-size: 12px; letter-spacing: .025em; }
     .top .brand { flex: 0 1 auto; min-width: 44px; }
     .top .brand-word { min-width: 0; max-width: 27vw; }
     .top-r { flex: none; }
@@ -850,7 +794,7 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
         .top .brand { gap: 7px; }
         .top .brand-word { max-width: 24vw; }
         .top .btn { padding-inline: 10px; }
-        .top-r { gap: 6px; }
+        .top-r { gap: 8px; }
         .seg button { font-size: 12px; padding-inline: 6px; }
         .pager { font-size: 12px; }
     }
@@ -874,7 +818,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .callout { top: calc(var(--head) + 6px); width: 38vw; right: auto; font-size: 13px; line-height: 1.4; }
     .callout .name { font-size: clamp(17px, 2.65vw, 23px); margin-block: .32em; }
     .callout .line { max-width: 100%; text-wrap: pretty; }
-    .seg-tag { top: auto; bottom: calc(var(--toe) + 54px); }
     .hero .shot {
         --position: 42% center;
         --shade: linear-gradient(90deg, #0c0806c9 10%, #0c070692 38%, transparent 61%),
@@ -887,7 +830,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
         translate: 0 -50%;
     }
     .lens { width: 16.4%; }
-    .lens-read { display: none; }
     .band, .band-pin { --plate-width: min(71vw, 152svh); }
     .band-pin .shot {
         --shade: linear-gradient(var(--join), #0a060366 25% 75%, var(--join)),
@@ -917,7 +859,7 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .ledger { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
     .caps li { display: grid; grid-template-columns: 44% 1fr; column-gap: 2rem; align-content: start; }
     .caps figure { grid-row: 1 / 5; margin: 0; }
-    .caps h2 { font-size: 3.25vw; }
+    .caps h3 { font-size: 3.25vw; }
     .built { grid-template-columns: 1fr 31%; }
     .built-fig { order: 0; max-width: 100%; }
     .acc .ti { font-size: 3.3vw; }

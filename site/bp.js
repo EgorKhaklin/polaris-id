@@ -72,7 +72,7 @@
         entries.forEach(function (e) {
             if (!e.isIntersecting) { return; }
             // A list arrives whole. Its last row can rest below the line that starts a reveal.
-            (e.target.matches('.acc > *') ? $$(':scope > [data-r]', e.target.parentNode) : [e.target]).forEach(function (el) {
+            (e.target.matches('.disclosures > *') ? $$(':scope > [data-r]', e.target.parentNode) : [e.target]).forEach(function (el) {
                 el.classList.add('in');
                 io.unobserve(el);
             });
@@ -157,6 +157,7 @@
 
     var hero = $('#hero');
     var stage = $('#stage');
+    var heroRoom = $('#hero > .shot');
     var still = $('#still');
     var xray = $('#xray');
     var stills = $$('.stage-still');
@@ -170,23 +171,23 @@
     aperture.append(glass);
     stage.append(aperture);
     xrays.forEach(function (image) { glass.append(image); });
-    var lensRead = $('#lens-read');
-    var wireEnd = $('#wire-end');
-    var segTag = $('.seg-tag');
     var callout = $('#callout');
+    var forge = $('#forge');
+    var closeAsk = $('.close-ask');
+    var closeFrame = $('.close-frame');
     var pager = $('#pager');
     var pagerI = $('#pager-i');
-    var bearing = $('.bearing i');
-    var rotation = 0;
-    var hatch = $$('#hatch i');
     var lens = $('#lens');
-    var wireLine = $('#wire-line');
-    var wireNode = $('#wire-node');
     var h1 = $('.h1');
     var band = $('#band');
     var tile = $('#tile');
     var closeSec = $('#close');
     var closeBg = $('#close-bg');
+    var readerSec = $('#reader');
+    var readerPanel = $('.reader-panel');
+    var receiver = $('#receiver');
+    var footWord = $('#foot-word');
+    var footprints = $('.walk mask path'), hearth = $('.walk .home');
     var top = $('#top');
 
     /* ---- smooth scrolling ----------------------------------------------- */
@@ -196,11 +197,93 @@
     if (window.Lenis && !reduce && wheeled) {
         try { lenis = new window.Lenis({ lerp: 0.1 }); } catch (e) { lenis = null; }
     }
-    if (window.pageDust && lenis) {
-        window.pageDust.scrollTo = function (target) {
-            lenis.scrollTo(target, { immediate: true, force: true });
-        };
+    function moveTo(y) {
+        if (lenis) { lenis.scrollTo(y, { immediate: true, force: true }); }
+        else { window.scrollTo({ top: y, behavior: 'instant' }); }
     }
+    /* where a scene is seen best: whole, in the middle of the window under the header, or from its top if it is taller */
+    var framed = ['#what-we-do', '#built-for', '#how-it-works', '#reader', '.proof'].map(function (at) {
+        var parts = $$(at + ' > :not(.shot)');
+        /* the first of these opens with the globe, by itself: the five windows are a scene of their own */
+        return { section: $(at), parts: at === '#what-we-do' ? parts.slice(0, 1) : parts };
+    });
+    /* Where the header and a whole scene do not fit into the window together, a link puts the header away.
+       That is so in every low window, and in a short upright one for the scenes that need its room. */
+    function low() { return window.innerHeight < 500; }
+    function stand(node) {
+        for (var y = 0; node; node = node.offsetParent) { y += node.offsetTop; }
+        return y;
+    }
+    function placeOf(section) {
+        if (section === hero) { return 0; }
+        var view = window.innerHeight;
+        var end = root.scrollHeight - view;
+        var found = framed.filter(function (f) { return f.section === section && f.parts.length; })[0];
+        if (!found) {
+            var at = Math.min(end, stand(section) - (parseFloat(getComputedStyle(section).scrollMarginTop) || 0));
+            var row = section.id === 'why-now' && $('.why-row');
+            if (!row) { return at; }
+            /* upright her words stand clear of the lower edge */
+            if (window.innerWidth <= view) { return Math.max(at, Math.round(stand(row) + row.offsetHeight - view * .91)); }
+            /* her question stands alone: clear of the header, with the next heading still below the window */
+            return Math.round(Math.min(at, stand(row) - top.offsetHeight - view * .025, stand($('.how-head')) - view));
+        }
+        var from = Math.min.apply(null, found.parts.map(stand));
+        var to = Math.max.apply(null, found.parts.map(function (part) { return stand(part) + part.offsetHeight; }));
+        var wide = window.innerWidth;
+        var column = wide <= view || (wide <= 760 && !(wide >= 540 && view <= 540));     /* as in the styles */
+        /* the mask is in the window from its brow down */
+        var over = column && section.id === 'built-for' ? parseFloat(getComputedStyle($('.shot', section)).backgroundSize) * .27 + 12 : 0;
+        found.bare = low() || (column && view <= 700 && over + to - from > view - top.offsetHeight - 24);
+        var head = found.bare ? 0 : top.offsetHeight;
+        /* the floor under the sphere lies below its box */
+        if (section.id === 'what-we-do') { to += .32 * $('.atlas').offsetHeight; }
+        var spare = view - head - (to - from);
+        var above = spare / 2;
+        /* the sphere stands close under the header, so nothing of the dial is left beside it */
+        if (section.id === 'what-we-do') { above = Math.max(26, Math.min(above, view * .07)); }
+        /* the label stands clear of the shade under the header */
+        if (section.id === 'built-for') { above = Math.max(above, Math.min(spare - 12, head * .65)); }
+        /* in one column the end of the last text is not part of the scene, and a low window lets the last row wait below */
+        if (column) { above = over ? Math.max(spare - view * .02, over) : Math.min(spare / 2, view * .045); }
+        /* on a phone on its side the list stands beside the mask */
+        if (view <= 540 && wide > view && section.id === 'built-for') { above = Math.min(spare - view * .02, view * .08); }
+        var least = Math.max(low() ? 22 : 24, view * (section.matches('.proof') && !low() ? .07 : .025));
+        /* on the smallest phone the last line is worth more than the air over the first */
+        if (column && spare > -12 && spare < least + 6) { least = Math.max(6, spare - 6); }
+        found.at = Math.round(clamp(from - head - Math.max(least, above), 0, end));
+        return found.at;
+    }
+    var bound = null;                                       /* the scene the last link was for */
+    if (window.pageDust && !reduce) {
+        window.pageDust.place = function (section) { bound = section; return placeOf(section); };
+        window.pageDust.move = moveTo;
+    }
+
+    /* ---- the sixteen, on a phone ---------------------------------------- */
+    /* Five names give the number a face. The other eleven come when they are asked for. */
+    (function () {
+        var names = $('.ledger'), rest = names && names.children[5];
+        if (!rest) { return; }
+        var row = document.createElement('li');
+        row.className = 'more';
+        row.innerHTML = '<button type="button"><span>Show all 16</span><i class="vw" aria-hidden="true"></i></button>';
+        names.insertBefore(row, rest);
+        names.classList.add('folded');
+        var button = row.firstChild;
+        button.addEventListener('click', function () {
+            var open = names.classList.contains('folded'), before = button.getBoundingClientRect().top;
+            names.classList.toggle('folded', !open);
+            names.insertBefore(row, open ? null : rest);
+            button.firstChild.textContent = open ? 'Show fewer' : 'Show all 16';
+            if (open) { $('a', rest).focus({ preventScroll: true }); return; }
+            /* folded, the row stays under the finger that folded it */
+            var y = window.scrollY + button.getBoundingClientRect().top - before;
+            measure();
+            if (lenis) { lenis.resize(); lenis.scrollTo(y, { immediate: true, force: true }); } else { window.scrollTo(0, y); }
+            button.focus({ preventScroll: true });
+        });
+    }());
 
     /* ---- menu ----------------------------------------------------------- */
     var menu = $('#menu');
@@ -239,6 +322,8 @@
         });
     }
     if ($('#menu-close')) { $('#menu-close').addEventListener('click', closeMenu); }
+    if (menu) { menu.addEventListener('click', function (ev) { if (!ev.target.closest('nav')) { closeMenu(); } }); }
+    window.addEventListener('popstate', closeMenu);
     $$('#menu a').forEach(function (a) { a.addEventListener('click', closeMenu); });
     document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { closeMenu(); } });
 
@@ -279,21 +364,19 @@
 
     /* ---- the lens ------------------------------------------------------- */
     /* x, y, r: the reticle in the frame (0..1); cx, cy, cr: the same on the screen, in px; px, py: the pointer */
-    var L = { x: 0.4, y: 0.47, r: 0, px: 0, py: 0, cx: -1e4, cy: -1e4, cr: 0, hold: false, touch: false, id: -1, moved: -1e9 };
-    /* The card's sides, in the order they are shown. stops: the two places the reticle rests on, in the frame
+    var L = { x: 0.4, y: 0.47, r: 0, px: 0, py: 0, cx: -1e4, cy: -1e4, cr: 0, open: 0, hold: false, touch: false, id: -1, moved: -1e9 };
+    /* The card's sides, in the order they are shown. stops: two places on it, the first where its inside opens, in the frame
        (0..1 of its width and height); box: the card in the frame, the furthest the reticle can be taken;
        mm: the plane map from the frame to millimeters on the side shown, from its top left corner. All of it is
        read off the drawn card's own camera (DEVNOTES/courtyard/stills.cjs prints it). pic: the side's name in the addresses
        of its pictures; the first side's pictures are in the page itself. */
     var VIEWS = [
-        { stops: [[0.4711, 0.4246], [0.8194, 0.6052]], box: [0.3579, 0.8874, 0.2493, 0.6893], mm: [211.522, 24.7404, -92.3101, -2.43808, 163.791, -39.8344, 0.0438607, 0.398416] },
-        { pic: 'back', stops: [[0.7753, 0.4242], [0.447, 0.5977]], box: [0.3834, 0.8879, 0.24, 0.7113], mm: [190.709, -0.0593727, -73.1103, 4.30414, 139.279, -37.0022, -0.0899609, 0.302172] },
-        { pic: 'macro', stops: [[0.4871, 0.5017], [0.7303, 0.3489]], box: [0.4003, 0.8955, 0.1198, 0.7817], mm: [354.635, 19.7126, -157.375, 154.582, 251.128, -160.882, 0.728418, 0.653911] }
+        { stops: [[0.4711, 0.4246], [0.8194, 0.6052]], box: [0.3579, 0.8874, 0.2493, 0.6893] },
+        { pic: 'back', stops: [[0.817, 0.405], [0.447, 0.5977]], box: [0.3834, 0.8879, 0.24, 0.7113] },
+        { pic: 'macro', stops: [[0.4871, 0.5017], [0.7303, 0.3489]], box: [0.4003, 0.8955, 0.1198, 0.7817] }
     ];
-    var GLIDE = 950;                 /* from one place to the next */
-    var DWELL = 2620;                /* resting on a place */
-    /* v: the side shown; s: which of its two places; moving: gliding there (from fx, fy, since t0), else resting since t0 */
-    var C = { v: 0, s: 0, moving: false, t0: 0, fx: 0, fy: 0, held: false, hn: -1 };
+    /* v: the side shown, which stays until a visitor turns the card; said: when the answer sets out along its stars */
+    var C = { v: 0, said: Infinity };
     L.x = VIEWS[0].stops[0][0];
     L.y = VIEWS[0].stops[0][1];
     function pictureIn(im) { return !!im && im.complete && im.naturalWidth > 0; }
@@ -313,21 +396,12 @@
             c.setAttribute('aria-hidden', String(!on));
         });
     }
-    function glide(now) {
-        C.moving = true;
-        C.t0 = now;
-        C.fx = L.x;
-        C.fy = L.y;
-        C.origin = window.polarisCard?.camera?.trace(L.x,L.y);
-    }
     function showView(v, now) {
         var n = sides();
         var direction = Math.sign(v - C.v);
         v = ((v % n) + n) % n;
         if (v !== C.v) {
             C.v = v;
-            rotation += direction * 90;
-            if (bearing) { bearing.style.setProperty('--bearing', rotation + 'deg'); }
             stills.forEach(function (im, i) { im.classList.toggle('on', i === v); });
             xrays.forEach(function (im, i) { im.classList.toggle('on', i === v); });
             labels();
@@ -355,9 +429,8 @@
                         { opacity: 1, translate: 'none' }], { duration: 470, easing: 'cubic-bezier(.24,.05,.16,1)' });
                 } else { pagerI.replaceChildren(digit); }
             }
+            if (v === 0) { C.said = now + 1050; }
         }
-        C.s = 0;
-        glide(now);
     }
     /* The modeled card has all three sides and its own x-ray. The printed sides are fetched only where it cannot
        be drawn, and join the round when they are in. Their addresses are built here from the sides' names and the
@@ -365,17 +438,21 @@
     var WIDTHS = [1600, 2560, 3840];
     var modeled = false;
     var closePrint = closeBg && $('img', closeBg);
+    var bandPrint = $('#band-poster');
     var closeSource = closePrint && closePrint.getAttribute('src');
-    function print(im, base) {
+    function print(im, base, edition) {
         if (im.hasAttribute('src')) { return; }
-        im.srcset = WIDTHS.map(function (w) { return base + w + '.webp ' + w + 'w'; }).join(', ');
-        im.src = base + WIDTHS[0] + '.webp';
+        var end = '.webp' + (edition || '');
+        im.srcset = WIDTHS.map(function (w) { return base + w + end + ' ' + w + 'w'; }).join(', ');
+        im.src = base + WIDTHS[0] + end;
     }
     function loadPrints() {
         modeled = false;
         root.classList.add('flat');
+        if (readerPanel) { readerPanel.inert = false; }
         if (closePrint && !closePrint.hasAttribute('src')) { closePrint.src = closeSource; }
         print(xray, 'card/xray-still-');
+        if (bandPrint) { print(bandPrint, 'card/exploded-still-', '?2'); }
         decoded(xray).then(function (drawn) { if (drawn) { stage.classList.add('printed'); } });
         [[stills, 'hero'], [xrays, 'xray']].forEach(function (kind) {
             kind[0].forEach(function (im, i) {
@@ -400,14 +477,27 @@
     stage.addEventListener('webglcontextlost', loadPrints, true);
     /* The band and the last scene share a card of their own. */
     document.addEventListener('plr-flat', loadPrints);
+    document.addEventListener('drawable', loadViews);
     if ($('#pager-prev')) { $('#pager-prev').addEventListener('click', function () { showView(C.v - 1, performance.now()); }); }
     if ($('#pager-next')) { $('#pager-next').addEventListener('click', function () { showView(C.v + 1, performance.now()); }); }
-    function inLens(x, y) {
-        var dx = x - L.cx;
-        var dy = y - L.cy;
-        return dx * dx + dy * dy <= L.cr * L.cr;
+    /* whether a point of the window is on the card, by the box and the camera of the last frame */
+    function onCard(x, y) {
+        var r = L.rect;
+        if (!r) { return false; }
+        var u = (x - r.left) / r.width, v = (y - r.top) / r.height, box = VIEWS[C.v].box;
+        var eye = stage.classList.contains('machined') && window.polarisCard?.camera;
+        if (!eye) { return u > box[0] && u < box[1] && v > box[2] && v < box[3]; }
+        var hit = eye.trace(u, v);
+        return !!hit && Math.abs(hit[0]) < 42.8 && Math.abs(hit[1]) < 26.99;
+    }
+    function lookAt(ev) {
+        L.hold = true;
+        L.px = ev.clientX;
+        L.py = ev.clientY;
+        L.moved = performance.now();
     }
     function letGo() { L.hold = false; L.touch = false; L.id = -1; }
+    function shut() { letGo(); L.open = 0; hero.classList.remove('chase'); }
     /* the card answers the pointer: it moves a little the other way, eased, and comes back when the pointer leaves */
     var PAR = { tx: 0, ty: 0, x: 0, y: 0 };
     var grip;
@@ -415,11 +505,11 @@
         // Dragging the body rocks the sample under the light. The lens
         // has its own capture, and a vertical touch still scrolls normally.
         stage.addEventListener('pointerdown', function (ev) {
-            if (grip || !introDone || reduce || ev.button !== 0 || ev.target.closest('.lens') || !stage.classList.contains('machined')) { return; }
+            if (grip || !introDone || reduce || ev.button !== 0 || (ev.pointerType !== 'mouse' && ev.target.closest('.lens')) || !stage.classList.contains('machined')) { return; }
             var rect = stage.getBoundingClientRect();
             var hit = window.polarisCard?.camera?.trace((ev.clientX-rect.left)/rect.width, (ev.clientY-rect.top)/rect.height);
             if (!hit || Math.abs(hit[0])>42.8 || Math.abs(hit[1])>26.99) { return; }
-            letGo();
+            if (ev.pointerType !== 'mouse') { letGo(); }
             grip = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, width: rect.width, dx: 0, dy: 0 };
             stage.setPointerCapture(ev.pointerId);
             stage.classList.add('held');
@@ -428,15 +518,23 @@
             if (grip && grip.id === ev.pointerId) {
                 grip.dx = (grip.x-ev.clientX) / grip.width;
                 grip.dy = (grip.y-ev.clientY) / grip.width;
+                if (Math.hypot(grip.dx, grip.dy) > .02) { letGo(); }
             }
         });
         ['pointerup','pointercancel','lostpointercapture'].forEach(function (type) {
             stage.addEventListener(type, function (ev) {
                 if (!grip || grip.id!==ev.pointerId) { return; }
                 if (type==='pointerup' && Math.abs(grip.dx)>.131) { showView(C.v+Math.sign(grip.dx),performance.now()); }
+                /* a press that does not turn the card looks into it there */
+                else if (type==='pointerup' && view === 'surface' && Math.hypot(grip.dx, grip.dy) < .02) { lookAt(ev); }
                 grip = null;
                 stage.classList.remove('held');
             });
+        });
+        /* the printed card cannot be turned by hand, but a finger looks into it all the same */
+        stage.addEventListener('pointerup', function (ev) {
+            if (!introDone || reduce || ev.pointerType === 'mouse' || view !== 'surface' || ev.target.closest('.lens') || stage.classList.contains('machined')) { return; }
+            if (onCard(ev.clientX, ev.clientY)) { lookAt(ev); }
         });
     }
     if (hero && !reduce && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
@@ -450,17 +548,11 @@
         document.documentElement.addEventListener('pointerleave', function () { PAR.tx = 0; PAR.ty = 0; });
     }
     if (hero) {
-        /* a mouse: the reticle follows it only while it is inside the reticle; outside, the reticle is let go */
+        /* a mouse on the card looks into it: the glass opens under the hand, goes with it and closes behind it */
         hero.addEventListener('pointermove', function (ev) {
             if (!introDone || reduce || ev.pointerType !== 'mouse' || L.touch || grip) { return; }
-            if (view === 'surface' && L.r < .12 && inLens(ev.clientX, ev.clientY)) {
-                L.hold = true;
-                L.px = ev.clientX;
-                L.py = ev.clientY;
-                L.moved = performance.now();
-            } else {
-                L.hold = false;
-            }
+            if (view === 'surface' && L.r < .12 && onCard(ev.clientX, ev.clientY)) { lookAt(ev); }
+            else { L.hold = false; }
         });
         hero.addEventListener('pointerleave', function (ev) { if (ev.pointerType === 'mouse') { letGo(); } });
     }
@@ -486,72 +578,159 @@
     }
 
     /* ---- measurements --------------------------------------------------- */
-    var M = { vw: 0, vh: 0, heroH: 1, bandTop: 0, bandH: 1, closeTop: 0, secs: [], portrait: false, gutter: 28, rem: 16 };
+    var M = { vw: 0, vh: 0, heroH: 1, bandTop: 0, bandH: 1, closeTop: 0, closeEnd: 0, secs: [], portrait: false, gutter: 28, rem: 16 };
     function measure() {
-        if (closeSec) { M.closeTop = closeSec.offsetTop; }
+        /* where the card's last window comes to rest, and where the scene is over */
+        if (closeSec) {
+            M.closeTop = closeSec.offsetTop + (parseFloat(getComputedStyle(closeSec).paddingTop) || 0);
+            M.closeEnd = closeSec.offsetTop + closeSec.offsetHeight;
+        }
         M.vw = window.innerWidth;
         M.vh = window.innerHeight;
+        if (closeSec && receiver) {
+            /* the reader's screen, in the page, and the stretch in which its card is lifted off */
+            var spot = receiver;
+            M.device = { left: 0, top: 0, width: receiver.offsetWidth, height: receiver.offsetHeight };
+            while (spot) { M.device.left += spot.offsetLeft; M.device.top += spot.offsetTop; spot = spot.offsetParent; }
+            M.liftFrom = readerSec.offsetTop + M.vh * .17;
+            M.liftTo = M.closeTop - M.vh * .07;
+            /* the pole star, as the closing picture shows it: from the left, and up from its end */
+            var chart = $('.polestar').getBoundingClientRect(), view = $('.heaven'), ground = view.getBoundingClientRect().bottom;
+            M.pole = { x: chart.left + chart.width * .2811, up: ground - chart.top - chart.height * .3427, k: chart.width / 180 };
+            /* the picture passes until it comes to rest there, and leaves with the scene */
+            var rest = parseFloat(getComputedStyle(view).top) || 0;
+            M.view = { end: closeSec.offsetTop + view.offsetHeight, rest: rest + view.offsetHeight };
+            M.still = closeSec.offsetTop - rest;
+            /* where the name comes to rest under the star */
+            [closeSec, $('.foot')].forEach(function (part) { part.style.setProperty('--stand', footWord.offsetTop + 'px'); });
+            /* the first dark of the wall over the name, in the page, and the lower edge of the button, in the window */
+            M.brow = $('.foot').offsetTop + footWord.offsetTop - .04 * Math.max(window.innerWidth, 1.7768 * window.innerHeight);
+            M.said = closeAsk.offsetTop + closeAsk.offsetHeight;
+            /* the threshold of the lit door, where the picture comes to rest */
+            M.door = M.view.rest - ground + hearth.getBoundingClientRect().bottom;
+        }
         M.portrait = M.vw < 600 || M.vw <= M.vh;            /* the same test as the styles' upright block */
         if (phone.matches) {
             M.portrait = !(M.vw > M.vh && M.vh <= 499);
-            M.head = top.offsetHeight;
         }
+        M.head = top.offsetHeight;
         M.rem = parseFloat(getComputedStyle(root).fontSize) || 16;
-        /* in a very wide window the gutter is a computed length and reads as no number: the plain one stands in */
-        M.gutter = (parseFloat(getComputedStyle(root).getPropertyValue('--gutter')) || 1.75) * M.rem;
+        M.gutter = (top && parseFloat(getComputedStyle(top).paddingLeft)) || 1.75 * M.rem;
         if (hero) {
             M.heroH = hero.offsetHeight;
             M.cardW = stage.getBoundingClientRect().width;
             M.clearance = Math.max(35, callout.offsetTop - top.offsetHeight + 10);
-            M.tagClearance = Math.max(35, segTag.offsetTop - top.offsetHeight + 10);
         }
         if (band) {
             M.bandTop = band.offsetTop;
             M.bandH = band.offsetHeight;
+            /* the opening stands a little longer than it takes the vault to come up: the card changes hands there */
+            M.heroEnd = M.bandTop + M.vh * .09;
+            /* at once: the layers already lift, and the opening's own canvas ends above them */
+            M.handAt = M.bandTop;
+            M.stage = { left: stage.offsetLeft, top: stage.offsetTop, width: tile.offsetWidth, height: tile.offsetHeight };
+            /* the styles may place the stage by its middle */
+            var set = getComputedStyle(stage).translate.split(' ');
+            if (set[0] !== 'none') {
+                M.stage.left += parseFloat(set[0]) * (/%$/.test(set[0]) ? stage.offsetWidth / 100 : 1);
+                M.stage.top += (parseFloat(set[1]) || 0) * (/%$/.test(set[1] || '') ? stage.offsetHeight / 100 : 1);
+            }
             M.pinH = tile.offsetHeight;
+            /* the line where the room after it is half there */
+            var after = band.nextElementSibling;
+            M.nextTop = after.offsetTop - (parseFloat(getComputedStyle(after).scrollMarginTop) || 0);
         }
-        M.secs = $$('main > section, .foot').map(function (s) {
-            return { top: s.offsetTop, bottom: s.offsetTop + s.offsetHeight, paper: s.classList.contains('paper'), id: s.id };
+        /* a link from another page, and the keyboard, find the same places */
+        framed.forEach(function (f) {
+            if (f.section) { f.section.style.scrollMarginTop = (stand(f.section) - placeOf(f.section)) + 'px'; }
+        });
+        M.secs = $$('main section, .foot').map(function (s) {
+            var y = s === hero ? 0 : s.offsetTop;               /* it stands still while the page moves */
+            return { top: y, bottom: y + s.offsetHeight, paper: s.classList.contains('paper'), id: s.id };
+        });
+        /* the wall of the five nations stands still between these two places */
+        var wall = $('.admitted');
+        var wallTop = wall ? stand(wall) : 0;
+        M.wall = wall && !reduce ? [wallTop, wallTop + wall.offsetHeight - wall.firstElementChild.offsetHeight] : null;
+        M.parts = $$('main section, .what-intro, .admitted, .proof, .caps, .foot').map(function (s) {
+            var y = s === hero ? 0 : stand(s);
+            return { top: y, bottom: y + s.offsetHeight };
         });
     }
     // Measure direction from the most recent turning point. Ignore small
     // changes of direction and the bounce past the ends on touch devices.
     var compactHead = matchMedia('(max-width:959px), (max-height:499px)');
-    var edge = 0, tucked = false;
+    var edge = 0, tucked = false, near = false, linked = 0, wasLed = false;
+    // A mouse at the top edge asks for the header, and keeps it.
+    window.addEventListener('pointermove', function (e) {
+        if (e.pointerType !== 'mouse') { return; }
+        near = e.clientY < (tucked ? 26 : (M.head || 0) + 12);
+    }, { passive: true });
+    document.documentElement.addEventListener('pointerleave', function (e) {
+        if (e.clientY <= 0 || e.clientX <= 0 || e.clientX >= window.innerWidth - 1) { near = false; }
+    });
+    // It is let go when the wheel turns down: a hand that has clicked a link often lies still there.
+    window.addEventListener('wheel', function (e) { if (e.deltaY > 0) { near = false; } }, { passive: true });
+    // Without motion the browser follows a link by itself, in one step, as it always does on the way back.
+    document.addEventListener('click', function (e) {
+        if (reduce && e.target.closest && e.target.closest('a[href^="#"]')) { linked = performance.now() + 400; }
+    });
+    window.addEventListener('popstate', function () { linked = performance.now() + 400; });
+    var upright = matchMedia('(max-width: 600px) and (max-aspect-ratio: 4/5)'), nations = $('.admitted');
+    function bare(y) {
+        if (upright.matches && nations && (root.classList.contains('dusting') ? bound === nations : M.wall && Math.abs(M.wall[0] - y) < 4)) { return true; }
+        return M.vh < 500 || framed.some(function (f) {
+            return f.bare && (root.classList.contains('dusting') ? f.section === bound : Math.abs(f.at - y) < 4);
+        });
+    }
     function travelHead(sy) {
         var end = M.secs[M.secs.length-1].bottom - M.vh;
         var y = clamp(sy, 0, Math.max(0, end));
         var next = tucked;
-        if (!compactHead.matches || y < 19 || reduce) { next = false; }
+        var led = root.classList.contains('dusting') || performance.now() < linked || (!again && !tucked && y - edge > M.vh);
+        /* on the way down, or by a link, it stays out of the way of the wall that fills the window */
+        var held = M.wall && y > M.wall[0] - 4 && y < M.wall[1] + 24 && (!root.classList.contains('dusting') || y > M.wall[1] - 4);
+        if (led || wasLed) { near = false; }
+        wasLed = led;
+        if (place.away && y - place.from > 54) { place.away = false; }
+        if (led) { next = y >= 19 && !!(held || bare(y)); }
+        else if (near || y < 19 || (reduce && M.vh >= 500)) { next = false; }
         else if (tucked) { edge = Math.max(edge, y); if (edge-y > 18) { next = false; } }
-        else { edge = Math.min(edge, y); if (y-edge > 54 && y > 60) { next = true; } }
-        if (next !== tucked || y < 19 || !compactHead.matches) { edge = y; }
+        else { edge = Math.min(edge, y); if (y-edge > (held ? 2 : 54) && y > 60) { next = true; } }
+        if (next !== tucked || y < 19 || near || led) { edge = y; }
         if (next === tucked) { return; }
         tucked = next;
         top.classList.toggle('tucked', tucked);
     }
-    /* The reader's place: the section at the window's middle and how far through it, written as the page moves.
-       When the window changes width (a phone turned, a window dragged) the page is put back at that place, since
-       the sections are other heights then. A change of height alone (a phone's bars sliding away) moves nothing. */
-    var place = { id: '', f: 0, w: 0, busy: 0 };
+    /* The reader's place: the scene at the window's middle and how far through it, written as the page moves.
+       When the window changes size (a phone turned, a window dragged) the page is put back at that place, since
+       the scenes are other heights then. A phone's bars sliding away move nothing. */
+    var place = { i: -1, f: 0, w: 0, h: 0, busy: 0, bound: null, away: false, from: 0 };
     function notePlace(sy) {
         if (place.busy || !M.secs.length) { return; }
         var mid = sy + M.vh * 0.5;
-        place.id = '';
+        place.i = -1;
+        place.run = (sy - M.still) / M.vh;                   /* the closing scene is told from where it comes to rest */
         if (sy < 2) { return; }                              /* at the very top the page stays at the top */
-        for (var i = 0; i < M.secs.length; i += 1) {
-            if (mid >= M.secs[i].top && mid < M.secs[i].bottom) {
-                place.id = M.secs[i].id || String(i);
+        for (var i = 0; i < M.parts.length; i += 1) {
+            if (mid >= M.parts[i].top && mid < M.parts[i].bottom) {
                 place.i = i;
-                place.f = (mid - M.secs[i].top) / Math.max(1, M.secs[i].bottom - M.secs[i].top);
+                place.f = (mid - M.parts[i].top) / Math.max(1, M.parts[i].bottom - M.parts[i].top);
             }
         }
     }
     function backToPlace() {
-        if (!place.id || !M.secs[place.i]) { return; }
-        var s = M.secs[place.i];
-        var y = Math.max(0, Math.round(s.top + place.f * (s.bottom - s.top) - M.vh * 0.5));
-        if (lenis) { lenis.scrollTo(y, { immediate: true, force: true }); } else { window.scrollTo(0, y); }
+        var s = M.parts[place.i];
+        if (!s && !place.bound) { return; }
+        var y = place.bound ? placeOf(place.bound) : Math.max(0, Math.round(s.top + place.f * (s.bottom - s.top) - M.vh * 0.5));
+        if (!place.bound && !reduce && place.run > -.4 && place.run < 1.2) { y = Math.round(M.still + place.run * M.vh); }
+        if (lenis) { lenis.resize(); lenis.scrollTo(y, { immediate: true, force: true }); } else { window.scrollTo(0, y); }
+        /* turned onto its side, the window has no room for the header over the scene; turned back, it has */
+        var away = place.bound ? bare(y) : M.vh < 500 || (tucked && !place.away);
+        place.away = !place.bound && M.vh < 500 && (place.away || !tucked);
+        edge = place.from = y;
+        tucked = away && y >= 19;
+        top.classList.toggle('tucked', tucked);
     }
     function resized() {
         // Browser chrome changes the visible height, not the svh composition.
@@ -561,23 +740,33 @@
             return;
         }
         if (staged) { discardStage(); }
-        var turned = place.w && Math.abs(window.innerWidth - place.w) > 1;
+        var turned = place.w && (Math.abs(window.innerWidth - place.w) > 1 || (!phone.matches && window.innerHeight !== place.h));
         measure();
         place.w = M.vw;
+        place.h = M.vh;
         if (!turned) { return; }
+        shut();
+        /* in the middle of a jump the place is the one the link was for */
+        if (window.pageDust?.rest?.()) { place.bound = bound; }
         backToPlace();
         /* a turned phone settles its sizes over a few frames: measure and place once more when it has */
         place.busy += 1;
-        window.setTimeout(function () { measure(); backToPlace(); place.busy -= 1; }, 320);
+        window.setTimeout(function () {
+            measure();
+            if (!root.classList.contains('dusting')) { backToPlace(); }
+            place.busy -= 1;
+            if (!place.busy) { place.bound = null; }
+        }, 320);
     }
     window.addEventListener('resize', resized);
     window.addEventListener('load', measure);
     if ('ResizeObserver' in window) {
         var layout = new ResizeObserver(measure);
-        $$('main > section, .foot').forEach(function (section) { layout.observe(section); });
+        $$('main section, .foot').forEach(function (section) { layout.observe(section); });
     }
     measure();
     place.w = M.vw;
+    place.h = M.vh;
 
     /* ---- deferred band -------------------------------------------------- */
     function prepareBand() {
@@ -609,7 +798,6 @@
     var canFly = false;
     var liveFlight = false;
     var flightWidth;
-    var wireOrigin;
     var staged = null;
     var releaseWidth;
     document.addEventListener('plr-resume', function (event) {
@@ -629,23 +817,15 @@
     beat.fly = beat.part + 1860;
     beat.land = beat.fly + INTRO_MS;
     beat.clear = beat.part + beat.swing;
-    beat.lens = beat.land + 100;
-    beat.wire = beat.land + 450;
-    beat.code = beat.land + 690;
-    beat.title = beat.land + 850;
-    beat.line = beat.land + 1010;
-    beat.tag = beat.land + 1180;
-    beat.switch = beat.land + 1350;
-    beat.pager = beat.land + 1460;
-    beat.rest = beat.land + 2630;
+    beat.title = beat.land + 520;
+    beat.rest = beat.land + 1600;
     // The automatic entrance has its own short score. The doorway is
     // already moving when the nave comes to life. Only then does the card
     // rise out of the dark, followed by the title, glass and controls.
     if (entry) {
         beat = {
             part: 0, appear: 965, fly: 865, land: 2265, headline: 1660,
-            lens: 2110, wire: 2210, code: 2050, title: 2140, line: 2230,
-            tag: 2160, switch: 2240, pager: 2290, rest: entry.swing
+            title: 2140, rest: entry.swing
         };
     }
     function span(at, duration) {
@@ -688,12 +868,12 @@
     }
     function placeInstruments() {
         var rect = stage.getBoundingClientRect();
-        positionLens(holdAt, rect, hero.getBoundingClientRect(), segTag.getBoundingClientRect());
+        positionLens(holdAt, rect);
         return rect.width;
     }
     function score() {
-        // Read geometry only once, after the fonts and prints are ready. Keep
-        // both ends of the wire and the glass stationary until the last beat.
+        // Read geometry only once, after the fonts and prints are ready. The
+        // glass keeps its place until the last beat.
         var width = placeInstruments();
         hero.classList.add('shown');
         h1.classList.add('in');
@@ -717,23 +897,7 @@
         $$('.w > span', h1).forEach(function (word, i) {
             rise(word, beat.headline + 95 * i, '102%');
         });
-        track(lens, [
-            { scale: '1.055', opacity: 0 },
-            { scale: '1', opacity: 1 }
-        ], beat.lens, 1160);
-        fade(aperture, beat.lens, 1160);
-        var wire = $('#wire');
-        wire.style.transformOrigin = wireOrigin;
-        track(wire, [
-            { transform: 'scale(.12)', opacity: 0 },
-            { transform: 'scale(1)', opacity: 1 }
-        ], beat.wire, 970, 'cubic-bezier(.4,0,.2,1)');
-        rise($('.callout-item.on .code'), beat.code, '.45rem');
         rise($('.callout-item.on .name'), beat.title, '.55rem');
-        rise($('.callout-item.on .line'), beat.line, '.55rem');
-        fade(segTag, beat.tag, 950);
-        rise($('#seg'), beat.switch, '.45rem');
-        rise(pager, beat.pager, '.45rem');
     }
     function unlock() {
         approach = null;
@@ -798,6 +962,7 @@
     function settle(now) {
         if (introDone) { return; }
         introDone = true;
+        var early = +getComputedStyle(callout).opacity > .5;
         if (staged) { discardStage(); }
         if (releaseAt === null) {
             if (skipPre) { root.classList.add('pre-done'); root.classList.remove('lock'); }
@@ -810,10 +975,19 @@
         h1.classList.add('in');
         cancelAll(tracks);
         cancelAll(flight);
-        C.t0 = now;
+        /* the question has been read; light goes along the stars of the card to its sun, and that is the answer */
+        C.said = now + (releaseAt === null ? 900 : 150);
+        /* asked, answered: then the controls */
+        if (releaseAt !== null && !reduce) { hero.classList.add('asking'); }
         // A skipped visit needs the glass in place at first paint, too.
         if (releaseAt === null) { placeInstruments(); }
         hero.classList.add('carousel');
+        // The page has been readable for a while: the instruments come up in it.
+        if (releaseAt === null && !reduce && !root.classList.contains('again') && now > 2600) {
+            (early ? [stage, pager] : [stage, callout, pager, $('.vouch')]).forEach(function (part) {
+                part?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: 'ease-out' });
+            });
+        }
         loadViews();
         prepareBand();
         document.dispatchEvent(new Event('plr-settled'));
@@ -851,10 +1025,8 @@
                 arrival: clamp((t - beat.fly) / INTRO_MS, 0, 1),
                 density: entry ? smooth(clamp((t - beat.appear) / 620, 0, 1)) : 1,
                 lens: function (camera) {
-                    if (t >= beat.lens - 50) {
-                        positionLens(now, cardBounds, roomBounds, segTag.getBoundingClientRect(), camera);
-                    }
-                    return [L.x, 1 - L.y, L.r, smooth(clamp((t - beat.lens) / span(beat.lens, 1160), 0, 1))];
+                    positionLens(now, cardBounds, camera);
+                    return [L.x, 1 - L.y, L.r, 0];
                 }
             });
         }
@@ -949,6 +1121,12 @@
     function interrupt() {
         if (!introDone && releaseAt !== null) { settle(performance.now()); }
     }
+    // The film is over, or was left while the doors turned: the page stands
+    // whole, and then the light goes along the stars of the card once more.
+    document.addEventListener('plr-fin', function () {
+        interrupt();
+        C.said = performance.now() + 1700;
+    }, { once: true });
     window.addEventListener('scroll', interrupt, { passive: true });
     // Lenis can consume a wheel before native scroll fires.
     window.addEventListener('wheel', interrupt, { passive: true });
@@ -968,7 +1146,6 @@
             cancelAll(flight);
             PAR.tx = PAR.ty = PAR.x = PAR.y = 0;
             if (lenis) {
-                if (window.pageDust) { window.pageDust.scrollTo = null; }
                 lenis.destroy();
                 lenis = null;
             }
@@ -979,88 +1156,71 @@
         measure();
     });
 
-    function positionLens(now, rect, hr, tb, camera) {
+    function positionLens(now, rect, camera) {
         var V = VIEWS[C.v];
         var dt = moveIris(now);
         // Clamp the ring and its outside ticks, even if the glass is fully open.
         var resting = M.portrait ? .105 : .082;
-        var clearance = rect.width * resting + M.rem * .8;
-        if (phone.matches && M.portrait) { clearance = Math.max(76, clearance); }
+        /* on the back it is smaller, and clear of the maker's name */
+        var ring = resting * (C.v === 1 ? (M.portrait ? .64 : .76) : .86);
+        L.ring = L.ring === undefined || reduce || !introDone || Math.abs(ring - L.ring) < .0004 ? ring : L.ring + (ring - L.ring) * (1 - Math.exp(-6 * dt));
+        var clearance = rect.width * L.ring + M.rem * .8;
         var leftLimit = (clearance - rect.left) / rect.width;
         var rightLimit = (M.vw - clearance - rect.left) / rect.width;
-        /* a mouse resting inside the reticle holds it for a few seconds, then it goes back to its reading */
+        /* a hand that rests holds the glass open for a few seconds, then the card is whole again */
         if (L.hold && !L.touch && now - L.moved > 5200) { L.hold = false; }
+        L.rect = rect;
         if (L.hold && (view === 'inside' || !introDone)) { letGo(); }
         var chase = L.hold;
-        var dock = camera?.station[C.s];
+        var dock = camera?.station[0];
         var snap = camera && camera.project(dock[0],dock[1]);
         if (chase) {
-            /* held, it keeps to the card (a little past its edges and no further) and to the window. Under a
-               finger the view sits a little above the fingertip, which would otherwise cover it */
+            /* held, the whole ring keeps to the card and to the window. Under a finger the view sits a little
+               above the fingertip, which would otherwise cover it */
             var fy = L.touch ? L.py - L.cr * 0.55 : L.py;
-            var lo = Math.max(V.box[0] - 0.02, leftLimit);
-            var hi = Math.min(V.box[1] + 0.02, rightLimit);
+            var tall = L.ring * rect.width / rect.height;
+            var lo = Math.max(V.box[0] + L.ring + .035, leftLimit);
+            var hi = Math.min(V.box[1] - L.ring - .015, rightLimit);
             var tx = clamp((L.px - rect.left) / rect.width, lo, Math.max(lo, hi));
-            var ty = clamp((fy - rect.top) / rect.height, V.box[2] - 0.045, V.box[3] + 0.045);
+            var ty = clamp((fy - rect.top) / rect.height, V.box[2] + tall + .01, Math.max(V.box[2] + tall + .01, V.box[3] - tall - .01));
             if (camera) {
                 var hit = camera.trace((L.px-rect.left)/rect.width, (fy-rect.top)/rect.height);
-                var target = hit && camera.alignment > .32 ? camera.project(clamp(hit[0],-39,39),clamp(hit[1],-23,23)) : snap;
+                var target = snap;
+                if (hit && camera.alignment > .32) {
+                    /* what the ring covers of the card, in millimeters, from the card's own axes on the screen */
+                    var mid = camera.project(0,0), ax = camera.project(1,0), ay = camera.project(0,1);
+                    var a0 = (ax[0]-mid[0]) * rect.width, a1 = (ax[1]-mid[1]) * rect.height;
+                    var b0 = (ay[0]-mid[0]) * rect.width, b1 = (ay[1]-mid[1]) * rect.height;
+                    var reach = L.ring * rect.width * 1.09 / Math.max(.001, Math.abs(a0*b1-a1*b0));
+                    var wide = Math.max(0, 42 - reach * Math.hypot(b0,b1)), high = Math.max(0, 26.2 - reach * Math.hypot(a0,a1));
+                    target = camera.project(clamp(hit[0],-wide,wide),clamp(hit[1],-high,high));
+                }
                 tx = clamp(target[0],leftLimit,rightLimit);
                 ty = target[1];
             }
-            var follow = 1 - Math.exp(-13.39 * dt);
+            var follow = L.open < .02 ? 1 : 1 - Math.exp(-13.39 * dt);
             L.x += (tx - L.x) * follow;
             if (phone.matches && M.portrait) {
-                // The coordinate readout rides above the glass, even on a drag.
-                ty = Math.max(ty, (M.head + 40 + L.cr - rect.top) / rect.height);
+                // The glass stays under the header, even on a drag.
+                ty = Math.max(ty, (M.head + 18 + L.cr - rect.top) / rect.height);
             }
             L.y += (ty - L.y) * follow;
-            C.held = true;
-        } else {
-            var rests = introDone && !grip && view !== 'inside' && !reduce && !hero.classList.contains('performing');
-            if (rests && phone.matches && !M.portrait && C.v === 0 && C.s === 0) {
-                // Give the front its full first dwell after the deferred card images load.
-                var loading = function (image) { return !image.complete; };
-                rests = !stills.some(loading) && !xrays.some(loading);
-            }
-            if (C.held) { C.held = false; glide(now); }          /* let go: back to the place it was reading */
-            if (C.moving) {
-                var gk = reduce ? 1 : clamp((now - C.t0) / GLIDE, 0, 1);
-                var ge = gk < 0.5 ? 4 * gk * gk * gk : 1 - Math.pow(2 - 2 * gk, 3) / 2;
-                var stop = snap || V.stops[C.s];
-                /* on a narrow screen a place near the card's edge is read from where the whole reticle still shows */
-                var sx = clamp(stop[0], leftLimit, rightLimit);
-                L.x = lerp(C.fx, sx, ge);
-                L.y = lerp(C.fy, stop[1], ge);
-                // During a flip, interpolate in the card's plane. A path in
-                // screen space would have no surface under it at mid-turn.
-                if (camera && C.origin) {
-                    var point = camera.project(lerp(C.origin[0],dock[0],ge),lerp(C.origin[1],dock[1],ge));
-                    L.x = point[0];
-                    L.y = point[1];
-                }
-                if (gk >= 1) { C.moving = false; C.t0 = now; }
-            } else if (!rests) {
-                C.t0 = now;
-            } else if (now - C.t0 > DWELL) {
-                /* one place, then the other, then the card turns to its next side */
-                if (C.s === 0) { C.s = 1; glide(now); } else { showView(C.v + 1, now); }
-            }
-            if (snap && !C.moving) { L.x = snap[0]; L.y = snap[1]; }
-        }
-        /* the marks beside the count fill as this side's time runs */
-        if (hatch.length) {
-            var el = (C.s ? GLIDE + DWELL : 0) + (C.moving ? Math.min(now - C.t0, GLIDE) : GLIDE + Math.min(now - C.t0, DWELL));
-            var hn = Math.min(hatch.length, Math.ceil(el / (2 * (GLIDE + DWELL)) * hatch.length));
-            if (hn !== C.hn) { C.hn = hn; hatch.forEach(function (m, i) { m.classList.toggle('on', i < hn); }); }
+        } else if (L.open < .02) {
+            /* closed, it waits over the chip, where the X-ray opens; closing, it stays where it was let go */
+            var stop = snap || V.stops[0];
+            L.x = stop[0];
+            L.y = stop[1];
         }
         L.x = clamp(L.x, leftLimit, rightLimit);
         if (phone.matches && M.portrait) {
-            L.y = Math.max(L.y,(M.head + 40 + resting * rect.width - rect.top) / rect.height);
+            L.y = Math.max(L.y,(M.head + 18 + L.ring * rect.width - rect.top) / rect.height);
         }
-        L.r = lerp(resting, .86, iris.open * iris.open);
+        /* the card is whole until a hand is on it */
+        L.open += ((chase ? 1 : 0) - L.open) * (1 - Math.exp(-(chase ? 7.4 : 5.6) * dt));
+        if (!chase && L.open < .004) { L.open = 0; }
+        L.r = lerp(L.ring * Math.max(L.open, smooth(clamp(iris.open * 4, 0, 1))), .86, iris.open * iris.open);
         var alignment = (camera ? camera.alignment : 1) * (1 - smooth(clamp(iris.open / .28, 0, 1)));
-        if (introDone && !reduce) { alignment *= 1 - smooth(clamp(8 * window.scrollY / (M.heroH * .9), 0, 1)); }
+        if (introDone && !reduce) { alignment *= 1 - smooth(clamp(8 * M.sy / (M.heroH * .9), 0, 1)); }
         if (alignment !== L.alignment) {
             L.alignment = alignment;
             hero.style.setProperty('--face-on',alignment.toFixed(3));
@@ -1083,41 +1243,86 @@
         if (lens && alignment > 0) {
             lens.style.transform = 'translate3d(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px,0) scale(' + (L.r / resting).toFixed(4) + ')';
         }
-        if (lensRead) {
-            var q = V.mm;
-            var qw = q[6] * L.x + q[7] * L.y + 1;
-            var mx = (q[0] * L.x + q[1] * L.y + q[2]) / qw;
-            var my = (q[3] * L.x + q[4] * L.y + q[5]) / qw;
-            if (camera) {
-                var mapped = camera.trace(L.x,L.y);
-                mx = mapped ? 42.8+camera.side*mapped[0] : -1;
-                my = mapped ? 26.99-mapped[1] : -1;
-            }
-            var read = mx >= 0 && mx <= 85.6 && my >= 0 && my <= 53.98 ? 'X ' + mx.toFixed(1) + '  Y ' + my.toFixed(1) + ' mm' : '';
-            if (read !== L.read) { L.read = read; lensRead.textContent = read; }
-        }
         hero.classList.toggle('chase', chase);
-        if (wireLine && segTag) {
-            /* the leader: from the reticle's rim to just left of the tag, a circle at each end */
-            var ax = rect.left - hr.left + cx;
-            var ay = rect.top - hr.top + cy;
-            var bx = tb.left - hr.left - M.rem * 0.75;
-            var by = tb.top - hr.top + tb.height / 2;
-            var dx = bx - ax;
-            var dy = by - ay;
-            var dl = Math.sqrt(dx * dx + dy * dy) || 1;
-            var rim = dl > cr + 2 ? cr : dl;                     /* with the reticle over the tag there is no line */
-            var sx = (ax + dx / dl * rim).toFixed(1);
-            var sy2 = (ay + dy / dl * rim).toFixed(1);
-            if (!introDone) { wireOrigin = sx + 'px ' + sy2 + 'px'; }
-            if (!wireLine.hasAttribute('vector-effect')) {
-                wireLine.setAttribute('x2', '1');
-                wireLine.setAttribute('vector-effect', 'non-scaling-stroke');
-            }
-            wireLine.style.transform = 'matrix(' + [bx - sx, by - sy2, -dy / dl, dx / dl, sx, sy2] + ')';
-            if (wireNode) { wireNode.style.transform = 'translate(' + sx + 'px,' + sy2 + 'px)'; }
-            if (wireEnd) { wireEnd.style.transform = 'translate(' + bx + 'px,' + by + 'px)'; }
+    }
+
+    /* A room that has dissolved, or has yet to come up, stands in the window unseen. Nothing in it need move. */
+    function unseen(room, on) {
+        on = on && !reduce;
+        if (!room || room.classList.contains('unseen') === on) { return; }
+        room.classList.toggle('unseen', on);
+        document.dispatchEvent(new Event('plr-unseen'));
+    }
+
+    /* The end of the story, in its own time: the star opens under the Bear, a breath in which nothing moves but the
+       snow, the line, the button. Whoever goes on or touches anything after that breath has the line at once, and the
+       button a moment after it; whoever comes back finds all of it there. The page is never held. After the line has
+       been read the night passes, stands still, and the words are gone before the wall that brings the name could
+       cut them. */
+    var LATE = .22;                                     /* how long after the picture rests the star is there, in windows */
+    var last = { since: 0, said: 0, touched: 0, wheel: 0, state: '', bear: -1, gone: -1, left: -1, clear: false };
+    ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(function (name) {
+        window.addEventListener(name, function () {
+            var t = performance.now();
+            /* the rest of a turn of the wheel is not a new one */
+            if (name !== 'wheel' || t - last.wheel > 180) { last.touched = t; }
+            if (name === 'wheel') { last.wheel = t; }
+        }, { passive: true });
+    });
+    function finale(run, now, sy) {
+        var here = run > -.035;
+        if (here && !last.since) { last.since = now; }
+        var t = here ? now - last.since : 0;
+        if (here && !last.said && (t > 1200 || run > .12 || last.touched > last.since + 700)) { last.said = now; }
+        if (!here && !last.said) { last.since = 0; }
+        /* the star, the line, the button */
+        var state = !here ? '' : !last.said ? 'lit' : now - last.said < 500 ? 'lit said' : 'lit said asked';
+        if (state !== last.state) {
+            last.state = state;
+            ['lit', 'said', 'asked'].forEach(function (name) { closeSec.classList.toggle(name, state.indexOf(name) >= 0); });
         }
+        var gone = smooth(clamp((run - (M.portrait ? .36 : .38)) / (M.portrait ? .36 : .4), 0, 1));
+        /* over the cloister there is no Bear until the card has brought it */
+        var bear = M.crossed ? 1 : 0;
+        if (gone !== last.gone || bear !== last.bear) {
+            last.gone = gone;
+            last.bear = bear;
+            window.polarisSky?.draw(bear, gone);
+        }
+        var wall = M.brow - sy;
+        var left = clamp((wall - M.said) / (M.vh * .1), 0, 1);
+        if (left !== last.left) {
+            last.left = left;
+            closeFrame.style.opacity = left < 1 ? left.toFixed(3) : '';
+            closeAsk.style.pointerEvents = left < .4 ? 'none' : '';
+        }
+        /* the light at home goes out before the name reaches it, and the star stays */
+        var hour = smooth(clamp((wall - M.door) / (M.vh * .13), 0, 1));
+        if (hour !== last.hour) {
+            last.hour = hour;
+            hearth.style.opacity = hour < 1 ? hour.toFixed(3) : '';
+        }
+        var clear = here && wall > M.head;
+        if (clear !== last.clear) {
+            last.clear = clear;
+            root.classList.toggle('starlit', clear);
+        }
+    }
+    if (closeAsk && !reduce) {
+        /* the keyboard brings it into view, wherever the page is */
+        closeAsk.addEventListener('focus', function () {
+            if (!closeAsk.matches(':focus-visible') || (M.sy > M.still + M.vh * LATE && M.sy < M.still + M.vh * (LATE + .4))) { return; }
+            last.said = last.said || 1;
+            moveTo(M.still + M.vh * (LATE + .05));
+        });
+    }
+
+    if (forge && !reduce) {
+        forge.addEventListener('focusin', function (e) {
+            if (!M.closed || !e.target.matches(':focus-visible')) { return; }
+            var from = M.bandTop - M.vh * .3;
+            moveTo(Math.round(from + .86 * (M.nextTop - from - M.vh * .97)));
+        });
     }
 
     /* ---- one loop ------------------------------------------------------- */
@@ -1133,23 +1338,55 @@
             window.requestAnimationFrame(frame);
             return;
         }
-        var sy = window.scrollY || 0;
+        var sy = M.sy = window.scrollY || 0;
         notePlace(sy);
 
         /* the hero as the page scrolls on */
-        if (hero && sy < M.heroH) {
+        var end = reduce ? M.heroH : M.heroEnd || M.heroH;
+        /* how far the page is through the vault: the room after it rises over it, and the card has opened, and
+           gone, before that one is here */
+        var from = M.bandTop - M.vh * .3;
+        var progress = band ? clamp((sy - from) / Math.max(1, M.nextTop - from - M.vh * .97), 0, 1) : 0;
+        /* the card is whole again, and its answer may be tried */
+        var tried = reduce ? 1 : smooth(clamp((progress - .6) / .1, 0, 1)).toFixed(3);
+        if (band && tried !== M.tried) {
+            M.tried = tried;
+            band.style.setProperty('--test', tried);
+        }
+        var closed = !reduce && (tried < .5 || M.nextTop - sy < M.vh * .8);
+        if (forge && closed !== M.closed) {
+            M.closed = closed;
+            forge.classList.toggle('closed', closed);
+            if (closed) { window.polarisForge?.leave(); }
+        }
+        if (hero && sy >= end && M.way !== 2) {
+            M.way = 2;
+            if (band) { band.classList.remove('waiting'); }
+            hero.style.setProperty('--leave', reduce ? '0' : '1');
+            hero.style.setProperty('--hush', reduce ? '0' : '1');
+            if (band) { band.style.setProperty('--enter', '1'); band.style.setProperty('--greet', '1'); }
+            unseen(hero, true);
+            unseen(band, false);
+        }
+        if (band) {
+            /* the soft edge is above the window by now and need not be drawn */
+            var held = sy > M.bandTop + M.vh * .3;
+            if (held !== M.held) { M.held = held; band.classList.toggle('held', held); }
+        }
+        if (L.open && sy >= end) { shut(); }
+        if (hero && sy < end) {
             var p = clamp(sy / (M.heroH * 0.9), 0, 1);
             var away = !reduce && p > .004;
-            // Leave the mobile caption in place while navigation retracts.
-            if (sy !== M.copyY || M.copyWidth !== M.vw || M.copyHeight !== M.vh) {
-                M.copyY = sy;
-                M.copyWidth = M.vw;
-                M.copyHeight = M.vh;
-                callout.style.opacity = phone.matches ? '' : (1 - smooth(clamp(sy / M.clearance, 0, 1))).toFixed(3);
-                segTag.style.opacity = phone.matches ? '' : (1 - smooth(clamp(3 * sy / M.tagClearance - 2, 0, 1))).toFixed(3);
-            }
             // Read the three boxes together before writing this frame's transforms.
             var covered = hero.classList.contains('covered');
+            /* One card for both rooms. It turns where it stands while the room around it changes. */
+            var carried = away && !reduce && !!band && root.classList.contains('night') && stage.classList.contains('machined');
+            var carry = carried ? clamp(sy / M.bandTop, 0, 1) : 0;
+            if (carried !== M.carried) {
+                M.carried = carried;
+                M.way = -1;
+                hero.classList.toggle('carried', carried);
+            }
             var orbits = (!away || p <= .14) && !covered && stage && xray;
             if (away && !orbits && L.alignment !== 0) {
                 L.alignment = 0;
@@ -1157,13 +1394,23 @@
             }
             // The annotation leaves early. The mirror on the wet stone
             // still needs the current eye and scale throughout the turn.
-            if (orbits || (!reduce && !covered && stage && window.polarisCard)) {
+            /* the opening goes out where it stands, and the vault rises in its place */
+            var way = reduce ? 1 : sy / M.vh;
+            var handed = carried && sy >= M.handAt && band.classList.contains('ready');
+            var out = !reduce && (carried ? handed : way >= .82);
+            if (orbits || (!reduce && !covered && !out && stage && window.polarisCard)) {
                 var rect = stage.getBoundingClientRect();
                 var hr = hero.getBoundingClientRect();
-                if (orbits) { var tb = segTag.getBoundingClientRect(); }
+            }
+            // Leave the mobile caption in place while navigation retracts.
+            if (sy !== M.copyY || M.copyWidth !== M.vw || M.copyHeight !== M.vh) {
+                M.copyY = sy;
+                M.copyWidth = M.vw;
+                M.copyHeight = M.vh;
+                callout.style.opacity = phone.matches ? '' : (1 - smooth(clamp(sy / M.clearance, 0, 1))).toFixed(3);
             }
             // Scrub the same registered exposures in reverse when leaving the first side.
-            var frames = away && C.v === 0 && (canFly || (liveFlight && stage.classList.contains('machined')));
+            var frames = away && !carried && C.v === 0 && (canFly || (liveFlight && stage.classList.contains('machined')));
             if (frames && !liveFlight) {
                 if (!flight.length || flightWidth !== M.cardW) { makeFlight(M.cardW, null); }
                 var scrub = (1 - p) * INTRO_MS;
@@ -1172,41 +1419,120 @@
                 }
             } else if (flight.length) { cancelAll(flight); }
             hero.classList.toggle('seq', frames);
-            var density = away && !frames ? 1 - smooth(clamp(p * 1.7, 0, 1)) : 1;
+            var density = away && !frames && !carried ? 1 - smooth(clamp(p * 1.7, 0, 1)) : 1;
+            if (band && !reduce) {
+                band.classList.toggle('waiting', carried && !handed);
+                if (carried) { band.classList.add('met'); window.polarisCard.summon(); }
+            }
+            if (way !== M.way || out !== hero.classList.contains('unseen')) {
+                M.way = way;
+                /* the nave is dark before the ribs are more than a hint: one building at a time */
+                var gone = clamp((way - .05) / .42, 0, 1);
+                unseen(hero, out);
+                unseen(heroRoom, carried && gone === 1);
+                unseen(band, way <= .02);
+                hero.classList.toggle('hushed', way > .3);
+                hero.style.setProperty('--leave', reduce ? 0 : smooth(gone).toFixed(3));
+                /* its words are gone before the next ones reach their place */
+                hero.style.setProperty('--hush', reduce ? 0 : smooth(clamp((way - .03) / .3, 0, 1)).toFixed(3));
+                if (band) {
+                    /* its words come up in their place, as soon as those of the opening are gone */
+                    band.style.setProperty('--enter', smooth(clamp((way - .2) / .38, 0, 1)).toFixed(3));
+                    band.style.setProperty('--greet', smooth(clamp((way - .355) / .14, 0, 1)).toFixed(3));
+                }
+            }
             stage.style.opacity = density < 1 ? density.toFixed(4) : '';
             hero.classList.toggle('away', away);
-            if (away) { letGo(); C.t0 = now; }
+            if (away) { letGo(); }
+            if (!orbits && L.open) { shut(); }
             var follow = 1 - Math.exp(-4.35 * Math.min(0.1, Math.max(0, (now - (PAR.at || now)) / 1000)));
             var trail = reduce || !wheeled ? 0 : sy;
             PAR.at = now;
             PAR.x += (PAR.tx - PAR.x) * follow;
             PAR.y += ((sy > 0 ? Math.min(PAR.ty, 0) : PAR.ty) - PAR.y) * follow;
-            if (stage) { stage.style.transform = 'translate3d(' + PAR.x.toFixed(2) + 'px,' + (trail * 0.16 + PAR.y).toFixed(2) + 'px,0)'; }
-            if (h1) { h1.style.transform = 'translate3d(0,' + (-trail * 0.075).toFixed(1) + 'px,0)'; h1.style.opacity = reduce ? '1' : (1 - p * 1.3).toFixed(3); }
+            if (stage && !carried) { stage.style.transform = 'translate3d(' + PAR.x.toFixed(2) + 'px,' + (PAR.y - trail * 0.07).toFixed(2) + 'px,0)'; }
+            if (h1) { h1.style.transform = 'translate3d(0,' + (-trail * 0.13).toFixed(1) + 'px,0)'; h1.style.opacity = reduce ? '1' : (1 - smooth(clamp((way - .03) / .32, 0, 1))).toFixed(3); }
 
             var drawn = false;
-            if (!reduce && !covered) {
+            if (!reduce && !covered && !out) {
                 drawn = window.polarisCard?.hero({
-                    now: now, view: C.v, rect: rect, room: hr, density: density, lens: function (camera) {
-                        if (orbits) { positionLens(now,rect,hr,tb,camera); }
-                        return [L.x, 1-L.y, L.r, (1-smooth(clamp(8*p,0,1)))*lerp(camera.alignment,1,iris.open)];
+                    now: now, view: C.v, rect: rect, room: hr, density: density, said: (now - C.said) / 1000, lens: function (camera) {
+                        if (orbits) { positionLens(now,rect,camera); }
+                        return [L.x, 1-L.y, L.r, (1-smooth(clamp(8*p,0,1)))*lerp(camera.alignment,1,iris.open)*clamp(L.r*40,0,1)];
                     },
-                    x: -PAR.x / M.rem, y: -PAR.y / M.rem, grip: grip, arrival: frames ? 1 - p : 1
+                    x: -PAR.x / M.rem, y: -PAR.y / M.rem, grip: grip, arrival: frames ? 1 - p : 1,
+                    carry: carried ? { way: carry, progress: progress, left: M.stage.left, top: M.stage.top, width: M.stage.width, height: M.stage.height } : null
                 });
+                if (carried) {
+                    var kept = 1 - smooth(carry), course = window.polarisCard.course;
+                    stage.style.transform = 'translate3d(' + (PAR.x * kept + course[0]).toFixed(2) + 'px,' + ((PAR.y - trail * 0.07) * kept + course[1]).toFixed(2) + 'px,0)';
+                }
             }
-            if (orbits && !drawn && !hero.classList.contains('performing')) { positionLens(now,rect,hr,tb); }
-            if (hero.classList.contains('performing')) { C.t0 = now; }
+            if (orbits && !drawn && !hero.classList.contains('performing')) { positionLens(now,rect); }
         }
 
-        if (!reduce && band && window.polarisCard && sy > M.bandTop - M.vh && sy < M.bandTop + M.bandH) {
-            var progress = clamp((sy - M.bandTop) / Math.max(1, M.bandH - M.pinH), 0, 1);
-            window.polarisCard.manual(progress, now);
+        /* a card that is being brought here is drawn by the one who brings it, up to the last moment */
+        if (!reduce && band && window.polarisCard && (sy < M.bandTop + M.bandH || M.away !== '1.000' || M.gone !== '1.000')) {
+            var near = (M.nextTop - sy) / M.vh;
+            /* the card leaves with the page, over her arches, and closes on its way */
+            var past = Math.max(0, .98 - near), rise = past < .24 ? past * past / .48 : past - .12;
+            var gone = smooth(clamp((past - (M.portrait ? .36 : .56)) / (M.portrait ? .3 : .24), 0, 1)).toFixed(3);
+            /* the windows of the vault go dark first, and its stone is out before hers is there. An upright window
+               is long: what is left of the stone sinks away while her arches come up, so that no half of it is empty */
+            var away = (M.portrait ? .56 * smooth(clamp((.94 - near) / .42, 0, 1)) + .44 * smooth(clamp((.5 - near) / .42, 0, 1)) :
+                smooth(clamp((1.12 - near) / .32, 0, 1))).toFixed(3);
+            if (rise !== M.rise) {
+                M.rise = rise;
+                band.style.setProperty('--rise', rise.toFixed(4));
+            }
+            /* upright, the words are gone before her arches come up behind them */
+            var quit = smooth(clamp(M.portrait ? (1.06 - near) / .1 : (.9 - near) / .24, 0, 1)).toFixed(3);
+            if (quit !== M.quit) { M.quit = quit; band.style.setProperty('--quit', quit); }
+            var lid = smooth(clamp((1.2 - near) / .2, 0, 1)).toFixed(3);
+            if (lid !== M.lid) { M.lid = lid; band.style.setProperty('--lid', lid); }
+            if (gone !== M.gone || away !== M.away) {
+                M.gone = gone;
+                M.away = away;
+                band.style.setProperty('--gone', gone);
+                band.style.setProperty('--away', away);
+                if (sy >= M.heroH) { unseen(band, away === '1.000' && gone === '1.000'); }
+            }
+            if (gone < 1 && sy > M.bandTop - M.vh * (M.carried ? .12 : .88) && !(M.carried && sy < M.handAt && band.classList.contains('ready'))) { window.polarisCard.manual(progress, now, rise, (1.02 - near) / .26); }
         }
 
-        /* the closing picture drifts behind its line */
-        if (!reduce && closeBg && sy > M.closeTop - M.vh && sy < M.closeTop + M.vh) {
-            if (wheeled) { closeBg.style.transform = 'translate3d(0,' + ((sy - M.closeTop) * 0.046).toFixed(1) + 'px,0)'; }
-            window.polarisCard?.coda((sy - M.closeTop) / M.vh, now);
+        /* one flight, one star, one breath, and then the last line */
+        if (!reduce && closeSec && M.device) {
+            var lift = clamp((sy - M.liftFrom) / (M.liftTo - M.liftFrom), 0, 1);
+            var near = sy > M.liftFrom - M.vh && sy < M.closeEnd;
+            if (near) { window.polarisCard?.summon(); }
+            /* The card comes up to the window until only its stars are left, and in the dark the rooms
+               change. Then the night goes round the one star that stays, and comes to rest over the
+               cloister. From then on nothing moves but the sky. */
+            var run = clamp((sy - M.still) / M.vh, -1.2, 1.3);
+            var came = clamp((run + .84) / .5, 0, 1), over = clamp((run + .36) / (LATE + .33), 0, 1);
+            var floor = Math.max(M.view.end - sy, Math.min(M.view.rest, M.closeEnd - sy));
+            if (near || (M.lift && !lift)) {
+                var cast = window.polarisCard?.coda(lift, came, now, { left: M.device.left, top: M.device.top - sy, width: M.device.width, height: M.device.height });
+                window.polarisSky?.cross({ cast: cast, star: { x: M.pole.x, y: floor - M.pole.up }, k: M.pole.k, came: cast ? came : 0, over: over, width: M.vw, height: M.vh });
+            }
+            if (run !== M.run) {
+                M.run = run;
+                /* the snow fills the footprints one after another, from the sill to the lit arch */
+                footprints.style.strokeDashoffset = (-1.05 * clamp((run - LATE - (M.portrait ? .36 : .38)) / (M.portrait ? .36 : .4), 0, 1)).toFixed(3);
+            }
+            M.crossed = over > 0;
+            finale(run - LATE, now, sy);
+            if (lift !== M.lift) {
+                M.lift = lift;
+                /* the words have gone before the card comes to where they stood */
+                var part = smooth(clamp((lift - .005) / .2, 0, 1));
+                readerPanel.style.setProperty('--part', part.toFixed(3));
+                var away = part > .6 && !root.classList.contains('flat');
+                /* the keyboard may still be in there, or on its way back */
+                readerPanel.inert = away && !readerPanel.querySelector(':focus-visible');
+                if (away) { window.polarisReader?.settle(); }
+            }
+            if (lift === 1) { window.polarisReader?.settle(); }
         }
 
         /* the header takes the color of the section under it, and marks where the page is */
@@ -1237,11 +1563,34 @@
                     else { a.removeAttribute('aria-current'); }
                 });
             }
+            if (!M.awake) { M.awake = true; root.classList.add('awake'); }
         }
 
         window.requestAnimationFrame(frame);
     }
     window.requestAnimationFrame(frame);
+
+    /* A control the keyboard comes back to is brought into view with its scene, not under the next one. */
+    [[hero, function () { return 0; }], [readerPanel, function () { return placeOf(readerSec); }],
+    [$('#how-title') && $('#how-title').closest('section'), function (section) { return M.portrait ? window.scrollY : placeOf(section); }]].forEach(function (pair) {
+        if (!pair[0] || reduce) { return; }
+        pair[0].addEventListener('focusin', function (e) {
+            if (!e.target.matches(':focus-visible')) { return; }
+            window.requestAnimationFrame(function () {
+                var y = pair[1](pair[0]);
+                if (Math.abs(window.scrollY - y) > M.vh * .12) { moveTo(y); }
+            });
+        });
+    });
+    /* the way back by keyboard leads through the reader, whose words are put away while the card is gone */
+    if (closeAsk && readerPanel) {
+        closeAsk.addEventListener('keydown', function (e) {
+            if (e.key === 'Tab' && e.shiftKey) { readerPanel.inert = false; }
+        });
+    }
+
+    /* On paper the reader has given its answer. */
+    window.addEventListener('beforeprint', function () { window.polarisReader?.settle(); });
 
     /* ---- the place ------------------------------------------------------ */
     /* A page refreshed again before it has arrived can lose its place. It is kept with the page's own entry in the
@@ -1251,7 +1600,7 @@
         var left = visited && state && state.wide === window.innerWidth ? state.place : null;
         var resting = 0;
         function goBack() {
-            if (typeof left !== 'number' || Math.abs(window.scrollY - left) < 40) { return; }
+            if (typeof left !== 'number' || Math.abs(window.scrollY - left) < 4) { return; }
             window.scrollTo({ top: left, behavior: 'instant' });
             if (lenis) { lenis.scrollTo(left, { immediate: true, force: true }); }
         }

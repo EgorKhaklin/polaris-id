@@ -1,30 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
-// Working drawings taken through the same blanks and cutters as the
-// lacquered object. The diagrams exaggerate depth to separate the sheets.
+// Three working drawings on one plan: what a person holds at the left, the
+// reader at the right, and between them only what crosses.
 (() => {
     'use strict';
     const pattern=window.polarisPattern;
     if(!pattern) return;
-    const {outline,thickness,contacts,land,dipper,handle,pole}=pattern;
+    const {outline,contacts,land,dipper,handle,pole}=pattern;
     const {min,max,cos,sin,PI,hypot}=Math;
     const circle=2*PI;
     const quiet=matchMedia('(prefers-reduced-motion: reduce)');
-    const white='#ffefc8',brass='#f1bd73',bronze='#c5905c',sky='#9cb9d6',coal='#0b1017';
+    const white='#ffefc8',brass='#f1bd73',bronze='#c5905c',coal='#0a0d12';
     const limit=x=>min(1,max(0,x));
     const ease=x=>limit(x)**2*(3-2*limit(x));
     const plates=[...document.querySelectorAll('.caps figure')];
+    // Two hands on one line: the old signature and the new.
+    const hands=['M-11 4C-8-9-2-12-3-3-4 5-10 6-8 1-5-4 0-5 1-1 2 3 4 1 5-1 6-4 9-3 8 1 9 4 11 1 12-1 13-3 15-2 15 1 17 3 21-2 25-1 28 0 30-1 33-3',
+        'M-12 0C-5-10 2-10-1-1-4 7-10 7-9 2-7-4 2-6 3-1 3 3 6 2 7-3 9-8 12-6 10 0 9 4 13 2 14-1 16-4 18-3 18 0 19 3 23 0 25-2 28-4 27 4 33 0'].map(d=>new Path2D(d));
 
     function instrument(figure,number) {
         const canvas=document.createElement('canvas');
-        const g=canvas.getContext('2d');
+        let g=canvas.getContext('2d');
         if(!g||!g.roundRect) return;
         canvas.setAttribute('aria-hidden','true');
         figure.append(canvas);
-        let dirty=true,portion=1,display=0,raf=0,prior=0,inside=false,time=number*.769;
-        let width,height;
+        let dirty=true,display=0,raf=0,prior=0,inside=false,time=number*.769;
+        let width,height,letter=30,wide=1,stamp=null;
         let target=0,hover=0,velocity=0;
         let mouse=0,pitch=0,yaw=0;
+        let row=1,began=0,kept=0,answered=0;
         const plane=figure.closest('li');
         function ink(alpha,color=brass,weight=.215) {
             g.globalAlpha=limit(alpha);
@@ -36,6 +40,25 @@
             g.globalAlpha=limit(alpha);
             g.fillStyle=color;
             g.fill();
+        }
+        // The dial of a card that lies still is drawn once, and then printed.
+        function rose(x,y,r) {
+            const m=g.getTransform(),side=Math.ceil(2.2*r*m.a);
+            if(stamp?.width!==side) {
+                const page=g;
+                stamp=document.createElement('canvas');
+                stamp.width=stamp.height=side;
+                g=stamp.getContext('2d');
+                g.setTransform(m.a,0,0,m.d,side/2,side/2);
+                g.lineCap=g.lineJoin='round';
+                dial(0,0,r,0);
+                g=page;
+            }
+            g.save();
+            g.resetTransform();
+            g.globalAlpha=1;
+            g.drawImage(stamp,Math.round(m.a*x+m.e-side/2),Math.round(m.d*y+m.f-side/2));
+            g.restore();
         }
         function join(path,alpha,color,weight=.215,dash) {
             g.beginPath();
@@ -55,6 +78,18 @@
             g.arc(x,y,r,0,circle);
             fill(alpha,color);
         }
+        function name(text,x,y,align='center',size=.1) {
+            g.globalAlpha=1;
+            g.fillStyle='#f4c982';
+            // Set ten times larger, so that no browser rounds the letters apart.
+            g.save();
+            g.translate(x,y);
+            g.scale(size,size);
+            g.font='500 '+letter+'px Inter,sans-serif';
+            g.textAlign=align;
+            g.fillText(text,0,0);
+            g.restore();
+        }
         function star(x,y,r,strength=1) {
             const halo=g.createRadialGradient(x,y,0,x,y,r*5);
             halo.addColorStop(0,'#fff3c3');
@@ -73,10 +108,23 @@
             fill(strength,white);
             bead(x,y,r*.23,strength);
         }
+        // The light comes from the upper left, so every solid body leaves
+        // its shadow on the wall below it and to the right.
         function blank(x,y,a,b,r,intensity,color=brass,weight=.231,solid=0) {
+            let face=coal;
+            if(solid>=.9) {
+                for(const [d,dark] of [[2.6,.2],[1.7,.26],[.8,.34]]) {
+                    g.beginPath();
+                    g.roundRect(x-a+d*.7,y-b+d*1.1,a*2,b*2,r);
+                    fill(dark,'#000');
+                }
+                face=g.createLinearGradient(x-a,y-b,x+a*.3,y+b);
+                face.addColorStop(0,'#1d222b');
+                face.addColorStop(1,coal);
+            }
             g.beginPath();
             g.roundRect(x-a,y-b,a*2,b*2,r);
-            if(solid) fill(solid,coal);
+            if(solid) fill(solid,face);
             ink(intensity,color,weight);
         }
         // Orthographic projection lets arcs and measurements remain true.
@@ -123,141 +171,142 @@
             const u=(d-lengths[i-1])/(lengths[i]-lengths[i-1]||1);
             star(...[0,1].map(k=>path[i-1][k]*(1-u)+path[i][k]*u),scale,power);
         }
-        function module(x,y,a,t) {
+        function module(x,y,a,light=0) {
             blank(x,y,6.52,5.68,.77,.86,brass,a,1);
-            for(const [j,[dx,dy,w,h,r]] of [...contacts,land].entries()) {
+            for(const [dx,dy,w,h,r] of [...contacts,land]) {
                 blank(x+dx,y+dy,w,h,r,.73,white,a*.77);
-                const light=.5+.5*sin(t*1.71-j*1.56);
-                fill(.068+.17*light,brass);
+                fill(.15+.7*light,brass);
             }
         }
-        function guides() {
-            for(let i=-8;i<=8;i++) {
-                const x=i*7;
-                const bright=i%4===0;
-                join([[x,-36.5],[x,-36.5+(bright?1.8:.85)]],bright?.79:.34,brass,.18);
-                join([[x,36.5],[x,36.5-(bright?1.8:.85)]],bright?.79:.34,brass,.18);
-            }
-            for(const i of [-1,1]){
-                for(let j=-4;j<=4;j++) {
-                    const x=i*56;
-                    join([[x,j*7],[x-i*(j===0?2.4:1.2),j*7]],.5,brass,.18);
-                }
-            }
-            join([[-51,0],[51,0]],.25,sky,.13,[1.52,1.28]);
-            join([[0,31],[0,-31]],.25,sky,.13,[1.52,1.28]);
-        }
-        function proof(t) {
-            pitch=.623+.077*sin(.53*t)+.18*hover;
-            yaw=.203+.069*cos(.39*t)+mouse*.154;
-            const reach=3.3+hover*3.1+1.38*sin(.91*t);
-            onSheet(-reach,()=>{
-                blank(0,0,...outline,.59,sky,.26,.73);
-                for(let i=0;i<4;i++) blank(0,0,39.88-.53*i,24.07-.53*i,4.21-.49*i,.39,sky,.146);
-            });
-            for(const s of [-1,1])for(const r of [-1,1]){
-                join([axis(40*s,26*r,-reach),axis(40*s,26*r,reach)],.59,brass,.19,[.48,.77]);
-            }
-            onSheet(reach,()=>{
-                blank(0,0,...outline,1,white,.31,.77);
-                blank(0,0,41.42,25.61,2.31,.62,brass,.151);
-                module(-27.8,-2.98,.213,t);
-                dial(...pole,14.94,t);
-                for(const [x,y] of dipper) arc(x,y,1.18,.37,brass,.164);
-                const path=dipper.slice(2).concat(dipper.slice(1,3),handle.slice(1));
-                join(path,.9,brass,.247);
-                for(const [x,y] of path.slice(0,-1)) bead(x,y,.571,.85);
-                trace(path,(t*.24)%1,2.31);
-                star(...pole,2.04+.69*sin(t*2.03));
-                const tilt=-37+74*(.5+.5*cos(t*.72));
-                join([[tilt,-23.5],[tilt,23.5]],.5,sky,.128);
-                for(let k=0;k<3;k++) join([[8+k*10,18.92],[15+k*10,18.92]],.52,brass,.56);
-            });
-        }
-        function duress(t) {
-            const stop=12.62;
-            const cool='#c4d3ed';
-            const tilt=4.45+.485*hover;
-            const y0=-.28;
-            const step=(t/5.32)%1;
-            const choice=step<.5?-1:1;
-            const phase=(step*2)%1;
-            arc(0,0,32,.18,sky);
-            for(let i=0;i<60;i++) {
-                const a=i*circle/60;
-                join([[31.3*cos(a),31.3*sin(a)],[32.2*cos(a),32.2*sin(a)]],.34,sky,.186);
-            }
+        // The card lies at the left, turned a little out of the plan. So does
+        // the phone, where the wallet makes the proof: a card alone cannot.
+        function held(draw,phone) {
+            pitch=.6+.05*sin(.53*time)+.12*hover;
+            yaw=(phone?.14:.2)+.045*cos(.39*time)+mouse*.12;
+            const face=2.6+1.6*hover,left=phone?-38.5:-21.8;
+            const [body,inner]=phone?[[16.4,33,5.4],[14.6,31.2,3.8]]:[outline,[41.42,25.61,2.31]];
+            const at=(x,y)=>axis(x,y,face).map((v,k)=>v*.67+(k?0:left));
             g.save();
-            g.rotate(.051*sin(t*.49)+mouse*.065);
-            g.scale(tilt,tilt);
-            module(0,y0,.062,t);
-            g.restore();
-            for(const x of [-1,1]) {
-                for(let j=-2;j<=1;j++) {
-                    const y=(j+.5)*stop-1;
-                    const tip=[x*45,(j+.5)*16.86];
-                    const route=[[x*29,y],[x*34.15,y],[x*39,tip[1]],tip];
-                    join(route,.69,brass,.228);
-                    arc(...tip,.971,.73,white,.19);
-                    if(x>0) continue;
-                    const sign=j<0?-1:1;
-                    const hot=sign===choice;
-                    const line=[tip,[x*49,tip[1]],[x*49,sign*16.86]];
-                    join(line,.48,hot?white:cool,.253);
-                    if(hot) trace(route.slice().reverse(),phase/.43,1.45);
-                }
-            }
-            for(const side of [-1,1]) {
-                const active=side===choice;
-                const power=active?.87:.26;
-                const x=-49,y=side*16.86;
-                arc(x,y,1.67,power,brass,.27);
-                bead(x,y,.87,power,active?white:sky);
-            }
-            const paths=[[30,-19.93],[34.15,-19.93],[39,-25.29],[45,-25.29],[49,-25.29],[49,0]];
-            for (const s of [-1,1]) {
-                const wire=paths.map(([x,y])=>[x,s*y]);
-                join(wire.slice(3),.54,brass,.221);
-                trace(wire,(phase-.582)/.4,1.67);
-            }
-            star(49,0,1.24+ease((phase-.73)*3.81)*1.8);
-        }
-        function sheets(t) {
-            const wave=ease(.57+.48*sin(t*.65));
-            const open=.61+.18*wave+.21*hover;
-            pitch=1.138+.042*sin(.48*t)+.157*open;
-            yaw=.491+.127*cos(.386*t)+mouse*.236;
-            for(const i of [-1,1]) for(const j of [-1,1]){
-                const x=i*40,y=j*26;
-                join([axis(x,y,-22.3),axis(x,y,22.3)],.54,sky,.196,[.56,.929]);
-            }
-            thickness.forEach((d,i)=>{
-                const z=(i-2)*open*10.5;
-                const lit=i===1||i===3;
-                const hue=lit?white:brass;
-                onSheet(z-5.63*d,()=>blank(0,0,...outline,.53,bronze,.23));
-                onSheet(z,()=>{
-                    blank(0,0,...outline,.857,hue,.395,.77);
-                    if(i===2) {
-                        for(let j=0;j<5;j++) blank(0,0,39.88-.536*j,24.07-.536*j,4.24-.49*j,.84,brass,.275);
-                        module(-27.8,-2.98,.3,t);
-                    } else {
-                        blank(0,0,39.32,23.51,2.46,.46,hue,.165);
-                    }
-                    if(i===4) {
-                        dial(...pole,13.85,t);
-                        module(-27.8,-2.98,.26,t);
-                    }
-                    if(lit) {
-                        const route=[[-32.8,0],[-6,0],[0,7],[29.81,7]];
-                        join(route,.75,white,.459);
-                        trace(route,(t*.336)%1,2.86);
-                    }
-                });
-                const [x,y]=axis(-40,26,z);
-                join([[-47,y],[x-1,y],[x,y]],.6,hue,.144);
-                bead(-48,y,lit?.993:.616,lit?.96:.73);
+            g.translate(left,0);
+            g.scale(.67,.67);
+            onSheet(-face,()=>blank(0,0,...body,.5,bronze,.34,1));
+            onSheet(face,()=>{
+                blank(0,0,...body,1,white,.4,1);
+                blank(0,0,...inner,.5,brass,.2);
+                if(phone) join([[-3.4,-27.6],[3.4,-27.6]],.85,brass,1.3);
+                else module(-27.8,-2.98,.24);
+                draw();
             });
+            g.restore();
+            return at;
+        }
+        function reader(x,y,lit) {
+            blank(x,y,10,15.5,2.2,.85,brass,.34,.9);
+            star(x,y,1.2+2.3*lit,.3+.7*lit);
+            name('Reader',x,y-17.8);
+        }
+        // The star crosses. The number stays in the phone, and the line kept
+        // for it at the reader stays empty.
+        function proof(t) {
+            const u=t%5.2,sun=[0,-6.4];
+            const at=held(()=>{
+                dial(...sun,11.6,t);
+                for(let k=0;k<12;k++) {
+                    const x=-11.3+k*1.7+(k>>2)*2;
+                    join([[x,16.4],[x,20.4]],.8,bronze,.7);
+                }
+            },true);
+            const p=at(...sun),route=[p,[12,p[1]],[16,0],[33,0]];
+            name('Credential ID',at(16.4,20.6)[0]+3.4,at(0,20.6)[1],'left');
+            join(route,.85,brass,.27);
+            star(...p,2,.9);
+            trace(route,(u-.5)/1.3,1.7);
+            const seen=quiet.matches?1:ease((u-1.8)/.3)*(1-ease((u-4.6)/.6));
+            answered=max(answered,seen);
+            reader(43,0,.45*answered+.55*seen);
+            join([[36.5,10],[49.5,10]],.7,brass,.3,[1.1,.9]);
+            name('Proof',25,-6.4);
+        }
+        // One card, two signatures, and the same check answers both.
+        function pair(t) {
+            const u=t%6.4;
+            const at=held(()=>{
+                for(const [k,y] of [-10,11].entries()) {
+                    join([[-12,y+6.4],[34,y+6.4]],.45,bronze,.2);
+                    g.save();
+                    g.translate(0,y);
+                    g.globalAlpha=1;
+                    g.strokeStyle=k?white:bronze;
+                    g.lineWidth=k?.74:.66;
+                    g.stroke(hands[k]);
+                    g.restore();
+                }
+            });
+            let seen=0;
+            for(const [k,y] of [-10,11].entries()) {
+                const route=[at(34,y),[16,k?8:-8],[21,k?3:-3],[33,k?3:-3]];
+                join(route,k?.95:.8,k?brass:bronze,.3);
+                trace(route,(u-.4-k*2.6)/1.1,1.5,k?1:.75);
+                const rise=u-1.5-k*2.6;
+                seen=max(seen,ease(rise/.2)*(1-ease((rise-1.5)/.7)));
+            }
+            answered=max(answered,seen);
+            reader(43,0,quiet.matches?1:.45*answered+.55*seen);
+            name('Old',17,-11.2,'left');
+            name('New',17,14.2,'left');
+        }
+        // Two PINs go in and the same light comes out. The signal goes
+        // back to the left, and the reader never has it.
+        function duress(t) {
+            if(quiet.matches) {row=1;began=0;}
+            else if(t-began>4.6) {row=1-row;began=t;}
+            const u=t-began;
+            const step=(from,to)=>ease((u-from)/(to-from));
+            const fade=1-step(3.9,4.5);
+            const mid=-7.5,card=1.5;
+            const back=[[card,mid+10.8],[card,29],[-28,29]],out=[[card+17.1,mid],[31,mid]];
+            join(back,.8,brass,.28,[1.1,.8]);
+            join(out,.9,brass,.28);
+            for(const r of [0,1]) {
+                const y=r?5:-20,mine=r===row;
+                const route=[[-28,y],[-22.5,y],[-19.5,mid+(y-mid)*.3],[card-17.1,mid+(y-mid)*.3]];
+                blank(-41,y,13,5.2,1.6,mine?1:.62,mine?white:brass,.32,.9);
+                for(let k=0;k<4;k++) {
+                    const x=-49.6+k*5.7;
+                    // An empty place is unlit brass, one line and a half wide.
+                    arc(x,y,1.3,1,mine?brass:'#996c35',max(.25,162.9/wide));
+                    if(mine) bead(x,y,1.05,step(k*.11,k*.11+.09)*fade);
+                }
+                join(route,mine?.9:.55,brass,.28);
+                if(mine) trace(route,(u-.48)/.32,1.5);
+            }
+            // The card itself, no larger than it is beside a reader.
+            g.save();
+            g.translate(card,mid);
+            g.scale(.4,.4);
+            blank(0,0,...outline,1,white,.8,1);
+            module(-27.8,-2.98,.24,step(.72,.8)*(1-step(.86,1.3)));
+            rose(...pole,13.4);
+            g.restore();
+            trace(out,(u-.8)/.24,1.5);
+            answered=max(answered,step(1,1.18));
+            const lit=.45*answered+.55*step(1,1.18)*fade;
+            const glow=g.createRadialGradient(41,mid,8,41,mid,19.5);
+            glow.addColorStop(0,'#f7a248');
+            glow.addColorStop(1,'#ce6d1c00');
+            g.globalAlpha=.2*lit;
+            g.fillStyle=glow;
+            g.fillRect(21,mid-20,40,40);
+            reader(41,mid,lit);
+            blank(-41,29,13,4.4,1.6,.7,bronze,.3,.9);
+            if(row) {
+                trace(back,(u-.84)/.6,.9);
+                kept=max(kept,step(1.4,1.7));
+            }
+            if(kept) star(-41,29,1.5,kept*(row?.45+.55*step(1.4,1.7):1-.55*step(0,.5)));
+            name('PIN',-54,-27.4,'left');
+            name('Second PIN',-54,-2.4,'left');
+            name('Duress signal',-54,22.4,'left');
         }
         function render(now) {
             raf=0;
@@ -265,33 +314,34 @@
             const dt=min(.052,(now-prior)*.001);
             prior=now;
             if(!quiet.matches) time+=dt;
-            const share=window.PolarisGL?.share()||1;
-            if(dirty||share!==portion) {
-                portion=share;
+            if(dirty) {
                 const rect=figure.getBoundingClientRect();
-                const dpi=share*min(2.5,max(1.5,devicePixelRatio));
-                width=canvas.width=Math.ceil(rect.width*dpi);
+                wide=rect.width;
+                // Lines and names: these three small sheets are never drawn coarser.
+                const dpi=min(3,max(1.5,devicePixelRatio));
+                // The light round the reader goes past the edge of the figure.
+                width=canvas.width=Math.ceil(rect.width*1.06*dpi);
                 height=canvas.height=Math.ceil(rect.height*dpi);
                 dirty=false;
             }
             if(!width||!height) return;
-            const w=120;
-            const h=76;
-            const scale=min(width/w,height/h);
+            const scale=width/1.06/108.6;
+            // The names never go under fourteen pixels.
+            letter=min(52,max(24,140*108.6/wide));
             g.resetTransform();
             g.clearRect(0,0,width,height);
-            g.translate(width*.5,height*.5);
+            // The first line drawn stands on the left line of the page.
+            g.translate(54.2*scale,number?height*.5:max(30.6,27.8+.075*letter)*scale);
             g.scale(scale,scale);
             g.lineCap='round';g.lineJoin='round';
-            const t=quiet.matches?[1.19,1.57,1.71][number]:time;
+            const t=quiet.matches?1.9:time;
             const force=quiet.matches?0:target;
             const shift=force-hover;
             const a=velocity-9*shift;
             hover=force+(-shift+dt*a)*Math.exp(-9*dt);
             velocity=(velocity-9*dt*a)*Math.exp(-9*dt);
             mouse+=(display-mouse)*(1-Math.exp(-dt*5.9));
-            guides();
-            [proof,duress,sheets][number](t);
+            [duress,proof,pair][number](t);
             if(!figure.classList.contains('engraved')) figure.classList.add('engraved');
             if(!quiet.matches) raf=requestAnimationFrame(render);
         }
@@ -304,9 +354,24 @@
             prior=performance.now();
             request();
         }
-        if(window.PolarisGL)window.PolarisGL.observe(figure,show);
-        else show(true);
+        if(window.PolarisGL) {
+            window.PolarisGL.observe(figure,show);
+            window.PolarisGL.leave([figure],()=>{
+                figure.classList.remove('engraved');
+                canvas.width=canvas.height=1;
+                dirty=true;
+            });
+        } else show(true);
         new ResizeObserver(()=>{dirty=true;request();}).observe(figure);
+        // Each drawing begins when it can be seen: left to right in a
+        // row, at once in a column.
+        const first=new IntersectionObserver(entries=>{
+            if(!entries.some(e=>e.isIntersecting)) return;
+            first.disconnect();
+            time=plane.previousElementSibling?.offsetTop===plane.offsetTop?-1.5:0;
+            began=kept=answered=0;row=1;
+        },{threshold:.45});
+        first.observe(figure);
         quiet.addEventListener('change',request);
         plane.addEventListener('pointermove',e=>{
             if(e.pointerType!=='mouse'||quiet.matches) return;

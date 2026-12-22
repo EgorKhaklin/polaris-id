@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 // Print the first pose of each drawn scene: the reader, its three lamps
-// unlit, the age dial, its iris shut, the armillary sphere, and the card
+// unlit, without its card and with both of its answers, the age dial, its iris shut and open, the
+// armillary sphere, and the card
 // from its three sides, whole, under the x-ray and taken apart. Each scene
 // takes over from its own print, and the print stays where there is no WebGL.
 // Needs cwebp, playwright and the preview: node stills.cjs http://127.0.0.1:4733/ [name ...]
@@ -13,32 +14,63 @@ const os = require('node:os');
 const path = require('node:path');
 const site = path.resolve(process.env.POLARIS_SITE || path.join(__dirname, '../../site'));
 
-const reader = async () => {
+const reader = async ([progress, refused, lent]) => {
     const canvas = document.getElementById('receiver');
     Object.assign(canvas.style, {width: '680px', height: '500px'});
     if (!await window.polarisReader.prime()) throw Error('Reader unavailable');
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (!window.polarisReader.draw(2, 0, false, true)) throw Error('No exposure');
+    if (lent) window.polarisReader.lend(1);
+    if (!window.polarisReader.draw(2, progress, refused, true)) throw Error('No exposure');
     return [canvas.width, canvas.height, canvas.toDataURL('image/png').split(',')[1]];
 };
-// The class arrives with the first drawing, before the browser shows it.
-const dial = () => new Promise(resolve => {
+// The hand is sent to a step and drawn once it has come to rest there. The
+// picture is read right after a drawing, before the browser shows it.
+const dial = step => new Promise(resolve => {
     const face = document.querySelector('.iris'), canvas = face.querySelector('canvas');
     Object.assign(face.style, {width: '448px', height: '448px'});
+    // A busy machine is given fewer pixels. The print always gets them all.
+    window.PolarisGL.share = () => 1;
     new MutationObserver((_, watch) => {
         if (!face.classList.contains('polished')) return;
         watch.disconnect();
-        resolve([canvas.width, canvas.height, canvas.toDataURL('image/png').split(',')[1]]);
+        document.querySelectorAll('.disclosures button')[step].click();
+        const until = performance.now() + 2600;
+        requestAnimationFrame(function wait(now) {
+            if (now < until) return void requestAnimationFrame(wait);
+            resolve([canvas.width, canvas.height, canvas.toDataURL('image/png').split(',')[1]]);
+        });
     }).observe(face, {attributeFilter: ['class']});
     face.scrollIntoView({block: 'center'});
 });
 const sphere = async () => {
     const canvas = document.getElementById('armillary');
-    Object.assign(canvas.style, {width: '540px', height: '540px'});
+    Object.assign(canvas.style, {width: '756px', height: '713px'});
     if (!await window.polarisSphere.prime()) throw Error('Sphere unavailable');
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     if (!window.polarisSphere.draw(0)) throw Error('No exposure');
-    return [canvas.width, canvas.height, canvas.toDataURL('image/png').split(',')[1]];
+    // The light on the floor adds to what is under it. Seen over black and over
+    // white, it gives a print with enough body to keep its color.
+    const w = canvas.width, h = canvas.height;
+    const [dark, light] = ['#000', '#fff'].map(ground => {
+        const board = document.createElement('canvas');
+        board.width = w; board.height = h;
+        const pen = board.getContext('2d');
+        pen.fillStyle = ground;
+        pen.fillRect(0, 0, w, h);
+        window.polarisSphere.draw(0);
+        pen.drawImage(canvas, 0, 0);
+        return pen.getImageData(0, 0, w, h);
+    });
+    const board = document.createElement('canvas');
+    board.width = w; board.height = h;
+    for (let i = 0; i < dark.data.length; i += 4) {
+        const [r, g, b] = dark.data.subarray(i, i + 3);
+        const body = Math.max(255 - light.data[i + 2] + b, Math.min(255, 1.6 * Math.max(r, g, b)));
+        for (let c = 0; c < 3; c++) dark.data[i + c] = body ? Math.min(255, dark.data[i + c] * 255 / body) : 0;
+        dark.data[i + 3] = body;
+    }
+    board.getContext('2d').putImageData(dark, 0, 0);
+    return [w, h, board.toDataURL('image/png').split(',')[1]];
 };
 // The room on the home page: one side of the card at rest, without the
 // drift, plain or with the glass opened over all of it.
@@ -66,13 +98,29 @@ const side = async ([view, inside]) => {
         box: [Math.min(...u), Math.max(...u), Math.min(...v), Math.max(...v)], samples
     }];
 };
+// The three drawings as they are when they come into view, before the first light moves.
+const drawing = number => new Promise(resolve => {
+    const figure = document.querySelectorAll('.caps figure')[number];
+    document.fonts.ready.then(() => {
+        Object.assign(figure.style, {width: '640px', height: '418px'});
+        new MutationObserver((_, watch) => {
+            if (!figure.classList.contains('engraved')) return;
+            watch.disconnect();
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                const canvas = figure.querySelector('canvas');
+                resolve([canvas.width, canvas.height, canvas.toDataURL('image/png').split(',')[1]]);
+            }));
+        }).observe(figure, {attributeFilter: ['class']});
+        figure.scrollIntoView({block: 'center', behavior: 'instant'});
+    });
+});
 const apart = async () => {
     const canvas = document.getElementById('laminate'), holder = canvas.parentElement;
     Object.assign(holder.style, {position: 'fixed', inset: '0 auto auto 0', width: '1536px', height: '864px',
         translate: 'none', transform: 'none', aspectRatio: 'auto'});
     if (!await window.polarisCard.prime()) throw Error('Card unavailable');
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (!window.polarisCard.draw({time: 0, amount: 1, spin: 1, zoom: 1.12})) throw Error('No exposure');
+    if (!window.polarisCard.draw({time: 0, amount: 1, spin: 1, zoom: 1.12, tilt: .11})) throw Error('No exposure');
     // Its place on the page is beside the words. The print is centered.
     const board = document.createElement('canvas'), w = board.width = canvas.width, h = board.height = canvas.height;
     const pen = board.getContext('2d');
@@ -107,9 +155,14 @@ function plane(samples) {
 const three = [1600, 2560, 3840], card = (view, inside, name) => ({name, expose: side, with: [view, inside],
     out: three.map(w => [`card/${name}-${w}.webp`, w, inside ? 58 : 66]), room: true});
 const work = [
-    {name: 'reader', anchor: '#reader', expose: reader, size: [1360, 1000], out: [['card/reader.webp', 1360, 82]]},
-    {name: 'dial', expose: dial, size: [896, 896], out: [['card/dial.webp', 720, 72]]},
-    {name: 'sphere', anchor: '#what-we-do', expose: sphere, out: [['card/sphere.webp', 864, 78]]},
+    {name: 'reader', anchor: '#reader', expose: reader, with: [0, false], size: [1360, 1000], out: [['card/reader.webp', 1360, 82]]},
+    {name: 'reader-bare', anchor: '#reader', expose: reader, with: [0, false, true], size: [1360, 1000], out: [['card/reader-bare.webp', 1360, 82]]},
+    {name: 'reader-rest', anchor: '#reader', expose: reader, with: [8, false], size: [1360, 1000], out: [['card/reader-rest.webp', 1360, 82]]},
+    {name: 'reader-refused', anchor: '#reader', expose: reader, with: [8, true], size: [1360, 1000], out: [['card/reader-refused.webp', 1360, 82]]},
+    {name: 'dial', expose: dial, with: 3, size: [896, 896], out: [['card/dial.webp', 720, 72]]},
+    {name: 'dial-open', expose: dial, with: 0, size: [896, 896], out: [['card/dial-open.webp', 720, 72]]},
+    {name: 'sphere', anchor: '#what-we-do', expose: sphere, out: [['card/sphere.webp', 1008, 78]]},
+    ...['duress', 'proof', 'sheets'].map((name, i) => ({name: `drawing-${name}`, expose: drawing, with: i, out: [[`card/drawing-${name}.webp`, 960, 74]]})),
     card(0, false, 'hero-still'), card(0, true, 'xray-still'),
     card(1, false, 'view-back-hero'), card(1, true, 'view-back-xray'),
     card(2, false, 'view-macro-hero'), card(2, true, 'view-macro-xray'),

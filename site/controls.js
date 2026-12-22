@@ -78,7 +78,7 @@
         s.top=top;
         if(!frame)frame=requestAnimationFrame(tick);
     }
-    const buttons=document.querySelectorAll('.btn,.copy,.seg button,.scenarios button,.menu-btn,.menu-close,.pager-btn,#enter');
+    const buttons=document.querySelectorAll('.btn,.copy,.seg button,.menu-btn,.menu-close,.pager-btn,#enter');
     for(const node of buttons) {
         let hovering=false;
         const move=e=>{
@@ -115,6 +115,8 @@
         function trace() {
             const link=focused||pointed||links.find(el=>el.hasAttribute('aria-current'));
             if(link&&centres.has(link))marker.style.setProperty('--north',centres.get(link)+'px');
+            // A dark star takes its place first. Only a lit one glides.
+            if(link&&!marker.classList.contains('guiding'))void marker.offsetWidth;
             marker.classList.toggle('guiding',!!link);
         }
         const measure=new ResizeObserver(()=>{
@@ -200,7 +202,7 @@
         measure();
     }
     if(window.ResizeObserver&&window.MutationObserver&&CSS.supports('clip-path','inset(0)')) {
-        document.querySelectorAll('.seg,.scenarios').forEach(selector);
+        document.querySelectorAll('.seg').forEach(selector);
     }
 
     // Where the browser can interpolate ::details-content, let the

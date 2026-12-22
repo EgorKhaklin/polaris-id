@@ -6,9 +6,9 @@
 // so a two-byte probe never needs to buffer a whole film to find its size.
 const lengths = new Map([
   ["/threshold.mp3", 1277805],
-  ["/vigil.mp3", 1582125],
-  ["/film/compact/passage-tall.mp4", 9921334],
-  ["/film/compact/passage-wide.mp4", 14836568],
+  ["/vigil.mp3", 2218989],
+  ["/film/compact/passage-tall.mp4", 6897820],
+  ["/film/compact/passage-wide.mp4", 10364011],
 ]);
 
 // Workers Static Assets can return the whole file for a range request.

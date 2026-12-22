@@ -4,6 +4,8 @@
 // by DEVNOTES/courtyard/letters.py. Keep the original SVG as the unlit impression.
 (() => {
     'use strict';
+    // The gold flecks that rise from the brass. False leaves the letters plain.
+    const sparks=true;
     const word=document.getElementById('foot-word');
     const quiet=matchMedia('(prefers-reduced-motion: reduce)');
     if(!word || !window.PolarisGL || location.protocol==='file:')return;
@@ -53,6 +55,7 @@
         uniform vec4 lamp;
         uniform vec2 light;
         uniform float time;
+        uniform vec2 star;
         uniform sampler2D leaf;
         // Reflections from cool paired high windows, a band of warm
         // candles, and the much larger clerestory opposite the letters.
@@ -75,7 +78,11 @@
             vec4 fine=texture2D(leaf,mark*vec2(.0061,.041));
             vec4 brushed=texture2D(leaf,(mark.yx+vec2(mark.x*.078,0.))*vec2(.014,.00039));
             vec3 V=normalize(vec3(307.1,50.,1366.)-world);
-            vec3 sky=normalize(vec3(-.51,-.69,.83));
+            // Under the pole star the light comes from where it hangs, and
+            // reaches the letters far from it, and their feet, less.
+            vec3 sky=normalize(mix(vec3(-.51,-.69,.83),vec3((star.x-mark.x)*.0042,-.86,.6),star.y));
+            float reach=mix(1.,(.68+.34*exp(-pow((mark.x-star.x)/215.,2.)))*(1.-.35*smoothstep(-2.,104.,mark.y)),star.y);
+            float upper=mix(1.,1.-smoothstep(44.,72.,mark.y),star.y);
             vec3 fire=normalize(vec3(.67,1.,.14));
             vec2 delta=lamp.xy-world.xy;
             float spot=lamp.z*exp(-dot(delta,delta)*.00031);
@@ -113,10 +120,10 @@
             float glancing=exp(-abs(strip+.084)*15.)+.52*exp(-abs(strip-.41)*31.);
             float dark=exp(-abs(strip-.088)*8.)+.41*exp(-abs(strip+.34)*11.);
             vec3 base=brass*(.142+.424*front+.334*bevel+.113*arc-.231*dark);
-            base+=glancing*vec3(.293,.237,.163)*front;
+            base+=glancing*vec3(.293,.237,.163)*front*upper;
             vec3 environment=gallery(R,mark,.61+.59*tarnish);
             vec3 color=base+environment*(.68+.21*raised);
-            color*=.918+.131*front;
+            color*=(.918+.131*front)*reach;
             color+=vec3(1.,.788,.443)*(.061*scratch-.14*etch);
             float edge=sin(3.14159*front);
             color+=vec3(.465,.457,.397)*edge*smoothstep(.32,.89,bevel);
@@ -124,7 +131,9 @@
             color+=vec3(1.,.829,.611)*spot*(hot*.24+glint*.36)*(.78+.47*fine.x);
             color+=vec3(.542,.619,.807)*raised*.32;
             float beam=mark.x+.34*mark.y-light.x;
-            color+=vec3(1.,.841,.561)*exp(-abs(beam)*.028)*(.267+.092*tooth.r);
+            color+=vec3(1.,.841,.561)*exp(-abs(beam)*.028)*(.267+.092*tooth.r)*reach*upper;
+            float under=star.y*exp(-pow((mark.x-star.x)/150.,2.));
+            color+=vec3(1.,.87,.64)*under*(.2*(1.-smoothstep(-6.,58.,mark.y))+.5*max(0.,-N.y));
             float flicker=.54*sin(time*1.97+mark.x*.039)+.42*sin(time*2.96+mark.x*.074);
             color+=vec3(.045,.026,.009)*flicker*(.2+.8*smoothstep(55.,112.,mark.y));
             color=clamp(color,0.,1.6);
@@ -137,6 +146,7 @@
         uniform sampler2D mask;
         uniform vec2 gate;
         uniform vec4 lamp;
+        uniform vec2 star;
         varying vec2 st;
         float blur(vec2 at,vec2 d) {
             vec2 e=vec2(-d.y,d.x);
@@ -155,6 +165,16 @@
             float alpha=edge*(.39*close+.27*far);
             vec3 light=vec3(.364,.181,.043)*edge*heat*(.148+.23*far);
             gl_FragColor=vec4(light,alpha+.16*heat*edge);
+            // On the wet stone of the cloister the brass shows again below,
+            // broken by the joints and weaker the further down.
+            float depth=point.y-101.;
+            if(star.y>.0&&depth>0.) {
+                float ripple=sin(point.y*1.7+3.*sin(point.x*.021))+.6*sin(point.y*.71-point.x*.043);
+                vec2 twin=vec2(point.x+ripple*(.5+.05*depth),101.-1.9*depth);
+                float brass=blur((twin-vec2(307.1,50.))*vec2(1.,-1.)/gate+.5,vec2(1.6,.9+.09*depth)/gate);
+                float wet=.55+.45*sin(point.x*.037+1.3)*sin(point.y*.19+point.x*.011);
+                gl_FragColor.rgb+=vec3(.50,.335,.158)*brass*wet*edge*.46*exp(-depth*.062);
+            }
         }
     `;
     const particle=axes+`
@@ -239,7 +259,7 @@
             for(let j=0;j<state.length;j+=4) {
                 const seed=origin[j+3],x=origin[j],y=origin[j+1];
                 const dx=x-cursor.x,dy=y-cursor.y,d=dx*dx+dy*dy;
-                const local=d<7900?cursor.lux*exp(-d/1615):0;
+                const local=d<7900&&seed>.66?cursor.lux*exp(-d/1615):0;
                 const dist=beam-x-.34*y;
                 const wave=Math.abs(dist)<86 && seed>.723?.39*exp(-.001*dist*dist):0;
                 const lift=(local*(.56+.85*cursor.push)+wave);
@@ -372,14 +392,15 @@
             gl.viewport(0,0,width,rows);
             gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
             gl.useProgram(blur.object);
-            lamp(blur.u);screen.bind();gl.drawArrays(gl.TRIANGLES,0,screen.count);
+            lamp(blur.u);gl.uniform2fv(blur.u.star,star);screen.bind();gl.drawArrays(gl.TRIANGLES,0,screen.count);
             gl.enable(gl.DEPTH_TEST);
             bind(gold.object,gold.u);
             lamp(gold.u);
             gl.uniform2f(gold.u.light,beam,sin(t*.62));
             gl.uniform1f(gold.u.time,t);
+            gl.uniform2fv(gold.u.star,star);
             draw(gold);
-            if(field.advance(t,dt,beam,cursor)){
+            if(sparks&&field.advance(t,dt,beam,cursor)){
                 moving=true;
                 gl.enable(gl.BLEND);
                 gl.depthMask(false);
@@ -399,6 +420,8 @@
 
     const cursor={x:307,y:50,lux:0,push:0,vx:0,vy:0};
     const lamp={x:307,y:50};
+    // Where the pole star stands over the word, and whether there is one.
+    const pole=document.querySelector('.night #close .polestar'),star=[307,0];
     let pointer=null,down=false,engaged=false,lastSeen=0;
     let tappedUntil=0;
     let active=false,near=false,pending=false,renderer=null,canvas,geometry;
@@ -430,9 +453,16 @@
         if(dirty||share!==portion){
             portion=share;
             const bounds=canvas.getBoundingClientRect();
-            const density=share*min(2.5,devicePixelRatio,3600/max(1,bounds.width));
+            // The letters are the last thing on the page. They stay sharp.
+            const full=min(2.5,devicePixelRatio,3600/max(1,bounds.width));
+            const density=max(share*full,min(1.6,full));
             const x=max(1,Math.round(bounds.width*density)),y=max(1,Math.round(bounds.height*density));
             if(canvas.width!==x||canvas.height!==y){canvas.width=x;canvas.height=y;}
+            if(pole) {
+                const over=pole.getBoundingClientRect();
+                star[0]=(over.left+over.width/2-bounds.left)*span/max(1,bounds.width)-w*padX;
+                star[1]=over.width?1:0;
+            }
             dirty=false;
         }
         const dt=prior?min(.077,max(.001,(now-prior)*.001)):.016;
@@ -499,6 +529,12 @@
         else schedule();
     }
     window.PolarisGL.observe(word,on=>{active=on;refresh();},()=>{near=true;initialise();});
+    window.PolarisGL.leave([word],()=>{
+        if(!renderer) return;
+        word.classList.remove('dusty');
+        canvas.width=canvas.height=1;
+        dirty=true;
+    });
     function reflow(){dirty=true;requested=1;schedule();}
     if(window.ResizeObserver)new ResizeObserver(reflow).observe(word);
     window.addEventListener('resize',reflow);

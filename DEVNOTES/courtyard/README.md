@@ -55,16 +55,69 @@ mkdir -p "$POLARIS_SET/audio"
 
 Listen to `Vigil.flac` and `Threshold.flac` together. Only `vigil.mp3` and
 `threshold.mp3` go in the site directory. The two playback tracks start
-together on Enter. The live score fades after the card lands, so there is
-no audio track in the picture files.
+together on Enter. The live score plays on through the film and fades when it
+ends, so there is no audio track in the picture files.
 
 ## Room and stills
 
+- `wall.py` makes the lit wall behind the dial from `limestone.webp`, with the
+  shadow the dial throws on it. If the dial gets another size inside its
+  canvas, or its light another side, the wall is made again.
+- `air.py` makes the soft copy of a room. It stands behind the sphere,
+  and holds the place of a photograph until that has loaded. Never lay
+  it under a sharp picture that is half faded: every bright edge gets a halo.
+- One scene dissolves into the next. `athena` and `masque-tall` carry their
+  photograph on by 731 rows at each end, so the dissolve takes place in dark
+  stone and wood, clear of the hand, the flame and the mask. The film and the
+  link artwork use `masque`, as it was taken. `floor` is the cloister's own
+  floor: its first 260 rows are the last 260 of `cloister`.
+- `unlit.py` takes the candle's light out of `masque-tall` and leaves the moon's.
+  `airfield.js` lays that over the table until the candle is lit. Make it again
+  whenever `masque-tall` changes.
+- `lamp.py` lights the statue. It gives the stone of `athena` a rough shape,
+  puts out the warm light on it for `athena-dusk`, and carries one lamp past
+  it: `lamp-brow`, `lamp-arm`, `lamp-owl` and `lamp-hand`. The page lays the
+  four over each other as it is scrolled. Without motion it shows `athena`.
 - `altar.py` models the altar in the camera of the nave's photograph.
   `mend.py` sets it in place and redraws the candles that ran together, each
   with one wick and one flame. Keep the list of flames in `site/nave.js` on
   the same wicks. Both run in Blender, and the first lines of each give the
   command.
+- `embers.py` lets the candle gallery behind the reader go out towards its
+  floor, blue first and red last, so no flame ends as a gray spot on stone.
+- `ledge.py` models the stone under the reader, with its candles, in the
+  camera of `site/reader.js`: once as they burn, and once burned low, for a
+  card that is refused. The angles of the reader (`stand`) and the frame of
+  `.ledge` in `site/reader.css` have to agree with it.
+- `charter.py` strikes the owl into the wax of the charter on the rights page,
+  under the light that falls on the photograph.
+- `lancets-dark` and `lancets-lit` are one wall with five windows, before and
+  after their lamps are lit: five columns of 434 pixels, each window in the
+  middle of its own. The two are alike wherever the light does not reach, so a
+  window can be faded by itself.
+- `lancets-glow` is the same wall in the light of all five lamps: its stones,
+  sills and shafts, relit from the five sills. The glass in it is left plain,
+  since the page never shows that part of it.
+- `desk-tall`, `cloister-high` and `ribs-tall` are the desk, the cloister and
+  the vault carried on past the edge of the first photograph, for upright
+  windows and for the walk from one scene into the next.
+- `seal-lit` is the wax seal cut out of `desk-tall` and lit from the candle's
+  side. The contact page lays it over the seal once a message has been sent.
+  Make it again whenever `desk-tall` changes. It has no source of its own.
+- `vault.cjs` paints `ribs-tall` from `ribs`: one lit window, its shaft down to
+  the open card, and the next bay of the ceiling above.
+- `lampout.py` puts out the lamps of the cloister and of its floor, so that the
+  pole star, the snow and one lit arch are the light in the last scene. Its
+  prints are `cloister-night` and `floor-night`. `cloister-high` and `floor` are
+  their originals, with the lamps lit, and no page shows them.
+- `horizon.py` cuts the open sky behind the arch out of the first of them
+  (`sky-edge`), and `site/firmament.js` turns the sky inside that edge. It also
+  cuts the near sill and the wet floor (`sill`, `sill-edge`), which no page
+  shows: at the end the picture holds still and only the name comes up.
+- `trail.py` lays the footprints over the snow, in the perspective of the court.
+  Its line of output is the path `trail` in `site/index.html`.
+- `sparks` at the head of `site/dust.js` is the one switch for the gold flecks
+  on the name.
 - After a change to a photograph in `cathedral/`, `prints.sh` makes its AVIF
   copy, the small print for a quick first exposure and the maps the scenes use.
 - `stills.cjs` prints the first pose of the reader, the age dial, the sphere
@@ -115,3 +168,13 @@ Check 1,896 frames at 60 fps, the first and last shots, the handoff to
 the live room and the transfer size before publishing. The encoder accepts
 `WIDTH`, `CRF` and `PRESET` overrides. Keep the selections in `film.js`
 consistent with the available files.
+
+The site plays a shorter cut of each compact file. `cut.sh` dissolves the moon
+straight into the lit cathedral and leaves out 7.5 seconds between them, so
+1,446 frames remain. `film.js` states the same cut. The score enters 7.5 seconds
+in, and the field recording moves on by as much at the join, so every later cue
+keeps its place in the score. The live courtyard plays the whole walk.
+
+```sh
+sh "$tools/cut.sh" "$POLARIS_SET/film/compact/passage-wide.mp4" site/film/compact/passage-wide.mp4
+```

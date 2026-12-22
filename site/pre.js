@@ -34,6 +34,10 @@
     const automatic = !replay && (!seen || query.has('doors')) &&
         !motion.matches && !location.hash && !navigator.connection?.saveData;
     root.add('js', replay ? 'lock' : 'pre-skip');
+    // Without its main script the page is the plain one, with every word in sight.
+    document.addEventListener('error', event => {
+        if (event.target.matches?.('script[src$="bp.js"]')) root.remove('js', 'lock');
+    }, true);
 
     // Only an explicit screening owns the scroll position and media clock.
     // The short opening cues the room and card when the latch releases.
@@ -67,7 +71,7 @@
             // An early scroll or tap keeps its native effect. Return the
             // controls now and let the last visible wood dissolve over them.
             const portal = document.querySelector('.portal');
-            if (event && /^(pointerdown|wheel|touchstart)$/.test(event.type) &&
+            if (event && /^(pointerdown|wheel|touchstart|keydown)$/.test(event.type) &&
                 portal && root.contains('posed') && !motion.matches && portal.animate) {
                 root.add('opening');
                 const dissolve = portal.animate([{ opacity: 1 }, { opacity: 0 }], {
@@ -139,6 +143,11 @@
         };
         motion.addEventListener('change', decline);
         document.addEventListener('plr-settled', () => motion.removeEventListener('change', decline), { once: true });
+        // Once it has been seen or left, a refresh returns to the page.
+        document.addEventListener('plr-settled', () => {
+            query.delete('intro');
+            history.replaceState(history.state, '', location.pathname + (query.size ? '?' + query : '') + location.hash);
+        }, { once: true });
         // This starts from bp.js after the shared scene and interactive
         // instruments exist. Preload in parallel and execute in script order.
         const files = ['film', 'beeswax', 'keeper', 'candle', 'flight', 'stride', 'score', 'overture', 'concert'];

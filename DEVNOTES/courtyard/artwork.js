@@ -8,6 +8,7 @@
         polaris:{room:'basilica',title:'Proof over trust.',label:'Home',focus:[.5,.49]},
         contact:{room:'desk',title:'Write to us.',label:'Contact',focus:[.286,.676]},
         privacy:{room:'masque',title:'Privacy notice.',label:'Privacy',focus:[.692,.57]},
+        rights:{room:'archive',title:'Rights and licenses.',label:'Rights',focus:[.75,.68]},
         missing:{room:'west-tower',title:'Off course.',label:'404',focus:[.321,.406]}
     };
     const sources={mark:'mark.webp',name:'wordmark.svg',needle:'cathedral/compass.svg'};
@@ -56,7 +57,9 @@
         const top=(h-row)*.5;
         const centreX=side?w*.695:w*.5;
         const x=bound(centreX-W*fx,left+region-W,left)+w*shift;
-        const y=bound(h*(id==='contact'?.61:.5)-H*fy,top+row-H,top);
+        // The owl in the wax stands above the title, not behind it.
+        const lift=id==='rights'&&centerSafe?h*.2:0;
+        const y=bound(h*(id==='contact'?.61:.5)-H*fy,top+row-H,top)-lift;
         c.fillStyle='#06080c';
         c.fillRect(0,0,w,h);
         c.save();
@@ -71,6 +74,10 @@
                 [(end-fade)/w,'#06080c00'],[end/w,end<w?'#06080c':'#06080c00']
             ]);
             c.fillRect(0,0,w,h);
+        }
+        if(lift){
+            c.fillStyle=gradient(c,0,y+H-h*.2,0,y+H,[[0,'#06080c00'],[.86,'#06080c'],[1,'#06080c']]);
+            c.fillRect(0,y+H-h*.2,w,h);
         }
         const long=h>row;
         if(long) {

@@ -37,7 +37,7 @@
     --paper-ink: #15120d;
     --paper-ink-2: #5d5547;
     --paper-line: rgba(21, 18, 13, 0.2);
-    --gutter: 1.75rem;
+    --gutter: max(1.75rem,6vw);
     --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
     --ease-io: cubic-bezier(0.65, 0, 0.35, 1);
     --dur-base: 0.45s;
@@ -52,7 +52,6 @@
 html {
     font-size: clamp(14px, 4.26667vw, 18px);
     background: var(--nave-ground);
-    scrollbar-color: var(--nave-line-strong) var(--nave-ground);
     -webkit-text-size-adjust: 100%;
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -68,7 +67,7 @@ body {
     margin: 0;
     background: var(--nave-ground);
     color: var(--nave-ink);
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-size: 0.68rem;
     line-height: 1.55;
     letter-spacing: 0.06em;
@@ -81,6 +80,7 @@ body {
 a { color: inherit; }
 a:focus-visible, button:focus-visible, summary:focus-visible { outline: 1px solid var(--gold); outline-offset: 0.25rem; }
 img, canvas, svg { display: block; }
+canvas[hidden] { display: none; }
 p { margin: 0; }
 button { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 
@@ -91,10 +91,11 @@ html.lock, html.lock body { overflow: hidden; }
 html.js { scrollbar-gutter: stable; }
 
 /* Words that rise into place, one after another. */
-.w { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: 0.1em; margin-bottom: -0.1em; }
+.w { display: inline-block; vertical-align: top; padding-bottom: 0.1em; margin-bottom: -0.1em; }
+.hero .w { overflow: hidden; }
 .w > span { display: inline-block; }
-html.js .w > span { translate: 0 108%; transition: translate 1.15s var(--ease-out); }
-html.js .in .w > span, html.js .in.w > span { translate: 0 0; }
+html.js .w > span { opacity: 0; translate: 0 .3em; transition: opacity .7s var(--ease-out), translate .9s var(--ease-out); }
+html.js .in .w > span, html.js .in.w > span { opacity: 1; translate: 0 0; }
 html.js [data-r]:not([data-split]) { opacity: 0; translate: 0 1.6rem; transition: opacity 0.9s var(--ease-out), translate 1.1s var(--ease-out); }
 html.js [data-r].in { opacity: 1; translate: 0 0; }
 /* A line waits unseen until its words are set. It is never shown, taken back and shown again. */
@@ -102,7 +103,9 @@ html.js:not(.again) [data-split]:not([data-r], .hero *) { visibility: hidden; }
 html.js.again .w > span, html.js.again [data-r]:not([data-split]) { opacity: 1; translate: none; transition: none; }
 html.js .unread, html.js .unread .w > span { transition: none !important; }
 
+.tag, .callout .code, .band-cap, .seg button, .pager-n { font-family: var(--font-display); font-weight: 600; }
 .tag { font-size: 0.68rem; letter-spacing: 0.1em; }
+h2.tag { margin: 0; }
 
 /* The opening is a pair of solid inward hinges and one slow move through
    them. A longer apparent lens keeps the top and bottom rails outside
@@ -445,19 +448,11 @@ html.menu-open,html.menu-open body { overflow: hidden; }
 html.menu-open .menu { visibility: visible; pointer-events: auto; opacity: 1; transition: opacity .58s ease; }
 .menu > .shot { transform: scale(1.12); transition: transform 1.5s cubic-bezier(.21,.52,.16,1); }
 html.menu-open .menu > .shot { transform: none; }
-.menu nav,.menu .menu-close,.menu-seal { width: min(100%,31rem); flex: none; }
-.menu-seal {
-    height: clamp(54px,9svh,102px);
-    background: url("cathedral/compass.svg") center / contain no-repeat;
-    margin-top: auto;
-    rotate: -40deg;
-    transition: rotate 1.45s var(--ease-out);
-}
-html.menu-open .menu-seal { rotate: 0deg; }
+.menu nav,.menu .menu-close { width: min(100%,31rem); flex: none; }
 .menu nav {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    margin-bottom: auto;
+    margin-block: auto;
     text-shadow: 0 2px 7px #020304;
 }
 .menu nav a {
@@ -481,19 +476,11 @@ html.menu-open .menu-seal { rotate: 0deg; }
     letter-spacing: -.025em;
     color: var(--nave-ink);
 }
-.menu nav a:nth-child(n+5) { padding-left: min(9.8vw,61px); }
 .menu nav a:nth-child(2) { --delay: .145s; }
 .menu nav a:nth-child(3) { --delay: .20s; }
 .menu nav a:nth-child(4) { --delay: .255s; }
 .menu nav a:nth-child(n+5) { --delay: .31s; }
 .menu nav a:nth-child(n+7) { --delay: .365s; }
-.menu nav i {
-    width: min(9.8vw,61px);
-    color: #d5af78;
-    font-size: .58em;
-    font-style: normal;
-    letter-spacing: .01em;
-}
 .menu nav a:is(.on,:hover,:focus-visible) { color: #ffe2a9; text-shadow: 0 0 .64em #eda04594; }
 .menu nav .on::after {
     content: "";
@@ -513,10 +500,9 @@ html.menu-open .menu nav a {
     transition-duration: .57s,.94s,.36s,.36s;
 }
 @media(max-height:530px) and (orientation:landscape) {
-    .menu-seal { display: none; }
     .menu { padding-block: max(12px,env(safe-area-inset-top)) max(11px,env(safe-area-inset-bottom)); gap: 1rem; }
     .menu nav {
-        width: min(95%,52rem);
+        width: 100%;
         margin-block: auto;
         grid-template-columns: 1.15fr .85fr;
         grid-template-rows: repeat(4,1fr);
@@ -528,8 +514,7 @@ html.menu-open .menu nav a {
         font-size: clamp(17px,3.74vw,28px);
         min-height: max(44px,13svh);
     }
-    .menu nav a:nth-child(n+5) { padding-left: .5rem; font-size: clamp(15px,3.2vw,22px); }
-    .menu nav i { width: 5vw; }
+    .menu nav a:nth-child(n+5) { font-size: clamp(15px,3.2vw,22px); }
     .menu .menu-close { width: min(45%,22rem); min-height: 44px; }
 }
 
@@ -559,35 +544,7 @@ html.menu-open .menu nav a {
 .stage-xray { z-index: 2; opacity: 0; clip-path: circle(0 at 40% 47%); transition: opacity 0.55s var(--ease-io); }
 .stage-xray.on { opacity: 1; }
 html.js .hero:not(.shown) .stage-still { opacity: 0; }
-/* The second line ends level with the first. The compass moves with the card. */
 .h1-l { display: block; white-space: nowrap; }
-.h1-l2 { display: flex; align-items: flex-start; gap: 0.2em; }
-.h1-mark { flex: 1 1 0; min-width: 0.9em; }
-.h1-mark > span { display: block; }
-.bearing {
-    display: flex;
-    align-items: center;
-    gap: .085em;
-    height: .91em;
-    margin-left: .04em;
-}
-.bearing::before,.bearing::after {
-    content: "";
-    flex: 1;
-    height: .14em;
-    background: linear-gradient(90deg,#9c672d,#ffe5a9,#b68441);
-    clip-path: polygon(0 50%,9% 0,18% 44%,88% 44%,100% 50%,88% 56%,18% 56%,9% 100%);
-}
-.bearing::after { transform: scaleX(-1); }
-.bearing i {
-    width: .87em;
-    aspect-ratio: 1;
-    background: url("cathedral/compass.svg") center / contain no-repeat;
-    rotate: var(--bearing,0deg);
-    filter: drop-shadow(0 0 .09em #ed9e4652);
-    transition: rotate 1.55s cubic-bezier(.29,.04,.13,1),filter .94s;
-}
-.inside .bearing i { filter: drop-shadow(0 0 .09em #9dc8ff78) saturate(.5); }
 
 .what, .built, .how, .why { position: relative; }
 
@@ -619,30 +576,8 @@ html.js .hero:not(.live) .lens, .hero.away .lens, .hero.inside .lens { pointer-e
     animation: lens-scan 4.9s var(--ease-io) infinite;
     pointer-events: none;
 }
-.hero:not(:has(.shot.running)) .lens::after { animation-play-state: paused; }
+.hero:not(.chase) .lens::after, .hero.unseen .lens::after { animation-play-state: paused; }
 @keyframes lens-scan { to { transform: rotate(360deg); } }
-/* where on the card the reticle is, in millimeters from the corner of the side shown */
-.lens-read {
-    position: absolute;
-    left: 50%;
-    bottom: calc(100% + 1.05rem);
-    translate: -50% 0;
-    font-weight: 400;
-    font-size: max(0.5rem, 9.5px);
-    letter-spacing: 0.1em;
-    text-transform: none;
-    white-space: pre;
-    color: var(--gold);
-    opacity: 0.8;
-    pointer-events: none;
-}
-.lens i { position: absolute; background: var(--gold); }
-.lens i:nth-child(1), .lens i:nth-child(2) { left: 50%; width: 1px; height: 0.55rem; }
-.lens i:nth-child(1) { top: -0.75rem; }
-.lens i:nth-child(2) { bottom: -0.75rem; }
-.lens i:nth-child(3), .lens i:nth-child(4) { top: 50%; height: 1px; width: 0.55rem; }
-.lens i:nth-child(3) { left: -0.75rem; }
-.lens i:nth-child(4) { right: -0.75rem; }
 .hero-shade {
     position: absolute;
     inset: 0;
@@ -651,22 +586,19 @@ html.js .hero:not(.live) .lens, .hero.away .lens, .hero.inside .lens { pointer-e
         linear-gradient(to bottom, rgba(0, 0, 0, 0.6), transparent 24%);
     pointer-events: none;
 }
-.wire { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.wire line { stroke: var(--gold); stroke-width: 1; opacity: 0.75; }
-.wire circle { fill: var(--gold); }
 .callout { position: absolute; left: var(--gutter); top: max(23%, 7.9rem); width: 15.5rem; }
 .callout-item { display: none; }
 .callout-item.on { display: block; }
 .callout .code { color: var(--gold); }
 .callout .name { margin: 0.5rem 0 0.45rem; font-family: var(--font-display); font-weight: 600; font-size: 1.3rem; line-height: 1.05; letter-spacing: 0; }
 .callout .line { color: var(--nave-ink-2); }
-html.js .lens, html.js .wire, html.js .callout, html.js .seg, html.js .seg-tag { opacity: 0; transition: opacity 0.7s var(--ease-out); }
-html.js .hero.live .lens, html.js .hero.live .wire, html.js .hero.live .callout, html.js .hero.live .seg, html.js .hero.live .seg-tag { opacity: 1; }
-html.js .hero.away .lens, html.js .hero.away .wire, html.js .hero.inside .lens, html.js .hero.inside .wire { opacity: 0; }
+html.js .lens, html.js .callout, html.js .seg { opacity: 0; transition: opacity 0.7s var(--ease-out); }
+html.js .hero.live .lens, html.js .hero.live .callout, html.js .hero.live .seg { opacity: 1; }
+html.js .hero.away .lens, html.js .hero.inside .lens { opacity: 0; }
 .h1 {
     position: absolute;
     left: var(--gutter);
-    bottom: 1.5rem;
+    bottom: 4.65rem;
     display: grid;
     width: max-content;
     max-width: calc(100vw - 2 * var(--gutter));
@@ -678,13 +610,12 @@ html.js .hero.away .lens, html.js .hero.away .wire, html.js .hero.inside .lens, 
     letter-spacing: -0.02em;
     will-change: transform;
 }
-.seg { position: absolute; right: var(--gutter); bottom: 1.9rem; display: flex; border: 1px solid rgba(244, 244, 245, 0.3); }
+.seg { position: absolute; right: var(--gutter); bottom: 1.5rem; display: flex; border: 1px solid rgba(244, 244, 245, 0.3); }
 /* what the picture is: the card's drawing number and its status */
-.seg-tag { position: absolute; right: var(--gutter); bottom: 5.25rem; margin: 0; color: var(--gold); text-align: right; }
 .seg button { padding: 0.7rem 1.15rem; transition: background var(--dur-base), color var(--dur-base); }
 .seg button.on { background: var(--nave-ink); color: #000; }
 /* which side of the card is shown: back, the count, the time left on this side, on */
-.pager { position: absolute; right: calc(var(--gutter) + 11.7rem); bottom: 1.9rem; display: flex; align-items: center; gap: 0.75rem; height: 2.55rem; }
+.pager { position: absolute; right: calc(var(--gutter) + 10rem); bottom: 1.5rem; display: flex; align-items: center; gap: 0.75rem; height: 2.55rem; }
 .pager[hidden] { display: none; }
 html.js .pager { opacity: 0; transition: opacity 0.7s var(--ease-out); }
 html.js .hero.live .pager { opacity: 1; }
@@ -693,9 +624,6 @@ html.js .hero.live .pager { opacity: 1; }
 .pager-btn { padding: 0.55rem 0.2rem; opacity: 0.6; transition: opacity var(--dur-base); }
 .pager-btn:hover { opacity: 1; }
 .pager-btn.prev { scale: -1 1; }
-.hatch { display: flex; gap: 2px; color: var(--gold); }
-.hatch i { width: 0.44rem; height: 0.44rem; background: currentColor; opacity: 0.28; clip-path: polygon(0 35%, 0 0, 35% 0, 100% 65%, 100% 100%, 65% 100%); transition: opacity 0.4s var(--ease-io); }
-.hatch i.on { opacity: 1; }
 
 /* --------------------------------------------------------------------- band */
 .band { position: relative; background: #000; }
@@ -796,7 +724,7 @@ html.js .band.end .band-cap { opacity: 1; }
 .caps figure { margin: 0 0 1.3rem; aspect-ratio: 4 / 3; overflow: hidden; background: var(--paper-2); }
 .caps img { width: 100%; height: 100%; object-fit: contain; }
 
-.caps h2 { margin: 0.5rem 0 0.6rem; font-family: var(--font-display); font-weight: 600; font-size: 1.5rem; line-height: 1.05; letter-spacing: 0; }
+.caps h3 { margin: 0.5rem 0 0.6rem; font-family: var(--font-display); font-weight: 600; font-size: 1.5rem; line-height: 1.05; letter-spacing: 0; }
 .caps li > p:last-child { max-width: 25em; color: var(--paper-ink-2); }
 
 .how { padding: 7.5rem var(--gutter); }
@@ -841,14 +769,13 @@ html.js .band.end .band-cap { opacity: 1; }
         }
     }
 }
-.acc summary { display: grid; grid-template-columns: 4.6rem 1fr auto; gap: 1rem; align-items: baseline; padding: 1.6rem 0; list-style: none; cursor: pointer; }
+.acc summary { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 1rem; align-items: baseline; padding: 1.6rem 0; list-style: none; cursor: pointer; }
 .acc summary::-webkit-details-marker { display: none; }
-.acc .no { color: var(--gold); }
-.acc .ti { font-family: var(--font-display); font-weight: 600; font-size: 2.1rem; line-height: 1.05; letter-spacing: -0.01em; transition: translate var(--dur-slow) var(--ease-out); }
-.acc summary:hover .ti { translate: 0.7rem 0; }
+.acc .ti { font-family: var(--font-display); font-weight: 600; font-size: 2.1rem; line-height: 1.05; letter-spacing: -0.01em; }
 .acc .vw { color: var(--nave-ink-3); white-space: nowrap; transition: color var(--dur-base); }
-.acc details[open] .vw, .acc summary:hover .vw { color: var(--gold); }
-.acc details > p { max-width: 35em; margin: 0 0 1.9rem 5.6rem; color: var(--nave-ink-2); }
+.acc details[open] .vw { color: var(--gold); }
+@media (hover: hover) { .acc summary:hover .vw { color: var(--gold); } }
+.acc details > p { max-width: 35em; margin: 0 0 1.9rem; color: var(--nave-ink-2); }
 .built-fig { position: sticky; top: 6rem; margin: 0; }
 .built-fig img { width: 100%; height: auto; }
 
@@ -924,13 +851,13 @@ html.js .band.end .band-cap { opacity: 1; }
 @media (max-width: 1023.98px) {
     .callout { width: 13.4rem; }
     /* beside the headline there is room for the count and one arrow */
-    .hatch, .pager-btn.prev { display: none; }
+    .pager-btn.prev { display: none; }
     .proof { grid-template-columns: 13rem minmax(0, 1fr); }
     .ledger { grid-column: 1 / -1; }
 }
 @media (max-width: 599.98px), (max-aspect-ratio: 1/1) {
     html { font-size: clamp(14px, 4.26667vw, 18px); }
-    :root { --gutter: 1.15rem; --h1: 3.15rem; --h2: 1.75rem; }
+    :root { --gutter: max(1.15rem,6vw); --h1: 3.15rem; --h2: 1.75rem; }
     body { font-size: 0.7rem; }
     .nav, .top-link { display: none; }
     .top-r { gap: 1.05rem; }
@@ -940,8 +867,6 @@ html.js .band.end .band-cap { opacity: 1; }
     /* --csw: the stage's width (the card is a little over half of it); --crow: the row of the label and the tag,
        kept below the lowest place the reticle rests on */
     .hero { --ca: 37svh; --csw: max(140vw, min(170vw, 120svh)); --crow: max(55svh, calc(var(--ca) + 0.176 * var(--csw))); }
-    /* the reticle's lower tick would land in the tag's row when the reticle rests at its lowest place */
-    .lens i:nth-child(2) { display: none; }
     .stage {
         --sw: var(--csw);
         --fx: 0.6275;
@@ -959,8 +884,7 @@ html.js .band.end .band-cap { opacity: 1; }
     .h1 { bottom: 5.4rem; }
     .seg { left: var(--gutter); right: auto; bottom: 1.4rem; }
     /* the tag sits on the label's first line, at the right: the leader comes down to it from the reticle */
-    .seg-tag { top: var(--crow); bottom: auto; }
-    .hatch, .pager-btn.prev { display: flex; }
+    .pager-btn.prev { display: flex; }
     .pager-btn.prev { display: inline-block; }
     .pager { right: var(--gutter); bottom: 1.4rem; }
     html.js .band-label { top: 26%; max-width: none; font-size: 2.5rem; }
@@ -987,10 +911,7 @@ html.js .band.end .band-cap { opacity: 1; }
     .caps { grid-template-columns: minmax(0, 1fr); gap: 2.6rem; margin-top: 4rem; }
     .built { grid-template-columns: 1fr; }
     .built-fig { position: static; order: -1; max-width: 70%; }
-    .acc summary { grid-template-columns: 3.4rem 1fr; }
-    .acc .vw { grid-column: 2; }
     .acc .ti { font-size: 1.45rem; }
-    .acc details > p { margin-left: 4.4rem; }
     .how-head { grid-template-columns: 1fr; gap: 1.6rem; margin-bottom: 3rem; }
     .steps { grid-template-columns: 1fr 1fr; gap: 2.4rem 1.2rem; border-top: 0; }
     .steps li { border-top: 1px solid var(--paper-ink); }
@@ -1006,14 +927,12 @@ html.js .band.end .band-cap { opacity: 1; }
 
 /* a phone's smallest texts */
 @media (max-width: 599.98px), (max-aspect-ratio: 1/1) {
-    .lens-read { font-size: max(0.6rem, 9.5px); }
 }
 
 /* a narrow phone: the two controls of the hero share one row, so the buttons and the count take a little less each */
 @media (max-width: 479.98px) {
     .seg button { padding: 0.7rem 0.9rem; }
     .pager { gap: 0.45rem; }
-    .hatch i { width: 0.36rem; height: 0.36rem; }
 }
 
 /* a short phone window (a small phone with its browser bars, about 550 px of page): the card a little smaller and
@@ -1039,7 +958,7 @@ html.js .band.end .band-cap { opacity: 1; }
     }
     /* three across again; a column is never wider than its share, and the names are set to fit one */
     .caps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.4rem; }
-    .caps h2 { font-size: 1rem; }
+    .caps h3 { font-size: 1rem; }
     .built-fig { max-width: 52%; }
 }
 
@@ -1053,7 +972,6 @@ html.js .band.end .band-cap { opacity: 1; }
     /* two lines, as on a desk */
     html.js .band-label { max-width: 72vw; font-size: 3rem; }
     /* the reticle rests close under the header here, and its reading would run into the header's words */
-    .lens-read { display: none; }
     /* the card's pictures keep inside the height, as on a desk: the stage then ends inside the width, and its sides
        fade out. A window under 600px wide keeps the phone's hero stage, which is whole there already. */
     @media (min-width: 600px) {
@@ -1094,7 +1012,7 @@ html.js .band.end .band-cap { opacity: 1; }
    is high, and the card stops growing with the width, so the header never cuts it; the stage then ends inside the
    window, and its sides fade out */
 @media (min-width: 1024px) and (min-aspect-ratio: 12/5) {
-    :root { --gutter: max(1.75rem, calc((100vw - 92rem) / 2)); }
+    :root { --gutter: max(6vw, calc((100vw - 92rem) / 2)); }
     .stage {
         --sw: min(100vw + 1.6rem, 250svh);
         -webkit-mask-image: linear-gradient(to right, transparent 0, #000 12%, #000 88%, transparent 100%);
@@ -1113,7 +1031,6 @@ html.js .band.end .band-cap { opacity: 1; }
 /* why now: one statement on the dark ground, between the card coming apart and what we do */
 /* the band above ends on the pictures' own black: the ground eases in from it, with no step */
 .why { padding: 8.5rem var(--gutter) 8rem; background: linear-gradient(to bottom, #000 0, var(--nave-ground) 30%); }
-.why > .tag { margin-bottom: 2.2rem; color: var(--gold); }
 .why-row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 3rem; align-items: end; padding-bottom: 2.4rem; border-bottom: 1px solid var(--nave-line-strong); }
 .why .statement { margin: 0; font-size: var(--h1); line-height: 0.98; }
 .why-body { max-width: 31em; margin: 0 0 0.5rem; color: var(--nave-ink-2); }

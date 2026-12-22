@@ -5,8 +5,18 @@
     const root = document.documentElement;
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     const key = 'plr-page-dust';
-    const cover = 515, hold = 70, reveal = 720, limit = cover + hold + reveal + 360;
+    const cover = 515, hold = 70, reveal = 720, limit = cover + hold + reveal + 360, patience = 9000;
     let cancel;
+    // How far the light has gone out, from 0 to 1.
+    let dusk = 0;
+
+    // A picture that did not arrive leaves the ground it lies on, not an empty frame.
+    document.addEventListener('error', e => {
+        if (e.target.tagName === 'IMG' && !e.target.alt) e.target.classList.add('absent');
+    }, true);
+    document.addEventListener('load', e => {
+        if (e.target.tagName === 'IMG') e.target.classList.remove('absent');
+    }, true);
 
     // Accept the clean URLs served in production as well as the HTML files.
     function page(url) {
@@ -24,17 +34,23 @@
         const flag = JSON.parse(saved);
         const age = flag && Date.now() - flag.start;
         const matches = flag && flag.path === route(location) && age >= 0;
-        if (matches && age < limit && !reduced.matches) {
+        if (matches && age < patience && !reduced.matches) {
             root.classList.add('dust-entry');
-            const expiry = setTimeout(() => root.classList.remove('dust-entry'), limit - age);
-            document.addEventListener('DOMContentLoaded', () => {
+            let opened = false;
+            const open = () => {
+                if (opened || !document.body) return;
+                opened = true;
                 clearTimeout(expiry);
                 try {
-                    play({ start: flag.start, incoming: true });
+                    // The light comes up in full, however long the way took.
+                    play({ start: Math.max(flag.start, Date.now() - cover - hold), incoming: true });
                 } finally {
                     root.classList.remove('dust-entry');
                 }
-            }, { once: true });
+            };
+            // The words do not wait for every script of a slow page.
+            const expiry = setTimeout(() => { open(); root.classList.remove('dust-entry'); }, Math.max(700, limit - age));
+            document.addEventListener('DOMContentLoaded', open, { once: true });
         }
     } catch { /* Storage is optional. */ }
 
@@ -106,6 +122,8 @@
     }
 
     function play({ start = Date.now(), target, jump, url, incoming = false }) {
+        // A second link goes on from the darkness the first one has reached.
+        if (!incoming) start -= cover * dusk;
         if (cancel) cancel();
         let dust, frame, timeout;
         let covered = incoming;
@@ -115,6 +133,7 @@
             dust?.canvas.remove();
             root.classList.remove('dusting', 'dust-covered');
             cancel = null;
+            dusk = 0;
         }
         function move(handoff) {
             covered = true;
@@ -124,6 +143,9 @@
                     sessionStorage.setItem(key, JSON.stringify({ path: route(url), start }));
                 } catch { /* Navigate normally without a handoff. */ }
             }
+            // The old page does not come back while the new one is on its way.
+            clearTimeout(timeout);
+            timeout = setTimeout(stop, patience);
             location.assign(url.href);
         }
         function finish() {
@@ -133,6 +155,7 @@
         function draw() {
             const elapsed = Date.now() - start;
             if (reduced.matches || elapsed >= limit) return finish();
+            dusk = Math.min(1, covered ? 1 - (elapsed - cover - hold) / reveal : elapsed / cover);
             if (!covered && elapsed >= cover) {
                 dust.paint(1, false);
                 root.classList.add('dust-covered');
@@ -164,20 +187,111 @@
 
     window.pageDust = (target, jump) => play({ target, jump });
 
-    // The landing page supplies an instant scroll through Lenis when available.
-    function scrollToTarget(target) {
-        try {
-            if (window.pageDust.scrollTo) return window.pageDust.scrollTo(target);
-        } catch { /* Fall back to the browser's instant scroll. */ }
-        target.scrollIntoView({ behavior: 'instant' });
+    /* Within the page the camera itself makes the way. A scene close by is
+       reached in one move. For one further on it sets off, the light goes,
+       and it comes up again with the camera about to arrive. The page says
+       where a scene is seen best, and moves there, through place and move. */
+    const cap = x => Math.max(0, Math.min(1, x));
+    const smooth = x => cap(x) ** 2 * (3 - 2 * cap(x));
+    let veil, dark = 0, halt;
+    function shade(amount) {
+        dark = amount;
+        if (amount <= 0) {
+            veil?.remove();
+            veil = null;
+            return;
+        }
+        if (!veil) {
+            veil = document.createElement('div');
+            veil.className = 'page-veil';
+            veil.setAttribute('aria-hidden', 'true');
+            document.body.append(veil);
+        }
+        veil.style.opacity = amount.toFixed(3);
+    }
+    function travel(goal, target) {
+        halt?.(true);
+        const move = window.pageDust.move;
+        const from = window.scrollY, view = window.innerHeight;
+        const way = goal - from, far = Math.abs(way) / view, dir = Math.sign(way);
+        const direct = far <= 1.7 && dark === 0;
+        const run = direct ? 470 + 560 * far : 400 * (1 - dark), first = dark;
+        const picture = target.querySelector('.shot img');
+        let stage = 0, start = performance.now(), frame, there = false, taken = false;
+        function stop(again) {
+            cancelAnimationFrame(frame);
+            for (const type of ['wheel', 'touchstart', 'keydown']) window.removeEventListener(type, leave, true);
+            halt = null;
+            if (again) return;
+            root.classList.remove('dusting', 'dust-covered');
+            shade(0);
+        }
+        // The page belongs to the visitor again at the first touch.
+        function leave(event) {
+            if (event.type === 'keydown' && ['Shift', 'Control', 'Alt', 'Meta', 'Enter'].includes(event.key)) return;
+            // In the dark the way is cut short: the page is put where it was going,
+            // and from there on it moves with the hand alone.
+            if (stage === 1) {
+                if (!taken) move(goal);
+                taken = true;
+                return;
+            }
+            stage = 3;
+            start = performance.now();
+        }
+        function tick(now) {
+            const t = now - start;
+            frame = requestAnimationFrame(tick);
+            if (stage === 3) {
+                const left = dark - .09;
+                if (left <= 0) return stop();
+                return shade(left);
+            }
+            if (direct) {
+                move(from + way * smooth(cap(t / run) ** .86));
+                // One frame more, so that the header has seen the last step as part of the jump.
+                if (there) stop();
+                there = t >= run;
+            } else if (stage === 0) {
+                const u = cap(t / Math.max(1, run));
+                move(from + dir * view * .4 * u * u);
+                shade(Math.max(first, smooth((u - .12) / .88)));
+                if (u < 1) return;
+                shade(1);
+                root.classList.add('dust-covered');
+                move(goal - dir * view * .32);
+                stage = 1;
+                start = now;
+            } else if (stage === 1) {
+                // It stays dark until there is something to see.
+                if (t < 60 || (t < 450 && picture && !picture.complete)) return;
+                stage = taken ? 3 : 2;
+                start = now;
+            } else {
+                const u = cap(t / 980);
+                move(goal - dir * view * .32 * (1 - u) ** 3);
+                shade(1 - smooth(u / .62));
+                if (there) stop();
+                there = u >= 1;
+            }
+        }
+        halt = stop;
+        if (far < .01 && !dark) return stop();
+        root.classList.add('dusting');
+        for (const type of ['wheel', 'touchstart', 'keydown']) window.addEventListener(type, leave, { capture: true, passive: true });
+        frame = requestAnimationFrame(tick);
     }
 
-    function jump(target, hash) {
-        // Save the previous entry's scroll position before moving the viewport.
+    // The window has turned: a jump under way ends here, and the page places itself.
+    window.pageDust.rest = () => halt ? (halt(), true) : false;
+
+    // Save the previous entry's scroll position before moving the viewport.
+    function arrive(target, hash) {
+        // The start of the page is the page itself, and its address says so.
+        if (hash === '#hero') hash = '';
         if (location.hash !== hash) {
-            try { history.pushState(null, '', hash); } catch { location.hash = hash; }
+            try { history[halt ? 'replaceState' : 'pushState'](null, '', hash || location.pathname + location.search); } catch { location.hash = hash; }
         }
-        scrollToTarget(target);
         if (!target.hasAttribute('tabindex')) {
             target.setAttribute('tabindex', '-1');
             target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true });
@@ -185,8 +299,9 @@
         target.focus({ preventScroll: true });
     }
 
-    window.addEventListener('pagehide', () => cancel?.());
-    window.addEventListener('popstate', () => cancel?.());
+    for (const type of ['pagehide', 'popstate']) {
+        window.addEventListener(type, () => { cancel?.(); halt?.(); });
+    }
     document.addEventListener('click', event => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         const a = event.target.closest?.('a[href]');
@@ -202,7 +317,16 @@
             const target = document.getElementById(id);
             if (!target) return;
             event.preventDefault();
-            window.pageDust(target, () => jump(target, url.hash));
+            const goal = window.pageDust.place?.(target);
+            if (goal === undefined) {
+                window.pageDust(target, () => {
+                    arrive(target, url.hash);
+                    target.scrollIntoView({ behavior: 'instant' });
+                });
+            } else {
+                arrive(target, url.hash);
+                travel(goal, target);
+            }
             return;
         }
         if (page(url) === page(location)) return;

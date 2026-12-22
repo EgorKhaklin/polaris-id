@@ -90,7 +90,7 @@
         return { object, u: location };
     }
 
-    function texture(gl, image, slot, repeat = false) {
+    function texture(gl, image, slot, repeat = false, format = gl.RGBA) {
         const tex = gl.createTexture();
         gl.activeTexture(gl.TEXTURE0 + slot);
         gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -98,9 +98,14 @@
         for (const edge of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) {
             gl.texParameteri(gl.TEXTURE_2D, edge, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
         }
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+        gl.texImage2D(gl.TEXTURE_2D,0,format,format,gl.UNSIGNED_BYTE,image);
         if (image!==reflection) image.close?.();
-        if (repeat) gl.generateMipmap(gl.TEXTURE_2D);
+        if (repeat) {
+            gl.generateMipmap(gl.TEXTURE_2D);
+            // Fine lines hold together on a surface that is seen at a slant.
+            const slant=gl.getExtension('EXT_texture_filter_anisotropic');
+            if(slant) gl.texParameterf(gl.TEXTURE_2D,slant.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(slant.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+        }
         return tex;
     }
 
@@ -188,8 +193,10 @@
             }
         }
     }
-    // Every scene asks before it draws, and they all use the same answer.
-    function share() {
+    // Every scene asks before it draws, and they all use the same answer. A scene
+    // that says how many pixels it has to a point at its best is never sent under
+    // what the lines of the card can bear: 1.4 on a fine display, 1 on a plain one.
+    function share(worth=0) {
         if(!held) {
             asked=performance.now();
             if(!ticking&&!document.hidden) {
@@ -198,7 +205,8 @@
                 ticking=requestAnimationFrame(tick);
             }
         }
-        return grades[grade];
+        const least=Math.max(1,Math.min(1.4,.7*devicePixelRatio));
+        return worth?Math.max(grades[grade],Math.min(1,least/worth)):grades[grade];
     }
     // Building a scene (its context, shaders and textures) holds up the
     // page for a moment. Do it while the page lies still, one at a time,
@@ -216,6 +224,11 @@
         if(first) queue.unshift(work);
         else queue.push(work);
         if(!turn) turn=setTimeout(next,40);
+    }
+    // What has come on screen while it waited is built before the rest.
+    function hasten(work) {
+        const at=queue.indexOf(work);
+        if(at>0) queue.unshift(...queue.splice(at,1));
     }
     function next() {
         const page=document.documentElement.classList;
@@ -240,13 +253,14 @@
     function observe(element,show,warm,margin=530) {
         let hot=false,warmed=!warm,near=false,visible=false,playing=false;
         margin=Math.max(margin,innerHeight*1.5);
+        const job=()=>{warmed=true;warm();sync();};
         function sync() {
             const obscured=document.documentElement.classList.contains('menu-open');
             const canPlay=visible&&!document.hidden&&!obscured;
             if((canPlay||near)&&!hot&&!document.hidden&&warm) {
                 hot=true;
-                quietly(()=>{warmed=true;warm();sync();},canPlay);
-            }
+                quietly(job,canPlay);
+            } else if(canPlay&&hot&&!warmed) hasten(job);
             const play=canPlay&&warmed;
             if(playing!==play)show(playing=play);
         }
@@ -278,5 +292,23 @@
         document.addEventListener('visibilitychange',sync);
         document.addEventListener('plr-menu',sync);
     }
-    window.PolarisGL = { program, prepare, mesh, texture, quad, photograph, pixels, vault, observe, quietly, share };
+    // A canvas and its samples take several times the memory of the picture
+    // they show. A scene that is more than a window away gives them back.
+    // It keeps its shaders and shapes, and draws again when it is called on.
+    function leave(places,rest) {
+        if(!('IntersectionObserver' in window)) return ()=>{};
+        const close=new Set();
+        let wait=0;
+        const watch=new IntersectionObserver(entries=>{
+            for(const {target,isIntersecting} of entries) {
+                if(isIntersecting) close.add(target);
+                else close.delete(target);
+            }
+            clearTimeout(wait);
+            if(!close.size) wait=setTimeout(rest,1300);
+        },{rootMargin:'70% 0px'});
+        for(const place of places) watch.observe(place);
+        return ()=>{ clearTimeout(wait);watch.disconnect(); };
+    }
+    window.PolarisGL = { program, prepare, mesh, texture, quad, photograph, pixels, vault, observe, leave, quietly, share };
 })();

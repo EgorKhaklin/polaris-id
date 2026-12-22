@@ -9,8 +9,12 @@
     const root=document.documentElement;
     if (!root.classList.contains('lock') || location.protocol==='file:') return;
     if (new URLSearchParams(location.search).get('render')==='live') return;
-    const format=innerWidth<innerHeight?'tall':'wide';
-    const aspect=format==='tall'?598/1064:1332/748;
+    const shapes={tall:598/1064,wide:1332/748};
+    // The whole walk is 31.6 s. The moon dissolves into the lit cathedral
+    // and what lies between them is left out. DEVNOTES/courtyard/cut.sh
+    const length=24.1,cut={at:3.4,left:7.5};
+    const shape=()=>innerWidth<innerHeight?'tall':'wide';
+    let format=shape();
     const clip=document.createElement('video');
     if (!clip.canPlayType('video/mp4; codecs="avc1.640028"')) return;
     root.classList.add('screening');
@@ -18,9 +22,9 @@
         const events=new AbortController();
         const active=events.signal;
         const observe=(node,type,fn)=>node.addEventListener(type,fn,{signal:active});
-        const asked=performance.now();
+        let asked=performance.now(),mark=null;
         let started=false,warming=false,waiting=null,held=false,opened=0;
-        let stalled=0,average=0,measured=0,previous=-1,lastFrame=-1;
+        let stalled=0,average=0,measured=0,previous=-1,lastFrame=-1,passing=false;
         function close() {
             if (active.aborted) return;
             events.abort();
@@ -33,12 +37,15 @@
         signal.addEventListener('abort',()=>{
             close();
             clip.remove();
+            last?.remove();
             clip.removeAttribute('src');
             clip.load();
         },{once:true});
         function fail() {
             if (active.aborted) return;
             close();
+            // Past the threshold the live doors go on without it.
+            if (passing) clip.style.display='none';
             leave();
         }
         function ahead() {
@@ -51,7 +58,6 @@
         // Start only when the rest will arrive before it is needed. A
         // browser that stops loading by itself has all that it wants.
         function needed() {
-            const length=clip.duration || 31.6;
             const pace=ahead()/Math.max(.2,(performance.now()-asked)*.001);
             return Math.min(length-.3,Math.max(3,length*(1-.8*pace)));
         }
@@ -78,8 +84,48 @@
         }
         function play(){
             if(document.hidden || !started || active.aborted)return;
-            clip.play().catch(()=>{if(!document.hidden && !active.aborted && clip.paused)fail();});
+            clip.play().catch(error=>{if(error.name!=='AbortError' && !document.hidden && !active.aborted && clip.paused)fail();});
         }
+        // Both cuts run on the same clock. When a phone is turned during the
+        // walk, the other cut takes over at the same step, and the exposure
+        // that was on the screen stays until it moves.
+        let last=null;
+        function turn() {
+            if (active.aborted || shape()===format) return;
+            if (started && mark===null) {
+                mark=clip.currentTime;
+                if (clip.readyState>=2) {
+                    last=document.createElement('canvas');
+                    last.className='reel';
+                    last.width=clip.videoWidth;
+                    last.height=clip.videoHeight;
+                    last.getContext('2d')?.drawImage(clip,0,0);
+                    clip.before(last);
+                }
+                if (!held) {
+                    held=true;
+                    hold(true);
+                }
+            }
+            format=shape();
+            asked=performance.now();
+            clip.src='film/compact/passage-'+format+'.mp4';
+        }
+        // Has the other cut taken over at the step where the last one stood?
+        function landed(now) {
+            if (mark===null) return true;
+            if (clip.readyState<3 || clip.seeking || clip.currentTime<=mark) {
+                if (document.hidden) asked=now;
+                else if (now-asked>9000) fail();
+                return false;
+            }
+            mark=null;
+            last?.remove();
+            last=null;
+            previous=-1;
+            return true;
+        }
+        observe(window,'resize',turn);
         clip.muted=true;
         clip.defaultMuted=true;
         clip.playsInline=true;
@@ -93,7 +139,11 @@
         // A stale edit can decode successfully and end before the cue at
         // the door. Decline it before Enter, while the page is still near.
         observe(clip,'loadedmetadata',()=>{
-            if (Number.isFinite(clip.duration) && Math.abs(clip.duration-31.6)>.1) fail();
+            if (Number.isFinite(clip.duration) && Math.abs(clip.duration-length)>.1) return fail();
+            if (mark!==null) {
+                clip.currentTime=mark;
+                play();
+            }
         });
         observe(clip,'suspend',warm);
         observe(document,'plr-resume',({detail:{since,until}})=>{
@@ -109,7 +159,8 @@
         court.append(clip);
         clip.src='film/compact/passage-'+format+'.mp4';
         return {
-            aspect,
+            cut,
+            get aspect() {return shapes[format];},
             // Called inside the gesture on Enter. Resolves once the film can
             // run to the end, or once it has given way to the page.
             prime(){
@@ -146,6 +197,7 @@
             elapsed(now,audioMs) {
                 const picture=clip.currentTime*1000;
                 if (active.aborted) return picture;
+                if (!landed(now)) return mark*1000;
                 // The walk begins at its beginning, whatever the clock says.
                 if (opened && now-opened<900 && picture>now-opened+600) {
                     opened=0;
@@ -188,10 +240,32 @@
                 if (clip.ended || (stalled && now-stalled>3200)) fail();
                 return picture;
             },
+            // The hands reach the wood, and the picture slows until it stands.
+            // If the phone is turned here, the question waits for the other cut.
+            rest(at,now) {
+                if (!landed(now)) return false;
+                if (held) {
+                    held=false;
+                    hold(false);
+                }
+                const left=at-clip.currentTime*1000;
+                if (clip.paused) return true;
+                if (left<=0) clip.pause();
+                else {
+                    const rate=left>130?.5:left>60?.25:.1;
+                    if (clip.playbackRate!==rate) clip.playbackRate=rate;
+                }
+                return true;
+            },
+            wake() {
+                clip.playbackRate=1;
+                play();
+            },
             passage(view,ms,blend) {
                 // Match object-fit:cover in the live projection. Only the
                 // very last part of the walk is shared by the two lenses.
-                view.film=aspect;
+                view.film=shapes[format];
+                passing=true;
                 clip.style.opacity=1-blend;
                 if(ms>1950) close();
             }

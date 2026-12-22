@@ -158,6 +158,8 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Added
 
+- The project site has a rights page that names its licenses and the source of every texture and sound, and its footer links its 100% result in the Internet.nl website test.
+- On the project site a visitor can try to turn a signed "no" into a "yes" and see the signature refuse it. The check runs in the browser with a test key (ECDSA P-256).
 - docs/reference/dirm-sample/: a sample SP 800-63-4 Digital Identity Risk Management assessment for a fictional permit office that accepts wallet credentials through `polaris-oid4vp`, in the file format of NIST's DIRM tool, which imports it and produces its Digital Identity Acceptance Statement.
 - polaris-oid4vp, mdoc (experimental): an MSO's revocation status (ISO/IEC 18013-5 12.3.6) is read with `mdoc_status_resolver=mdoc_status.make_mdoc_resolver()` on `Verifier` and `verify_response`: a CWT status list or identifier list, fetched under its own media type and signed by a certificate under the IACA root the document signer chained to, refuses a revoked mdoc as `revoked`. An mdoc whose MSO names a list passes only on a checked, VALID, fresh status, and any other state is refused as `status_required`, with or without a resolver, on `Verifier`, `verify_response` and the age page alike; `require_status` also refuses an MSO that names none. A status element in neither shape is `malformed_status`.
 - polaris-oid4vp `serve --experimental --format mso_mdoc --mdoc-status` reads the status list or identifier list an mdoc's MSO names, under the IACA root its document signer chained to, with `--require-status` and `--status-max-age SECONDS`; without `--mdoc-status`, a document whose MSO names a list is refused as `status_required`.
@@ -196,6 +198,9 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - docs/reference/INTEROP.md lists, beside the SD-JWT VC table, the mdoc presentations (experimental), the outside issuers, the outside libraries that checked a credential Polaris issued, the conformance suites and test corpora, and the outside projects whose CI runs `polaris-oid4vp` or its negative vectors.
 
 ### Changed
+- The project site runs as one story, from the opening doors to the pole star. One card opens under the vault, goes through the reader and rises into the night, and scenes blend into the next without dividing lines. The question the age dial answers comes right after the opening, the five national sandboxes have a scene of their own, and phones and tablets have their own layout of each scene.
+- The project site's film has a longer score.
+- The project site's privacy notice names the two entries it keeps in session storage and the one attribute its verifier requests in the German EUDI Wallet sandbox.
 - The site builds its scenes while the page is still, sends smaller pictures, and lets a slow device give up resolution before frames. The altar and candles of the opening hall are redrawn, and the film is not offered under reduced motion.
 - The project site opens with a silent pair of carved doors. The card, reader simulation, page transitions and mobile layouts share the same setting. Visitors can choose the longer film with its original score from the footer. Contact, privacy, the missing page, their link previews and the site icons have been updated.
 - The landing page shows the five national digital-wallet sandboxes Polaris was admitted to (Germany, Norway, Taiwan, Denmark, Romania), set like the count of outside projects above it, and its refusal-tests card names Multipaz, whose CI runs tests made from the mdoc negative vectors.
