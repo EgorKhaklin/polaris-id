@@ -1255,12 +1255,13 @@
     }
 
     /* The end of the story, in its own time: the star opens under the Bear, a breath in which nothing moves but the
-       snow, the line, the button. Whoever goes on or touches anything after that breath has the line at once, and the
-       button a moment after it; whoever comes back finds all of it there. The page is never held. After the line has
-       been read the night passes, stands still, and the words are gone before the wall that brings the name could
-       cut them. */
+       snow, and the first half of the line. The snow fills the footprints one after another, from the sill to the lit
+       door, and the rest of the line stands where nobody has left a trace. Then the button. Whoever goes on or touches
+       anything has the whole line at once, and the button a moment after it; whoever comes back finds all of it there.
+       The page is never held. After the line has been read the night passes, stands still, and the words are gone
+       before the wall that brings the name could cut them. */
     var LATE = .22;                                     /* how long after the picture rests the star is there, in windows */
-    var last = { since: 0, said: 0, touched: 0, wheel: 0, state: '', bear: -1, gone: -1, left: -1, clear: false };
+    var last = { since: 0, said: 0, kept: 0, snow: 0, laid: -1, touched: 0, wheel: 0, state: '', bear: -1, gone: -1, left: -1, clear: false };
     ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(function (name) {
         window.addEventListener(name, function () {
             var t = performance.now();
@@ -1275,11 +1276,19 @@
         var t = here ? now - last.since : 0;
         if (here && !last.said && (t > 1200 || run > .12 || last.touched > last.since + 700)) { last.said = now; }
         if (!here && !last.said) { last.since = 0; }
-        /* the star, the line, the button */
-        var state = !here ? '' : !last.said ? 'lit' : now - last.said < 500 ? 'lit said' : 'lit said asked';
+        if (last.said) {
+            last.snow = Math.max(last.snow, clamp((now - last.said - 450) / 1900, 0, 1), clamp((run - .12) / .26, 0, 1));
+            if (!last.kept && (last.snow > .94 || run > .12 || last.touched > last.said + 300)) { last.kept = now; }
+        }
+        if (last.snow !== last.laid) {
+            last.laid = last.snow;
+            footprints.style.strokeDashoffset = (-1.05 * last.snow).toFixed(3);
+        }
+        /* the star, the line, the rest of it, the button */
+        var state = !here ? '' : !last.said ? 'lit' : !last.kept ? 'lit said' : now - last.kept < 500 ? 'lit said kept' : 'lit said kept asked';
         if (state !== last.state) {
             last.state = state;
-            ['lit', 'said', 'asked'].forEach(function (name) { closeSec.classList.toggle(name, state.indexOf(name) >= 0); });
+            ['lit', 'said', 'kept', 'asked'].forEach(function (name) { closeSec.classList.toggle(name, state.indexOf(name) >= 0); });
         }
         var gone = smooth(clamp((run - (M.portrait ? .36 : .38)) / (M.portrait ? .36 : .4), 0, 1));
         /* over the cloister there is no Bear until the card has brought it */
@@ -1313,6 +1322,7 @@
         closeAsk.addEventListener('focus', function () {
             if (!closeAsk.matches(':focus-visible') || (M.sy > M.still + M.vh * LATE && M.sy < M.still + M.vh * (LATE + .4))) { return; }
             last.said = last.said || 1;
+            last.kept = last.kept || 1;
             moveTo(M.still + M.vh * (LATE + .05));
         });
     }
@@ -1514,11 +1524,6 @@
             if (near || (M.lift && !lift)) {
                 var cast = window.polarisCard?.coda(lift, came, now, { left: M.device.left, top: M.device.top - sy, width: M.device.width, height: M.device.height });
                 window.polarisSky?.cross({ cast: cast, star: { x: M.pole.x, y: floor - M.pole.up }, k: M.pole.k, came: cast ? came : 0, over: over, width: M.vw, height: M.vh });
-            }
-            if (run !== M.run) {
-                M.run = run;
-                /* the snow fills the footprints one after another, from the sill to the lit arch */
-                footprints.style.strokeDashoffset = (-1.05 * clamp((run - LATE - (M.portrait ? .36 : .38)) / (M.portrait ? .36 : .4), 0, 1)).toFixed(3);
             }
             M.crossed = over > 0;
             finale(run - LATE, now, sy);

@@ -110,7 +110,7 @@ html:not(.js) .terminal > img { content: url("card/reader-rest.webp"); }
 .decision strong {
     display: block;
     width: max-content;
-    margin: .04em 0 0 -.03em;
+    margin: .04em 0 0 .002em;
     font: 500 var(--seal)/1.04 var(--font-display);
     letter-spacing: -.045em;
     text-transform: uppercase;
@@ -118,7 +118,7 @@ html:not(.js) .terminal > img { content: url("card/reader-rest.webp"); }
     color: #ffd98a;
     transform-origin: 0 60%;
 }
-.reader.refused .decision strong { color: #ff7f50; }
+.reader.refused .decision strong { margin-left: -.045em; color: #ff7f50; }
 html.js .reader:not(.read) :is(.decision strong,.reason) { visibility: hidden; }
 /* Real radio buttons under flat plates: gold for a card that is good, a dark
    one with an ember rim for a card that is not. */

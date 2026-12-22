@@ -24,7 +24,7 @@
         broken=!match;
         box.classList.toggle('broken',broken);
         finding.textContent=match?'The signature matches this test answer.\nNow try to change it to yes.':
-            'The signature does not match.\nThe answer was changed after signing.';
+            'Rejected. The signature does not match.\nThe answer was changed after signing.';
     }
     // Every result comes from the check. The changed answer stands for a moment
     // first, so that it is seen to look perfect.

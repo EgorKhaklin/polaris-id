@@ -65,6 +65,7 @@ footer.foot {
     letter-spacing: .01em;
     font-family: var(--font-sans);
     font-size: 1.12em;
+    min-height: max(33px,2.2em);
     text-transform: none;
 }
 .foot .foot-cols a::after {

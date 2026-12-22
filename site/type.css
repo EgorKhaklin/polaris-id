@@ -5,7 +5,7 @@
    set here, after the scenes have placed them.
 
    Gold is what may be followed and what is counted. The brighter gold means
-   answered, chosen or lit, and nothing else. Cream is read first, quiet
+   yes, chosen or lit, and nothing else. Cream is read first, quiet
    cream second. */
 .night {
     --gold: #f4c982;
@@ -26,17 +26,15 @@ html.js.night #band .band-cap { color: var(--cream); }
 
 /* ---- what may be followed, and what is counted ----------------------- */
 .night :is(.tag,.band-note,.callout .code,.goes,.impression,.results,.reader-source a,.built details a),
-.night .vouch a, .night .admitted h2 b, .night .proof .tally b, .night .profile strong,
-.night .proof .ledger small, .night .proof .ledger a::after, .night .record { color: var(--gold); }
+.night .vouch a, .night .admitted h2 b, .night .proof .tally b,
+.night .proof .ledger a::after, .night .record { color: var(--gold); }
 
 /* ---- answered, chosen, lit ------------------------------------------- */
 .night :is(.callout .yes,.sting,.entry h3,.entry dl > div:first-child dd),
-.night .forge:not(.changed) .forge-answer b,
 .night .disclosures :is(button[aria-pressed=true],.cued .index,button:hover),
 .night .built :is(details[open]:not([data-closing]) .ti,summary:focus-visible .ti),
 .night .reader:not(.refused) .decision strong,
 .night .hero .seg button.on, .night .hero .pager-n b { color: var(--lit); }
-@media (hover: hover) { .night .built summary:hover .ti { color: var(--lit); } }
 .night .built details > p { text-wrap: pretty; }
 .night .built details > p a { white-space: nowrap; }
 /* A forged answer never wears the color of a true one. */
@@ -63,6 +61,13 @@ html.js.night #band .band-label, .night #band .band-label, .night .proof :is(.ta
     font: 500 min(4.24vw,8.8svh)/1.14 var(--font-display);
     text-transform: uppercase;
 }
+/* The first screen asks one question, and its answer is the largest word on
+   it. The motto signs them, on one line and at half the size. Every side of
+   the card is set in two lines, so nothing moves when it turns. */
+.night .hero .callout .name { font-size: calc(.93*var(--motto,var(--h1))); line-height: 1.02; }
+.night .hero .callout .yes { display: block; }
+.night .hero .h1 { display: block; font-size: calc(.5*var(--motto,var(--h1))); line-height: 1.1; letter-spacing: 0; white-space: nowrap; }
+.night .hero .h1-l { display: inline; }
 /* Three sentences under three lines: each has a line of its own. */
 .night .gloss > span { display: block; text-wrap: balance; }
 .night .plainly { margin: 0; font: 400 clamp(16px,1.36vw,30px)/1.5 var(--font-sans); text-transform: none; }
@@ -77,9 +82,9 @@ html.js.night #band .band-label, .night #band .band-label, .night .proof :is(.ta
     .night .reader-title h2 { margin-top: clamp(14px,2svh,26px); }
     html.js #band .band-cap { max-width: 24em; }
     html.js.night .admitted ul { margin-top: clamp(16px,3svh,40px); }
-    .night .record { padding-top: clamp(28px,6svh,60px); }
+    .night .record { padding-top: 0; }
     /* The third side of the card is set like the other two. Its label stands over it. */
-    .night .callout [data-for="inside"] .name { margin-top: 0; font-size: calc(.702*var(--motto,var(--h1))); }
+    .night .hero .callout .name { margin-block: 0 .26em; }
     .night .callout [data-for="inside"] { position: relative; }
     .night .callout [data-for="inside"] .code { position: absolute; bottom: calc(100% + 12px); margin: 0; }
     /* The columns of the project list are the columns of what follows it. */
@@ -102,7 +107,7 @@ html.js.night #band .band-label, .night #band .band-label, .night .proof :is(.ta
     .night .built .gets, html.js.night .admitted small, .night .certification .profile, .night .record { font-size: 16px; line-height: 1.5; }
     .night .vouch { font-size: min(16px,4.2vw); }
     .night .caps li:first-child > p:last-child { font-size: 18px; }
-    .night .forge .forge-how, .night .proof .ledger small, .night .reader-source a, .night .findings dt, .night .aside, .night .foot .foot-cols > div:last-child a { font-size: 14px; line-height: 1.5; }
+    .night .forge .forge-how, .night .reader-source a, .night .findings dt, .night .aside, .night .foot .foot-cols > div:last-child a { font-size: 14px; line-height: 1.5; }
     .night .foot .foot-legal p, .night #credits .foot-legal p { font-size: 13px; line-height: 1.5; }
     .night :is(.how-head .tag,.what-intro .tag,.reader-title .tag,.band-note,.callout .code,.foot .foot-cols .tag) { font-size: 13px; letter-spacing: .115em; }
     .night :is(.hero .seg button,.hero .pager-n) { font-size: 13px; letter-spacing: .065em; }

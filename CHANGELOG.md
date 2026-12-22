@@ -198,7 +198,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - docs/reference/INTEROP.md lists, beside the SD-JWT VC table, the mdoc presentations (experimental), the outside issuers, the outside libraries that checked a credential Polaris issued, the conformance suites and test corpora, and the outside projects whose CI runs `polaris-oid4vp` or its negative vectors.
 
 ### Changed
-- The project site runs as one story, from the opening doors to the pole star. One card opens under the vault, goes through the reader and rises into the night, and scenes blend into the next without dividing lines. The question the age dial answers comes right after the opening, the five national sandboxes have a scene of their own, and phones and tablets have their own layout of each scene.
+- The project site runs as one story, from the opening doors to the pole star. One card opens under the vault, goes through the reader and rises into the night, and scenes blend into the next without dividing lines. The question the age dial answers comes right after the opening, the five national sandboxes have a scene of their own, and phones and tablets have their own layout of each scene. The first screen leads with its question.
 - The project site's film has a longer score.
 - The project site's privacy notice names the two entries it keeps in session storage and the one attribute its verifier requests in the German EUDI Wallet sandbox.
 - The site builds its scenes while the page is still, sends smaller pictures, and lets a slow device give up resolution before frames. The altar and candles of the opening hall are redrawn, and the film is not offered under reduced motion.
