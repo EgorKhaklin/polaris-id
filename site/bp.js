@@ -1582,6 +1582,7 @@
         pair[0].addEventListener('focusin', function (e) {
             if (!e.target.matches(':focus-visible')) { return; }
             window.requestAnimationFrame(function () {
+                if (!pair[0].contains(document.activeElement)) { return; }     /* a held key has gone on already */
                 var y = pair[1](pair[0]);
                 if (Math.abs(window.scrollY - y) > M.vh * .12) { moveTo(y); }
             });

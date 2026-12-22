@@ -548,7 +548,7 @@ html.night:not(.js) footer.foot .shot {
     /* The page centers a box of one height. A row stays under the pointer
        that opened it, and its answer unrolls downward. */
     .night .built-l {
-        height: calc(5.9rem + var(--under) + 4*(1.05*var(--name) + var(--gap) + 1.45*var(--line) + 2*var(--pad) + 2px));
+        height: calc(5.9rem + 12px + 3*clamp(16px,1.36vw,30px) + var(--under) + 4*(1.05*var(--name) + var(--gap) + 1.45*var(--line) + 2*var(--pad) + 2px));
     }
     @media (max-height: 700px) { .night .built { --pad: .6rem; --gap: .25rem; --line: clamp(15px,1.1vw,24px); } }
     .night .reader { --come-in: var(--share); }
@@ -2003,6 +2003,10 @@ html.js .admitted { --run: 62svh; height: calc(100svh + var(--run)); }
     column-gap: clamp(28px,4.4vw,96px);
     margin-top: clamp(20px,3.6svh,56px);
     font: 450 clamp(18px,1.36vw,30px)/1.3 var(--font-sans);
+}
+/* Four by four, the sixteen names and the seal under them are seen together. */
+@media (min-width: 1200px) and (min-aspect-ratio: 1.081/1) {
+    .night .proof .ledger { grid-template-columns: repeat(4,minmax(0,1fr)); column-gap: clamp(24px,2.4vw,60px); }
 }
 .night .proof .ledger li {
     position: relative;

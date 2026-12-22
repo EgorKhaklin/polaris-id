@@ -57,7 +57,7 @@ html.js.night #band .band-label, .night #band .band-label, .night .proof :is(.ta
     text-transform: uppercase;
 }
 .night .built h2 {
-    margin: 0 0 clamp(20px,3.4svh,44px);
+    margin: 0;
     font: 500 min(4.24vw,8.8svh)/1.14 var(--font-display);
     text-transform: uppercase;
 }
@@ -71,6 +71,7 @@ html.js.night #band .band-label, .night #band .band-label, .night .proof :is(.ta
 /* Three sentences under three lines: each has a line of its own. */
 .night .gloss > span { display: block; text-wrap: balance; }
 .night .plainly { margin: 0; font: 400 clamp(16px,1.36vw,30px)/1.5 var(--font-sans); text-transform: none; }
+.night .built .plainly { margin: 8px 0 clamp(20px,3.4svh,44px); text-wrap: balance; }
 /* The names stand as their owners write them. */
 .night .proof .ledger { font: 500 clamp(16px,1.36vw,30px)/1.3 var(--font-sans); letter-spacing: 0; text-transform: none; }
 
@@ -87,7 +88,8 @@ html.js.night #band .band-label, .night #band .band-label, .night .proof :is(.ta
     .night .hero .callout .name { margin-block: 0 .26em; }
     .night .callout [data-for="inside"] { position: relative; }
     .night .callout [data-for="inside"] .code { position: absolute; bottom: calc(100% + 12px); margin: 0; }
-    /* The columns of the project list are the columns of what follows it. */
+    /* The line under the heading takes its room from above it, so the rows keep their places. */
+    .night .built-l { margin-top: calc(-8px - 1.5*clamp(16px,1.36vw,30px)); }
     .night .built { grid-template-columns: minmax(0,47.5%) 1fr; }
 }
 
@@ -120,7 +122,7 @@ html.js.night #band .band-label, .night #band .band-label, .night .proof :is(.ta
     .night .admitted .plainly { margin: 10px 0 0; text-align: center; }
     .night .scenarios { grid-template-columns: 3fr 3fr 4fr; }
     html.js.night .admitted ul { margin-top: 0; }
-    .night .built h2 { margin-bottom: 20px; }
+    .night .built .plainly { margin: 7px 0 20px; }
     /* The smallest phones, and those whose browser leaves little of the window. */
     @media (max-width: 371px) {
         .night .callout .line, .night .forge .forge-finding { font-size: 14.5px; line-height: 1.45; }
