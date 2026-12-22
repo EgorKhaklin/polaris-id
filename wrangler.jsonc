@@ -1,5 +1,5 @@
 // How Cloudflare publishes the project site: `npx wrangler deploy`, run by Cloudflare's build on
-// every push to main. The Worker handles /api/* and sends the contact form by email.
+// every push to main. The Worker handles the contact form and the optional film's media ranges.
 // All other paths serve site/ as committed, with site/_headers for security and site/404.html
 // for unknown paths (status 404). It answers at polaris-id.org (www
 // redirects there by a zone rule) and, for links published before 2026-10-11, at its workers.dev address.
@@ -34,7 +34,7 @@
   "assets": {
     "directory": "./site",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"],
+    "run_worker_first": ["/api/*", "/film/*", "/vigil.mp3", "/threshold.mp3"],
     "not_found_handling": "404-page"
   }
 }

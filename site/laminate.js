@@ -245,6 +245,11 @@
             // On the reverse the carrier is closer to the eye than the
             // bond wires. A transparent fragment would still write depth.
             if(reverse>.5&&scan>.45&&layer==2.&&kind==6.) discard;
+            // Behind closed enamel nothing shows. Leave those sheets out,
+            // except by the rim, where they are seen from the side.
+            float border=box(p,vec2(42.1,26.29),2.61);
+            if(spread<.0005&&scan<.0005&&border<-3.&&view>.35&&!edge&&
+                (reverse>.5?layer>1.5:layer<2.5&&socket>.6)) discard;
             float face=step(3.,layer);
             float toward=mix(face,1.-face,reverse);
             float warm=.46+.54*max(0.,dot(normalize(vec3(.06,.92,.51)),N));
@@ -258,7 +263,6 @@
             vec3 sky=environment(R,local,grain,.55);
             vec3 col=vec3(.025);
             float alpha=1.;
-            float border=box(p,vec2(42.1,26.29),2.61);
             if(edge) {
                 float soft=.31+.41*warm+.32*rim;
                 vec3 band=layer<.5||layer>3.5?vec3(.081,.074,.068):gold*.346;
@@ -352,9 +356,11 @@
         let loading,draw;
         async function init(gl,sheet,ceiling) {
             if(!model)model=machine();
-            const {object,u}=await prepare(gl,vertex,fragment,'Polaris reference card');
+            const [{object,u},stand]=await Promise.all([
+                prepare(gl,vertex,fragment,'Polaris reference card'),
+                device?.(gl,model.instrument,vertex)
+            ]);
             const solid=mesh(gl,object,model.vertices,{at:3,normal:3,part:2});
-            const stand=device?.(gl,model.instrument,vertex);
             gl.useProgram(object);
             solid.bind();
             texture(gl,sheet,0,true);
@@ -366,15 +372,21 @@
             gl.enable(gl.DEPTH_TEST);
             gl.depthFunc(gl.LEQUAL);
             gl.enable(gl.CULL_FACE);
-            let dirty=true,width,height,owner;
+            let dirty=true,width,height,owner,share=1;
             const max=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
             new ResizeObserver(()=>{dirty=true;}).observe(canvas);
             return (time,pose,aperture,light,settings)=>{
-                if(dirty||owner!==canvas.parentNode) {
+                const portion=window.PolarisGL.share();
+                if(dirty||share!==portion||owner!==canvas.parentNode) {
+                    share=portion;
                     width=canvas.clientWidth;
                     height=canvas.clientHeight;
                     if(width<2||height<2)return false;
-                    const dpi=Math.min(Math.min(3840,max)/Math.max(width,height),Math.max(1.53,devicePixelRatio));
+                    // A full-height 3x phone and a large Retina display
+                    // otherwise allocate several multisampled 4K surfaces.
+                    const budget=Math.max(1,Math.sqrt(3100000/(width*height)));
+                    const dpi=share*Math.min(Math.min(3840,max)/Math.max(width,height),
+                        budget,2.5,Math.max(1.53,devicePixelRatio));
                     canvas.width=Math.round(width*dpi);
                     canvas.height=Math.round(height*dpi);
                     gl.viewport(0,0,canvas.width,canvas.height);
@@ -423,7 +435,7 @@
             if (loading) return loading;
             const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true});
             if(!gl) return loading=Promise.resolve(false);
-            loading=Promise.all([window.polarisArtwork(),window.PolarisGL.vault()])
+            loading=Promise.resolve().then(()=>Promise.all([window.polarisArtwork(),window.PolarisGL.vault()]))
                 .then(async ([sheet,ceiling])=>{ draw=await init(gl,sheet,ceiling);return true; })
                 .catch(err=>{console.warn('Using the printed card.',err);return false;});
             return loading;

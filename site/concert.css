@@ -71,7 +71,7 @@
     }
     #band .band-cap span:last-child { order: 2; }
     .shot[data-plate="ribs"] {
-        --quick: url("cathedral/ribs.webp");
+        --quick: url("cathedral/ribs-small.webp");
         --shade: linear-gradient(var(--join), #06070b18 23%, #03030930 77%, var(--join)),
             radial-gradient(ellipse 55% 63% at 15% 46%, #06070bd9, #07070a06),
             radial-gradient(ellipse at 68% 44%, #26170561, #05050a3b);
@@ -101,6 +101,16 @@
     html.js #band .band-cap { left: var(--gutter); right: var(--gutter); bottom: 6%; }
 }
 
+/* Hold the text above the moving photographs in Safari. See reader.css. */
+.why > :is(.tag,.why-row), .built > .built-l, .menu > :is(.menu-seal,nav) { position: relative; z-index: 1; }
+
+/* Without scripts there is no second exposure to wait for. */
+html.night:not(.js) .shot[data-plate="nave"] { --quick: url("cathedral/basilica.webp"); }
+html.night:not(.js) .shot[data-plate="ribs"] { --quick: url("cathedral/ribs.webp"); }
+html.night:not(.js) .shot[data-plate="athena"] { --quick: url("cathedral/athena.webp"); }
+html.night:not(.js) .shot[data-plate="cloister"] { --quick: url("cathedral/cloister.webp"); }
+html.night:not(.js) .shot[data-plate="masque"] { --quick: url("cathedral/masque.webp"); }
+
 /* After the nave the light shifts through the vault, the winter cloister
    and the candle at the lectern. Preserve a single dark ground throughout. */
 .night {
@@ -108,22 +118,22 @@
     --night-gold: #efc889;
     --deep-blue: #101925;
 }
-.night .shot[data-plate="ribs"] { --quick: url("cathedral/ribs.webp"); }
+.night .shot[data-plate="ribs"] { --quick: url("cathedral/ribs-small.webp"); }
 .night .shot[data-plate="athena"] {
-    --quick: url("cathedral/athena.webp");
+    --quick: url("cathedral/athena-small.webp");
     --position: 41% 13%;
     --shade: linear-gradient(var(--join), transparent 13%, transparent 76%,var(--join)),
         linear-gradient(90deg,#07080b9e,#07080b7d 27%,transparent 48%);
 }
 .night .shot[data-plate="athena"]::after { opacity: .057; }
 .night .shot[data-plate="cloister"] {
-    --quick: url("cathedral/cloister.webp");
+    --quick: url("cathedral/cloister-small.webp");
     --position: 63% 55%;
     --shade: linear-gradient(var(--join), transparent 21%, transparent 70%,var(--join)),
         linear-gradient(90deg, #03050998 2%, #02060b4d 49%, #04101b0a 65%, #04050990);
 }
 .night .shot[data-plate="masque"] {
-    --quick: url("cathedral/masque.webp");
+    --quick: url("cathedral/masque-small.webp");
     --position: 85% 27%;
     --shade: linear-gradient(var(--join), transparent 9% 79%,var(--join)),
         linear-gradient(90deg, var(--join), #06080bd9 12%, #06080b99 36%, transparent 59%);
@@ -202,14 +212,8 @@
     background: radial-gradient(ellipse 37% 31% at 32% 42%, #ffd9a113, transparent 97%);
     pointer-events: none;
 }
-.atlas .armillary {
-    position: absolute;
-    width: 87%;
-    mix-blend-mode: screen;
-    filter: invert(1) sepia(.87) saturate(1.3);
-}
 .atlas.modelled .armillary { opacity: 0; }
-.instrument, #armillary { position: absolute; width: 100%; height: 100%; inset: 0; }
+.instrument, .armillary, #armillary { position: absolute; width: 100%; height: 100%; inset: 0; }
 .night .caps figure,.night .how-fig { position: relative; background: transparent; box-shadow: none; overflow: hidden; }
 .night .caps img,.night .how-fig img {
     filter: invert() sepia(1) brightness(1.26);
@@ -617,6 +621,10 @@ html.js .hero.live.carousel :is(.lens,.wire) {
     transition: none;
 }
 html.js .hero.live.carousel.away :is(.lens,.wire) { pointer-events: none; }
+/* The glass comes with something to look into. The band and the last scene
+   keep their prints back until it is known that no card can be drawn. */
+html.js .stage:not(.machined,.printed) > .lens, html.js .stage:not(.machined,.printed) ~ .wire { visibility: hidden; }
+html.js:not(.flat) :is(.band-poster,.close-bg) { visibility: hidden; }
 .stage.machined > :is(img,.aperture,.card-rim) { visibility: hidden !important; }
 .night #close {
     min-height: 88svh;
@@ -645,6 +653,7 @@ html.js .hero.live.carousel.away :is(.lens,.wire) { pointer-events: none; }
 }
 .night #close.ready .close-bg { visibility: hidden; }
 .night #close .assembly { filter: drop-shadow(0 1.45rem 1.67rem #05030778); }
+#close.ready #laminate, #band.ready #laminate { animation: come-up .6s ease-out backwards; }
 @media(max-aspect-ratio: 1.08) {
     .night #close .shot {
         --position: 58% 50%;
@@ -687,7 +696,6 @@ html.js .hero.live.carousel.away :is(.lens,.wire) { pointer-events: none; }
     }
     .night .hero .h1 { bottom: calc(var(--toe) + 61px); }
     .night .callout .line { font-size: clamp(13px,3.57vw,15px); }
-    .night .hero-hud { display: none; }
 }
 @media (min-width:601px) and (aspect-ratio <= 1) {
     .night .hero {
@@ -705,7 +713,7 @@ html.js .hero.live.carousel.away :is(.lens,.wire) { pointer-events: none; }
     .night .top.scrolled .brand-word { opacity: 1; }
     .night .top.scrolled .brand { pointer-events: auto; }
     .night .hero { min-height: 307px; }
-    .night .hero-hud,.night .lens-read { display: none; }
+    .night .lens-read { display: none; }
     .night .stage {
         --sw: min(89vw,143svh);
         top: 47%;
@@ -750,8 +758,13 @@ html.js .hero.live.carousel.away :is(.lens,.wire) { pointer-events: none; }
     position: absolute;
     inset: -12%;
     z-index: -2;
-    background: url("cathedral/register.webp") center / cover no-repeat;
+    background: center / cover no-repeat;
     mask-image: radial-gradient(ellipse closest-side, #000 40%, #000e 61%, #0009 76%, #0002 92%, transparent);
+}
+/* The engraved ground is deep in the page. Fetch it as the section nears. */
+.paper.develop .matrix::before, html:not(.js) .matrix::before {
+    background-image: url("cathedral/register.webp");
+    background-image: image-set(url("cathedral/register.avif") type("image/avif"), url("cathedral/register.webp") type("image/webp"));
 }
 .impression .matrix::after {
     content: "";
@@ -942,7 +955,6 @@ html.js .hero.live.carousel.away :is(.lens,.wire) { pointer-events: none; }
    Leave the full length of the mask and the owl visible when turning
    a handset or opening the first three lines of an answer. */
 @media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
-    .night :is(.why,.what,.built) .sec-hud { display: none; }
     .night :is(.why,.built) {
         display: grid;
         align-content: center;
@@ -951,6 +963,7 @@ html.js .hero.live.carousel.away :is(.lens,.wire) { pointer-events: none; }
     }
     .night .why .shot {
         height: 100%;
+        left: 16vw; /* The owl stands clear of the last words of the paragraph. */
         --position: 76% 23%;
         --shade: linear-gradient(var(--join),transparent 16% 78%,var(--join)),
             linear-gradient(90deg,var(--join),#06070ad9 27%,#06070a95 47%,transparent 64%);
@@ -958,7 +971,7 @@ html.js .hero.live.carousel.away :is(.lens,.wire) { pointer-events: none; }
     .night .why > .tag,.night .built .tag,.night .what-intro .tag { margin-bottom: 4svh; }
     .night .why-row { gap: 3.8svh; }
     .night .why .statement { font-size: min(5.3vw,10.8svh); }
-    .night .why-body { max-width: 43vw; font-size: clamp(13px,1.72vw,17px); line-height: 1.48; }
+    .night .why-body { max-width: 39vw; font-size: clamp(13px,1.72vw,17px); line-height: 1.48; }
     .night .what { padding-block: 7svh; }
     .night .what-intro {
         display: grid;

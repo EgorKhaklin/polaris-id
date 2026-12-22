@@ -231,19 +231,23 @@
 
     async function prepare() {
         const {signal,assets}=gate;
+        // The carving is a very fine mesh, and multisampling shades every
+        // small edge of it again: twice the work of the whole picture. A
+        // dense display already hides the steps it would smooth.
         const gl=canvas.getContext('webgl2',{
-            alpha:true,depth:true,antialias:true,stencil:false,powerPreference:'low-power'
+            alpha:true,depth:true,antialias:devicePixelRatio<1.75,stencil:false,powerPreference:'low-power'
         });
         if (!gl) return;
         const glue=window.PolarisGL;
         const extension=gl.getExtension('WEBGL_lose_context');
         const compiling=glue.prepare(gl,vertex,fragment,'Gothic joinery');
-        const [{object,u}]=await Promise.all([compiling,...assets.map(image=>image.decode())]);
+        const [{object,u},...maps]=await Promise.all([compiling,...assets.map(glue.pixels)]);
         if (signal.aborted) {
+            maps.forEach(image=>image.close?.());
             extension?.loseContext();
             return;
         }
-        const textures=assets.map((image,i)=>{
+        const textures=maps.map((image,i)=>{
             const tex=glue.texture(gl,image,i,!i);
             gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
             if (i) gl.generateMipmap(gl.TEXTURE_2D);
@@ -268,7 +272,7 @@
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
         gl.depthFunc(gl.LEQUAL);
         gl.clearColor(0,0,0,0);
-        let dirty=true,focus,count,frame,lastWidth,lastHeight;
+        let dirty=true,portion=1,focus,count,frame,lastWidth,lastHeight;
         signal.addEventListener('abort',()=>{
             canvas.remove();
             gl.deleteFramebuffer(target);
@@ -283,12 +287,16 @@
         function measure() {
             const w=canvas.clientWidth, h=canvas.clientHeight;
             if (!w || !h) return false;
-            const scale=gate.proofHeight ? 1 : Math.min(devicePixelRatio,2.5,Math.sqrt(2860000/(w*h)),4096/Math.max(w,h));
+            const scale=gate.proofHeight ? 1 : portion*Math.min(devicePixelRatio,Math.min(w,h)<600?2:2.5,Math.sqrt(2860000/(w*h)),4096/Math.max(w,h));
+            const x=Math.round(w*scale),y=Math.round(h*scale);
             dirty=false;
+            if(canvas.width!==x || canvas.height!==y) {
+                canvas.width=x;
+                canvas.height=y;
+                gl.viewport(0,0,x,y);
+            }
             if(w===lastWidth && h===lastHeight)return true;
             lastWidth=w;lastHeight=h;
-            canvas.width=Math.round(w*scale);
-            canvas.height=Math.round(h*scale);
             const frameHeight=gate.proofHeight||1;
             const aspect=w/(h*frameHeight),model=gate.joinery(aspect);
             gl.uniform1f(u.frameHeight,frameHeight);
@@ -302,15 +310,15 @@
             // Store the nearest surface of the relief. One atlas serves
             // both leaves and all frames, with the light transformed back
             // into each leaf for visibility tests in the fragment shader.
-            const x=Math.min(1536,Math.max(640,canvas.width>>1));
-            const y=Math.min(2048,Math.max(840,Math.round(canvas.height*frameHeight*1.14)));
-            gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,x,y,0,gl.RED,gl.UNSIGNED_BYTE,null);
+            const across=Math.min(1536,Math.max(640,canvas.width>>1));
+            const down=Math.min(2048,Math.max(840,Math.round(canvas.height*frameHeight*1.14)));
+            gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,across,down,0,gl.RED,gl.UNSIGNED_BYTE,null);
             gl.bindFramebuffer(gl.FRAMEBUFFER,target);
             gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,relief,0);
             gl.uniform1i(u.relief,0);
             gl.uniform1i(u.cutting,1);
             gl.uniform1f(u.side,1);
-            gl.viewport(0,0,x,y);
+            gl.viewport(0,0,across,down);
             gl.disable(gl.DEPTH_TEST);
             gl.enable(gl.BLEND);
             gl.blendEquation(gl.MAX);
@@ -327,6 +335,8 @@
             return true;
         }
         return (t,motion) => {
+            const share=gate.proofHeight ? 1 : glue.share();
+            if (share!==portion) {portion=share;dirty=true;}
             if (dirty && !measure()) return;
             gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
             gl.uniform1f(u.time,t*3);

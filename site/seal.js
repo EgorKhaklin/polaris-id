@@ -129,10 +129,12 @@
     const sway=spring(5.58,5.7),dip=spring(6.94,6.26),roll=spring(4.2,4.51);
     let frame=0,visible=false,render,pending=false,last=0,time=0;
     let px=0,py=0,press=0,ready=false,dirty=true,side=0;
-    let motion='',painted=0;
+    let motion='',painted=0,portion=1;
     function tick(now) {
         frame=0;
         if(!visible||!render||still.matches)return;
+        const share=glue.share();
+        if(share!==portion){portion=share;dirty=true;}
         // Only the fire is moving at rest. Save the faster cadence for
         // the spring motion when the seal is in someone's hands.
         if(!dirty&&now-painted<39&&!px&&!py&&!press&&!motion){
@@ -141,7 +143,7 @@
         }
         painted=now;
         if(dirty) {
-            side=Math.min(960,Math.ceil(canvas.clientWidth*Math.max(2,devicePixelRatio)));
+            side=Math.min(960,Math.ceil(share*canvas.clientWidth*Math.max(2,devicePixelRatio)));
             dirty=false;
         }
         const dt=last?Math.max(0,Math.min(.084,(now-last)*.001)):0;

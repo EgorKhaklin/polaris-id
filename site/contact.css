@@ -136,18 +136,6 @@
     .field::after { transition: scale .81s cubic-bezier(.34,.02,.15,1); }
     .field::before { transition: left .81s cubic-bezier(.34,.02,.15,1),opacity .32s; }
 }
-.hud { display: flex; align-items: center; justify-content: space-between; width: 6.25rem; color: var(--gold); }
-.hud-r { flex-direction: row-reverse; }
-.hud-stars { position: relative; flex: none; width: 1.7rem; height: 0.95rem; }
-.hud-stars i { position: absolute; width: 0.15rem; height: 0.15rem; background: currentColor; opacity: 0.45; transition: opacity 0.35s ease-in-out; }
-.hud-stars i:nth-child(1) { left: 0; top: 0.02rem; width: 0.21rem; height: 0.21rem; opacity: 1; }
-.hud-stars i:nth-child(2) { left: 0.36rem; top: 0.17rem; }
-.hud-stars i:nth-child(3) { left: 0.66rem; top: 0.35rem; opacity: 0.7; }
-.hud-stars i:nth-child(4) { left: 0.96rem; top: 0.52rem; }
-.hud-stars i:nth-child(5) { left: 1.03rem; top: 0.8rem; opacity: 0.3; }
-.hud-stars i:nth-child(6) { left: 1.5rem; top: 0.75rem; opacity: 0.7; }
-.hud-stars i:nth-child(7) { left: 1.46rem; top: 0.42rem; opacity: 1; }
-.hud-star { flex: none; width: 0.62rem; height: 0.62rem; fill: currentColor; }
 
 @media(max-width:1060px){
     .compose { grid-template-columns: minmax(0,1fr); gap: 1.5rem; }

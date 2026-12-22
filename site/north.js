@@ -182,10 +182,12 @@
         loading=true;
         const gl=canvas.getContext('webgl',{antialias:true,depth:true,alpha:true});
         if(!gl)return;
-        const [,luna]=await Promise.all([print.decode(),photograph('/luna.jpg')]);
-        const surface=program(gl,vs,fragment,'North sky');
+        const [stone,luna,surface]=await Promise.all([
+            window.PolarisGL.pixels(print),photograph('/luna.jpg'),
+            window.PolarisGL.prepare(gl,vs,fragment,'North sky')
+        ]);
         const plane=mesh(gl,surface.object,new Float32Array(quad.flat()),{a:2});
-        texture(gl,print,0);
+        texture(gl,stone,0);
         texture(gl,luna,1);
         texture(gl,skyline(),3);
         gl.uniform1i(surface.u.masonry,3);
@@ -204,12 +206,14 @@
         gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE,gl.ZERO,gl.ONE);
         const treeline=ridge(gl);
         const boughs=window.polarisBoughs(gl);
-        let w=0,h=0,scale=1,crop;
+        let w=0,h=0,scale=1,crop,portion=1;
         paint=t=>{
             gl.useProgram(surface.object);
-            if(w!==canvas.clientWidth||h!==canvas.clientHeight){
+            const share=window.PolarisGL.share();
+            if(share!==portion||w!==canvas.clientWidth||h!==canvas.clientHeight){
+                portion=share;
                 w=canvas.clientWidth;h=canvas.clientHeight;
-                const ratio=Math.min(2,devicePixelRatio,2496/Math.max(w,h));
+                const ratio=share*Math.min(2,devicePixelRatio,2496/Math.max(w,h));
                 canvas.width=Math.round(w*ratio);
                 canvas.height=Math.round(h*ratio);
                 gl.viewport(0,0,canvas.width,canvas.height);

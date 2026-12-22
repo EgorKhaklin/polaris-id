@@ -12,6 +12,8 @@ footer.foot {
     border-top: 1px solid #bd915a4d;
 }
 .foot .setting { z-index: -1; }
+/* Hold the text above the moving vault in Safari. See reader.css. */
+.foot > :is(.foot-cols,.foot-line,.foot-legal) { position: relative; z-index: 1; }
 .foot .setting img { object-position: center 64%; }
 .foot .setting::before {
     z-index: 1;
@@ -53,7 +55,8 @@ footer.foot {
     overflow-wrap: anywhere;
 }
 /* Only offer the optional screening when its playback path is enabled. */
-@media (scripting: none), (prefers-reduced-motion: reduce) {
+.foot .foot-cols a.watch-film[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
     .foot .foot-cols a.watch-film { display: none; }
 }
 .foot .foot-cols a[href^="mailto"] {
@@ -73,22 +76,11 @@ footer.foot {
 }
 .foot .foot-cols a:is(:hover,:focus-visible) { color: #ffdc96; text-decoration: none; }
 .foot .foot-cols a:is(:hover,:focus-visible)::after { scale: 1; }
-.foot .foot-hud {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    color: #edc98e;
-    margin: clamp(24px,3.9vw,86px) 0 clamp(20px,2.15vw,56px);
-}
-.foot .foot-hud::before {
-    order: 1;
-    content: "";
+.foot .foot-line {
     height: 1px;
-    flex: 1;
-    margin: 0 1.6rem;
+    margin: calc(clamp(24px,3.9vw,86px) + .47rem) 0 calc(clamp(20px,2.15vw,56px) + .47rem);
     background: linear-gradient(90deg,transparent,#cd965969,#ffe5ac94,#cd965969,transparent);
 }
-.foot .foot-hud .hud-r { order: 2; }
 .foot .foot-word { position: relative; margin: 0; line-height: 0; user-select: none; }
 .foot-svg { display: block; width: 100%; height: auto; }
 .foot-svg > path { fill: currentColor; }
@@ -136,7 +128,7 @@ footer.foot {
         --shade: linear-gradient(#07080b, #06070bbe 15%,#06080caf 34%,#06070be6 66%, #07080b 92%);
     }
     .foot .setting::before { background: var(--shade); }
-    .foot .foot-hud { display: none; }
+    .foot .foot-line { display: none; }
     .foot .foot-word {
         order: -1;
         align-self: center;

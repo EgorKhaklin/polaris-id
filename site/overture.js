@@ -9,7 +9,6 @@
     const presenter = pre.querySelector('.presenter');
     const taper = pre.querySelector('.taper');
     let flame = window.polarisTaper?.(taper,presenter);
-    const dust = pre.querySelector('.motes').getContext('2d');
     const canvas = pre.querySelector('.exterior');
     const enter = pre.querySelector('#enter');
     const duration = 5200;
@@ -22,7 +21,7 @@
     const lifetime = new AbortController();
     const signal = lifetime.signal;
     let start = null, hiddenAt = null, lag = 0, sync = true, preparing;
-    let resumeScore=false,resumeSteps=false;
+    let resumeScore=false,resumeSteps=false,leaving=false;
     let creditAt=document.timeline.currentTime || performance.now(),release=null,inactive=0;
     document.addEventListener('plr-resume',({detail:{since,until}})=>{
         inactive+=until-since;
@@ -36,12 +35,12 @@
         track.play().catch(() => { if (track === audio) sync = false; });
     }
     async function begin() {
-        if (start !== null || signal.aborted) return;
+        if (start !== null || leaving || signal.aborted) return;
         enter.disabled = true;
         if(window.polarisScore) window.polarisScore.prepare(steps);
         else audio.volume=.82;
-        // A click can precede the first decoded frame. Authorise both
-        // tracks within the gesture while the film or the live set loads.
+        // A click can precede the picture. Authorize both tracks within the
+        // gesture and stay with the candle until the film can run through.
         const ready=film?.prime() || preparing;
         if (ready && !renderer) {
             approach.classList.add('invited','waiting');
@@ -50,18 +49,15 @@
                 stream.play().catch(()=>{});
                 stream.pause();
             }
-            let limit;
-            await Promise.race([ready,new Promise(resolve=>{
-                limit=setTimeout(resolve,2400);
-            })]);
-            clearTimeout(limit);
+            await ready;
             approach.classList.remove('waiting');
             enter.removeAttribute('aria-busy');
-            if (signal.aborted) return;
+            if (leaving || signal.aborted) return;
         }
+        if (!film && !renderer) return leave();
         if(document.hidden) {
             await new Promise(resolve=>document.addEventListener('visibilitychange',resolve,{once:true,signal}));
-            if(signal.aborted)return;
+            if(leaving||signal.aborted)return;
         }
         start = performance.now();
         film?.start();
@@ -70,8 +66,34 @@
         approach.classList.add('walking');
         document.dispatchEvent(new Event('plr-walk'));
     }
+    // Without a picture, dissolve from the last live exposure to the page.
+    function leave() {
+        if (leaving || signal.aborted) return;
+        leaving = true;
+        pre.classList.add('leaving');
+        document.dispatchEvent(new Event('plr-leave'));
+    }
+    // A picture that is waiting for data keeps the sound waiting with it.
+    let heldAt=null;
+    function hold(on) {
+        if (on) {
+            heldAt=performance.now();
+            resumeScore=!audio.paused;
+            resumeSteps=!steps.paused;
+            audio.pause();
+            steps.pause();
+        } else if (heldAt!==null) {
+            start+=performance.now()-heldAt;
+            heldAt=null;
+            if (resumeScore&&!audio.muted&&!audio.ended) play(audio);
+            if (resumeSteps&&!steps.ended) play(steps);
+        }
+    }
+    window.addEventListener('keydown',event=>{
+        if (event.key==='Escape') leave();
+    },{signal});
     document.addEventListener('visibilitychange', () => {
-        if (start === null) return;
+        if (start === null || heldAt !== null) return;
         if (document.hidden) {
             hiddenAt = performance.now();
             resumeScore=!audio.paused;
@@ -89,6 +111,11 @@
         // The last notes carry through the swing. The card landing
         // owns the end of the fade even if a frame was delayed.
         delete window.polarisOverture;
+        if (leaving) {
+            // The dissolve carries this exposure. It ends with plr-settled.
+            steps.pause();
+            return;
+        }
         if ((!renderer && !film) || start === null || pre.classList.contains('dissolve')) {
             finishShot();
             return;
@@ -111,13 +138,13 @@
     }, { once: true });
     function finishShot() {
         lifetime.abort();
+        steps.pause();
         approach.hidden = true;
         for (const c of approach.querySelectorAll('canvas')) c.width = 0;
         renderer = null;
     }
     document.addEventListener('plr-settled', finishShot, { once: true, signal });
 
-    const portrait = innerWidth < innerHeight;
     let w, h, fit, zoom, skyX, skyY, renderer, resized = true;
     pre.classList.add('winter');
     // Let the first images arrive first. Give both tracks a shared runway
@@ -128,17 +155,16 @@
             steps.preload='auto';
         }
     },620);
-    let film=window.polarisFilm?.(pre,court,signal,()=>{
-        film=null;
-        resized=true;
-        if (start===null) prepareLive();
-    });
+    const film=window.polarisFilm?.(pre,court,signal,{leave,hold,progress(part) {
+        enter.parentNode.style.setProperty('--loaded',part.toFixed(3));
+    }});
+    // The real-time set is for inspection. A visitor sees the film or the page.
     if(!film) {
         document.documentElement.classList.remove('screening');
-        prepareLive();
+        if(new URLSearchParams(location.search).get('render')==='live')prepareLive();
+        else leave();
     }
-    // The offline capture already provides these scripts. On the site
-    // load them only if the visitor is actually using the real-time set.
+    // The offline capture already provides these scripts.
     function loadSet() {
         if (window.polarisCourtyard) return Promise.resolve();
         const scripts=['moonlight','mantle','snowfield','hand','gate','arcade',
@@ -154,7 +180,7 @@
     }
     function prepareLive() {
         if (location.protocol==='file:' ||
-            !canvas.getContext('webgl',{alpha:true,antialias:true,depth:true})) return;
+            !canvas.getContext('webgl',{alpha:true,antialias:true,depth:true})) return leave();
         const images = ['abbey','smoked-oak','powder','guardians','blued','gloves','luna','twill','lutetia','wax',
             'firn-diff','firn-disp','firn-nor_gl','firn-arm','calfskin','smoked-oak-normal','smoked-oak-arm',
             'blued-normal','ashlar','ashlar-normal','ashlar-arm',
@@ -183,7 +209,9 @@
             renderer?.(first);
             pre.classList.toggle('projected',!!renderer);
         }).catch(err => {
-            if (!signal.aborted) console.warn('Using the still courtyard.',err);
+            if (signal.aborted) return;
+            console.warn('The courtyard is unavailable.',err);
+            leave();
         }).finally(()=>{ preparing=null; });
     }
     function resize() {
@@ -204,59 +232,10 @@
             Math.min(5120,3840*magnification) / Math.max(1, w, h));
         canvas.width = Math.round(w * density);
         canvas.height = Math.round(h * density);
-        if (dust) {
-            dust.canvas.width = canvas.width;
-            dust.canvas.height = canvas.height;
-            dust.setTransform(density, 0, 0, density, 0, 0);
-        }
         resized = false;
     }
     window.addEventListener('resize', () => { resized = true; }, { signal });
     window.visualViewport?.addEventListener('resize', () => { resized = true; }, { signal });
-
-    // Prepaint the soft falloff once for the flames and their reflections.
-    function halo(color) {
-        const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = 256;
-        const ctx = canvas.getContext('2d');
-        const gradient = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
-        for (const [stop, alpha] of [[0, 1], [.1, .72], [.29, .33], [.56, .09], [1, 0]]) {
-            gradient.addColorStop(stop, 'rgba(' + color + ',' + alpha + ')');
-        }
-        ctx.fillStyle = gradient;
-        ctx.fillRect(0, 0, 256, 256);
-        return canvas;
-    }
-    const light = halo('255,187,85');
-
-    // Each flake has a fixed position in the court and its own fall speed.
-    // The nearest flakes defocus and pass the lens as the camera advances.
-    const crystal = halo('207,225,246');
-    const flakes = Array.from({ length: portrait ? 380 : 760 }, () => ({
-        x: Math.random() - .5, y: Math.random(), depth: .09 + Math.random() * .91,
-        speed: .084 + Math.random() * .059, phase: Math.random() * 6.28, radius: .3 + Math.random() * .8
-    }));
-    function snowfall(view, t, pitch) {
-        if (!dust) return;
-        dust.clearRect(0, 0, w, h);
-        const fade = 1 - ease((view.progress - .71) / .25);
-        for (const flake of flakes) {
-            const depth = flake.depth - view.eye[2]/929;
-            if (depth < .046) continue;
-            const drift = Math.sin(t*.81 + flake.phase)*21 + Math.sin(t*2.4 + flake.depth)*6;
-            const dx = (view.x - view.eye[0]*fit)/w + .67;
-            const x = w/2 + (((flake.x + dx)%1-.5)*w + drift) * flake.depth / depth;
-            const y = h/2 + (((flake.y + t*flake.speed + (view.y+view.focal*view.tilt)/h + 1)%1)-.5)*h*flake.depth/depth;
-            if (x < -12 || x > w + 12 || y < -12 || y > h + 12) continue;
-            const blur = clamp((.31 - depth) * 4.6);
-            const r = Math.max(.65, Math.min(fit, 1)) * flake.radius * (1.82+blur) / depth;
-            const streak = Math.min(7, .96 * flake.depth / depth);
-            dust.globalAlpha = fade * (.47 + .32 * Math.cos(t * 2 + flake.phase)) * (1 - .84 * blur);
-            const sprite = !pitch && y > h*.67 && Math.abs(x - w/2) > w*.24 ? light : crystal;
-            dust.drawImage(sprite, x-r, y-r, r*2, r*2 + streak);
-        }
-        dust.globalAlpha = 1;
-    }
 
     const {follow}=window.polarisFlight;
     function cameraAt(elapsed,t,age) {
@@ -295,6 +274,7 @@
         return Math.max(3.12,4.18+(time-4.17)*.829);
     }
     function frame(now) {
+        if (leaving) return 0;
         if (resized) resize();
         // Follow the media clock through decoder startup without depending
         // on playback for navigation.
@@ -335,11 +315,7 @@
             const shotTime=skyAt(arrival);
             const view=cameraAt(elapsed,t,shotTime);
             register(view,arrival);
-            if (renderer) renderer(view);
-            else {
-                snowfall(view,t,shotTime<8.66);
-                approach.style.opacity=1-ease((view.progress-.54)/.39);
-            }
+            renderer?.(view);
         }
         return duration - elapsed;
     }

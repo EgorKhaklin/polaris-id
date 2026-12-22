@@ -22,15 +22,27 @@
         await img.decode();
         return img;
     }
+    // Reuse a picture the page already requested. Resolving the bitmap
+    // before texImage2D keeps image decompression out of the draw call.
+    async function pixels(image) {
+        await image.decode();
+        if(typeof createImageBitmap==='function') {
+            try { return await createImageBitmap(image,{premultiplyAlpha:'none'}); }
+            catch { /* Use the decoded element on older WebKit. */ }
+        }
+        return image;
+    }
     // The three optical instruments look up into the same ceiling.
     // Decode it once. Each GL context still owns a separate GPU texture.
-    let ceiling;
+    // It is only seen as a reflection in brushed metal, so it has its own
+    // small print. The full photograph would be fetched a second time.
+    let ceiling,reflection;
     function vault() {
         if (!ceiling) {
-            const roof=new Image();
-            roof.decoding='async';
-            roof.src='cathedral/ribs.webp';
-            ceiling=roof.decode().then(()=>roof).catch(error=>{
+            ceiling=photograph('cathedral/ribs-map.webp').then(image=>{
+                reflection=image;
+                return image;
+            }).catch(error=>{
                 ceiling=null;
                 throw error;
             });
@@ -87,7 +99,7 @@
             gl.texParameteri(gl.TEXTURE_2D, edge, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
         }
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
-        image.close?.();
+        if (image!==reflection) image.close?.();
         if (repeat) gl.generateMipmap(gl.TEXTURE_2D);
         return tex;
     }
@@ -115,18 +127,128 @@
     }
 
     const quad = [[0,0],[1,0],[0,1],[0,1],[1,0],[1,1]];
+
+    // Every scene draws at full resolution until the display starts to
+    // miss frames. Then they all give up the same share of their pixels.
+    // A lone hitch does not count: most frames of two samples in a row
+    // have to be late. At the bottom, the best of several samples is held
+    // against the best at full size. If nothing was bought (a busy
+    // processor, or a browser holding the page at 30 frames a second to
+    // save power), the pixels are returned and the question is closed.
+    const grades=[1,.84,.7,.58,.48];
+    let grade=0,held=false;
+    let ticking=0,asked=0,at=0,time=0,count=0,slow=0,late=0,calm=0,skip=0;
+    let best=Infinity,full=0,from=0,limit=0,rising=false,proved=false;
+    function settle(next) {
+        grade=next;
+        skip=6;
+        late=calm=0;
+        best=Infinity;
+    }
+    function judge(mean,behind) {
+        calm=mean<18.4?calm+1:0;
+        late=behind?late+1:0;
+        best=Math.min(best,mean);
+        if(late>1&&grade<grades.length-1) {
+            if(!full) {full=best;from=grade;}
+            // A step back up that costs frames is not tried again.
+            if(rising)limit=grade+1;
+            const down=rising?1:mean>90?4:mean>42?2:1;
+            rising=false;
+            settle(Math.min(grades.length-1,grade+down));
+        } else if(late>4&&!proved) {
+            proved=best<full*.9;
+            if(!proved) {held=true;settle(from);}
+        } else if(calm>9&&grade>limit) {
+            // Something else may have been busy. Ask for one step back.
+            rising=true;
+            settle(grade-1);
+        }
+    }
+    // The clock counts every frame of the display while a scene is awake.
+    // The scenes cannot time themselves: some draw at a lower rate on
+    // purpose, and a long frame would look the same as a rest.
+    function tick(now) {
+        const step=at<0?0:now-at;
+        at=now;
+        if(held||document.hidden||performance.now()-asked>700+step) {
+            ticking=0;
+            return;
+        }
+        ticking=requestAnimationFrame(tick);
+        if(step<=0||step>4000)time=count=slow=late=0;
+        else if(skip)skip--;
+        else {
+            time+=step;
+            count++;
+            if(step>20.5)slow++;
+            if(time>=420&&count>5||time>=900&&count>2) {
+                judge(time/count,slow>count*.5);
+                time=count=slow=0;
+            }
+        }
+    }
+    // Every scene asks before it draws, and they all use the same answer.
+    function share() {
+        if(!held) {
+            asked=performance.now();
+            if(!ticking&&!document.hidden) {
+                at=-1;
+                time=count=slow=late=0;
+                ticking=requestAnimationFrame(tick);
+            }
+        }
+        return grades[grade];
+    }
+    // Building a scene (its context, shaders and textures) holds up the
+    // page for a moment. Do it while the page lies still, one at a time,
+    // never under a finger or in the middle of a scroll. The printed
+    // version keeps the place until then.
+    const queue=[];
+    let stirred=0,touching=false,turn=0;
+    for(const type of ['scroll','touchstart','touchend','touchcancel']) {
+        addEventListener(type,event=>{
+            stirred=performance.now();
+            if(event.touches) touching=event.touches.length>0;
+        },{passive:true,capture:true});
+    }
+    function quietly(work,first=false) {
+        if(first) queue.unshift(work);
+        else queue.push(work);
+        if(!turn) turn=setTimeout(next,40);
+    }
+    function next() {
+        const page=document.documentElement.classList;
+        const since=performance.now()-stirred,asked=stirred;
+        if(since<150||touching&&since<3000||page.contains('arriving')||page.contains('lock')) {
+            turn=setTimeout(next,Math.max(50,150-since));
+            return;
+        }
+        const run=()=>{
+            // The page may have moved while the browser found a moment.
+            if(asked!==stirred) return next();
+            // A scene that cannot be built keeps its print. The rest go on.
+            try { queue.shift()(); }
+            catch(err) { console.warn('A scene keeps its print.',err); }
+            turn=queue.length?setTimeout(next,180):0;
+        };
+        if(window.requestIdleCallback) requestIdleCallback(run,{timeout:250});
+        else run();
+    }
     // Keep setup separate from play. Warm the next chapter once, without
     // advancing its clock. Only exposed pixels can start the frame loop.
     function observe(element,show,warm,margin=530) {
-        let hot=false,near=false,visible=false,playing=false;
+        let hot=false,warmed=!warm,near=false,visible=false,playing=false;
+        margin=Math.max(margin,innerHeight*1.5);
         function sync() {
             const obscured=document.documentElement.classList.contains('menu-open');
             const canPlay=visible&&!document.hidden&&!obscured;
             if((canPlay||near)&&!hot&&!document.hidden&&warm) {
                 hot=true;
-                warm();
+                quietly(()=>{warmed=true;warm();sync();},canPlay);
             }
-            if(playing!==canPlay)show(playing=canPlay);
+            const play=canPlay&&warmed;
+            if(playing!==play)show(playing=play);
         }
         if('IntersectionObserver' in window) {
             if(warm) {
@@ -156,5 +278,5 @@
         document.addEventListener('visibilitychange',sync);
         document.addEventListener('plr-menu',sync);
     }
-    window.PolarisGL = { program, prepare, mesh, texture, quad, photograph, vault, observe };
+    window.PolarisGL = { program, prepare, mesh, texture, quad, photograph, pixels, vault, observe, quietly, share };
 })();

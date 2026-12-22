@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Egor Khaklin and the Polaris contributors
+// Print the first pose of each drawn scene: the reader, its three lamps
+// unlit, the age dial, its iris shut, the armillary sphere, and the card
+// from its three sides, whole, under the x-ray and taken apart. Each scene
+// takes over from its own print, and the print stays where there is no WebGL.
+// Needs cwebp, playwright and the preview: node stills.cjs http://127.0.0.1:4733/ [name ...]
+// The card also reports the geometry of its sides, for VIEWS in bp.js.
+'use strict';
+const {execFileSync} = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const site = path.resolve(process.env.POLARIS_SITE || path.join(__dirname, '../../site'));
+
+const reader = async () => {
+    const canvas = document.getElementById('receiver');
+    Object.assign(canvas.style, {width: '680px', height: '500px'});
+    if (!await window.polarisReader.prime()) throw Error('Reader unavailable');
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (!window.polarisReader.draw(2, 0, false, true)) throw Error('No exposure');
+    return [canvas.width, canvas.height, canvas.toDataURL('image/png').split(',')[1]];
+};
+// The class arrives with the first drawing, before the browser shows it.
+const dial = () => new Promise(resolve => {
+    const face = document.querySelector('.iris'), canvas = face.querySelector('canvas');
+    Object.assign(face.style, {width: '448px', height: '448px'});
+    new MutationObserver((_, watch) => {
+        if (!face.classList.contains('polished')) return;
+        watch.disconnect();
+        resolve([canvas.width, canvas.height, canvas.toDataURL('image/png').split(',')[1]]);
+    }).observe(face, {attributeFilter: ['class']});
+    face.scrollIntoView({block: 'center'});
+});
+const sphere = async () => {
+    const canvas = document.getElementById('armillary');
+    Object.assign(canvas.style, {width: '540px', height: '540px'});
+    if (!await window.polarisSphere.prime()) throw Error('Sphere unavailable');
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (!window.polarisSphere.draw(0)) throw Error('No exposure');
+    return [canvas.width, canvas.height, canvas.toDataURL('image/png').split(',')[1]];
+};
+// The room on the home page: one side of the card at rest, without the
+// drift, plain or with the glass opened over all of it.
+const side = async ([view, inside]) => {
+    const canvas = document.querySelector('.specimen'), stage = canvas.parentElement;
+    if (!await window.polarisCard.available) throw Error('Card unavailable');
+    Object.assign(stage.style, {width: '1536px', height: '864px', aspectRatio: 'auto', transform: 'none'});
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    let now = performance.now(), drawn = false;
+    for (let i = 0; i < 120; i++) {
+        drawn = window.polarisCard.hero({now: now += 40, view, x: 0, y: 0, scale: 0, arrival: 1,
+            lens: inside ? [.5, .5, 9, 1] : [0, 0, 0, 0]});
+    }
+    if (!drawn) throw Error('No exposure');
+    const image = canvas.toDataURL('image/png').split(',')[1], eye = window.polarisCard.camera;
+    const corners = [[-42.8, 26.99], [42.8, 26.99], [42.8, -26.99], [-42.8, -26.99]].map(at => eye.project(...at));
+    const [u, v] = [0, 1].map(i => corners.map(at => at[i]));
+    // Eight samples of the plane map, exact because the camera is a pinhole.
+    const samples = [[.42, .4], [.8, .4], [.8, .5], [.45, .52]].map(([x, y]) => {
+        const [a, b] = eye.trace(x, y);
+        return [x, y, 42.8 + eye.side * a, 26.99 - b];
+    });
+    return [canvas.width, canvas.height, image, {
+        stops: eye.station.map(at => eye.project(...at)),
+        box: [Math.min(...u), Math.max(...u), Math.min(...v), Math.max(...v)], samples
+    }];
+};
+const apart = async () => {
+    const canvas = document.getElementById('laminate'), holder = canvas.parentElement;
+    Object.assign(holder.style, {position: 'fixed', inset: '0 auto auto 0', width: '1536px', height: '864px',
+        translate: 'none', transform: 'none', aspectRatio: 'auto'});
+    if (!await window.polarisCard.prime()) throw Error('Card unavailable');
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (!window.polarisCard.draw({time: 0, amount: 1, spin: 1, zoom: 1.12})) throw Error('No exposure');
+    // Its place on the page is beside the words. The print is centered.
+    const board = document.createElement('canvas'), w = board.width = canvas.width, h = board.height = canvas.height;
+    const pen = board.getContext('2d');
+    pen.drawImage(canvas, 0, 0);
+    const {data} = pen.getImageData(0, 0, w, h);
+    let left = w, right = 0, top = h, bottom = 0;
+    for (let i = 3, n = 0; i < data.length; i += 4, n++) {
+        if (data[i] < 3) continue;
+        const x = n % w, y = (n - x) / w;
+        left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+    pen.clearRect(0, 0, w, h);
+    pen.drawImage(canvas, Math.round((w - left - right) / 2), Math.round((h - top - bottom) / 2));
+    return [w, h, board.toDataURL('image/png').split(',')[1]];
+};
+// Homography from the frame to millimeters, solved from four points.
+function plane(samples) {
+    const rows = samples.flatMap(([x, y, a, b]) => [
+        [x, y, 1, 0, 0, 0, -a * x, -a * y, a], [0, 0, 0, x, y, 1, -b * x, -b * y, b]]);
+    for (let i = 0; i < 8; i++) {
+        const best = rows.slice(i).reduce((at, row, n) => Math.abs(row[i]) > Math.abs(rows[at][i]) ? n + i : at, i);
+        [rows[i], rows[best]] = [rows[best], rows[i]];
+        for (let j = 0; j < 8; j++) {
+            if (j === i) continue;
+            const k = rows[j][i] / rows[i][i];
+            rows[j] = rows[j].map((value, n) => value - k * rows[i][n]);
+        }
+    }
+    return rows.map((row, i) => +(row[8] / row[i]).toPrecision(6));
+}
+
+const three = [1600, 2560, 3840], card = (view, inside, name) => ({name, expose: side, with: [view, inside],
+    out: three.map(w => [`card/${name}-${w}.webp`, w, inside ? 58 : 66]), room: true});
+const work = [
+    {name: 'reader', anchor: '#reader', expose: reader, size: [1360, 1000], out: [['card/reader.webp', 1360, 82]]},
+    {name: 'dial', expose: dial, size: [896, 896], out: [['card/dial.webp', 720, 72]]},
+    {name: 'sphere', anchor: '#what-we-do', expose: sphere, out: [['card/sphere.webp', 864, 78]]},
+    card(0, false, 'hero-still'), card(0, true, 'xray-still'),
+    card(1, false, 'view-back-hero'), card(1, true, 'view-back-xray'),
+    card(2, false, 'view-macro-hero'), card(2, true, 'view-macro-xray'),
+    {name: 'exploded-still', expose: apart, out: three.map(w => [`card/exploded-still-${w}.webp`, w, 62]), room: true}
+];
+
+async function bake(chromium, url = 'http://127.0.0.1:4733/', names = []) {
+    const browser = await chromium.launch({channel: process.env.CHROME_CHANNEL || 'chrome',
+        headless: true, args: ['--disable-background-networking', '--mute-audio']});
+    const desk = fs.mkdtempSync(path.join(os.tmpdir(), 'stills-'));
+    try {
+        for (const {name, anchor = '', expose, with: given, size, out, room} of work) {
+            if (names.length && !names.includes(name)) continue;
+            const page = await browser.newPage({
+                viewport: room ? {width: 1536, height: 864} : {width: 1360, height: 1000},
+                deviceScaleFactor: 2, reducedMotion: 'no-preference'
+            });
+            await page.addInitScript(() => sessionStorage.setItem('plr-pre', '1'));
+            await page.goto(new URL(anchor, url).href);
+            await page.waitForFunction(() => window.polarisReader && window.polarisCard && window.polarisSphere);
+            const [w, h, image, geometry] = await page.evaluate(expose, given);
+            if (size && (w !== size[0] || h !== size[1])) throw Error(`${name}: wrong exposure, ${w} by ${h}`);
+            const plate = path.join(desk, `${name}.png`);
+            fs.writeFileSync(plate, Buffer.from(image, 'base64'));
+            if (fs.statSync(plate).size < 90000) throw Error(`${name}: empty exposure`);
+            for (const [file, width, quality] of out) {
+                execFileSync('cwebp', ['-quiet', '-q', quality, '-alpha_q', '92', '-m', '6', '-sharp_yuv',
+                    '-resize', width, 0, plate, '-o', path.join(site, file)]);
+                console.log(file, width, fs.statSync(path.join(site, file)).size, `from ${w}x${h}`);
+            }
+            if (geometry && !given[1]) {
+                const round = list => list.map(value => Array.isArray(value) ? round(value) : +value.toFixed(4));
+                console.log(`  stops: ${JSON.stringify(round(geometry.stops))}, box: ${JSON.stringify(round(geometry.box))}, mm: ${JSON.stringify(plane(geometry.samples))}`);
+            }
+            await page.close();
+        }
+    } finally {
+        await browser.close();
+        fs.rmSync(desk, {recursive: true});
+    }
+}
+module.exports = bake;
+if (require.main === module) bake(require('playwright').chromium, process.argv[2], process.argv.slice(3))
+    .catch(error => { console.error(error); process.exitCode = 1; });

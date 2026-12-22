@@ -58,6 +58,21 @@ Listen to `Vigil.flac` and `Threshold.flac` together. Only `vigil.mp3` and
 together on Enter. The live score fades after the card lands, so there is
 no audio track in the picture files.
 
+## Room and stills
+
+- `altar.py` models the altar in the camera of the nave's photograph.
+  `mend.py` sets it in place and redraws the candles that ran together, each
+  with one wick and one flame. Keep the list of flames in `site/nave.js` on
+  the same wicks. Both run in Blender, and the first lines of each give the
+  command.
+- After a change to a photograph in `cathedral/`, `prints.sh` makes its AVIF
+  copy, the small print for a quick first exposure and the maps the scenes use.
+- `stills.cjs` prints the first pose of the reader, the age dial, the sphere
+  and the card from the live scenes, with real transparency. Run it with a
+  preview open whenever one of them changes, and copy the card's geometry that
+  it reports into `VIEWS` in `site/bp.js`. A print holds the place until its
+  scene is drawn, on every load and every refresh, so the two have to agree.
+
 ## Film
 
 The browser animation can run on the committed meshes and stills. The

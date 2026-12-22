@@ -27,6 +27,11 @@
     const second=window.polarisLaminator(card,()=>{
         band.classList.remove('ready');
         close.classList.remove('ready');
+        document.dispatchEvent(new Event('plr-flat'));
+    });
+    const prime=()=>second.prime().then(drawn=>{
+        if(!drawn) document.dispatchEvent(new Event('plr-flat'));
+        return drawn;
     });
 
     // A damped return for the bracket. Closed form keeps the damping and
@@ -197,6 +202,12 @@
             return [pitch,yaw,roll,x,y,span*zoom*(1-.079*amount+.042*turn),amount];
         });
     }
+    let called=false;
+    function summon() {
+        if(called) return;
+        called=true;
+        window.PolarisGL.quietly(prime,true);
+    }
     function relocate(parent) {
         if(card.parentNode===(parent||home)) return;
         band.classList.remove('ready');
@@ -210,7 +221,7 @@
         const amount=ease((progress-.064)/.757);
         const spin=ease((progress+.129)/1.191);
         if(draw({time:now*.001,amount,spin})) band.classList.add('ready');
-        else second.prime();
+        else summon();
     }
     let mouseX=0,mouseY=0,previous=0;
     close.addEventListener('pointermove',e=>{
@@ -240,7 +251,7 @@
                 span*(.879+.121*rise),.41*scan];
         },[.5,.5,2,.637*scan],[dx,dy]);
         if(ok) close.classList.add('ready');
-        else second.prime();
+        else summon();
     }
-    window.polarisCard={available,prime:second.prime,draw,relocate,manual,hero,coda,get camera(){return projection;}};
+    window.polarisCard={available,prime,draw,relocate,manual,hero,coda,get camera(){return projection;}};
 })();

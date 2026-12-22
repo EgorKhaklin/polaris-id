@@ -21,7 +21,7 @@
         if(!g||!g.roundRect) return;
         canvas.setAttribute('aria-hidden','true');
         figure.append(canvas);
-        let dirty=true,display=0,raf=0,prior=0,inside=false,time=number*.769;
+        let dirty=true,portion=1,display=0,raf=0,prior=0,inside=false,time=number*.769;
         let width,height;
         let target=0,hover=0,velocity=0;
         let mouse=0,pitch=0,yaw=0;
@@ -265,9 +265,11 @@
             const dt=min(.052,(now-prior)*.001);
             prior=now;
             if(!quiet.matches) time+=dt;
-            if(dirty) {
+            const share=window.PolarisGL?.share()||1;
+            if(dirty||share!==portion) {
+                portion=share;
                 const rect=figure.getBoundingClientRect();
-                const dpi=min(3,max(1.5,devicePixelRatio));
+                const dpi=share*min(2.5,max(1.5,devicePixelRatio));
                 width=canvas.width=Math.ceil(rect.width*dpi);
                 height=canvas.height=Math.ceil(rect.height*dpi);
                 dirty=false;

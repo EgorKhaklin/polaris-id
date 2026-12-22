@@ -174,11 +174,13 @@
         texture(gl,photo,0);
         gl.uniform1i(u.sky,0);
         gl.enable(gl.DEPTH_TEST);
-        let dirty=true;
+        let dirty=true,portion=1;
         new ResizeObserver(()=>{dirty=true;}).observe(canvas);
         return (t,zoom=1,tilt=0)=>{
-            if(dirty) {
-                const d=Math.min(2.5,Math.max(1.5,devicePixelRatio));
+            const share=window.PolarisGL.share();
+            if(dirty||share!==portion) {
+                portion=share;
+                const d=share*Math.min(2.5,Math.max(1.5,devicePixelRatio));
                 canvas.width=Math.max(1,Math.min(2480,Math.round(canvas.clientWidth*d)));
                 canvas.height=Math.max(1,Math.min(2480,Math.round(canvas.clientHeight*d)));
                 gl.viewport(0,0,canvas.width,canvas.height);

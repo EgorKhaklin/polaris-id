@@ -5,6 +5,7 @@
 (() => {
     'use strict';
     const quiet=matchMedia('(prefers-reduced-motion: reduce)');
+    const handheld=matchMedia('(pointer: coarse)');
     const sin=Math.sin,cos=Math.cos;
     function halo(colour) {
         const c=document.createElement('canvas');
@@ -27,6 +28,13 @@
         [1150,435,25],[1169,504,25],[1190,580,15],[1212,473,26],[1231,596,21],
         [1263,395,29],[1301,380,27],[1360,425,42],[1367,578,37],[1457,416,57],
         [1512,525,33],[1615,647,36],[1642,660,19],[1667,561,19]];
+    // The Little Dipper as it turns about the pole, in the clear sky over
+    // the cloister: place and brightness. The faint ones fill the field.
+    const dipper=[[1028.1,144.7,0.33],[1049.1,165.6,0.39],[1080.1,172.7,0.36],
+        [1081.4,190.5,0.17],[1116.6,186.4,0.72],[1110.4,167.0,0.97]];
+    const field=[[983,149,.2],[1004,166,.26],[972,171,.15],[1037,115,.2],[1031,181,.17],
+        [1102,197,.2],[1146,199,.24],[1052,136,.13],[1072,187,.14]];
+    const pole=[1014.6,123.4];
     // A thin stream of fuel rises from the blackened wick. Sample the
     // breeze at the instant each parcel left the wick, so a draft travels
     // up the flame and the tip always follows the base.
@@ -123,13 +131,22 @@
             'M747 544V242 Q753 214 775 197 Q801 212 807 241V544Z '+
             'M821 544V265 Q822 247 841 226 Q866 249 865 268V544Z'):null;
         shot.append(canvas);
-        let dirty=true,width=0,height=0,scale=1,offsetX=0,offsetY=0,dpi=1,frame=0;
-        const observer=new ResizeObserver(()=>{dirty=true;});
+        let dirty=true,portion=1,width=0,height=0,scale=1,offsetX=0,offsetY=0,dpi=1,frame=0;
+        let waiting=false;
+        const observer=new ResizeObserver(()=>{
+            dirty=true;
+            // Take the measurements before the scene comes into view, once
+            // for a whole drag of the window's edge.
+            if(frame||waiting||!window.PolarisGL)return;
+            waiting=true;
+            window.PolarisGL.quietly(()=>{waiting=false;if(dirty&&shot.isConnected)resize();});
+        });
         observer.observe(shot);
         function resize(){
             width=shot.clientWidth;
             height=shot.clientHeight;
-            dpi=Math.min(2,devicePixelRatio,2560/Math.max(1,width,height));
+            // Smoke, snow and candlelight have no hard edges to keep.
+            dpi=portion*Math.min(1.5,devicePixelRatio,2560/Math.max(1,width,height));
             canvas.width=Math.max(1,Math.floor(width*dpi));
             canvas.height=Math.max(1,Math.floor(height*dpi));
             scale=Math.max(width/1672,height/941);
@@ -143,7 +160,8 @@
             ctx.drawImage(sprite,x-w,y-h,2*w,2*h);
         }
         function draw(t) {
-            if(dirty) resize();
+            const share=window.PolarisGL?.share()||1;
+            if(dirty||share!==portion) {portion=share;resize();}
             ctx.resetTransform();
             ctx.clearRect(0,0,canvas.width,canvas.height);
             ctx.setTransform(dpi*scale,0,0,dpi*scale,dpi*offsetX,dpi*offsetY);
@@ -169,6 +187,17 @@
                 glow(gold,1223,342,115,122,.047*pulse);
                 glow(ice,1348,101,353,152,.073+.026*sin(.36*t));
             } else if(plate==='cloister'){
+                // Stars breathe a little. The pole star holds still.
+                for(const group of [dipper,field]) for(const [x,y,m] of group) {
+                    const air=.8+.13*sin(t*1.13+x)+.07*sin(t*2.71+y);
+                    glow(ice,x,y,1.05+m*1.15,1.05+m*1.15,(.5+.5*m)*air);
+                    if(m>.3)glow(ice,x,y,5*m+1.8,5*m+1.8,.19*m*air);
+                }
+                glow(ice,pole[0],pole[1],11,11,.2);
+                glow(ice,pole[0],pole[1],.66,12.6,.9);
+                glow(ice,pole[0],pole[1],12.6,.66,.9);
+                glow(wax,pole[0],pole[1],2.5,2.5,1);
+                glow(ice,pole[0],pole[1],1.9,1.9,1);
                 ctx.save();
                 ctx.clip(opening);
                 for (let i=0;i<particles.length;i++) {
@@ -260,14 +289,18 @@
             }
             ctx.globalAlpha=1;
         }
-        let previous=0,elapsed=0;
+        let previous=0,elapsed=0,odd=false;
         function tick(now) {
             frame=0;
             if(!shot.isConnected) {disconnect();return;}
             if(document.hidden||quiet.matches||!shot.classList.contains('running')) {previous=0;return;}
             if(previous)elapsed+=Math.max(0,Math.min(.076,(now-previous)*.001));
             previous=now;
-            draw(elapsed);
+            // Snow, dust and candlelight drift by about a pixel a frame. On
+            // a phone every second frame looks the same and leaves the
+            // other to the scroll.
+            odd=!odd;
+            if(odd||!handheld.matches||dirty) draw(elapsed);
             frame=requestAnimationFrame(tick);
         }
         function start(){

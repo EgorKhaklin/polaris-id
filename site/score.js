@@ -113,6 +113,9 @@
         transition.catch(()=>{});
     },{signal});
     document.addEventListener('plr-settled',settle,{once:true,signal});
+    matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',event=>{
+        if(event.matches)finish();
+    },{signal});
     track.addEventListener('ended',finish,{once:true,signal});
     window.addEventListener('pagehide',finish,{once:true,signal});
     window.polarisScore={prepare,meter};
