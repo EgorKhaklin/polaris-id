@@ -19,6 +19,8 @@ html.dust-entry body::before {
     content: "";
     background: #05070b;
 }
+/* Between two scenes of one page only the room goes dark. The header stays. */
+.page-veil { position: fixed; inset: 0; z-index: 50; background: #05070b; pointer-events: none; will-change: opacity; }
 .correspondence .top { z-index: 60; }
 
 /* A first visit via Contact can still have the intro above the entire
@@ -30,3 +32,5 @@ html.lock.dusting .page-dust { z-index: 125; }
    closing under the dust and finish out of sight at full coverage. */
 html.dusting:not(.menu-open) .menu { z-index: 49; }
 html.dust-covered:not(.menu-open) .menu { transition: none; }
+
+img.absent { visibility: hidden !important; }

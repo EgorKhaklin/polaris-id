@@ -3,6 +3,7 @@
 (() => {
     'use strict';
     const root = document.documentElement;
+    const back = ['reload', 'back_forward'].includes(performance.getEntriesByType('navigation')[0]?.type);
     const base = new URL('cathedral/', document.currentScript.src);
     const upright = matchMedia('(max-width: 599.98px), (max-aspect-ratio: 1/1)');
     const quiet = matchMedia('(prefers-reduced-motion: reduce)');
@@ -12,6 +13,9 @@
     const nearby = new Set();
     const loaded = new WeakMap();
     let ready = false;
+    // A photograph that was replaced under its own name has a new address, so
+    // that a browser which still keeps the earlier one asks again.
+    const edition = name => /^(athena|gallery-(east|west))$/.test(name) ? '?2' : '';
 
     function load(shot) {
         const plate = shot.dataset.plate;
@@ -20,8 +24,14 @@
             return frame.decode().then(() => true, () => false);
         }
         const portrait = { nave: 'portrait' };
-        const name = (upright.matches && portrait[plate]) || plate;
-        const single = ['ribs','cloister','masque','athena'].includes(name);
+        // The film shows these photographs as they were taken.
+        const whole = { masque: 'masque-tall', ribs: 'ribs-tall', cloister: 'cloister-night', floor: 'floor-night' };
+        // The gallery is out of focus behind the reader, in the picture itself.
+        if (quiet.matches) whole.gallery = 'gallery-west';
+        // The statue waits in the dark for the lamp, and is lit where nothing moves.
+        else whole.athena = 'athena-dusk';
+        const name = (upright.matches && portrait[plate]) || whole[plate] || plate;
+        const single = ['ribs-tall','cloister-night','masque-tall','athena','athena-dusk','floor-night'].includes(name);
         const moving = !quiet.matches && !single;
         const version = name + moving;
         const previous = loaded.get(shot);
@@ -36,7 +46,7 @@
             const picture = document.createElement('picture');
             const source = document.createElement('source');
             source.type = 'image/avif';
-            source.srcset = new URL(file + '.avif', base).href;
+            source.srcset = new URL(file + '.avif' + edition(file), base).href;
             const image = new Image();
             image.decoding = 'async';
             image.alt = '';
@@ -45,8 +55,14 @@
             else if (bank === 'east') image.fetchPriority = 'low';
             picture.append(source, image);
             pictures.push(picture);
-            image.src = new URL(file + '.webp', base);
+            image.src = new URL(file + '.webp' + edition(file), base);
             decodes.push(image.decode());
+        }
+        // The mask lies in moonlight until its candle is lit.
+        const unlit = plate === 'masque' && !quiet.matches ? new Image() : null;
+        if (unlit) {
+            unlit.src = new URL('masque-unlit.webp', base);
+            decodes.push(unlit.decode().catch(() => {}));
         }
         // Commit both banks together. A slow orientation change must never clear
         // the old print or replace a newer request. Keep the proof on failure.
@@ -56,17 +72,53 @@
             for (const picture of pictures) picture.lastElementChild.classList.add('exposed');
             shot.append(...pictures);
             previous?.air?.disconnect();
-            if (single || name==='gallery') pending.air = window.polarisAir?.(shot, name);
-            const clear = () => old.forEach(picture => picture.remove());
-            if (quiet.matches || root.classList.contains('lock') || !visible.has(shot)) clear();
+            if (single || name==='gallery') pending.air = window.polarisAir?.(shot, plate, false, unlit);
+            // The lamp is not lit in a room that is still coming up.
+            const light = name === 'athena-dusk' && lamp();
+            const clear = () => {
+                old.forEach(picture => picture.remove());
+                if (light && loaded.get(shot) === pending) pictures[0].after(light);
+            };
+            if (quiet.matches || root.classList.contains('lock') || !visible.has(shot) || back && performance.now() < 3500) clear();
             else {
                 const fade = pictures[0].lastElementChild.animate(
                     [{ opacity: 0 }, { opacity: 1 }], { duration: 850, easing: 'ease-in-out' });
                 fade.finished.then(clear, clear);
             }
             return true;
-        }, () => false);
+        }, () => {
+            if (loaded.get(shot) === pending) {
+                if (previous) loaded.set(shot, previous);
+                else loaded.delete(shot);
+            }
+            return false;
+        });
         return pending.ready;
+    }
+
+    // One lamp at the four places it passes. concert.css brings each print up
+    // over the one before as the page is scrolled.
+    function lamp() {
+        const light = document.createElement('div');
+        light.className = 'lamp';
+        const decodes = ['brow', 'arm', 'owl', 'hand'].map(place => {
+            const picture = document.createElement('picture');
+            const source = document.createElement('source');
+            source.type = 'image/avif';
+            source.srcset = new URL('lamp-' + place + '.avif', base).href;
+            const image = new Image();
+            image.decoding = 'async';
+            image.alt = '';
+            image.className = place;
+            if (place === 'hand') image.fetchPriority = 'low';
+            picture.append(source, image);
+            light.append(picture);
+            image.src = new URL('lamp-' + place + '.webp', base);
+            return image.decode();
+        });
+        // The hand is the last to be lit and is not waited for.
+        Promise.allSettled(decodes.slice(0, 3)).then(() => light.classList.add('lit'));
+        return light;
     }
 
     function render() {
@@ -87,7 +139,7 @@
             // A preload only decodes the photograph. Convection and snowfall
             // begin with the first exposed strip, never at a majority vote.
             shot.classList.toggle('entered', exposed && !quiet.matches);
-            shot.classList.toggle('running', live && exposed && inMenu === menu);
+            shot.classList.toggle('running', live && exposed && inMenu === menu && !shot.closest('.unseen'));
         }
     }
     function observe() {
@@ -141,13 +193,6 @@
             }
         }, { rootMargin: '640px 0px' });
         for (const sheet of sheets) observer.observe(sheet);
-        const gilt = new IntersectionObserver(entries => {
-            for (const entry of entries) {
-                entry.target.classList.toggle('visible-rule', entry.isIntersecting);
-                if (entry.isIntersecting) entry.target.classList.add('glint');
-            }
-        });
-        for (const rule of document.querySelectorAll('.proof,.steps')) gilt.observe(rule);
     }
     function begin() {
         requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -173,6 +218,7 @@
         new MutationObserver(render).observe(document.getElementById('menu-btn'), { attributes: true, attributeFilter: ['aria-expanded'] });
     }
     document.addEventListener('visibilitychange', render);
+    document.addEventListener('plr-unseen', render);
     quiet.addEventListener('change', render);
     upright.addEventListener('change', render);
     render();

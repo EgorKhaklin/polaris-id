@@ -1,14 +1,17 @@
 /* SPDX-License-Identifier: Apache-2.0
    Copyright 2026 Egor Khaklin and the Polaris contributors */
-.lost { --crop-x: 37%; --crop-y: 40%; }
-.lost .setting { position: fixed; background: #090d14; }
+.lost { --crop-x: 37%; --crop-y: 40%; --title: min(5.83vw,12svh); }
+/* The night goes up with the first screen, and the credits have plain ground. */
+.lost .setting { height: 100lvh; background: #090d14; }
 .lost .setting img { object-position: var(--crop-x) var(--crop-y); }
-.lost .setting canvas { width: 100%; height: 100%; position: absolute; inset: 0; }
+.lost .setting canvas { width: 100%; height: 100%; position: absolute; inset: 0; opacity: 0; }
+.lost .setting canvas.awake { opacity: 1; transition: opacity .7s ease; }
 .lost .setting::before {
     content: "";
     position: absolute;
     inset: 0;
-    background: linear-gradient(110deg,#02050a1a 32%,#04070bcb 67%,#09090a97),
+    background: linear-gradient(transparent 82%,#07080b),
+        linear-gradient(110deg,#02050a1a 32%,#04070bcb 67%,#09090a97),
         linear-gradient(#02040686,transparent 19% 48%,#05060860 80%,#05070a91);
     z-index: 1;
 }
@@ -20,22 +23,44 @@
     padding: 3rem var(--gutter) max(var(--bar),11svh);
     align-items: center;
 }
-.lost .way { grid-column: 2; margin-left: min(3.3vw,5rem); }
-.lost h1 { font-size: min(5.83vw,12svh); }
+/* The title ends on the page's right margin, clear of the beast on the ledge. */
+.lost .way { position: relative; grid-column: 2; justify-self: end; width: min-content; }
+.lost h1 { font-size: var(--title); white-space: nowrap; }
+/* The star that ends the first page stands over the way home. */
+.polestar {
+    --size: clamp(92px,7.5vw,190px);
+    position: absolute;
+    left: calc(.39*var(--title) - var(--size)/2);
+    top: calc(-1.7*var(--title) - var(--size)/2);
+    width: var(--size);
+    height: var(--size);
+    pointer-events: none;
+}
+@media(prefers-reduced-motion:no-preference) {
+    .polestar { animation: star-up 1.9s 1.2s cubic-bezier(.3,.05,.2,1) both; }
+    @keyframes star-up { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
+}
 .lost .blurb { font-size: clamp(16px,1.27vw,26px); color: var(--nave-ink-2); margin: 1em 0 2.1em; text-wrap: balance; }
-.lost .way .btn { gap: 2.8em; min-height: 3.48em; }
+.lost .blurb span { display: inline-block; }
+.lost .way .btn { min-height: 3.48em; }
+.lost footer.foot { background: #07080b; }
+/* The great letters stand where the tower goes into the dark. */
+@media(min-width:661px) { .lost footer.foot { padding-top: clamp(28px,3.4vw,70px); } }
+@media(max-aspect-ratio: 3/2) { .lost { --crop-x: 48%; } }
 @media(max-width:760px),(max-aspect-ratio: 1/1) {
-    .lost { --crop-x: 21%; --crop-y: 55%; }
-    .lost .setting::before { background: linear-gradient(#020406a8,transparent 18% 39%,#05070aa1 56%,#040509eb); }
+    .lost { --crop-x: 30%; --crop-y: 55%; --title: min(8.97vw,9.2svh); }
+    .lost .setting::before { background: linear-gradient(transparent 88%,#07080b),linear-gradient(#020406a8,transparent 18% 39%,#05070aa1 56%,#040509eb); }
     .lost main { display: flex; align-items: flex-end; padding-bottom: max(9svh,3.5em); }
-    .lost h1 { font-size: min(11.24vw,9.2svh); }
-    .lost .way { margin: 0; width: 100%; }
+    .lost .blurb span { display: block; }
+    .lost .way { width: 100%; }
     .lost .blurb { max-width: 22em; margin: .65em 0 1.5em; }
 }
+/* On a phone the window ends just before the tower, at every height, with the moon whole. */
+@media(max-width:500px) and (max-aspect-ratio: 2/3) { .lost { --crop-x: calc(100vw - 72.3lvh); } }
 @media(max-height:500px) and (min-aspect-ratio: 1/1) {
-    .lost .setting::before { background: linear-gradient(90deg,transparent 31%,#05070ac4 57%,#040509c7); }
+    .lost { --title: 5.65vw; }
+    .lost .setting::before { background: linear-gradient(transparent 80%,#07080b),linear-gradient(90deg,transparent 31%,#05070ac4 57%,#040509c7); }
     .lost main { display: grid; padding: 1.5em var(--gutter); align-items: center; }
     .lost .way { grid-column: 2; }
-    .lost h1 { font-size: 5.65vw; }
     .lost .blurb { margin: .4em 0 1em; }
 }

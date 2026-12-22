@@ -9,7 +9,7 @@
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=()
 
-# The fonts carry their content's hash in their names; the licence texts beside them do not.
+# The fonts carry their content's hash in their names; the license texts beside them do not.
 /fonts/*.woff2
   Cache-Control: public, max-age=31536000, immutable
 

@@ -14,7 +14,7 @@ avif() {
         -colorspace bt709 -color_primaries bt709 -color_trc iec61966-2-1 -color_range pc \
         "$prints/$1.avif"
 }
-for print in basilica:23 ribs:26 cloister:23 masque:19 athena:20 register:28 desk:21 vigil:21 west-tower:23; do
+for print in basilica:23 ribs:26 cloister:23 masque:19 athena:22 athena-dusk:24 lamp-brow:28 lamp-arm:28 lamp-owl:28 lamp-hand:28 masonry:27 desk:21 vigil:21 west-tower:23; do
     avif "${print%:*}" "${print#*:}" &
 done
 wait

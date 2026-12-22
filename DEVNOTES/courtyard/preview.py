@@ -59,7 +59,7 @@ def catalog(site):
             continue  # an editor replaced the file while we were scanning
         newest = max(newest, modified)
         assets[path.relative_to(site).as_posix()] = path
-    for name in ("privacy", "contact"):
+    for name in ("privacy", "contact", "rights"):
         if name + ".html" in assets:
             assets[name] = assets[name + ".html"]
     return assets, f"{newest}-{len(assets)}"
@@ -138,6 +138,9 @@ class Preview(BaseHTTPRequestHandler):
             if name == "__reload.js":
                 return self.send(RELOAD, "text/javascript")
         files, revision = self.server.catalog
+        if name and name not in files:
+            # A file made since the start is found on its first request.
+            files, revision = self.server.catalog = catalog(SITE)
         file, code = lookup(files, name)
         if file.suffix == ".html":
             data = file.read_bytes()

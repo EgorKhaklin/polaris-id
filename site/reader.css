@@ -12,26 +12,13 @@
     align-content: center;
     align-items: center;
     column-gap: 2vw;
+    --seal: min(6vw,13.4svh);
     padding: max(4.8rem,9svh) max(6vw,var(--gutter)) max(2.9rem,6svh);
     color: var(--nave-ink);
-    background: radial-gradient(ellipse at 77% 45%, #162230d1 0%,transparent 47%),
-                radial-gradient(ellipse at 24% 27%,#81573120,transparent 45%), var(--join);
 }
 .reader .shot[data-plate="gallery"] {
-    --shade: linear-gradient(var(--join),#07080b90 26%,#07080a8e 76%,var(--join)),
+    --shade: linear-gradient(#07080b2b,#07080a2b),
              linear-gradient(99deg,#06060bf7,#090b10b8 42%,#160e0142 92%);
-}
-.reader .shot img { filter: blur(3px); }
-.reader::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: var(--stone) center/cover;
-    mask-image: linear-gradient(transparent,#000 26% 73%,transparent);
-    opacity: .126;
-    mix-blend-mode: soft-light;
-    z-index: 0;
-    pointer-events: none;
 }
 /* The gallery's candlelight is a composited canvas. Safari can paint it
    over text that has no layer of its own, so the words are given one. */
@@ -39,11 +26,11 @@
 .reader-title { grid-area: question; align-self: end; }
 .reader-title .tag { color: var(--gold); }
 .reader-title h2 {
-    margin: min(3.7svh,2rem) 0 .21em;
-    font: 500 min(4.34vw,9.5svh)/1.12 var(--font-display);
-    letter-spacing: -.043em;
+    margin: min(3svh,1.6rem) 0 0;
+    font: 500 min(3.1vw,6.8svh)/1.12 var(--font-display);
+    letter-spacing: -.035em;
 }
-.reader-intro, .reader-panel {
+.reader-panel {
     font: 400 clamp(15px,1.16vw,24px)/1.56 var(--font-sans);
     text-wrap: pretty;
     letter-spacing: .012em;
@@ -58,97 +45,155 @@
     aspect-ratio: 1.36;
     justify-self: center;
     pointer-events: none;
-    background: radial-gradient(ellipse 47% 20% at 51% 82%,#000c,transparent),
-                radial-gradient(ellipse 53% 49% at 58% 57%,#b3753124,transparent);
+    isolation: isolate;
 }
-#receiver, .terminal img {
+/* The candles wait at under half their light, rise with the yes and sink
+   with the no. The gallery behind goes with those on the stone. */
+.reader > .shot { transition: opacity .6s ease; }
+html.js .reader:not(.read) > .shot { opacity: .5; }
+.reader.refused > .shot { opacity: .3; }
+/* The stone it stands on, with its shadow and the candles in the polish.
+   DEVNOTES/courtyard/ledge.py takes the picture with the reader's camera. */
+.ledge {
+    position: absolute;
+    inset: -13% -30% -22%;
+    z-index: -1;
+    mask: linear-gradient(90deg,#0000 6%,#0003 14%,#000c 28%,#000 38% 90%,#0000),linear-gradient(#0000,#000 9% 66%,#000b 78%,#0004 90%,#0000),
+        radial-gradient(ellipse 95% 110% at 90% 55%,#000 56%,#0000);
+    mask-composite: intersect;
+    transition: opacity .6s ease;
+}
+.reader.refused .ledge { opacity: .72; }
+.ledge img { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* The same stone with the same flames burning low lies under the bright one. */
+.ledge picture + picture img { transition: opacity .6s ease; }
+html.js .reader:not(.read) .ledge picture + picture img { opacity: .45; }
+.reader.refused .ledge picture + picture img { opacity: 0; }
+/* The light of the third lamp on the stone in front of it. */
+.terminal::after {
+    content: "";
+    position: absolute;
+    inset: 78% 10% -4% 26%;
+    z-index: -1;
+    rotate: 6deg;
+    background: radial-gradient(ellipse closest-side at 58% 50%,#ff7a422e,#ff6a3512 50%,#ff6a3500);
+    opacity: 0;
+    transition: opacity .6s ease;
+}
+.reader.refused .terminal::after { opacity: 1; transition: none; }
+#receiver, .terminal > img {
     position: absolute;
     inset: 0;
     display: block;
     width: 100%;
     height: 100%;
 }
+/* Without scripts the card has been read, and the verdict stands. */
+html:not(.js) .terminal > img { content: url("card/reader-rest.webp"); }
 .terminal #receiver { opacity: 0; }
 .terminal.lit #receiver { opacity: 1; }
-.terminal.lit img { opacity: 0; }
+.terminal.lit > img { opacity: 0; }
+.terminal > img.bare, .terminal.lent:not(.lit) > img { opacity: 0; }
+.terminal.lent:not(.lit) > img.bare { opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
-    .terminal.lit :is(#receiver,img) { transition: opacity .21s ease-in-out; }
+    .terminal.lit > :is(#receiver,img) { transition: opacity .21s ease-in-out; }
+    .terminal.returned > :is(#receiver,img) { transition: none; }
 }
 .reader-panel {
     grid-area: verdict;
     align-self: start;
-    width: min(100%,30em);
-    padding-top: min(4vh,2.1rem);
-}
-.scenarios:not([hidden]) {
     width: 100%;
-    display: grid;
-    grid-template-columns: 1fr 1fr 1.13fr;
-    background: #100c099c;
-    border: 1px solid #cda46899;
 }
-.scenarios button {
-    color: var(--nave-ink);
-    font: 500 clamp(11px,.886vw,18px)/1.3 var(--font-mono);
-    letter-spacing: .066em;
-    text-transform: uppercase;
-    min-height: max(44px,3.42em);
-    padding-inline: .45em;
-    transition: color .32s ease,background-color .31s ease;
-    cursor: pointer;
-}
-.scenarios button:hover { background-color: #ffdaad21; }
-.scenarios [aria-pressed="true"] { background: var(--leaf); color: var(--night); }
-.scenarios button + button { border-left: 1px solid #cda46863; }
-/* No verdict before the reading starts. */
-html.js .decision:not([aria-busy]), html.js .decision:not([aria-busy]) ~ .findings dd { visibility: hidden; }
-.findings { margin: .54em 0 0; border-top: 1px solid #d7b58438; }
-.findings div {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding-block: .56em;
-    border-bottom: 1px solid #d7b58438;
-    gap: .65em;
-}
-.findings dt { color: var(--nave-ink); }
-.findings dd {
-    margin: 0;
-    font: 500 .81em/1.49 var(--font-mono);
-    text-transform: uppercase;
-    letter-spacing: .083em;
-    color: #c6c5c7;
-}
-.findings .confirmed { color: var(--gold); }
-.findings .no-match, .decision.declined strong { color: #ffb38d; }
-.findings dd::before {
-    content: "";
-    margin-right: 1.18em;
-    width: .47em;
-    height: .47em;
-    display: inline-block;
-    border: 1px solid currentColor;
-    rotate: 45deg;
-    vertical-align: .13em;
-}
-.findings dd:is(.confirmed,.no-match)::before {
-    background: currentColor;
-    box-shadow: 0 0 .94em currentColor;
-}
-.decision {
-    margin-top: min(3.2vh,1.75em);
-    min-height: 5.67em;
-}
-.decision span { display: block; }
-.findings dd::before { transition: background-color .33s ease,box-shadow .41s ease; }
+/* The answer is the largest thing in the room. Its place is kept from the
+   start, and so is that of every line under it. */
+.decision { margin: 0; }
 .decision strong {
     display: block;
-    color: var(--gold);
-    font: 500 1.83em/1.2 var(--font-display);
-    letter-spacing: -.026em;
-    margin-bottom: .2em;
+    width: max-content;
+    margin: .04em 0 0 .002em;
+    font: 500 var(--seal)/1.04 var(--font-display);
+    letter-spacing: -.045em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: #ffd98a;
+    transform-origin: 0 60%;
 }
-.reader-source { display: flex; gap: 1.64em; margin-top: .78em; }
+.reader.refused .decision strong { margin-left: -.045em; color: #ff7f50; }
+html.js .reader:not(.read) :is(.decision strong,.reason) { visibility: hidden; }
+/* Real radio buttons under flat plates: gold for a card that is good, a dark
+   one with an ember rim for a card that is not. */
+.scenarios {
+    margin-top: min(3svh,1.6rem);
+    display: grid;
+    grid-template-columns: repeat(3,1fr);
+    background: #100c099c;
+    box-shadow: inset 0 0 0 1px #cda46880;
+}
+html:not(.js) .scenarios { display: none; }
+.scenarios label { position: relative; display: grid; }
+.scenarios input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+.scenarios span {
+    display: grid;
+    place-items: center;
+    min-height: max(48px,3.5em);
+    padding-inline: .3em;
+    text-align: center;
+    color: var(--nave-ink);
+    font: 600 clamp(12.5px,.94vw,19px)/1.25 var(--font-display);
+    letter-spacing: .02em;
+    text-transform: uppercase;
+    pointer-events: none;
+}
+.scenarios input:hover:not(:checked) + span { background: #ffdaad21; }
+.scenarios input:checked + span { background: #dcb271; color: var(--night); }
+.scenarios input[value="revoked"]:checked + span { background: #180d09; color: #ff7f50; box-shadow: inset 0 0 0 2px #ff7f50; }
+.scenarios input:focus-visible + span { outline: 2px solid #fff1d2; outline-offset: 3px; }
+@media (forced-colors: active) {
+    .scenarios input:checked + span { outline: 3px solid Highlight; outline-offset: -3px; }
+}
+.reason { margin: min(2.6svh,1.3rem) 0 0; min-height: 2.8em; font-size: 1.16em; line-height: 1.4; text-wrap: balance; color: var(--nave-ink); }
+/* The three answers stand in the order of the three lamps, each under its own. */
+.findings {
+    margin: min(2.6svh,1.3rem) 0 0;
+    display: grid;
+    grid-template-columns: repeat(3,1fr);
+    gap: .9em;
+}
+.findings div { position: relative; padding-top: 1.05em; }
+.findings dt { color: var(--nave-ink-2); font-size: .93em; letter-spacing: 0; white-space: nowrap; }
+.findings dd {
+    margin: 0;
+    white-space: nowrap;
+    font: 500 1em/1.49 var(--font-sans);
+    letter-spacing: .005em;
+    color: #a6a5a8;
+}
+.findings .confirmed dd { color: var(--nave-ink); }
+.findings .no-match dd { color: #ff7f50; }
+.findings div::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 4px;
+    border-radius: 2px;
+    background: #fff1d21f;
+}
+.findings .confirmed::before { background: #fff1d2; box-shadow: 0 0 .7em #ffdf9e80; }
+.findings .no-match::before { background: #ff7f50; box-shadow: 0 0 .9em #ff7f5099; }
+/* Said to the visitor, a breath after the verdict. The reader has no part in it. */
+.aside { margin: .9em 0 0; min-height: 3em; line-height: 1.5; text-wrap: balance; letter-spacing: 0; color: var(--nave-ink); opacity: 0; }
+html:not(.js) .aside { display: none; }
+.reader-panel noscript p { margin-top: 1.4em; }
+.aside.told { opacity: 1; transition: opacity .5s ease 1.5s; }
+.reader-source { display: flex; gap: 1.64em; margin-top: .2em; }
 .reader-source a {
     min-height: 44px;
     display: inline-flex;
@@ -156,98 +201,132 @@ html.js .decision:not([aria-busy]), html.js .decision:not([aria-busy]) ~ .findin
     color: var(--nave-ink-2);
     text-decoration-color: #cfa15fa6;
     text-underline-offset: .34em;
-    font: 400 clamp(11px,.8vw,18px)/1.6 var(--font-mono);
-    text-transform: uppercase;
-    letter-spacing: .064em;
+    font: 400 1em/1.6 var(--font-sans);
     padding-block: .64em;
 }
 .reader-source a:hover, .acc details a { color: var(--gold); }
 
+/* Upright, the reader stands between the answer and the choices, so that a
+   thumb on the choices leaves both in view. The panel runs behind it. */
 @media (max-width: 860px), (max-aspect-ratio: 1.08) {
     .reader {
-        padding-block: clamp(32px,6svh,72px) clamp(24px,4svh,54px);
+        --seal: min(14.6vw,8svh);
+        --device: min(100%,46svh);
+        padding-block: clamp(56px,10svh,110px) clamp(24px,4svh,54px);
         grid-template-columns: minmax(0,1fr);
-        grid-template-areas: "question" "device" "verdict";
-        justify-items: center;
+        grid-template-areas: "question" "verdict";
     }
-    .reader-title { text-align: center; }
-    .reader-title h2 { font-size: min(9.5vw,5.37svh); margin: .37em 0 .22em; }
-    .reader-intro, .reader-panel { font-size: clamp(14px,3.74vw,19px); line-height: 1.48; }
-    .reader-title .reader-intro { margin: 0 auto; text-wrap: balance; }
-    .terminal { width: min(100%,45svh); margin-block: .36em .56em; }
-    .reader-panel { padding-top: 0; }
-    .scenarios button { font-size: clamp(11px,2.98vw,15px); min-height: max(46px,3.42em); }
-    .reader .decision { margin-top: 1.1em; text-align: center; text-wrap: balance; }
-    .reader .findings { margin-top: .77em; }
-    .reader .findings div { padding-block: .49em; }
-    .reader-source { justify-content: space-between; margin-top: .19em; gap: .5em; }
-    .reader-source a { font-size: clamp(11px,2.89vw,14px); }
+    /* The pillars of the gallery would stand behind the lines of text here. */
+    .reader > .shot, html.js .reader:not(.read) > .shot { opacity: .34; }
+    .reader.refused > .shot { opacity: .16; }
+    .reader-title h2 { font-size: min(8.7vw,4.6svh); margin: .3em 0 0; }
+    .reader-panel { font-size: clamp(14px,3.74vw,19px); line-height: 1.48; }
+    .terminal { grid-area: verdict; align-self: start; width: var(--device); margin-top: calc(1.08*var(--seal) - .4rem); }
+    .decision strong { margin-bottom: calc(var(--device)/1.36 - .2rem); }
+    .scenarios { margin-top: 0; }
+    .scenarios span { font-size: clamp(12px,3.3vw,17px); letter-spacing: 0; min-height: 52px; }
+    .reason { margin-top: 1em; font-size: 1.08em; }
+    .findings { margin-top: 1em; gap: .8em; }
+    .findings div { padding-top: .8em; }
+    .aside { margin-top: .7em; }
+    .reader-source { justify-content: space-between; margin-top: 0; gap: .5em; }
+    .reader-source a { font-size: clamp(13px,3.6vw,17px); }
 }
 @media (max-width: 371px) {
-    .scenarios button { letter-spacing: .01em; padding-inline: .23em; }
-    .reader-source a { font-size: 11px; letter-spacing: .02em; }
+    .reader-source a { font-size: 12px; }
 }
 @media (max-width:600px) and (max-height:779px) and (orientation:portrait) {
     .reader {
-        padding-block: clamp(20px,4.4svh,36px) 1.2rem;
+        --device: min(100%,39svh);
+        padding-block: clamp(48px,9svh,72px) 1.2rem;
         align-content: center;
     }
-    .reader-title h2 { font-size: min(9.25vw,5.3svh); margin: .27em 0 .21em; }
-    .reader-title .reader-intro,.reader-panel { font-size: clamp(13px,3.81vw,15px); line-height: 1.43; }
-    .terminal { width: min(100%,39svh); margin-block: .1em .36em; }
-    .reader .findings { margin-top: .51em; }
-    .reader .findings div { padding-block: .45em; }
-    .reader .decision { margin-top: .85em; min-height: 5.25em; }
-    .reader .decision strong { font-size: 1.65em; }
+    .reader-panel { font-size: clamp(13px,3.81vw,15px); line-height: 1.43; }
 }
 @media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
     .reader {
-        grid-template-columns: minmax(0,.94fr) minmax(0,1.06fr);
-        grid-template-areas: "question verdict" "device verdict";
-        padding-block: max(12px,3svh);
+        --seal: min(6.1vw,13svh);
+        grid-template-columns: minmax(0,50fr) minmax(0,47fr);
+        grid-template-areas: "question device" "verdict device";
+        padding-block: max(56px,15svh) max(8px,2svh);
         padding-inline: max(5vw,var(--gutter));
         align-content: center;
         column-gap: 3vw;
     }
-    .reader-title { text-align: center; }
     .reader-title .tag { font-size: clamp(10px,1.36vw,14px); }
-    .reader-title h2 { margin: 3svh 0 1svh; font-size: min(4vw,8.3svh); }
-    .reader-intro, .reader-panel { font-size: clamp(13px,1.66vw,17px); line-height: 1.45; }
-    .reader-panel { align-self: center; padding-top: 0; }
-    .terminal { width: min(100%,77svh); margin: 0; }
-    .scenarios button { font-size: clamp(10px,1.35vw,14px); letter-spacing: .025em; padding-inline: .27em; }
-    .reader .findings { margin-top: .36em; }
-    .findings div { padding-block: .45em; }
-    .reader .decision { min-height: 5.33em; margin-top: .77em; text-align: left; }
-    .decision strong { font-size: 1.64em; }
-    .reader-source { justify-content: space-between; margin-top: 0; gap: .5em; }
-    .reader-source a { font-size: clamp(10px,1.32vw,13px); letter-spacing: .01em; }
+    .reader-title h2 { margin: 1.4svh 0 0; font-size: min(3.7vw,7.6svh); }
+    .reader-panel { font-size: clamp(12.5px,1.6vw,17px); line-height: 1.42; }
+    .terminal { grid-area: device; align-self: center; width: min(100%,92svh); margin: 0; }
+    .decision strong { margin-bottom: 0; }
+    .scenarios { margin-top: .3em; }
+    .scenarios span { font-size: clamp(12px,1.42vw,14px); min-height: 44px; }
+    .reason { margin-top: .5em; min-height: 1.4em; font-size: .97em; white-space: nowrap; letter-spacing: -.005em; }
+    .findings { margin-top: .5em; }
+    .findings div { padding-top: .6em; }
+    .aside { margin-top: .5em; min-height: 1.4em; font-size: .92em; line-height: 1.4; white-space: nowrap; }
+    .reader-source { justify-content: flex-start; margin-block: -.6em -1em; gap: 1.64em; }
+    .reader-source a { font-size: clamp(12px,1.5vw,15px); }
+}
+/* The narrowest of them: the sentences take two lines and keep off the glass. */
+@media (min-width:540px) and (max-width:660px) and (max-height:540px) and (orientation:landscape) {
+    .reason, .aside { white-space: normal; text-wrap: balance; }
+    .reason { min-height: 2.84em; }
+}
+/* It comes up under the last rows of the list, and leaves them to the hand. */
+.reader { pointer-events: none; }
+.reader > :is(.reader-title,.reader-panel) { pointer-events: auto; }
+@media print {
+    html.js .reader :is(.decision strong,.reason) { visibility: visible; }
 }
 
 /* This camera has no interactive controls. The score moves the actual
-   instrument to the stage and releases it to the reader when interrupted. */
-.recital .gallery .place { object-position: 79% 53%; filter: blur(4px) brightness(.54); }
-.recital .gallery::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(97deg,#0b0c11bf,#08090e54 57%,#130e0385);
+   instrument to the stage and releases it to the reader when interrupted.
+   It lies on the stone of the page's reader, by the same candles. */
+.recital .verdict {
+    --span: min(37.95vw,55.2svh);
+    --high: calc(41svh - .019*min(60vw,86svh));
 }
-.recital .demonstration {
-    opacity: 0;
+.recital .ledge {
+    --wide: calc(3.307*var(--span));
     position: absolute;
-    width: min(57vw,94svh);
-    height: min(52vw,88svh);
-    left: 69.9%;
-    top: 52.5%;
+    width: var(--wide);
+    aspect-ratio: 1632/1012;
+    inset: auto;
+    z-index: auto;
+    left: calc(50% - .011*min(66vw,96svh) - .4931*var(--wide));
+    top: calc(var(--high) - .2917*var(--wide));
+    /* The flames stay whole. The stone is dark before the words. */
+    mask: linear-gradient(90deg,transparent,#000 26% 80%,transparent 98%),linear-gradient(transparent,#000 8% 56%,transparent 84%);
+    mask-composite: intersect;
+}
+.recital .ledge .place { object-fit: fill; }
+.recital .demonstration {
+    position: absolute;
+    width: min(66vw,96svh);
+    height: min(60vw,86svh);
+    left: 50%;
+    top: 41svh;
     translate: -50% -50%;
 }
-.recital .verdict { width: 37%; }
-.recital .prompt { position: absolute; }
-.recital .verdict .refused { color: #ffb38d; }
+.recital .demonstration canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.recital .ledge img { transition: none; }
+.recital .on .ledge img { will-change: opacity; }
+.recital .ruling { opacity: 1; }
+.recital .ruling span { display: inline-block; opacity: 0; }
+.recital .ruling .refused { color: #ff8656; }
 @media (max-aspect-ratio: 1.08) {
-    .recital .verdict { width: 88%; top: 31%; }
-    .recital .verdict .prompt { width: 100%; }
-    .recital .demonstration { width: min(111vw,68svh); height: 51svh; left: 50%; top: 72%; }
-    .recital .gallery::after { background: linear-gradient(#0a0b0ec9,#07080b87); }
+    .recital .verdict {
+        --span: min(56.4vw,35.7svh);
+        --high: 43svh;
+    }
+    .recital .verdict .room { background: radial-gradient(ellipse 110% 34% at 66% 66%,#2b1c0e8c,transparent); }
+    /* The candles come in behind it, and it keeps its own shadow. */
+    .recital .ledge { left: calc(50% - .011*min(98vw,68svh) - .4931*var(--wide) + min(0px,46vw - .352*var(--wide))); }
+    .recital .demonstration::before {
+        content: "";
+        position: absolute;
+        inset: 33% -6% 13%;
+        background: radial-gradient(ellipse closest-side,#010203 58%,#010203b3 74%,transparent);
+    }
+    .recital .demonstration { width: min(98vw,68svh); height: 52svh; top: 44svh; }
 }

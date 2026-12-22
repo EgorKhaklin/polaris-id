@@ -21,11 +21,11 @@ mirror policy changes in [vercel.json](vercel.json).
 
 ## The two openings
 
-| Address | Behaviour |
+| Address | Behavior |
 | --- | --- |
 | `/` | On a first visit the closed doors hold for 1.57 seconds, including the fade of the whole owl. The room, type, card and controls begin their entrance as the doors turn over three seconds. The opening is silent. |
 | `/?doors` | Replays the short opening, even with a visit recorded in session storage. Scrolling, tapping or typing gives the page back immediately. |
-| `/?intro` | The footer's **Watch the film** link, absent under reduced motion. Enter starts the walk, original score and effects as soon as the picture can run to its end. A film that cannot load or play dissolves into the page. A scroll, tap or key hands the page back at any time. |
+| `/?intro` | The footer's **Watch the film** link, absent under reduced motion. Enter starts the walk, original score and effects as soon as the picture can run to its end. A film that cannot load or play dissolves into the page. The header and controls return when it ends. A scroll, tap or key hands the page back at any time. |
 | `/?intro&render=live` | Uses the real-time courtyard for inspection. The usual screening uses a silent H.264 picture where supported. |
 | `/#how-it-works`, `/#reader` | Go straight to a section. All fragment links and reduced motion bypass both openings. Data saver bypasses the automatic doors. |
 
@@ -66,7 +66,7 @@ only on the screening path. [`overture.js`](overture.js) coordinates playback,
   reference `polaris_logo.webp` and `polaris_logo_clean.png`.
 - [tokens.css](tokens.css) shares design tokens with the application.
   [fonts/](fonts/) contains local cuts of Inter, JetBrains Mono and Cinzel
-  with their licences. [vendor/](vendor/) carries Lenis with its MIT licence.
+  with their licenses. [vendor/](vendor/) carries Lenis with its MIT license.
   Keep the OpenID Certified mark identical to its copy in `docs/assets/`.
 - Keep repository links on the published pages absolute. Maintain the public
   routes in `sitemap.xml`, crawler rules in `robots.txt`, the overview in

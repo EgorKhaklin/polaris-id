@@ -135,6 +135,7 @@
         uniform mat3 basis;
         uniform vec3 plate;
         uniform float presence;
+        uniform vec3 reach;
         uniform float time, arrival, exposure, expression;
         varying vec2 point;
         varying vec3 place;
@@ -220,17 +221,29 @@
             stone+=vec3(.087,.092,.107)*wear*opening*scratch.y;
             return mix(stone,snow,cover);
         }
-        // A plane reflection, softened by uneven joints in the paving.
-        // All samples come from the shared die, including the reverse face.
+        // The card over the wet flags. It keeps the candles off the stone right
+        // under it, and below that lies its mirror image, sharp at the card
+        // and looser with every step away, drawn out toward the eye as on any
+        // stone that is wet and not quite flat. All samples come from the
+        // shared die, including the reverse face.
         vec3 reflected(vec3 color,vec3 stone,float cut,float wet) {
             if(presence<.001 || wet<.01) return color;
             vec2 screen=vec2(gl_FragCoord.x,plate.y-gl_FragCoord.y)/plate.x;
             vec2 offset=(screen-card.xy)/card.z;
-            if(abs(offset.x)>75. || offset.y<0.) return color;
-            // The farther the card is above the stone, the softer it lands.
-            float haze=2.6+.13*offset.y;
-            float ripple=cut*(1.+.009*offset.y)+2.67*stone.g+.18*sin(time*.97+5.*cut);
-            offset+=vec2(.55*ripple,ripple*.83);
+            if(abs(offset.x)>96. || offset.y<0.) return color;
+            float rise=-.5*card.w;
+            vec2 under=(offset-vec2(0.,rise+reach.z))/vec2(47.,8.4);
+            color*=1.-(reach.x>2.?.8:.66)*wet*presence*exp(-dot(under,under));
+            float away=max(0.,offset.y-rise);
+            // The near edge lies just under the card. Below it the image is drawn
+            // together, so all of it stands on the open floor.
+            offset.y=rise+away*reach.x;
+            away*=reach.x;
+            float haze=2.2+.1*away;
+            // Broad, slow hollows bend it. Grain here would only shred it.
+            float swell=texture2D(grit,place.xz/512./vec2(15.,37.)).r-.5;
+            float ripple=1.7*swell+.24*sin(time*.97+5.*swell);
+            offset+=vec2(.34,.8)*ripple*(.6+.03*away);
             vec3 eye=vec3(0.,card.w,246.);
             vec3 ray=vec3(offset,-246.);
             float slope=dot(ray,basis[2]);
@@ -241,20 +254,25 @@
             vec3 p=(eye+k*ray)*basis;
             vec2 d=abs(p.xy)-vec2(39.6,23.79);
             float sdf=length(max(d,0.))+min(max(d.x,d.y),0.)-3.2;
-            if(sdf>haze*1.7) return color;
+            if(sdf>haze) return color;
             vec2 text=vec2(.5+dir*p.x/85.6,.5-p.y/53.98);
-            text.y=.5*text.y+(dir>0.?0.:.5);
-            float foil=texture2D(stamping,text,2.22).a;
-            float rim=exp(-.84*abs(sdf));
+            float foil=0.,draw=.0048*haze,blur=2.6+.052*away;
+            for(int i=-2;i<3;i++) {
+                float row=clamp(text.y+float(i)*draw,.004,.996);
+                foil+=texture2D(stamping,vec2(text.x,.5*row+(dir>0.?0.:.5)),blur).a*(i==0?.3:abs(float(i))<1.5?.22:.13);
+            }
+            // Its near edge carries the candles, most of them on the right, and is
+            // broken only by the joints between the flags.
+            float near=smoothstep(-3.,3.,d.y-d.x)*step(p.y,0.);
+            float rim=exp(-abs(sdf+.8)/(.9+.09*away))*mix(.38,mix(.4,1.05,smoothstep(-40.,40.,offset.x)),near);
             vec2 chip=abs(p.xy-vec2(-27.8,2.98))-vec2(6.3,5.);
-            float contact=dir>0.?1.-smoothstep(-.8,3.,max(chip.x,chip.y)):0.;
-            float light=clamp(.44+1.97*stone.g+.21*cut,.09,1.);
-            float reach=clamp(1.-.013*abs(offset.y+card.w*.5),.19,1.);
-            float edge=1.-smoothstep(-haze,haze*1.7,sdf);
-            float strength=wet*presence*reach*light*smoothstep(4.,19.,abs(slope))*
+            float contact=dir>0.?1.-smoothstep(-.6*haze,.6*haze,max(chip.x,chip.y)):0.;
+            float light=clamp(.24+4.6*stone.g+.1*cut,.26,1.);
+            float edge=1.-smoothstep(-haze,haze,sdf);
+            float strength=wet*presence*exp(-.011*away)*smoothstep(4.,19.,abs(slope))*
                 smoothstep(.67,.8,k)*(1.-smoothstep(1.17,1.39,k));
-            float gold=foil*.85+rim*.246+contact*.52;
-            return color*(1.-edge*strength*.74)+vec3(1.,.656,.27)*strength*gold;
+            float gold=max(0.,foil-.035)*5.+reach.y*rim*2.1*edge+contact*.42;
+            return mix(color,color*.36+vec3(.011,.013,.018),edge*strength)+vec3(1.,.62,.27)*(1.-exp(-strength*light*gold));
         }
         void main(){
             vec2 uv=point/vec2(1672.,941.);
@@ -299,12 +317,16 @@
             // Only the floor is wet. The benches and piers stand clear of it.
             float flags=smoothstep(642.,717.,point.y)*
                 smoothstep(-.015,.075,(point.y-610.)/331.-side/945.);
-            float cut=flags>0.?hollows():0.;
+            // The card is wide enough to reach the feet of the piers, so its
+            // image follows their line, and that of the two near benches.
+            float aisle=min(470.,230.+4.4*max(0.,point.y-650.))+2.7*max(0.,point.y-782.);
+            float clear=smoothstep(646.,690.,point.y)*smoothstep(-4.,42.,aisle-side);
+            float cut=max(flags,clear)>0.?hollows():0.;
             color=flagstones(color,stone,cut,flags,lamp,draft);
-            color=reflected(color,stone,cut,flags);
+            color=reflected(color,low,cut,clear);
             vec2 delta=point-vec2(837.,316.);
             float crown=exp(-dot(delta,delta)/43600.);
-            color+=amber*crown*(.063+.018*sin(time*1.17)+.028*expression);
+            color+=amber*crown*(.012+.008*sin(time*1.17)+.028*expression);
             // Haze from the high left clerestory, interrupted by the ribs.
             float beam=point.x-.66*point.y;
             float g=sin(.046*beam+sin(time*.23))+cos(.0134*beam+time*.19);
@@ -438,6 +460,18 @@
         window.addEventListener('resize',resize);
         window.visualViewport?.addEventListener('resize',resize);
         canvas.addEventListener('webglcontextlost',()=>{ canvas.hidden=true; });
+        // The photograph stays. The light in it comes up again on return.
+        const yieldRoom=()=>{
+            canvas.hidden=true;
+            canvas.width=canvas.height=1;
+            dirty=true;
+        };
+        window.PolarisGL.leave([room],yieldRoom);
+        let yielding=0;
+        document.addEventListener('plr-unseen',()=>{
+            clearTimeout(yielding);
+            if(room.closest('.unseen')) yielding=setTimeout(()=>{if(room.closest('.unseen')) yieldRoom();},1300);
+        });
         let airSince;
         return (now,ms,camera) => {
             const share=window.PolarisGL.share();
@@ -507,6 +541,9 @@
             gl.uniform1f(view.u.expression,window.polarisScore?.meter()||0);
             gl.uniform1f(view.u.arrival,progress);
             gl.uniform1f(view.u.detailed,close);
+            // Upright, the image has only the strip above the headline.
+            if(width>height) gl.uniform3f(view.u.reach,1.5,1.2,2.);
+            else gl.uniform3f(view.u.reach,2.4,4.6,12.);
             gl.uniform1f(view.u.exposure,.598+.161*progress-.094*drift);
             gl.disable(gl.BLEND);
             surface.bind();
@@ -516,7 +553,7 @@
             gl.uniform1f(dust.u.size,density);
             motes.bind();
             gl.drawArrays(gl.POINTS,0,motes.count);
-            canvas.hidden=false;
+            canvas.hidden=gl.isContextLost();
         };
     }
     let clockOffset=0;

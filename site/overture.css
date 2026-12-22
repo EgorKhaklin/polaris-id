@@ -50,6 +50,19 @@
     transition: opacity .5s, transform .45s ease-out;
 }
 .waiting .invitation::after { opacity: .9; }
+/* What the button starts is said under it, below the line of light. */
+.invitation span {
+    position: absolute;
+    top: calc(100% + 1.75rem);
+    left: 50%;
+    translate: -50% 0;
+    white-space: nowrap;
+    font: 500 clamp(13px, min(1.05vw, 1.9svh), 23px)/1.3 var(--font-display);
+    letter-spacing: .1em;
+    text-indent: .1em;
+    color: #c3a67a;
+    animation: admit .97s .7s ease-out backwards;
+}
 .waiting .signature { animation: kindling 1.3s ease-in-out infinite alternate; }
 @keyframes kindling { to { filter: brightness(1.17) drop-shadow(0 0 12px #da9b57); } }
 .credit {
@@ -80,9 +93,9 @@
     white-space: nowrap;
     align-items: center;
     gap: 1.17em;
-    font: 500 clamp(10px, min(.93vw, 1.5svh), 23px)/1.37 var(--font-display);
-    letter-spacing: .26em;
-    text-indent: .26em;
+    font: 500 clamp(13px, min(1.05vw, 1.9svh), 23px)/1.37 var(--font-display);
+    letter-spacing: .18em;
+    text-indent: .18em;
     text-transform: uppercase;
     color: #d8bb8b;
     animation: illuminate 1.07s .175s ease-out both;
@@ -233,7 +246,7 @@ html.pre-done .projected .courtyard::before {
    sight free of typography until the last reflection passes the camera. */
 .hero .shot[data-plate="nave"] {
     --position: center 65%;
-    --quick: url("cathedral/basilica-small.webp");
+    --quick: url("cathedral/basilica-small.webp?2");
     --shade: linear-gradient(#03050aa6, transparent 24% 59%, #0a0704a1 89%, var(--join)),
         radial-gradient(ellipse 43% 47% at 6% 40%, #050509bf, transparent),
         linear-gradient(90deg, #06060a36, #04060b12 50%, #13090533);
@@ -248,11 +261,12 @@ html.pre-done .projected .courtyard::before {
 @keyframes come-up { from { opacity: 0; } }
 .hero .shot::before { transition: opacity 2.1s ease-in-out; }
 html.lock .hero .shot::before,
+html.playing .hero .shot::before,
 html.pre-done:not(.doors-gone) .hero .shot::before { opacity: .18; }
 .hero .shot::after { opacity: .061; }
 @media (max-aspect-ratio: 1/1) {
     .hero .shot[data-plate="nave"] {
-        --shade: linear-gradient(#030408a8, #07070b10 22%, #09080724 38%, #070608ce 65%, #0c080885 85%, var(--join));
+        --shade: linear-gradient(#030408a8, #07070b10 22%, #09080724 38%, #070608ba 65%, #0c080885 85%, var(--join));
     }
 }
 /* Match the upper edge of the resting face on the 16:9 card stage. */
@@ -282,7 +296,7 @@ html.pre-done:not(.doors-gone) .hero .shot::before { opacity: .18; }
 }
 /* Align the person with the ember in the upper third of these prints.
    Keep the invitation within the lower half, even above phone chrome. */
-@media (max-aspect-ratio: 4/3) {
+@media (max-aspect-ratio: 6/5) {
     .taper { width: min(58svh, 115vw); }
     .keeper, .taper::before {
         mask-image: linear-gradient(transparent, black 2% 65%, transparent 96%), linear-gradient(90deg, transparent, black 7% 80%, transparent);
@@ -295,11 +309,11 @@ html.pre-done:not(.doors-gone) .hero .shot::before { opacity: .18; }
     }
     .threshold-title { font-size: min(11.28vw,6.29svh); }
     .signature { width: min(54vw,25svh); }
-    .presenter p { font-size: clamp(9px,min(2.55vw,1.29svh),18px); }
+    .presenter p { font-size: clamp(13px,min(2.55vw,1.5svh),18px); }
     .invitation { margin-top: min(1.23svh, 3vw); }
     #enter { font-size: clamp(12px,1.79svh,19px); }
 }
-@media (min-aspect-ratio:71/100) and (max-aspect-ratio:4/3) {
+@media (min-aspect-ratio:71/100) and (max-aspect-ratio:6/5) {
     .credit { left: 50%; top: 75.5%; }
     .taper { width: min(60svh,80vw); }
 }
@@ -307,10 +321,11 @@ html.pre-done:not(.doors-gone) .hero .shot::before { opacity: .18; }
     .credit { gap: 1.61svh; }
     #enter { padding: .7em 2.6em; }
     .invitation { margin-top: 1.05svh; }
+    .invitation span { top: calc(100% + 1.4rem); }
 }
 @media (max-height: 420px) and (min-aspect-ratio:4/3) {
-    .presenter p { font-size: 9px; }
-    #enter { font-size: 13px; min-height: 42px; }
+    .presenter p { font-size: 13px; }
+    #enter { font-size: 13px; min-height: 44px; }
     .credit { gap: 3.5svh; }
 }
 /* The native video plane sits in exactly the space occupied by the
@@ -325,3 +340,68 @@ html.pre-done:not(.doors-gone) .hero .shot::before { opacity: .18; }
     pointer-events: none;
 }
 html.pre-done .film.projected .courtyard::before { display: none; }
+/* The question is lit on the wood over the hands, and the answer stands
+   where the two leaves meet, between two rivets and clear of the thumb. */
+.door-ask, .door-yes {
+    position: absolute;
+    z-index: 5;
+    left: 0;
+    right: 0;
+    text-align: center;
+    pointer-events: none;
+    opacity: 0;
+    font: 500 min(4.9vw,9.4svh)/1.12 var(--font-display);
+    letter-spacing: -.022em;
+    color: #ffedcf;
+    text-shadow: 0 .03em .12em #0a0402, 0 0 .7em #0a0402cc, 0 0 1.6em #0a0402;
+}
+.door-ask { top: max(8svh,50svh - 25vw); }
+.door-yes { top: min(33svh,50svh - 9.3vw); font-size: min(5vw,9.7svh); color: #ffd48a; text-shadow: 0 .03em .12em #0a0402, 0 0 .9em #0a0402, 0 0 1.5em #e08a2c80; }
+.door-glow {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    opacity: 0;
+    background: radial-gradient(ellipse 58% 62% at 50% 44%,#ff9d3f38,#d9701c1c 52%,transparent);
+}
+/* When the film is left, its picture goes out before the page comes up. */
+.approach::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    background: #050609;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .25s ease-out;
+}
+.dimmed .approach::after { opacity: 1; }
+/* The way out, from the first picture to the last. */
+.skip {
+    position: fixed;
+    z-index: 120;
+    top: max(14px, env(safe-area-inset-top, 0px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+    min-width: 48px;
+    min-height: 48px;
+    padding: 0 1.1em;
+    border: 0;
+    background: none;
+    color: #fff0d8;
+    font: 600 clamp(15px, 1.1vw, 22px)/1 var(--font-display);
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    text-shadow: 0 0 10px #020203, 0 0 3px #020203;
+}
+.skip:hover { color: #ffd48a; }
+.skip:focus-visible { outline: 2px solid var(--gilt); outline-offset: -6px; }
+.pre.dimmed .skip { visibility: hidden; }
+html.doors-gone .pre.parting { display: block; }
+@media (max-width: 600px) and (max-aspect-ratio: 4/5) {
+    .presenter p { font-size: 12px; font-weight: 600; }
+    .skip { font-size: 13px; letter-spacing: .14em; }
+}
+@media (max-aspect-ratio: 1/1) {
+    .door-ask { top: 21svh; font-size: min(7.8vw,5.6svh); }
+    .door-yes { top: 31svh; font-size: min(12vw,7.6svh); }
+}

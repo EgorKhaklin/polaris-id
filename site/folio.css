@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0
    Copyright 2026 Egor Khaklin and the Polaris contributors
-   Shared typography and framing on the three pages beyond the nave. */
+   Shared typography and framing on the pages beyond the nave. */
 @font-face {
     font-family: "Cinzel";
     src: url("fonts/cinzel.6eb9f004.woff2") format("woff2");
@@ -21,28 +21,35 @@
 }
 :root {
     --nave-ground: #07080b;
-    --nave-ink: #fff3dd;
-    --nave-ink-2: #eedec7;
+    --nave-ink: #fff2dd;
+    --nave-ink-2: #e2d3bc;
+    --nave-gold: #f4c982;
     --nave-line-strong: #624629;
     --gilt: #ffda90;
     --leaf: linear-gradient(108deg,#d6a75f,#f8d990 19%,#ffedbd 35%,#f4cd80 56%,#dab16d 78%,#f9db9b);
     --edge: #d2a56965;
-    --gutter: max(5.8vw, (100vw - 128rem) / 2);
-    --bar: clamp(4.9rem,6.44vw,7.25rem);
+    --gutter: 6vw;
+    /* The home page builds its header on this step, so the words of the header
+       stand in the same places here. */
+    --step: clamp(12px,min(2.08333vw,3.4svh),20px);
+    --bar: calc(2.3*var(--step) + max(44px,3.5vw));
     --small: clamp(14px,1.02vw,18px);
-    --label: clamp(11px,.82vw,17px);
+    --label: clamp(13px,.93vw,19px);
     color-scheme: dark;
     -webkit-text-size-adjust: 100%;
     scroll-padding-top: 1.5rem;
     background: var(--nave-ground);
 }
+@media(min-width:1024px) { :root { --step: clamp(13px,min(1.38889vw,2.5svh),32px); --bar: calc(2.3*var(--step) + clamp(44px,3.5vw,68px)); } }
+@media(min-width:600px) and (max-aspect-ratio:1/1) { :root { --step: clamp(15px,min(3vw,2.35svh),30px); } }
+@media(min-aspect-ratio:1/1) and (max-height:499.98px) { :root { --step: 6.96px; } }
 *,*::before,*::after { box-sizing: border-box; }
 ::selection { background: var(--gilt); color: var(--nave-ground); }
 body, h1, h2, p, dl, dd, figure { margin: 0; }
 body {
     color: var(--nave-ink);
     background: var(--nave-ground);
-    font: 400 clamp(16px,1.12vw,24px)/1.6 var(--font-sans);
+    font: 400 clamp(16px,1.16vw,24px)/1.6 var(--font-sans);
     -webkit-font-smoothing: antialiased;
 }
 [hidden] { display: none !important; }
@@ -51,25 +58,30 @@ button,input,textarea { border: 0; padding: 0; background: none; color: inherit;
 button { cursor: pointer; letter-spacing: inherit; text-transform: inherit; }
 a { color: inherit; text-underline-offset: .28em; text-decoration-color: #e1b8778c; }
 a:hover { color: var(--gilt); text-decoration-color: currentColor; }
+/* What can be followed in the text wears one dress on every page. */
+main :is(a,button):not(.btn) {
+    color: var(--nave-gold);
+    text-decoration: underline 1px #cfa15fa6;
+    text-underline-offset: .34em;
+}
+main :is(a,button):not(.btn):hover { color: var(--gilt); text-decoration-color: currentColor; }
 :focus-visible { outline: 2px solid #ffdb9d; outline-offset: 5px; }
 h1 {
-    font: 500 min(4.7vw,10svh)/1.094 var(--font-display);
-    letter-spacing: -.042em;
+    font: 500 min(4.59vw,10svh)/1.08 var(--font-display);
+    letter-spacing: -.02em;
     text-wrap: balance;
 }
-.tag,.top,.btn,.copy,.foot-cols,.folio-links {
-    font: 400 var(--small)/1.44 var(--font-mono);
-    letter-spacing: .087em;
+.tag,.top,.btn,.copy,.foot-cols {
+    font: 600 var(--small)/1.44 var(--font-display);
+    letter-spacing: .06em;
     text-transform: uppercase;
 }
-.tag { font-size: var(--label); letter-spacing: .176em; color: var(--gold); }
-.kicker { display: flex; align-items: center; gap: 1.45em; margin-bottom: min(2.6svh,1.5em); }
-.kicker::after { content: ""; height: 1px; width: 6.2em; background: linear-gradient(90deg,currentColor,transparent); }
+.tag { font-size: var(--label); line-height: 1.4; letter-spacing: .1em; color: var(--nave-gold); }
 .top {
     position: relative;
     z-index: 3;
     min-height: var(--bar);
-    padding: 1rem max(2.45vw,1.35rem);
+    padding: calc(1.15*var(--step)) var(--gutter);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -77,12 +89,18 @@ h1 {
     background: linear-gradient(#04060a87,transparent);
 }
 .top-r,.brand,.btn { display: inline-flex; align-items: center; }
-.top a,.btn,.foot-cols a,.folio-links a { text-decoration: none; }
+.top a,.btn,.foot-cols a { text-decoration: none; }
 .brand { gap: .7em; min-height: 44px; }
 .brand img { width: clamp(41.6px,3.5vw,68px); height: auto; }
 .brand .brand-word { width: auto; height: clamp(17.6px,1.42vw,28.8px); }
-.top-r { gap: clamp(1.3rem,2.34vw,3rem); }
-.top-link,.folio-links a { position: relative; padding-block: .9em; }
+.top-r { gap: max(20px,1.5*var(--step)); }
+/* On the home page the last word lies on a plate. Here it stands where it stood there. */
+@media(min-width:960px) and (min-height:500px) {
+    .top-r > :last-child { margin-inline: 1.35em; }
+    .correspondence .top-r > :last-child { margin-right: 3.46em; }
+}
+@media(min-width:960px) and (max-width:1079px) { .top-r { gap: calc(1.03*var(--step)); } }
+.top-link { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding-block: .9em; }
 .btn {
     display: inline-flex;
     align-items: center;
@@ -98,7 +116,9 @@ h1 {
 }
 .btn:hover { color: #100d0a; }
 .btn-arrow { width: .76em; height: .76em; fill: none; stroke: currentColor; stroke-width: 1.15; }
-.setting { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.top-link .btn-arrow { flex: none; width: .56em; height: .56em; margin-left: .6em; }
+.whole { display: inline-block; }
+.setting { position: absolute; inset: 0; overflow: hidden; isolation: isolate; pointer-events: none; }
 .setting img,.airfield { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .setting::after {
     content: "";
@@ -106,26 +126,38 @@ h1 {
     inset: 0;
     background: url("grain.png") repeat;
     opacity: .078;
-    mix-blend-mode: screen;
 }
-.folio-links { display: flex; align-items: center; gap: 1.85rem; flex-wrap: wrap; color: var(--gold); }
+/* The shades and the grain lie on the photograph. Only the live light moves,
+   over all of them, so nothing beneath it is drawn again from frame to frame. */
+.setting .airfield { z-index: 2; }
 @media(prefers-reduced-motion:no-preference) {
     @keyframes arrive { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-    .folio-entry { animation: arrive 1.08s cubic-bezier(.23,.69,.19,1) both; }
-    .top-link,.folio-links a { transition: color .45s; }
+    /* The rise is no reason for the page to move when it is loaded again half way down. */
+    .folio-entry { overflow-anchor: none; animation: arrive 1.08s cubic-bezier(.23,.69,.19,1) both; }
+    .top-link { transition: color .45s; }
 }
-@media(max-width:760px) {
-    :root { --gutter: max(5.4vw,env(safe-area-inset-right),env(safe-area-inset-left)); --bar: calc(72px + env(safe-area-inset-top)); }
-    .top { padding: calc(.6rem + env(safe-area-inset-top)) var(--gutter) .6rem; }
+@media(max-width:899px) {
     .brand { gap: 6.72px; }
     .brand img { width: clamp(32px,9.3vw,42.4px); }
     .brand .brand-word { height: clamp(12.8px,3.35vw,19.2px); }
-    .top-r { gap: .85rem; }
-    .top,.btn,.copy,.folio-links,.foot-cols { font-size: 13px; }
-    .top .btn { padding-inline: 1em; gap: .79em; }
-    h1 { font-size: min(10.4vw,66px); }
 }
-@media(max-width:440px) { .top .top-link { display: none; } }
+@media(max-width:760px) {
+    :root { --gutter: max(6vw,env(safe-area-inset-right),env(safe-area-inset-left)); --bar: calc(72px + env(safe-area-inset-top)); }
+    .top { padding: calc(.6rem + env(safe-area-inset-top)) var(--gutter) .6rem; }
+    .top-r { gap: .85rem; }
+    .top,.btn,.copy,.foot-cols { font-size: 13px; }
+    h1 { font-size: min(8.97vw,66px); }
+    .tag { letter-spacing: .115em; }
+}
+@media(max-width:440px) { .top .top-link[href^="https"] { display: none; } }
+/* On a small phone the credits keep the same air under the great letters and
+   over the second pair of labels as on a larger one. */
+@media(max-width:540px) and (max-height:700px) {
+    html body footer.foot .foot-word { margin-bottom: 14px; }
+    html body footer.foot .foot-cols > div:is(:nth-child(4),:last-child) { margin-top: 12px; }
+    html body footer.foot .foot-brand { margin-top: 0; }
+    html body footer.foot .foot-cols a.foot-score { margin-top: 14px; }
+}
 .incense {
     position: fixed;
     inset: 0;
@@ -133,5 +165,7 @@ h1 {
     height: 100%;
     z-index: 102;
     pointer-events: none;
-    mix-blend-mode: screen;
 }
+/* The page you are on, among the links at its foot. */
+.foot .foot-cols a[aria-current] { color: #ffdc96; }
+@media print { * { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }

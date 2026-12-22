@@ -12,7 +12,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../../site/film.js'), 'utf8');
-const LENGTH = 31.6;
+const LENGTH = 24.1;
 
 function stage({ first = 90, refuse = false, blocked = false, leap = 0, stops = Infinity } = {}) {
     let now = 1000, id = 0;
@@ -34,7 +34,10 @@ function stage({ first = 90, refuse = false, blocked = false, leap = 0, stops = 
         get buffered() { const to = this.readyState > 2 ? LENGTH : 0; return { length: to ? 1 : 0, start: () => 0, end: () => to }; }
         get currentTime() { return this.shown ? this.true : 0; }
         set currentTime(at) { this.true = at; this.hidden = false; this.shown = true; this.ended = false; }
-        set src(_) {
+        before() {}
+        set src(file) {
+            // A new source pauses the clip and starts it from nothing.
+            Object.assign(this, { file, paused: true, readyState: 0, networkState: 2, true: 0, shown: false, hidden: false });
             if (blocked) { timers.set(++id, [now + 40, () => this.dispatchEvent(new Event('error'))]); return; }
             timers.set(++id, [now + 200, () => {
                 this.readyState = 1; this.networkState = 1; this.duration = LENGTH;
@@ -61,15 +64,20 @@ function stage({ first = 90, refuse = false, blocked = false, leap = 0, stops = 
             if (this.true < stops) this.true += ms / 1000 * this.playbackRate;
         }
     }
-    const clip = new Clip(), window = {}, document = new EventTarget();
-    Object.assign(document, { hidden: false, createElement: () => clip, documentElement: { classList: { contains: n => layers.has(n), add: n => layers.add(n), remove: n => layers.delete(n) } } });
-    vm.runInContext(source, vm.createContext({
+    const clip = new Clip(), window = new EventTarget(), document = new EventTarget();
+    Object.assign(document, { hidden: false, createElement: kind => kind === 'video' ? clip : { getContext: () => null, remove() {} }, documentElement: { classList: { contains: n => layers.has(n), add: n => layers.add(n), remove: n => layers.delete(n) } } });
+    const context = vm.createContext({
         window, document, location: { protocol: 'https:', search: '?intro' }, URLSearchParams, AbortController,
         innerWidth: 390, innerHeight: 844, performance: { now: () => now },
         setTimeout: (fn, ms) => { timers.set(++id, [now + ms, fn]); return id; },
         setInterval: () => 0,
         clearInterval() {}
-    }), { filename: 'film.js' });
+    });
+    vm.runInContext(source, context, { filename: 'film.js' });
+    function turn() {
+        [context.innerWidth, context.innerHeight] = [context.innerHeight, context.innerWidth];
+        window.dispatchEvent(new Event('resize'));
+    }
     const end = new AbortController();
     const film = window.polarisFilm({ classList: { add() {} } }, { append() {} }, end.signal,
         { leave: () => { said.left++; }, hold: on => said.holds.push(on), progress() {} });
@@ -82,7 +90,7 @@ function stage({ first = 90, refuse = false, blocked = false, leap = 0, stops = 
             each?.(now);
         }
     }
-    return { clip, film, said, pass, layers, end, now: () => now, leapOnStart: () => { clip.leap = leap; } };
+    return { clip, film, said, pass, turn, layers, end, now: () => now, leapOnStart: () => { clip.leap = leap; } };
 }
 
 test('the walk starts at its first picture, however long the visitor waits', async () => {
@@ -129,4 +137,48 @@ test('the sound waits with a picture that stops, then the page takes over', asyn
     assert.equal(said.left, 0, 'it is given time to go on');
     await pass(3600, t => film.elapsed(t, t - begun));
     assert.equal(said.left, 1);
+});
+
+test('a phone turned during the walk goes on from the same step in the other cut', async () => {
+    const { clip, film, pass, turn, said, now } = stage();
+    await pass(1500);
+    assert.match(clip.file, /tall/);
+    assert.ok(film.aspect < 1);
+    film.start();
+    const begun = now();
+    let at = 0;
+    const walk = t => { at = film.elapsed(t, at + 10); };
+    await pass(6000, walk);
+    const before = clip.true, seen = [];
+    turn();
+    assert.match(clip.file, /wide/);
+    assert.ok(film.aspect > 1);
+    assert.deepEqual(said.holds, [true], 'the sound waits');
+    await pass(150, t => seen.push(film.elapsed(t, t - begun)));
+    assert.ok(seen.every(ms => Math.abs(ms - before * 1000) < 1), 'the walk keeps its place while the other cut loads');
+    await pass(1500, walk);
+    assert.deepEqual(said.holds, [true, false], 'the sound goes on with the picture');
+    assert.ok(clip.true > before && clip.true < before + 1.5, `from ${before.toFixed(2)} s to ${clip.true.toFixed(2)} s`);
+    // Turned back before the other cut has arrived.
+    const again = clip.true;
+    turn();
+    await pass(60, walk);
+    turn();
+    await pass(1500, walk);
+    assert.match(clip.file, /wide/);
+    assert.ok(clip.true > again && clip.true < again + 1.6);
+    assert.equal(said.left, 0);
+});
+
+test('a phone turned before the walk changes the cut and waits', async () => {
+    const { clip, film, pass, turn, said } = stage();
+    await pass(1500);
+    turn();
+    assert.match(clip.file, /wide/);
+    await pass(1500);
+    assert.equal(film.prime(), null, 'the other cut is ready');
+    film.start();
+    await pass(500);
+    assert.ok(clip.true > .2 && clip.true < .6);
+    assert.deepEqual([said.holds.length, said.left], [0, 0]);
 });

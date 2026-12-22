@@ -30,6 +30,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "OpenID Foundation"
 SPDX-License-Identifier = "LicenseRef-OpenID-Certified-Mark"
 
+# The 100% badge belongs to Internet.nl. A site that passes the whole test may show it, under the
+# rules at https://internet.nl/faqs/badges/. The project does not license it.
+[[annotations]]
+path = ["site/internetnl-100.svg"]
+precedence = "closest"
+SPDX-FileCopyrightText = "Internet.nl"
+SPDX-License-Identifier = "LicenseRef-Internet.nl-Badge"
+
 # The Polaris card reference design (PC-0001) in pictures: the renders, the frames of its motion and
 # the drawing sheets under site/card/, and the link card that shows it. All rights reserved.
 [[annotations]]
@@ -44,7 +52,7 @@ SPDX-License-Identifier = "LicenseRef-Polaris-Card-All-Rights-Reserved"
 # DEVNOTES/courtyard/credits.md for the sources and the rendering process.
 [[annotations]]
 path = ["site/cathedral/**", "site/film/**", "site/share/contact-*.jpg",
-        "site/share/privacy-*.jpg", "site/share/missing-*.jpg", "DEVNOTES/courtyard/unreal/*-glass.webp"]
+        "site/share/privacy-*.jpg", "site/share/rights-*.jpg", "site/share/missing-*.jpg", "DEVNOTES/courtyard/unreal/*-glass.webp"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "LicenseRef-Polaris-Site-Art-All-Rights-Reserved"

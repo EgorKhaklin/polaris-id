@@ -3,7 +3,6 @@
 .notice .setting {
     position: fixed;
     height: 100lvh;
-    mask-image: linear-gradient(90deg,transparent 4%,#0004 39%,#000 72%);
 }
 .notice .setting img { object-position: 75% 54%; }
 .notice .setting::before {
@@ -11,48 +10,114 @@
     position: absolute;
     inset: 0;
     z-index: 1;
-    background: linear-gradient(#07080b70,transparent 24%,transparent 74%,#07080b88),
+    background: linear-gradient(90deg,#07080b 4%,#07080bbb 39%,#07080b00 72%),
+        linear-gradient(#07080b70,transparent 24%,transparent 74%,#07080b88),
         linear-gradient(90deg,#07080bc2 37%,transparent 72%);
 }
 .notice main {
     position: relative;
+    z-index: 1;
     padding: clamp(2.5rem,7svh,7rem) var(--gutter) 4.5rem;
     width: min(65vw,calc(42em + var(--gutter) * 2));
 }
 .notice h1 { margin-bottom: .4em; }
-.notice p:not(.tag) {
-    color: #e5dfd4;
+.notice main p:not(.tag) {
+    color: var(--nave-ink-2);
     font-size: max(16px,1em);
     line-height: 1.76;
-    max-width: 66ch;
+    max-width: 33em;
     margin: .7em 0 0;
     text-wrap: pretty;
 }
-.notice strong { color: var(--nave-ink); font-weight: 550; }
-.notice a:not(.btn,.brand,.top-link) { color: var(--gold); overflow-wrap: anywhere; }
-.notice h2 {
-    font: 500 clamp(22px,1.89vw,40px)/1.22 var(--font-display);
-    letter-spacing: -.015em;
-    margin: 1.8em 0 .6em;
+.notice main strong { color: var(--nave-ink); font-weight: 550; }
+.notice main a { overflow-wrap: anywhere; }
+/* A link in the text is a thumb tall. */
+@media (pointer: coarse) { .notice main a { padding-block: .75em; } }
+.notice main h2 {
+    font: 500 clamp(22px,1.9vw,40px)/1.15 var(--font-display);
+    letter-spacing: -.01em;
+    margin: clamp(64px,5.98vw,112px) 0 .6em;
     text-wrap: balance;
 }
-.notice h2::before {
-    display: block;
-    content: "";
-    width: 100%;
-    height: 1px;
-    margin-bottom: 1.16em;
-    background: linear-gradient(90deg,#e3aa5394,transparent);
+/* A small window keeps the words clear of what stands in the picture. */
+@media (max-width: 1200px) and (min-aspect-ratio: 5/4) { .notice main { width: 56vw; } }
+/* A very wide one cuts the picture above and below. The flame stays under the header. */
+@media (min-aspect-ratio: 2/1) { .notice .setting img { object-position: 75% 12%; } }
+/* The photograph stays behind the page. Night comes up over it under the last
+   lines, and nothing of it is left behind the great letters. */
+@media (not ((max-width:900px) and (max-aspect-ratio:5/4))) and (not (max-aspect-ratio:9/10)) {
+    .notice main { padding-bottom: 1.5rem; }
+    .notice footer.foot {
+        margin-top: -40svh;
+        padding-top: calc(40svh + clamp(51px,10.4vw,210px));
+        background: linear-gradient(transparent,#07080be0 24svh,#07080b 34svh);
+    }
 }
-.notice .folio-links { margin-top: 2.2rem; border-top: 1px solid var(--edge); padding-top: 1rem; }
-@media(max-width:900px),(max-aspect-ratio:9/10) {
+/* Where the page can follow the scroll, the light goes down over the whole
+   picture while the great letters come up, so nothing in it is cut in two. */
+@supports (animation-timeline: --credits) and (timeline-scope: --credits) {
+    @media (not ((max-width:900px) and (max-aspect-ratio:5/4))) and (not (max-aspect-ratio:9/10)) {
+        .notice { --over: clamp(51px,10.4vw,210px); timeline-scope: --credits; }
+        .notice footer.foot {
+            view-timeline: --credits block;
+            margin-top: 0;
+            padding-top: var(--over);
+            background: linear-gradient(transparent,#07080b calc(.8*var(--over)));
+        }
+        .notice .setting {
+            animation: lights-down linear both;
+            animation-timeline: --credits;
+            animation-range: cover -14svh cover calc(var(--over) + 52svh);
+        }
+        @keyframes lights-down { to { opacity: 0; } }
+    }
+}
+@media(max-width:900px) and (max-aspect-ratio:5/4),(max-aspect-ratio:9/10) {
     .notice .setting {
         position: absolute;
         height: min(78svh,111vw);
-        mask-image: linear-gradient(#000 3% 42%,transparent);
     }
-    .notice .setting img { object-position: 85% 45%; }
-    .notice .setting::before { background: linear-gradient(0deg,#07080b8e,transparent 61%); }
-    .notice main { width: 100%; max-width: 42rem; margin: auto; padding-top: max(6rem,min(28svh,38vw)); }
-    .notice h1 { font-size: min(9.88vw,4.3rem); }
+    .notice .setting img { object-position: 70% 45%; }
+    .notice .setting::before { background: linear-gradient(#07080b00 42%,#07080b),linear-gradient(0deg,#07080b8e,transparent 61%); }
+    .notice main { width: 100%; max-width: 42rem; padding-top: max(6rem,min(33svh,47vw)); }
+    .notice h1 { font-size: min(8.97vw,66px); }
+    .notice main h2 { font-size: clamp(20px,5.64vw,30px); }
+    .notice main p:not(.tag) { line-height: 1.6; margin-top: 1em; }
+}
+/* On a phone the candle stands whole above the title, from flame to foot. */
+@media (max-aspect-ratio: 9/10) {
+    .notice { --pic: min(52svh,108vw); }
+    .notice .setting { height: var(--pic); }
+    .notice .setting img { object-position: 100% 50%; }
+    .notice .setting::before { background: linear-gradient(#07080b00 84%,#07080b); }
+    .notice main { padding-top: calc(.96*var(--pic) - var(--bar)); }
+}
+
+/* The archive: the charter and its seal stand clear of the words. */
+.rights .setting img { object-position: 82% 60%; }
+/* The title is one line wherever the shade behind it is wide enough. */
+@media (min-width: 1201px) { .rights h1 { width: max-content; } }
+/* The snow in the window is bright behind the header. */
+.rights .top { background: linear-gradient(#04060ad1,#04060a8f 55%,transparent); }
+.rights .setting::before { background: linear-gradient(90deg,#07080b 4%,#07080baa 36%,#07080b00 62%),linear-gradient(#07080b61,transparent 24% 76%,#07080b7a),linear-gradient(90deg,#07080bb8 37%,transparent 66%); }
+/* In a small window the lectern comes out of the dark after the last word of a line. */
+@media (max-width: 1200px) and (min-aspect-ratio: 5/4) {
+    .rights .setting img { object-position: 90% 60%; }
+    .rights main { width: 53vw; }
+    .rights .setting::before { background: linear-gradient(90deg,#07080b 36%,#07080bb0 50%,#07080b00 68%),linear-gradient(#07080b61,transparent 24% 76%,#07080b7a); }
+}
+@media(max-width:900px) and (max-aspect-ratio:5/4),(max-aspect-ratio:9/10) {
+    .rights .setting img { object-position: 100% 45%; }
+    .rights .setting::before { background: linear-gradient(#07080b00 46%,#07080b),linear-gradient(0deg,#07080b8e,transparent 61%); }
+}
+/* On a phone the charter hangs whole above the title, seal and all. */
+@media (max-aspect-ratio: 9/10) {
+    .rights { --pic: min(56svh,111vw); }
+    .rights .setting { top: calc(-.2*var(--pic)); height: var(--pic); }
+    .rights .setting::before { background: linear-gradient(#07080b00 84%,#07080b),linear-gradient(0deg,#07080b8e,transparent 20%); }
+    .rights main { padding-top: calc(.75*var(--pic) - var(--bar)); }
+}
+/* A very wide window cuts the desk at the foot. The seal stays on it. */
+@media (min-aspect-ratio: 2/1) {
+    .rights .setting img { object-position: 82% 92%; }
 }

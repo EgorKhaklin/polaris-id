@@ -17,7 +17,23 @@
     const audio = document.querySelector('#soundtrack');
     const steps = new Audio('threshold.mp3');
     const credit = pre.querySelector('.credit');
-    const lead=window.polarisStride.lead;
+    // The film leaves out a stretch between the moon and the cathedral. Its
+    // clock counts what is seen, and the sound goes on from the same place.
+    let lead=window.polarisStride.lead,cut=null,skipped=0;
+    // The door asks. The hands lie on the wood, the walk stops, and it is
+    // the answer that opens the leaves. Seconds from the first touch.
+    const touch=duration-220,answer=1.75,open=3.05;
+    const words=[['door-ask','Are you 18 or older?'],['door-yes','Yes.']].map(([style,text])=>{
+        const line=document.createElement('p');
+        line.className=style;
+        line.textContent=text;
+        approach.append(line);
+        return line;
+    });
+    const glow=document.createElement('div');
+    glow.className='door-glow';
+    court.append(glow);
+    let asking=false,asked=0,before=0;
     const lifetime = new AbortController();
     const signal = lifetime.signal;
     let start = null, hiddenAt = null, lag = 0, sync = true, preparing;
@@ -37,7 +53,7 @@
     async function begin() {
         if (start !== null || leaving || signal.aborted) return;
         enter.disabled = true;
-        if(window.polarisScore) window.polarisScore.prepare(steps);
+        if(window.polarisScore) window.polarisScore.prepare(steps,lead,!!cut);
         else audio.volume=.82;
         // A click can precede the picture. Authorize both tracks within the
         // gesture and stay with the candle until the film can run through.
@@ -61,6 +77,7 @@
         }
         start = performance.now();
         film?.start();
+        if(cut) audio.currentTime=cut.left;
         play(audio);
         play(steps);
         approach.classList.add('walking');
@@ -68,10 +85,20 @@
     }
     // Without a picture, dissolve from the last live exposure to the page.
     function leave() {
-        if (leaving || signal.aborted) return;
+        // Once the leaves turn, the way out is through them. See concert.js.
+        if (leaving || release!==null || signal.aborted) return;
         leaving = true;
-        pre.classList.add('leaving');
+        // A keyboard goes on from the head of the page.
+        if (pre.contains(document.activeElement)) document.addEventListener('plr-settled',()=>{
+            document.querySelector('.brand')?.focus({preventScroll:true});
+        },{once:true});
+        // The picture goes out before the page comes up.
+        pre.classList.add('dimmed');
         document.dispatchEvent(new Event('plr-leave'));
+        setTimeout(()=>{
+            steps.pause();
+            pre.classList.add('leaving');
+        },270);
     }
     // A picture that is waiting for data keeps the sound waiting with it.
     let heldAt=null;
@@ -89,6 +116,8 @@
             if (resumeSteps&&!steps.ended) play(steps);
         }
     }
+    // The way out can be read from the invitation to the last picture.
+    pre.querySelector('.skip').addEventListener('click',leave,{signal});
     window.addEventListener('keydown',event=>{
         if (event.key==='Escape') leave();
     },{signal});
@@ -132,6 +161,10 @@
             window.polarisPassage?.(v);
             renderer?.(v);
             court.style.setProperty('--opening',ease((ms-175)/1550));
+            // The words give way with the wood.
+            const gone=1-ease((ms-140)/430);
+            for (const line of [...words,glow]) line.style.opacity=gone.toFixed(3);
+            court.style.transform='scale('+(1+.02*(1-ease(ms/1900))).toFixed(5)+')';
             requestAnimationFrame(swing);
         }
         requestAnimationFrame(swing);
@@ -140,10 +173,17 @@
         lifetime.abort();
         steps.pause();
         approach.hidden = true;
+        pre.classList.remove('parting');
         for (const c of approach.querySelectorAll('canvas')) c.width = 0;
         renderer = null;
     }
-    document.addEventListener('plr-settled', finishShot, { once: true, signal });
+    // Left while the leaves turn, what is seen of them dissolves over the page.
+    document.addEventListener('plr-settled', () => {
+        if (release===null || document.hidden || leaving) return finishShot();
+        pre.classList.add('parting');
+        pre.animate([{opacity:1},{opacity:0}],{duration:380,easing:'ease-out',fill:'forwards'})
+            .finished.then(finishShot,finishShot);
+    }, { once: true, signal });
 
     let w, h, fit, zoom, skyX, skyY, renderer, resized = true;
     pre.classList.add('winter');
@@ -158,6 +198,10 @@
     const film=window.polarisFilm?.(pre,court,signal,{leave,hold,progress(part) {
         enter.parentNode.style.setProperty('--loaded',part.toFixed(3));
     }});
+    if(film) {
+        cut=film.cut;
+        lead-=cut.left;
+    }
     // The real-time set is for inspection. A visitor sees the film or the page.
     if(!film) {
         document.documentElement.classList.remove('screening');
@@ -273,13 +317,34 @@
     function skyAt(time) {
         return Math.max(3.12,4.18+(time-4.17)*.829);
     }
+    // The question stands on the closed doors, waits, and is answered.
+    function question(now) {
+        const still=!film||film.rest((lead+5.2)*1000,now);
+        if (still) asked+=Math.min(60,now-before)*.001;
+        before=now;
+        if (!still) return false;
+        const yes=ease((asked-answer)/.36);
+        words[0].style.opacity=ease((asked-.12)/.42).toFixed(3);
+        words[1].style.opacity=yes.toFixed(3);
+        words[1].style.transform='scale('+(.94+.06*yes).toFixed(4)+')';
+        // The candles on the steps still burn, and the answer warms the wood.
+        const flicker=.5+.07*Math.sin(now*.0083)+.05*Math.sin(now*.0171+1.3);
+        glow.style.opacity=(ease(asked/.9)*flicker+.42*yes).toFixed(3);
+        court.style.transform='scale('+(1+.02*ease(asked/open)).toFixed(5)+')';
+        if (asked>.24 && !steps.paused) steps.pause();
+        if (asked<open) return false;
+        film?.wake();
+        if (!steps.ended) play(steps);
+        return true;
+    }
     function frame(now) {
-        if (leaving) return 0;
+        if (leaving) return pre.classList.contains('leaving') ? 0 : 1;
+        if (asking) return question(now) ? 0 : 1;
         if (resized) resize();
         // Follow the media clock through decoder startup without depending
         // on playback for navigation.
         if (start !== null && sync) {
-            const position=(steps.error?audio:steps).currentTime*1000;
+            const position=(steps.error?audio.currentTime-(cut?.left||0):steps.currentTime-skipped)*1000;
             // Some mobile audio clocks report in chunks. Lock only at
             // startup, then let the camera interpolate between samples.
             if(position<1) lag=clamp((now-start)/930)*930;
@@ -292,6 +357,12 @@
         let elapsed = start === null ? 0 : Math.max(0, now - start - lag);
         if (film && start!==null) elapsed=film.elapsed(now,elapsed);
         const arrival=start===null?undefined:elapsed*.001;
+        // The breath on the candle has died away and the wind has not risen.
+        if (cut && !skipped && arrival>=cut.at-.3 && !steps.paused) {
+            skipped=cut.left;
+            window.polarisScore?.wind(1.6);
+            steps.currentTime+=skipped;
+        }
         elapsed=Math.max(0,elapsed-1000*lead);
 
         const t = (now-inactive) / 1000;
@@ -317,7 +388,11 @@
             register(view,arrival);
             renderer?.(view);
         }
-        return duration - elapsed;
+        if (start!==null && elapsed>=touch) {
+            asking=true;
+            before=now;
+        }
+        return Math.max(1,duration - elapsed);
     }
     enter.addEventListener('click', begin, { once: true });
     approach.classList.add('invited');
