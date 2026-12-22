@@ -97,6 +97,10 @@ html.js .w > span { translate: 0 108%; transition: translate 1.15s var(--ease-ou
 html.js .in .w > span, html.js .in.w > span { translate: 0 0; }
 html.js [data-r]:not([data-split]) { opacity: 0; translate: 0 1.6rem; transition: opacity 0.9s var(--ease-out), translate 1.1s var(--ease-out); }
 html.js [data-r].in { opacity: 1; translate: 0 0; }
+/* A line waits unseen until its words are set. It is never shown, taken back and shown again. */
+html.js:not(.again) [data-split]:not([data-r], .hero *) { visibility: hidden; }
+html.js.again .w > span, html.js.again [data-r]:not([data-split]) { opacity: 1; translate: none; transition: none; }
+html.js .unread, html.js .unread .w > span { transition: none !important; }
 
 .tag { font-size: 0.68rem; letter-spacing: 0.1em; }
 
@@ -585,24 +589,6 @@ html.js .hero:not(.shown) .stage-still { opacity: 0; }
 }
 .inside .bearing i { filter: drop-shadow(0 0 .09em #9dc8ff78) saturate(.5); }
 
-/* small sky marks at the corners of things: the Little Dipper, its pole star steady while the others flicker */
-.hud-row { display: flex; justify-content: space-between; pointer-events: none; }
-.hud { display: flex; align-items: center; justify-content: space-between; width: 6.25rem; color: var(--gold); }
-.hud-r { flex-direction: row-reverse; }
-.hud-stars { position: relative; flex: none; width: 1.7rem; height: 0.95rem; }
-.hud-stars i { position: absolute; width: 0.15rem; height: 0.15rem; background: currentColor; opacity: 0.45; transition: opacity 0.35s ease-in-out; }
-.hud-stars i:nth-child(1) { left: 0; top: 0.02rem; width: 0.21rem; height: 0.21rem; opacity: 1; }
-.hud-stars i:nth-child(2) { left: 0.36rem; top: 0.17rem; }
-.hud-stars i:nth-child(3) { left: 0.66rem; top: 0.35rem; opacity: 0.7; }
-.hud-stars i:nth-child(4) { left: 0.96rem; top: 0.52rem; }
-.hud-stars i:nth-child(5) { left: 1.03rem; top: 0.8rem; opacity: 0.3; }
-.hud-stars i:nth-child(6) { left: 1.5rem; top: 0.75rem; opacity: 0.7; }
-.hud-stars i:nth-child(7) { left: 1.46rem; top: 0.42rem; opacity: 1; }
-.hud-star { flex: none; width: 0.62rem; height: 0.62rem; fill: currentColor; }
-.paper .hud { color: var(--paper-ink); }
-.hero-hud { position: absolute; left: var(--gutter); right: var(--gutter); top: 5.5rem; }
-.sec-hud { position: absolute; left: var(--gutter); right: var(--gutter); top: 2.4rem; }
-.close .sec-hud { top: auto; bottom: 2.4rem; }
 .what, .built, .how, .why { position: relative; }
 
 .lens {
@@ -674,8 +660,8 @@ html.js .hero:not(.live) .lens, .hero.away .lens, .hero.inside .lens { pointer-e
 .callout .code { color: var(--gold); }
 .callout .name { margin: 0.5rem 0 0.45rem; font-family: var(--font-display); font-weight: 600; font-size: 1.3rem; line-height: 1.05; letter-spacing: 0; }
 .callout .line { color: var(--nave-ink-2); }
-html.js .lens, html.js .wire, html.js .callout, html.js .seg, html.js .seg-tag, html.js .hero-hud { opacity: 0; transition: opacity 0.7s var(--ease-out); }
-html.js .hero.live .lens, html.js .hero.live .wire, html.js .hero.live .callout, html.js .hero.live .seg, html.js .hero.live .seg-tag, html.js .hero.live .hero-hud { opacity: 1; }
+html.js .lens, html.js .wire, html.js .callout, html.js .seg, html.js .seg-tag { opacity: 0; transition: opacity 0.7s var(--ease-out); }
+html.js .hero.live .lens, html.js .hero.live .wire, html.js .hero.live .callout, html.js .hero.live .seg, html.js .hero.live .seg-tag { opacity: 1; }
 html.js .hero.away .lens, html.js .hero.away .wire, html.js .hero.inside .lens, html.js .hero.inside .wire { opacity: 0; }
 .h1 {
     position: absolute;
@@ -770,7 +756,6 @@ html.js .band.end .band-cap { opacity: 1; }
     margin-bottom: 3rem;
 }
 .what-intro .tag { margin-bottom: 2.2rem; }
-.armillary { width: 100%; height: auto; mix-blend-mode: multiply; }
 .statement {
     max-width: 21.5em;
     margin: 0 0 5.5rem;
@@ -948,8 +933,6 @@ html.js .band.end .band-cap { opacity: 1; }
     :root { --gutter: 1.15rem; --h1: 3.15rem; --h2: 1.75rem; }
     body { font-size: 0.7rem; }
     .nav, .top-link { display: none; }
-    .hero-hud { top: 4.5rem; }
-    .hud { width: 5rem; }
     .top-r { gap: 1.05rem; }
     .top-r { font-size: 13.6px; }
     .top .btn { padding: 0 0.85em; gap: 0.65em; }
@@ -996,7 +979,6 @@ html.js .band.end .band-cap { opacity: 1; }
     .top.scrolled .brand img { pointer-events: auto; }
     .what, .how, .built { padding: 4.5rem var(--gutter); }
     .what-intro { grid-template-columns: 1fr; gap: 1.4rem; margin-bottom: 2rem; }
-    .armillary { width: min(64%, 12rem); justify-self: center; }
     .statement { margin-bottom: 3.2rem; }
     .proof { grid-template-columns: 1fr 1fr; gap: 2rem 1.4rem; }
     .ledger { grid-column: 1 / -1; columns: 1; }
@@ -1105,7 +1087,6 @@ html.js .band.end .band-cap { opacity: 1; }
    the note stands right under the header, in the place of the small stars, so the two keep clear of each other */
 @media (max-height: 359.98px) and (min-aspect-ratio: 1/1) {
     :root { --h1: min(4rem, 7.6vw, 15vh); --h1: min(4rem, 7.6vw, 15svh); }
-    .hero-hud { display: none; }
     .callout { top: 4.5rem; }
 }
 

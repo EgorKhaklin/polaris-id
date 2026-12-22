@@ -402,7 +402,7 @@
     let pointer=null,down=false,engaged=false,lastSeen=0;
     let tappedUntil=0;
     let active=false,near=false,pending=false,renderer=null,canvas,geometry;
-    let dirty=true,prior=0,age=0,frame=0,requested=0,ambient=0;
+    let dirty=true,portion=1,prior=0,age=0,frame=0,requested=0,ambient=0;
     const schedule=()=>{
         if(!frame && active && renderer && !document.hidden && !quiet.matches){
             clearTimeout(ambient);
@@ -426,9 +426,11 @@
     function animate(now){
         frame=0;
         if(!active||quiet.matches||document.hidden||!renderer)return;
-        if(dirty){
+        const share=window.PolarisGL.share();
+        if(dirty||share!==portion){
+            portion=share;
             const bounds=canvas.getBoundingClientRect();
-            const density=min(2.5,devicePixelRatio,3600/max(1,bounds.width));
+            const density=share*min(2.5,devicePixelRatio,3600/max(1,bounds.width));
             const x=max(1,Math.round(bounds.width*density)),y=max(1,Math.round(bounds.height*density));
             if(canvas.width!==x||canvas.height!==y){canvas.width=x;canvas.height=y;}
             dirty=false;

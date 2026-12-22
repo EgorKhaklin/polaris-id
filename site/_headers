@@ -13,6 +13,14 @@
 /fonts/*.woff2
   Cache-Control: public, max-age=31536000, immutable
 
+# Pictures are reused for a day without asking, and for one more while a newer one is fetched in the background.
+/cathedral/*.webp
+  Cache-Control: public, max-age=86400, stale-while-revalidate=86400
+/cathedral/*.avif
+  Cache-Control: public, max-age=86400, stale-while-revalidate=86400
+/card/*.webp
+  Cache-Control: public, max-age=86400, stale-while-revalidate=86400
+
 # did:web:polaris-id.org resolves to this document; a resolver running in a browser reads it from another origin.
 /.well-known/did.json
   Access-Control-Allow-Origin: *

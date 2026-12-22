@@ -25,7 +25,7 @@ mirror policy changes in [vercel.json](vercel.json).
 | --- | --- |
 | `/` | On a first visit the closed doors hold for 1.57 seconds, including the fade of the whole owl. The room, type, card and controls begin their entrance as the doors turn over three seconds. The opening is silent. |
 | `/?doors` | Replays the short opening, even with a visit recorded in session storage. Scrolling, tapping or typing gives the page back immediately. |
-| `/?intro` | The footer's **Watch the film** link. Enter starts the walk, original score and effects. Once the card and controls land the music fades to silence. |
+| `/?intro` | The footer's **Watch the film** link, absent under reduced motion. Enter starts the walk, original score and effects as soon as the picture can run to its end. A film that cannot load or play dissolves into the page. A scroll, tap or key hands the page back at any time. |
 | `/?intro&render=live` | Uses the real-time courtyard for inspection. The usual screening uses a silent H.264 picture where supported. |
 | `/#how-it-works`, `/#reader` | Go straight to a section. All fragment links and reduced motion bypass both openings. Data saver bypasses the automatic doors. |
 
@@ -53,9 +53,13 @@ only on the screening path. [`overture.js`](overture.js) coordinates playback,
   control effects and transitions live in `controls.*` and `page-dust.*`.
 - `card/` contains the reference renders, the arrival sequence, layers and
   drawings. `cathedral/` holds the scenes, meshes, reliefs and fallback stills.
+  Browsers reuse pictures in both for a day. Give a picture a new name when a
+  script depends on its geometry and that changes.
   See the [production notes](../DEVNOTES/courtyard/README.md) and
   [credits](../DEVNOTES/courtyard/credits.md) before changing artwork or audio.
 - `share/` contains landscape, banner and square images for each page.
+  Name only the landscape one in `og:image`. Some apps show every image a
+  page offers.
   `og.png` is retained for existing links. The [repository image](../.github/social-preview.jpg)
   is a separate 1280 × 640 composition. `site.webmanifest`, the tab icon and
   the touch icons use the Polaris star. The console and Helm chart also
@@ -70,11 +74,13 @@ only on the screening path. [`overture.js`](overture.js) coordinates playback,
 
 ## Verify a change
 
-Run from the repository root. The first test advances a simulated display
-clock to check the seal, the hinges and early exit without a browser.
+Run from the repository root. The first tests step a simulated display clock,
+without a browser, to check the opening, the film's start and early exit, the
+shared resolution clock, that scenes are built only while the page is still and
+that smoke is never cut off.
 
 ```sh
-node --test DEVNOTES/courtyard/entrance.test.cjs worker/contact.test.mjs
+node --test DEVNOTES/courtyard/*.test.cjs worker/*.test.mjs
 node DEVNOTES/courtyard/unreal/clearance.cjs
 python3 -m polaris_checks.run
 bash scripts/polaris-link-check.sh --ci

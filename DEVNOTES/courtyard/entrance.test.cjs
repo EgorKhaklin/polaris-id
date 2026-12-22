@@ -10,7 +10,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const source = name => fs.readFileSync(path.join(__dirname, '../../site', name), 'utf8');
 
-function page({seen = false, hash = '', search = '', reduce = false, saveData = false} = {}) {
+function page({seen = false, hash = '', search = '', reduce = false, saveData = false, visit = 'navigate'} = {}) {
     const window = new EventTarget();
     const document = new EventTarget();
     const layers = new Set();
@@ -21,6 +21,7 @@ function page({seen = false, hash = '', search = '', reduce = false, saveData = 
     const leaves = [{style: {}}, {style: {}}];
     const badges = [];
     const requests = [];
+    const held = new Map();
     const portal = {
         style: {setProperty() {}},
         append: node => badges.push(node),
@@ -41,13 +42,15 @@ function page({seen = false, hash = '', search = '', reduce = false, saveData = 
         innerWidth: 390, innerHeight: 844, scrollY: 0,
         location: {hash, search}, navigator: {connection: {saveData}},
         AbortController, URLSearchParams,
+        performance: {now: () => 0, getEntriesByType: kind => kind === 'navigation' ? [{type: visit}] : []},
         sessionStorage: {
             getItem: () => seen ? '1' : null,
             setItem: (_, value) => { seen = value === '1'; }
         },
         Image: class {
             constructor() { this.style = {}; }
-            set src(file) { requests.push(file); }
+            set src(file) { requests.push(file); held.set(this, file); }
+            removeAttribute(name) { if (name === 'src') held.delete(this); }
             async decode() {}
         },
         setTimeout(fn) { timers.set(++next, fn); return next; },
@@ -57,7 +60,7 @@ function page({seen = false, hash = '', search = '', reduce = false, saveData = 
     });
     for (const name of ['pre.js', 'portal.js']) vm.runInContext(source(name), context, {filename: name});
     return {
-        window, layers, leaves, badges, requests, timers, pending,
+        window, layers, leaves, badges, requests, held, timers, pending,
         seen: () => seen,
         async start() {
             document.dispatchEvent(new Event('DOMContentLoaded'));
@@ -131,6 +134,16 @@ test('the first action or an asset timeout always gives the page back', async ()
         assert.equal(settled, 1);
         assert.equal(view.layers.has('arriving'), false);
         assert.equal(view.pending.size + view.timers.size, 0);
+        // Doors that were never shown give their downloads back. Doors on
+        // the screen keep their pictures while they dissolve.
+        const doors = [...view.held.values()].filter(file => /quarter-sawn|escutcheon/.test(file));
+        assert.equal(doors.length, reason === 'timeout' ? 0 : 2, reason);
+    }
+});
+
+test('only a refresh or a step back puts the page back without its entrance', () => {
+    for (const [visit, expected] of [['navigate', false], ['reload', true], ['back_forward', true]]) {
+        assert.equal(page({seen: true, visit}).layers.has('again'), expected, visit);
     }
 });
 

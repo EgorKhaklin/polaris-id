@@ -77,6 +77,8 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp: a Token Status List that states neither `ttl` nor `exp`, judged with no caller bound, is not `fresh`, so `require_status` refuses it as `status_required` and names it unbounded; a list signed long ago and served again by the status host, its cache or the network was accepted as fresh. `serve` and `verdict` take `--status-max-age SECONDS`, the bound `make_resolver` passes as `max_age_seconds`, and under `require_status` a resolver's answer that does not state `fresh` true is refused.
 
 ### Fixed
+- Refreshing the project site puts back what was on the screen, in the same place, without a flash of older artwork. Smoke behind the pointer drifts out through a click or a drag, and a shared link shows one preview picture.
+- The site's film starts on phones that ask for part of the file first: the Worker answers byte ranges for the film and its sound.
 - The algorithm registry and documentation now name FIPS 206 as in development, as NIST's standardization page does; migration 2026-12-18-001.
 - The issuer design record said the wallet-copy key signs only copies; it also signs their status lists, as the code always has.
 
@@ -193,6 +195,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - docs/reference/INTEROP.md lists, beside the SD-JWT VC table, the mdoc presentations (experimental), the outside issuers, the outside libraries that checked a credential Polaris issued, the conformance suites and test corpora, and the outside projects whose CI runs `polaris-oid4vp` or its negative vectors.
 
 ### Changed
+- The site builds its scenes while the page is still, sends smaller pictures, and lets a slow device give up resolution before frames. The altar and candles of the opening hall are redrawn, and the film is not offered under reduced motion.
 - The project site opens with a silent pair of carved doors. The card, reader simulation, page transitions and mobile layouts share the same setting. Visitors can choose the longer film with its original score from the footer. Contact, privacy, the missing page, their link previews and the site icons have been updated.
 - The landing page shows the five national digital-wallet sandboxes Polaris was admitted to (Germany, Norway, Taiwan, Denmark, Romania), set like the count of outside projects above it, and its refusal-tests card names Multipaz, whose CI runs tests made from the mdoc negative vectors.
 - The NIST SP 800-63 mapping links NIST's SP 800-63-4 implementation resources: the hub, account recovery, the FAQs, the Subscriber Controlled Wallets guide, the DIRM tool and the conformance criteria.

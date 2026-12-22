@@ -25,6 +25,10 @@
         } catch { /* Keep the in-memory marker. */ }
     });
     if (!home) return;
+    // A refresh or a step back returns to a page that has been read. What
+    // was on the screen is there at once, without making its entrance again.
+    const visit = performance.getEntriesByType?.('navigation')[0]?.type;
+    if (visit === 'reload' || visit === 'back_forward') root.add('again');
     const query = new URLSearchParams(location.search);
     const replay = query.has('intro') && !motion.matches && !location.hash;
     const automatic = !replay && (!seen || query.has('doors')) &&
@@ -53,6 +57,9 @@
             clearTimeout(limit);
             clearTimeout(budget);
             delete window.polarisDoors;
+            // On a slow line, give the bandwidth of doors that will not be
+            // seen back to the page behind them.
+            if (!root.contains('posed')) for (const image of assets) image.removeAttribute('src');
             function dispose() {
                 controller.abort();
                 root.remove('arriving', 'posed', 'opening', 'forged');
@@ -122,6 +129,16 @@
         }).catch(clear);
     }
     if (root.contains('lock')) {
+        // A change while the scripts are arriving must also cancel the
+        // invitation. Later changes are handled by the active player.
+        const decline = () => {
+            if (!motion.matches || !root.contains('lock')) return;
+            delete window.polarisScreening;
+            root.remove('lock', 'screening');
+            root.add('pre-skip');
+        };
+        motion.addEventListener('change', decline);
+        document.addEventListener('plr-settled', () => motion.removeEventListener('change', decline), { once: true });
         // This starts from bp.js after the shared scene and interactive
         // instruments exist. Preload in parallel and execute in script order.
         const files = ['film', 'beeswax', 'keeper', 'candle', 'flight', 'stride', 'score', 'overture', 'concert'];

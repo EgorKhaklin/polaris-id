@@ -43,8 +43,7 @@
             image.className = bank === 'east' ? 'east' : bank ? 'print west' : 'print';
             if (plate === 'nave') image.fetchPriority = 'high';
             else if (bank === 'east') image.fetchPriority = 'low';
-            if (!single) picture.append(source);
-            picture.append(image);
+            picture.append(source, image);
             pictures.push(picture);
             image.src = new URL(file + '.webp', base);
             decodes.push(image.decode());
@@ -128,18 +127,6 @@
         }
     }
     function paper() {
-        // The small print reserves its own column. Keep it if the engraving fails.
-        const plate = document.querySelector('.armillary');
-        if (plate) {
-            const develop = () => {
-                const print = new Image();
-                print.fetchPriority = 'low';
-                print.src = new URL('armillary.webp', base);
-                print.decode().then(() => { plate.src = print.src; }, () => {});
-            };
-            if (plate.complete) develop();
-            else plate.addEventListener('load', develop, { once: true });
-        }
         const sheets = document.querySelectorAll('.paper');
         if (!sheets.length) return;
         if (!('IntersectionObserver' in window)) {

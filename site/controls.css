@@ -1,6 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0
    Copyright 2026 Egor Khaklin and the Polaris contributors */
 
+/* Scenery is not text. A double click never washes it with the color of a
+   selection, and a drag across it does not pick up a ghost of the picture. */
+img, svg, canvas, .shot, .stage, .band-tile, .atlas, .iris, .terminal, .close-bg, .assembly {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+html { -webkit-tap-highlight-color: #ffd68917; }
+
 /* A narrow glint sweeps across the chamfer, behind the label. Keep
    the fine cuts legible on both gold and dark enamel. */
 :is(.btn,.copy,.seg button,.scenarios button,.menu-btn,.menu-close,.pager-btn), #enter {

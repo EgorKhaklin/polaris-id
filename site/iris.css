@@ -51,8 +51,10 @@
     height: 100%;
     filter: drop-shadow(.8rem 1.8rem 1rem #04060893);
 }
-.iris img { object-fit: contain; }
-.iris.polished img { visibility: hidden; }
+/* The print shows the dial's own first pose. The live one comes up over it. */
+.iris canvas { opacity: 0; transition: opacity .38s ease; }
+.iris.polished canvas { opacity: 1; }
+.iris.polished img { visibility: hidden; transition: visibility 0s .4s; }
 .iris.polished canvas { touch-action: pan-y pinch-zoom; cursor: grab; }
 .iris.polished canvas:active { cursor: grabbing; }
 .disclosures {
@@ -141,7 +143,6 @@
         background: radial-gradient(ellipse 84% 32% at 44% 32%,#202d3e8f,transparent),var(--join);
     }
     .how-head h2 { margin: 1.6svh 0 0; font-size: min(9vw,6.8svh); }
-    .night .how .sec-hud { display: none; }
     .iris { width: min(76vw,34.7svh); margin: .5svh 0 2svh; }
     .disclosures li { padding-block: max(9px,1.23svh); row-gap: .26em; grid-template-columns: 2.5rem minmax(0,1fr); }
     .disclosures .index { font-size: 16px; padding-right: .78rem; }
@@ -157,7 +158,6 @@
         padding-block: 5.5svh;
         background: radial-gradient(ellipse 50% 55% at 27% 54%,#1c293b94,transparent),var(--join);
     }
-    .night .how .sec-hud { display: none; }
     .night .how-head { justify-self: center; }
     .how-head h2 { margin: 2svh 0 1svh; font-size: min(4.19vw,8.2svh); }
     .iris { width: min(71svh,36vw); margin: 0; }

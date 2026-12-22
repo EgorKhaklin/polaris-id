@@ -99,10 +99,6 @@ main, .top, .menu, footer { --gold: var(--gilt); }
     color: var(--nave-ink);
     text-shadow: 1px 0 #0d0a08, -1px 0 #0d0a08, 0 1px #0d0a08, 0 -1px #0d0a08, 0 0 3px #080402;
 }
-main .hud, footer .hud { color: var(--gold); }
-.hud-row:is(.hero-hud,.foot-hud), :is(.close,.why,.built) .sec-hud {
-    filter: drop-shadow(0 0 .24rem #ffab4185);
-}
 
 /* Clear of the outer foil, including the first and last frames. */
 .band-stage {
@@ -122,7 +118,7 @@ main .hud, footer .hud { color: var(--gold); }
         var(--vellum) center top / 36rem auto, var(--paper);
     box-shadow: inset 0 1px #fff2c6, inset 0 -1px #b28b57, inset 0 0 2.3rem #91510b19;
 }
-.paper .hud, .paper .tag, .paper .no, .ledger li::before, .steps li > p:first-child { color: var(--rubric); }
+.paper .tag, .paper .no, .ledger li::before, .steps li > p:first-child { color: var(--rubric); }
 .paper a:hover { color: var(--rubric); }
 .proof, .steps, .steps li { border-image: var(--fillet) 1; }
 .ledger li { border-image: linear-gradient(100deg, #956127ac, #d3ad6a85, #88581c96) 1; }
@@ -612,7 +608,7 @@ html.js [data-r]:focus-within { opacity: 1; translate: none; transition: none; }
 html.js .hero .w > span { translate: none; transition: none; }
 html.js .hero:not(.shown) .h1 { opacity: 0; }
 html.js .hero:not(.live) .aperture { visibility: hidden; }
-html.js .hero:not(.carousel) :is(.lens, .wire, .callout, .seg-tag, .seg, .pager, .hero-hud, .stage-xray) {
+html.js .hero:not(.carousel) :is(.lens, .wire, .callout, .seg-tag, .seg, .pager, .stage-xray) {
     transition: none;
 }
 html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
@@ -664,8 +660,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .top .brand-word, .top-link, .acc .ti, .acc .vw, .btn-arrow, .turn { transition: none; }
     .tag, .no, .acc .vw, .code, .band-cap, .seg-tag { font-size: 13px; }
     .tag { letter-spacing: .115em; }
-    .hero-hud { top: calc(var(--head) + 4px); }
-    .hud { width: 4.75rem; }
 
     /* A shared baseline for the switch and the side selector. The time marks
        run beneath the count, leaving a full thumb width at either end. */
@@ -735,9 +729,8 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
         html.js .band .band-cap { position: static; align-items: center; margin-inline: var(--gutter); }
     }
 
-    /* Lead each linked chapter with a clear margin and a pair of stars. */
+    /* Lead each linked chapter with a clear margin. */
     .what, .built, .how { padding: calc(var(--head) + 3rem) var(--gutter) 4rem; }
-    :is(.what, .built, .how) .sec-hud { top: calc(var(--head) + .45rem); }
     .why { padding: 5rem var(--gutter) 3.75rem; }
     .why > .tag, .what-intro .tag, .built .tag { margin-bottom: 1.45rem; }
     .why-row { gap: 1.5rem; padding-bottom: 1.8rem; }
@@ -852,7 +845,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .top .brand { flex: 0 1 auto; min-width: 44px; }
     .top .brand-word { min-width: 0; max-width: 27vw; }
     .top-r { flex: none; }
-    .what-intro .armillary { width: min(65%, 14rem); }
     .acc .ti { overflow-wrap: anywhere; }
     @media (max-width: 359px) {
         .top .brand { gap: 7px; }
@@ -878,7 +870,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
         --crow: 55%;
         min-height: calc(var(--head) + 215px + 2 * var(--h1) + var(--toe));
     }
-    .hero-hud { display: none; }
     .hero .h1 { bottom: calc(var(--toe) + 62px); }
     .callout { top: calc(var(--head) + 6px); width: 38vw; right: auto; font-size: 13px; line-height: 1.4; }
     .callout .name { font-size: clamp(17px, 2.65vw, 23px); margin-block: .32em; }
@@ -923,7 +914,6 @@ html.js .hero:not(.carousel) .lens::after { animation-play-state: paused; }
     .why .statement { font-size: 6vw; }
     .paper .statement { font-size: 4.6vw; }
     .what-intro { grid-template-columns: 1fr 26%; }
-    .what-intro .armillary { width: 100%; }
     .ledger { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
     .caps li { display: grid; grid-template-columns: 44% 1fr; column-gap: 2rem; align-content: start; }
     .caps figure { grid-row: 1 / 5; margin: 0; }

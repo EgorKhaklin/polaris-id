@@ -52,9 +52,30 @@
     });
 
     /* ---- reveals -------------------------------------------------------- */
+    var again = root.classList.contains('again');
+    var visited = again;
+    /* After a refresh, everything down to the lower edge of the window is already in its place. The rest waits. */
+    function resume() {
+        again = false;
+        var unread = $$('[data-r]').filter(function (el) {
+            var seen = el.getBoundingClientRect().top < window.innerHeight;
+            el.classList.add(seen ? 'in' : 'unread');
+            if (seen && io) { io.unobserve(el); }
+            return !seen;
+        });
+        root.classList.remove('again');
+        void document.body.offsetWidth;
+        unread.forEach(function (el) { el.classList.remove('unread'); });
+    }
     var io = 'IntersectionObserver' in window ? new IntersectionObserver(function (entries) {
+        if (again) { resume(); }
         entries.forEach(function (e) {
-            if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+            if (!e.isIntersecting) { return; }
+            // A list arrives whole. Its last row can rest below the line that starts a reveal.
+            (e.target.matches('.acc > *') ? $$(':scope > [data-r]', e.target.parentNode) : [e.target]).forEach(function (el) {
+                el.classList.add('in');
+                io.unobserve(el);
+            });
         });
     }, { rootMargin: '0px 0px -10% 0px' }) : null;
     function observeReveal(el) {
@@ -169,8 +190,10 @@
     var top = $('#top');
 
     /* ---- smooth scrolling ----------------------------------------------- */
+    /* A phone scrolls by itself, ahead of this script. Nothing here may add to its movement or it would shake. */
+    var wheeled = window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches;
     var lenis = null;
-    if (window.Lenis && !reduce) {
+    if (window.Lenis && !reduce && wheeled) {
         try { lenis = new window.Lenis({ lerp: 0.1 }); } catch (e) { lenis = null; }
     }
     if (window.pageDust && lenis) {
@@ -260,12 +283,12 @@
     /* The card's sides, in the order they are shown. stops: the two places the reticle rests on, in the frame
        (0..1 of its width and height); box: the card in the frame, the furthest the reticle can be taken;
        mm: the plane map from the frame to millimeters on the side shown, from its top left corner. All of it is
-       read off the renders' own cameras (brand/card-blueprint, site-geom). pic: the side's name in the addresses
+       read off the drawn card's own camera (DEVNOTES/courtyard/stills.cjs prints it). pic: the side's name in the addresses
        of its pictures; the first side's pictures are in the page itself. */
     var VIEWS = [
-        { stops: [[0.457, 0.427], [0.8318, 0.5995]], box: [0.363, 0.888, 0.262, 0.677], mm: [212.72, 24.731, -93.445, -3.7777, 175.17, -44.411, 0.020264, 0.4338] },
-        { pic: 'back', stops: [[0.5207, 0.4363], [0.8423, 0.5308]], box: [0.345, 0.906, 0.219, 0.757], mm: [177.24, -50.148, -44.2, 41.616, 144.33, -63.126, -0.22373, 0.41659] },
-        { pic: 'macro', stops: [[0.4954, 0.4237], [0.762, 0.488]], box: [0.36264, 0.89268, 0.22708, 0.70772], mm: [177.892969, -50.249395, -49.635778, 33.381821, 178.935273, -65.075792, -0.573036, 1.004702] }
+        { stops: [[0.4711, 0.4246], [0.8194, 0.6052]], box: [0.3579, 0.8874, 0.2493, 0.6893], mm: [211.522, 24.7404, -92.3101, -2.43808, 163.791, -39.8344, 0.0438607, 0.398416] },
+        { pic: 'back', stops: [[0.7753, 0.4242], [0.447, 0.5977]], box: [0.3834, 0.8879, 0.24, 0.7113], mm: [190.709, -0.0593727, -73.1103, 4.30414, 139.279, -37.0022, -0.0899609, 0.302172] },
+        { pic: 'macro', stops: [[0.4871, 0.5017], [0.7303, 0.3489]], box: [0.4003, 0.8955, 0.1198, 0.7817], mm: [354.635, 19.7126, -157.375, 154.582, 251.128, -160.882, 0.728418, 0.653911] }
     ];
     var GLIDE = 950;                 /* from one place to the next */
     var DWELL = 2620;                /* resting on a place */
@@ -276,6 +299,7 @@
     function pictureIn(im) { return !!im && im.complete && im.naturalWidth > 0; }
     /* how many sides can be shown: the first, and each next one whose two pictures have arrived */
     function sides() {
+        if (modeled) { return VIEWS.length; }
         var n = 1;
         while (n < VIEWS.length && pictureIn(stills[n]) && pictureIn(xrays[n])) { n += 1; }
         return n;
@@ -335,21 +359,47 @@
         C.s = 0;
         glide(now);
     }
-    /* The other sides are fetched once the opening settles, and join the round when they are in. Their addresses
-       are built here from the sides' names and the three widths, so the script takes no address from the page */
+    /* The modeled card has all three sides and its own x-ray. The printed sides are fetched only where it cannot
+       be drawn, and join the round when they are in. Their addresses are built here from the sides' names and the
+       three widths, so the script takes no address from the page */
     var WIDTHS = [1600, 2560, 3840];
-    function loadViews() {
+    var modeled = false;
+    var closePrint = closeBg && $('img', closeBg);
+    var closeSource = closePrint && closePrint.getAttribute('src');
+    function print(im, base) {
+        if (im.hasAttribute('src')) { return; }
+        im.srcset = WIDTHS.map(function (w) { return base + w + '.webp ' + w + 'w'; }).join(', ');
+        im.src = base + WIDTHS[0] + '.webp';
+    }
+    function loadPrints() {
+        modeled = false;
+        root.classList.add('flat');
+        if (closePrint && !closePrint.hasAttribute('src')) { closePrint.src = closeSource; }
+        print(xray, 'card/xray-still-');
+        decoded(xray).then(function (drawn) { if (drawn) { stage.classList.add('printed'); } });
         [[stills, 'hero'], [xrays, 'xray']].forEach(function (kind) {
             kind[0].forEach(function (im, i) {
                 var side = VIEWS[i] && VIEWS[i].pic;
-                if (!side || im.hasAttribute('src')) { return; }
-                var base = 'card/view-' + side + '-' + kind[1] + '-';
-                im.srcset = WIDTHS.map(function (w) { return base + w + '.webp ' + w + 'w'; }).join(', ');
-                im.src = base + WIDTHS[0] + '.webp';
+                if (!side) { return; }
+                print(im, 'card/view-' + side + '-' + kind[1] + '-');
                 decoded(im).then(function () { if (sides() > 1) { pager.inert = false; } });
             });
         });
     }
+    function loadViews() {
+        var card = !reduce && window.polarisCard;
+        if (!card) { loadPrints(); return; }
+        card.available.then(function (drawn) {
+            if (!drawn || reduce) { loadPrints(); return; }
+            modeled = true;
+            root.classList.remove('flat');
+            pager.inert = false;
+            if (closePrint && !closePrint.complete) { closePrint.removeAttribute('src'); }
+        });
+    }
+    stage.addEventListener('webglcontextlost', loadPrints, true);
+    /* The band and the last scene share a card of their own. */
+    document.addEventListener('plr-flat', loadPrints);
     if ($('#pager-prev')) { $('#pager-prev').addEventListener('click', function () { showView(C.v - 1, performance.now()); }); }
     if ($('#pager-next')) { $('#pager-next').addEventListener('click', function () { showView(C.v + 1, performance.now()); }); }
     function inLens(x, y) {
@@ -389,7 +439,6 @@
             });
         });
     }
-    var heroHud = $('.hero-hud');
     if (hero && !reduce && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
         /* read on the document: the header lies over the top of the first screen and would keep those moves */
         document.addEventListener('pointermove', function (ev) {
@@ -434,29 +483,6 @@
         ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (name) {
             lens.addEventListener(name, function (ev) { if (L.touch && ev.pointerId === L.id) { letGo(); } });
         });
-    }
-
-    /* ---- the small sky marks: every star flickers but the pole star ------ */
-    var skies = $$('.hud-stars').map(function (el) {
-        return { el: el, stars: $$('i', el).slice(1), on: false, opening: !!el.closest('.pre') };
-    });
-    if (skies.length && !reduce && 'IntersectionObserver' in window) {
-        var LEVELS = [0.12, 0.25, 0.42, 0.68, 1];
-        var seen = new IntersectionObserver(function (entries) {
-            entries.forEach(function (e) {
-                skies.forEach(function (s) { if (s.el === e.target) { s.on = e.isIntersecting; } });
-            });
-        });
-        skies.forEach(function (s) { seen.observe(s.el); });
-        window.setInterval(function () {
-            if (!introDone || reduce || document.hidden || root.classList.contains('menu-open')) { return; }
-            skies.forEach(function (s) {
-                if (!s.on || s.opening === root.classList.contains('pre-gone')) { return; }
-                s.stars.forEach(function (st) {
-                    if (Math.random() < 0.2) { st.style.opacity = LEVELS[(Math.random() * LEVELS.length) | 0]; }
-                });
-            });
-        }, 410);
     }
 
     /* ---- measurements --------------------------------------------------- */
@@ -559,9 +585,9 @@
         var upcoming = new IntersectionObserver(function (entries) {
             if (entries.some(function (entry) { return entry.isIntersecting; })) {
                 upcoming.disconnect();
-                window.polarisCard.prime();
+                window.PolarisGL.quietly(window.polarisCard.prime);
             }
-        }, { rootMargin: '320px' });
+        }, { rootMargin: '150% 0px' });
         upcoming.observe(band);
     }
 
@@ -611,8 +637,7 @@
     beat.tag = beat.land + 1180;
     beat.switch = beat.land + 1350;
     beat.pager = beat.land + 1460;
-    beat.stars = beat.land + 1580;
-    beat.rest = beat.stars + 1050;
+    beat.rest = beat.land + 2630;
     // The automatic entrance has its own short score. The doorway is
     // already moving when the nave comes to life. Only then does the card
     // rise out of the dark, followed by the title, glass and controls.
@@ -620,7 +645,7 @@
         beat = {
             part: 0, appear: 965, fly: 865, land: 2265, headline: 1660,
             lens: 2110, wire: 2210, code: 2050, title: 2140, line: 2230,
-            tag: 2160, switch: 2240, pager: 2290, stars: 2240, rest: entry.swing
+            tag: 2160, switch: 2240, pager: 2290, rest: entry.swing
         };
     }
     function span(at, duration) {
@@ -709,7 +734,6 @@
         fade(segTag, beat.tag, 950);
         rise($('#seg'), beat.switch, '.45rem');
         rise(pager, beat.pager, '.45rem');
-        fade(heroHud, beat.stars, 1050);
     }
     function unlock() {
         approach = null;
@@ -800,17 +824,20 @@
             var elapsed = now - holdAt;
             // Prepare the original score behind the invitation and walk.
             if (approach && approach(now) > 0) { return; }
-            if (prepared && elapsed >= MIN_SHOW) { release(now); }
+            var leaving = pre.classList.contains('leaving');
+            if (prepared && !leaving && elapsed >= MIN_SHOW) { release(now); }
             // Never run a half-loaded swing or hold the page hostage to a failed request.
-            else if (elapsed >= MAX_SHOW) {
+            else if (leaving || elapsed >= MAX_SHOW) {
                 // A missing print gets a dissolve to the readable page. Never
                 // reveal a partial sequence or swap a late frame into a flight.
                 releaseAt = now;
+                discardStage();
                 hero.classList.add('shown', 'live');
                 h1.classList.add('in');
                 placeInstruments();
                 pre.classList.add('dissolve');
                 unlock();
+                reveal();
                 track(pre, [{ opacity: 1 }, { opacity: 0 }], 0, 700);
             }
             return;
@@ -872,14 +899,15 @@
                 lighting.push(image);
             });
         }
-        return Promise.all(lighting.map(decoded)).then(function (results) {
+        print(xray, 'card/xray-still-');
+        return Promise.all(lighting.concat(xray).map(decoded)).then(function (results) {
             canFly = results.every(Boolean);
             return canFly;
         });
     }
     function prepareOpening() {
         var doors = phone.matches || matchMedia('(max-width: 899px)').matches ? 'doors-small' : 'doors';
-        var wood = approach ? (pre.classList.contains('film') ? Promise.resolve(true) : prime('cathedral/oak.webp')) :
+        var wood = approach ? Promise.resolve(true) :
             Promise.all([prime('cathedral/' + doors + '.webp'), prime('cathedral/doors-west.webp'),
             prime('cathedral/doors-east.webp'), prime('khaklin.svg')]).then(function (results) {
             if (introDone || releaseAt !== null || !results.every(Boolean)) { return false; }
@@ -888,7 +916,7 @@
             var owl = fade($('.pre-owl'), beat.owl, 1100, first);
             return owl.finished.then(function () { return true; }, function () { return false; });
         });
-        var needs = [wood, decoded(still), decoded(xray), decoded($('.brand img')), prime('grain.png'),
+        var needs = [wood, decoded(still), decoded($('.brand img')), prime('grain.png'),
             prepareFlight(true), document.fonts.ready];
         document.dispatchEvent(new CustomEvent('plr-prepare', { detail: needs }));
         Promise.all(needs).then(function (results) {
@@ -934,6 +962,7 @@
     motion.addEventListener('change', function () {
         reduce = motion.matches;
         if (reduce) {
+            loadPrints();
             letGo();
             settle(performance.now());
             cancelAll(flight);
@@ -1147,11 +1176,13 @@
             stage.style.opacity = density < 1 ? density.toFixed(4) : '';
             hero.classList.toggle('away', away);
             if (away) { letGo(); C.t0 = now; }
-            PAR.x += (PAR.tx - PAR.x) * 0.07;
-            PAR.y += ((sy > 0 ? Math.min(PAR.ty, 0) : PAR.ty) - PAR.y) * 0.07;
-            if (stage) { stage.style.transform = 'translate3d(' + PAR.x.toFixed(2) + 'px,' + ((reduce ? 0 : sy * 0.16) + PAR.y).toFixed(2) + 'px,0)'; }
-            if (heroHud) { heroHud.style.transform = 'translate3d(' + (-PAR.x * 0.55).toFixed(2) + 'px,' + (-PAR.y * 0.55).toFixed(2) + 'px,0)'; }
-            if (h1) { h1.style.transform = 'translate3d(0,' + (reduce ? 0 : -sy * 0.075).toFixed(1) + 'px,0)'; h1.style.opacity = reduce ? '1' : (1 - p * 1.3).toFixed(3); }
+            var follow = 1 - Math.exp(-4.35 * Math.min(0.1, Math.max(0, (now - (PAR.at || now)) / 1000)));
+            var trail = reduce || !wheeled ? 0 : sy;
+            PAR.at = now;
+            PAR.x += (PAR.tx - PAR.x) * follow;
+            PAR.y += ((sy > 0 ? Math.min(PAR.ty, 0) : PAR.ty) - PAR.y) * follow;
+            if (stage) { stage.style.transform = 'translate3d(' + PAR.x.toFixed(2) + 'px,' + (trail * 0.16 + PAR.y).toFixed(2) + 'px,0)'; }
+            if (h1) { h1.style.transform = 'translate3d(0,' + (-trail * 0.075).toFixed(1) + 'px,0)'; h1.style.opacity = reduce ? '1' : (1 - p * 1.3).toFixed(3); }
 
             var drawn = false;
             if (!reduce && !covered) {
@@ -1174,7 +1205,7 @@
 
         /* the closing picture drifts behind its line */
         if (!reduce && closeBg && sy > M.closeTop - M.vh && sy < M.closeTop + M.vh) {
-            closeBg.style.transform = 'translate3d(0,' + ((sy - M.closeTop) * 0.046).toFixed(1) + 'px,0)';
+            if (wheeled) { closeBg.style.transform = 'translate3d(0,' + ((sy - M.closeTop) * 0.046).toFixed(1) + 'px,0)'; }
             window.polarisCard?.coda((sy - M.closeTop) / M.vh, now);
         }
 
@@ -1211,4 +1242,33 @@
         window.requestAnimationFrame(frame);
     }
     window.requestAnimationFrame(frame);
+
+    /* ---- the place ------------------------------------------------------ */
+    /* A page refreshed again before it has arrived can lose its place. It is kept with the page's own entry in the
+       history. A visitor who has already moved on is never taken back. */
+    (function () {
+        var state = window.history.state;
+        var left = visited && state && state.wide === window.innerWidth ? state.place : null;
+        var resting = 0;
+        function goBack() {
+            if (typeof left !== 'number' || Math.abs(window.scrollY - left) < 40) { return; }
+            window.scrollTo({ top: left, behavior: 'instant' });
+            if (lenis) { lenis.scrollTo(left, { immediate: true, force: true }); }
+        }
+        ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (type) {
+            window.addEventListener(type, function () { left = null; }, { passive: true, capture: true, once: true });
+        });
+        goBack();
+        window.addEventListener('load', function () { goBack(); window.setTimeout(goBack, 60); }, { once: true });
+        window.addEventListener('scroll', function () {
+            window.clearTimeout(resting);
+            resting = window.setTimeout(function () {
+                if (document.readyState !== 'complete' || root.classList.contains('lock')) { return; }
+                try {
+                    window.history.replaceState(Object.assign({}, window.history.state,
+                        { place: Math.round(window.scrollY), wide: window.innerWidth }), '');
+                } catch (e) { /* The browser keeps the place on its own. */ }
+            }, 160);
+        }, { passive: true });
+    })();
 })();

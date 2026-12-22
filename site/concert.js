@@ -207,7 +207,7 @@
         cue(closing,t,57.94,66.36,1.37);
     }
     function start(){
-        if(signal.aborted||scrollY>3) return;
+        if(signal.aborted||quiet.matches||scrollY>3||document.querySelector('.pre.leaving')) return;
         time=audio.currentTime?audio.currentTime-window.polarisStride.lead:5.2;
         prior=performance.now();
         // The door handoff is the busiest paint in the opening. Wait until
@@ -248,5 +248,6 @@
         }
     },{once:true,signal});
     document.addEventListener('plr-open',start,{once:true});
+    document.addEventListener('plr-leave',()=>life.abort(),{once:true});
     document.addEventListener('plr-settled',()=>{settled=true;},{once:true});
 })();

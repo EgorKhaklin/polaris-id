@@ -15,7 +15,7 @@
     const tau=2*PI, quarter=PI/2;
     const clamp=x=>min(1,max(0,x));
     const ease=x=>clamp(x)**2*(3-2*clamp(x));
-    const {program,mesh,texture}=window.PolarisGL;
+    const {prepare,mesh,texture}=window.PolarisGL;
 
     function machining() {
         const data=[],cells=[];
@@ -441,9 +441,11 @@
     async function build() {
         const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true});
         if(!gl) return null;
-        const room=await window.PolarisGL.photograph('cathedral/basilica.webp');
-        const front=program(gl,vertex,fragment,'Iris');
-        const shadow=program(gl,vertex,depth,'Iris depth');
+        const [room,front,shadow]=await Promise.all([
+            window.PolarisGL.photograph('cathedral/basilica-map.webp'),
+            prepare(gl,vertex,fragment,'Iris'),
+            prepare(gl,vertex,depth,'Iris depth')
+        ]);
         const [parts,faces]=machining();
         const fields={pos:3,normal:3,part:4};
         const main=mesh(gl,front.object,parts,fields);
@@ -457,7 +459,8 @@
         gl.generateMipmap(gl.TEXTURE_2D);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
         texture(gl,room,1);
-        const size=Math.min(1536,gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
+        const size=Math.min(innerWidth<600?1024:1536,
+            gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
         const light=gl.createFramebuffer();
         gl.bindFramebuffer(gl.FRAMEBUFFER,light);
         gl.activeTexture(gl.TEXTURE2);
@@ -520,7 +523,7 @@
 
     let age=0,readout=0,speed=0,target=0,manual=false;
     let aimX=0,aimY=0,pan=0,tilt=0,held=null;
-    let visible=false,renderer=null,primed=false,frame=0,last=0,resize=true;
+    let visible=false,renderer=null,primed=false,frame=0,last=0,resize=true,portion=1;
     const controls=[];
     function mark(index) {
         if(target===index&&controls[index]?.getAttribute('aria-pressed')==='true') return;
@@ -540,9 +543,11 @@
         if(!visible||document.hidden||!renderer) return;
         const dt=last?min(.06,max(0,(now-last)*.001)):0;
         last=now;
-        if(resize){
+        const share=window.PolarisGL.share();
+        if(resize||share!==portion){
+            portion=share;
             const width=canvas.getBoundingClientRect().width;
-            const n=min(1792,Math.round(width*min(3,max(1.5,devicePixelRatio))));
+            const n=min(1792,Math.round(share*width*min(3,max(1.5,devicePixelRatio))));
             if(!n) return;
             if(canvas.width!==n) canvas.width=canvas.height=n;
             resize=false;

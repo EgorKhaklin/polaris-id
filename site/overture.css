@@ -2,7 +2,7 @@
    Copyright 2026 Egor Khaklin and the Polaris contributors */
 
 /* The courtyard, the sky and the snow share the same aperture. */
-.approach, .courtyard, .courtyard::before, .courtyard::after, .courtyard > canvas, .skyward {
+.approach, .courtyard, .courtyard::before, .courtyard::after, .courtyard > canvas {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -38,6 +38,18 @@
     opacity: var(--lit, .9);
 }
 .waiting #enter { cursor: progress; }
+/* A fine line of light under the button follows the film as it arrives. */
+.invitation::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -1.15rem;
+    height: 1px;
+    background: linear-gradient(90deg,transparent,#ffdb9a,transparent);
+    opacity: 0;
+    transform: scaleX(var(--loaded,0));
+    transition: opacity .5s, transform .45s ease-out;
+}
+.waiting .invitation::after { opacity: .9; }
 .waiting .signature { animation: kindling 1.3s ease-in-out infinite alternate; }
 @keyframes kindling { to { filter: brightness(1.17) drop-shadow(0 0 12px #da9b57); } }
 .credit {
@@ -105,36 +117,7 @@
 }
 @keyframes illuminate { from { opacity: 0; transform: scale(.97); } }
 .courtyard { isolation: isolate; overflow: hidden; pointer-events: none; background: #08090c; }
-/* Without a GPU the same wood still swings inward using CSS perspective. */
-.pre.winter { --doors: url("cathedral/oak.webp"); }
-html.lock .pre.winter .pre-door { opacity: 1; }
-.pre.winter .pre-door::before { filter: brightness(.65); }
-.pre.winter .pre-door i { background-image: radial-gradient(ellipse at var(--hinge, left) 65%, #ff8a2144, transparent 70%); }
-.pre.winter > .pre-owl, .pre.projected .pre-door { visibility: hidden; }
-.pre.winter:not(.projected) .pre-door { transform-origin: var(--hinge, left) center; }
-.pre.winter .pre-door-r { --hinge: right; }
-html.pre-done .pre.winter .pre-door { animation: hinge 2.25s cubic-bezier(.42,0,.28,1) both; }
-html.pre-done .pre.winter .pre-door-r { animation-delay: .09s; }
-@keyframes hinge {
-    0% { transform: rotateY(0deg); }
-    60% { transform: translateZ(17vw) rotateY(calc(78deg * var(--direction))); }
-    100% { transform: translateZ(67vw) rotateY(calc(90deg * var(--direction))); }
-}
 .projected .courtyard { background: none; }
-.skyward {
-    background: #06090d url("cathedral/cathedral.webp") left top / cover no-repeat;
-    animation: none;
-}
-@media (orientation: portrait) {
-    .skyward { background-image: url("cathedral/cathedral.webp"); }
-}
-.projected .skyward { display: none; }
-.walking .skyward { animation: descent 8.1s 1.5s ease-in-out both; }
-@keyframes descent {
-    0% { transform: scale(1.17) translate(4%, 4%); }
-    48% { opacity: 1; }
-    88%, 100% { opacity: 0; transform: scale(1.24) translate(-9%, -10%); }
-}
 .courtyard::before {
     content: "";
     z-index: 1;
@@ -149,8 +132,6 @@ html.pre-done .pre.winter .pre-door-r { animation-delay: .09s; }
     background: radial-gradient(ellipse at center, transparent 47%, #03040a40 76%, #020206b0),
         linear-gradient(transparent 65%, #0103076b);
 }
-.exterior { background: url("cathedral/cathedral.webp") center 95% / cover; filter: brightness(.45); }
-.projected .courtyard .exterior { background: none; filter: none; }
 
 .taper {
     position: absolute;
@@ -214,7 +195,6 @@ html.pre-done .pre.winter .pre-door-r { animation-delay: .09s; }
     translate: -50% -78.82883%;
     mix-blend-mode: screen;
 }
-.courtyard .motes { z-index: 3; mix-blend-mode: screen; }
 .invitation {
     position: relative;
     margin-top: min(2.86svh,2.3vw);
@@ -253,12 +233,19 @@ html.pre-done .projected .courtyard::before {
    sight free of typography until the last reflection passes the camera. */
 .hero .shot[data-plate="nave"] {
     --position: center 65%;
-    --quick: url("cathedral/basilica.webp");
+    --quick: url("cathedral/basilica-small.webp");
     --shade: linear-gradient(#03050aa6, transparent 24% 59%, #0a0704a1 89%, var(--join)),
         radial-gradient(ellipse 43% 47% at 6% 40%, #050509bf, transparent),
         linear-gradient(90deg, #06060a36, #04060b12 50%, #13090533);
 }
 .hero .shot picture, .hero .candle-air { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* The photograph is lit like the drawn hall, which comes up through it. */
+.hero .shot .print { filter: brightness(.76); }
+@media (prefers-reduced-motion: no-preference) {
+    .hero .candle-air.lit { animation: come-up .9s ease-in-out backwards; }
+}
+.hero .candle-air:not(.lit) { opacity: 0; }
+@keyframes come-up { from { opacity: 0; } }
 .hero .shot::before { transition: opacity 2.1s ease-in-out; }
 html.lock .hero .shot::before,
 html.pre-done:not(.doors-gone) .hero .shot::before { opacity: .18; }
@@ -326,10 +313,9 @@ html.pre-done:not(.doors-gone) .hero .shot::before { opacity: .18; }
     #enter { font-size: 13px; min-height: 42px; }
     .credit { gap: 3.5svh; }
 }
-/* The native video planes sit in exactly the space occupied by the
+/* The native video plane sits in exactly the space occupied by the
    exterior canvas. Keep the credit and invitation at display resolution. */
-.screening .pre :is(.pre-door,.pre-owl,.exterior,.motes,.skyward),
-.pre.film :is(.pre-door,.pre-owl,.exterior,.motes,.skyward) { display: none; }
+.pre.winter :is(.pre-door,.pre-owl), .pre.film .exterior { display: none; }
 .courtyard .reel {
     position: absolute;
     inset: 0;

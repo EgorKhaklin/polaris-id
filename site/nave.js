@@ -9,28 +9,23 @@
     const {prepare:link,texture,mesh}=window.PolarisGL;
     const clamp=v=>Math.min(1,Math.max(0,v));
     const smooth=u=>clamp(u)**2*(3-2*clamp(u));
-    // Pier centres and half-widths in the photograph. The nearest plinth
-    // returns across the side aisle. Higher up, the ribs rise to a vault
-    // over twelve metres above the floor. Work in inverse depth to keep
-    // the straight joints of the flagstones on one perspective plane.
+    // Pier centers and half-widths in the photograph. Each arcade is one
+    // plane running down the hall, with a shallow swell for every pier. The
+    // swell depends on the distance from the aisle only. A step in height
+    // here would shear a flame from its candle as the camera comes in.
+    // Work in inverse depth to keep the straight joints of the flagstones
+    // on one perspective plane.
     const piers=[[671,139],[395,57],[289,38],[222,28],[181,19],[140,15]];
     function depth(u,v) {
         const x=Math.abs(u-836);
         const floor=(v-610)/331;
         const vault=(610-v)/2150;
         let side=x/945;
-        for(const [centre,radius] of piers) {
-            const d=(x-centre)/radius;
-            if(Math.abs(d)>1.15)continue;
-            const curve=Math.sqrt(Math.max(0,1-.72*d*d))*smooth((1.15-Math.abs(d))/.4);
-            const base=smooth((v-610)/54);
-            side+=curve*radius*(.63+.38*base)/945;
+        for(const [center,radius] of piers) {
+            const d=(x-center)/(radius*1.5);
+            if(Math.abs(d)<1)side+=(1-d*d)**2*radius*.3/945;
         }
-        const altar=smooth((x-455)/92)*(1-smooth((x-714)/41));
-        const ledge=smooth((v-654)/38);
-        const lamp=smooth((v-574)/37)*(1-smooth((Math.abs(x-617)-46)/22));
-        const rail=altar*Math.max(lamp,ledge)*.833;
-        return 530/Math.max(.114,side,rail,vault,floor);
+        return 530/Math.max(.114,side,vault,floor);
     }
     function vault() {
         const cols=228,rows=138;
@@ -53,30 +48,36 @@
     // Each hot patch is addressed in the source photograph, before the
     // perspective divide. Its base and its reflection stay in register at
     // every camera position. No second flame is superimposed on a candle.
+    // Every flame is rooted at its wick and sways in proportion to its size,
+    // so the wax under it stands still.
     function wickMap(gl) {
         const w=1672,h=941;
         const lamps=[
             [199,615,18],[222,647,14],[246,670,12],[434,637,8],[441,622,9],
-            [447,634,8],[456,645,7],[487,454,8],[500,463,8],[535,464,9],[542,456,8],
-            [615,630,6],[621,621,7],[629,635,6],[680,542,6],[686,542,5],[694,534,7],
-            [702,542,6],[708,541,6],[1498,614,18],[1521,656,13],[1476,647,14],
-            [1140,462,8],[1131,457,8],[1175,462,8],[1187,455,9],
+            [447,634,8],[456,645,7],[488,453,8],[500,459,6],[516,447,9],[523,460,6],[535,461,6],[543,456,8],
+            [617,629,7],[621,621,8],[625,627,6],[629,633,7],
+            [681,540,5],[686,542,5],[690,544,5],[694,535,6],[698,544,5],[702,542,5],[707,540,5],
+            [713,623,5],[716,620,5],[720,627,5],[1498,614,18],[1521,656,13],[1476,647,14],
+            [1132,456,8],[1140,461,6],[1152,460,6],[1160,447,9],[1176,458,6],[1187,454,8],
             [1223,644,7],[1233,636,8],[1240,622,9],[1248,638,8],
-            [1046,631,6],[1052,624,7],[1058,632,6],[980,534,6],[970,543,6],[994,542,6],
-            [792,590,6],[805,589,7],[815,586,5],[820,588,6],[826,588,6],
-            [851,587,5],[858,589,6],[865,589,6],[872,588,6]
+            [1046,633,7],[1050,627,6],[1054,621,8],[1058,629,7],
+            [967,540,5],[972,542,5],[976,544,5],[981,535,6],[986,544,5],[990,542,5],[995,540,5],
+            [955,627,5],[959,620,5],[963,623,5],
+            [793,580,5],[805,584,5],[812,583,5],[819,582,5],[825,580,5],
+            [853,580,5],[859,582,5],[866,583,5],[873,584,5],[885,580,5]
         ];
-        const data=new Uint8Array(w*h*2);
+        const data=new Uint8Array(w*h*3);
         for (const [x,y,size] of lamps) {
             for (let v=y-size*2;v<y+size;v++) {
                 for (let u=x-size;u<=x+size;u++) {
                     const a=(y-v)/size;
                     const r=Math.hypot((x-u)/size*1.86,a-.48);
                     const gain=Math.max(0,1-r*r);
-                    const idx=2*(v*w+u);
+                    const idx=3*(v*w+u);
                     if (data[idx]>=255*gain) continue;
                     data[idx]=255*gain;
                     data[idx+1]=(x*47)%255;
+                    data[idx+2]=255*size/18*smooth(a/.6);
                 }
             }
         }
@@ -86,7 +87,7 @@
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE_ALPHA,w,h,0,gl.LUMINANCE_ALPHA,gl.UNSIGNED_BYTE,data);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,w,h,0,gl.RGB,gl.UNSIGNED_BYTE,data);
         return layer;
     }
     const optics=`
@@ -128,7 +129,8 @@
     const fs=`
         precision highp float;
         ${draft}
-        uniform sampler2D church, flameMask, stamping, grit;
+        uniform sampler2D church, flameMask, stamping, grit, altar;
+        uniform float detailed;
         uniform vec4 card;
         uniform mat3 basis;
         uniform vec3 plate;
@@ -139,6 +141,15 @@
         const vec3 amber=vec3(1.,.537,.225);
         float pulse(float seed) {
             return .49*sin(7.26*time+seed)+.28*sin(11.64*time+seed*.79)+.19*sin(17.2*time+.37*seed);
+        }
+        // Hollows in the wet stone, laid out on the floor itself. They
+        // soften with distance, so no pattern can form between the joints.
+        float hollows() {
+            vec2 slab=place.xz/512.;
+            float broad=texture2D(grit,slab/vec2(17.,41.)).r;
+            float fine=texture2D(grit,slab/vec2(6.7,14.3)).g;
+            float grain=texture2D(grit,slab/vec2(2.3,4.9)).b;
+            return 1.55*(broad-.5)+1.15*(fine-.5)+.62*(grain-.5);
         }
         // Reflection of each bank in the aisle. Trace backwards from a
         // virtual light below the flags to the eye. Broaden the image in
@@ -151,15 +162,14 @@
             vec2 offset=(place.xz-q+waviness)/rad;
             return 1./(1.+dot(offset,offset)*1.53);
         }
-        vec3 flagstones(vec3 color,vec3 stone,float wet,float lamp,float draft) {
+        vec3 flagstones(vec3 color,vec3 stone,float cut,float wet,float lamp,float draft) {
             if(wet<.001)return color;
             float side=sign(point.x-836.);
-            float cut=sin(1.237*point.y+.011*point.x)+.47*sin(.286*point.x-.681*point.y);
             float rough=1.-smoothstep(.025,.29,stone.g);
             vec2 warp=vec2(cut*4.8,(cut+2.3*stone.g)*27.);
-            float fleck=gilding(vec3(side*384.,5.,634.),warp,rough)
-                +.7*gilding(vec3(side*394.,26.,1041.),warp,rough)
-                +.5*gilding(vec3(side*366.,28.,1848.),warp,rough);
+            float fleck=gilding(vec3(side*445.,5.8,734.),warp,rough)
+                +.7*gilding(vec3(side*453.,30.,1198.),warp,rough)
+                +.5*gilding(vec3(side*457.,35.,2307.),warp,rough);
             float clear=clamp(.67+.21*cut-.35*rough,.19,1.);
             float sparkle=fleck*clear*(.118+.055*lamp-.04*draft);
             // Light from the snow beyond the two doors spills into the
@@ -212,14 +222,15 @@
         }
         // A plane reflection, softened by uneven joints in the paving.
         // All samples come from the shared die, including the reverse face.
-        vec3 reflected(vec3 color,vec3 stone,float wet) {
+        vec3 reflected(vec3 color,vec3 stone,float cut,float wet) {
             if(presence<.001 || wet<.01) return color;
             vec2 screen=vec2(gl_FragCoord.x,plate.y-gl_FragCoord.y)/plate.x;
             vec2 offset=(screen-card.xy)/card.z;
             if(abs(offset.x)>75. || offset.y<0.) return color;
-            float swirl=sin(1.917*point.y+.071*point.x)+.4*sin(point.y*.47-.19*point.x);
-            float ripple=swirl+2.67*stone.g+.18*sin(time*.97+.13*point.x);
-            offset+=vec2(.38*ripple,ripple*.89);
+            // The farther the card is above the stone, the softer it lands.
+            float haze=2.6+.13*offset.y;
+            float ripple=cut*(1.+.009*offset.y)+2.67*stone.g+.18*sin(time*.97+5.*cut);
+            offset+=vec2(.55*ripple,ripple*.83);
             vec3 eye=vec3(0.,card.w,246.);
             vec3 ray=vec3(offset,-246.);
             float slope=dot(ray,basis[2]);
@@ -230,35 +241,42 @@
             vec3 p=(eye+k*ray)*basis;
             vec2 d=abs(p.xy)-vec2(39.6,23.79);
             float sdf=length(max(d,0.))+min(max(d.x,d.y),0.)-3.2;
-            if(sdf>7.) return color;
+            if(sdf>haze*1.7) return color;
             vec2 text=vec2(.5+dir*p.x/85.6,.5-p.y/53.98);
             text.y=.5*text.y+(dir>0.?0.:.5);
             float foil=texture2D(stamping,text,2.22).a;
             float rim=exp(-.84*abs(sdf));
             vec2 chip=abs(p.xy-vec2(-27.8,2.98))-vec2(6.3,5.);
             float contact=dir>0.?1.-smoothstep(-.8,3.,max(chip.x,chip.y)):0.;
-            float light=clamp(.44+1.97*stone.g+.17*swirl,.09,1.);
+            float light=clamp(.44+1.97*stone.g+.21*cut,.09,1.);
             float reach=clamp(1.-.013*abs(offset.y+card.w*.5),.19,1.);
-            float edge=1.-smoothstep(-1.9,3.6,sdf);
-            float strength=wet*presence*reach*light;
+            float edge=1.-smoothstep(-haze,haze*1.7,sdf);
+            float strength=wet*presence*reach*light*smoothstep(4.,19.,abs(slope))*
+                smoothstep(.67,.8,k)*(1.-smoothstep(1.17,1.39,k));
             float gold=foil*.85+rim*.246+contact*.52;
             return color*(1.-edge*strength*.74)+vec3(1.,.656,.27)*strength*gold;
         }
         void main(){
             vec2 uv=point/vec2(1672.,941.);
             float extra=max(0.,point.y-940.);
-            vec2 hot=texture2D(flameMask,uv).ra;
+            vec3 hot=texture2D(flameMask,uv).rgb;
             float pulseLight=pulse(6.28*hot.g);
             float draft=0.;
             if(breeze.x<10.) draft=draught(place);
             float wind=sin(time*2.36+point.x*.009)+.45*pulseLight;
             float deflection=draft*sign(place.x)*(.00158+.00067*pulseLight);
-            uv+=vec2(.00052*wind-deflection,.00108*pulseLight-.00131*abs(draft))*hot.r*hot.r;
+            uv+=vec2(.00052*wind-deflection,.00108*pulseLight-.00131*abs(draft))*hot.r*hot.b;
             vec3 source=texture2D(church,uv).rgb;
+            // The far altar is smaller than the photograph can hold. Lay a
+            // closer print of it over the same place, feathered at the edge.
+            vec2 close=(uv*vec2(1672.,941.)-vec2(770.,548.))/vec2(140.,96.);
+            vec2 margin=smoothstep(0.,.07,close)*(1.-smoothstep(.93,1.,close));
+            float nearer=detailed*margin.x*margin.y;
+            if(nearer>0.) source=mix(source,texture2D(altar,close).rgb,nearer);
             vec2 d=vec2(.7/1672.,.42/941.);
             vec3 low=.25*(texture2D(church,uv+d).rgb+texture2D(church,uv-d).rgb+
                      texture2D(church,uv+vec2(-d.x,d.y)).rgb+texture2D(church,uv+vec2(d.x,-d.y)).rgb);
-            vec3 stone=source+(source-low)*.42;
+            vec3 stone=source+(source-low)*.42*(1.-nearer);
             if(point.y>903.) {
                 vec3 nearStone=paving(place.xz);
                 float blend=smoothstep(903.,940.,point.y);
@@ -278,9 +296,12 @@
             color*=1.-.16*burnt;
             color+=amber*hot.r*(.081+.144*pulseLight-.14*draft);
             color*=1.-.054*floorReflection;
-            float flags=smoothstep(642.,717.,point.y);
-            color=flagstones(color,stone,flags,lamp,draft);
-            color=reflected(color,stone,flags);
+            // Only the floor is wet. The benches and piers stand clear of it.
+            float flags=smoothstep(642.,717.,point.y)*
+                smoothstep(-.015,.075,(point.y-610.)/331.-side/945.);
+            float cut=flags>0.?hollows():0.;
+            color=flagstones(color,stone,cut,flags,lamp,draft);
+            color=reflected(color,stone,cut,flags);
             vec2 delta=point-vec2(837.,316.);
             float crown=exp(-dot(delta,delta)/43600.);
             color+=amber*crown*(.063+.018*sin(time*1.17)+.028*expression);
@@ -350,8 +371,8 @@
         canvas.className='candle-air';
         const gl=canvas.getContext('webgl',{alpha:false,antialias:false,depth:false});
         if (!gl) return null;
-        const [view,dust]=await Promise.all([link(gl,vs,fs,'The nave'),
-            link(gl,dustVS,dustFS,'Dust in the clerestory')]);
+        const [view,dust,photograph]=await Promise.all([link(gl,vs,fs,'The nave'),
+            link(gl,dustVS,dustFS,'Dust in the clerestory'),window.PolarisGL.pixels(print)]);
         const {list,faces}=vault();
         const surface=mesh(gl,view.object,list,{vertex:3});
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
@@ -373,6 +394,15 @@
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
         gl.generateMipmap(gl.TEXTURE_2D);
         gl.uniform1i(view.u.grit,3);
+        // The room does not wait for the closer print of the altar.
+        let close=0;
+        window.PolarisGL.photograph('cathedral/altar.webp').then(image=>{
+            if(gl.isContextLost()) return;
+            texture(gl,image,4,true);
+            gl.useProgram(view.object);
+            gl.uniform1i(view.u.altar,4);
+            close=1;
+        }).catch(()=>{ /* The photograph has the same altar, softer. */ });
         let polished=false;
         const prepare=()=>{
             if(!window.polarisArtwork || motion.matches) return;
@@ -400,20 +430,26 @@
             return seed/4294967296;
         });
         const motes=mesh(gl,dust.object,seeds,{mote:4});
-        texture(gl,print,0);
+        texture(gl,photograph,0);
         gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
         print.parentNode.appendChild(canvas);
-        let width,height,density,dirty=true;
+        let width,height,density,dirty=true,portion=1;
         const resize=()=>{dirty=true;};
         window.addEventListener('resize',resize);
         window.visualViewport?.addEventListener('resize',resize);
         canvas.addEventListener('webglcontextlost',()=>{ canvas.hidden=true; });
         let airSince;
         return (now,ms,camera) => {
-            if (dirty) {
+            const share=window.PolarisGL.share();
+            if (dirty || share!==portion) {
+                portion=share;
                 width=room.clientWidth;
                 height=room.clientHeight;
-                density=Math.min(4096/Math.max(width,height),devicePixelRatio*(window.visualViewport?.scale || 1));
+                // Zoomed in, a visitor sees a part of the room. Spend more on it.
+                const zoom=window.visualViewport?.scale || 1;
+                const budget=Math.max(1,Math.sqrt(2800000*Math.min(2.6,zoom)/(width*height)));
+                density=share*Math.min(4096/Math.max(width,height),budget,Math.min(width,height)<600?2*Math.max(1,zoom*.8):2.25,
+                    devicePixelRatio*zoom);
                 canvas.width=Math.round(width*density);
                 canvas.height=Math.round(height*density);
                 gl.viewport(0,0,canvas.width,canvas.height);
@@ -470,6 +506,7 @@
             gl.uniform3f(view.u.plate,canvas.width,canvas.height,density);
             gl.uniform1f(view.u.expression,window.polarisScore?.meter()||0);
             gl.uniform1f(view.u.arrival,progress);
+            gl.uniform1f(view.u.detailed,close);
             gl.uniform1f(view.u.exposure,.598+.161*progress-.094*drift);
             gl.disable(gl.BLEND);
             surface.bind();
@@ -485,6 +522,16 @@
     let clockOffset=0;
     let release=null, camera=null, ready=false, renderer, frame=0, previous=0;
     const mouse={x:0,y:0,u:0,v:0};
+    // Shut doors hide the room. At rest on a phone it only breathes, so
+    // every second frame is enough and the battery stays cool.
+    const pocket=matchMedia('(pointer: coarse)');
+    let drawn=0;
+    function idle(now,ms) {
+        const doors=window.polarisDoors?.camera?.angles;
+        if(!drawn) return false;
+        if(doors&&!doors[0]&&!doors[1]) return true;
+        return pocket.matches&&!camera&&ms>7600&&now-drawn<24;
+    }
     function animate(now) {
         frame=0;
         if (document.hidden || motion.matches || !room.classList.contains('running') ||
@@ -493,8 +540,12 @@
         previous=now;
         mouse.x+=(mouse.u-mouse.x)*(1-Math.exp(-dt*2.6));
         mouse.y+=(mouse.v-mouse.y)*(1-Math.exp(-dt*2.6));
-        const ms=release===null?7000:now-release;
-        renderer(now,ms,camera);
+        const ms=release===null?9000:now-release;
+        if(!idle(now,ms)) {
+            renderer(now,ms,camera);
+            if(!drawn) room.querySelector('.candle-air')?.classList.add('lit');
+            drawn=now;
+        }
         frame=requestAnimationFrame(animate);
     }
     function refresh() {

@@ -2,6 +2,7 @@
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 
 import assert from "node:assert/strict";
+import { readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
 import { handleRequest } from "./handler.mjs";
 
@@ -57,6 +58,92 @@ test("non-API misses keep the static asset response", async () => {
   const page = new Response("static", { status: 404 });
   const env = { ASSETS: { fetch(req) { assert.equal(req, request); return page; } } };
   assert.equal(await handleRequest(request, env, FakeEmailMessage), page);
+});
+
+async function media(range, file, extra = {}, path = "/vigil.mp3", method = "GET") {
+  const headers = new Headers(extra);
+  if (range) headers.set("Range", range);
+  const request = new Request(site + path, { method, headers });
+  const env = { ASSETS: { fetch(req) { assert.equal(req, request); return file; } } };
+  return handleRequest(request, env, FakeEmailMessage);
+}
+
+test("the first two bytes give the exact length of every deployed film and sound file", async () => {
+  const root = new URL("../site/", import.meta.url);
+  const files = readdirSync(root, { recursive: true }).filter(file => /\.(mp4|mp3)$/.test(file));
+  assert.ok(files.length >= 4);
+  for (const path of files) {
+    const size = statSync(new URL(path, root)).size;
+    const type = path.endsWith(".mp3") ? "audio/mpeg" : "video/mp4";
+    // A binding response without Content-Length must not be read to the end.
+    let cancelled = false;
+    const source = new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array([3, 7, 8, 9])); },
+      cancel() { cancelled = true; },
+    });
+    const file = new Response(source, { headers: { "Content-Type": type, "X-Content-Type-Options": "nosniff" } });
+    const part = await media("bytes=0-1", file, {}, "/" + path.replaceAll("\\", "/") + "?test");
+    assert.equal(part.status, 206, path);
+    assert.equal(part.headers.get("Content-Range"), `bytes 0-1/${size}`, path);
+    assert.equal(part.headers.get("Content-Length"), "2");
+    assert.equal(part.headers.get("Content-Type"), type);
+    assert.equal(part.headers.get("Accept-Ranges"), "bytes");
+    assert.equal(part.headers.get("X-Content-Type-Options"), "nosniff");
+    assert.deepEqual(new Uint8Array(await part.arrayBuffer()), new Uint8Array([3, 7]));
+    assert.ok(cancelled);
+  }
+});
+
+function recording() {
+  const source = new ReadableStream({
+    start(controller) {
+      for (const chunk of ["012", "345", "6789"]) controller.enqueue(new TextEncoder().encode(chunk));
+      controller.close();
+    },
+  });
+  return new Response(source, { headers: { "Content-Type": "audio/mpeg", "Content-Length": "10", ETag: '"A"' } });
+}
+
+test("playback can start, seek across chunks and read the tail of a recording", async () => {
+  for (const [range, span, body] of [
+    ["0-", "0-9", "0123456789"], ["2-7", "2-7", "234567"], ["-3", "7-9", "789"],
+    ["6-", "6-9", "6789"], ["9-85", "9-9", "9"], ["3-3", "3-3", "3"],
+  ]) {
+    const res = await media("bytes=" + range, recording(), { "If-Range": '"A"' });
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get("Content-Range"), "bytes " + span + "/10");
+    assert.equal(res.headers.get("Content-Length"), String(body.length));
+    assert.equal(await res.text(), body);
+  }
+});
+
+test("full downloads stay intact and a stale validator cannot splice different edits", async () => {
+  for (const [range, fields] of [
+    [null], ["items=3-8"], ["bytes=-"], ["bytes=0-2,5-6"],
+    ["bytes=0-1", { "If-Range": '"B"' }], ["bytes=0-1", { "If-Range": 'W/"A"' }],
+  ]) {
+    const res = await media(range, recording(), fields);
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), "0123456789");
+  }
+  const head = new Response(null, { headers: recording().headers });
+  const res = await media("bytes=0-1", head, {}, "/vigil.mp3", "HEAD");
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("Content-Length"), "10");
+  assert.equal(res.body, null);
+});
+
+test("out-of-bounds media ranges are empty and native partial and missing responses pass through", async () => {
+  for (const range of ["10-", "-0", "7-1", "999999999999999999999999-"]) {
+    const res = await media("bytes=" + range, recording());
+    assert.equal(res.status, 416);
+    assert.equal(res.headers.get("Content-Range"), "bytes */10");
+    assert.equal(await res.text(), "");
+  }
+  for (const status of [206, 304, 404]) {
+    const asset = new Response(null, { status });
+    assert.equal(await media("bytes=0-1", asset), asset);
+  }
 });
 
 for (const path of ["/api/", "/api/contact/", "/api/other"]) {
