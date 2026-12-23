@@ -265,6 +265,10 @@ VERIFICATION = [
     (r"^scripts/ci-install-age\.sh$|^\.github/workflows/|^polaris_web/test_secretstore\.py$",
      ["cd scripts && python3 -m unittest test_ci_installs"],
      "a workflow's installs, the age installer or the suite that requires age moved"),
+    (r"^deploy/helm/polaris/|^docs/operator/KUBERNETES\.md$|^scripts/polaris-helm-upgrade-drill\.sh$"
+     r"|^scripts/test_helm_chart\.py$|^polaris_web/(config_schema|custody)\.py$",
+     ["cd scripts && POLARIS_REQUIRE_HELM=1 python3 -m unittest test_helm_chart   (needs helm)"],
+     "the chart, its guide, or the contract the app holds it to moved"),
     (r"^deploy/|^polaris_web/Dockerfile|^\.github/workflows/", ["the deploy jobs in CI (helm, rolling, failover drills); nothing runs locally"], "deployment moved"),
 ]
 #: What counts as a product path. "packages/" was missing until 2026-09-19, which meant
@@ -501,7 +505,7 @@ UNSHARDED_SUITES = {
                 "test_event_partition_migration", "test_database_settings", "test_db_state", "test_db_reference",
                 "test_pgbackrest_conf", "test_db_init", "test_dev_tunnel", "test_tree_gate",
                 "test_transparency_tools", "test_govulncheck_gate", "test_window_traffic", "test_ci_installs",
-                "test_caddy_vex_premise"],
+                "test_caddy_vex_premise", "test_helm_chart"],
     # The standalone packages. 2026-09-17: none of these was named here, and
     # `check_local_gate_covers_ci` did not notice because it compared this list against
     # `polaris-coverage.sh` instead of against the workflow that gates the push. Nine
