@@ -41,8 +41,9 @@ words.
 
 ## Run it
 
-Choose two different names, of up to 200 characters each. The checker prints the first 60 of a name, and the
-two must differ there:
+Choose two names, of up to 200 characters each: letters, digits, symbols and punctuation other than `"`, with
+single spaces between words. If a name has a character it cannot have, the script says which one. The names
+must differ, and a letter with its accent is the same letter in one character or in two:
 
 ```bash
 bash lab/federation/two-authorities/two-authorities.sh "Harbor Identity Office" "Summit Identity Office"
@@ -62,8 +63,8 @@ and starting; the second prints the same with the names exchanged.
 [ 80s] 4/6 Summit Identity Office decides to trust Harbor Identity Office
   Harbor Identity Office issued test credential #12; no biometric type recorded
   Summit Identity Office received Harbor Identity Office's public key as a file. Compare the two fingerprints:
-      read out by Harbor Identity Office, from its own key store:   45ece7fc3c1aa865
-      computed by Summit Identity Office, from the file it received: 45ece7fc3c1aa865
+      read out by Harbor Identity Office, from its own key store:   8a6f21e6e7515715
+      computed by Summit Identity Office, from the file it received: 8a6f21e6e7515715
   Summit Identity Office recorded the key and signed: we trust Harbor Identity Office in BANKING until 2027-03-23 (statement #12, signed)
   Later, Harbor Identity Office revoked the credential and published its signed list of revocations again
   Later, Summit Identity Office marked Harbor Identity Office's key compromised, as a rehearsal, and published its signed trust list again
@@ -71,21 +72,26 @@ and starting; the second prints the same with the names exchanged.
 [ 86s] 6/6 a checker with no network, who trusts one authority and is shown the other's credential
 
   polaris-verify 1.0.0rc10, signatures checked with cryptography; no route out of this container
-  This checker trusts one key, Summit Identity Office's. The credential is from Harbor Identity Office.
+  The trusted authority. What this checker trusts is the key, not the name:
+    name "Summit Identity Office"
+    key  fb3f7ce80b6f4c1cb9fafd28eb3182b2
+  The issuer, whose key signed the credential:
+    name "Harbor Identity Office"
+    key  8a6f21e6e75157158e1667460fe65c2f
 
   ACCEPTED the credential, as issued
-           signed by a key that Summit Identity Office vouches for in BANKING, and not on the issuer's list of revocations.
+           signed by a key that the trusted authority vouches for in BANKING, and not on the issuer's list of revocations.
 
   REFUSED  a forged credential: one digit of its serial changed
            forged: the signature does not match the credential's serial.
            (polaris-verify: credential is not authentic)
 
   REFUSED  the same credential, after its issuer revoked it
-           revoked: Harbor Identity Office lists this credential in its signed list of revocations.
+           revoked: the issuer lists this credential in its signed list of revocations.
            (polaris-verify: credential is revoked in the issuer's published revocation feed)
 
   REFUSED  the same credential, presented in the wrong context
-           wrong context: Summit Identity Office vouches for this issuer in BANKING, and it was presented in EMPLOYMENT.
+           wrong context: the trusted authority vouches for this issuer in BANKING, and it was presented in EMPLOYMENT.
            (polaris-verify: no trusted authority attests to this credential's issuer in this context with a signature by the attesting agency)
 
   REFUSED  a credential from an authority nobody vouched for
@@ -93,16 +99,21 @@ and starting; the second prints the same with the names exchanged.
            (polaris-verify: no trusted authority attests to this credential's issuer in this context with a signature by the attesting agency)
 
   REFUSED  the same credential, after its issuer's key was marked compromised
-           the issuer's key is not trusted: Summit Identity Office lists that key as compromised. This is about the issuer's key, not about the person or the credential.
+           the issuer's key is not trusted: the trusted authority lists that key as compromised. This is about the issuer's key, not about the person or the credential.
            (polaris-verify: the issuer key is listed COMPROMISED by a trusted trust list)
 
   REFUSED  the same credential and statement, with the checker's clock set two days ahead
-           the statement is out of date: it was good until 2026-12-24T12:00:54Z, and this check is made at 2026-12-25T12:01:08Z.
-           (polaris-verify: no trusted authority attests to this credential's issuer in this context with a signature by the attesting agency; manifest is stale or not yet valid)
+           the statement is out of date: it was good until 2026-12-24T20:25:05Z, and this check is made at 2026-12-25T20:25:51Z.
+           (polaris-verify: no trusted authority attests to this credential's issuer in this context with a signature by the attesting agency)
 ```
 
 The two fingerprints are for you to compare. Between two real offices, the first is read out over a
-channel the issuer controls, such as a phone call, so that a swapped file is noticed.
+channel the issuer controls, such as a phone call, so that a swapped file is noticed. The checker prints
+each key's fingerprint too, 32 digits of it, and the first 16 are the ones compared here. That fingerprint
+is what tells two authorities apart: names can look alike, and two authorities with one name still show two
+keys.
+
+The checker prints a name in quotation marks, on rows of its own, and at most the first 58 columns of it.
 
 The command exits 0 when every answer came with the expected reason, 3 when one did not, 1 when a step
 failed or the checker could not read a file, and 2 when something it needs is missing or a name cannot be
@@ -137,7 +148,7 @@ The revoked credential is now accepted, the answer is marked, and the command ex
 
 ```text
   ACCEPTED the same credential, after its issuer revoked it
-           signed by a key that Summit Identity Office vouches for in BANKING, and not on the issuer's list of revocations.
+           signed by a key that the trusted authority vouches for in BANKING, and not on the issuer's list of revocations.
            NOT EXPECTED: the answer here should be: refused, revoked.
 ```
 

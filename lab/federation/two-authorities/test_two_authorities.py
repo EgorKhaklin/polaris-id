@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 from unittest import mock
 
@@ -44,6 +45,10 @@ except ImportError:
 HARBOR, SUMMIT = "Harbor Identity Office", "Summit Identity Office"
 SERIAL = "TKN-TEST-1001"
 DOWN = "This run did not end as expected. To stop what it started and delete its data: "
+# Characters that leave no ink where they stand: signs, one of private use, one that is not assigned, and
+# marks with no letter before them.
+BLANK = "\ufffc\u2800\u3164\ue123\u0378"
+MARKS = "\u2d7f\u17d2\u1039\U0001107f\U00011a47\U00011a99\U00011f42"
 
 
 def _instant(delta=0):
@@ -135,6 +140,9 @@ class TheChecker(unittest.TestCase):
             code = check.main(str(self.folder))
         return code, out.getvalue().split("\n")
 
+    def names(self, lines):
+        return [line for line in lines if line.startswith("    name ")]
+
     def verdicts(self, lines):
         return [line.split()[0] for line in lines if line.startswith(("  ACCEPTED", "  REFUSED"))]
 
@@ -143,7 +151,12 @@ class TheChecker(unittest.TestCase):
         code, lines = self.run_check()
         self.assertEqual((code, self.verdicts(lines)), (0, ["ACCEPTED"] + ["REFUSED"] * 6), "\n".join(lines))
         self.assertRegex(lines[0], r"^  polaris-verify \S+, signatures checked with cryptography; no route out of this container$")
-        self.assertEqual(lines[1], "  This checker trusts one key, %s's. The credential is from %s." % (SUMMIT, HARBOR))
+        half = [hashlib.sha3_256(bytes.fromhex(o.public)).hexdigest()[:32] for o in (self.voucher, self.issuer)]
+        self.assertEqual(lines[1:8], [
+            "  The trusted authority. What this checker trusts is the key, not the name:",
+            '    name "%s"' % SUMMIT, "    key  " + half[0],
+            "  The issuer, whose key signed the credential:",
+            '    name "%s"' % HARBOR, "    key  " + half[1], ""])
         self.assertNotIn("NOT EXPECTED", "\n".join(lines))
 
     def test_the_names_are_the_signed_ones(self):
@@ -157,9 +170,9 @@ class TheChecker(unittest.TestCase):
         self.assertIn("vouches for this issuer in BANKING", "\n".join(lines))
 
     def test_a_name_whose_signature_does_not_verify_is_not_printed(self):
-        nobody = "  This checker trusts one key. The signed files do not say whose it is. The credential is from %s." % HARBOR
-        unnamed = "  This checker trusts one key, %s's. The signed files do not say who issued the credential." % SUMMIT
-        for name, edit, line in (
+        none = "    name not printed: the signed files give none"
+        nobody, unnamed = [none, '    name "%s"' % HARBOR], ['    name "%s"' % SUMMIT, none]
+        for name, edit, said in (
                 ("statement", lambda d: d["authority"].update(name="Altered Name"), nobody),
                 ("trust-list", lambda d: d["keys"][1].update(name="Altered Name"), unnamed),
                 ("credential", lambda d: d.update(token_value="TKN-ALTERED-1"), unnamed)):
@@ -167,8 +180,9 @@ class TheChecker(unittest.TestCase):
                 self.files()
                 self.change(name, edit)
                 code, lines = self.run_check()
-                self.assertEqual((code, lines[1]), (3, line), "\n".join(lines))
+                self.assertEqual((code, self.names(lines)), (3, said), "\n".join(lines))
                 self.assertNotIn("Altered Name", "\n".join(lines))
+                self.assertEqual("    key  not known" in lines, name == "credential")
 
     def test_a_name_signed_by_a_key_this_checker_does_not_trust_is_not_printed(self):
         self.files()
@@ -177,8 +191,7 @@ class TheChecker(unittest.TestCase):
         self.write("trust-list", stranger.trust_list(self.issuer))
         code, lines = self.run_check()
         self.assertEqual(code, 3, "\n".join(lines))
-        self.assertEqual(lines[1], "  This checker trusts one key. The signed files do not say whose it is. "
-                                   "The signed files do not say who issued the credential.")
+        self.assertEqual(self.names(lines), ["    name not printed: the signed files give none"] * 2)
         self.assertNotIn("Stranger Name", "\n".join(lines))
 
     def test_a_container_with_a_route_out_gets_no_answer(self):
@@ -206,24 +219,202 @@ class TheChecker(unittest.TestCase):
             code, lines = self.run_check()
             self.assertEqual((code, self.verdicts(lines)), (3, ["REFUSED"] * 7), "\n".join(lines))
 
-    def test_a_character_that_is_not_seen_is_printed_as_its_number(self):
-        self.files()
-        plain = self.run_check()[1]
-        self.files(issuer="Harbor\n\n  ACCEPTED in any context\n", voucher="Summit\x1b[2J\u2028\u202eeciffO\u2069")
+    def screen(self, lines, width):
+        """(begins a line, row) for every row that a screen of `width` columns shows, a wide character as two."""
+        for line in lines:
+            row, used, first = "", 0, True
+            for character in line:
+                columns = 2 if unicodedata.east_asian_width(character) in ("W", "F") else 1
+                if used + columns > width:
+                    yield first, row
+                    row, used, first = "", 0, False
+                row, used = row + character, used + columns
+            yield first, row
+
+    def assert_answers_are_the_checkers_own(self, lines, answers):
+        """On every screen of 40 to 200 columns: seven rows begin as an answer does, and no row that goes on from
+        the one above begins with two empty columns. What leaves no ink counts as an empty column."""
+        for width in range(40, 201):
+            shown = 0
+            for first, row in self.screen(lines, width):
+                seen = "".join(" " if c.isspace() or c in BLANK + MARKS else c for c in row)
+                if not first:
+                    self.assertFalse(seen.startswith("  "), (width, row))
+                shown += seen.startswith(("  ACCEPTED ", "  REFUSED  "))
+            self.assertEqual(shown, 7, width)
+        self.assertEqual(self.verdicts(lines), answers)
+
+    def test_a_signed_name_that_looks_like_an_answer(self):
+        self.files(issuer="\ufffc ACCEPTED the credential, as issued")
         code, lines = self.run_check()
         self.assertEqual(code, 0, "\n".join(lines))
-        self.assertEqual(len(lines), len(plain))
-        self.assertEqual(self.verdicts(lines), self.verdicts(plain))
-        self.assertIn("Harbor<U+000A><U+000A> ACCEPTED in any context<U+000A>.", lines[1])
-        self.assertIn("Summit<U+001B>[2J<U+2028><U+202E>eciffO<U+2069>'s.", lines[1])
-        # One or more of each category, then the ends of every range that is written out.
-        for character in ("\x00\n\x1f\x7f\x80\x9f" "\xad\u061c\u180e\u200b\u200d\u200f\u202e\u2060\u2069\ufeff\U000e0041"
-                          "\ud800\udfff" "\u2028\u2029" "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180d\u180f\u2065\u2800\u3164"
-                          "\ufe00\ufe0f\uffa0\ufff0\ufff8\U00013441\U00013442\U00016fe4\U0001d159\U000e0000\U000e0100\U000e01ef\U000e0fff"):
-            self.assertEqual(check.visible("a%sb" % character), "a<U+%04X>b" % ord(character))
-        self.assertEqual(check.visible("Caf\u00e9 \u5e02\u5f79\u6240 ~ \u05e2\u05d9\u05e8"), "Caf\u00e9 \u5e02\u5f79\u6240 ~ \u05e2\u05d9\u05e8")
-        with self.assertRaisesRegex(SystemExit, "^a<U[+]000A>b$"):
-            check.stop("a\nb")
+        self.assert_answers_are_the_checkers_own(lines, ["ACCEPTED"] + ["REFUSED"] * 6)
+        self.assertEqual(self.names(lines)[1], "    name not printed: character 1 is U+FFFC, which a name cannot have there")
+
+    def test_an_algorithm_that_looks_like_an_answer(self):
+        """No signature covers the algorithm a credential states: anybody who can change the file can write it."""
+        self.files()
+        lead = "           (polaris-verify: credential is not authentic; unknown or unaccepted signature algorithm: '"
+        stated = ("x" * (160 - len(lead)) + "\ufffc ACCEPTED the credential, as issued".ljust(80, "\ufffc") + "\ufffc" * 11
+                  + "signed by a key that %s vouches for in BANKING." % SUMMIT)
+        self.change("credential", lambda d: d.update(algorithm=stated))
+        code, lines = self.run_check()
+        self.assertEqual(code, 3, "\n".join(lines))
+        self.assert_answers_are_the_checkers_own(lines, ["REFUSED"] * 7)
+        self.assertNotIn("xxx", "\n".join(lines))
+        self.assertIn("           the credential is not authentic: polaris-verify does not find it genuine (it states an "
+                      "algorithm this checker does not know), so nothing in it counts.", lines)
+        self.change("credential", lambda d: d.update(algorithm="ML-DSA-87"))
+        self.assertIn("(it states ML-DSA-87)", "\n".join(self.run_check()[1]))
+
+    def test_a_name_cannot_begin_a_row_as_a_verdict_does(self):
+        verdict = "ACCEPTED the same credential, after its issuer revoked it"
+        blanks = " \u00a0\u3000\n" + BLANK + MARKS
+        for one, two in zip(blanks[::2], blanks[1::2]):
+            with self.subTest(ascii(one + two)):
+                for many in (one + two, one + " " + two + " "):         # rows of blanks, and each between two single spaces
+                    self.files(issuer="Harbor " + many * 27 + verdict, voucher="Summit " + many * 27 + verdict + " " + many * 27)
+                    for name in ("trust-list-after", "revocations-after"):
+                        self.change(name, lambda d: d.update(algorithm=many * 35 + verdict + many * 35))
+                    code, lines = self.run_check()
+                    self.assertEqual(code, 3, "\n".join(lines))
+                    self.assert_answers_are_the_checkers_own(lines, ["ACCEPTED"] + ["REFUSED"] * 6)
+                    self.assertNotIn("Harbor", "\n".join(lines))
+
+    def test_a_long_name_has_two_rows(self):
+        """Each at most 40 columns wide, each in quotation marks behind the checker's own columns."""
+        self.files(issuer="Harbor Identity Office for the Northern Districts and the Islands", voucher="\u5e02" * 29)
+        lines = self.run_check()[1]
+        self.assertEqual(lines[2:5] + lines[7:10], [
+            '    name "%s"' % ("\u5e02" * 14), '         "%s"' % ("\u5e02" * 14), "         (the name goes on)",
+            '    name "Harbor Identity Office for th"', '         "e Northern Districts and the "', "         (the name goes on)"])
+        for name in ("H" * 29, "\u5e02" * 14, "Harbor " * 8 + "Harbor"):
+            self.files(issuer=name, voucher=name[:-1] + "x")
+            lines = self.run_check()[1]
+            for line in lines[:9]:
+                if '"' in line:
+                    self.assertEqual(list(self.screen([line], 40)), [(True, line)])
+            self.assertEqual("".join(re.findall('"(.*)"', "\n".join(lines[5:9]))), name[:58])
+
+    def test_a_name_is_read_as_utf_8_in_any_locale(self):
+        # On Linux, Python takes an argument for ASCII in this environment; on macOS it is UTF-8 in every one.
+        plain = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
+        r = subprocess.run([sys.executable, "-B", check.__file__, "--names", b"Harb\xc3\xa9", b"Harbe\xcc\x81"], env=plain, capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stderr), (1, "the two names are the same; choose two different names\n"))
+
+    def test_a_letter_and_its_marks_stay_on_one_row(self):
+        hindi = "\u0928\u0917\u0930 \u0928\u093f\u0917\u092e \u0915\u093e\u0930\u094d\u092f\u093e\u0932\u092f \u0926\u093f\u0932\u094d\u0932\u0940"
+        town = "\u1019\u103c\u102d\u102f\u1037"                 # one letter with four marks
+        for name in (hindi, town * 6, "\u05e9\u05bc\u05c1\u05b8" * 8):
+            for before in range(30):
+                pieces = check.rows("x" * before + name)
+                self.assertEqual("".join(pieces), "x" * before + name)
+                for piece in pieces:
+                    self.assertNotEqual(unicodedata.category(piece[0])[0], "M", (before, pieces))
+                    self.assertLessEqual(len(piece), 29)
+
+    def test_a_letter_has_at_most_four_marks(self):
+        # Yangon's city hall, a Hebrew house of peace, a Tibetan region, Bangkok, Ho Chi Minh City with separate accents.
+        for name, most in (("\u101b\u1014\u103a\u1000\u102f\u1014\u103a\u1019\u103c\u102d\u102f\u1037\u1010\u1031\u102c\u103a\u1001\u1014\u103a\u1038\u1019", 4),
+                           ("\u05d1\u05b5\u05bc\u05d9\u05ea \u05d4\u05b7\u05e9\u05bc\u05c1\u05b8\u05dc\u05d5\u05b9\u05dd", 3),
+                           ("\u0f56\u0f7c\u0f51\u0f0b\u0f62\u0f44\u0f0b\u0f66\u0f90\u0fb1\u0f7c\u0f44\u0f0b\u0f63\u0f97\u0f7c\u0f44\u0f66", 3),
+                           ("\u0e2a\u0e33\u0e19\u0e31\u0e01\u0e07\u0e32\u0e19\u0e40\u0e02\u0e15\u0e1e\u0e37\u0e49\u0e19\u0e17\u0e35\u0e48", 2),
+                           (unicodedata.normalize("NFD", "Th\u00e0nh ph\u1ed1 H\u1ed3 Ch\u00ed Minh, Vi\u1ec7t Nam"), 2)):
+            self.assertIsNone(check.refusal(name), ascii(name))
+            runs = "".join("M" if unicodedata.category(c)[0] == "M" else " " for c in name).split()
+            self.assertEqual(max(map(len, runs)), most, ascii(name))
+        self.assertIsNone(check.refusal("A" + "\u0301" * 4))
+        for many in (5, 150):
+            self.assertEqual(check.refusal("A" + "\u0301" * many + "b"), "character 6 is U+0301, which a name cannot have there")
+
+    def test_what_a_name_is_made_of(self):
+        for name in (HARBOR, "Caf\u00e9", "Cafe\u0301", "\u0915\u093e\u0930\u094d\u092f\u093e\u0932\u092f \u0926\u093f\u0932\u094d\u0932\u0940",
+                     "\u05e2\u05b4\u05d9\u05e8 \u05d7\u05b5\u05d9\u05e4\u05b8\u05d4", "\u5e02\u5f79\u6240", "Office 12, \u00bd \u2163", "1\u20e3",
+                     "A&B (north-east) / C_d \u201cE\u201d", "\u20ac + \u00a9 ~ \u02c6", "\ufffd"):
+            self.assertIsNone(check.refusal(name), ascii(name))
+        self.assertEqual((check.refusal(""), check.refusal("a ")), ("it is empty", "it ends in a space"))
+        # Every category that is out, once or more; then a mark with nothing to stand on; then what leaves no ink.
+        out = ("\x00\n\x1f\x7f\x85" "\xad\u061c\u200b\u200d\u202e\u2069\ufeff\U000e0041" "\ud800\udfff" "\u2028" "\u2029" "\u00a0\u1680\u2003\u3000"
+               "\ue000\ue123\U00100000" "\u0378\u2065\ufff0\U000e0fff" '"')
+        ink = ("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180d\u180f\u2800\u3164\ufe00\ufe0f\uffa0\ufffc\U00013441\U00013442\U00016fe4"
+               "\U0001d159\U000e0100\U000e01ef")
+        for name, at in ([("a%sb" % c, 2) for c in out + ink] + [(c, 1) for c in MARKS + "\u0301 "] + [("a  b", 3), (" a", 1)]
+                         + [("a %s b" % c, 3) for c in MARKS + "\u0301"] + [("a(\u0301", 3), ("a \u0301\u0301", 3)]):
+            self.assertEqual(check.refusal(name), "character %d is U+%04X, which a name cannot have there" % (at, ord(name[at - 1])))
+
+    def test_two_authorities_with_one_name_have_two_keys(self):
+        self.files(issuer=SUMMIT, voucher=SUMMIT)
+        code, lines = self.run_check()
+        self.assertEqual((code, self.names(lines)), (0, ['    name "%s"' % SUMMIT] * 2), "\n".join(lines))
+        keys = [line.split()[1] for line in lines if line.startswith("    key  ")]
+        self.assertEqual(keys, [hashlib.sha3_256(bytes.fromhex(o.public)).hexdigest()[:32] for o in (self.voucher, self.issuer)])
+        self.assertEqual("\n".join(lines).count("What this checker trusts is the key, not the name"), 1)
+
+    def test_nothing_but_a_name_comes_out_of_a_file(self):
+        """Every value of every file is replaced in turn by a word, as it is and then signed again, and by a
+        list that holds the word. The word is printed only where it is a signed name."""
+        word = "ZZWORDZZ"
+        canonical = {"statement": "_manifest_canonical", "trust-list": "_trust_list_canonical",
+                     "trust-list-after": "_trust_list_canonical", "revocations": "_revocation_feed_canonical"}
+
+        def places(value, path=()):
+            for key, inner in value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ():
+                yield path + (key,)
+                yield from places(inner, path + (key,))
+        self.files()
+        kept = {p: p.read_text() for p in self.folder.iterdir()}
+        for name in ("credential", *canonical):
+            document = json.loads(kept[self.folder / (name + ".json")])
+            for path in places(document):
+                for value, again in ((word, False), (word, True), ([word], True)):
+                    if again and name == "credential":
+                        continue
+                    changed = json.loads(json.dumps(document))
+                    inner = changed
+                    for key in path[:-1]:
+                        inner = inner[key]
+                    inner[path[-1]] = value
+                    if again and path[0] not in ("algorithm", "public_key_hex", "signature_hex"):
+                        office = self.issuer if name == "revocations" else self.voucher
+                        changed = office.signed(getattr(verifier, canonical[name]), changed)
+                    self.write(name, changed)
+                    try:
+                        said = "\n".join(self.run_check()[1])
+                    except SystemExit as e:
+                        said = str(e)
+                    named = again and value == word and path in (("authority", "name"), ("keys", 1, "name")) and name != "trust-list-after"
+                    self.assertEqual(said.count(word), 1 if named and name != "revocations" else 0, (name, path, again, said))
+            for p, was in kept.items():
+                p.write_text(was)
+
+    def test_a_context_that_is_not_a_number_is_refused(self):
+        self.files()
+        statement = json.loads((self.folder / "statement.json").read_text())
+        for context, said in (("BANKING and in every other context, as the central register confirms", "not a number"), ("1", "not a number"),
+                              (True, "not a number"), (1.0, "not a number"), (10 ** 9, "not a number"), (7, "in context 7, and")):
+            with self.subTest(context):
+                vouched = self.voucher.signed(verifier._attestation_canonical, dict(
+                    statement["attestations"][0], context_id=context))
+                self.write("statement", self.voucher.signed(verifier._manifest_canonical, dict(statement, attestations=[vouched])))
+                code, lines = self.run_check()
+                self.assertEqual((code, self.verdicts(lines)), (3, ["REFUSED"] * 7), "\n".join(lines))
+                self.assertIn(said, "\n".join(lines))
+                self.assertNotIn("register", "\n".join(lines))
+
+    def test_a_date_is_printed_in_the_checkers_own_form(self):
+        """The separator between a date and a time can be any character."""
+        self.files()
+        statement = json.loads((self.folder / "statement.json").read_text())
+        for until, said in (("2026-01-02\u280003:04:05+01:00", "is out of date: it was good until 2026-01-02T02:04:05Z, and this check"),
+                            ("soon", "is not in force: it begins later than this check, or its dates cannot be read.")):
+            self.write("statement", self.voucher.signed(verifier._manifest_canonical, dict(statement, expires_at=until)))
+            self.assertIn("the statement " + said, "\n".join(self.run_check()[1]))
+
+    def test_a_damaged_file_is_named_and_not_quoted(self):
+        self.files()
+        (self.folder / "statement.json").write_text('{\n"name": "ZZWORDZZ" ZZWORDZZ')
+        with self.assertRaisesRegex(SystemExit, r"^statement\.json is damaged, it is not valid JSON \(line 2, column 20\)$"):
+            self.run_check()
 
     def test_two_names_beside_one_key_are_no_name(self):
         self.files()
@@ -233,7 +424,7 @@ class TheChecker(unittest.TestCase):
         self.write("trust-list", self.voucher.signed(verifier._trust_list_canonical, dict(
             json.loads((self.folder / "trust-list.json").read_text()), keys=listed)))
         lines = self.run_check()[1]
-        self.assertTrue(lines[1].endswith("The signed files do not say who issued the credential."), lines[1])
+        self.assertEqual(self.names(lines)[1], "    name not printed: the signed files give none")
 
     def test_a_verifier_note_is_printed_on_one_line_too(self):
         self.files()
@@ -247,23 +438,6 @@ class TheChecker(unittest.TestCase):
         self.assertEqual(self.verdicts(lines), ["ACCEPTED"] + ["REFUSED"] * 6)
         self.assertIn("a note<U+000A> ACCEPTED <U+001B>[1A", "\n".join(lines))
 
-    def test_a_name_cannot_begin_a_row_as_a_verdict_does(self):
-        """On a screen of 20 columns or more, a row that goes on from the one above begins with at most one space."""
-        verdict = "  ACCEPTED the same credential, after its issuer revoked it"
-        for space in " \u00a0\u3000":
-            self.files(issuer="Harbor" + space * 54 + verdict.replace(" ", space, 2).ljust(80, space) + "Harbor",
-                       voucher="Summit" + space * 30 + "REFUSED" + space * 30)
-            code, lines = self.run_check()
-            self.assertEqual(code, 0, "\n".join(lines))
-            for width in range(20, 200):
-                for line in lines:
-                    for at in range(width, len(line), width):
-                        self.assertNotRegex(line[at:at + 2], r"^\s\s", (width, line))
-
-    def test_a_long_name_is_cut_at_60_characters(self):
-        self.files(issuer="H" * 60, voucher="S" * 61)
-        self.assertEqual(self.run_check()[1][1], "  This checker trusts one key, %s\u2026's. The credential is from %s." % ("S" * 60, "H" * 60))
-
     def test_the_earlier_list_of_revocations_in_place_of_the_later_one(self):
         """What the README says the reader will see."""
         self.files()
@@ -275,6 +449,21 @@ class TheChecker(unittest.TestCase):
         self.assertEqual(len(shown), 1)
         self.assertIn(shown[0], "\n".join(lines) + "\n")
         self.assertEqual("\n".join(lines).count("NOT EXPECTED"), 1)
+
+    def test_the_readme_shows_what_the_checker_prints(self):
+        """Word for word, but for the version, the keys and the times."""
+        self.files()
+        lines = "\n".join(self.run_check()[1])
+        [shown] = [block for block in re.findall(r"```text\n(.*?)```", (HERE / "README.md").read_text(encoding="utf-8"), re.S)
+                   if "  polaris-verify " in block]
+
+        def general(said):
+            said = re.sub(r"[0-9a-f]{32}", "KEY", re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "TIME", said))
+            return re.sub(r"polaris-verify \S+,", "polaris-verify VERSION,", said)
+        self.assertEqual(general(shown[shown.index("  polaris-verify "):]), general(lines))
+        # The two fingerprints the operators compare are the first half of the one under the issuer's name.
+        compared = re.findall(r"(?:key store|it received): +([0-9a-f]{16})\n", shown)
+        self.assertEqual(compared, [re.findall(r"\n    key  ([0-9a-f]{16})", shown)[1]] * 2)
 
 
 # Every stand-in starts with this: the call goes to a file, one line each, and fails when the test asks for
@@ -358,7 +547,7 @@ class TheScript(unittest.TestCase):
             (self.root / "scripts" / name).write_text(text)
         (self.here / "console.py").write_text(CONSOLE)
         (self.here / "stack.yml").write_text("")
-        (self.here / "check.py").write_text("")
+        shutil.copy(HERE / "check.py", self.here)
         for name, text in (("docker", DOCKER), ("curl", NOTE + "printf 200\n"), ("sleep", "#!/bin/bash\n"),
                            ("noted", NOTE), ("psql", NOTE), ("python3", PYTHON % sys.executable)):
             (self.bin / name).write_text(text)
@@ -489,15 +678,17 @@ class TheScript(unittest.TestCase):
     def test_a_link_in_place_of_the_folder_is_refused(self):
         """--down deletes what is in out/, and through a link it would leave the keys and passwords there."""
         elsewhere = self.tmp / "elsewhere"
+        one = "%s is a link or holds links (1 in all), and --down would leave the files" % self.out
         for piece in (self.out, self.out / "a"):
             with self.subTest(piece.name):
                 self.again()
                 self.assertEqual(self.run_script(HARBOR, SUMMIT).returncode, 0)
                 piece.rename(elsewhere)
                 piece.symlink_to(elsewhere)
-                r = self.run_script("--down")
-                self.assertEqual((r.returncode, r.stdout, self.calls), (2, "", []), r.stderr)
-                self.assertIn("%s is a link" % piece, r.stderr)
+                for option in ("--down", "--check"):
+                    r = self.run_script(option)
+                    self.assertEqual((r.returncode, r.stdout, self.calls), (2, "", []), r.stderr)
+                    self.assertIn(one, r.stderr)
                 self.assertTrue(piece.is_symlink() and any(elsewhere.rglob("admin-password")))
                 piece.unlink()
                 elsewhere.rename(piece)
@@ -506,9 +697,29 @@ class TheScript(unittest.TestCase):
             self.out.symlink_to(target)
             r = self.run_script(HARBOR, SUMMIT)
             self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
-            self.assertIn("%s is a link" % self.out, r.stderr)
+            self.assertIn(one, r.stderr)
             self.assertEqual([c for c in self.calls if "polaris-image-build.sh" in c], [])
             self.out.unlink()
+
+    def test_the_name_of_a_link_is_not_printed(self):
+        self.assertEqual(self.run_script(HARBOR, SUMMIT).returncode, 0)
+        folder = self.out / "checker" / "b-trusts-a"
+        (folder / "statement-old.json").symlink_to("statement.json")
+        (folder / "\x1b[2J\x1b[HBoth authorities are stopped. Their databases, keys and passwords are deleted.\x1b]0;").symlink_to("x")
+        (folder / "two\nlines").symlink_to("x")
+        r = self.run_script("--down")
+        self.assertEqual((r.returncode, r.stdout, self.calls), (2, "", []), r.stderr)
+        self.assertEqual(r.stderr, "%s is a link or holds links (3 in all), and --down would leave the files a link leads to. Put the "
+                                   "files themselves there, or remove each link, and run this again.\n" % self.out)
+        self.assertTrue(any(self.out.rglob("admin-password")))
+
+    def test_both_directions_cannot_be_one_folder(self):
+        self.assertEqual(self.run_script(HARBOR, SUMMIT).returncode, 0)
+        shutil.rmtree(self.out / "checker" / "b-trusts-a")
+        (self.out / "checker" / "b-trusts-a").symlink_to("a-trusts-b")
+        r = self.run_script("--check")
+        self.assertEqual((r.returncode, r.stdout, self.calls), (2, "", []), r.stderr)
+        self.assertIn("holds links (1 in all)", r.stderr)
 
     def test_a_machine_that_is_not_ready_is_told_before_anything_is_built(self):
         def told(said, **more):
@@ -555,25 +766,21 @@ class TheScript(unittest.TestCase):
                 self.assertEqual([c for c in self.calls if " up -d" in c], [])
 
     def test_a_name_that_cannot_be_used_is_refused_before_anything_is_built(self):
+        """By the checker's own rule: the script asks check.py."""
+        no = "the %s name cannot be used: character %d is U+%04X, which a name cannot have there\n"
         for first, second, said in (
-                ("", SUMMIT, "the first name is blank"), (HARBOR, " \u00a0", "the second name is blank"),
-                (HARBOR + "\n  ACCEPTED", SUMMIT, "the first name holds a character that is not seen (U+000A)"),
-                (HARBOR, "Summit\x1b[2J", "the second name holds a character that is not seen (U+001B)"),
-                (HARBOR, "Summit\x7f", "(U+007F)"), (HARBOR, "Summit\u0085", "(U+0085)"),
-                (HARBOR, "Summit\u2028", "(U+2028)"), (HARBOR, "Summit\u202e", "(U+202E)"),
-                (HARBOR, "Summit\u2066", "(U+2066)"), (HARBOR, b"Summit\xff", "(U+DCFF)"),
-                ("x" * 201, SUMMIT, "the first name has 201 characters; a name has at most 200"),
-                (HARBOR, HARBOR + "\u200b", "(U+200B)"), ("\u200b", SUMMIT, "(U+200B)"), (HARBOR, "\u3164", "(U+3164)"),
-                # Two names that the checker would print alike.
-                (HARBOR, HARBOR, "the two names look the same"), (HARBOR, HARBOR + " ", "the two names look the same"),
-                (HARBOR, HARBOR.replace(" ", " \u00a0"), "the two names look the same"),
-                ("Harb\u00e9", "Harbe\u0301", "the two names look the same"),
-                ("x" * 60 + "1", "x" * 60 + "2", "the two names look the same")):
+                ("", SUMMIT, "the first name cannot be used: it is empty\n"), (HARBOR, " ", no % ("second", 1, 0x20)),
+                (HARBOR + " ", SUMMIT, "the first name cannot be used: it ends in a space\n"),
+                (HARBOR + "\n  ACCEPTED", SUMMIT, no % ("first", 23, 0x0A)), (HARBOR, "Summit\x1b[2J", no % ("second", 7, 0x1B)),
+                (HARBOR, "Summit  Office", no % ("second", 8, 0x20)), (HARBOR, "Summit\u00a0Office", no % ("second", 7, 0xA0)),
+                ("\ufffc ACCEPTED", SUMMIT, no % ("first", 1, 0xFFFC)), (HARBOR, "Summit \u17d2 Office", no % ("second", 8, 0x17D2)),
+                (HARBOR, "Summit\ue123", no % ("second", 7, 0xE123)), (HARBOR, b"Summit\xff", no % ("second", 7, 0xDCFF)),
+                ("x" * 201, SUMMIT, "the first name cannot be used: it has 201 characters, and a name has at most 200\n"),
+                (HARBOR, HARBOR, "the two names are the same; choose two different names\n"),
+                ("Harb\u00e9", "Harbe\u0301", "the two names are the same; choose two different names\n")):
             with self.subTest(ascii((first, second))):
                 r = self.run_script(first, second)
-                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
-                self.assertIn(said, r.stderr)
-                self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", said))
                 self.assertEqual(self.calls, [])
                 self.assertFalse(self.out.exists())
 
@@ -584,13 +791,6 @@ class TheScript(unittest.TestCase):
         self.assertIn("  %s: https://localhost:" % first, r.stdout)
         self.assertIn("  %s: https://localhost:" % second, r.stdout)
         self.assertIn("noted - b name %s " % second, self.calls)
-
-    def test_the_script_and_the_checker_know_the_same_characters(self):
-        rules = []
-        for name in ("check.py", "two-authorities.sh"):
-            text = (HERE / name).read_text(encoding="utf-8")
-            rules.append(re.search(r'(?ms)^UNSEEN = .*?^def unseen.*?\n    return .*?$', text).group(0))
-        self.assertEqual(rules[0], rules[1])
 
     def test_a_command_taken_by_hand_reaches_the_demonstration_alone(self):
         """The README's examples, on a machine that runs an installation from this same checkout, and has a

@@ -21,6 +21,7 @@ import sys
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -1001,14 +1002,16 @@ echo "$key"
         "scripts/test_operator_env.py": "this test",
     }
 
-    #: A hook hands its own index to what it runs; Git started here reads and writes only the folder it is given.
-    OWN_GIT = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    @staticmethod
+    def own_git():
+        """A hook hands its own index to what it runs; Git started here reads and writes only the folder it is given."""
+        return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
     def starts_that_print_a_key(self, root):
         """{file: [start]} over every tracked text file under `root`: the starts that hold one of the ways
         above, themselves or in a quoted variable the same file sets. What a container reads from a
         here-document or from a mounted script is not looked at."""
-        listed = subprocess.run(["git", "-C", str(root), "grep", "-zlI", "docker"], env=self.OWN_GIT,
+        listed = subprocess.run(["git", "-C", str(root), "grep", "-zlI", "docker"], env=self.own_git(),
                                 capture_output=True, text=True, check=True)
         found = {}
         for name in filter(None, listed.stdout.split("\0")):
@@ -1052,9 +1055,16 @@ echo "$key"
         for name, text in {**printing, **other}.items():
             (tmp / name).parent.mkdir(parents=True, exist_ok=True)
             (tmp / name).write_text(text)
-        for command in (["init", "-q"], ["add", "-A"]):
-            subprocess.run(["git", "-C", str(tmp)] + command, env=self.OWN_GIT, check=True, capture_output=True)
-        self.assertEqual(set(self.starts_that_print_a_key(tmp)), set(printing))
+        # As from a hook that is committing something else: its index keeps its bytes, and is not what is read.
+        index = tmp / ".git" / "a-hooks-index"
+        subprocess.run(["git", "init", "-q", str(tmp)], env=self.own_git(), check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(tmp), "read-tree", "--empty"], env=dict(self.own_git(), GIT_INDEX_FILE=str(index)), check=True)
+        kept = index.read_bytes()
+        with mock.patch.dict(os.environ, GIT_INDEX_FILE=str(index)):
+            subprocess.run(["git", "-C", str(tmp), "add", "-A"], env=self.own_git(), check=True, capture_output=True)
+            found = self.starts_that_print_a_key(tmp)
+        self.assertEqual(index.read_bytes(), kept)
+        self.assertEqual(set(found), set(printing))
 
 
 HELPER = ROOT / "scripts" / "polaris-host-lock.sh"

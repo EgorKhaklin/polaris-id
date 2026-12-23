@@ -85,7 +85,20 @@ run_checker() {
     return "${rc}"
 }
 
+# --down deletes out/ and what is in it. Of a link it would delete the link alone, and the keys and passwords it
+# leads to would stay; and through a link the checker could be handed one folder for both directions. So nothing
+# here goes on with a link in place of out/ or anywhere inside it. The name of a link is not printed.
+refuse_a_link() {
+    local links
+    links=$({ find "${OUT}" -type l -exec echo link \; 2>/dev/null || true; } | wc -l)
+    if [[ "${links}" -gt 0 ]]; then
+        echo "${OUT} is a link or holds links ($((links)) in all), and --down would leave the files a link leads to. Put the files themselves there, or remove each link, and run this again." >&2
+        exit 2
+    fi
+}
+
 if [[ $# -eq 1 && "$1" == "--check" ]]; then
+    refuse_a_link
     if [[ ! -d "${OUT}/polaris-verify/site/polaris_verify_cli" || ! -d "${OUT}/checker/a-trusts-b" ]]; then
         echo "there are no files to check yet; run the demonstration first: bash $0 \"NAME OF A\" \"NAME OF B\"" >&2
         exit 2
@@ -93,17 +106,6 @@ if [[ $# -eq 1 && "$1" == "--check" ]]; then
     run_checker || exit $?
     exit 0
 fi
-
-# --down deletes out/ and what is in it. Of a link it would delete the link alone, and the keys and passwords it
-# leads to would stay, so neither --down nor a run goes on with a link in place of out/ or anywhere inside it.
-refuse_a_link() {
-    local found
-    found=$(find "${OUT}" -type l 2>/dev/null) || true
-    if [[ -n "${found}" ]]; then
-        echo "${found%%$'\n'*} is a link, and --down would leave the files it leads to. Put the files themselves there, or remove the link, and run this again." >&2
-        exit 2
-    fi
-}
 
 if [[ "${1:-}" == "--down" ]]; then
     refuse_a_link
@@ -127,40 +129,9 @@ need python3 "Python 3.9 or later"
 need curl "to wait for the two stacks"
 need openssl "to make each stack's internal certificates"
 
-# Both names, before anything is built: what an authority's database takes (1 to 200 characters, not all
-# blank), and no character that is not seen when it is printed (check.py holds the same rule and says what is
-# in it). The two may not look the same as the checker prints them: runs of spaces as one, 60 characters. An
-# accented letter and the same letter with a separate accent count as one; letters of two alphabets that
-# resemble each other do not.
-names_can_be_used() {
-    python3 - "${NAME_A}" "${NAME_B}" <<'EOF'
-import os
-import re
-import sys
-import unicodedata
-
-UNSEEN = (r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8"
-          r"\U00013441\U00013442\U00016fe4\U0001d159\U000e0000-\U000e0fff]")
-
-
-def unseen(character):
-    return unicodedata.category(character) in ("Cc", "Cf", "Cs", "Zl", "Zp") or re.match(UNSEEN, character) is not None
-
-
-both = [os.fsencode(name).decode("utf-8", "surrogateescape") for name in sys.argv[1:]]
-for which, name in zip(("first", "second"), both):
-    if not name.strip():
-        sys.exit("the %s name is blank; choose a name" % which)
-    for character in filter(unseen, name):
-        sys.exit("the %s name holds a character that is not seen (U+%04X); choose a name without it" % (which, ord(character)))
-    if len(name) > 200:
-        sys.exit("the %s name has %d characters; a name has at most 200" % (which, len(name)))
-first, second = (unicodedata.normalize("NFC", " ".join(name.split())[:60]) for name in both)
-if first == second:
-    sys.exit("the two names look the same in their first 60 characters; choose two different names")
-EOF
-}
-names_can_be_used || exit 2
+# Both names, before anything is built. The rule is the checker's own (`refusal` in check.py), with the 200
+# characters an authority's database takes.
+python3 "${HERE}/check.py" --names "${NAME_A}" "${NAME_B}" || exit 2
 refuse_a_link
 docker info >/dev/null 2>&1 || { echo "Docker is installed but not running; start it and run this again." >&2; exit 2; }
 if [[ -e "${OUT}" || -n "$(docker ps -aq --filter 'name=^two-auth-')" ]]; then

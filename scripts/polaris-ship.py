@@ -156,7 +156,7 @@ VERIFICATION = [
     (r"^lab/strategy/007/",
      ["python3 -m unittest lab/strategy/007/test_gate.py"],
      "the access gate moved (lab, record 007): its OIDC flow over the verifier"),
-    (r"^(lab/federation/two-authorities/|scripts/polaris-(host-lock|env|key-event)\.sh$)",
+    (r"^(lab/federation/two-authorities/|scripts/polaris-(host-lock|env|key-event|create-operator)\.sh$)",
      ["python3 -m unittest lab/federation/two-authorities/test_two_authorities.py"],
      "the two-authority demonstration (lab), or a script it is built on, moved"),
     (r"^lab/interop/eudi-dev/",
