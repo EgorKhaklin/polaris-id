@@ -22,14 +22,17 @@ worthless if the only thing holding them up is policy. They have to be
 enforced where they cannot be talked around: in the schema, in the
 triggers, in the partial unique indexes, in the CHECK constraints.
 
-Polaris is the claim made concrete. The ten constitutional invariants
-(C1-C10 in `MISSION.md`) are each enforced at the database level, not
-the policy level. The Vocation (anti-coercion) sits above them: changes
-toward surveillance, centralized aggregation, or unbounded retention are
-refused on sight. The schema does what identity-token schemas do
-(tokens, individuals, agencies, signatures, audit trails, revocations),
-but the security boundary is the database, and the invariants are
-machine-checked by `polaris_checks/` before any change ships.
+Polaris is the claim made concrete. Of the ten constraints (C1-C10 in
+`MISSION.md`), C1, C2, C3, C7 and C10 live in the database schema. C6 is
+enforced by the application together with the C2 CHECK constraint. C4 is
+one atomic statement in the application, C5 a response header, C8 caps in
+the Atlas routes, and C9 the threaded tests. The Vocation (anti-coercion)
+sits above all ten: changes toward surveillance, centralized aggregation,
+or unbounded retention are refused on sight. The schema does what
+identity-token schemas do (tokens, individuals, agencies, signatures,
+audit trails, revocations), but the security boundary is the database,
+and the invariants are machine-checked by `polaris_checks/` before any
+change ships.
 
 The strong form of the thesis: **a reference implementation can make its
 own constraints legible enough that a stranger can read the repository
@@ -79,10 +82,11 @@ claim is retired rather than left open.
 
 Honestly, the standing evidence is internal and limited:
 
-- **The invariants are enforced where it matters.** C1-C10 live in the
-  schema and triggers (`polaris_sql/`), and `polaris_checks/` gates CI
-  on them with tested detection correctness. This is evidence that the
-  primitives are real, not that a stranger can read them cold.
+- **The invariants are enforced where it matters.** Each of C1-C10 is
+  enforced where `MISSION.md` places it, in the schema wherever the schema
+  can hold it, and `polaris_checks/` gates CI on them with tested
+  detection correctness. This is evidence that the primitives are real,
+  not that a stranger can read them cold.
 - **A self-evaluation walkthrough** found intervention points where
   session context filled gaps the docs did not. A walkthrough by the
   person who built the system is not a cold read; it is self-evaluation

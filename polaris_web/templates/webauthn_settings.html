@@ -9,16 +9,26 @@
         {% if deadline_days < 0 %}
             <div class="callout callout-error">
                 <strong>Enrollment deadline passed.</strong>
-                After your next logout, you will need a second-admin
-                emergency-login or a printed recovery code to authenticate
-                until you enroll a credential here.
+                Enroll a credential here before you log out.
+                {% if current_role == 'admin' %}
+                Without one, your next login needs a second admin or a
+                printed recovery code.
+                {% else %}
+                Without one, your next login needs a new deadline, which an
+                admin sets.
+                {% endif %}
             </div>
         {% elif deadline_days <= 7 %}
             <div class="callout callout-warning">
                 <strong>{{ deadline_days }} day(s) remaining</strong>
                 to enroll a WebAuthn credential. After the deadline, login
-                will require either an enrolled credential or operator
-                recovery (printed code or second-admin pairing).
+                requires an enrolled credential.
+                {% if current_role == 'admin' %}
+                Without one, a second admin or a printed recovery code is the
+                way back.
+                {% else %}
+                Without one, an admin has to set a new deadline.
+                {% endif %}
             </div>
         {% else %}
             <div class="callout callout-info">
@@ -110,8 +120,8 @@
         <li><strong>admin</strong> role: WebAuthn is <em>required</em>
             (after the enrollment deadline).</li>
         <li><strong>operator</strong> role: WebAuthn is <em>optional</em>
-            but strongly encouraged. If you enroll a credential, future
-            logins will require it.</li>
+            until a deadline is set for the account; after it, required. If
+            you enroll a credential, future logins will require it.</li>
         <li><strong>auditor</strong> role: WebAuthn is <em>not required</em>
             (read-only role; lower-blast-radius surface).</li>
     </ul>

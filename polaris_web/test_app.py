@@ -2543,6 +2543,28 @@ class AgencyCRUDTests(PolarisTestCase):
         self.assertEqual(r.status_code, 200)
         self.assertHTML(r, 'First National Bank (revised)', 'is updated')
 
+    def test_an_edit_that_widens_an_authority_records_who_and_why(self):
+        """The form asks why an authority's level, jurisdiction or type is changing. The change
+        goes through with that reason, and AgencyEvent holds it beside the account."""
+        why = 'The council moved this office to the state registry in December.'
+        read = "SELECT name, agency_type, jurisdiction, authorization_level FROM Agency WHERE agency_id = 5"
+        was = dict(_sql(read, fetch='one'))
+        for field, value in (('authorization_level', was['authorization_level'] + 1),
+                             ('jurisdiction', 'US-PA'), ('agency_type', 'STATE')):
+            with self.subTest(field=field):
+                form = {k: str(v) for k, v in dict(was, **{field: value}).items()}
+                r = self._post('/agencies/5/edit', data=form, follow_redirects=True)
+                self.assertHTML(r, 'needs a justification of at least 20 characters')
+                self.assertEqual(dict(_sql(read, fetch='one')), was, 'refused without a reason')
+                r = self._post('/agencies/5/edit', data=dict(form, justification=why), follow_redirects=True)
+                self.assertHTML(r, 'is updated')
+                was = dict(_sql(read, fetch='one'))
+                self.assertEqual(was[field], value)
+                event = _sql("SELECT field, new_value, actor, justification FROM AgencyEvent "
+                             "WHERE agency_id = 5 ORDER BY event_id DESC LIMIT 1", fetch='one')
+                self.assertEqual(dict(event), {'field': field, 'new_value': str(value), 'actor': 'admin',
+                                               'justification': why})
+
 
 # ============================================================================
 # TOKEN TESTS
@@ -17757,6 +17779,9 @@ class WebAuthnCeremonyTests(PolarisTestCase):
                                         'password': TEST_PASSWORDS['admin']})
         self.assertEqual(r.status_code, 401,
                          'a correct password past the deadline, with no credential, is refused')
+        page = r.get_data(as_text=True)
+        self.assertIn('polaris-recover-admin.sh', page, 'the refusal names the way back for this role')
+        self.assertNotIn('Ask an admin to set a new deadline', page)
         self.assertEqual(client.get('/dashboard').status_code, 302,
                          'a refused login must not leave a usable session')
         # The fixture signed in during setUp, so the audit trail already carries a
@@ -17764,6 +17789,61 @@ class WebAuthnCeremonyTests(PolarisTestCase):
         events = _audit_events('admin')
         self.assertEqual(events[-1], 'LOGIN_FAILED',
                          'the refused attempt must be recorded as a failure: %r' % (events[-3:],))
+
+    def test_an_operator_past_the_enrollment_deadline_with_no_credential_cannot_log_in(self):
+        """The same refusal for the operator role: a deadline set for an operator is enforced at
+        the password login, as it is for an admin."""
+        _sql("UPDATE AppUser SET webauthn_required_after = CURRENT_TIMESTAMP - INTERVAL '1 day' "
+             "WHERE username = 'operator'", fetch='none')
+        # Moving a deadline FURTHER AWAY needs a recorded justification; the trigger that
+        # says so is a control, and a test tearing down after itself is not exempt from it.
+        self.addCleanup(lambda: _sql(
+            "SELECT set_config('polaris.justification', "
+            "'test teardown: restores the deadline this test moved into the past', true); "
+            "UPDATE AppUser SET webauthn_required_after = NULL WHERE username = 'operator'",
+            fetch='none'))
+        self.assertIsNone(
+            _sql("SELECT 1 AS x FROM OperatorWebauthnCredential c JOIN AppUser u USING (user_id) "
+                 "WHERE u.username = 'operator'", fetch='one'),
+            'this test measures the no-credential case; a credential on file makes it vacuous')
+
+        # A FRESH client: the fixture's own client is already signed in from setUp, so
+        # asking it for a page would report that earlier session, not this refusal.
+        client = flask_app.app.test_client()
+        r = client.post('/login', data={'username': 'operator',
+                                        'password': TEST_PASSWORDS['operator']})
+        self.assertEqual(r.status_code, 401,
+                         'a correct password past the deadline, with no credential, is refused')
+        page = r.get_data(as_text=True)
+        self.assertIn('Ask an admin to set a new deadline', page, 'the refusal names the way back for this role')
+        self.assertNotIn('polaris-recover-admin.sh', page)
+        self.assertEqual(client.get('/dashboard').status_code, 302,
+                         'a refused login must not leave a usable session')
+        # The fixture signed in during setUp, so the audit trail already carries a
+        # LOGIN_SUCCESS. What this refusal must produce is the LAST word being a failure.
+        events = _audit_events('operator')
+        self.assertEqual(events[-1], 'LOGIN_FAILED',
+                         'the refused attempt must be recorded as a failure: %r' % (events[-3:],))
+
+    def test_the_settings_page_names_the_way_back_of_each_role(self):
+        """Signed in when the deadline passes: an admin is told of a second admin or a printed
+        code, an operator of an admin who sets a new deadline."""
+        for role, said, unsaid in (('admin', 'a printed recovery code', 'needs a new deadline'),
+                                   ('operator', 'needs a new deadline', 'a printed recovery code')):
+            with self.subTest(role=role):
+                client = flask_app.app.test_client()
+                self.assertEqual(client.post('/login', data={
+                    'username': role, 'password': TEST_PASSWORDS[role]}).status_code, 302)
+                _sql("UPDATE AppUser SET webauthn_required_after = CURRENT_TIMESTAMP - INTERVAL '1 day' "
+                     "WHERE username = %s", (role,), fetch='none')
+                self.addCleanup(_sql, "SELECT set_config('polaris.justification', "
+                                      "'test teardown: clears the deadline this test set', true); "
+                                      "UPDATE AppUser SET webauthn_required_after = NULL WHERE username = %s",
+                                (role,), fetch='none')
+                page = ' '.join(client.get('/settings/webauthn').get_data(as_text=True).split())
+                self.assertIn(said, page)
+                self.assertNotIn(unsaid, page)
+                self.assertIn('until a deadline is set for the account; after it, required', page)
 
     def test_hardware_only_requests_cross_platform_attachment(self):
         os.environ['POLARIS_WEBAUTHN_HARDWARE_ONLY'] = '1'
@@ -22144,6 +22224,25 @@ class WebAuthnHeldOutTests(PolarisTestCase):
                         b"held-out-%d" % user_id).decode())
                     self.assertEqual(wa.webauthn_status_for_user(conn, user_id, role),
                                      "mfa_required")
+
+    def test_a_deadline_binds_every_role_the_script_sets_one_for(self):
+        """polaris-set-webauthn-deadline.sh sets a deadline for an admin or an operator, so the
+        date governs the sign-in of both. No deadline leaves the key optional, and the auditor
+        stays exempt."""
+        wa = self._wa()
+        both = {None: "not_required", 1: "grace_period", -1: "mfa_overdue"}
+        with self._conn() as conn:
+            for user_id, role, expected in ((1, "admin", both), (2, "operator", both),
+                                            (3, "auditor", dict.fromkeys(both, "not_required"))):
+                for days, status in expected.items():
+                    with self.subTest(role=role, days=days):
+                        with conn.cursor() as cur:
+                            cur.execute("SELECT set_config('polaris.justification', "
+                                        "'a test of the enrollment deadline, rolled back', true)")
+                            cur.execute("UPDATE AppUser SET webauthn_required_after = "
+                                        "now() + %s * interval '1 day' WHERE user_id = %s", (days, user_id))
+                        self.assertEqual(wa.webauthn_status_for_user(conn, user_id, role), status)
+                        conn.rollback()
 
     def test_a_user_who_vanished_mid_login_fails_safe(self):
         wa = self._wa()

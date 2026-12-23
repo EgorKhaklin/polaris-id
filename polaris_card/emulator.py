@@ -12,7 +12,7 @@ reader written against a comfortable method call has to be rewritten the day a c
 and a reader written against APDUs does not. The exchanges are published in
 polaris_card/vectors/apdu-exchanges.json for the same reason the card object's bytes are.
 
-THE PROPERTY THIS CLASS EXISTS TO HOLD is that a coercer learns nothing. Both PINs unlock.
+THE PROPERTY THIS CLASS EXISTS TO HOLD is that the PIN check treats both PINs alike. Both unlock.
 They return the same status word, take the same path, and move the retry counter the same way.
 The retry counter is the subtle one: a duress PIN that failed to reset it would announce
 itself on the next wrong attempt, so the counter is reset identically and the comparison is
@@ -526,7 +526,7 @@ def new_software_token(*, token_value="POLARIS-EMULATOR-0001", issuing_authority
         A secure element returns a fixed-length ECDSA signature; DER is something host
         software wraps around it. Emitting DER here would be unfaithful to the part AND would
         make the response length vary by a byte or two per signature, which turns "a duress
-        presentation is indistinguishable" from an exact statement into a statistical one. It
+        answer has the length of a normal one" from an exact statement into a statistical one. It
         is exact: every response is the same length, always."""
         import hashlib
         digest = hashlib.sha256(body).digest()

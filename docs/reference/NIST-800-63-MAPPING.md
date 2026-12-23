@@ -69,7 +69,7 @@ guide describes how a wallet-held credential can serve as identity evidence.
 | The proofing record is append-only | MET | `schema:trg_enrollment_proofing_append_only` |
 | Minimisation: the record cannot reconstruct the applicant's documents | MET | `check:enrollment_proofing` |
 | Address confirmation to a validated address | GAP | Not built. Polaris records no address at all, deliberately, so the notice-to-address step 800-63A describes has nowhere to send to. An authority that requires it performs it outside this tree and records the resulting evidence strength. |
-| Trusted referee and enrollment-code flows for applicants who cannot present evidence themselves | GAP | `ENROLLMENT_CODE` exists as a verification method; the surrounding process, its supervision and its own evidence rules are not built. This is the accessibility half of proofing and its absence excludes exactly the people most likely to need it. |
+| Trusted referee and enrollment-code flows for applicants who cannot present evidence themselves | PARTIAL | The records and their limits are built for both: a referee's vouching (`check:trusted_referee`, `drill:scripts/polaris-referee-drill.py`) and the enrollment code's lifecycle (`check:enrollment_code`, `drill:scripts/polaris-enrollment-proofing-drill.py`). The process around them is not built, and supervising the referee is the authority's. |
 | The kiosk itself: a locked-down browser, supervision, physical siting | GAP | Roadmap P4.4, still open. The record and the derivation shipped; the station did not. |
 | Fraud, duplicate-enrollment and identity-resolution checks | PARTIAL | C3's one-active-credential-per-person partial unique index (`check:one_active_token_index`) prevents a duplicate active credential; it does not detect one person enrolling as two identities, which is a different problem needing data this tree does not hold. |
 
@@ -104,7 +104,7 @@ requirement above. The design anticipates AAL3; the claim waits on certification
 
 | Requirement | Verdict | Evidence |
 |---|---|---|
-| Multi-factor with a phishing-resistant second factor (WebAuthn) | PARTIAL | Built and enforced (`test:polaris_web/test_app.py::WebAuthnCeremonyTests`), but not by default: the factor is required for an account that has enrolled a key or has `AppUser.webauthn_required_after` set, and no provisioning path sets that deadline, so a new admin signs in with a password alone until an operator sets one. Operators are optional and auditors exempt unless they enrol. Whether admin MFA is mandatory is an operator decision (webauthn_auth.py, docs/PRODUCTION-READINESS.md). |
+| Multi-factor with a phishing-resistant second factor (WebAuthn) | PARTIAL | Built and enforced (`test:polaris_web/test_app.py::WebAuthnCeremonyTests`), but not from the first sign-in: an account that has enrolled a key must use it, and an admin or operator with no key is refused once the account's deadline has passed (`AppUser.webauthn_required_after`). Until then a password alone signs in. Both provisioning commands give a new admin a deadline 30 days out (`check:admin_mfa_deadline`); an operator has one when it is set. Auditors are asked for the factor only when they have enrolled a key. The schema owner can move or clear a deadline (webauthn_auth.py, docs/PRODUCTION-READINESS.md). |
 | Hardware-only authenticators enforceable by policy | MET | `test:polaris_web/test_app.py::WebAuthnCredentialLookupTests` |
 | Failed-attempt throttling that cannot be raced | MET | `check:c4_atomic_failed_login` |
 | Rate limiting on the authentication endpoint | MET | `test:polaris_web/test_app.py::F03_RateLimitingTests` |
@@ -112,7 +112,7 @@ requirement above. The design anticipates AAL3; the claim waits on certification
 | Session binding, idle and absolute timeouts, a server-side registry | MET | `check:session_origin_hardening` |
 | Per-role network policy | MET | `test:polaris_web/test_app.py::NetworkPolicyTests` |
 
-**Highest operator AAL claimed: none by default.** A deployment that sets a WebAuthn deadline for every admin and operator account has the mechanism AAL2 asks for; the tree does not set one for it.
+**Highest operator AAL claimed: none by default.** A deployment in which every admin and operator account has enrolled a key, or has a deadline that has passed, has the mechanism AAL2 asks for; the tree sets a deadline for a new admin only.
 
 ## FAL, federation assurance
 
@@ -149,7 +149,7 @@ guides the risk assessment for a deployment.
 Every "MET" is a statement about this tree, checked in CI. A deployment gets a property by
 deploying and operating its mechanism (it does not inherit them), and the controls that depend
 on an authority's process (proofing sessions, referee flows, key ceremonies) are the
-authority's. **Six** rows above are GAP or EXTERNAL; the drill counts them and prints the
+authority's. **Five** rows above are GAP or EXTERNAL; the drill counts them and prints the
 number, so it cannot drift without the count changing.
 
 ## Proven by

@@ -20,12 +20,12 @@
 #   - to lower an existing deadline below 7 days remaining
 #     (operator-protection invariant)
 #
-# Writes an audit row: WEBAUTHN_DEADLINE_SET
-# (by=$ADMIN target=$TARGET deadline=$DEADLINE)
+# The change, its reason and the admin named by --by are recorded in AppUserEvent, by the
+# trigger on AppUser.
 #
 # Usage:
-#   ./scripts/polaris-set-webauthn-deadline.sh --username NAME [options]
-#   ./scripts/polaris-set-webauthn-deadline.sh --all-admins --days N
+#   ./scripts/polaris-set-webauthn-deadline.sh --username NAME --reason "..." [options]
+#   ./scripts/polaris-set-webauthn-deadline.sh --all-admins --days N --reason "..."
 #
 # Options:
 #   --username NAME           Target a single admin/operator by username
@@ -38,14 +38,18 @@
 #                             Audit row records this as a sensitive event.
 #   --force                   Override safety checks (still refuses past deadline)
 #   --dry-run                 Show what would change; make no changes
+#   --reason TEXT             Why, at least 20 characters. Required for a change;
+#                             recorded with it.
 #   --by USER                 Username of the admin running this script
 #                             (recorded in audit). Defaults to $USER.
 #
 # Examples:
-#   ./scripts/polaris-set-webauthn-deadline.sh --username admin --days 30
-#   ./scripts/polaris-set-webauthn-deadline.sh --all-admins --days 60
+#   REASON="WebAuthn rollout: every admin enrolls a hardware key"
+#   ./scripts/polaris-set-webauthn-deadline.sh --username admin --days 30 --reason "$REASON"
+#   ./scripts/polaris-set-webauthn-deadline.sh --all-admins --days 60 --reason "$REASON"
 #   ./scripts/polaris-set-webauthn-deadline.sh --username admin --days 30 --dry-run
-#   ./scripts/polaris-set-webauthn-deadline.sh --username admin --clear --force-clear
+#   ./scripts/polaris-set-webauthn-deadline.sh --username admin --clear --force-clear \
+#       --reason "lost key, no second admin and no recovery code bound"
 #
 # Exit codes:
 #   0  success
@@ -60,7 +64,7 @@
 #
 # Related:
 #   - polaris_web/webauthn_auth.py (the enforcement code)
-#   - polaris_web/app.py:495-575 (the login flow gate)
+#   - polaris_web/auth_routes.py (the login flow gate)
 #   - scripts/polaris-recover-admin.sh (recovery flow for locked-out admins)
 #   - scripts/polaris-generate-recovery-code.sh (printed recovery codes)
 #   - docs/operator/WEBAUTHN-ROLLOUT.md (the operator runbook)
@@ -102,7 +106,7 @@ DB_HOST="${POLARIS_DB_HOST:-localhost}"
 MIN_SAFE_DAYS=7
 
 usage() {
-    sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^#   9 /p' "$0" | sed 's/^# \{0,1\}//'
     exit "${EXIT_USAGE}"
 }
 

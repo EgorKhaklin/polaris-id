@@ -252,18 +252,18 @@ SELECT event_timestamp, event_type, username, detail
     OR event_type = 'EMERGENCY_PASSWORD_LOGIN_AUTHORIZED'
  ORDER BY event_timestamp DESC LIMIT 20;
 
--- Enrolled credentials per admin
-SELECT u.username, count(c.credential_id) AS credentials
+-- Enrolled credentials per admin and operator
+SELECT u.username, u.role, count(c.credential_id) AS credentials
   FROM AppUser u
   LEFT JOIN OperatorWebauthnCredential c ON c.user_id = u.user_id
- WHERE u.role = 'admin' AND u.is_active = TRUE
- GROUP BY u.username
+ WHERE u.role IN ('admin', 'operator') AND u.is_active = TRUE
+ GROUP BY u.username, u.role
  ORDER BY u.username;
 
--- Admins approaching their enrollment deadline (next 7 days)
-SELECT username, webauthn_required_after
+-- Accounts approaching their enrollment deadline (next 7 days)
+SELECT username, role, webauthn_required_after
   FROM AppUser
- WHERE role = 'admin'
+ WHERE role IN ('admin', 'operator')
    AND webauthn_required_after IS NOT NULL
    AND webauthn_required_after > now()
    AND webauthn_required_after < now() + interval '7 days'
@@ -1489,8 +1489,8 @@ the app itself is down (see [DR.md](DR.md), section 4.1).
      python3 -m unittest test_check_constraints
    ```
 
-   Each C1-C10 invariant should pass. Any failure means the schema has been
-   modified.
+   Every test should pass. A failure means a constraint the suite tests is
+   not in force in this schema.
 
 3. **Check append-only triggers:**
 

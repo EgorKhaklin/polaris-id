@@ -5,9 +5,9 @@ structured the way they are, rather than what they say. **Job:** hold the
 records that justify the constitution's shape, including the two that are
 proofs rather than prose.
 
-[MISSION.md](../MISSION.md) states the constraints and the vocation above them;
-[polaris_checks/](../polaris_checks/README.md) is where they are enforced
-mechanically. The design records for individual mechanisms are in
+[MISSION.md](../MISSION.md) states the constraints, where each is enforced, and
+the vocation above them; [polaris_checks/](../polaris_checks/README.md) checks
+that enforcement mechanically. The design records for individual mechanisms are in
 [docs/design/](../docs/design/README.md). What is here is narrower: the
 reasoning about the constraint set itself.
 

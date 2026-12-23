@@ -19,7 +19,7 @@ module, and a file with that name shadows it for any process that puts this dire
 `sys.path`.
 
 The card emits a **fixed-length raw `r||s` signature**, never DER. That is what a secure
-element returns, and it is what makes "a duress presentation is indistinguishable" an exact
+element returns, and it is what makes "a duress answer has the length of a normal one" an exact
 statement rather than one you can only sample for: a DER signature's length varies per
 signature, a fixed-length one does not vary at all. Readers wrap to DER on their own side
 (`emulator.der_from_raw`).

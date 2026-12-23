@@ -26,8 +26,8 @@ What it establishes:
   either would hand the scheme to whoever breaks P-256 first, which is the entire reason the
   card carries two signatures.
 
-  AND THE COERCER LEARNS NOTHING FROM THE CARD. The duress key never appears in the object,
-  and a duress response is byte-indistinguishable in shape from a normal one. The drill
+  AND THE DURESS KEY IS NOT ON THE CARD TO READ. The duress key never appears in the object,
+  and a duress response has the shape of a normal one. The drill
   asserts both, because "the duress feature is invisible" is a claim about bytes.
 
 Run: python3 scripts/polaris-card-profile-drill.py
@@ -186,7 +186,7 @@ def main():
          cp.verify_card(blob, verify_classical=verify_p256(issuer),
                         require_pq=True)["authentic"], False)
 
-    # THE COERCER LEARNS NOTHING FROM THE CARD.
+    # THE DURESS SLOT: the card object does not carry its key, and its response has the normal length.
     normal_secret, duress_secret = os.urandom(32), os.urandom(32)
     blob_hex = blob.hex()
     _row("the duress key does not appear in the card object anywhere",
@@ -206,7 +206,7 @@ def main():
     b = cp.pairwise_handle(normal_secret, "reader-b")
     _row("one reader recognises the same card twice",
          a == cp.pairwise_handle(normal_secret, "reader-a"), True)
-    _row("...and two readers cannot tell they saw the same card", a == b, False)
+    _row("...and two readers get different handles from the same card", a == b, False)
 
     # THE PUBLISHED VECTORS are what an implementer who is not running this code matches.
     vpath = os.path.join(ROOT, "polaris_card", "vectors", "card-objects.json")
@@ -243,9 +243,9 @@ def main():
             print("PARTIAL: the classical half holds -- a card object verifies only under the "
                   "authority that issued it, no single-field edit and no flipped wire byte "
                   "survives the signature, the duress key appears nowhere in the object, a "
-                  "duress response has the same shape as a normal one, two readers cannot tell "
-                  "they saw the same card, and the published vectors still describe this "
-                  "encoder.")
+                  "duress response has the same shape as a normal one, two readers with different scopes get "
+                  "different handles from the same card, and the published vectors still "
+                  "describe this encoder.")
             print("\n  NOT EXERCISED: every claim about the TRANSITIONAL card. Whether a valid "
                   "signature under one algorithm rescues a forged one under the other, in "
                   "either direction, needs both legs, and liboqs is not installed here. CI runs "
@@ -260,8 +260,8 @@ def main():
               "post-quantum refuses today's silicon by policy rather than by format, which is "
               "what lets one population hold both while the fleet turns over. The duress key "
               "appears nowhere in the object and a duress response has the same shape as a "
-              "normal one, so the card tells a coercer nothing. Two readers cannot tell they "
-              "saw the same card. And the published vectors still describe this encoder, which "
+              "normal one. Two readers with different scopes get different handles from the same card. "
+              "And the published vectors still describe this encoder, which "
               "is the only thing an implementer who is not running this code can check.")
         return 0
     print("FAIL: at least one case did not hold", file=sys.stderr)

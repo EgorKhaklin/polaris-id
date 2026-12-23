@@ -20,7 +20,7 @@ body:
     id: alignment
     attributes:
       label: Constraint and vocation alignment
-      description: Which of C1 to C10 (MISSION.md) the change touches, how each stays enforced at the database level, and how the change advances anti-coercion or at least does not move toward surveillance, aggregation or unbounded retention.
+      description: Which of C1 to C10 (MISSION.md) the change touches, how each stays enforced where MISSION.md places it, and how the change advances anti-coercion or at least does not move toward surveillance, aggregation or unbounded retention.
     validations:
       required: true
   - type: textarea

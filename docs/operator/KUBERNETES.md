@@ -38,8 +38,8 @@ are read from the `kubernetes` Endpoints at install time; set
 - Kubernetes 1.29+ with a CNI that **enforces** NetworkPolicy (Calico, Cilium,
   Antrea, most managed clusters). kind's default kindnet does not; the drill
   installs Calico.
-- A default StorageClass (five PVCs: data and a pgBackRest repo per postgres
-  member, redis).
+- A default StorageClass (four PVCs: data and a pgBackRest repo for each of the
+  two postgres members; `edge.tls=acme` adds one for the edge). Redis has none.
 - Permission to create a Role and RoleBinding in the namespace: Patroni
   keeps the lease in Endpoints and a ConfigMap and labels its own pod, and
   the chart grants exactly those verbs to the postgres ServiceAccount.
@@ -225,5 +225,6 @@ lease after 21 s, the pool's query cancelled at the 15 s `query_timeout` so a
 15.8 s write outage, the thawed leader demoted and streaming again 6 s
 later), a planned switchover (3.5 s), and every acknowledged insert present
 on the leader afterwards; local reference run at v9.244, the ceilings 60 s,
-60 s and 30 s. Measured on single-node kind with `tls: internal`; multi-node
-placement and ACME are operator-environment concerns.
+60 s and 30 s. Measured on single-node kind with `tls: internal`. The
+zone-loss drill above (*Failure domains*) runs the chart across three simulated
+zones. CI renders `edge.tls=acme` and orders no certificate with it.
