@@ -4178,6 +4178,11 @@ jobs:
       # last test removes each rule in a copy and requires the rule's own test to fail.
       - name: The holder's photo (lab/strategy/030), asked for separately and drawn under a rule
         run: python -m unittest lab/strategy/030/test_030.py
+      # lab/federation/two-authorities: the checker on files the test signs itself, and the whole script
+      # with stand-ins for Docker and the operator scripts. Lab code, run here so that its tests stay
+      # true as polaris-verify and the operator scripts move under it.
+      - name: Two authorities and a checker (lab/federation), one credential accepted and six refused
+        run: python -m unittest lab/federation/two-authorities/test_two_authorities.py
       # lab/interop/eudi-dev/capture: one presentation the eudi-dev wallet built, kept as files
       # with the clock frozen at the capture. Verified offline against this package, with a
       # flipped byte in each signature refused.

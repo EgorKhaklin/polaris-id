@@ -172,7 +172,8 @@ print(json.dumps(pqc_signing.generate_keypair()))'
     if python3 -c "import oqs" >/dev/null 2>&1; then
         json=$(POLARIS_SYS_PATH="${POLARIS_ROOT}/polaris_web" python3 -c "import sys, os; sys.path.insert(0, os.environ['POLARIS_SYS_PATH']); ${gen_py}" 2>/dev/null || true)
     elif command -v docker >/dev/null 2>&1 && docker image inspect polaris-app:prod >/dev/null 2>&1; then
-        json=$(docker run --rm polaris-app:prod python -c "${gen_py}" 2>/dev/null || true)
+        # With the log driver `none` this script is the only reader of what the container prints.
+        json=$(docker run --rm --log-driver none polaris-app:prod python -c "${gen_py}" 2>/dev/null || true)
     fi
     if [[ -z "${json}" ]]; then
         echo "  ! ${name}  (NOT generated — needs liboqs locally OR the built polaris-app:prod image)"

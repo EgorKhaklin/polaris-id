@@ -501,6 +501,8 @@ REVIEWED_MENTIONS = {
     ("packages/polaris-oid4vp/test_cli.py", "README.md"):
         "pathlib.Path(__file__).with_name(\"README.md\"): the package's own README beside the test, "
         "which is not on the allowlist",
+    ("lab/federation/two-authorities/test_two_authorities.py", "README.md"):
+        "(HERE / \"README.md\"): the demonstration's own README beside the test, which is not on the allowlist",
 }
 #: The same, for the site measurement alone (2026-11-17): mentions of SITE_SHIP_FILES in code a
 #: site-skipped job may run, each read by hand and found to open neither file of this tree. The
