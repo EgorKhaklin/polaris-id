@@ -18891,7 +18891,7 @@ def test_verifier_device_check_discriminates(tmp_path):
              "a REVOKED credential is refused even with a valid signature\n"
              "possession alone is NOT acceptance\n"
              "...while a handle-only read stays PAIRWISE\n"
-             "two devices cannot tell they saw the same card\n"
+             "two devices get different handles from the same card\n"
              "...but a POST-QUANTUM card object does NOT, at any QR version\n")
     DOC = ("Possession alone is not acceptance. The QR path cannot carry a post-quantum card\n"
            "object. A device that checks authorization offline learns the stable credential\n"
@@ -18975,7 +18975,7 @@ def test_verifier_device_check_discriminates(tmp_path):
                    "a REVOKED credential is refused even with a valid signature",
                    "possession alone is NOT acceptance",
                    "...while a handle-only read stays PAIRWISE",
-                   "two devices cannot tell they saw the same card",
+                   "two devices get different handles from the same card",
                    "...but a POST-QUANTUM card object does NOT, at any QR version"):
         write({'scripts/polaris-verifier-device-drill.py': DRILL.replace(needle + "\n", "")})
         assert checks.check_verifier_device(tmp_path)[0].level == "FAIL", \
@@ -19310,7 +19310,7 @@ def test_card_profile_check_discriminates(tmp_path):
     DRILL = ("...and is REFUSED under another authority's key\n"
              "no single-field edit survives the issuer signature\n"
              "a good classical signature does NOT rescue a bad post-quantum one\n"
-             "...and two readers cannot tell they saw the same card\n"
+             "...and two readers get different handles from the same card\n"
              "the duress key does not appear in the card object anywhere\n")
     DOC = ("An offline verifier cannot raise a duress alarm. A card cannot prove offline\n"
            "that it is the current one. Unlinkable proof of membership needs the holder's\n"
@@ -19405,7 +19405,7 @@ def test_card_profile_check_discriminates(tmp_path):
     for needle in ("...and is REFUSED under another authority's key",
                    "no single-field edit survives the issuer signature",
                    "a good classical signature does NOT rescue a bad post-quantum one",
-                   "...and two readers cannot tell they saw the same card",
+                   "...and two readers get different handles from the same card",
                    "the duress key does not appear in the card object anywhere"):
         write({'scripts/polaris-card-profile-drill.py': DRILL.replace(needle + "\n", "")})
         assert checks.check_card_profile(tmp_path)[0].level == "FAIL", \

@@ -46,8 +46,8 @@ service against the exchange rather than an attack on it.
 to a credential. So a device that checks authorization offline **learns the stable credential
 identifier**, and two such devices can tell they saw the same person.
 
-The card's key mode gives a per-verifier pairwise handle and gives up nothing. But nothing
-binds that handle to a status assertion, so a device using key mode alone cannot check
+The card's key mode gives a per-verifier pairwise handle and no credential identifier. But
+nothing binds that handle to a status assertion, so a device using key mode alone cannot check
 authorization offline at all.
 
 That is a property of the protocol, not of any device, and pretending otherwise would let
@@ -56,7 +56,7 @@ verdict carries `linkability`:
 
 | Value | Meaning |
 |---|---|
-| `pairwise` | The device learned a handle scoped to itself and nothing more. |
+| `pairwise` | The device learned a handle scoped to itself, and no credential identifier. |
 | `credential-linkable` | The device learned a stable credential identifier. |
 | `unknown` | Nothing was established. |
 
@@ -99,8 +99,8 @@ classical-only card. That is a hard constraint with a number behind it, not a pr
 
 ## 5. Scope
 
-- **It does not interpret a PIN.** Both correct PINs answer `9000` and the device cannot tell
-  them apart, which is the design ([card-profile.md](card-profile.md) §4). The duress signal is
+- **It does not interpret a PIN.** Both correct PINs answer `9000`, which is the design
+  ([card-profile.md](card-profile.md) §4). The duress signal is
   raised by the authority, which holds both slot public keys, on the online path only.
 - **It does not re-implement verification.** The card object goes to the profile's own verifier
   and the status assertion to the detached one. A second implementation of a decision that
@@ -114,5 +114,5 @@ classical-only card. That is a hard constraint with a number behind it, not a pr
 `scripts/polaris-verifier-device-drill.py` on every push: the accepting case under a real
 ML-DSA status assertion, a replay to the same device, a relay to another, a revoked credential,
 an expired window, an over-wide window, a tampered card object, possession without
-authorization, the reported linkability of every mode, two devices failing to correlate one
-card, the QR round trip, and the capacity numbers above. `check_verifier_device` pins them.
+authorization, the reported linkability of every mode, two devices with different scopes getting
+different handles from one card, the QR round trip, and the capacity numbers above. `check_verifier_device` pins them.

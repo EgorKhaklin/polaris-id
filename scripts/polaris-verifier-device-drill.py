@@ -20,7 +20,7 @@ its own challenges refuses that, so the drill replays one and requires the refus
 THE TENSION THIS ROW FOUND. A P3.6 status assertion signs the token_value in the clear, so an
 offline device that checks authorization LEARNS THE STABLE IDENTIFIER and can correlate its
 sightings with any other device holding one. The card's key mode gives a per-verifier handle
-and gives up nothing, but nothing binds that handle to a status assertion. The device therefore
+and no credential identifier, but nothing binds that handle to a status assertion. The device therefore
 reports `linkability` on every verdict, and this drill asserts the reported value rather than
 letting "offline verification" quietly also mean "and everyone who does it can link you".
 
@@ -223,7 +223,7 @@ def main():
     # Two devices, one card, two handles.
     a = device.read_nfc(card, "1234", want_card_object=False)["handle"]
     b = other.read_nfc(card, "1234", want_card_object=False)["handle"]
-    _row("two devices cannot tell they saw the same card", a == b, False)
+    _row("two devices get different handles from the same card", a == b, False)
 
     # --- QR ---------------------------------------------------------------
     qr_device = vd.VerifierDevice("kiosk-2", max_window_seconds=300)
@@ -278,7 +278,7 @@ def main():
               "the second time. Revoked, stale, and over-wide windows are all refused, and "
               "possession alone is not acceptance, because a card revoked this morning still "
               "signs. The device reports what it learned about the holder every time: a "
-              "handle-only read stays pairwise and two devices cannot tell they saw the same "
+              "handle-only read stays pairwise and two devices with different scopes get different handles from the same "
               "card, while any read that checks authorization becomes credential-linkable, "
               "because a P3.6 status assertion names the token value in the clear. And the QR "
               "path carries a presentation and a classical card object but CANNOT carry a "

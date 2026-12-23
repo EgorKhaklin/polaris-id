@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Egor Khaklin and the Polaris contributors
-"""polaris-duress-timing-drill.py - indistinguishability at the physical layer (roadmap P4.7).
+"""polaris-duress-timing-drill.py - how long the card takes under a duress PIN (roadmap P4.7).
 
 The card's duress mechanism is asserted elsewhere at the level of BYTES: same commands, same
 status words, same response length. That is necessary and it is not sufficient. A coercer at
@@ -20,8 +20,8 @@ So this drill measures. Three questions, each of which is a way the holder gets 
   one. That is worse than a slow duress path, because it endangers the holders who did NOT opt
   in as a way of endangering the ones who did.
 
-  AND DOES THE WHOLE PRESENTATION DIFFER? Not just the PIN check: verify, then sign, as the
-  reader drives it.
+  AND DO THE COMMANDS AROUND THE PIN DIFFER? The PIN check and then the signing request, one after
+  the other. The request is refused under either PIN here, so no signature is timed.
 
 A right PIN and a wrong one DO differ in time, by a hundred nanoseconds or so, and that is
 measured and reported rather than asserted away. It is not a leak: the status word already
@@ -118,7 +118,7 @@ def main():
               file=sys.stderr)
         return 3
 
-    print("indistinguishability at the physical layer")
+    print("how long the card takes under a duress PIN")
     print()
     print("  %-58s %-14s %-14s %s" % ("case", "got", "expected", "ok"))
 
@@ -182,7 +182,8 @@ def main():
           "enrolled vs not",
           "a card WITH a duress PIN costs no observable time over one without")
 
-    # 3. THE WHOLE PRESENTATION, as the reader drives it.
+    # 3. THE COMMANDS AROUND THE PIN. The signing request is answered 6A80 under either PIN here, so
+    #    what is timed is the sequence of commands, not a signature.
     def presentation_timings(pin):
         token, _ = em.new_blank_token()
         token.transmit(em.select())
@@ -199,8 +200,8 @@ def main():
         return timed(one, max(SAMPLES // 2, 50))
 
     trial(lambda: presentation_timings("1234"), lambda: presentation_timings("9999"),
-          "whole presentation",
-          "a whole duress presentation costs no observable time either")
+          "command sequence",
+          "the commands around a duress PIN cost no observable time either")
 
     # 4. A WRONG PIN AGAINST A CORRECT ONE. Measured and REPORTED, not asserted, because this
     #    difference is not a leak: the status word already says which it was (0x9000 against
@@ -246,11 +247,11 @@ def main():
               "have printed its summary regardless.", file=sys.stderr)
         return 1
     if _ok_all:
-        print("OK: the duress path is indistinguishable at the physical layer as well as at "
-              "the byte level. A duress PIN takes no longer than the normal one; a whole "
-              "duress presentation takes no longer than an ordinary one; a wrong PIN takes no "
-              "longer than a right one; and, the sharp case, a card whose holder enrolled a "
-              "duress PIN is not distinguishable from one whose holder did not, because the "
+        print("OK: the duress path has the timing of the normal one, within the limit this "
+              "drill sets. A duress PIN takes no longer than the normal one; the "
+              "commands around it take no longer either; "
+              "and, the sharp case, a card whose holder enrolled a "
+              "duress PIN takes no longer than one whose holder did not, because the "
               "card always holds a duress comparand and always compares against it. A right "
               "PIN and a wrong one do differ, which is measured above and is not a leak: the "
               "status word already announces that difference, and must, because a holder who "

@@ -26231,12 +26231,12 @@ def check_enrollment_proofing(root: pathlib.Path) -> list[Finding]:
 
 
 def check_duress_on_card(root: pathlib.Path) -> list[Finding]:
-    """Duress is indistinguishable at the physical layer, not only in the bytes (P4.7).
+    """The card's duress path costs what the normal one costs, and not only in the bytes (P4.7).
 
     The vocation above C1-C10 says no person can be compelled to surrender their identity
     against their will. This is that mechanism where the coercer is standing next to the
-    holder rather than reading a log, and indistinguishability there is not one property but
-    every observable at once.
+    holder rather than reading a log, and what must look the same there is not one property but
+    many observables. This check pins the ones the drills measure.
 
     THE COMPARISON IS UNCONDITIONAL. The card compares against a duress comparand every time,
     whether or not the holder enrolled a duress PIN. Skipping it when none is enrolled makes
@@ -26342,7 +26342,7 @@ def check_duress_on_card(root: pathlib.Path) -> list[Finding]:
         if phrase not in low:
             return _fail(name, why)
     return _ok(name,
-               "duress is indistinguishable at the physical layer and not only in the bytes: "
+               "the duress path is held to the normal one in timing and not only in the bytes: "
                "the card compares against a duress comparand unconditionally, so whether the "
                "holder ENROLLED one is not observable and the population does not split into "
                "two classes a coercer can tell apart; the stand-in comparand is unmatchable "
@@ -26454,7 +26454,7 @@ def check_verifier_device(root: pathlib.Path) -> list[Finding]:
                          "the device must not treat a signing card as a valid one"),
                         ("stays PAIRWISE",
                          "the handle-only mode's privacy property must be asserted"),
-                        ("two devices cannot tell they saw the same card",
+                        ("two devices get different handles from the same card",
                          "the pairwise claim must be tested across devices"),
                         ("POST-QUANTUM card object does NOT",
                          "the QR ceiling must be asserted, not just printed")):
@@ -26656,12 +26656,11 @@ def check_card_emulator(root: pathlib.Path) -> list[Finding]:
     THE PIN IS NOT BRUTE-FORCEABLE, AND THE COUNTER SURVIVES A POWER CYCLE. A retry counter
     reset by pulling the card would make a four-digit PIN free to enumerate.
 
-    AND THE COERCER LEARNS NOTHING, EXACTLY. Both PINs unlock with the same status word, both
+    AND THE PIN CHECK ANSWERS BOTH PINS ALIKE. Both unlock with the same status word, both
     reset the counter identically, and the two must be the SAME LENGTH because the PIN travels
     in the command's data field where its length is observable. The signature is fixed-length
-    raw r||s rather than DER: that is what a secure element returns, and it is what makes the
-    indistinguishability an exact property instead of one you can only sample for, since a DER
-    signature's length varies per signature."""
+    raw r||s rather than DER: that is what a secure element returns, and it makes the response's
+    LENGTH equal exactly, where a DER signature's length varies per signature."""
     name = "card_emulator"
     mod = _read(root, "polaris_card/emulator.py")
     if not mod:
@@ -26714,7 +26713,7 @@ def check_card_emulator(root: pathlib.Path) -> list[Finding]:
         return _fail(name,
                      "the card must emit a FIXED-LENGTH raw r||s signature, as a secure element "
                      "does, with DER wrapping left to the reader. A DER signature's length "
-                     "varies per signature, which turns 'a duress response is indistinguishable' "
+                     "varies per signature, which turns 'a duress response has the normal length' "
                      "from an exact property into one you can only sample for")
 
     sign = mod.split("def _sign_challenge")[1].split("\n    def ")[0]
@@ -26771,7 +26770,7 @@ def check_card_emulator(root: pathlib.Path) -> list[Finding]:
                "survives a power cycle, both PINs unlock identically and must be the same length "
                "because a PIN's length is on the wire, both comparisons run every time so timing "
                "says nothing, and the signature is fixed-length raw r||s as a secure element "
-               "returns, which makes the duress indistinguishability exact rather than sampled")
+               "returns, which makes the equal length of a duress response exact rather than sampled")
 
 
 def check_card_profile(root: pathlib.Path) -> list[Finding]:
@@ -26930,7 +26929,7 @@ def check_card_profile(root: pathlib.Path) -> list[Finding]:
                         ("does NOT rescue a bad post-quantum one",
                          "the anti-downgrade rule must be exercised with a real forged "
                          "signature, in both directions"),
-                        ("two readers cannot tell they saw the same card",
+                        ("two readers get different handles from the same card",
                          "the pairwise property must hold at the card"),
                         ("duress key does not appear in the card object",
                          "'the duress feature is invisible' is a claim about bytes")):
