@@ -3,9 +3,8 @@
 """lab/federation/two-authorities/check.py: a checker who trusts one authority and has no network.
 
 two-authorities.sh runs it in a container started with `--network none`, where the only Polaris code
-is polaris-verify from PyPI. It reads one folder of saved files:
+is the installed polaris-verify. It reads one folder of saved files:
 
-    names.json              what the two authorities are called, for the printed words only
     trusted-key.hex         the one key this checker trusts: the vouching authority's
     credential.json         the credential, issued by the other authority
     statement.json          the vouching authority's signed statement of whom it trusts, and where
@@ -16,6 +15,12 @@ The first case is accepted. Every other case changes one thing about it, and mus
 reason that change gives. polaris-verify decides each case; this file chooses the inputs, and asks
 polaris-verify about each document to say in words which one the answer came from.
 
+What the two authorities are called is read from the signed files, after polaris-verify has found them
+genuine and signed with the trusted key (see `names`), and at most 60 characters of a name are printed.
+In every line, a character that is not seen is printed as its number, <U+000A> for a line break, and any run
+of spaces as one space. So a file cannot begin a new line; and where a screen of 20 columns or more breaks a
+long line, the next row begins with at most one space, while a row that gives an answer begins with two.
+
     python check.py FOLDER          exit 0 when every answer and its reason are the expected ones,
                                     3 when one is not, 1 when a file cannot be read
 """
@@ -23,8 +28,10 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import socket
 import sys
+import unicodedata
 
 import polaris_verify_cli
 from cryptography.hazmat.primitives.asymmetric import mldsa
@@ -43,11 +50,35 @@ UNKNOWN_ISSUER = "unknown issuer"
 KEY_COMPROMISED = "the issuer's key is not trusted"
 STATEMENT_EXPIRED = "the statement is out of date"
 
+# A character that is not seen when it is printed. By Unicode category: controls (Cc), format characters such as
+# the bidirectional marks, the zero-width space and the soft hyphen (Cf), half a surrogate pair (Cs), and the line
+# and paragraph separators (Zl, Zp). By number, because their category is one of letters, marks, symbols or
+# nothing: the others that Unicode calls default ignorable, and five blank signs (U+2800, U+13441, U+13442,
+# U+16FE4, U+1D159). Spaces (Zs) are not in it. two-authorities.sh holds the same rule for the names it is given.
+UNSEEN = (r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8"
+          r"\U00013441\U00013442\U00016fe4\U0001d159\U000e0000-\U000e0fff]")
+
+
+def unseen(character):
+    return unicodedata.category(character) in ("Cc", "Cf", "Cs", "Zl", "Zp") or re.match(UNSEEN, character) is not None
+
+
+def visible(text):
+    """`text` with every unseen character replaced by its number, such as <U+000A>, and then every run of
+    spaces, of any width, by one space."""
+    return re.sub(r"\s+", " ", "".join("<U+%04X>" % ord(c) if unseen(c) else c for c in text))
+
+
+def say(text="", start=""):
+    """Print one line: `start` as it is, which is this file's own, then `text`. Everything this file prints
+    goes through here or through `stop`."""
+    print(start + visible(text))
+
 
 def stop(message):
     """End with one line and exit code 1."""
     sys.stdout.flush()
-    sys.exit(message)
+    sys.exit(visible(message))
 
 
 def no_route_out():
@@ -80,6 +111,32 @@ def read_json(folder, name):
     if not isinstance(found, dict):
         stop("%s is damaged, it is not a JSON object" % name)
     return found
+
+
+def names(case):
+    """(issuer, voucher): what the two authorities are called, each None when no signed file says it. The
+    voucher's name is in its statement. The issuer's is in the voucher's trust list, beside the key that
+    signed the credential. Neither is read before polaris-verify finds the file genuine and signed with
+    the one key this checker trusts."""
+    credential, trusted = case["credential"], [case["trusted_key"]]
+    issuer = voucher = None
+    found = verifier.verify_manifest(case["statement"], now=case["now"], trusted_anchors=trusted)
+    if found["manifest_authentic"] and found["issuer_trusted"]:
+        voucher = name_of(case["statement"].get("authority"))
+    found = verifier.verify_trust_list(case["trust_list"], now=case["now"], trusted_anchors=trusted)
+    if (found["trust_list_authentic"] and found["issuer_trusted"]
+            and verifier.verify_pack(credential)["authenticity"] == "genuine"):
+        listed = {name_of(entry) for entry in case["trust_list"]["keys"] if isinstance(entry, dict)
+                  and str(entry.get("public_key_hex")).lower() == credential["public_key_hex"].lower()}
+        issuer = listed.pop() if len(listed) == 1 else None
+    return issuer, voucher
+
+
+def name_of(entry):
+    """The "name" in one entry of a signed file as it is printed, at most 60 characters of it, or None."""
+    name = entry.get("name") if isinstance(entry, dict) else None
+    name = visible(name).strip() if isinstance(name, str) else ""
+    return (name if len(name) <= 60 else name[:60] + "\u2026") or None
 
 
 def words_in(found, field, name):
@@ -202,30 +259,33 @@ def cases(folder):
 
 
 def main(folder):
-    names = read_json(folder, "names.json")
-    issuer, voucher = words_in(names, "issuer", "names.json"), words_in(names, "voucher", "names.json")
     crypto, problem = verifier.resolve_crypto_mode("cryptography", False)
     if problem:
         stop(problem)
     if not no_route_out():
         stop("this check is meant to run with no network, and this container has a route out")
-    print("  polaris-verify %s from PyPI, signatures checked with %s; no route out of this container"
-          % (polaris_verify_cli.__version__, crypto))
-    print("  This checker trusts one key, %s's. The credential is from %s." % (voucher, issuer))
-    unexpected = 0
-    for title, expected, case in cases(folder):
+    say("polaris-verify %s, signatures checked with %s; no route out of this container"
+        % (polaris_verify_cli.__version__, crypto), start="  ")
+    asked = cases(folder)
+    issuer, voucher = names(asked[0][2])
+    say("This checker trusts one key%s %s" % (
+        ", %s's." % voucher if voucher else ". The signed files do not say whose it is.",
+        "The credential is from %s." % issuer if issuer else "The signed files do not say who issued the credential."), start="  ")
+    unexpected, under = 0, " " * 11
+    for title, expected, case in asked:
         verdict = decide(case)
-        label, words, note = reason(case, verdict, issuer, voucher)
-        print("\n  %s %s" % ("ACCEPTED" if verdict["decision"] == "accept" else "REFUSED ", title))
+        label, words, note = reason(case, verdict, issuer or "the credential's issuer", voucher or "the trusted authority")
+        say()
+        say(title, start="  ACCEPTED " if verdict["decision"] == "accept" else "  REFUSED  ")
         if label:
-            print("           %s." % (words if label == ACCEPTED else "%s: %s" % (label, words)))
+            say("%s." % (words if label == ACCEPTED else "%s: %s" % (label, words)), start=under)
         said = verdict["reasons"] + ([note] if note else [])
         if said:
-            print("           (polaris-verify: %s)" % "; ".join(said))
+            say("(polaris-verify: %s)" % "; ".join(said), start=under)
         if label != expected:
             unexpected += 1
-            print("           NOT EXPECTED: the answer here should be: %s."
-                  % (expected if expected == ACCEPTED else "refused, " + expected))
+            say("NOT EXPECTED: the answer here should be: %s."
+                % (expected if expected == ACCEPTED else "refused, " + expected), start=under)
     return 3 if unexpected else 0
 
 

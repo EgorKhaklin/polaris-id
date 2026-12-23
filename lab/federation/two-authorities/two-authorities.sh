@@ -12,15 +12,18 @@
 #   bash lab/federation/two-authorities/two-authorities.sh --down     stop both and delete their data
 #
 # Every change to an authority goes through an operator script (scripts/) or a route of the operator
-# console (console.py); nothing here writes a database. The logs are in out/.
+# console (console.py); nothing here writes a database. The logs are in out/, and the checker's own
+# program is in out/polaris-verify/, beside the files it is given and not among them.
 #
 # Exit codes: 0 every answer and its reason were the expected ones; 1 a step failed, or the checker could
-# not read a file; 2 a prerequisite is missing; 3 an answer or its reason was not the expected one.
+# not read a file; 2 a prerequisite is missing or a name cannot be used; 3 an answer or its reason was not
+# the expected one. After an authority was started, every ending but 0 prints the --down command.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 HERE="${ROOT}/lab/federation/two-authorities"
 OUT="${HERE}/out"
+DOWN=$(printf 'bash %q --down' "${HERE}/two-authorities.sh")
 
 # The checker's software: polaris-verify by version and hash. What it needs beside itself comes from
 # the hash-pinned list the polaris-oid4vp image installs from.
@@ -32,13 +35,15 @@ PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a
 export POLARIS_DOMAIN=localhost WEB_CONCURRENCY=2
 
 port() { [[ "$1" == a ]] && echo 9441 || echo 9442; }
-label() { [[ "$1" == a ]] && echo "${NAME_A}" || echo "${NAME_B}"; }
+label() { [[ "$1" == a ]] && printf '%s\n' "${NAME_A}" || printf '%s\n' "${NAME_B}"; }
 
-# as a|b COMMAND...: run a command with the settings of that authority's own stack
+# as a|b COMMAND...: run a command with the settings of that authority's own stack, and with none of an
+# installation's on this machine (with POLARIS_ENV_FILE empty, the operator scripts read no polaris.env)
 as() {
     local who=$1
     shift
     COMPOSE_PROJECT_NAME="two-auth-${who}" TWO_AUTH_PORT="$(port "${who}")" \
+        POLARIS_ENV_FILE="" POLARIS_COMPOSE_EXTRA="" \
         POLARIS_SECRETS_DIR="${OUT}/${who}/polaris_web/secrets" "$@"
 }
 stack() {
@@ -61,7 +66,7 @@ run_checker() {
         echo
         code=0
         docker run --rm --name two-auth-checker --network none --read-only --cap-drop ALL --user "$(id -u):$(id -g)" \
-            -e PYTHONPATH=/site -e PYTHONDONTWRITEBYTECODE=1 -v "${OUT}/checker/site:/site:ro" \
+            -e PYTHONPATH=/site -e PYTHONDONTWRITEBYTECODE=1 -v "${OUT}/polaris-verify/site:/site:ro" \
             -v "${HERE}/check.py:/check.py:ro" -v "${OUT}/checker/${folder}:/files:ro" \
             "${PYTHON_IMAGE}" python /check.py /files || code=$?
         if [[ "${code}" -eq 3 ]]; then
@@ -81,7 +86,7 @@ run_checker() {
 }
 
 if [[ $# -eq 1 && "$1" == "--check" ]]; then
-    if [[ ! -d "${OUT}/checker/site/polaris_verify_cli" || ! -d "${OUT}/checker/a-trusts-b" ]]; then
+    if [[ ! -d "${OUT}/polaris-verify/site/polaris_verify_cli" || ! -d "${OUT}/checker/a-trusts-b" ]]; then
         echo "there are no files to check yet; run the demonstration first: bash $0 \"NAME OF A\" \"NAME OF B\"" >&2
         exit 2
     fi
@@ -89,7 +94,19 @@ if [[ $# -eq 1 && "$1" == "--check" ]]; then
     exit 0
 fi
 
+# --down deletes out/ and what is in it. Of a link it would delete the link alone, and the keys and passwords it
+# leads to would stay, so neither --down nor a run goes on with a link in place of out/ or anywhere inside it.
+refuse_a_link() {
+    local found
+    found=$(find "${OUT}" -type l 2>/dev/null) || true
+    if [[ -n "${found}" ]]; then
+        echo "${found%%$'\n'*} is a link, and --down would leave the files it leads to. Put the files themselves there, or remove the link, and run this again." >&2
+        exit 2
+    fi
+}
+
 if [[ "${1:-}" == "--down" ]]; then
+    refuse_a_link
     for who in a b; do stack "${who}" down --volumes; done
     (cd "${HERE}" && rm -rf ./out)
     echo "Both authorities are stopped. Their databases, keys and passwords are deleted."
@@ -98,7 +115,7 @@ fi
 
 NAME_A="${1:-}"
 NAME_B="${2:-}"
-if [[ $# -ne 2 || -z "${NAME_A}" || -z "${NAME_B}" || "${NAME_A}" == "${NAME_B}" ]]; then
+if [[ $# -ne 2 ]]; then
     echo "usage: bash $0 \"NAME OF A\" \"NAME OF B\"   (two different names, yours to choose)" >&2
     echo "       bash $0 --check   (run only the checker again)" >&2
     echo "       bash $0 --down    (stop both and delete their data)" >&2
@@ -109,9 +126,45 @@ need docker "https://docs.docker.com/get-docker/"
 need python3 "Python 3.9 or later"
 need curl "to wait for the two stacks"
 need openssl "to make each stack's internal certificates"
+
+# Both names, before anything is built: what an authority's database takes (1 to 200 characters, not all
+# blank), and no character that is not seen when it is printed (check.py holds the same rule and says what is
+# in it). The two may not look the same as the checker prints them: runs of spaces as one, 60 characters. An
+# accented letter and the same letter with a separate accent count as one; letters of two alphabets that
+# resemble each other do not.
+names_can_be_used() {
+    python3 - "${NAME_A}" "${NAME_B}" <<'EOF'
+import os
+import re
+import sys
+import unicodedata
+
+UNSEEN = (r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8"
+          r"\U00013441\U00013442\U00016fe4\U0001d159\U000e0000-\U000e0fff]")
+
+
+def unseen(character):
+    return unicodedata.category(character) in ("Cc", "Cf", "Cs", "Zl", "Zp") or re.match(UNSEEN, character) is not None
+
+
+both = [os.fsencode(name).decode("utf-8", "surrogateescape") for name in sys.argv[1:]]
+for which, name in zip(("first", "second"), both):
+    if not name.strip():
+        sys.exit("the %s name is blank; choose a name" % which)
+    for character in filter(unseen, name):
+        sys.exit("the %s name holds a character that is not seen (U+%04X); choose a name without it" % (which, ord(character)))
+    if len(name) > 200:
+        sys.exit("the %s name has %d characters; a name has at most 200" % (which, len(name)))
+first, second = (unicodedata.normalize("NFC", " ".join(name.split())[:60]) for name in both)
+if first == second:
+    sys.exit("the two names look the same in their first 60 characters; choose two different names")
+EOF
+}
+names_can_be_used || exit 2
+refuse_a_link
 docker info >/dev/null 2>&1 || { echo "Docker is installed but not running; start it and run this again." >&2; exit 2; }
 if [[ -e "${OUT}" || -n "$(docker ps -aq --filter 'name=^two-auth-')" ]]; then
-    echo "an earlier run is still here; stop it and delete its data first: bash $0 --down" >&2
+    echo "an earlier run is still here; stop it and delete its data first: ${DOWN}" >&2
     exit 2
 fi
 for who in a b; do
@@ -126,6 +179,20 @@ chmod 700 "${OUT}"
 T0=$(date +%s)
 step() { printf '\n[%3ds] %s\n' "$(( $(date +%s) - T0 ))" "$1"; }
 fail() { echo "failed: $1 (log: $2)" >&2; tail -20 "$2" >&2; exit 1; }
+
+# After the first start, a run that does not end as expected says how to stop what it started:
+# the containers come back with Docker until they are taken down. Set before the lock below, which keeps
+# this trap and runs it first. It writes to the run's own error output (3), because a signal can arrive
+# inside a command whose output goes to a log.
+STARTED=0
+FINISHED=0
+exec 3>&2
+say_how_to_stop() {
+    if [[ "${STARTED}" == 1 && "${FINISHED}" == 0 ]]; then
+        echo "This run did not end as expected. To stop what it started and delete its data: ${DOWN}" >&3
+    fi
+}
+trap say_how_to_stop EXIT
 
 # The images are the host's (polaris-app:prod and its siblings), which any Polaris build or deploy on
 # this machine uses too: one of them at a time (scripts/polaris-host-lock.sh).
@@ -146,6 +213,7 @@ for who in a b; do
     cp "${ROOT}/scripts/polaris-generate-secrets.sh" "${OUT}/${who}/scripts/"
     PYTHONPATH="${ROOT}/polaris_web" bash "${OUT}/${who}/scripts/polaris-generate-secrets.sh" \
         > "${OUT}/${who}/secrets.log" 2>&1 || fail "generating the secrets" "${OUT}/${who}/secrets.log"
+    STARTED=1
     stack "${who}" up -d --no-build > "${OUT}/${who}/up.log" 2>&1 || fail "starting the stack" "${OUT}/${who}/up.log"
 done
 for who in a b; do
@@ -189,8 +257,6 @@ one_way() {
     V=$(label "${v}")
     files="${OUT}/checker/${v}-trusts-${i}"
     mkdir -p "${files}"
-    python3 -c 'import json,sys; json.dump({"issuer": sys.argv[1], "voucher": sys.argv[2]}, open(sys.argv[3], "w"))' \
-        "${I}" "${V}" "${files}/names.json"
 
     credential=$(console "${i}" issue)
     console "${i}" save "/api/tokens/${credential}/authenticity-pack" "${files}/credential.json"
@@ -237,14 +303,16 @@ step "5/6 the other way round: ${NAME_A} decides to trust ${NAME_B}"
 one_way b a
 
 step "6/6 a checker with no network, who trusts one authority and is shown the other's credential"
+PROGRAM="${OUT}/polaris-verify"
+mkdir -p "${PROGRAM}/site"
 { awk '/^[a-z]/ { keep = !/^polaris-oid4vp==/ } keep' "${LOCKED}"
-  echo "polaris-verify==${VERIFY_VERSION} --hash=sha256:${VERIFY_SHA256}"; } > "${OUT}/checker/requirements.lock"
-mkdir -p "${OUT}/checker/site"
-docker run --rm --name two-auth-install --user "$(id -u):$(id -g)" -e HOME=/tmp -v "${OUT}/checker:/checker" \
+  echo "polaris-verify==${VERIFY_VERSION} --hash=sha256:${VERIFY_SHA256}"; } > "${PROGRAM}/requirements.lock"
+docker run --rm --name two-auth-install --user "$(id -u):$(id -g)" -e HOME=/tmp -v "${PROGRAM}:/program" \
     "${PYTHON_IMAGE}" pip install --quiet --disable-pip-version-check --no-cache-dir --require-hashes \
-    --only-binary :all: --target /checker/site -r /checker/requirements.lock > "${OUT}/checker/pip.log" 2>&1 \
-    || fail "installing polaris-verify" "${OUT}/checker/pip.log"
+    --only-binary :all: --target /program/site -r /program/requirements.lock > "${PROGRAM}/pip.log" 2>&1 \
+    || fail "installing polaris-verify" "${PROGRAM}/pip.log"
 run_checker || exit $?
+FINISHED=1
 
 cat <<EOF
 Done in $(( $(date +%s) - T0 )) s.
