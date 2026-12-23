@@ -109,7 +109,7 @@ def pairwise_handle(card_secret: bytes, reader_scope: str) -> bytes:
     """SHA3-256("polaris-pairwise/1" || card_secret || reader_scope).
 
     The same construction the presentation layer uses, because a card is subject to the same
-    rule: two readers must not be able to tell they saw the same person. One hash is within
+    rule: readers with different scopes get different handles. One hash is within
     reach of any secure element, which is why this is the card's default mode and showing the
     whole card object is the exception."""
     return hashlib.sha3_256(b"polaris-pairwise/1" + card_secret

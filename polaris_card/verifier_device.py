@@ -21,8 +21,8 @@ All three are required to accept. They are reported separately because a device 
 THE TENSION THIS ROW FOUND, AND DOES NOT HIDE. A status assertion (P3.6) signs the
 `token_value` in the clear, because that is what binds it to a credential. So an offline device
 that checks authorization LEARNS THE STABLE IDENTIFIER, and two such devices can tell they saw
-the same person. The card's key mode gives a per-verifier pairwise handle and gives up nothing,
-but nothing binds that handle to a status assertion, so a device using it alone cannot check
+the same person. The card's key mode gives a per-verifier pairwise handle and no credential
+identifier, but nothing binds that handle to a status assertion, so a device using it alone cannot check
 authorization offline.
 
 The device therefore reports `linkability` on every verdict, as one of:
