@@ -119,6 +119,10 @@ credential, the signed statement of trust, the signed trust list, the signed lis
 `names.json`. The office names it prints come from `names.json`; its answers come from the keys and the
 signatures. The two lists are there twice, and `-after` is the later one.
 
+Two entries in the signed statement and the signed lists, `max_window_seconds` and `digest_construction`,
+are notes for the reader. Their signatures leave them out and the checker does not use them, so changing
+one changes no answer.
+
 ## What each operator does
 
 The script takes these steps for you. Each one is an operator command, a form in the operator console

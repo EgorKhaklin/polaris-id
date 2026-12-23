@@ -9,7 +9,7 @@
 services:
   caddy:
     ports: !override
-      - "127.0.0.1:${TWO_AUTH_PORT:?set by two-authorities.sh}:8443"
+      - "127.0.0.1:${TWO_AUTH_PORT:-9441}:8443"
   app:
     volumes:
       - app_logs:/var/log/polaris
