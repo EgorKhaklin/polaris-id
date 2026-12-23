@@ -112,8 +112,8 @@ class RequestRowsTest {
                             },
                             "bundled" to arr(),
                             "always" to arr(),
-                            "technical" to if (w == W1) arr("vct", "iss", "iat", "exp", "cnf") else {
-                                arr("version", "digestAlgorithm", "docType", "valueDigests", "deviceKeyInfo", "validityInfo")
+                            "technical" to if (w == W1) arr("vct", "iss", "iat", "exp", "cnf", "alg", "typ", "x5c") else {
+                                arr("version", "digestAlgorithm", "docType", "valueDigests", "deviceKeyInfo", "validityInfo", "alg", "x5chain")
                             },
                         ),
                     ),

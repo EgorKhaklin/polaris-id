@@ -21,7 +21,8 @@ import kotlin.test.assertNotEquals
  */
 class ViewTest {
     private val type = "https://credentials.example/view"
-    private val technical = arr("vct", "iss", "iat", "exp", "cnf")
+    private val header = arr("alg", "typ", "x5c")
+    private val technical = JsonArray(arr("vct", "iss", "iat", "exp", "cnf") + header)
 
     /** The view of one credential for a request that asks for [asked]; null asks for no claims. */
     private fun view(
@@ -127,7 +128,7 @@ class ViewTest {
     @Test
     fun onlyEightNamesAreTechnical() {
         val more = obj("nbf" to 1, "vct#integrity" to "sha256-AAAA", "status" to obj("status_list" to obj("idx" to 7)))
-        view(null, name, more).check(arr(), names = JsonArray(technical + arr("nbf", "vct#integrity", "status")))
+        view(null, name, more).check(arr(), names = JsonArray(technical - header.toSet() + arr("nbf", "vct#integrity", "status") + header))
         for (other in listOf("sub", "jti", "aud", "unknown", "Exp")) {
             view(null, name, obj(other to "value")).check(arr(), always = arr(item("value", other)))
         }
@@ -138,7 +139,7 @@ class ViewTest {
     @Test
     fun aHiddenIssueDate() {
         val hidden = obj("given_name" to "Erika", "iat" to 5)
-        val readable = arr("vct", "iss", "exp", "cnf")
+        val readable = JsonArray(arr("vct", "iss", "exp", "cnf") + header)
         view(null, hidden).check(arr(), names = readable)
         view(listOf(claim("iat")), hidden).check(arr(asked(arr("iat"), 5)), names = readable)
     }
@@ -204,7 +205,7 @@ class ViewTest {
     // M-mso-unlisted: a member ISO/IEC 18013-5 does not name is not listed.
     @Test
     fun mdocNamesWhatTheSecurityObjectCarries() {
-        val names = arr("version", "digestAlgorithm", "docType", "valueDigests", "deviceKeyInfo", "validityInfo")
+        val names = arr("version", "digestAlgorithm", "docType", "valueDigests", "deviceKeyInfo", "validityInfo", "alg", "x5chain")
         fun shown(more: Map<String, Tstr>) = Wallet().run {
             add("mso_mdoc", MDL_TYPE) { issueMdoc(MDL_TYPE, it, MDL_ELEMENTS, more) }
             Exchange(Templates.waltid(W.W2)).open(this).view.at("credentials/0") as JsonObject

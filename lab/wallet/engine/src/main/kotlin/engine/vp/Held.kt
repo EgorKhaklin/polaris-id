@@ -10,8 +10,16 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
+import org.multipaz.cbor.CborDouble
+import org.multipaz.cbor.CborFloat
+import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.MajorType
+import org.multipaz.cbor.Nint
+import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.Tstr
+import org.multipaz.cbor.Uint
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.cose.CoseSign1
@@ -65,6 +73,7 @@ class HeldSdJwt private constructor(
     type: String,
     chain: List<X509Certificate>,
     override val issuerAlg: JsonPrimitive,
+    private val header: JsonObject,
     private val claims: JsonObject,
     private val disclosures: List<Leaf>,
 ) : Held(ref, Dcql.SD_JWT, type, chain) {
@@ -90,8 +99,10 @@ class HeldSdJwt private constructor(
         val withheld = (disclosures - sent.toSet()).mapTo(mutableSetOf()) { it.location }
         val rest = readable(Located(emptyList(), claims), withheld).filter { item -> locations.none { item.location.startsWith(it) } }
         val (bundled, plain) = rest.partition { item -> sent.any { item.location.startsWith(it.location) } }
-        val (technical, always) = plain.partition { it.location.first() in TECHNICAL }
-        return Beside(bundled, always, technical.map { it.location.first().toString() }.distinct())
+        val (signature, more) = header.entries.partition { it.key in HEADER }
+        val open = plain + more.flatMap { (name, value) -> readable(Located(listOf(name), value), emptySet()) }
+        val (technical, always) = open.partition { it.location.first() in TECHNICAL }
+        return Beside(bundled, always, (technical.map { it.location.first().toString() } + signature.map { it.key }).distinct())
     }
 
     /** Every value a verifier can read once [withheld] is left out. An object or array left bare is one. */
@@ -109,6 +120,9 @@ class HeldSdJwt private constructor(
     companion object {
         /** The top-level claims about the credential. Any other name is taken to be about the person. */
         private val TECHNICAL = setOf("iss", "vct", "vct#integrity", "iat", "nbf", "exp", "cnf", "status")
+
+        /** The header members about the signature itself (RFC 7515 section 4.1). Any other may be a claim. */
+        private val HEADER = setOf("alg", "jku", "jwk", "kid", "x5u", "x5c", "x5t", "x5t#S256", "typ", "cty", "crit")
 
         /** The claims an SD-JWT VC keeps out of its disclosures, members included (draft-ietf-oauth-sd-jwt-vc-28 section 2.2.2.3). */
         private val NEVER_HIDDEN = TECHNICAL - "iat" + "aka_vcts"
@@ -138,7 +152,7 @@ class HeldSdJwt private constructor(
                 throw notBound()
             }
             if (bound != holderKey) throw notBound()
-            return HeldSdJwt(ref, type, chain, JsonPrimitive(alg), claims, disclosures)
+            return HeldSdJwt(ref, type, chain, JsonPrimitive(alg), header, claims, disclosures)
         }
 
         private fun notBound() = Refused("provision_key_mismatch", "the credential is not bound to the key made for it")
@@ -238,7 +252,7 @@ class HeldMdoc private constructor(
     chain: List<X509Certificate>,
     override val issuerAlg: JsonPrimitive,
     private val elements: Map<Pair<String, String>, DataItem>,
-    private val mso: Map<String, DataItem>,
+    private val beside: Beside,
 ) : Held(ref, Dcql.MDOC, type, chain) {
     override val issuerAlgList get() = "issuerauth_alg_values"
 
@@ -257,16 +271,28 @@ class HeldMdoc private constructor(
 
     override fun leaves(locations: List<List<Any>>) = locations.map { Leaf(it, null) }
 
-    /** Each element is signed for on its own. The mobile security object goes along whole. */
-    override fun beside(locations: List<List<Any>>): Beside {
-        val (technical, always) = mso.entries.partition { it.key in TECHNICAL }
-        return Beside(emptyList(), always.map { Located(listOf(it.key), it.value.toJson()) }, technical.map { it.key })
-    }
+    /** Each element is signed for on its own. The mobile security object and both headers go along whole. */
+    override fun beside(locations: List<List<Any>>) = beside
 
     companion object {
+        /** The members ISO/IEC 18013-5 gives an IssuerSignedItem. */
+        private val ITEM = setOf("digestID", "random", "elementIdentifier", "elementValue")
+
         /** The members ISO/IEC 18013-5 gives the mobile security object. */
         private val TECHNICAL =
             setOf("version", "digestAlgorithm", "valueDigests", "deviceKeyInfo", "docType", "validityInfo", "status")
+
+        /** The members it gives two of those. It names keyInfo too, but leaves what stands there to the issuer. */
+        private val INSIDE = mapOf(
+            "deviceKeyInfo" to setOf("deviceKey", "keyAuthorizations"),
+            "validityInfo" to setOf("signed", "validFrom", "validUntil", "expectedUpdate"),
+        )
+
+        /** The header members about the signature itself (RFC 9052 section 3.1, RFC 9360 section 2, RFC 9596 section 2). */
+        private val HEADER = mapOf(
+            1L to "alg", 2L to "crit", 3L to "content type", 4L to "kid", 5L to "IV", 6L to "Partial IV", 16L to "typ",
+            32L to "x5bag", 33L to "x5chain", 34L to "x5t", 35L to "x5u",
+        )
 
         /** [credential] if it is an mdoc of [type] bound to [holderKey]; otherwise refused. */
         fun parse(ref: String, type: String, holderKey: EcPublicKey, credential: String): HeldMdoc {
@@ -274,24 +300,27 @@ class HeldMdoc private constructor(
             val chain: List<X509Certificate>
             val alg: Long
             val mso: MobileSecurityObject
-            val members: Map<String, DataItem>
+            val beside: Beside
             try {
-                val issuerSigned = Cbor.decode(credential.fromBase64Url())
+                val issuerSigned = StrictCbor.parse(credential.fromBase64Url())
                 for ((namespace, items) in issuerSigned["nameSpaces"].asMap) {
                     for (item in items.asArray) {
                         val element = embedded(item)
+                        require(element.asMap.keys.map { it.asTstr }.toSet() == ITEM && hasForm(element["elementValue"]))
+                        require(element["digestID"] is Uint && element["random"].majorType == MajorType.BYTE_STRING)
                         val name = namespace.asTstr to element["elementIdentifier"].asTstr
                         require(elements.put(name, element["elementValue"]) == null)
                     }
                 }
                 val issuerAuth = CoseSign1.fromDataItem(issuerSigned["issuerAuth"])
+                val protected = StrictCbor.parse(issuerSigned["issuerAuth"].asArray[0].asBstr)
                 alg = issuerAuth.protectedHeaders.getValue(CoseNumberLabel(Cose.COSE_LABEL_ALG)).asNumber
                 val x5chain = issuerAuth.unprotectedHeaders.getValue(CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN))
                 val certificates = if (x5chain is CborArray) x5chain.items.map { it.asBstr } else listOf(x5chain.asBstr)
                 chain = X509Trust.parse(certificates.map(Base64.getEncoder()::encodeToString))
                 val signed = embedded(Cbor.decode(issuerAuth.payload!!))
-                members = signed.asMap.entries.associate { (name, value) -> name.asTstr to value }
                 mso = MobileSecurityObject.fromDataItem(signed)
+                beside = beside(signed, listOf(protected, issuerSigned["issuerAuth"].asArray[1]))
             } catch (_: Exception) {
                 throw Refused("provision_format", "the mdoc is not an IssuerSigned structure this engine reads")
             }
@@ -299,13 +328,49 @@ class HeldMdoc private constructor(
             if (mso.deviceKey != holderKey) {
                 throw Refused("provision_key_mismatch", "the credential is not bound to the key made for it")
             }
-            return HeldMdoc(ref, type, chain, JsonPrimitive(alg), elements, members)
+            return HeldMdoc(ref, type, chain, JsonPrimitive(alg), elements, beside)
         }
 
         /** The item inside a tag 24 byte string. */
         private fun embedded(item: DataItem): DataItem {
             require(item is Tagged && item.tagNumber == Tagged.ENCODED_CBOR)
-            return Cbor.decode((item.taggedItem as Bstr).value)
+            return StrictCbor.parse((item.taggedItem as Bstr).value)
+        }
+
+        /** What the security object [signed] and the [headers] tell: a member listed above by name, any other with its value. */
+        private fun beside(signed: DataItem, headers: List<DataItem>): Beside {
+            val technical = mutableListOf<String>()
+            val always = mutableListOf<Located>()
+            fun list(value: DataItem, vararg location: String) {
+                require(hasForm(value))
+                always += Located(location.asList(), value.toJson())
+            }
+            for ((key, value) in signed.asMap) {
+                val name = key.asTstr
+                if (name in TECHNICAL) technical += name else list(value, name)
+                val known = INSIDE[name] ?: continue
+                for ((inner, more) in value.asMap) if (inner.asTstr !in known) list(more, name, inner.asTstr)
+            }
+            for ((key, value) in headers.flatMap { it.asMap.entries }) {
+                require(hasForm(key))
+                val name = if (key is Tstr) null else HEADER[key.asNumber]
+                if (name != null) technical += name else list(value, if (key is Tstr) key.value else key.asNumber.toString())
+            }
+            return Beside(emptyList(), always, technical.distinct())
+        }
+
+        /** Whether the JSON form of [item] keeps all it says (RFC 8949 section 6.1 names what does not). */
+        private fun hasForm(item: DataItem): Boolean = when (item) {
+            is CborMap -> (item.toJson() as JsonObject).size == item.items.size &&
+                item.items.all { (name, value) -> hasForm(name) && hasForm(value) }
+            is CborArray -> item.items.all(::hasForm)
+            is Tagged -> hasForm(item.taggedItem)
+            is CborFloat -> item.asFloat.isFinite()
+            is CborDouble -> item.asDouble.isFinite()
+            is Uint -> item.value <= Long.MAX_VALUE.toULong()
+            is Nint -> item.value in 1UL..(Long.MAX_VALUE.toULong() + 1UL)
+            is Simple -> item == Simple.FALSE || item == Simple.TRUE || item == Simple.NULL
+            else -> true
         }
     }
 }

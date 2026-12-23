@@ -44,11 +44,20 @@ and `response-host-rule`.
   to `client_id`. The view takes no name from the client metadata or `verifier_info`.
 - **What is asked.** The engine selects claims by OpenID4VP 1.0 section 7.1.1 itself. A second query for one claim is
   ignored (section 6.1), and a claim set that names it is never met.
-- **What the holder sees** is the claims that would leave, with their values, in three groups: what was asked for,
-  what goes along because the issuer bundled it, and what the credential always shows. Claims about the credential
-  itself are listed by name. In an SD-JWT VC they are the top-level `iss`, `vct`, `vct#integrity`, `iat`, `nbf`,
-  `exp`, `cnf` and `status`, and any other claim is taken to be about the person. An issuer may put `iat` in a
-  disclosure; a credential that hides one of the other seven is not accepted.
+- **What the holder sees** is every claim about the person that would leave, with its value, in three groups: what was
+  asked for, what goes along because the issuer bundled it, and what the credential always shows. The header of the
+  issuer's signature always leaves, so it is read as well. What is about the credential or its signature is listed by
+  name only. These are the names, and anything else is taken to be about the person:
+  - SD-JWT VC, top level and header: `iss`, `vct`, `vct#integrity`, `iat`, `nbf`, `exp`, `cnf` and `status`. Header
+    only (RFC 7515 section 4.1): `alg`, `jku`, `jwk`, `kid`, `x5u`, `x5c`, `x5t`, `x5t#S256`, `typ`, `cty` and `crit`.
+  - mdoc, mobile security object: `version`, `digestAlgorithm`, `valueDigests`, `deviceKeyInfo` with `deviceKey` and
+    `keyAuthorizations`, `docType`, `validityInfo` with `signed`, `validFrom`, `validUntil` and `expectedUpdate`, and
+    `status`. Headers (RFC 9052 section 3.1, RFC 9360 section 2, RFC 9596 section 2): `alg`, `crit`, `content type`,
+    `kid`, `IV`, `Partial IV`, `typ`, `x5bag`, `x5chain`, `x5t` and `x5u`.
+- **Which credentials it takes.** An issuer may put `iat` in a disclosure; an SD-JWT VC that hides one of the other
+  seven is not accepted. An mdoc is accepted only if no map in it gives a name twice and its text is UTF-8 (RFC 8949
+  section 5.3.1), if each name is an integer or text in one piece, if each item has exactly its four members, and if
+  each value shown keeps its meaning in JSON (section 6.1). How an issuer writes a length is its own choice.
 - **What a verifier can make it read is bounded.** The limits are in `Bounds`
   ([Policy.kt](src/main/kotlin/engine/vp/Policy.kt)).
 - **The network** is one file, `HttpsTransport`: public addresses only, no redirect, no proxy, one time limit for the
@@ -61,7 +70,7 @@ and `response-host-rule`.
 | `X509Trust` | Checks the `x5c` chain against the anchors with the JDK's PKIX validator, and the leaf's hash | 37 |
 | `ResponseKey` | Picks the key and the content encryption the response will use, and is held to Multipaz's own choice | 48 |
 | `Dcql`, `ClaimsPath` | Parse the query within its limits, select the claims, and match type, values, authority and algorithms (OpenID4VP 1.0 sections 6 and 7) | 44 and 16 |
-| `Consent`, `Held` | Build the view and its digest from the credential the wallet holds | 14 |
+| `Consent`, `Held`, `StrictCbor` | Take a credential whose claims the view can show, and build the view and its digest from it | 14 and 11 |
 | `Session`, `Provision` | Read the ops strictly and accept a credential only for a key the engine made | 11, and 4 against the engine as a process |
 | `Transport`, `HttpsTransport` | Write the fetch and the response form byte for byte, and perform them over TLS | 5 and 15 |
 | `StrictJson` | Checks RFC 8259 syntax, Unicode, duplicate names after unescaping, UTF-8 size and nesting | 6 |
@@ -76,12 +85,12 @@ at commit `62da7473b2642de75547ae3b3bfa4c593975eb5c`, unchanged, under [its lice
 
 ## What checks it
 
-The JVM suite has 626 tests in 22 classes.
+The JVM suite has 637 tests in 23 classes.
 
 | Where | What |
 |---|---|
 | `src/test/kotlin/engine/` | 25 tests in 7 classes cover round trips, label refusals, a retired key, three outside vectors (RFC 7515 A.3, RFC 9052 C.2.1, RFC 9964's ML-DSA-65 COSE example), the pinned versions, the refusal under Bouncy Castle 1.86 and its twin under 1.85, the profiles, a source scan and a `javap` scan for two library functions that are not used, source scans for file writes and for connections outside `HttpsTransport`, the format interface's types read by reflection and nothing at rest |
-| [`src/test/kotlin/engine/vp/`](src/test/kotlin/engine/vp/) | 601 tests in 15 classes cover the components above, including the handover and SessionTranscript bytes from the example in OpenID4VP 1.0 Appendix B.2.6.1 |
+| [`src/test/kotlin/engine/vp/`](src/test/kotlin/engine/vp/) | 612 tests in 16 classes cover the components above, including the handover and SessionTranscript bytes from the example in OpenID4VP 1.0 Appendix B.2.6.1 |
 | `witness/verify_engine.py` | Every signature the engine emits, verified by code that shares none with Multipaz: ES256 with `cryptography`; ML-DSA-65 with liboqs and with `cryptography` (OpenSSL), which must agree. Each output changed five ways is refused for its stated reason by every witness. Every case carries its twin: a change undone on the changed bytes gives back the genuine output byte for byte and is accepted, and the genuine output's twin, a signature byte flipped, is refused. Counts written by hand: 72 verdicts, 20 twin identities |
 | `witness/test_end_to_end.py` | Import, select, consent, sign, seal, independent open and verify, across four wallet profiles, six key plans and both CWT kinds: 48 parameters, each an expected failure that may fail only for a stage not yet built. All 48 stop at import, the first stage, today. A separate test in the file signs through the engine: ML-DSA-65 outputs presented to the HAIP profile are refused by name, and ES256 outputs are read |
 | `witness/test_zk_contract.py` | A membership proof through the format interface and the product's verifier: nothing that crosses names a token or a subject, and a verified proof records one zero-knowledge event with no token identifier |
