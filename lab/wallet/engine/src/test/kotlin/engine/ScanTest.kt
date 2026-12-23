@@ -9,9 +9,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Item (c): two library functions are not used by the engine. Two witnesses, each able to catch a
- * use alone: a scan of every .kt and .kts file under the engine, and javap over the compiled classes.
- * The names are built from parts so this file does not name them.
+ * What the engine's code does not do: call two of the library's functions, write a file, or open a
+ * connection outside one class. The two functions have two witnesses, each able to catch a use
+ * alone: a scan of every .kt and .kts file under the engine, and javap over the compiled classes.
+ * Their names are built from parts so this file does not name them.
  */
 class ScanTest {
     private val names = listOf("uriScheme" + "Presentment", "getPrivate" + "Key")
@@ -29,6 +30,63 @@ class ScanTest {
                 .map { (i, line) -> "${file.relativeTo(root)}:${i + 1}: ${line.trim()}" }
         }
         assertEquals(emptyList(), hits)
+    }
+
+    /** The engine's own sources, without the tests: each line that matches [pattern], outside [allowed]. */
+    private fun mainLines(pattern: Regex, allowed: String): List<String> {
+        val root = File(property("engine.project"), "src/main/kotlin/engine")
+        val files = root.walkTopDown().filter { it.name.endsWith(".kt") }.toList()
+        assertTrue(files.size >= 20, "the scan read ${files.size} files: $files")
+        return files.filter { it.relativeTo(root).path != allowed }.flatMap { file ->
+            file.readLines().filter(pattern::containsMatchIn).map { "${file.relativeTo(root)}: ${it.trim()}" }
+        }
+    }
+
+    // Mutant: an import added to Dcql.kt.
+    @Test
+    fun oneFileUsesTheLibrarysProtocolCode() =
+        assertEquals(emptyList(), mainLines(Regex("org\\.multipaz\\.(openid|presentment)"), "vp/MultipazBridge.kt"))
+
+    private val writes = Regex(
+        "\\b(File(Writer|OutputStream)|RandomAccessFile|FileChannel|PrintWriter|createTemp\\w*|Files\\.\\w+|" +
+            "(write|append)(Text|Bytes)|startLoggingToFile)\\b|\\b(outputStream|writer|bufferedWriter|printWriter|sink|" +
+            "copyTo|copyRecursively|createNewFile)\\(",
+    )
+    private val connections = Regex(
+        "\\b(java\\.net\\.http|URL\\(|URLConnection|toURL|open(Stream|Connection)|\\w*Socket\\(|SocketChannel|getAllByName|ktor)",
+    )
+
+    // Mutant: a file written in Session.kt.
+    @Test
+    fun nothingWritesAFile() = assertEquals(emptyList(), mainLines(writes, ""))
+
+    private val lookups = Regex("\\bgetByName\\(")
+
+    // Mutants: a logo read by its URL in Consent.kt, a host name looked up in LaunchUrl.kt.
+    @Test
+    fun oneFileOpensConnections() {
+        assertEquals(emptyList(), mainLines(connections, "vp/HttpsTransport.kt"))
+        // AddressRule hands getByName address literals alone. It would look any other name up.
+        assertEquals(emptyList(), mainLines(lookups, "vp/AddressRule.kt"))
+    }
+
+    // Mutant: a word boundary is asked for after a parenthesis, or a name is taken out of a pattern.
+    @Test
+    fun theScansSeeTheUsualCalls() {
+        val writing = listOf(
+            "f.outputStream().write(b)", "f.outputStream().use {", "val o = f.outputStream()", "f.bufferedWriter().use {",
+            "f.bufferedWriter(Charsets.UTF_8)", "f.printWriter()", "f.writer().use {", "path.sink().buffered()", "f.writeText(s)",
+            "f.appendBytes(b)", "FileOutputStream(f)", "FileWriter(f)", "PrintWriter(f)", "Files.write(p, b)",
+            "Files.newOutputStream(p)", "File.createTempFile(a, b)", "RandomAccessFile(f, a)", "FileChannel.open(p)",
+            "f.copyTo(other)", "f.copyRecursively(other)", "f.createNewFile()",
+        )
+        assertEquals(emptyList(), writing.filterNot(writes::containsMatchIn))
+        val connecting = listOf(
+            "URL(logo).readText()", "uri.toURL().openStream()", "url.openConnection()", "Socket(host, 443)", "DatagramSocket()",
+            "factory.createSocket(host, 443)", "SocketChannel.open()", "InetAddress.getAllByName(host)", "import java.net.http.HttpClient",
+        )
+        assertEquals(emptyList(), connecting.filterNot(connections::containsMatchIn))
+        assertTrue(lookups.containsMatchIn("InetAddress.getByName(host)"))
     }
 
     @Test

@@ -1,7 +1,7 @@
 # The wallet engine (lab)
 
 Lab work, experimental. A wallet engine on [Multipaz](https://github.com/openwallet-foundation/multipaz)
-0.103.0 (its JVM target), built in slices. This is the first.
+0.103.0 (its JVM target), built in slices.
 
 ## What slice 1 does
 
@@ -23,11 +23,65 @@ Lab work, experimental. A wallet engine on [Multipaz](https://github.com/openwal
 - **Nothing at rest.** The engine prints where the JVM would write (`user.home`, `java.io.tmpdir`); a test
   starts it with fresh directories for both and requires them empty after a run.
 
+## OpenID4VP 1.0, up to the holder's view
+
+`engine session` takes one request of the redirect flow from its launch URL to what the holder is shown, under
+HAIP 1.0, for `dc+sd-jwt` and `mso_mdoc` credentials. It ends there: the holder's answer and the response to the
+verifier come in the next slice, and nothing is sent to a response address. The code is in
+[`vp/`](src/main/kotlin/engine/vp/).
+
+    engine session --request-anchors=PEMFILE [--transport=https|stdio] [--policy=NAME,...]
+
+Ops are read from standard input and events written to standard output, one JSON object a line. The ops are
+`provision-begin`, `provision-finish`, `unlock` and `open`. With `--transport=stdio` the engine opens no connection:
+it writes its one fetch as an event and reads the reply as a `fetched` op. A refusal names a code and a stage and ends
+the session with exit code 4. The policies are `clause-error`, `quiet-error`, `haip-defaults`, `strict-verifier-rules`
+and `response-host-rule`.
+
+- **One request, checked in one order.** The rules on the request run in a fixed order and the first that fails names
+  the refusal. The credentials are not read before the request has passed them all.
+- **Who asked** is the certificate that signed the request: a chain to an anchor the caller named, whose leaf hashes
+  to `client_id`. The view takes no name from the client metadata or `verifier_info`.
+- **What is asked.** The engine selects claims by OpenID4VP 1.0 section 7.1.1 itself. A second query for one claim is
+  ignored (section 6.1), and a claim set that names it is never met.
+- **What the holder sees** is the claims that would leave, with their values, in three groups: what was asked for,
+  what goes along because the issuer bundled it, and what the credential always shows. Claims about the credential
+  itself are listed by name. In an SD-JWT VC they are the top-level `iss`, `vct`, `vct#integrity`, `iat`, `nbf`,
+  `exp`, `cnf` and `status`, and any other claim is taken to be about the person. An issuer may put `iat` in a
+  disclosure; a credential that hides one of the other seven is not accepted.
+- **What a verifier can make it read is bounded.** The limits are in `Bounds`
+  ([Policy.kt](src/main/kotlin/engine/vp/Policy.kt)).
+- **The network** is one file, `HttpsTransport`: public addresses only, no redirect, no proxy, one time limit for the
+  whole exchange.
+
+| Component | Behavior | JVM tests |
+|---|---|---:|
+| `LaunchUrl`, `AddressRule` | Check the launch query, the `x509_hash` prefix and the request URI, and select GET or POST (OpenID4VP 1.0 section 5, HAIP 1.0 section 5) | 44 |
+| `RequestGate` | Fetches the Request Object and checks its type, certificate chain, signature, client, times, address, nonce, state and encryption key, in order. Each row changes one thing in a good request and expects one refusal, or none | 346 |
+| `X509Trust` | Checks the `x5c` chain against the anchors with the JDK's PKIX validator, and the leaf's hash | 37 |
+| `ResponseKey` | Picks the key and the content encryption the response will use, and is held to Multipaz's own choice | 48 |
+| `Dcql`, `ClaimsPath` | Parse the query within its limits, select the claims, and match type, values, authority and algorithms (OpenID4VP 1.0 sections 6 and 7) | 44 and 16 |
+| `Consent`, `Held` | Build the view and its digest from the credential the wallet holds | 14 |
+| `Session`, `Provision` | Read the ops strictly and accept a credential only for a key the engine made | 11, and 4 against the engine as a process |
+| `Transport`, `HttpsTransport` | Write the fetch and the response form byte for byte, and perform them over TLS | 5 and 15 |
+| `StrictJson` | Checks RFC 8259 syntax, Unicode, duplicate names after unescaping, UTF-8 size and nesting | 6 |
+| `Thumbprint` | Hashes the four required P-256 public JWK members in RFC 7638 order | 4 |
+| `Transcript` | Encodes the full client ID and optional binary thumbprint in deterministic CBOR (OpenID4VP 1.0 Appendix B.2.6.1) | 7 |
+
+The requests in [Templates.kt](src/test/kotlin/engine/vp/Templates.kt) are written from two verifiers' public sources,
+not captures: eudi-srv-verifier-endpoint v0.12.1 (`CreateJarNimbus.kt`, `RequestObject.kt`, `WalletApi.kt`) and
+waltid-identity v1.3.2 (`VerificationSessionCreator.kt`, `Verifier2RequestUriPostHandler.kt`, `JwsAlgorithm.kt`,
+`ClientMetadata.kt`). The queries in [`dcql/`](src/test/resources/dcql/) are the OpenID Foundation conformance suite's
+at commit `62da7473b2642de75547ae3b3bfa4c593975eb5c`, unchanged, under [its license](src/test/resources/dcql/LICENSE.txt).
+
 ## What checks it
+
+The JVM suite has 626 tests in 22 classes.
 
 | Where | What |
 |---|---|
-| `src/test/kotlin/engine/` | The JVM tests: round trips, label refusals, a retired key, three outside vectors (RFC 7515 A.3, RFC 9052 C.2.1, RFC 9964's ML-DSA-65 COSE example), the pinned versions, the refusal under Bouncy Castle 1.86 and its twin under 1.85, the profiles, a source scan and a `javap` scan for two library functions that are not used, the format interface's types read by reflection, nothing at rest |
+| `src/test/kotlin/engine/` | 25 tests in 7 classes cover round trips, label refusals, a retired key, three outside vectors (RFC 7515 A.3, RFC 9052 C.2.1, RFC 9964's ML-DSA-65 COSE example), the pinned versions, the refusal under Bouncy Castle 1.86 and its twin under 1.85, the profiles, a source scan and a `javap` scan for two library functions that are not used, source scans for file writes and for connections outside `HttpsTransport`, the format interface's types read by reflection and nothing at rest |
+| [`src/test/kotlin/engine/vp/`](src/test/kotlin/engine/vp/) | 601 tests in 15 classes cover the components above, including the handover and SessionTranscript bytes from the example in OpenID4VP 1.0 Appendix B.2.6.1 |
 | `witness/verify_engine.py` | Every signature the engine emits, verified by code that shares none with Multipaz: ES256 with `cryptography`; ML-DSA-65 with liboqs and with `cryptography` (OpenSSL), which must agree. Each output changed five ways is refused for its stated reason by every witness. Every case carries its twin: a change undone on the changed bytes gives back the genuine output byte for byte and is accepted, and the genuine output's twin, a signature byte flipped, is refused. Counts written by hand: 72 verdicts, 20 twin identities |
 | `witness/test_end_to_end.py` | Import, select, consent, sign, seal, independent open and verify, across four wallet profiles, six key plans and both CWT kinds: 48 parameters, each an expected failure that may fail only for a stage not yet built. All 48 stop at import, the first stage, today. A separate test in the file signs through the engine: ML-DSA-65 outputs presented to the HAIP profile are refused by name, and ES256 outputs are read |
 | `witness/test_zk_contract.py` | A membership proof through the format interface and the product's verifier: nothing that crosses names a token or a subject, and a verified proof records one zero-knowledge event with no token identifier |

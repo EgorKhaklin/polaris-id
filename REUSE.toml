@@ -140,6 +140,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2024 darkroom.engineering"
 SPDX-License-Identifier = "MIT"
 
+# The OpenID Foundation conformance suite's wallet queries at commit 62da7473, with the suite's license file.
+[[annotations]]
+path = ["lab/wallet/engine/src/test/resources/dcql/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["2019-2020 OpenID Foundation", "2017-2019 Open Banking Limited",
+                          "2016 Office of the National Coordinator for Health Information Technology"]
+SPDX-License-Identifier = "MIT"
+
 # The Code of Conduct: the Contributor Covenant 3.0, which the Organization for Ethical Source stewards, with the
 # project's line for reporting a concern.
 [[annotations]]
