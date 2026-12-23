@@ -25384,7 +25384,7 @@ def check_accessibility(root: pathlib.Path) -> list[Finding]:
     """Every operator surface is audited, with an engine that has the rules it claims (P6.5).
 
     An identity system a person cannot operate is one that excludes them from identity. That
-    is the same failure as the trusted-referee gap in the 800-63 mapping, at a different layer,
+    is the exclusion a trusted referee exists to prevent at enrollment, at a different layer,
     and it lands on the same people.
 
     THE ENGINE MUST HAVE THE RULES IT CLAIMS. The convenient Python wrapper bundles axe 4.4.3,
@@ -25534,7 +25534,7 @@ _GATE_PASS_PINS = {
               ("check:upgrade_drilled", "check:helm_upgrade_migrates")),
     "OP-19": ('An upgrade from the previous release is drilled',
               ("drill:scripts/polaris-upgrade-drill.sh", "drill:scripts/polaris-helm-upgrade-drill.sh")),
-    "OP-20": ('The data-integrity rules (C1 to C10) are enforced in the schema and mutation-tested',
+    "OP-20": ('The data-integrity rules (C1 to C10) are enforced where MISSION.md places each one and mutation-tested',
               ("check:aor_append_only_triggers", "drill:scripts/polaris-constraint-mutation-drill.py")),
     "OP-21": ('Two independent ML-DSA implementations agree at issuance',
               ("check:pqc_second_witness",)),
@@ -26231,12 +26231,12 @@ def check_enrollment_proofing(root: pathlib.Path) -> list[Finding]:
 
 
 def check_duress_on_card(root: pathlib.Path) -> list[Finding]:
-    """Duress is indistinguishable at the physical layer, not only in the bytes (P4.7).
+    """The card's duress path costs what the normal one costs, and not only in the bytes (P4.7).
 
     The vocation above C1-C10 says no person can be compelled to surrender their identity
     against their will. This is that mechanism where the coercer is standing next to the
-    holder rather than reading a log, and indistinguishability there is not one property but
-    every observable at once.
+    holder rather than reading a log, and what must look the same there is not one property but
+    many observables. This check pins the ones the drills measure.
 
     THE COMPARISON IS UNCONDITIONAL. The card compares against a duress comparand every time,
     whether or not the holder enrolled a duress PIN. Skipping it when none is enrolled makes
@@ -26342,7 +26342,7 @@ def check_duress_on_card(root: pathlib.Path) -> list[Finding]:
         if phrase not in low:
             return _fail(name, why)
     return _ok(name,
-               "duress is indistinguishable at the physical layer and not only in the bytes: "
+               "the duress path is held to the normal one in timing and not only in the bytes: "
                "the card compares against a duress comparand unconditionally, so whether the "
                "holder ENROLLED one is not observable and the population does not split into "
                "two classes a coercer can tell apart; the stand-in comparand is unmatchable "
@@ -26395,6 +26395,17 @@ def check_verifier_device(root: pathlib.Path) -> list[Finding]:
         return _fail(name,
                      "possession alone must not accept, and the device must say why: a card "
                      "revoked this morning still signs")
+
+    names_at, accept_at = decide.find("if not _names_card("), decide.find('v["accepted"] = True')
+    if not 0 <= names_at < accept_at:
+        return _fail(name,
+                     "the device must compare the credential the status names with the card's own "
+                     "before it accepts: each can verify alone and be about different credentials")
+    if not (0 <= decide.find("anchor_keys=self.status_keys.get(authority, ())")
+            < decide.find('if sv.get("issuer_trusted") is not True:') < accept_at):
+        return _fail(name,
+                     "an offline status counts only when a key the device was given for the card's "
+                     "own authority signed it: anybody can sign ACTIVE with a key of their own")
 
     if "_retire" not in mod or "_spent" not in mod:
         return _fail(name,
@@ -26450,11 +26461,13 @@ def check_verifier_device(root: pathlib.Path) -> list[Finding]:
                          "the scope binding must be exercised"),
                         ("REVOKED credential is refused",
                          "a valid signature over a withdrawn credential must not accept"),
+                        ("another credential's ACTIVE status is refused",
+                         "a status has to be about the card in hand"),
                         ("possession alone is NOT acceptance",
                          "the device must not treat a signing card as a valid one"),
                         ("stays PAIRWISE",
                          "the handle-only mode's privacy property must be asserted"),
-                        ("two devices cannot tell they saw the same card",
+                        ("two devices get different handles from the same card",
                          "the pairwise claim must be tested across devices"),
                         ("POST-QUANTUM card object does NOT",
                          "the QR ceiling must be asserted, not just printed")):
@@ -26656,12 +26669,11 @@ def check_card_emulator(root: pathlib.Path) -> list[Finding]:
     THE PIN IS NOT BRUTE-FORCEABLE, AND THE COUNTER SURVIVES A POWER CYCLE. A retry counter
     reset by pulling the card would make a four-digit PIN free to enumerate.
 
-    AND THE COERCER LEARNS NOTHING, EXACTLY. Both PINs unlock with the same status word, both
+    AND THE PIN CHECK ANSWERS BOTH PINS ALIKE. Both unlock with the same status word, both
     reset the counter identically, and the two must be the SAME LENGTH because the PIN travels
     in the command's data field where its length is observable. The signature is fixed-length
-    raw r||s rather than DER: that is what a secure element returns, and it is what makes the
-    indistinguishability an exact property instead of one you can only sample for, since a DER
-    signature's length varies per signature."""
+    raw r||s rather than DER: that is what a secure element returns, and it makes the response's
+    LENGTH equal exactly, where a DER signature's length varies per signature."""
     name = "card_emulator"
     mod = _read(root, "polaris_card/emulator.py")
     if not mod:
@@ -26714,7 +26726,7 @@ def check_card_emulator(root: pathlib.Path) -> list[Finding]:
         return _fail(name,
                      "the card must emit a FIXED-LENGTH raw r||s signature, as a secure element "
                      "does, with DER wrapping left to the reader. A DER signature's length "
-                     "varies per signature, which turns 'a duress response is indistinguishable' "
+                     "varies per signature, which turns 'a duress response has the normal length' "
                      "from an exact property into one you can only sample for")
 
     sign = mod.split("def _sign_challenge")[1].split("\n    def ")[0]
@@ -26771,7 +26783,7 @@ def check_card_emulator(root: pathlib.Path) -> list[Finding]:
                "survives a power cycle, both PINs unlock identically and must be the same length "
                "because a PIN's length is on the wire, both comparisons run every time so timing "
                "says nothing, and the signature is fixed-length raw r||s as a secure element "
-               "returns, which makes the duress indistinguishability exact rather than sampled")
+               "returns, which makes the equal length of a duress response exact rather than sampled")
 
 
 def check_card_profile(root: pathlib.Path) -> list[Finding]:
@@ -26930,7 +26942,7 @@ def check_card_profile(root: pathlib.Path) -> list[Finding]:
                         ("does NOT rescue a bad post-quantum one",
                          "the anti-downgrade rule must be exercised with a real forged "
                          "signature, in both directions"),
-                        ("two readers cannot tell they saw the same card",
+                        ("two readers get different handles from the same card",
                          "the pairwise property must hold at the card"),
                         ("duress key does not appear in the card object",
                          "'the duress feature is invisible' is a claim about bytes")):
@@ -32476,7 +32488,8 @@ def check_ci_changes_allowlist_measured(root: pathlib.Path) -> list[Finding]:
 # the items of its Evidence list must each equal the page's rows (a commit raised the count everywhere else and left
 # the site at the old one, and nothing here read it). 2026-11-17: the owner took the sentence off the page and the
 # tally carries the count alone; every "outside projects" a reader sees there is one of those two forms, so a count
-# said any other way is not left unread.
+# said any other way is not left unread. 2026-12-23: the tally says "N projects tested with Polaris", and the rule covers
+# every "projects" on the page, whatever word stands before it.
 _INTEROP_PAGE = "docs/reference/INTEROP.md"
 
 
@@ -32550,12 +32563,14 @@ def check_interop_page_matches_the_count(root: pathlib.Path) -> list[Finding]:
     if any(n != len(rows) for n in told):
         return _fail(name, f"the site says it was tested against {told} outside projects; "
                            f"{_INTEROP_PAGE} has {len(rows)} rows")
-    tally = [int(n) for n in re.findall(r'<p class="tally"[^>]*><b>(\d+)</b><span>outside projects</span>', site)]
+    tally = [int(n) for n in re.findall(r'<p class="tally"[^>]*><b>(\d+)</b><span>projects</span></p>\s*'
+                                        r'<p class="tag">tested with Polaris</p>', site)]
     if tally != [len(rows)]:
-        return _fail(name, f"the site's outside-projects tally reads {tally}; {_INTEROP_PAGE} has {len(rows)} rows")
-    seen = _claim_text(site).count("outside projects")
+        return _fail(name, f"the site's tally of projects tested with Polaris reads {tally}; "
+                           f"{_INTEROP_PAGE} has {len(rows)} rows")
+    seen = len(re.findall(r"\bprojects\b", _claim_text(site)))
     if seen != len(told) + len(tally):
-        return _fail(name, f"the site says \"outside projects\" {seen} times, and {len(told) + len(tally)} of them are "
+        return _fail(name, f"the site says \"projects\" {seen} times, and {len(told) + len(tally)} of them are "
                            "read (a \"tested against N outside projects\" sentence, or the tally); say the count in one "
                            "of those forms")
     ledgers = re.findall(r'<ol class="ledger">(.*?)</ol>', site, re.S)

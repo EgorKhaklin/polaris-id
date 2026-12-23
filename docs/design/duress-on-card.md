@@ -18,7 +18,8 @@ holder rather than reading a log.
 Both PINs unlock the card. The normal PIN unlocks the normal key slot; the duress PIN unlocks
 the duress slot. The card object carries only the normal slot's public key; the authority holds
 both, and a presentation signed by the duress slot verifies against the authority's record and
-raises a `DuressEvent`. The reader sees a well-formed, successful presentation either way.
+raises a `DuressEvent`. The reader gets the same status word and an answer of the same length
+either way.
 
 **The two PINs must be the same length**, enforced at personalization. The PIN travels in the
 data field of a `VERIFY` command, so its length is on the wire: a six-digit duress PIN beside a
@@ -42,8 +43,7 @@ A second PIN is the only one of these that costs the holder nothing observable.
 
 ## 2. Everything that must look the same
 
-Indistinguishability is not one property, it is every observable. Each row is asserted
-somewhere that runs.
+Each row is one observable, and is asserted somewhere that runs.
 
 | Observable | Kept identical by | Proven by |
 |---|---|---|
@@ -54,7 +54,7 @@ somewhere that runs.
 | Blocking | A blocked card refuses *both* correct PINs alike | `test_emulator.py` |
 | What is readable off the card | Only the normal slot's public key is in the card object | `polaris-card-profile-drill.py` |
 | Whether a duress PIN is *enrolled* | The card always holds a duress comparand and always compares against it | `polaris-duress-timing-drill.py` |
-| Time | Measured, both for the PIN check and for a whole presentation | `polaris-duress-timing-drill.py` |
+| Time | Measured for the PIN check | `polaris-duress-timing-drill.py` |
 
 ### The one that was a defect
 
@@ -99,8 +99,8 @@ The mechanism signals. It does not prevent, and treating it as prevention is how
 hurt.
 
 **Who it is built for.** The card's duress path is built for a coercer who does not know the
-scheme exists: an online duress presentation has already reached the authority, and nothing
-about it looked unusual at the time.
+scheme exists: an online duress presentation has already reached the authority, and its status
+word and length were those of a normal one.
 
 **Recall under stress.** A duress PIN is used once, possibly years after it was chosen, under
 the worst conditions a person will ever face. That argues for a memorable value and against a

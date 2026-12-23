@@ -130,10 +130,9 @@ tokens for context C until date D. Federation primitive, R11-3 / M2-8
 **DID anchoring**: the practice of writing a per-token DID +
 commitment hash to an external verifiable record. Polaris records
 the per-token side in `BlockchainAnchor` (v1+) and the
-batch-commitment side in `AnchorBatch` (v8.21 / R10-2 / M2-2). The
-external-ledger leg is operator-discretion: `committed_to_chain` /
-`external_chain` / `external_chain_tx` are ready to be filled but
-not auto-derived.
+batch-commitment side in `AnchorBatch` (v8.21 / R10-2 / M2-2). A
+checkpoint of the transparency logs, one of which holds every batch
+root, is committed to Bitcoin and recorded in `ChainAnchor`.
 
 **Duress code**: a secondary credential the holder types under
 coercion (PDF §9.5; R11-5 / M2-10 / v8.24). On match, the system
@@ -234,8 +233,8 @@ tests still pass.
 
 **FK**: foreign key.
 
-**Hard cap**: a maximum result size enforced at the SQL function
-level that the API caller cannot exceed. Constraint C8 covers
+**Hard cap**: a maximum result size that the API caller cannot exceed,
+applied by the route before the SQL function runs. Constraint C8 covers
 `/api/atlas/*` endpoints.
 
 **Partial unique index**: a unique index with a WHERE clause.

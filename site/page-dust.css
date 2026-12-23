@@ -23,11 +23,6 @@ html.dust-entry body::before {
 .page-veil { position: fixed; inset: 0; z-index: 50; background: #05070b; pointer-events: none; will-change: opacity; }
 .correspondence .top { z-index: 60; }
 
-/* A first visit via Contact can still have the intro above the entire
-   landing page, including its header. Reveal that intro on its own clock. */
-html.lock.dust-entry body::before,
-html.lock.dusting .page-dust { z-index: 125; }
-
 /* The phone menu normally closes over the header for 900ms. Let it start
    closing under the dust and finish out of sight at full coverage. */
 html.dusting:not(.menu-open) .menu { z-index: 49; }

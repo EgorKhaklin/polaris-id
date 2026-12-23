@@ -56,11 +56,6 @@ footer.foot {
     text-decoration: none;
     overflow-wrap: anywhere;
 }
-/* Only offer the optional screening when its playback path is enabled. */
-.foot .foot-cols a.watch-film[hidden] { display: none; }
-@media (prefers-reduced-motion: reduce) {
-    .foot .foot-cols a.watch-film { display: none; }
-}
 .foot .foot-cols a[href^="mailto"] {
     letter-spacing: .01em;
     font-family: var(--font-sans);

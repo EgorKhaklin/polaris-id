@@ -9,7 +9,7 @@ below and the deployment-scale work in [ROADMAP.md](../ROADMAP.md). Operating it
 
 ## Facts to plan around
 
-**Certification and evidence**
+### Certification and evidence
 
 - Every number here was measured on notional data, on CI hosts or a kind cluster.
 - `polaris-oid4vp 1.0.0rc7` is OpenID Certified by Egor Khaklin to the OpenID4VP 1.0 + HAIP 1.0 Verifier profile (2026-09-24): a self-certification, not an endorsement or an independent verification.
@@ -17,7 +17,7 @@ below and the deployment-scale work in [ROADMAP.md](../ROADMAP.md). Operating it
 - The physical layer is a specification, an emulator and published vectors.
 - Enrollment records the evidence it rested on and derives the assurance level from it; document authenticity is the operator's attestation.
 
-**Cryptography**
+### Cryptography
 
 - Polaris offers **algorithm agility under an audited migration path**. ML-DSA-65 rests on the hardness of Module-LWE and Module-SIS. SLH-DSA-128s and SLH-DSA-256s are registered as rows for a hash-based fallback, and issuance requires two independent ML-DSA implementations (liboqs and OpenSSL through `cryptography`) to agree.
 - A break in Module-LWE needs no schema change or new trust model. The response is code, then data: write the signer and the `polaris-verify` verifier for the replacement (ML-DSA-87 rests on the same assumptions as ML-DSA-65), authorize it per authority through `AgencyAlgorithmAuth`, provision a key under it, and migrate every credential issued under the broken algorithm through `uc6_migrate` or the population runner. Those paths run on every push, record the algorithm of the key that signed, and refuse a target no key is provisioned for (until 2026-10-02 the per-credential path recorded the algorithm it was asked for).
@@ -25,12 +25,12 @@ below and the deployment-scale work in [ROADMAP.md](../ROADMAP.md). Operating it
 - The production profile (`POLARIS_USE_REAL_PQC=1` with liboqs) signs with ML-DSA-65 (3,309 bytes). The default in development and CI writes a 32-byte SHA3-256 placeholder labelled `DETERMINISTIC-PLACEHOLDER-SHA3-256` that verifies against no key; production fails closed at boot without real signing, and unnamed placeholder use warns loudly.
 - The zero-knowledge layer (a Plonky2 transparent-setup Merkle-inclusion circuit verified at use on `/api/zk/verify` with single-use nonces, plus an independent Python Poseidon/Merkle witness) rests its proof soundness on the `plonky2` 1.x crate. Do not protect real identities with it as shipped ([zk-soundness.md](design/zk-soundness.md)).
 
-**Algorithm migration**
+### Algorithm migration
 
 - Relying parties take a new or retired algorithm by a software release: the detached verifier's accepted set is in its code, the registry publishes names, and the trust list carries per-key status.
 - Plan a spare algorithm. `one_signature_per_algorithm_per_token` forbids returning a token to an algorithm it already used, so a migration moves to an algorithm that already exists, is keyed and is not deprecated (see [design/multi-sig-migration.md](design/multi-sig-migration.md)).
 
-**Unlinkability and correlation**
+### Unlinkability and correlation
 
 - Against colluding verifiers pooling full transcripts, a withheld-credential presentation gives no advantage beyond the anonymity set, and N is the epoch's membership. The application role writes an epoch only through `uc11_close_epoch`, which refuses an epoch below `polaris.min_epoch_anonymity_set` (20 unless set; the notional sample sets 1), and the online verifier and `verify_cross_authority_zk` answer a proof against a smaller epoch "privacy unavailable".
 - The measuring adversary matches exact equality: its result is that no field is identical across verifiers.
@@ -38,28 +38,28 @@ below and the deployment-scale work in [ROADMAP.md](../ROADMAP.md). Operating it
 - Relying-party correlation is bounded, not eliminated: a full presentation shows a stable token value.
 - The issuer derives every epoch leaf. A credential may carry a holder key, and a leaf is a Poseidon commitment opened on the holder's device with a per-relying-party nullifier.
 
-**Duress**
+### Duress
 
 - The mechanism is duress-aware: it acts against a coercer who does not know it exists, and its record is append-only (`lab/duress/`).
 
-**Retention and records**
+### Retention and records
 
 - The timestamp authority keeps one digest and one instant per anchored timestamp, when the caller asked for the anchor, and no other per-request record.
 - Retention ships at five years for every class: set each class to the jurisdiction's law, and Polaris records the decision and its justification.
 - Warrant-audit statistics are computed from the authority's own append-only log, which defends them against revision.
 
-**Authorization and operators**
+### Authorization and operators
 
 - Procedures enforcing rules about people (four-eyes, the recovery ceremony's distinct roles) take the actor as a user id parameter from the application, which reaches the database through one role. Guard that database credential as the root of those rules, and hold evidence outside the database as the defence against a compromised application.
 - `investigate_individual` and `investigate_token` serve any signed-in operator: they return a holder's tokens and non-zero-knowledge verification history, including textual `requestor_location`, audit every access, and return no zero-knowledge event or coordinates. Whether investigation is an oversight or operational function is the deploying organization's call.
 - Run `scripts/polaris-set-webauthn-deadline.sh` for admin accounts created before both provisioning paths set a WebAuthn deadline; [OPERATIONS.md](operator/OPERATIONS.md) lists who is affected.
 
-**Verifiers and SDKs**
+### Verifiers and SDKs
 
 - A relying party that depends on them reads six signed fields itself: `epoch_number` on a revocation feed (require it to advance with `as_of`), `purpose` on a signed document (require the purpose it expects), `auth_time`, `authorized_via`, `bound_at` and `revoked_at`.
 - Where each security decision is made is in [reference/SECURITY-DECISIONS.md](reference/SECURITY-DECISIONS.md).
 
-**Capacity and availability**
+### Capacity and availability
 
 - `Individual.individual_id` and `IdentityToken.token_id` are 32-bit, about 29 years at the stated enrollment rate; widening them touches foreign keys across the schema, and `check_capacity_model` recomputes the arithmetic from the live schema on every push.
 - On one core ([lab/evaluation](../lab/evaluation/README.md), 2026-09-27) the liboqs witness verifies in 122 us at p50 (about 8,200/s, the path the application uses) and the Python SDK's OpenSSL witness, all a plain install gets, in 1.21 ms (about 826/s). End to end, `POST /api/v1/verify` served 155 to 165 per second on one 8-core machine with 4 or 8 workers; the signature was under 1% of each request, and a new database connection per statement (three per verification) was most of it.
@@ -114,7 +114,7 @@ Whether an operator who is not the author can install, run, upgrade and recover 
 | OP-17 | One command names the failing component | PASS | `drill:lab/strategy/006/doctor.sh`, `check:doctor_names_failures` |
 | OP-18 | Schema migrations run on every upgrade path | PASS | The host deploy script runs them (`check:upgrade_drilled`); a Helm upgrade runs them in a pre-upgrade Job (`check:helm_upgrade_migrates`, `drill:scripts/polaris-helm-upgrade-drill.sh`). |
 | OP-19 | An upgrade from the previous release is drilled | PASS | `drill:scripts/polaris-upgrade-drill.sh` upgrades the previous release's Compose stack as OPERATIONS.md says (`check:upgrade_drilled`); `drill:scripts/polaris-helm-upgrade-drill.sh` upgrades its chart on kind (`check:helm_upgrade_migrates`); on a systemd host, CI runs the documented `sudo scripts/polaris-deploy.sh prod`, which reads `polaris.env` as the unit does (`check:operator_scripts_read_the_unit_env`). |
-| OP-20 | The data-integrity rules (C1 to C10) are enforced in the schema and mutation-tested | PASS | `check:aor_append_only_triggers`, `check:one_active_token_index`, `drill:scripts/polaris-constraint-mutation-drill.py` |
+| OP-20 | The data-integrity rules (C1 to C10) are enforced where MISSION.md places each one and mutation-tested | PASS | `check:aor_append_only_triggers`, `check:one_active_token_index`, `drill:scripts/polaris-constraint-mutation-drill.py`, `drill:scripts/polaris-constitution-mutation-drill.py` |
 | OP-21 | Two independent ML-DSA implementations agree at issuance | PASS | `check:pqc_second_witness` |
 | OP-22 | A signature-algorithm migration is drilled | PASS | `drill:scripts/polaris-quantum-event-drill.py` |
 | OP-23 | A same-algorithm signing-key rotation is drilled end to end | PASS | `drill:lab/strategy/006/rotate.sh`, `check:key_rotation_drilled` |
@@ -133,7 +133,7 @@ Whether an operator who is not the author can install, run, upgrade and recover 
 - **Secrets** are file-mounted; production refuses to boot on the default secret key; the database role password rotates at first boot.
 - **Algorithm-as-data (C7)**, `TokenSignature` immutability and the duress machinery are enforced in the schema.
 - **Retention** is a recorded decision with a 365-day CHECK floor; the purge refuses a cutoff inside the window.
-- **Referee enrollment**: a person with no documents can be enrolled through a trusted referee, bounded, co-signed past a threshold and invisible on the credential.
+- **Referee vouching**: the schema records a trusted referee's vouching, bounded, co-signed past a threshold and invisible on the credential.
 
 ## The rule
 

@@ -21,8 +21,8 @@ All three are required to accept. They are reported separately because a device 
 THE TENSION THIS ROW FOUND, AND DOES NOT HIDE. A status assertion (P3.6) signs the
 `token_value` in the clear, because that is what binds it to a credential. So an offline device
 that checks authorization LEARNS THE STABLE IDENTIFIER, and two such devices can tell they saw
-the same person. The card's key mode gives a per-verifier pairwise handle and gives up nothing,
-but nothing binds that handle to a status assertion, so a device using it alone cannot check
+the same person. The card's key mode gives a per-verifier pairwise handle and no credential
+identifier, but nothing binds that handle to a status assertion, so a device using it alone cannot check
 authorization offline.
 
 The device therefore reports `linkability` on every verdict, as one of:
@@ -76,16 +76,34 @@ def _unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + pad)
 
 
+def _names_card(status: dict, card_ref: bytes) -> bool:
+    """Whether a status names the credential of the card whose object carries `card_ref`: by token
+    value, by reference (bytes or hex), or by both, and then both have to match."""
+    token_value, reference = status.get("token_value"), status.get("credential_ref")
+    found = []
+    if token_value is not None:
+        try:
+            found.append(isinstance(token_value, str) and cp.credential_ref(token_value) == card_ref)
+        except UnicodeEncodeError:       # a lone surrogate: JSON allows it and no credential has one
+            return False
+    if reference is not None:
+        found.append(reference in (card_ref, card_ref.hex()))
+    return bool(found) and all(found)
+
+
 class VerifierDevice:
     """One device, one scope. The scope is what makes its pairwise handles its own."""
 
     def __init__(self, scope: str, *, max_window_seconds: int | None = 300,
-                 require_pq: bool = False):
+                 require_pq: bool = False, status_keys=None):
         if not scope:
             raise ValueError("a device must have a scope, or its handles are nobody's")
         self.scope = scope
         self.max_window_seconds = max_window_seconds
         self.require_pq = require_pq
+        #: {issuing authority: the public keys, in hex, it signs status assertions with}. A key the
+        #: device was not given vouches for nothing, so without this no offline status is accepted.
+        self.status_keys = status_keys or {}
         self._open: set[bytes] = set()
         self._spent: set[bytes] = set()
 
@@ -173,10 +191,15 @@ class VerifierDevice:
     def decide(self, presented: dict, *, verify_card_signature=None, verify_response=None,
                status_assertion=None, online_status=None, verify_status_assertion=None,
                now=None) -> dict:
-        """Reach a verdict. Offline when `status_assertion` is given, online with `online_status`.
+        """Reach a verdict. Offline when `status_assertion` is given, online with `online_status`;
+        given both, both have to hold.
 
         Nothing here re-implements verification: the card object goes to the profile's own
-        verifier and the status assertion to the detached one, both passed in."""
+        verifier and the status assertion to the detached one, both passed in. The detached one
+        is handed the keys in `status_keys` for the authority the card object names.
+
+        `online_status` is what POST /api/v1/verify answered, with the token value that was asked
+        about added as `token_value`: the answer itself does not name the credential."""
         v = {"possession_proven": False, "card_authentic": None, "status": None,
              "authorization_fresh": None, "accepted": False, "mode": None,
              "linkability": "unknown", "handle": None, "note": None}
@@ -208,6 +231,7 @@ class VerifierDevice:
         v["linkability"] = "pairwise"
 
         # AUTHENTICITY, when the device asked for the object.
+        authority = None
         if presented.get("card_object") is not None:
             verdict = cp.verify_card(presented["card_object"],
                                      verify_classical=verify_card_signature,
@@ -216,8 +240,12 @@ class VerifierDevice:
             if not verdict["authentic"]:
                 v["note"] = verdict["note"] or "the card object did not verify"
                 return v
+            authority = verdict["fields"]["issuing_authority"]
 
         # AUTHORIZATION.
+        if online_status is not None and (online_status.get("token_value")
+                                          or online_status.get("credential_ref")):
+            v["linkability"] = "credential-linkable"
         if status_assertion is not None:
             v["mode"] = "offline"
             if status_assertion.get("token_value"):
@@ -231,19 +259,24 @@ class VerifierDevice:
                 v["note"] = "no status-assertion verifier was supplied"
                 return v
             sv = verify_status_assertion(status_assertion, now=now,
-                                         max_window_seconds=self.max_window_seconds)
-            v["status"] = sv.get("status")
-            v["authorization_fresh"] = sv.get("fresh")
+                                         max_window_seconds=self.max_window_seconds,
+                                         anchor_keys=self.status_keys.get(authority, ()))
             if not sv.get("status_authentic"):
                 v["note"] = sv.get("note") or "the status assertion did not verify"
                 return v
+            # Anybody can sign ACTIVE with a key of their own. And with two authorities known, the
+            # second one's word must not stand for a card of the first.
+            if sv.get("issuer_trusted") is not True:
+                v["note"] = ("the status is not signed by a key this device was given for the "
+                             "authority the card object names")
+                return v
+            v["status"] = sv.get("status")
+            v["authorization_fresh"] = sv.get("fresh")
             if not sv.get("fresh"):
                 v["note"] = sv.get("note") or "the status assertion is not fresh enough"
                 return v
         elif online_status is not None:
             v["mode"] = "online"
-            if online_status.get("token_value") or online_status.get("credential_ref"):
-                v["linkability"] = "credential-linkable"
             v["status"] = online_status.get("status")
             v["authorization_fresh"] = True
         else:
@@ -252,8 +285,25 @@ class VerifierDevice:
                          "still stands, and a card that was revoked this morning still signs")
             return v
 
+        # The status has to be THIS card's. Each of the two can verify on its own and be about
+        # different credentials, so the names in the status are compared with the card object's.
+        if presented.get("card_object") is not None:
+            card_ref = cp.decode(presented["card_object"])["credential_ref"]
+            for said in (s for s in (status_assertion, online_status) if s is not None):
+                if not _names_card(said, card_ref):
+                    v["status"] = v["authorization_fresh"] = None
+                    v["note"] = "the status is about another credential, or names none"
+                    return v
+
         if v["status"] != "ACTIVE":
             v["note"] = "the credential is %s" % (v["status"] or "of unknown status")
+            return v
+        if online_status is not None and not (online_status.get("status") == "ACTIVE"
+                                              and online_status.get("currently_authoritative") is True
+                                              and online_status.get("decision") == "accept"):
+            # ACTIVE is the stored status. Past its date a credential still has it. And an answer
+            # that leaves its decision out has not said yes.
+            v["note"] = "the authority does not stand behind the credential now"
             return v
         if presented.get("card_object") is None:
             v["note"] = ("authorization holds but the device never saw a signed card object, "

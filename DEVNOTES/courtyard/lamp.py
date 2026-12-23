@@ -6,9 +6,10 @@ blender -b --factory-startup --python DEVNOTES/courtyard/lamp.py -- PHOTOGRAPH.p
 
 PHOTOGRAPH.png is site/cathedral/athena.webp, decoded with dwebp. The script
 gives the stone a rough shape, takes the warm light off it, and lights it again
-from four places: at the brow, along the arm, at the owl, under the hand. Each
-print keeps some of the light of the one before, and the page lays them over
-each other as the visitor scrolls. For each picture in OUT-DIR:
+from every place on one way: from the brow past the shoulder and the arm to the
+owl, and on to the hand. The print keeps for each spot the light it has when the
+lamp is nearest. The page shows a soft round part of it, and that part goes down
+the same way as the visitor scrolls. For each picture in OUT-DIR:
 
 cwebp -q 82 -m 6 -sharp_yuv OUT-DIR/NAME.png -o site/cathedral/NAME.webp
 
@@ -45,14 +46,11 @@ BIRD = [(687, 1408), (694, 1370), (702, 1330), (722, 1275), (737, 1240), (777, 1
         (862, 1136), (887, 1148), (902, 1170), (898, 1205), (884, 1223), (890, 1250), (888, 1290), (872, 1320), (847, 1348),
         (842, 1360), (862, 1362), (872, 1372), (870, 1380), (800, 1392), (740, 1400), (700, 1410)]
 
-# Where the lamp stands: across, down, towards the visitor, its reach, power.
-LAMPS = {"brow": (1080, 985, 200, 225, 1.75), "arm": (900, 1580, 190, 230, 1.25),
-         "owl": (925, 1290, 250, 190, 2.1), "hand": (596, 1690, 250, 200, 8.0)}
-# What is left of each light when the lamp has gone on.
-TRAIL = {"brow": {"brow": 1}, "arm": {"brow": .42, "arm": 1}, "owl": {"brow": .33, "arm": .42, "owl": 1},
-         "hand": {"brow": .05, "arm": .1, "owl": .2, "hand": 1}}
-# The arm, the hand and the visitor's own side of the lamp keep it off these.
-SHADED = {"brow": {"bird": .4}, "arm": {"bird": .7}, "owl": {"robe": .62}, "hand": {"robe": .2, "bird": .5}}
+# The way of the lamp: across, down, towards the visitor, its reach, its power,
+# and how much of it the arm and the bird leave for the robe and the owl.
+WAY = np.array([(1080, 985, 200, 225, 1.75, 1, .4), (1078, 1120, 205, 220, 1.7, 1, .6), (1040, 1235, 220, 210, 1.7, .85, 1),
+                (985, 1310, 240, 200, 1.9, .62, 1), (925, 1300, 250, 192, 2.1, .62, 1), (800, 1450, 270, 200, 2.4, .5, 1),
+                (680, 1590, 260, 205, 3.6, .3, .8)])
 FLAME = np.array([1, .59, .22])
 
 
@@ -163,24 +161,23 @@ above = np.clip(-.86 * ny + .22 * nx + .22 * nz, 0, 1)
 cold = gray[..., None] * np.array([.60, .80, 1.12]) * (.16 + .58 * above + .5 * snow)[..., None]
 night = light * (1 - stone[..., None]) + cold * stone[..., None]
 
-glow = {}
-for name, (lx, ly, lz, reach, power) in LAMPS.items():
+glow = np.zeros((H, W))
+robe, bird = soft(parts["robe"], 1.5), soft(parts["bird"], 1.5)
+for step in np.linspace(0, len(WAY) - 1, 31):
+    a = min(int(step), len(WAY) - 2)
+    lx, ly, lz, reach, power, on_robe, on_bird = WAY[a] + (step - a) * (WAY[a + 1] - WAY[a])
     dx, dy, dz = lx - X, ly - Y, lz + 190 - depth
     far = np.sqrt(dx * dx + dy * dy + dz * dz)
     facing = (nx * dx + ny * dy + nz * dz) / far
     wrapped = np.clip((facing + .16) / 1.16, 0, 1) ** 1.25
-    glow[name] = 9.5 * power * wrapped / (1 + (far / reach) ** 2) ** 1.6 * stone
-    for part, share in SHADED[name].items():
-        glow[name] *= 1 - (1 - share) * soft(parts[part], 1.5)
-body = gray[..., None] * stain
+    here = 9.5 * power * wrapped / (1 + (far / reach) ** 2) ** 1.6 * stone
+    glow = np.maximum(glow, here * (1 - (1 - on_robe) * robe) * (1 - (1 - on_bird) * bird))
 
-for name in LAMPS:
-    lit = sum(k * glow[g] for g, k in TRAIL[name].items())[..., None] * FLAME * body
-    whole = night + lit
-    whole = np.where(whole > .5, 1 - .5 * np.exp(-(whole - .5) / .5), whole)
-    # Towards the lower edge of the frame every print is the night's.
-    ends = np.clip((FRAME[3] - Y) / 230, 0, 1)
-    ends = (ends * ends * (3 - 2 * ends))[..., None]
-    whole = screen(night) * (1 - ends) + screen(whole) * ends
-    save(whole[FRAME[1]:FRAME[3], FRAME[0]:FRAME[2]], "lamp-" + name)
+whole = night + glow[..., None] * FLAME * gray[..., None] * stain
+whole = np.where(whole > .5, 1 - .5 * np.exp(-(whole - .5) / .5), whole)
+# Towards the lower edge of the frame the print is the night's.
+ends = np.clip((FRAME[3] - Y) / 230, 0, 1)
+ends = (ends * ends * (3 - 2 * ends))[..., None]
+whole = screen(night) * (1 - ends) + screen(whole) * ends
+save(whole[FRAME[1]:FRAME[3], FRAME[0]:FRAME[2]], "lamp")
 save(screen(night), "athena-dusk")

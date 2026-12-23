@@ -15,7 +15,7 @@
     let ready = false;
     // A photograph that was replaced under its own name has a new address, so
     // that a browser which still keeps the earlier one asks again.
-    const edition = name => /^(athena|gallery-(east|west))$/.test(name) ? '?2' : '';
+    const edition = name => name === 'athena' ? '?2' : '';
 
     function load(shot) {
         const plate = shot.dataset.plate;
@@ -24,12 +24,9 @@
             return frame.decode().then(() => true, () => false);
         }
         const portrait = { nave: 'portrait' };
-        // The film shows these photographs as they were taken.
         const whole = { masque: 'masque-tall', ribs: 'ribs-tall', cloister: 'cloister-night', floor: 'floor-night' };
-        // The gallery is out of focus behind the reader, in the picture itself.
-        if (quiet.matches) whole.gallery = 'gallery-west';
         // The statue waits in the dark for the lamp, and is lit where nothing moves.
-        else whole.athena = 'athena-dusk';
+        if (!quiet.matches) whole.athena = 'athena-dusk';
         const name = (upright.matches && portrait[plate]) || whole[plate] || plate;
         const single = ['ribs-tall','cloister-night','masque-tall','athena','athena-dusk','floor-night'].includes(name);
         const moving = !quiet.matches && !single;
@@ -72,14 +69,14 @@
             for (const picture of pictures) picture.lastElementChild.classList.add('exposed');
             shot.append(...pictures);
             previous?.air?.disconnect();
-            if (single || name==='gallery') pending.air = window.polarisAir?.(shot, plate, false, unlit);
+            if (single) pending.air = window.polarisAir?.(shot, plate, false, unlit);
             // The lamp is not lit in a room that is still coming up.
             const light = name === 'athena-dusk' && lamp();
             const clear = () => {
                 old.forEach(picture => picture.remove());
                 if (light && loaded.get(shot) === pending) pictures[0].after(light);
             };
-            if (quiet.matches || root.classList.contains('lock') || !visible.has(shot) || back && performance.now() < 3500) clear();
+            if (quiet.matches || !visible.has(shot) || back && performance.now() < 3500) clear();
             else {
                 const fade = pictures[0].lastElementChild.animate(
                     [{ opacity: 0 }, { opacity: 1 }], { duration: 850, easing: 'ease-in-out' });
@@ -96,28 +93,21 @@
         return pending.ready;
     }
 
-    // One lamp at the four places it passes. concert.css brings each print up
-    // over the one before as the page is scrolled.
+    // The light of the lamp that is carried past her. concert.css moves it with the page.
     function lamp() {
-        const light = document.createElement('div');
+        const light = document.createElement('div'), pool = document.createElement('div');
         light.className = 'lamp';
-        const decodes = ['brow', 'arm', 'owl', 'hand'].map(place => {
-            const picture = document.createElement('picture');
-            const source = document.createElement('source');
-            source.type = 'image/avif';
-            source.srcset = new URL('lamp-' + place + '.avif', base).href;
-            const image = new Image();
-            image.decoding = 'async';
-            image.alt = '';
-            image.className = place;
-            if (place === 'hand') image.fetchPriority = 'low';
-            picture.append(source, image);
-            light.append(picture);
-            image.src = new URL('lamp-' + place + '.webp', base);
-            return image.decode();
-        });
-        // The hand is the last to be lit and is not waited for.
-        Promise.allSettled(decodes.slice(0, 3)).then(() => light.classList.add('lit'));
+        pool.className = 'pool';
+        const picture = document.createElement('picture'), source = document.createElement('source'), image = new Image();
+        source.type = 'image/avif';
+        source.srcset = new URL('lamp.avif', base).href;
+        image.decoding = 'async';
+        image.alt = '';
+        picture.append(source, image);
+        pool.append(picture);
+        light.append(pool);
+        image.src = new URL('lamp.webp', base);
+        image.decode().then(() => light.classList.add('lit'), () => {});
         return light;
     }
 
@@ -206,9 +196,6 @@
     if (nave) {
         // bp.js owns the clock. Load just the nave behind the closed doors and
         // start the candlelight at the reveal. Hold all other plates until rest.
-        document.addEventListener('plr-prepare', event => {
-            event.detail.push(load(nave));
-        }, { once: true });
         document.addEventListener('plr-revealed', () => {
             if (!quiet.matches) nave.classList.add('entered', 'running');
         }, { once: true });

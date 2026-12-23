@@ -80,9 +80,10 @@ stack):**
   with the cluster's API as the lease store (v9.244, [KUBERNETES.md](KUBERNETES.md)):
   no etcd of its own, the lease in the annotations of the leader Endpoints,
   the leader Service's endpoints filled by Patroni, and the kind drill deletes
-  the leader pod and switches over on every push. Placement is a pod
-  anti-affinity of your own; everything below about the lease holds there
-  as it does here.
+  the leader pod and switches over on every push. The chart puts the two
+  members on different nodes and, where the nodes carry a zone label,
+  prefers different zones; the nodes are yours to provide. Everything below
+  about the lease holds there as it does here.
 - **Transport security between hosts.** On the single-host profile etcd
   speaks plain HTTP on an internal bridge and Patroni's REST API is plain
   HTTP on the stack network. Across hosts both need TLS (Patroni's `etcd3`

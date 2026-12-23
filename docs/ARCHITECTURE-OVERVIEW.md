@@ -23,8 +23,8 @@ scale and running on notional data. It demonstrates a substrate where:
   migration path.
 
 The phrase "by construction" appears throughout. It is shorthand for:
-the system cannot be operated in a way that violates the constraint,
-because the constraint is enforced before any application code runs.
+the database refuses a write that violates the constraint, whatever the
+application code does.
 
 ---
 
@@ -92,12 +92,14 @@ PostgreSQL 16. 60 tables, stored procedures, triggers, append-only
 audit-of-record tables, and schema-level guards. The migration
 framework records SHA-256 hashes in an append-only registry.
 
-The schema is the constitution. The Flask application is a UI on top
-of the schema. The schema can be operated via raw SQL (the
-`/sql` route is an authenticated, read-only console) and the
-constraints still hold; they are not mediated by the application.
+The schema holds every constraint a schema can hold: C1, C2, C3, C7 and
+C10. The Flask application is a UI on top of it. The schema can be
+operated via raw SQL (the `/sql` route is an authenticated, read-only
+console) and its triggers, constraints and indexes still hold; they are
+not mediated by the application. The other constraints are enforced
+where [MISSION.md](../MISSION.md) places them.
 
-Key tables (48 in `01_schema.sql`, 55 in a migrated deployment; partial list):
+Key tables (60 in `01_schema.sql`, 67 in a migrated deployment; partial list):
 - `IdentityToken`: the central object
 - `Individual`: the person an identity is bound to
 - `Agency`: the issuer of an identity
@@ -137,8 +139,10 @@ only third-party origins the policy allows.
 
 Application architecture is straightforward: routes map to stored
 procedures for every state-changing use case, and to plain queries for
-reads. The application never enforces a constitutional guarantee on its
-own; it relies on the schema to refuse.
+reads. Four of the five constitutional constraints (C1, C2, C3, C10)
+rest on the schema. The fifth, server-side disclosure (C6), is enforced
+by the application and the Atlas functions together with the C2 CHECK
+constraint.
 
 ### Layer 3: ZK crate and second witness (`polaris_zk/`)
 
@@ -155,10 +159,9 @@ by both.
 `check_*(repo_root)` functions covering the constraints and the
 production posture, with tested detection correctness in
 `polaris_checks/test_checks.py`. It gates CI via
-`python3 -m polaris_checks.run`, which fails on any FAIL. The checks
-are the machine-checkable enforcement of most of C1-C10 (the rest are
-enforced at the DB level via triggers, partial unique indexes, and
-CHECK constraints).
+`python3 -m polaris_checks.run`, which fails on any FAIL. Each of C1-C10
+has a check here that fails when the enforcement it reads is removed;
+`scripts/polaris-constitution-mutation-drill.py` removes each in turn.
 
 ### Operator scripts (`scripts/`)
 
@@ -252,11 +255,14 @@ Each function scans the repository and returns a PASS/FAIL result.
 violation it claims to (tested detection correctness), so a check that
 silently passes on a real violation is itself caught.
 
-This flat layer is the machine-checkable enforcement of most of
-C1-C10. The remainder are enforced at the DB level: append-only
+This flat layer checks C1-C10; the enforcement itself is where
+[MISSION.md](../MISSION.md) places it. In the schema: append-only
 triggers (C1), the ZERO_KNOWLEDGE `token_id IS NULL` CHECK constraint (C2), the
-partial unique index for one-identity-per-person (C3), the atomic
-failed-login counter (C4), and CHECK constraints. The checks verify
+partial unique index for one-identity-per-person (C3), the algorithm
+registry (C7) and the absence of a monetary table (C10). In the
+application: the atomic failed-login counter (C4), the content security
+policy (C5), server-side disclosure (C6, with the Atlas functions and the
+C2 CHECK) and the Atlas caps (C8). C9 is the threaded tests. The checks verify
 that the codebase keeps the shape those guarantees depend on (for
 example, that CSP forbids inline scripts (C5) and that cryptographic
 algorithms flow through the `CryptographicAlgorithm` table (C7)).
@@ -305,10 +311,11 @@ Four deployment paths exist, each with its own runbook:
    installed as host units.
 4. [**KUBERNETES.md**](operator/KUBERNETES.md): the Helm reference
    profile, default-deny network policies and the restricted Pod
-   Security Standard, booted on kind in CI. Stated limits: single-node
-   kind, one postgres replica, `tls: internal`; HA PostgreSQL,
-   multi-node placement, and ACME are P2 and operator-environment
-   concerns.
+   Security Standard, two PostgreSQL members under Patroni, and
+   replicas spread across nodes and zones. CI boots it on kind, fails
+   the database over, and in a second drill kills a node of a
+   three-zone cluster. The default edge certificate comes from Caddy's
+   internal CA; a production edge serves the operator's own.
 
 Every path shares the same secrets discipline
 ([SECRETS.md](operator/SECRETS.md)), the same backup and recovery path
@@ -323,9 +330,10 @@ deployment still needs from its operator is the decision table in
 
 ## §X. The "by construction" insight
 
-The governing philosophy: every claim Polaris makes is enforced by a
-structural primitive (trigger, constraint, index), not by a policy
-primitive (developer discipline, review process). The test to apply
+The governing philosophy: a guarantee rests on a structural primitive,
+not on a policy primitive (developer discipline, review process). Where
+the schema can hold it, the primitive is a trigger, a constraint or an
+index; elsewhere it is code that a detection-tested check pins. The test to apply
 is: "if I remove this primitive, does the claim still hold?" If yes,
 the primitive is redundant; if no, the primitive is load-bearing. The
 `polaris_checks/` layer is the machine-checkable record of which

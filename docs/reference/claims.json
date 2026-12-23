@@ -4,7 +4,7 @@
     {
       "id": "hero",
       "kind": "badge",
-      "claim": "Polaris ID. Proof over trust. The Polaris card",
+      "claim": "Polaris ID. Identity token system. The Polaris card",
       "surfaces": [
         "README.md"
       ],
@@ -12,7 +12,7 @@
         "file:site/og.png"
       ],
       "reproduce": null,
-      "why": "The project's link card as an image: the star mark and the name Polaris ID, the Polaris card reference design and the headline \"Proof over trust.\" It states nothing else."
+      "why": "The project's link card as an image: the star mark and the name Polaris ID, the Polaris card reference design and the headline \"Identity token system.\" It states nothing else."
     },
     {
       "id": "ci",
@@ -468,7 +468,7 @@
     {
       "id": "site-outside-projects",
       "kind": "statement",
-      "claim": "16 outside projects",
+      "claim": "16 projects tested with Polaris",
       "surfaces": [
         "site/index.html"
       ],
@@ -476,7 +476,7 @@
         "file:docs/reference/INTEROP.md",
         "file:lab/EXTERNAL-NOUNS.md"
       ],
-      "reproduce": "The tally beside the Tested with list of site/index.html reads 16 outside projects: count the sixteen projects in that list; each has a dated row in docs/reference/INTEROP.md."
+      "reproduce": "The tally beside the list of site/index.html reads 16 projects tested with Polaris: count the sixteen projects in that list; each has a dated row in docs/reference/INTEROP.md."
     },
     {
       "id": "site-six-wallets-description",
@@ -667,22 +667,9 @@
       "reproduce": "Open https://openid.net/certification/certified-oid4vp-haip-final/ and find Egor Khaklin, polaris-oid4vp 1.0.0rc7, 24-Sep-2026, under OID4VP-1.0+HAIP-1.0 Verifier, sd_jwt_vc, direct_post.jwt."
     },
     {
-      "id": "site-offline-check",
-      "kind": "statement",
-      "claim": "Check the issuer’s signature anywhere, even without a connection.",
-      "surfaces": [
-        "site/index.html"
-      ],
-      "evidence": [
-        "file:packages/polaris-verify/README.md",
-        "file:docs/STRANGER-PATH.md"
-      ],
-      "reproduce": "Follow docs/STRANGER-PATH.md: polaris-verify checks a credential against the published keys with no network and no Polaris server."
-    },
-    {
       "id": "site-zk-hold",
       "kind": "statement",
-      "claim": "Polaris checks the proof without storing a credential ID.",
+      "claim": "The check stores no credential ID.",
       "surfaces": [
         "site/index.html"
       ],
@@ -693,22 +680,9 @@
       "reproduce": "MISSION.md, C2: a zero-knowledge verification stores no token identifier, refused by the CHECK chk_disclosure_token_consistency; check_c2_zk_token_null holds it."
     },
     {
-      "id": "site-status-assertion",
-      "kind": "statement",
-      "claim": "The venue checks the expiration date and, online or in a recent signed status report, that your ID was not revoked.",
-      "surfaces": [
-        "site/index.html"
-      ],
-      "evidence": [
-        "file:docs/design/offline-verification.md",
-        "file:docs/reference/API.md"
-      ],
-      "reproduce": "docs/design/offline-verification.md: the relying-party API answers online; the short-lived signed status assertion answers offline."
-    },
-    {
       "id": "site-migration-two-signatures",
       "kind": "statement",
-      "claim": "When the issuer changes algorithms, one credential can carry both signatures.",
+      "claim": "If that ever has to change, the credential can migrate to another signature.",
       "surfaces": [
         "site/index.html"
       ],
@@ -735,24 +709,9 @@
       "reproduce": "The Use section of lab/EXTERNAL-NOUNS.md identifies the 15 Multipaz cases and links to PR 2124 and a successful run."
     },
     {
-      "id": "site-mdoc-experimental",
-      "kind": "statement",
-      "claim": "In an experimental mode, Polaris also reads a driver’s license from a phone and checks each signature.",
-      "surfaces": [
-        "site/index.html"
-      ],
-      "evidence": [
-        "file:packages/polaris-oid4vp/README.md",
-        "file:docs/reference/SPEC-COMPLIANCE.md",
-        "file:packages/polaris-oid4vp/test_mdoc.py",
-        "file:lab/interop/mdoc/README.md"
-      ],
-      "reproduce": "packages/polaris-oid4vp/README.md, Experimental: mdoc (ISO/IEC 18013-5): serve --experimental --format mso_mdoc --doctype org.iso.18013.5.1.mDL --iaca-root iaca.pem asks a wallet for the document and judges the answer: the document signer's chain to the root, its signature over the Mobile Security Object, each disclosed element's digest and the device key's signature over the session. lab/interop/mdoc/README.md records a phone's wallet presenting a mobile driver's license to it."
-    },
-    {
       "id": "site-duress-second-code",
       "kind": "statement",
-      "claim": "It gives the reader the same response as the first and records a duress signal.",
+      "claim": "It gives the reader the same response as the first. Online, it also records a duress signal.",
       "surfaces": [
         "site/index.html"
       ],
@@ -766,7 +725,7 @@
     {
       "id": "site-signed-ml-dsa-65",
       "kind": "statement",
-      "claim": "The issuer signs your credential with ML-DSA-65.",
+      "claim": "Your Polaris credential is signed with post-quantum cryptography: ML-DSA-65, from a standard published by NIST.",
       "surfaces": [
         "site/index.html"
       ],
@@ -776,20 +735,6 @@
         "check:algorithm_agility"
       ],
       "reproduce": "README.md's algorithm table: credentials are signed with ML-DSA-65 (FIPS 204), and two implementations must agree at issuance."
-    },
-    {
-      "id": "site-grant-for-a-program",
-      "kind": "statement",
-      "claim": "software that acts for you can carry a permission you signed, with the limits you set.",
-      "surfaces": [
-        "site/index.html"
-      ],
-      "evidence": [
-        "file:docs/reference/WIRE-SPEC.md",
-        "file:conformance/make_agent_grant_vectors.py",
-        "file:packages/polaris-verify/polaris_verify_cli/verifier.py"
-      ],
-      "reproduce": "docs/reference/WIRE-SPEC.md section 3.17: the holder key signs polaris-agent-grant/1, which names the agent's key, the actions it may take and their limits; conformance/make_agent_grant_vectors.py signs one with the holder key, and polaris-verify's verify_agent_grant checks it."
     },
     {
       "id": "llms-outside-ci",

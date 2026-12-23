@@ -509,8 +509,8 @@ take a response, without the holder's knowledge or consent.
 **Controls:**
 - The card carries a `credential_ref` (`SHA3-256("polaris-card-ref/1" || token_value)`),
   never the token value. A read yields nothing the relying-party API accepts.
-- Key mode emits a pairwise handle scoped to the reader, so a rogue reader's
-  captures cannot be correlated with any other reader's.
+- Key mode emits a pairwise handle scoped to the reader, so readers with
+  different scopes get different handles.
 - The response signs the reader's challenge, so it cannot be replayed elsewhere.
 - The token value, name, date of birth and biometric templates are refused BY
   NAME by the encoder, so none of them is on the card to read.
@@ -575,8 +575,8 @@ enrolled.
 **Controls:**
 - The card object carries only the normal slot's public key. Carrying both would
   make the existence of a duress key readable off the card.
-- Both PINs unlock, with the same response shape, the same timing, the same
-  retry counter and the same unblock procedure.
+- Both PINs unlock, with the same response shape, the same timing within the
+  drill's limit, the same retry counter and the same unblock procedure.
 - The duress signal is raised by the authority, which holds both public keys, on
   the online path only ([duress-codes.md](duress-codes.md)).
 - The drill asserts that a duress response is the same shape as a normal one and

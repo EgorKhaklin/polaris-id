@@ -287,7 +287,7 @@
             }
           },
           "description": "[Fictional sample] A false match can cost weeks of work, so the office targets IAL2. It accepts one SD-JWT VC online only if it independently establishes SUPERIOR strength, validity and ownership. The desk requires two STRONG items. The Polaris mapping marks strength caps and rejection of failed evidence MET for enrollment. The office makes the proofing decision.",
-          "supplementalControls": "[Fictional sample] The Polaris mapping rates fraud, duplicate enrollment and identity resolution checks PARTIAL. A limit of one active credential per person cannot detect aliases. The office checks authoritative records and the permit register, holds possible matches for independent review and offers an appeal. The mapping marks address confirmation, trusted referee and enrollment-code workflows, and the kiosk as GAP. The office handles address checks, notices and assisted enrollment at secured desks. A posted code earns at most FAIR and proves channel access only.",
+          "supplementalControls": "[Fictional sample] The Polaris mapping rates fraud, duplicate enrollment and identity resolution checks PARTIAL. A limit of one active credential per person cannot detect aliases. The office checks authoritative records and the permit register, holds possible matches for independent review and offers an appeal. The mapping marks address confirmation and the kiosk GAP, and referee and enrollment-code workflows PARTIAL. The office handles address checks, notices and assisted enrollment at secured desks. A posted code earns at most FAIR and proves channel access only.",
           "residualRisk": "[Fictional sample] An alias may escape matching, or a legitimate name change may trigger a hold. A second reviewer resolves conflicts and preserves the filing date while the resident appeals."
         },
         "aal": {
@@ -859,7 +859,7 @@
             }
           },
           "description": "[Fictional sample] Access to many private files warrants AAL2. The office directly verifies a PIN-activated hardware WebAuthn key for every reviewer. It ends local sessions on role changes and links each recommendation to the authenticated employee.",
-          "supplementalControls": "[Fictional sample] The Polaris mapping rates console multi-factor authentication PARTIAL because new administrators can lack a WebAuthn deadline. Reviewers have no console access. The office binds a key before enabling each local account and tests that password-only access fails, including after recovery.",
+          "supplementalControls": "[Fictional sample] The Polaris mapping rates console multi-factor authentication PARTIAL because a new administrator can sign in with a password alone until a WebAuthn deadline 30 days out. Reviewers have no console access. The office binds a key before enabling each local account and tests that password-only access fails, including after recovery.",
           "residualRisk": "[Fictional sample] An unlocked workstation could still be misused. Restrict devices to assigned queues, review unusual lookups and require a second person to clear flagged recommendations."
         },
         "fal": {

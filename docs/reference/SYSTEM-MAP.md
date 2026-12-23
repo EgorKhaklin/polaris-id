@@ -87,7 +87,7 @@ polaris/
 ├── meta/               ← structural records (redaction proof, structural architecture, the TLA+ model)
 ├── scripts/            ← every shell tool (polaris-*): deploys, drills, gates, checks; the detached verifier polaris-verify.py, its vector generator, and the holder wallet polaris-wallet.py live here too
 ├── site/               ← the published project page (Cloudflare, wrangler.jsonc) and its logo
-├── worker/             ← the site's contact form, film and audio range responses, and their tests
+├── worker/             ← the site's contact form and its tests
 │
 ├── .github/workflows/  ← ci.yml (40 jobs), dr-drill.yml (monthly), chaos.yml (weekly), procedure-sweep.yml and trigger-sweep.yml (the exhaustive mutation sweeps, on their own schedules), sbom.yml (per release), publish.yml (manual dispatch: the four packages to PyPI and npm), pages.yml (the old GitHub Pages address, now a redirect to the site)
 ├── .github/dependabot.yml, .pre-commit-config.yaml, .gitignore, .coveragerc, .trivyignore, ruff.toml
@@ -188,7 +188,7 @@ The authority layer's institutional protocol, built on the product and verified 
 |---|---|
 | [`polaris_checks/`](../../polaris_checks/) | The flat invariant layer: plain `check_*(repo_root)` functions with detection tests; `python3 -m polaris_checks.run` gates CI. [`polaris_checks/README.md`](../../polaris_checks/README.md) maps C1-C10 to the checks that assert them. |
 | [`scripts/`](../../scripts/) | Every shell tool, all `polaris-*`: deploy, backup, restore, the drills, migrations, secrets, recovery, and the contributor gates (preflight, link check, tests, coverage). [`scripts/README.md`](../../scripts/README.md) names the reader and the caller of each. |
-| [`deploy/`](../../deploy/) | The three substrates: the Linux host under systemd (supported), the Kubernetes reference profile (one PostgreSQL replica), and the observability configuration. [`deploy/README.md`](../../deploy/README.md) states each one's limit. |
+| [`deploy/`](../../deploy/) | The three substrates: the Linux host under systemd (supported), the Kubernetes reference profile (two PostgreSQL members under Patroni), and the observability configuration. [`deploy/README.md`](../../deploy/README.md) states each one's limit. |
 | [`meta/`](../../meta/) | Structural records: the redaction proof, the structural-architecture note, the TLA+ model of C3. |
 
 ### Layer 3: documentation

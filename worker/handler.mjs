@@ -2,7 +2,6 @@
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 
 import { allowedOrigin, buildMime, FROM, parseContact } from "./contact.mjs";
-import { serveMedia } from "./media.mjs";
 
 const MAX_BYTES = 16 * 1024;
 const headers = {
@@ -45,9 +44,6 @@ async function readContact(request) {
 
 export async function handleRequest(request, env, EmailMessage) {
   const path = new URL(request.url).pathname;
-  if (path.startsWith("/film/") || path === "/vigil.mp3" || path === "/threshold.mp3") {
-    return serveMedia(request, env.ASSETS);
-  }
   if (!path.startsWith("/api/")) return env.ASSETS.fetch(request);
   if (path !== "/api/contact") return reply(404);
   if (request.method !== "POST") return reply(405);

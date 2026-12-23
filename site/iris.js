@@ -12,7 +12,6 @@
     if(!canvas||!window.PolarisGL) return;
     const quiet=matchMedia('(prefers-reduced-motion: reduce)');
     const rows=[...chapter.querySelectorAll('.disclosures li')];
-    const entry=chapter.querySelector('.entry');
     const {min,max,abs,cos,sin,PI,exp,hypot}=Math;
     const tau=2*PI, quarter=PI/2;
     const clamp=x=>min(1,max(0,x));
@@ -198,7 +197,7 @@
 
     // A ruled plate at the back of the iris and the fixed Roman dial.
     // The alpha also acts as a height field for the cut edge of the gold.
-    function dial() {
+    function dial(word) {
         const glass=document.createElement('canvas');
         const half=1024;
         glass.width=glass.height=2*half;
@@ -287,9 +286,12 @@
         arc('BIRTH DATE',.454,.102,true);
         for(const s of [-1,1]) flare(.418*s,0,4,.03,.03,.007);
         // The answer, alone on the center of the instrument.
-        words('18',-.105,0,.331,500,-.011);
-        path([[.08,0],[.244,0]],.022);
-        path([[.162,-.082],[.162,.082]],.022);
+        if(word) words(word,0,0,.232,500,.004);
+        else {
+            words('18',-.105,0,.331,500,-.011);
+            path([[.08,0],[.244,0]],.022);
+            path([[.162,-.082],[.162,.082]],.022);
+        }
         return glass;
     }
 
@@ -479,7 +481,7 @@
 
     async function build() {
         canvas.width=canvas.height=1;
-        const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true});
+        const gl=window.PolarisGL.context(canvas,{alpha:true,antialias:true,depth:true});
         if(!gl) return null;
         const [room,front,blade,shadow]=await Promise.all([
             // Only a reflection. Without it the brass mirrors a dark room.
@@ -507,7 +509,7 @@
         const turnShadow=gl.getAttribLocation(shadow.object,'part');
         const posShadow=gl.getAttribLocation(shadow.object,'pos');
         await document.fonts.load('500 32px Cinzel');
-        texture(gl,dial(),0,false,gl.ALPHA);
+        const plate=texture(gl,dial(),0,false,gl.ALPHA);
         gl.generateMipmap(gl.TEXTURE_2D);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
         texture(gl,room,1);
@@ -588,7 +590,7 @@
     }
 
     let age=0,readout=0,speed=0,target=0,manual=false;
-    let dusk=0,lull=0,sunk=false,written=false;
+    let dusk=0,lull=0,sunk=false;
     let aimX=0,aimY=0,pan=0,tilt=0,held=null;
     let visible=false,renderer=null,primed=false,frame=0,last=0,resize=true,portion=1;
     const controls=[];
@@ -596,7 +598,7 @@
     // closed on the answer when the dial stands in the middle of the window.
     // The hand only ever goes from one numeral to the next. A choice made by
     // hand holds until the page has moved on.
-    let middle=0,home=.5,clear=.85,page=0,feet=[0,0,0,0],entered=0;
+    let middle=0,home=.5,clear=.85,page=0,feet=[0,0,0,0];
     let step=0,since=0,pace=0,chosen=0,passed=false;
     const survey=()=>{
         // Laid out, not drawn.
@@ -605,7 +607,6 @@
         // From here up both names are in the window.
         clear=1-.25*face.offsetHeight/innerHeight;
         feet=rows.map(row=>stand(row)+row.offsetHeight*.7-innerHeight);
-        entered=stand(entry)+entry.offsetHeight+4-innerHeight;
         // Where the dial stands when a link has led here.
         const landing=window.pageDust?.place?.(chapter);
         if(landing) home=max(.45,(middle-landing)/innerHeight);
@@ -691,13 +692,6 @@
             if(dusk<.002) dusk=0;
         }
         if(sunk!==(lull>0)) chapter.classList.toggle('sunk',sunk=lull>0);
-        // The entry is written when the hand sets off for the last step and all
-        // of the line is in the window. For a visitor who goes by without a
-        // stop it is there as soon as all of its place is in the window. It stays
-        // until the dial is opened again.
-        const inside=(scrollY-entered)/innerHeight;
-        const write=readout>2.4&&inside>0||readout>.97&&lull<=0&&inside>0||written&&readout>.5;
-        if(write!==written) chapter.classList.toggle('written',written=write);
         // Wide open the whole plate shows. Closed, nothing but the answer does.
         const opening=1.34-.61*ease(readout);
         const yaw=.055+pan*.24+.028*sin(age*.331);
@@ -805,14 +799,12 @@
             renderer=await build();
             if(renderer) {engage();if(step>2)settle(3);request();}
         } catch(e) {console.warn('Using the engraved plate.',e);}
-        if(!renderer) {plate(false);chapter.classList.remove('live');}
+        if(!renderer) plate(false);
     }
-    // The entry stays unwritten until the dial has shown it.
     if(window.WebGLRenderingContext&&location.protocol!=='file:') {
         // The four steps can be reached by the keyboard before the dial is there.
         engage();
         plate(true);
-        chapter.classList.add('live');
     }
     // The dial as the play leaves it, and as it starts.
     function settle(at) {
@@ -820,7 +812,6 @@
         speed=since=lull=dusk=0;
         manual=false;
         chapter.classList.toggle('sunk',sunk=false);
-        chapter.classList.toggle('written',written=at>2);
         if(controls.length) mark(at);
         plate(at<3);
     }
@@ -836,15 +827,15 @@
         }
         if(state){page=scrollY;pace=0;prime();request();}
     }
-    // Whoever went by before the dial could play still finds the line written.
-    if(entry&&'IntersectionObserver'in window) {
+    // Where the dial cannot play, the last step is lit when it is read.
+    if('IntersectionObserver'in window) {
         let late=0;
         new IntersectionObserver(entries=>{
             clearTimeout(late);
             if(entries[entries.length-1].isIntersecting) late=setTimeout(()=>{
-                if(!written&&!quiet.matches&&(!renderer||!visible)) {settle(3);passed=true;}
+                if(step<3&&!quiet.matches&&(!renderer||!visible)) {settle(3);passed=true;}
             },650);
-        },{threshold:.4}).observe(entry);
+        },{threshold:.4}).observe(rows[3]);
     }
     function update(){resize=true;request();}
     window.PolarisGL.observe(face,observe,prime,1200);
@@ -866,23 +857,4 @@
     canvas.addEventListener('webglcontextrestored',()=>{primed=false;resize=true;prime();});
     document.addEventListener('visibilitychange',()=>{last=0;request();});
     quiet.addEventListener('change',request);
-    // The film carries the dial to its own stage and turns it there.
-    let task;
-    window.polarisDial={
-        prime:()=>task||(task=prime().then(()=>!!renderer)),
-        relocate(node) {
-            (node||face).append(canvas);
-            resize=true;
-            if(!node) {canvas.width=canvas.height=1;request();}
-        },
-        draw(t,reading) {
-            if(!renderer) return false;
-            if(resize) {
-                canvas.width=canvas.height=max(1,min(1792,Math.round(canvas.clientWidth*min(2.5,max(1.5,devicePixelRatio)))));
-                resize=false;
-            }
-            // The same breath: the names go dark while the leaves close over them.
-            return renderer(reading,1.34-.61*ease(reading),.055+.028*sin(t*.331),.045+.022*sin(t*.471),t,0,.8*ease(4*reading*(1-reading)));
-        }
-    };
 })();

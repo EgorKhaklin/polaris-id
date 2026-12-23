@@ -46,7 +46,7 @@ and the posture documents see [reference/](../reference/README.md).
 | [trusted-referee.md](trusted-referee.md) | How somebody with no documents still gets a credential, and why that path is the anti-exclusion mechanism and the forgery channel in one table |
 | [identity-proofing.md](identity-proofing.md) | What an enrollment rested on: the evidence record, the derivation of the assurance level from it rather than from what somebody typed, the biometric abstraction that has no field for a template, and what has no column at all |
 | [duress-codes.md](duress-codes.md) | The duress-aware verification path |
-| [duress-on-card.md](duress-on-card.md) | The same mechanism at the physical layer: the entry method, every observable that must look the same when it is used, the measured timing, and the safety review |
+| [duress-on-card.md](duress-on-card.md) | The same mechanism at the physical layer: the entry method, the observables that are held the same when it is used, the measured timing, and the safety review |
 | [recovery-ceremony.md](recovery-ceremony.md) | Recovering an identity without a single point of compromise |
 | [federation.md](federation.md) | Cross-agency trust, recorded explicitly, never transitive |
 | [federation-topology.md](federation-topology.md) | The topology decision record (ADR, P3.1): federated per-authority instances over a central instance, why the constitution forces it, and the threat-model delta |

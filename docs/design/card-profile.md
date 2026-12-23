@@ -90,11 +90,10 @@ contain both while the fleet turns over.
 
 ## 4. PIN and duress
 
-Two PINs unlock the card. **They are indistinguishable in everything the card
-does.** Same response shape, same timing, same retry counter, same unblock
-procedure. A coercer watching the reader sees a successful presentation either
-way, because that is the whole point: refusing is visible, and complying under
-duress must not be.
+Two PINs unlock the card. **The PIN check answers both with the same status
+word and, within the drill's limit, in the same time**, and the retry counter,
+the unblock procedure and the response shape are the same. Refusing is visible;
+complying under duress must not be.
 
 Mechanically, the two PINs unlock **two key slots**. The card object carries only
 the normal slot's public key; carrying both would make the existence of a duress
@@ -109,7 +108,7 @@ rather than what is in the card:
   mismatch at construction.
 - **The card emits a fixed-length raw `r||s` signature, never DER.** This is what a secure
   element returns; DER is something host software wraps around it. It also makes the
-  indistinguishability *exact* rather than statistical: a DER signature's length varies by a
+  equal length *exact* rather than statistical: a DER signature's length varies by a
   byte or two per signature, so with DER the claim "a duress response looks the same" is
   something you can only sample for. With a fixed length there is one response length and it
   carries no information at all. The reader wraps to DER on its own side, where a varying
@@ -118,8 +117,8 @@ rather than what is in the card:
 **Where the signal goes.** The authority holds both public keys. A response
 signed by the duress slot verifies against the authority's record and raises a
 `DuressEvent` exactly as [duress-codes.md](duress-codes.md) describes for the
-online path. The verifier's screen shows success. The difference is a row in a
-table the operator's screens do not show.
+online path. The response has the same status word, shape and length as a normal
+one. The difference is a row in a table the operator's screens do not show.
 
 **An offline verifier cannot raise a duress alarm.**
 There is nobody to raise it to. A card must therefore behave identically offline
@@ -156,8 +155,8 @@ neither card verified.
 `SHA3-256("polaris-pairwise/1" || card_secret || reader_scope)`, and a signature
 over the reader's challenge, the reader's scope and that handle. One hash is
 within reach of any secure element, and it is the same construction the
-presentation layer already uses, so two readers cannot tell they saw the same
-person. The challenge is what makes the response non-replayable; the scope is
+presentation layer already uses, so two readers with different scopes get
+different handles from one card. The challenge is what makes the response non-replayable; the scope is
 what stops a reader relaying a response to a different reader and being believed.
 Both are inside the signature, and both are length-prefixed so no concatenation
 trick can shift the boundary between them.

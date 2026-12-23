@@ -136,7 +136,7 @@
         uniform vec3 plate;
         uniform float presence;
         uniform vec3 reach;
-        uniform float time, arrival, exposure, expression;
+        uniform float time, arrival, exposure;
         varying vec2 point;
         varying vec3 place;
         const vec3 amber=vec3(1.,.537,.225);
@@ -326,7 +326,7 @@
             color=reflected(color,low,cut,clear);
             vec2 delta=point-vec2(837.,316.);
             float crown=exp(-dot(delta,delta)/43600.);
-            color+=amber*crown*(.012+.008*sin(time*1.17)+.028*expression);
+            color+=amber*crown*(.012+.008*sin(time*1.17));
             // Haze from the high left clerestory, interrupted by the ribs.
             float beam=point.x-.66*point.y;
             float g=sin(.046*beam+sin(time*.23))+cos(.0134*beam+time*.19);
@@ -391,7 +391,18 @@
     async function create() {
         const canvas=document.createElement('canvas');
         canvas.className='candle-air';
-        const gl=canvas.getContext('webgl',{alpha:false,antialias:false,depth:false});
+        const gl=window.PolarisGL.context(canvas,{alpha:false,antialias:false,depth:false},()=>{
+            canvas.remove();
+            cancelAnimationFrame(frame);
+            frame=drawn=0;
+            const now=performance.now();
+            if(now-rebuilt>60000) rebuilds=0;
+            rebuilt=now;
+            // Three quick losses in a row: the photograph stays.
+            if(rebuilds++>2) return;
+            renderer=null;
+            setTimeout(()=>{renderer=undefined;refresh();},rebuilds>1?3000:0);
+        });
         if (!gl) return null;
         const [view,dust,photograph]=await Promise.all([link(gl,vs,fs,'The nave'),
             link(gl,dustVS,dustFS,'Dust in the clerestory'),window.PolarisGL.pixels(print)]);
@@ -439,13 +450,7 @@
                 polished=true;
             }).catch(()=>{ /* The nave can play without the reflection. */ });
         };
-        if(document.documentElement.classList.contains('lock')) {
-            // The artwork is shared with the specimen. Avoid creating a
-            // texture on the first frame of the swing.
-            setTimeout(prepare,2110);
-        } else prepare();
-        // Use the same cloud of dust in the film and interactive shot.
-        // Its phase and the camera are shared across the dissolve.
+        prepare();
         let seed=314159;
         const seeds=Float32Array.from({length:4*1320},()=>{
             seed=(Math.imul(1664525,seed)+1013904223)>>>0;
@@ -473,7 +478,7 @@
             if(room.closest('.unseen')) yielding=setTimeout(()=>{if(room.closest('.unseen')) yieldRoom();},1300);
         });
         let airSince;
-        return (now,ms,camera) => {
+        return (now,ms) => {
             const share=window.PolarisGL.share();
             if (dirty || share!==portion) {
                 portion=share;
@@ -489,40 +494,26 @@
                 gl.viewport(0,0,canvas.width,canvas.height);
                 dirty=false;
             }
-            const time=now*.001+clockOffset;
+            const time=now*.001;
             const done=smooth((ms-620)/2290);
             const drift=smooth((ms-1590)/2950);
             const progress=smooth((ms-87)/1760);
             const entry=window.polarisDoors?.camera;
-            const advance=camera ? Math.max(0,camera.eye[2]-859)*.475 : 109.73-43*(1-(entry?.draw??1));
+            const advance=109.73-43*(1-(entry?.draw??1));
             const handoff=advance+34*smooth((ms-1420)/2350);
             const travel=handoff+drift*(5.2*Math.sin(time*.32)+.16*mouse.x);
             // The nave and doorway share the same physical camera until
             // the last hinge has cleared the lens. Match the world units.
-            const step=camera?.eye;
-            const side=(step?step[0]*.475:206*(entry?.x||0))+drift*(Math.sin(time*.221)*2.4+mouse.x*3.9);
-            const lift=(step?(step[1]+45)*.475:206*(entry?.y||0))+drift*(Math.sin(time*.29)*.76+.91*mouse.y);
-            const projected=camera?.focal || .69*width;
-            let focal=Math.max((1-done)*projected+done*width*.63,height*1.14,width*.643);
-            let rise=height*(.116*done);
-            if(camera?.film) {
-                const aspect=camera.film;
-                const gateWidth=Math.max(width,aspect*height);
-                const gateHeight=gateWidth/aspect;
-                const fit=.925*Math.max(gateWidth/1060,gateHeight/1090);
-                const lens=fit*929*(aspect<1?.62:.904);
-                const cinema=Math.max((1-done)*lens+done*gateWidth*.63,gateHeight*1.14,gateWidth*.643);
-                const settle=smooth((ms-1890)/2020);
-                focal=cinema+(focal-cinema)*settle;
-                rise+=(gateHeight-height)*(.116*done)*(1-settle);
-            }
-            const pitch=camera?.tilt || 0;
+            const side=206*(entry?.x||0)+drift*(Math.sin(time*.221)*2.4+mouse.x*3.9);
+            const lift=206*(entry?.y||0)+drift*(Math.sin(time*.29)*.76+.91*mouse.y);
+            const focal=Math.max((1-done)*.69*width+done*width*.63,height*1.14,width*.643);
+            const rise=height*(.116*done);
             const mirror=polished && window.polarisCard?.camera?.reflection;
             // The short entrance uses its own hinges. Keep the small
             // pressure wave moving down the aisle after the doors are gone.
             if (entry) airSince=now-entry.time*1000;
             const airTime=airSince===undefined ? ms*.001 : (now-airSince)*.001;
-            const hinge=entry?.angles || window.polarisHinges?.(ms*.001) || [1.511,1.502];
+            const hinge=entry?.angles || [1.511,1.502];
             function project({object,u}){
                 gl.useProgram(object);
                 gl.uniform1f(u.presence,mirror?mirror.strength:0);
@@ -532,13 +523,12 @@
                 }
                 gl.uniform3f(u.eye,side,lift,travel);
                 gl.uniform3f(u.sensor,width,height,focal);
-                gl.uniform3f(u.pitch,pitch,rise,camera?.roll||0);
+                gl.uniform3f(u.pitch,0,rise,0);
                 gl.uniform1f(u.time,time);
                 gl.uniform4f(u.breeze,airTime,hinge[0],hinge[1],0);
             }
             project(view);
             gl.uniform3f(view.u.plate,canvas.width,canvas.height,density);
-            gl.uniform1f(view.u.expression,window.polarisScore?.meter()||0);
             gl.uniform1f(view.u.arrival,progress);
             gl.uniform1f(view.u.detailed,close);
             // Upright, the image has only the strip above the headline.
@@ -556,8 +546,7 @@
             canvas.hidden=gl.isContextLost();
         };
     }
-    let clockOffset=0;
-    let release=null, camera=null, ready=false, renderer, frame=0, previous=0;
+    let release=null, ready=false, renderer, frame=0, previous=0, rebuilds=0, rebuilt=0;
     const mouse={x:0,y:0,u:0,v:0};
     // Shut doors hide the room. At rest on a phone it only breathes, so
     // every second frame is enough and the battery stays cool.
@@ -567,11 +556,11 @@
         const doors=window.polarisDoors?.camera?.angles;
         if(!drawn) return false;
         if(doors&&!doors[0]&&!doors[1]) return true;
-        return pocket.matches&&!camera&&ms>7600&&now-drawn<24;
+        return pocket.matches&&ms>7600&&now-drawn<24;
     }
     function animate(now) {
         frame=0;
-        if (document.hidden || motion.matches || !room.classList.contains('running') ||
+        if (!renderer || document.hidden || motion.matches || !room.classList.contains('running') ||
             room.parentElement.classList.contains('covered')) return;
         const dt=Math.min(.18,(now-previous)*.001);
         previous=now;
@@ -579,7 +568,7 @@
         mouse.y+=(mouse.v-mouse.y)*(1-Math.exp(-dt*2.6));
         const ms=release===null?9000:now-release;
         if(!idle(now,ms)) {
-            renderer(now,ms,camera);
+            renderer(now,ms);
             if(!drawn) room.querySelector('.candle-air')?.classList.add('lit');
             drawn=now;
         }
@@ -601,22 +590,8 @@
         }
         if (renderer && !frame && room.classList.contains('running')) frame=requestAnimationFrame(animate);
     }
-    window.polarisPassage=v=>{
-        if(v.film && !camera?.film && release!==null) clockOffset=18.01-release*.001;
-        camera=v;
-    };
     document.addEventListener('plr-open',()=>{
         release=document.timeline.currentTime || performance.now();
-        refresh();
-    },{once:true});
-    document.addEventListener('plr-resume',({detail:{since,until}})=>{
-        if(release===null)return;
-        release+=until-since;
-        clockOffset-=(until-since)*.001;
-    });
-    document.addEventListener('plr-settled',()=>{
-        delete window.polarisPassage;
-        camera=null;
         refresh();
     },{once:true});
     window.addEventListener('pointermove',e=>{
@@ -631,8 +606,7 @@
     document.addEventListener('visibilitychange',refresh);
     print.decode().then(()=>{
         // Keep the first photo upload and the portrait off the same frame.
-        const begin=()=>{ready=true;refresh();};
-        if(document.documentElement.classList.contains('lock')) setTimeout(begin,2140);
-        else begin();
+        ready=true;
+        refresh();
     }).catch(()=>{});
 })();

@@ -14,18 +14,19 @@ Login reads it and lands in one of four states:
 
 | State | Condition | Behaviour |
 |---|---|---|
-| No second factor | `webauthn_required_after IS NULL` | The password is sufficient |
-| Grace period | now is before the deadline | The password works, and the interface asks for enrolment |
-| Second factor required | the deadline has passed and a credential is registered | Password and a WebAuthn assertion, both |
+| No second factor | `webauthn_required_after IS NULL` and no credential is registered | The password is sufficient |
+| Grace period | now is before the deadline and no credential is registered | The password works, and the interface asks for enrollment |
+| Second factor required | a credential is registered, with any deadline or none | Password and a WebAuthn assertion, both |
 | Overdue | the deadline has passed and no credential is registered | Login is refused, with the recovery path named |
 
-The deadline is what makes the rollout tractable: enrolment is asked for
+The deadline is what makes the rollout tractable: enrollment is asked for
 before it is demanded, and the refusal at the end is unambiguous rather than a
-silent lockout. `scripts/polaris-create-operator.sh` gives a new operator
-thirty days; an existing operator has no deadline until
-`scripts/polaris-set-webauthn-deadline.sh` sets one. Admin accounts are the
-ones the policy targets: the second factor is required for admin, optional for
-operator, and not asked of the read-only auditor role.
+silent lockout. The second factor is required for admin, optional for operator
+until somebody sets a deadline, and not asked of the read-only auditor role
+unless the auditor enrolls a key. `scripts/polaris-create-operator.sh` gives a
+new admin thirty days; `scripts/polaris-set-webauthn-deadline.sh` sets a deadline
+for an operator, and from then on the four states hold for that account as they
+do for an admin.
 
 ## Where it lives
 

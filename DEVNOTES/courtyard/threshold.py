@@ -2,8 +2,7 @@
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 """Cast a brass escutcheon from the original owl die in docs/assets/seal.svg.
 
-The short entrance and the long walk share this height map. One disc
-spans the seam, so its face and shadow can fade before either hinge moves.
+The entrance draws this height map. One disc spans the seam, so its face and shadow can fade before either hinge moves.
 """
 
 import math

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="site/og.png" width="100%" alt="Polaris ID. Proof over trust. The Polaris card">
+<img src="site/og.png" width="100%" alt="Polaris ID. Identity token system. The Polaris card">
 
 **Polaris ID is identity infrastructure built to be checked, not trusted.**
 
