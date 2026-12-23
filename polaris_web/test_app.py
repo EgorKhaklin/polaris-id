@@ -2543,6 +2543,28 @@ class AgencyCRUDTests(PolarisTestCase):
         self.assertEqual(r.status_code, 200)
         self.assertHTML(r, 'First National Bank (revised)', 'is updated')
 
+    def test_an_edit_that_widens_an_authority_records_who_and_why(self):
+        """The form asks why an authority's level, jurisdiction or type is changing. The change
+        goes through with that reason, and AgencyEvent holds it beside the account."""
+        why = 'The council moved this office to the state registry in December.'
+        read = "SELECT name, agency_type, jurisdiction, authorization_level FROM Agency WHERE agency_id = 5"
+        was = dict(_sql(read, fetch='one'))
+        for field, value in (('authorization_level', was['authorization_level'] + 1),
+                             ('jurisdiction', 'US-PA'), ('agency_type', 'STATE')):
+            with self.subTest(field=field):
+                form = {k: str(v) for k, v in dict(was, **{field: value}).items()}
+                r = self._post('/agencies/5/edit', data=form, follow_redirects=True)
+                self.assertHTML(r, 'needs a justification of at least 20 characters')
+                self.assertEqual(dict(_sql(read, fetch='one')), was, 'refused without a reason')
+                r = self._post('/agencies/5/edit', data=dict(form, justification=why), follow_redirects=True)
+                self.assertHTML(r, 'is updated')
+                was = dict(_sql(read, fetch='one'))
+                self.assertEqual(was[field], value)
+                event = _sql("SELECT field, new_value, actor, justification FROM AgencyEvent "
+                             "WHERE agency_id = 5 ORDER BY event_id DESC LIMIT 1", fetch='one')
+                self.assertEqual(dict(event), {'field': field, 'new_value': str(value), 'actor': 'admin',
+                                               'justification': why})
+
 
 # ============================================================================
 # TOKEN TESTS

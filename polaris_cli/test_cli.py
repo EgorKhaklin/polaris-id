@@ -74,6 +74,17 @@ def reload_sample_data():
             raise RuntimeError(f"Failed to reload {fname}: {result.stderr}")
 
 
+def one_row(sql, params=()):
+    """The first row of a query, as a tuple, on a connection of its own."""
+    conn = psycopg2.connect(**DB_CONFIG)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+
 def run_cli(*args, expect_success=True):
     """Run polaris.py with NO_COLOR set and return CompletedProcess."""
     env = os.environ.copy()
@@ -1757,6 +1768,32 @@ class RevokeCommandTests(CLIBaseTestCase):
                     '--published-location', 'https://example.test/crl',
                     expect_success=False)
         self.assertNotEqual(r.returncode, 0)
+
+    def test_every_reason_the_command_offers_ends_a_credential(self):
+        """The command and RevocationList name the same reasons, and each one, given to the
+        command, ends a live credential and is the reason the revocation is published under."""
+        import polaris
+        parser = polaris.build_parser()
+        commands = next(a for a in parser._actions if getattr(a, 'choices', None) and 'revoke' in a.choices)
+        offered = next(a for a in commands.choices['revoke']._actions if a.dest == 'reason').choices
+        constraint = one_row("SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                             "WHERE conrelid = 'revocationlist'::regclass AND contype = 'c' "
+                             "AND pg_get_constraintdef(oid) LIKE '%%reason_code%%'")[0]
+        self.assertEqual(set(offered), set(re.findall(r"'([A-Z_]+)'", constraint)))
+        for reason in offered:
+            with self.subTest(reason):
+                reload_sample_data()
+                token, issuer = one_row("SELECT token_id, issuing_agency_id FROM IdentityToken "
+                                        "WHERE status = 'ACTIVE' ORDER BY token_id LIMIT 1")
+                # The sample authority has few credentials, so ending one is over the default 5%.
+                run_cli('discretion-set', str(issuer), '--max-revoke-percent', '100',
+                        '--justification', 'this test ends one credential for each reason')
+                run_cli('revoke', '--token', str(token), '--actor-agency', str(issuer),
+                        '--reason', reason, '--published-location', 'https://example.test/crl')
+                self.assertEqual(
+                    one_row("SELECT t.status, r.reason_code FROM IdentityToken t "
+                            "JOIN RevocationList r USING (token_id) WHERE t.token_id = %s", (token,)),
+                    ('REVOKED', reason))
 
 
 # ============================================================================

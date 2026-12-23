@@ -366,11 +366,18 @@ def agencies_edit(ag_id):
         if _denied:
             return _denied
         try:
+            # The form's reason goes to the database with the change, in ONE statement as in
+            # agencies_new: the trigger records it, and asks for one when the change gives the
+            # authority a higher level, another jurisdiction or another type.
             query("""
+                SELECT set_config('polaris.actor', %s, true);
+                SELECT set_config('polaris.justification', %s, true);
                 UPDATE Agency
                    SET name=%s, agency_type=%s, jurisdiction=%s, authorization_level=%s
                  WHERE agency_id=%s
-            """, (request.form['name'],
+            """, (session.get('username') or 'console',
+                  (request.form.get('justification') or '').strip(),
+                  request.form['name'],
                   request.form['agency_type'],
                   request.form['jurisdiction'],
                   int(request.form['authorization_level']),

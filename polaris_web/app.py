@@ -1230,6 +1230,9 @@ def db_error_to_message(e):
                 return line.replace('ERROR:', '').strip()
     if 'is forbidden' in msg and 'append-only' in msg:
         return "This table is append-only (audit invariant). UPDATE and DELETE are not permitted."
+    if 'needs a justification of at least 20 characters' in msg:
+        return ("This change needs a justification of at least 20 characters: "
+                "it is recorded, and the record has to say why.")
     if 'violates foreign key constraint' in msg:
         return "Referential integrity violation: the referenced record does not exist (or is being referenced by another record)."
     if 'duplicate key value' in msg:
