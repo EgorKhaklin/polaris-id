@@ -857,6 +857,8 @@ jobs:
       - name: Python suites under coverage, one shard (DB, with ZK binary)
         env:
           POLARIS_COVERAGE_SHARD: "${{ matrix.shard }}/3"
+          # Helm is on the runner's image: test_helm_chart renders the chart, and fails, not skips, without it.
+          POLARIS_REQUIRE_HELM: "1"
         run: bash scripts/polaris-coverage.sh --shard "$POLARIS_COVERAGE_SHARD"
 
       # The data files are dotfiles (.coverage.*), which upload-artifact leaves out unless told.
