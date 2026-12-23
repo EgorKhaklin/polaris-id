@@ -9,8 +9,8 @@
 Each credential is issued here once, under a test key, as an SD-JWT VC and as an mdoc: an age and a
 picture, signed, each hidden on its own. A test wallet reads each signed request and answers it, or
 does not. polaris-oid4vp judges every answer, and nothing between the wallet and the result is
-mocked. The pictures are drawn here by a small baseline JPEG encoder and read back by a decoder
-written beside it. No photograph is used.
+mocked. The pictures are made here by a small baseline JPEG encoder and read by a decoder written beside
+it, and by djpeg and macOS's sips where they are installed. No photograph is used.
 
 MUTANTS, near the end, lists for each rule the edit that removes it and the test that must then
 fail. EveryRuleIsTested makes each edit in a copy of this directory and runs that test there.
@@ -24,6 +24,7 @@ import json
 import math
 import os
 import pathlib
+import random
 import re
 import shutil
 import struct
@@ -34,6 +35,7 @@ import threading
 import time
 import unittest
 import urllib.request
+import zlib
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -187,64 +189,206 @@ def numbered(ids, **segments):
     return raw.replace(SCAN_HEAD, scan_head(b"".join(bytes((n, 0)) for n in ids)))
 
 
-def decoded(raw):
-    """[(luma, blue, red)] of a JPEG `jpeg` drew, whatever else it carries. Not for any other."""
-    quant, codes, at, size = {}, {}, 2, None
-    while raw[at + 1] != 0xDA:
+def samples(raw):
+    """(width, height, for each component the rows of its samples, one for each pixel) of a JPEG, read by other
+    code than draw.py's: bits as text, codes in a dictionary, the sum of A.3.3 as it stands. For files that are
+    whole and baseline."""
+    quant, codes, planes, every, at = {}, {}, {}, 0, 2
+    while raw[at + 1] != 0xD9:
+        if raw[at + 1] == 0xFF:
+            at += 1
+            continue
         kind, body = raw[at + 1], raw[at + 4:at + 2 + int.from_bytes(raw[at + 2:at + 4], "big")]
         at += 4 + len(body)
         if kind == 0xDB:
-            quant[body[0]] = body[1:65]
-        elif kind == 0xC4:
-            code, symbols, table = 0, iter(body[17:]), codes.setdefault(body[0], {})
+            quant.update((body[n], body[n + 1:n + 65]) for n in range(0, len(body), 65))
+        elif kind == 0xDD:
+            every = int.from_bytes(body, "big")
+        elif kind == 0xC0:
+            height, width = struct.unpack(">HH", body[1:5])
+            parts = {body[n]: (body[n + 1] >> 4, body[n + 1] & 15, body[n + 2]) for n in range(6, len(body), 3)}
+            most_across, most_down = (max(part[n] for part in parts.values()) for n in (0, 1))
+        while kind == 0xC4 and body:
+            code, symbols, codes[body[0]] = 0, iter(body[17:]), {}
             for length in range(1, 17):
                 for _ in range(body[length]):
-                    table[format(code, "0%db" % length)] = next(symbols)
+                    codes[body[0]][format(code, "0%db" % length)] = next(symbols)
                     code += 1
                 code <<= 1
-        elif kind == 0xC0:
-            size = int.from_bytes(body[3:5], "big"), int.from_bytes(body[1:3], "big")
-    width, height = size
-    data = raw[at + 2 + int.from_bytes(raw[at + 2:at + 4], "big"):]
-    data = data[:re.search(rb"\xff[^\x00\xd0-\xd7]", data).start()]
-    out = [[0, 0, 0] for _ in range(width * height)]
-    places = itertools.product(range(0, height, 8), range(0, width, 8))
-    for part in re.split(rb"\xff[\xd0-\xd7]", data):
-        bits, pos = "".join(format(b, "08b") for b in part.replace(b"\xff\x00", b"\xff")), 0
-        previous = [0, 0, 0]
+            body = body[17 + sum(body[1:17]):]
+        if kind != 0xDA:
+            continue
+        data = raw[at:at + re.search(rb"\xff[^\x00\xd0-\xd7]", raw[at:]).start()]
+        at += len(data)
+        if body[0] == 1:
+            across, down, _ = parts[body[1]]
+            wide, high = (math.ceil(math.ceil(size * factor / most) / 8) for size, factor, most in (
+                (width, across, most_across), (height, down, most_down)))
+            units = [[(body[1], body[2], x, y)] for y in range(high) for x in range(wide)]
+        else:
+            wide, high = math.ceil(width / 8 / most_across), math.ceil(height / 8 / most_down)
+            units = [[(n, coding, x * parts[n][0] + i, y * parts[n][1] + j)
+                      for n, coding in zip(body[1:-3:2], body[2:-3:2])
+                      for j in range(parts[n][1]) for i in range(parts[n][0])]
+                     for y in range(high) for x in range(wide)]
+        for part in re.split(rb"\xff[\xd0-\xd7]", data):
+            bits, before = iter("".join(format(b, "08b") for b in part.replace(b"\xff\x00", b"\xff"))), {}
 
-        def symbol(table):
-            nonlocal pos
-            end = pos + 1
-            while bits[pos:end] not in table:
-                end += 1
-            found, pos = table[bits[pos:end]], end
-            return found
+            def symbol(table):
+                code = next(bits)
+                while code not in table:
+                    code += next(bits)
+                return table[code]
 
-        def number(length):
-            nonlocal pos
-            text, pos = bits[pos:pos + length], pos + length
-            return 0 if not length else int(text, 2) - (0 if text[0] == "1" else (1 << length) - 1)
+            def number(size):
+                text = "".join(itertools.islice(bits, size))
+                return int(text or "0", 2) - (0 if text[:1] in ("", "1") else (1 << size) - 1)
 
-        while len(bits) - pos >= 8:
-            by, bx = next(places)
-            for c in range(3):
-                steps, n = [0] * 64, 1
-                previous[c] += number(symbol(codes[0x00]))
-                steps[0] = previous[c] * quant[0][0]
-                while n < 64:
-                    s = symbol(codes[0x10])
-                    if s == 0:
+            for n, coding, bx, by in (block for unit in units[:every or None] for block in unit):
+                steps = quant[parts[n][2]]
+                before[n] = before.get(n, 0) + number(symbol(codes[coding >> 4]))
+                values, place = [before[n] * steps[0]] + [0] * 63, 1
+                while place < 64:
+                    found = symbol(codes[0x10 | coding & 15])
+                    if found == 0:
                         break
-                    n += s >> 4
-                    if s != 0xF0:
-                        steps[ZIGZAG[n]] = number(s & 15) * quant[0][n]
-                    n += 1
-                rows = [[sum(steps[8 * v + u] * COSINE[u][x] for u in range(8)) for x in range(8)] for v in range(8)]
+                    place += found >> 4
+                    values[ZIGZAG[place]] = number(found & 15) * steps[place]
+                    place += 1
+                rows = [[sum(values[8 * v + u] * COSINE[u][x] for u in range(8)) for x in range(8)] for v in range(8)]
                 for y, x in itertools.product(range(8), range(8)):
-                    level = round(sum(rows[v][x] * COSINE[v][y] for v in range(8))) + 128
-                    out[(by + y) * width + bx + x][c] = min(255, max(0, level))
-    return [tuple(p) for p in out]
+                    level = math.floor(sum(rows[v][x] * COSINE[v][y] for v in range(8)) + 128.5)
+                    planes.setdefault(n, {})[8 * bx + x, 8 * by + y] = min(255, max(0, level))
+            units = units[every:] if every else []
+    return width, height, [[[planes[n][x * across // most_across, y * down // most_down] for x in range(width)]
+                            for y in range(height)] for n, (across, down, _) in parts.items()]
+
+
+def decoded(raw, turn=1):
+    """(width, height, RGB bytes) of a JPEG as `samples` reads it, standing as the orientation `turn` says."""
+    width, height, planes = samples(raw)
+
+    def color(x, y):
+        luma, blue, red = (plane[y][x] for plane in planes) if len(planes) == 3 else (planes[0][y][x], 128, 128)
+        for value in (luma + 1.402 * (red - 128), luma - 0.344136 * (blue - 128) - 0.714136 * (red - 128),
+                      luma + 1.772 * (blue - 128)):
+            yield min(255, max(0, math.floor(value + 0.5)))
+    right, low = width - 1, height - 1
+    source = {1: lambda x, y: (x, y), 2: lambda x, y: (right - x, y), 3: lambda x, y: (right - x, low - y),
+              4: lambda x, y: (x, low - y), 5: lambda x, y: (y, x), 6: lambda x, y: (y, low - x),
+              7: lambda x, y: (right - y, low - x), 8: lambda x, y: (right - y, x)}[turn]
+    if turn > 4:
+        width, height = height, width
+    return width, height, bytes(v for y in range(height) for x in range(width) for v in color(*source(x, y)))
+
+
+def opened(png):
+    """(width, height, RGB bytes) of a PNG that is one IHDR, one IDAT and an empty IEND, and nothing else."""
+    chunks, at = [], 8
+    while at < len(png):
+        end = at + 8 + int.from_bytes(png[at:at + 4], "big")
+        if png[end:end + 4] != struct.pack(">I", zlib.crc32(png[at + 4:end])):
+            raise AssertionError("a chunk's check does not match it")
+        chunks.append((png[at + 4:at + 8], png[at + 8:end]))
+        at = end + 4
+    if png[:8] != b"\x89PNG\r\n\x1a\n" or [kind for kind, _ in chunks] != [b"IHDR", b"IDAT", b"IEND"] or chunks[2][1]:
+        raise AssertionError("not a PNG of three chunks")
+    width, height, *form = struct.unpack(">IIBBBBB", chunks[0][1])
+    each = {(8, 0, 0, 0, 0): 1, (8, 2, 0, 0, 0): 3}.get(tuple(form))
+    unpacked = zlib.decompressobj()
+    data = unpacked.decompress(chunks[1][1])
+    if not each or len(data) != height * (1 + each * width) or any(data[::1 + each * width]) or unpacked.unused_data:
+        raise AssertionError("not rows of gray or RGB, each unfiltered")
+    data = b"".join(data[n + 1:n + 1 + each * width] for n in range(0, len(data), 1 + each * width))
+    return width, height, data if each == 3 else bytes(v for v in data for _ in range(3))
+
+
+def djpeg(raw):
+    """(width, height, RGB bytes) of a JPEG by djpeg, with its transform in floating point and each sample of a
+    color standing for all the pixels it covers."""
+    out = subprocess.run(["djpeg", "-dct", "float", "-nosmooth", "-pnm"], input=raw, capture_output=True, check=True)
+    kind, size, _, data = out.stdout.split(b"\n", 3)
+    return *map(int, size.split()), data if kind == b"P6" else bytes(v for v in data for _ in range(3))
+
+
+def sips(raw, name):
+    """(width, height, RGB bytes) of a picture by macOS's decoder, which turns a JPEG as its Exif says."""
+    with tempfile.TemporaryDirectory() as folder:
+        source, result = pathlib.Path(folder) / name, pathlib.Path(folder) / "out.bmp"
+        source.write_bytes(raw)
+        subprocess.run(["sips", "-s", "format", "bmp", str(source), "--out", str(result)],
+                       capture_output=True, check=True)
+        data = result.read_bytes()
+    (start,), (width, height) = struct.unpack_from("<I", data, 10), struct.unpack_from("<ii", data, 18)
+    bits, = struct.unpack_from("<H", data, 28)
+    each, row = bits // 8, (width * bits + 31) // 32 * 4
+    rows = [data[start + n * row:][:width * each] for n in range(abs(height))][::1 if height < 0 else -1]
+    return width, abs(height), b"".join(line[x:x + 3][::-1] if each > 1 else line[x:x + 1] * 3
+                                        for line in rows for x in range(0, width * each, each))
+
+
+def apart(one, other):
+    """The largest difference of a value between two pictures, or 256 when they differ in size."""
+    return max(abs(a - b) for a, b in zip(one[2], other[2])) if one[:2] == other[:2] else 256
+
+
+def sampled(seed, width, height, parts, restart=0, alone=False, step=4):
+    """A JPEG of random blocks. `parts` is the sampling of each component, `alone` gives each a scan of its own."""
+    rng, most = random.Random(seed), (max(p >> 4 for p in parts), max(p & 15 for p in parts))
+    heads = [[n] for n in range(len(parts))] if alone or len(parts) == 1 else [list(range(len(parts)))]
+    made = b""
+    for head in heads:
+        if len(head) == 1:
+            wide, high = (math.ceil(size * factor / most_ / 8) for size, factor, most_ in (
+                (width, parts[head[0]] >> 4, most[0]), (height, parts[head[0]] & 15, most[1])))
+        else:
+            wide, high = math.ceil(width / 8 / most[0]), math.ceil(height / 8 / most[1])
+        units, data = [], b""
+        for unit in range(wide * high):
+            if unit % (restart or wide * high) == 0:
+                before = dict.fromkeys(head, 0)
+                units.append("")
+            for n in head:
+                for _ in range(1 if len(head) == 1 else (parts[n] >> 4) * (parts[n] & 15)):
+                    values = [rng.randint(-150, 150)] + [0] * 63
+                    for place in rng.sample(range(1, 64), 5):
+                        values[place] = rng.randint(-20, 20)
+                    units[-1] += coded(values, before[n])
+                    before[n] = values[0]
+        for n, bits in enumerate(units):
+            data += (bytes((0xFF, 0xD0 + (n - 1) % 8)) if n else b"") + packed(bits)
+        made += scan_head(b"".join(bytes((n + 1, 0)) for n in head)) + data
+    steps = segment(0xDB, b"\x00" + bytes([step] * 64))
+    head = frame(width, height, parts=b"".join(bytes((n, p, 0)) for n, p in enumerate(parts, 1)))
+    return (b"\xff\xd8" + steps + TABLES[69:] + (segment(0xDD, restart.to_bytes(2, "big")) if restart else b"")
+            + head + made + b"\xff\xd9")
+
+
+#: Pictures of each kind the rule draws: (width, height, sampling, restart interval, a scan for each component).
+KINDS = ((33, 17, (0x11,), 0, False), (33, 17, (0x22,), 4, False), (33, 17, (0x11, 0x11, 0x11), 0, False),
+         (33, 17, (0x22, 0x11, 0x11), 2, False), (33, 17, (0x22, 0x11, 0x11), 3, True),
+         (40, 24, (0x21, 0x11, 0x11), 0, True), (19, 41, (0x12, 0x11, 0x12), 0, False),
+         (50, 9, (0x41, 0x11, 0x21), 0, False), (9, 50, (0x14, 0x12, 0x11), 1, True),
+         (1, 1, (0x22, 0x21, 0x12), 0, False), (35, 35, (0x31, 0x13, 0x11), 0, False),
+         (70, 34, (0x44, 0x22, 0x41), 5, True))
+
+
+def fixed(*numbers):
+    """Numbers as a color profile has them, 16 bits before the point and 16 after."""
+    return struct.pack(">%di" % len(numbers), *(round(n * 65536) for n in numbers))
+
+
+def profile(space, *tags):
+    """A color profile from RGB to `space`, of these tags and the three that each profile has (ICC.1:2001-04)."""
+    white = fixed(0.9642, 1, 0.8249)
+    tags = ((b"desc", b"desc\0\0\0\0\0\0\0\x05test\0" + bytes(78)), (b"cprt", b"text\0\0\0\0none\0"),
+            (b"wtpt", b"XYZ \0\0\0\0" + white), *tags)
+    table, data, start = struct.pack(">I", len(tags)), b"", 132 + 12 * len(tags)
+    for name, body in tags:
+        table += name + struct.pack(">II", start + len(data), len(body))
+        data += body + bytes(-len(body) % 4)
+    return (struct.pack(">I4xI", start + len(data), 0x02100000) + b"mntrRGB " + space
+            + struct.pack(">6H", 2026, 1, 1, 0, 0, 0) + b"acsp" + bytes(28) + white + bytes(48) + table + data)
 
 
 def exif(text=MARK):
@@ -262,12 +406,6 @@ def tiff(fields, order=">", gap=b"", after=bytes(4), number=None):
 def turned(value, order=">", spare=bytes(2)):
     """The orientation field: a number of two bytes, then two that mean nothing."""
     return 0x0112, 3, 1, struct.pack(order + "H", value) + spare
-
-
-def own(value):
-    """The one segment draw.py writes for itself."""
-    return (b"\xff\xe1\x00\x22Exif\x00\x00MM\x00*\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00"
-            + bytes((value,)) + bytes(6))
 
 
 def data_url(raw):
@@ -469,7 +607,7 @@ class AskingTests(Case):
         check.receive(holder.show(request))
         facts, picture, words = check.result()
         self.assertEqual((facts, words), ({holder.AGE: True}, None))
-        self.assertEqual(decoded(picture), decoded(jpeg()))
+        self.assertEqual(picture, draw.redraw(jpeg()))
 
     @in_each_format
     def test_a_holder_who_declines_the_picture_keeps_the_first_answer(self, kind):
@@ -511,7 +649,7 @@ class AskingTests(Case):
         status, verdict = answered(check, minor.show(request))
         self.assertEqual(status, 200, verdict.reason)
         facts, picture, _ = check.result()
-        self.assertEqual(decoded(picture), decoded(jpeg(9)))
+        self.assertEqual(picture, draw.redraw(jpeg(9)))
         self.assertIs(facts[owner.AGE], False, "the owner's age beside the minor's picture")
         # The owner's answer does not come back when a further request is declined.
         _, request = check.ask_picture()
@@ -554,7 +692,7 @@ class AskingTests(Case):
         self.assertIn(verdict.code, ("kb_signature", "device_signature"))
         self.assertEqual(check.result(), ({holder.AGE: True}, None, ask.WAITING))
         check.receive(holder.show(request))
-        self.assertEqual(decoded(check.result().picture), decoded(jpeg()))
+        self.assertEqual(check.result().picture, draw.redraw(jpeg()))
 
     @in_each_format
     def test_the_picture_is_not_asked_for_first(self, kind):
@@ -588,7 +726,7 @@ class AskingTests(Case):
         check.receive(holder.say_no(request, encrypted=False))
         self.assertEqual(check.result().words, draw.NO_PICTURE)
         self.assertEqual(answered(check, holder.show(request))[0], 200)
-        self.assertEqual(decoded(check.result().picture), decoded(jpeg()))
+        self.assertEqual(check.result().picture, draw.redraw(jpeg()))
 
     @in_each_format
     def test_a_fact_is_asked_for_without_the_values_it_must_have(self, kind):
@@ -660,7 +798,7 @@ class AskingTests(Case):
                 waiting = check.result()
                 check.end()
                 if size == most:
-                    self.assertEqual((status, waiting.picture, waiting.words), (200, jpeg(), None))
+                    self.assertEqual((status, waiting.picture, waiting.words), (200, draw.redraw(jpeg()), None))
                 else:
                     self.assertEqual((status, waiting.words), (400, ask.WAITING))
                     self.assertEqual(check.result(), ({kind.AGE: True}, None, draw.NO_PICTURE))
@@ -671,27 +809,66 @@ class AskingTests(Case):
 class DrawingTests(Case):
 
     def refused(self, reason, raw):
-        with self.assertRaises(draw.NotDrawn) as caught:
+        try:
             draw.redraw(raw)
-        self.assertIn(reason, str(caught.exception))
+        except draw.NotDrawn as why:
+            return self.assertIn(reason, str(why))
+        except Exception as crash:
+            self.fail("the rule stopped on it: %r" % crash)
+        self.fail("drawn")
 
     def redrawn(self, raw):
         try:
             return draw.redraw(raw)
-        except draw.NotDrawn as why:
-            self.fail("not drawn: %s" % why)
+        except Exception as why:
+            self.fail("not drawn: %r" % why)
+
+    def drawn(self, raw, turn=1):
+        """`raw` is drawn as the decoder of this file reads it: no value of a pixel is off by more than 1."""
+        png = self.redrawn(raw)
+        self.assertLessEqual(apart(opened(png), decoded(raw, turn)), 1)
+        return png
 
     def test_the_decoder_reads_what_was_painted(self):
         """The control for every comparison of pixels below."""
         for seed in (0, 9):
-            worst = max(abs(a - b) for p, q in zip(decoded(jpeg(seed)), painted(seed)) for a, b in zip(p, q))
-            self.assertLessEqual(worst, 8)
+            width, height, planes = samples(jpeg(seed))
+            self.assertEqual((width, height), (WIDTH, HEIGHT))
+            read = zip(*(itertools.chain(*plane) for plane in planes))
+            self.assertLessEqual(max(abs(a - b) for p, q in zip(read, painted(seed)) for a, b in zip(p, q)), 8)
             # Both kinds of 0xFF a scan's data may hold are in it: a stuffed one and a restart.
             self.assertRegex(jpeg(seed), rb"\xff\x00")
             self.assertRegex(jpeg(seed), rb"\xff[\xd0-\xd7]")
-        self.assertNotEqual(decoded(jpeg(0)), decoded(jpeg(9)))
+        self.assertEqual(apart(decoded(jpeg(0)), decoded(jpeg(0))), 0)
+        self.assertGreater(apart(decoded(jpeg(0)), decoded(jpeg(9))), 100)
 
-    def test_a_mark_is_left_behind_and_the_pixels_are_the_same(self):
+    def test_a_picture_is_drawn_as_it_is_decoded(self):
+        """Gray and color, each sampling, one scan and several, with restarts and without, sizes that end inside
+        a unit."""
+        self.drawn(jpeg())
+        for seed, (width, height, parts, restart, alone) in enumerate(KINDS):
+            self.drawn(sampled(seed, width, height, parts, restart, alone))
+
+    @unittest.skipUnless(shutil.which("djpeg"), "needs djpeg")
+    def test_djpeg_reads_the_same_pixels(self):
+        """A sample that lies halfway may be rounded either way, and one of blue counts 1.772 times."""
+        for raw in (jpeg(), *(sampled(seed, *kind) for seed, kind in enumerate(KINDS))):
+            self.assertLessEqual(apart(opened(self.redrawn(raw)), djpeg(raw)), 2)
+
+    def test_a_sample_is_rounded_and_held_to_eight_bits(self):
+        """A block's first value is eight times its mean, less 128."""
+        steps = segment(0xDB, b"\x00" + bytes([1] * 64)) + TABLES[69:]
+        for value, sample in ((0, 128), (3, 128), (5, 129), (-3, 128), (-5, 127), (1019, 255), (1021, 255), (2040, 255),
+                              (-1021, 0), (-1027, 0), (-2040, 0)):
+            self.assertEqual(opened(self.redrawn(gray(valued({0: value}), 8, 8, steps))), (8, 8, bytes([sample] * 192)))
+
+    @unittest.skipUnless(shutil.which("sips"), "needs macOS's sips")
+    def test_another_decoder_reads_the_new_file(self):
+        for raw in (jpeg(), *(sampled(seed, *kind) for seed, kind in enumerate(KINDS))):
+            png = self.redrawn(raw)
+            self.assertEqual(sips(png, "new.png"), opened(png))
+
+    def test_a_mark_is_left_behind_and_the_picture_is_the_same(self):
         marked = {"in a comment": jpeg(before=segment(0xFE, MARK)), "before the frame": jpeg(before=exif()),
                   "after the frame": jpeg(between=exif()), "after the end": jpeg(after=MARK)}
         for kind in FORMATS:
@@ -700,23 +877,37 @@ class DrawingTests(Case):
                 _, picture, words = self.shown(kind(picture=raw))
                 self.assertIsNone(words, where)
                 self.assertNotIn(MARK, picture, where)
-                self.assertEqual(picture, jpeg(), where)
-                self.assertEqual(decoded(picture), decoded(raw), where)
+                self.assertEqual(picture, self.drawn(jpeg()), where)
+
+    def test_a_mark_in_what_the_picture_is_made_of_is_left_behind(self):
+        """In a table that is used, in the codes of one that is not, and in the data of a scan, where each of its
+        bytes is a code of one bit and a value of seven."""
+        steps, text = segment(0xDB, b"\x00" + bytes([1] * 64)), (MARK * 3)[:64]
+        symbols = b"badge1234"  # each byte is a symbol an AC table may hold
+        sevens = segment(0xC4, b"\x00" + counts(1, 1) + b"\x07" + b"\x10\x01\x01" + bytes(14) + b"\x07\x00")
+        spread = b"".join(segment(0xDD, MARK[n:n + 2]) for n in range(0, len(MARK), 2)) + segment(0xDD, b"\x00\x00")
+        for mark, raw in ((MARK, gray(valued({0: 9}, {3: 1}), tables=segment(0xDB, b"\x00" + text) + TABLES[69:])),
+                          (symbols, gray(flat(2), tables=TABLES + segment(0xC4, b"\x11" + counts(8, 9) + symbols))),
+                          (MARK[4:6], gray(flat(2), tables=TABLES + spread)),
+                          (MARK, gray(MARK + b"\xbf", 8, 8, steps + sevens))):
+            self.assertIn(mark, raw)
+            png = self.drawn(raw)
+            for part in (png, zlib.decompress(png[41:-16])):
+                self.assertNotIn(mark, part)
 
     def test_a_picture_with_metadata_is_drawn(self):
         """JFIF and EXIF segments, as the reference issuer's test picture carries."""
-        raw = jpeg(before=JFIF + exif())
         for kind in FORMATS:
-            _, picture, words = self.shown(kind(picture=raw))
+            _, picture, words = self.shown(kind(picture=jpeg(before=JFIF + exif())))
             self.assertIsNone(words)
-            self.assertEqual(decoded(picture), decoded(raw))
+            self.assertEqual(picture, self.drawn(jpeg()))
 
     def test_fill_bytes_before_a_marker_are_left_behind(self):
         raw = jpeg()
         for marker in (b"\xff\xdb", b"\xff\xc0", b"\xff\xda", b"\xff\xd9"):
             filled = raw.replace(marker, b"\xff\xff\xff" + marker)
             self.assertNotEqual(filled, raw)
-            self.assertEqual(self.redrawn(filled), raw)
+            self.assertEqual(self.redrawn(filled), self.redrawn(raw))
 
     def test_a_web_address_is_not_followed_and_no_connection_is_opened(self):
         hits = []
@@ -748,7 +939,7 @@ class DrawingTests(Case):
                     _, picture, words = self.shown(holder)
                 self.assertEqual((opened, hits), ([], []), value)
                 if value == jpeg():
-                    self.assertEqual(picture, jpeg())
+                    self.assertEqual(picture, self.redrawn(jpeg()))
                 else:
                     self.assertEqual((picture, words), (None, "picture not drawn"), value)
 
@@ -776,44 +967,64 @@ class DrawingTests(Case):
             self.assertEqual(self.shown(kind(picture=jpeg(head=frame(kind=0xC2))))[1:], (None, draw.NOT_DRAWN))
         for marker in (0xC1, 0xC2, 0xC3, 0xC5, 0xC9, 0xCA, 0xCC, 0xDC):
             self.refused("not baseline", jpeg(head=frame(kind=marker)))
-
     def test_an_oversized_picture_is_not_drawn(self):
+        def file(width, height, parts=(0x11, 0x11, 0x11)):
+            return jpeg(head=frame(width, height, parts=b"".join(bytes((n, p, 0)) for n, p in enumerate(parts, 1))))
+        # One pixel more is one more unit. `restarts` is the next rule that a picture of the right size meets here.
+        for width, height, parts in ((800, 800, (0x11, 0x11, 0x11)), (800, 800, (0x22, 0x11, 0x11)),
+                                     (384, 1664, (0x42, 0x11, 0x11)), (65535, 8, (0x11, 0x11, 0x11))):
+            self.refused("restarts", file(width, height, parts))
+        for width, height, parts in ((801, 800, (0x11, 0x11, 0x11)), (800, 801, (0x22, 0x11, 0x11)),
+                                     (385, 1664, (0x42, 0x11, 0x11)), (65535, 1, (0x44, 0x11, 0x11)),
+                                     (0, 24, (0x11,) * 3), (40, 0, (0x11,) * 3), (60000, 60000, (0x11,) * 3)):
+            self.refused("%d x %d pixels" % (width, height), file(width, height, parts))
+        gray_one = b"\xff\xd8" + TABLES + frame(1384, 1384, parts=b"\x01\x11\x00") + scan_head(b"\x01\x00")
+        self.refused("blocks", gray_one + b"\xff\xd9")
+        self.refused("1385 x 1385 pixels", gray_one.replace(b"\x05\x68\x05\x68", b"\x05\x69\x05\x69") + b"\xff\xd9")
         for kind in FORMATS:
-            self.assertEqual(self.shown(kind(picture=jpeg(head=frame(60000, 60000))))[1:], (None, draw.NOT_DRAWN))
-        self.refused("4097 x 24 pixels", jpeg(head=frame(width=4097)))
-        self.refused("40 x 4097 pixels", jpeg(head=frame(height=4097)))
-        self.refused("0 x 24 pixels", jpeg(head=frame(width=0)))
-        self.refused("40 x 0 pixels", jpeg(head=frame(height=0)))
-        short = TABLES[:69] + b"".join(segment(0xC4, head + counts(1, 1) + b"\x00") for head in (b"\x00", b"\x10"))
-        self.assertTrue(self.redrawn(gray(flat(512 * 512, bits="00"), 4096, 4096, short)))
+            self.assertEqual(self.shown(kind(picture=file(60000, 60000)))[1:], (None, draw.NOT_DRAWN))
         room = 512 * 1024 - len(jpeg())
-        self.assertEqual(self.redrawn(jpeg(after=bytes(room))), jpeg())
+        self.assertEqual(self.redrawn(jpeg(after=bytes(room))), self.redrawn(jpeg()))
         self.refused("over 524288 bytes", jpeg(after=bytes(room + 1)))
 
     def test_a_file_cut_short_is_not_drawn(self):
         whole = jpeg()
         for kind in FORMATS:
             self.assertEqual(self.shown(kind(picture=whole[:-2]))[1:], (None, draw.NOT_DRAWN))
-        self.assertEqual(self.redrawn(whole), whole)
+        self.drawn(whole)
         for length in range(2, len(whole)):
-            with self.assertRaises(draw.NotDrawn, msg="cut to %d bytes" % length):
-                draw.redraw(whole[:length])
+            self.refused("", whole[:length])
         self.refused("not a whole image", b"\xff\xd8\xff\xd9")
-        self.refused("cut short", b"\xff\xd8" + b"\xff\xdb\x00\x01" + whole[2:])
+        for length in (0, 1):  # a segment's length counts its own two bytes
+            self.refused("cut short", b"\xff\xd8\xff\xfe\x00" + bytes((length,)) + whole[2:])
 
     def test_each_component_is_scanned_once(self):
         """djpeg and macOS's decoder make two different pictures of a file that has one twice."""
         one_each = [scan_head(bytes((n, 0))) + flat(15) for n in (1, 2, 3)]
         start = b"\xff\xd8" + TABLES + frame()
-        self.assertTrue(self.redrawn(start + b"".join(one_each) + b"\xff\xd9"))
+        self.drawn(start + b"".join(one_each) + b"\xff\xd9")
         for again in (1, 1000):
             raw = start + b"".join(one_each) + one_each[0] * again + b"\xff\xd9"
             for kind in FORMATS:
                 self.assertEqual(self.shown(kind(picture=raw))[1:], (None, draw.NOT_DRAWN), again)
         self.refused("scanned twice", start + scan_head(b"\x01\x00\x01\x00\x02\x00") + flat(45) + one_each[2])
-        self.refused("not in the frame", jpeg()[:-2] + scan_head(b"\x09\x00") + b"\xff\xd9")
-        self.refused("not in the frame", b"\xff\xd8" + TABLES + SCAN_HEAD + b"\x00" + jpeg()[2:])
+        self.refused("not as in the frame", jpeg()[:-2] + scan_head(b"\x09\x00") + b"\xff\xd9")
+        self.refused("not a baseline scan", b"\xff\xd8" + TABLES + SCAN_HEAD + b"\x00" + jpeg()[2:])
         self.refused("not a whole image", start + one_each[0] + one_each[1] + b"\xff\xd9")
+
+    def test_the_components_of_a_scan_stand_as_in_the_frame(self):
+        """The standard asks for it (ITU-T T.81, section B.2.3). In another order djpeg shows nothing, and macOS's
+        decoder takes each component for another. Scans of one component may come in any order."""
+        start = b"\xff\xd8" + TABLES + frame()
+        for order in itertools.permutations((1, 2, 3)):
+            together = (scan_head(b"".join(bytes((n, 0)) for n in order))
+                        + scan_data(painted(0), 99, [n - 1 for n in order]))
+            alone = b"".join(scan_head(bytes((n, 0))) + scan_data(painted(0), 99, (n - 1,)) for n in order)
+            self.assertEqual(self.redrawn(start + alone + b"\xff\xd9"), self.redrawn(jpeg()))
+            if order == (1, 2, 3):
+                self.assertEqual(self.redrawn(start + together + b"\xff\xd9"), self.redrawn(jpeg()))
+            else:
+                self.refused("not as in the frame", start + together + b"\xff\xd9")
 
     def test_a_frame_no_decoder_reads_is_not_drawn(self):
         for sampling in (0x51, 0x15, 0xFF, 0x00, 0x01, 0x10):
@@ -835,14 +1046,13 @@ class DrawingTests(Case):
         for coding in (0x10, 0x01, 0x20, 0x02, 0xFF):
             other = scan_head(b"\x01" + bytes((coding,)) + b"\x02\x00\x03\x00")
             self.refused("not the frame's blocks", whole.replace(SCAN_HEAD, other))
-
     def test_a_malformed_table_is_not_drawn(self):
         def huffman(lengths, head=0x10):
             return segment(0xC4, bytes((head,)) + bytes(lengths) + bytes(AC_SYMBOLS)[:sum(lengths)])
-        self.assertTrue(self.redrawn(jpeg(before=huffman([1, 1] + [0] * 14))))
+        self.assertEqual(self.redrawn(jpeg(before=huffman([1, 1] + [0] * 14))), self.redrawn(jpeg()))
         for table in (huffman([3] + [0] * 15), huffman([2, 1] + [0] * 14), huffman([1] * 15 + [0], 0x12),
                       huffman([1] * 15 + [0], 0x7A), huffman([255] * 16), segment(0xDB, b"\x1f" + bytes([4] * 64))):
-            self.refused("not a table", jpeg(before=table))
+            self.refused("not a baseline table", jpeg(before=table))
 
     def test_a_huffman_table_does_not_use_the_code_of_all_ones(self):
         """The standard keeps it (ITU-T T.81, annex C), and neither djpeg nor macOS's decoder reads it."""
@@ -851,21 +1061,18 @@ class DrawingTests(Case):
                 most = 1 << length
                 fewer, whole = (segment(0xC4, bytes((head,)) + counts(length, n) + bytes(symbols[:n]))
                                 for n in (most - 1, most))
-                self.assertEqual(self.redrawn(jpeg(before=fewer)), jpeg())
-                self.refused("not a table", jpeg(before=whole))
+                self.assertEqual(self.redrawn(jpeg(before=fewer)), self.redrawn(jpeg()))
+                self.refused("not a baseline table", jpeg(before=whole))
 
-    def test_a_huffman_table_holds_the_symbols_of_its_class_once(self):
-        """macOS's decoder does not read a file with a size above 11 in a DC table, a size above 10 in an AC
-        table, or 256 codes in one, though no block uses them."""
-        start, rest = jpeg()[:2], jpeg()[2:]
+    def test_a_huffman_table_holds_the_symbols_of_its_class(self):
+        """The standard has no others in a baseline file (ITU-T T.81, section F.1.2)."""
+        plain = self.redrawn(gray(flat(2)))
         for head, symbol in itertools.product((0x00, 0x01, 0x10, 0x11), range(256)):
-            one, two = (start + segment(0xC4, bytes((head,)) + counts(2, n) + bytes((symbol,)) * n) + rest
-                        for n in (1, 2))
+            raw = gray(flat(2), tables=segment(0xC4, bytes((head,)) + counts(2, 1) + bytes((symbol,))) + TABLES)
             if symbol in (AC_SYMBOLS if head >> 4 else DC_SYMBOLS):
-                self.assertEqual(self.redrawn(one), jpeg())
+                self.assertEqual(self.redrawn(raw), plain)
             else:
-                self.refused("not a table", one)
-            self.refused("not a table", two)
+                self.refused("not a baseline table", raw)
 
     def test_a_scan_has_the_restarts_its_interval_asks_for(self):
         """djpeg and macOS's decoder go on in two ways after one that is missing, added or out of order."""
@@ -877,22 +1084,21 @@ class DrawingTests(Case):
             self.assertNotEqual(other, raw)
             self.refused("restarts", other)
         start = raw[:raw.index(SCAN_HEAD)]
-        for every in (1, 14):  # fourteen restarts, numbered 0 to 7 and again, and one
-            made = start.replace(interval, segment(0xDD, bytes((0, every)))) + SCAN_HEAD + flat(45, 3 * every)
-            self.assertTrue(self.redrawn(made + b"\xff\xd9"))
+        for every in (1, 14, 15, 0xABCD):  # fourteen restarts, numbered 0 to 7 and again; one; none
+            made = start.replace(interval, segment(0xDD, every.to_bytes(2, "big"))) + SCAN_HEAD + flat(45, 3 * every)
+            self.drawn(made + b"\xff\xd9")
 
-    def test_the_parts_copied_hold_nothing_else(self):
-        """A table, a frame or a scan's head with bytes of its own to spare would carry a mark."""
+    def test_a_table_a_frame_and_a_scan_s_head_hold_nothing_else(self):
         for table in (segment(0xDB, b"\x00" + bytes([4] * 64) + b"\x00" + MARK),
                       segment(0xC4, b"\x00" + counts(4, 12) + bytes(DC_SYMBOLS) + b"\x00" + MARK),
                       segment(0xDD, b"\x00\x04" + MARK), segment(0xDB, b""), segment(0xC4, b""),
                       segment(0xC4, b"\x00" + bytes(5))):
-            self.refused("not a table", jpeg(before=table))
-        self.refused("not a table", jpeg(before=segment(0xC4, b"\x00" + counts(4, 12) + bytes(11))))
+            self.refused("not a baseline table", jpeg(before=table))
+        self.refused("not a baseline table", jpeg(before=segment(0xC4, b"\x00" + counts(4, 12) + bytes(11))))
         for body in (frame()[4:] + MARK, frame()[4:] + MARK[:1], frame()[4:-1], frame()[4:9] + b"\x07" + frame()[10:]):
             self.refused("not a frame", jpeg(head=segment(0xC0, body)))
-        self.refused("not a baseline scan", jpeg().replace(SCAN_HEAD, segment(0xDA, SCAN_HEAD[4:-3] + MARK + SCAN_HEAD[-3:])))
-        self.refused("not a baseline scan", jpeg().replace(SCAN_HEAD, segment(0xDA, SCAN_HEAD[4:-3] + b"\x01\x3f\x00")))
+        for end in (MARK + SCAN_HEAD[-3:], b"\x01\x3f\x00"):
+            self.refused("not a baseline scan", jpeg().replace(SCAN_HEAD, segment(0xDA, SCAN_HEAD[4:-3] + end)))
         self.refused("more than one frame", jpeg(between=frame()))
         self.refused("not a baseline scan", jpeg()[:-2] + scan_head(b"") + b"\xff\xd9")
 
@@ -903,8 +1109,7 @@ class DrawingTests(Case):
         sixteen, last, past = (format(AC_SYMBOLS.index(symbol), "08b") for symbol in (0xF0, 0xE1, 0xF1))
         block, interval = dc + end, segment(0xDD, b"\x00\x01")
         for bits in (block + block, value + end + block, block + dc + 3 * sixteen + last + "1"):
-            raw = gray(packed(bits))
-            self.assertEqual(self.redrawn(raw), raw)
+            self.drawn(gray(packed(bits)))
         for bits in (block + dc + 4 * sixteen, block + dc + 3 * sixteen + past + "1", block, "", block + dc,
                      block + "1011", block + dc + "11111110" + end):
             self.refused("not the frame's blocks", gray(packed(bits)))
@@ -914,39 +1119,39 @@ class DrawingTests(Case):
                      packed(3 * block)):
             self.refused("alone", gray(data))
         one, two, none = packed(block), packed(block + block), b""
-        raw = gray(one + b"\xff\xd0" + one, tables=TABLES + interval)
-        self.assertEqual(self.redrawn(raw), raw)
+        self.drawn(gray(one + b"\xff\xd0" + one, tables=TABLES + interval))
         for first, second in ((two, none), (none, two), (one + MARK, one)):
             self.refused("the frame's blocks", gray(first + b"\xff\xd0" + second, tables=TABLES + interval))
 
-    def test_a_block_is_in_the_range_of_eight_bits(self):
-        """Its values times their steps, less half a step each, have squares that sum to 1,024 squared at most."""
+    def test_a_sample_lies_at_most_256_from_the_middle(self):
+        """A block's first value counts for an eighth in each sample, and the others for at most 0.2405."""
         def file(step, *blocks):
             steps = bytes(step) if isinstance(step, list) else bytes([step] * 64)
             return gray(valued(*blocks), 8 * len(blocks), tables=segment(0xDB, b"\x00" + steps) + TABLES[69:])
         fifth = [1] * 5 + [100] + [1] * 58
-        for step, *blocks in ((1, {0: -1024}), (24, {0: -43}), (2, {63: 512}), (1, {0: 724, 5: 724}),  # black is -1,024
-                              (1, {0: 1000}, {0: -1000}), (fifth, {4: 11, 5: 10, 6: 11})):
-            self.assertEqual(self.redrawn(file(step, *blocks)), file(step, *blocks), blocks)
-        for step, *blocks in ((1, {0: 1025}), (1, {0: -1025}), (24, {0: 44}), (2, {63: 513}), (1, {0: 725, 5: -725}),
-                              (1, {0: 600}, {0: 1200}), (fifth, {5: 11})):
-            self.refused("eight bits", file(step, *blocks))
+        for step, *blocks in ((2, {0: 1023}), (2, {0: -1023}), (2, {1: 738}), (2, {1: -738}), (fifth, {5: 15}),
+                              (1, {0: 1000}, {0: -1000}), (2, {0: 1000, 1: -10})):
+            self.drawn(file(step, *blocks))
+        for step, *blocks in ((2, {0: 1025}), (2, {0: -1025}), (2, {1: 739}), (2, {1: -739}), (fifth, {5: 16}),
+                              (2, {0: 600}, {0: 1200}), (2, {0: 1000, 1: 70}), (2, {0: -1000, 1: 70})):
+            self.refused("out of range", file(step, *blocks))
         # Each component has a sum of its own, and starts again from 0 after a restart.
         far, near = coded([600] + [0] * 63), coded([600] + [0] * 63, 600)
-        steps = segment(0xDB, b"\x00" + bytes([1] * 64)) + TABLES[69:]
+        steps = segment(0xDB, b"\x00" + bytes([2] * 64)) + TABLES[69:]
         start = b"\xff\xd8" + steps + segment(0xDD, b"\x00\x01") + frame(16, 8) + SCAN_HEAD
-        self.assertTrue(self.redrawn(start + packed(3 * far) + b"\xff\xd0" + packed(3 * far) + b"\xff\xd9"))
+        self.drawn(start + packed(3 * far) + b"\xff\xd0" + packed(3 * far) + b"\xff\xd9")
         start = start.replace(segment(0xDD, b"\x00\x01"), b"")
-        self.assertTrue(self.redrawn(start + packed(3 * far + 3 * near) + b"\xff\xd9"))
+        self.drawn(start + packed(3 * far + 3 * near) + b"\xff\xd9")
         for component in range(3):
             second = [near] * 3
             second[component] = far
-            self.refused("eight bits", start + packed(3 * far + "".join(second)) + b"\xff\xd9")
+            self.refused("out of range", start + packed(3 * far + "".join(second)) + b"\xff\xd9")
+
+    # Past 512 from the middle, some decoders hold a sample to white or black and others wrap it round.
 
     def test_a_file_of_two_pictures_is_not_drawn(self):
-        """Values far out of range run over in a decoder's arithmetic, in each decoder in its own way. djpeg
-        shows this file bright at # and d, a round face on a dark ground. macOS's decoder shows it bright at
-        # and m, a long one on a bright ground."""
+        """djpeg shows this file bright at # and d, a round face on a dark ground. macOS's decoder shows it bright
+        at # and m, a long one on a bright ground."""
         picture = """mmmmmmmmmmmmmmmm
                      mmmmmmmmmmmmmmmm
                      mmmmmmmmmmmmmmmm
@@ -964,8 +1169,70 @@ class DrawingTests(Case):
                      dddddddddddddddd
                      dddddddddddddddd""".split()
         blocks = {"#": {0: 63}, ".": {0: -64}, "d": {0: 446, 1: -268, 5: -194}, "m": {0: -301, 1: 532, 6: -133}}
-        self.refused("eight bits", gray(valued(*(blocks[cell] for row in picture for cell in row)), 128, 128,
-                                        segment(0xDB, b"\x00" + bytes([16] * 64)) + TABLES[69:]))
+        self.refused("out of range", gray(valued(*(blocks[cell] for row in picture for cell in row)), 128, 128,
+                                          segment(0xDB, b"\x00" + bytes([16] * 64)) + TABLES[69:]))
+
+    def test_a_file_of_a_picture_and_its_negative_is_not_drawn(self):
+        """Every value but the first is one step of 255. `djpeg` shows a dark face on a bright ground, and
+        `djpeg -dct float` a bright one on a dark ground."""
+        picture = """++++++++++++
+                     +++------+++
+                     ++--------++
+                     ++-++--++-++
+                     ++--------++
+                     ++---++---++
+                     ++--------++
+                     ++--++++--++
+                     +++------+++
+                     ++++----++++""".split()
+        values = {"+": "+-+00+-+0--+-0+++--0+0-++-++0+00--++--+--0+0-0+-----0-+0+--00++",
+                  "-": "+-0+-+0----++0+-+00-0-0--+++00++-+0+-+--++0+++++--+-+++-000+--0"}
+        blocks = {cell: {0: {"+": 67, "-": -65}[cell], **{n: "-0+".index(v) - 1 for n, v in enumerate(text, 1)}}
+                  for cell, text in values.items()}
+        self.refused("out of range", gray(valued(*(blocks[cell] for row in picture for cell in row)), 96, 80,
+                                          segment(0xDB, b"\x00\x08" + bytes([255] * 63)) + TABLES[69:]))
+
+    def test_a_file_with_a_color_profile_is_not_drawn(self):
+        """djpeg shows this file bright at # and o, a round face. Chrome goes by the profile, of curves or of a table,
+        and shows it bright at # and s, a square one."""
+        picture = """.ssssssssss.
+                     .sss####sss.
+                     .s########s.
+                     .#ooo##ooo#.
+                     .##s####s##.
+                     .##########.
+                     .##########.
+                     .#s######s#.
+                     .##s....s##.
+                     .s########s.
+                     .sss####sss.
+                     .ssssssssss.""".split()
+        cells = [{"#": 224, ".": -224, "o": 144, "s": -144}[cell] for row in picture for cell in row]
+        whole = (b"\xff\xd8" + TABLES + frame(96, 96) + SCAN_HEAD + packed("".join(
+            coded([luma] + [0] * 63, before) + 2 * coded([0] * 64) for before, luma in zip([0] + cells, cells)))
+            + b"\xff\xd9")
+        self.drawn(whole)
+        swap = struct.pack(">256H", *(0xFFFF * (36 <= level < 128 or level >= 220) for level in range(256)))
+        primaries = {b"r": (0.4360, 0.2225, 0.0139), b"g": (0.3851, 0.7169, 0.0971), b"b": (0.1431, 0.0606, 0.7141)}
+        curves = [(color + b"XYZ", b"XYZ \0\0\0\0" + fixed(*place)) for color, place in primaries.items()]
+        curves += [(color + b"TRC", b"curv\0\0\0\0\0\0\x01\0" + swap) for color in primaries]
+        grays = b"".join(struct.pack(">3H", 0x5500 * sum(corner), 0x8000, 0x8000)
+                         for corner in itertools.product((0, 1), repeat=3))
+        table = (b"mft2\0\0\0\0\x03\x03\x02\0" + fixed(1, 0, 0, 0, 1, 0, 0, 0, 1) + struct.pack(">HH", 256, 2)
+                 + 3 * swap + grays + 3 * b"\0\0\xff\xff")
+        for made in (profile(b"XYZ ", *curves), profile(b"Lab ", (b"A2B0", table))):
+            self.refused("an APP2 segment", whole[:2] + segment(0xE2, b"ICC_PROFILE\0\x01\x01" + made) + whole[2:])
+
+    def test_a_file_with_an_app2_segment_is_not_drawn(self):
+        """Wherever it stands before the end marker, and whatever it holds."""
+        one, two, three = (scan_head(bytes((n, 0))) + scan_data(painted(0), 99, (n - 1,)) for n in (1, 2, 3))
+        start = b"\xff\xd8" + TABLES + frame() + one
+        for body in (b"ICC_PROFILE\0\x01\x01", b"MPF\0", b"FPXR\0", MARK, b""):
+            extra = segment(0xE2, body)
+            for raw in (jpeg(before=extra), jpeg(between=extra), start + extra + two + three + b"\xff\xd9",
+                        start + two + three + extra + b"\xff\xd9"):
+                self.refused("an APP2 segment", raw)
+            self.drawn(jpeg(after=extra))
 
     def test_a_unit_of_a_scan_holds_ten_blocks_at_most(self):
         """A baseline scan of several components may hold no more (ITU-T T.81, section B.2.3)."""
@@ -976,20 +1243,20 @@ class DrawingTests(Case):
         together, alone = b"\x01\x00\x02\x00\x03\x00", (b"\x01\x00", b"\x02\x00", b"\x03\x00")
         for sampling in ((0x44, 0x11, 0x11), (0x24, 0x12, 0x11), (0x33, 0x11, 0x11), (0x22, 0x22, 0x22)):
             self.refused("ten blocks", scans(sampling, together))
-            self.assertTrue(self.redrawn(scans(sampling, *alone)))
-        self.assertTrue(self.redrawn(scans((0x42, 0x11, 0x11), together)))
+            self.drawn(scans(sampling, *alone))
+        self.drawn(scans((0x42, 0x11, 0x11), together))
 
     # A decoder reads the colors of three components from the JFIF segment, the Adobe segment and the
-    # components' numbers. The new file has the numbers alone. djpeg and macOS's decoder both read 1, 2 and 3
-    # as YCbCr then; components R, G and B are RGB to the first and YCbCr to the second.
+    # components' numbers. djpeg and macOS's decoder both read 1, 2 and 3 as YCbCr when no Adobe segment says
+    # otherwise; components R, G and B are RGB to the first and YCbCr to the second.
 
     def test_colors_that_agree_are_drawn(self):
         """The control for the refusals below."""
         for before in (b"", JFIF, adobe(1), JFIF + adobe(1) + adobe(1)):
-            self.assertEqual(self.redrawn(jpeg(before=before)), jpeg())
+            self.assertEqual(self.redrawn(jpeg(before=before)), self.drawn(jpeg()))
         # One component has one reading, whatever a segment says.
         for before in (b"", JFIF, adobe(0), adobe(2)):
-            self.assertEqual(self.redrawn(gray(flat(2), tables=before + TABLES)), gray(flat(2)))
+            self.assertEqual(self.redrawn(gray(flat(2), tables=before + TABLES)), self.drawn(gray(flat(2))))
 
     def test_an_adobe_segment_that_says_rgb_over_components_1_2_3_is_not_drawn(self):
         self.refused("colors", jpeg(before=adobe(0)))
@@ -1021,7 +1288,7 @@ class DrawingTests(Case):
 
     def test_an_adobe_segment_too_short_to_count_is_left_behind(self):
         self.refused("colors", jpeg(before=adobe(0)))
-        self.assertEqual(self.redrawn(jpeg(before=segment(0xEE, adobe(0)[4:-1]))), jpeg())
+        self.assertEqual(self.redrawn(jpeg(before=segment(0xEE, adobe(0)[4:-1]))), self.redrawn(jpeg()))
 
     def test_components_with_other_numbers_are_not_drawn(self):
         """A decoder guesses at their colors, and a number is a byte that could hold anything."""
@@ -1030,8 +1297,7 @@ class DrawingTests(Case):
                 self.refused("not a frame", numbered(ids, before=before))
         one = TABLES + frame(parts=b"\x07\x11\x00") + scan_head(b"\x07\x00") + b"\x00\xff\xd9"
         self.refused("not a frame", b"\xff\xd8" + one)
-
-    def test_nothing_of_the_exif_received_is_kept_but_the_orientation(self):
+    def test_a_picture_stands_as_its_exif_says_and_nothing_else_of_it_is_kept(self):
         """A mark in every other place of the segment, in both byte orders."""
         for order, value in itertools.product("><", range(1, 9)):
             thumbnail = jpeg(before=segment(0xFE, b"mark-thumbnail"))
@@ -1041,13 +1307,14 @@ class DrawingTests(Case):
             for mark in (b"mk-1", b"\xc3\xa5", b"mk-2", b"mk-3", b"mk-4", b"mark-before", b"mark-value",
                          b"mark-thumbnail", b"mark-after"):
                 self.assertIn(mark, marked)
-            self.assertEqual(self.redrawn(jpeg(before=JFIF + marked)), jpeg(before=own(value) if value > 1 else b""))
+            alone = self.redrawn(jpeg(before=tiff([turned(value)])))
+            self.assertEqual(self.drawn(jpeg(before=JFIF + marked), value), alone)
 
     def test_an_orientation_that_cannot_be_read_is_left_out(self):
         """The picture is drawn all the same."""
-        self.assertEqual(self.redrawn(jpeg(before=tiff([turned(6)]))), jpeg(before=own(6)))
-        self.assertEqual(self.redrawn(jpeg(before=tiff([turned(6)], after=b""))), jpeg(before=own(6)))
-        whole = tiff([turned(6)])[4:]
+        self.drawn(jpeg(before=tiff([turned(6)])), 6)
+        self.drawn(jpeg(before=tiff([turned(6)], after=b"")), 6)
+        whole, upright = tiff([turned(6)])[4:], self.drawn(jpeg())
         unread = {"0": tiff([turned(0)]), "9": tiff([turned(9)]), "1536": tiff([turned(1536)]),
                   "a long number": tiff([(0x0112, 4, 1, b"\x00\x06\x00\x06")]),
                   "two numbers": tiff([(0x0112, 3, 2, b"\x00\x06\x00\x06")]),
@@ -1055,127 +1322,76 @@ class DrawingTests(Case):
                   "more fields named than held": tiff([turned(6)], number=2),
                   "a directory past the end": exif(b"MM\x00*\xff\xff\xff\xff" + whole[14:]),
                   "another header": exif(b"MM\x00+" + whole[10:]), "mixed byte orders": exif(b"II*\x00" + whole[10:]),
-                  "another name": segment(0xE1, b"exif" + whole[4:]), "another segment": segment(0xE2, whole)}
+                  "another name": segment(0xE1, b"exif" + whole[4:]), "another segment": segment(0xE3, whole)}
         unread.update(("cut to %d" % n, segment(0xE1, whole[:n])) for n in range(len(whole) - 4))
         for why, before in unread.items():
-            self.assertEqual(self.redrawn(jpeg(before=before)), jpeg(), why)
+            self.assertEqual(self.redrawn(jpeg(before=before)), upright, why)
 
     def test_the_first_exif_segment_before_the_frame_is_the_one_read(self):
         six, three = tiff([turned(6)]), tiff([turned(3)])
         other = segment(0xE1, b"http://ns.adobe.com/xap/1.0/\x00" + MARK)
         for before, value in ((six + three, 6), (other + three + six, 3)):
-            self.assertEqual(self.redrawn(jpeg(before=before)), jpeg(before=own(value)))
-        for values, last in (((6, 3), own(3)), ((9, 6), own(6)), ((6, 9), b"")):
-            self.assertEqual(self.redrawn(jpeg(before=tiff([turned(v) for v in values]))), jpeg(before=last))
-        self.assertEqual(self.redrawn(jpeg(before=exif() + six)), jpeg())
-        self.assertEqual(self.redrawn(jpeg(between=six)), jpeg())
+            self.drawn(jpeg(before=before), value)
+        for values, last in (((6, 3), 3), ((9, 6), 6), ((6, 9), 1)):
+            self.drawn(jpeg(before=tiff([turned(v) for v in values])), last)
+        self.drawn(jpeg(before=exif() + six))
+        self.drawn(jpeg(between=six))
 
     @unittest.skipUnless(shutil.which("sips"), "needs macOS's sips, which turns a picture as its Exif says")
     def test_a_picture_stands_as_the_one_received_does(self):
-        def standing(raw):
-            with tempfile.TemporaryDirectory() as folder:
-                source, result = pathlib.Path(folder) / "in.jpg", pathlib.Path(folder) / "out.bmp"
-                source.write_bytes(raw)
-                subprocess.run(["sips", "-s", "format", "bmp", str(source), "--out", str(result)],
-                               capture_output=True, check=True)
-                return result.read_bytes()
         for order in "><":
             received = [jpeg(before=tiff([turned(v, order) for v in values], order))
                         for values in (*zip(range(1, 9)), (6, 3), (9, 6), (6, 9))]
-            views = [standing(raw) for raw in received]
-            self.assertEqual(len(set(views)), 8, "sips does not tell the eight apart")
-            # One scan for each component, and a quantization table that the first scan does not use.
-            scans = (scan_head(bytes((n, 0))) + scan_data(painted(0), 99, (n - 1,)) for n in (1, 2, 3))
-            received.append(b"\xff\xd8" + segment(0xDB, b"\x01" + bytes([4] * 64)) + TABLES + frame(
-                parts=b"\x01\x11\x00\x02\x11\x01\x03\x11\x01") + b"".join(scans) + b"\xff\xd9")
-            views.append(standing(received[-1]))
-            self.assertEqual([standing(self.redrawn(raw)) for raw in received], views)
+            views = [sips(raw, "in.jpg") for raw in received]
+            for two in itertools.combinations(views[:8], 2):
+                self.assertGreater(apart(*two), 100, "sips does not tell the eight apart")
+            for raw, view in zip(received, views):
+                self.assertLess(apart(opened(self.redrawn(raw)), view), 10)
 
-    def test_a_restart_interval_is_written_only_where_restarts_come(self):
-        text = b"name=Jane Doe;born=1990-01-02;serial=000123;"
-        spread = b"".join(segment(0xDD, text[n:n + 2]) for n in range(0, len(text), 2))
-        self.assertEqual(self.redrawn(jpeg(before=spread)), jpeg())
-        # The scan is 15 units, so the last interval that restarts it is 14.
-        for interval, kept in ((0, False), (1, True), (14, True), (15, False), (0xABCD, False)):
-            for head in (frame(), frame(33, 17)):  # a unit at the edge counts whole
-                rest = head + SCAN_HEAD + flat(45, 3 * interval) + b"\xff\xd9"
-                asked = segment(0xDD, interval.to_bytes(2, "big"))
-                self.assertEqual(self.redrawn(b"\xff\xd8" + TABLES + asked + rest),
-                                 b"\xff\xd8" + TABLES + (asked if kept else b"") + rest, interval)
+    def test_a_table_is_read_as_it_was_when_its_scan_began(self):
+        """As the standard says (ITU-T T.81, section B.2.4)."""
+        def steps(n):
+            return segment(0xDB, b"\x00" + bytes([n] * 64))
 
-    def test_each_scan_has_a_restart_interval_of_its_own(self):
-        """In a frame of 80 x 48 pixels, a scan of all three components is 15 units, and a scan of one is
-        60, 15 or 60."""
-        def file(*scans):
-            made, every = b"", 0
-            for ids, interval in scans:
-                if interval is not None:
-                    made, every = made + segment(0xDD, bytes((0, interval))), interval
-                # The second component has one block in a unit of its frame, and the third has four.
-                units, unit = (15, 5) if len(ids) == 4 else (15 if ids == b"\x02\x00" else 60, 1)
-                made += scan_head(ids) + flat(units * unit, every * unit)
-            head, first = frame(80, 48, parts=b"\x01\x22\x00\x02\x11\x00\x03\x22\x00"), made.index(b"\xff\xda")
-            return b"\xff\xd8" + TABLES + made[:first] + head + made[first:] + b"\xff\xd9"
-
-        def alone(*intervals):
-            return file(*zip((b"\x01\x00", b"\x02\x00", b"\x03\x00"), intervals))
-        for received, new in (((59, 14, 59), (59, 14, 59)), ((59, None, None), (59, 0, 59)),
-                              ((60, 15, 60), (None,) * 3), ((4, 4, 4), (4, None, None)), ((15, 14, 0), (15, 14, 0))):
-            self.assertEqual(self.redrawn(alone(*received)), alone(*new), received)
-        two, one = b"\x02\x00\x03\x00", b"\x01\x00"
-        self.assertEqual(self.redrawn(file((two, 14), (one, None))), file((two, 14), (one, None)))
-        self.assertEqual(self.redrawn(file((two, 15), (one, None))), file((two, None), (one, 15)))
-
-    def test_only_the_tables_a_scan_uses_are_written(self):
-        steps, first, second = b"\x00" + bytes([4] * 64), TABLES[73:102], TABLES[106:]
-        self.assertEqual(TABLES, segment(0xDB, steps) + segment(0xC4, first) + segment(0xC4, second))
-        text, coded = (MARK * 3)[:64], b"badge1234"  # each byte of the second is a symbol an AC table may hold
-        codes = counts(8, len(coded)) + coded
-        spare = {"steps": segment(0xDB, b"\x03" + text), "steps, defined again": segment(0xDB, b"\x00" + text),
-                 "codes": segment(0xC4, b"\x11" + codes), "codes, defined again": segment(0xC4, b"\x10" + codes)}
-        for where, table in spare.items():
-            self.assertTrue(MARK in table or coded in table)
-            self.assertEqual(self.redrawn(jpeg(before=table)), jpeg(), where)
-        self.assertEqual(self.redrawn(jpeg(between=spare["steps"] + spare["codes"])), jpeg())
-        self.assertEqual(self.redrawn(jpeg()[:-2] + b"".join(spare.values()) + b"\xff\xd9"), jpeg())
-        # One segment may hold several tables, and one of them twice.
-        several = (segment(0xDB, b"\x00" + text + b"\x02" + text + steps)
-                   + segment(0xC4, b"\x11" + codes + second + first))
-        self.assertEqual(self.redrawn(jpeg().replace(TABLES, several)), jpeg())
-
-    def test_a_table_is_written_as_it_was_when_its_scan_began(self):
         def codes(length):
             return segment(0xC4, b"\x00" + counts(length, 12) + bytes(DC_SYMBOLS))
+        scans = [scan_head(bytes((n, 0))) + scan_data(painted(0), 99, (n - 1,)) for n in (1, 2, 3)]
+        start = b"\xff\xd8" + frame() + steps(9) + codes(5) + TABLES
+        plain = self.redrawn(jpeg())
+        self.assertEqual(self.redrawn(start + b"".join(scans) + codes(5) + b"\xff\xd9"), plain)
         one, two, three = (scan_head(bytes((n, 0))) + flat(15, bits="0" * (length + 8))
                            for n, length in ((1, 5), (2, 7), (3, 7)))
-        steps, others = TABLES[:69], TABLES[102:]
-        raw = (b"\xff\xd8" + frame() + steps + others + codes(4) + codes(5) + one + codes(6) + codes(7) + two + codes(7)
-               + three + codes(8) + b"\xff\xd9")
-        new = b"\xff\xd8" + steps + codes(5) + others + frame() + one + codes(7) + two + three + b"\xff\xd9"
-        self.assertEqual(self.redrawn(raw), new)
+        self.drawn(start + codes(5) + one + codes(6) + codes(7) + two + three + codes(8) + b"\xff\xd9")
+        # One segment may hold several tables, and one of them twice.
+        several = (segment(0xDB, b"\x00" + bytes([9] * 64) + b"\x02" + bytes([9] * 64) + TABLES[4:69])
+                   + segment(0xC4, TABLES[106:] + b"\x01" + TABLES[74:102] + TABLES[73:102]))
+        self.assertEqual(self.redrawn(jpeg().replace(TABLES, several)), plain)
 
-    def test_a_quantization_table_does_not_change_between_scans(self):
-        """djpeg keeps the one its scan began with and macOS's decoder takes another, so they show two
-        pictures."""
-        def steps(n, number=0):
-            return segment(0xDB, bytes((number,)) + bytes([n] * 64))
+    def test_the_steps_of_every_scan_stand_before_the_first(self):
+        """djpeg reads a scan with the steps before it. macOS's decoder keeps to those before the first scan, and
+        shows nothing when a component has none there."""
+        def steps(n, table=0):
+            return segment(0xDB, bytes([table] + [n] * 64))
 
-        def file(first=b"", second=b"", third=b"", last=b"", head=frame()):
-            scans = (scan_head(bytes((n, 0))) + scan_data(painted(0), 99, (n - 1,)) for n in (1, 2, 3))
-            return (b"\xff\xd8" + TABLES + first + head + b"".join(map(bytes.__add__, (b"", second, third), scans))
-                    + last + b"\xff\xd9")
-        self.assertEqual(self.redrawn(file()), file())
-        self.refused("changes between scans", file(second=steps(5)))
-        self.refused("changes between scans", file(third=steps(5)))
-        self.refused("changes between scans", file(second=steps(5), third=steps(4)))
-        self.assertEqual(self.redrawn(file(second=steps(4), third=steps(4))), file())
-        # A change that comes before the first scan, or after the last one that uses the table.
-        self.assertEqual(self.redrawn(file(first=steps(5)).replace(steps(4), steps(9))),
-                         file().replace(steps(4), steps(5)))
-        self.assertEqual(self.redrawn(file(last=steps(5))), file())
-        head = frame(parts=b"\x01\x11\x00\x02\x11\x01\x03\x11\x01")
-        self.assertEqual(self.redrawn(file(first=steps(9, 1), second=steps(5), head=head)),
-                         file(first=steps(9, 1), head=head))
+        def file(second, third, head=frame()):
+            one, two, three = (scan_head(bytes((n, 0))) + scan_data(painted(0), 99, (n - 1,)) for n in (1, 2, 3))
+            return b"\xff\xd8" + head + TABLES + one + second + two + third + three + b"\xff\xd9"
+        plain = self.redrawn(jpeg())
+        for second, third in ((steps(9), b""), (steps(9), steps(4)), (b"", steps(9)), (steps(4), steps(4) + steps(9))):
+            self.refused("other steps after a scan", file(second, third))
+        self.assertEqual(self.redrawn(file(steps(4), steps(4))), plain)
+        two = frame(parts=b"\x01\x11\x00\x02\x11\x01\x03\x11\x01")
+        self.refused("other steps after a scan", file(steps(4, 1), b"", two))
+
+    def test_a_quantization_step_is_1_to_255(self):
+        """ITU-T T.81, section B.2.4.1. A table no component uses is held to it too."""
+        for table, place in itertools.product((0, 3), (0, 1, 63)):
+            steps = [1] * 64
+            self.drawn(jpeg(before=segment(0xDB, bytes([table] + steps))))
+            steps[place] = 255
+            self.drawn(jpeg(before=segment(0xDB, bytes([table] + steps))))
+            steps[place] = 0
+            self.refused("not a baseline table", jpeg(before=segment(0xDB, bytes([table] + steps))))
 
     def test_sampling_factors_divide_the_largest_one(self):
         """djpeg reads no others."""
@@ -1186,15 +1402,7 @@ class DrawingTests(Case):
             if {a, c} in ({2, 3}, {3, 4}) or {b, d} in ({2, 3}, {3, 4}):
                 self.refused("not a frame", raw)
             else:
-                self.assertEqual(self.redrawn(raw), raw)
-
-    def test_a_quantization_table_stands_before_the_first_scan(self):
-        """macOS's decoder does not read a file whose later scan brings its component's first one."""
-        one, two, three = (scan_head(bytes((n, 0))) + flat(15) for n in (1, 2, 3))
-        later, head = segment(0xDB, b"\x01" + bytes([9] * 64)), frame(parts=b"\x01\x11\x00\x02\x11\x01\x03\x11\x01")
-        new = b"\xff\xd8" + TABLES + later + head + one + two + three + b"\xff\xd9"
-        self.assertEqual(self.redrawn(new), new)
-        self.assertEqual(self.redrawn(b"\xff\xd8" + TABLES + head + one + later + two + three + b"\xff\xd9"), new)
+                self.assertEqual(opened(self.redrawn(raw))[:2], (8, 8))
 
 
 class Connections(list):
@@ -1290,16 +1498,10 @@ MUTANTS = (
     ("a picture counts as asked for once the request is made", "ask.py",
      "        verifier, claims = request\n", "        self._picture_asked = picture_asked\n        verifier, claims = request\n",
      ASKING + "a_request_that_was_not_made_was_not_declined"),
-    ("a new file: the one received is drawn", "draw.py",
-     "return bytes(front + head + scans) + bytes((0xFF, EOI))", "return raw",
-     DRAWING + "a_mark_is_left_behind_and_the_pixels_are_the_same"),
-    ("segments left behind", "draw.py",
-     "            if kind == APP14 and", "            front += _segment(kind, body)\n            if kind == APP14 and",
-     DRAWING + "a_mark_is_left_behind_and_the_pixels_are_the_same"),
-    ("the end of the image is the end of the file", "draw.py",
-     "return bytes(front + head + scans) + bytes((0xFF, EOI))",
-     "return bytes(front + head + scans) + bytes((0xFF, EOI)) + raw[at:]",
-     DRAWING + "a_mark_is_left_behind_and_the_pixels_are_the_same"),
+    ("a new file: the one received is not handed on", "draw.py", "return _png(whole)", "return raw",
+     DRAWING + "a_mark_is_left_behind_and_the_picture_is_the_same"),
+    ("nothing stands after the new file", "draw.py", "return _png(whole)", "return _png(whole) + raw[at:]",
+     DRAWING + "a_mark_is_left_behind_and_the_picture_is_the_same"),
     ("metadata is left behind, not refused", "draw.py",
      "            if kind == APP14 and", "            raise NotDrawn('metadata')\n            if kind == APP14 and",
      DRAWING + "a_picture_with_metadata_is_drawn"),
@@ -1307,8 +1509,7 @@ MUTANTS = (
      DRAWING + "a_picture_with_metadata_is_drawn"),
     ("a restart is image data", "draw.py", r"[^\x00\xd0-\xd7]", r"[^\x00]",
      DRAWING + "a_picture_with_metadata_is_drawn"),
-    ("fill bytes are skipped", "draw.py",
-     "while at < len(raw) and raw[at] == 0xFF:", "if at < len(raw) and raw[at] == 0xFF:",
+    ("fill bytes are skipped", "draw.py", r'rb"\xff+([^\xff])"', r'rb"\xff([^\xff])"',
      DRAWING + "fill_bytes_before_a_marker_are_left_behind"),
     ("no address is followed", "draw.py",
      'raise NotDrawn("not a JPEG data URL")', "return __import__('urllib.request').request.urlopen(value).read()",
@@ -1325,43 +1526,47 @@ MUTANTS = (
     ("base64 is held to", "draw.py",
      'raise NotDrawn("not base64") from None', "return base64.b64decode(b'')",
      DRAWING + "a_value_of_another_type_is_not_drawn"),
-    ("baseline only", "draw.py", "if kind == SOF0:", "if kind in (SOF0, 0xC2):",
+    ("baseline only", "draw.py", "elif kind == SOF0:", "elif kind in (SOF0, 0xC2):",
      DRAWING + "a_frame_that_is_not_baseline_is_not_drawn"),
     ("a segment not named is refused", "draw.py", 'raise NotDrawn("not baseline")', "pass",
      DRAWING + "a_frame_that_is_not_baseline_is_not_drawn"),
-    ("a limit on the width", "draw.py", "not 0 < width <= MAX_SIDE", "not 0 < width",
+    ("a limit on the samples", "draw.py", " <= MAX_SAMPLES:", ":", DRAWING + "an_oversized_picture_is_not_drawn"),
+    ("a picture has a pixel", "draw.py", "if not 0 < wide", "if not 0 <= wide",
      DRAWING + "an_oversized_picture_is_not_drawn"),
-    ("a limit on the height", "draw.py", "not 0 < height <= MAX_SIDE", "not 0 < height",
+    ("the samples that fill the last units count", "draw.py",
+     "wide * high * 64 * most_across * most_down", "width * height",
+     DRAWING + "an_oversized_picture_is_not_drawn"),
+    ("the samples of each component count", "draw.py", " * len(sampling) <= MAX_SAMPLES", " <= MAX_SAMPLES",
      DRAWING + "an_oversized_picture_is_not_drawn"),
     ("a limit on the bytes", "draw.py", "if len(raw) > MAX_BYTES:", "if False:",
      DRAWING + "an_oversized_picture_is_not_drawn"),
-    ("a segment is as long as its length", "draw.py", "if end < at + 2:", "if False:",
+    ("the file ends at its end marker", "draw.py", 'raise NotDrawn("cut short")', "break",
      DRAWING + "a_file_cut_short_is_not_drawn"),
-    ("the file ends at its end marker", "draw.py",
-     '    if at == start or at == len(raw):\n        raise NotDrawn("cut short")\n',
-     "    if at == start or at == len(raw):\n        return EOI, at\n",
+    ("an image has a frame", "draw.py", "if not frame or len(planes)", "if len(planes)",
      DRAWING + "a_file_cut_short_is_not_drawn"),
-    ("an image has a frame", "draw.py", "if left or not frame:", "if left:", DRAWING + "a_file_cut_short_is_not_drawn"),
-    ("every component is scanned", "draw.py", "if left or not frame:", "if not frame:",
+    ("every component is scanned", "draw.py", "if not frame or len(planes) != len(frame[4]):", "if not frame:",
      DRAWING + "each_component_is_scanned_once"),
-    ("a component is scanned once", "draw.py", "if component not in left:", "if component not in frame:",
+    ("a component is scanned once", "draw.py", " and n not in planes]", "]",
      DRAWING + "each_component_is_scanned_once"),
     ("a scan is of the frame's components", "draw.py",
-     "        if component not in left:", "        if component not in frame:\n            continue\n        if component not in left:",
+     "for n in components if n in numbers", "for n in sorted(set(numbers)) if True",
      DRAWING + "each_component_is_scanned_once"),
+    ("a scan's components stand as in the frame", "draw.py", "if numbers != [n", "if sorted(numbers) != [n",
+     DRAWING + "the_components_of_a_scan_stand_as_in_the_frame"),
     ("eight bits a sample", "draw.py", " or body[0] != 8", "", DRAWING + "a_frame_no_decoder_reads_is_not_drawn"),
     ("components are numbered 1, or 1, 2 and 3", "draw.py", " or body[6::3] not in NUMBERS", "",
      DRAWING + "components_with_other_numbers_are_not_drawn"),
-    ("sampling across is 1 to 4", "draw.py", "1 <= s >> 4 <= 4 and ", "", DRAWING + "a_frame_no_decoder_reads_is_not_drawn"),
-    ("sampling down is 1 to 4", "draw.py", " and 1 <= s & 15 <= 4", "", DRAWING + "a_frame_no_decoder_reads_is_not_drawn"),
-    ("sampling across divides the largest", "draw.py", "most_across % (s >> 4) or ", "",
+    ("a sampling factor is 1 or more", "draw.py", "all(1 <= n <= 4 for", "all(n <= 4 for",
+     DRAWING + "a_frame_no_decoder_reads_is_not_drawn"),
+    ("a sampling factor is 4 or less", "draw.py", "all(1 <= n <= 4 for", "all(1 <= n for",
+     DRAWING + "a_frame_no_decoder_reads_is_not_drawn"),
+    ("sampling across divides the largest", "draw.py", "most_across % across or ", "",
      DRAWING + "sampling_factors_divide_the_largest_one"),
-    ("sampling down divides the largest", "draw.py", " or most_down % (s & 15)", "",
+    ("sampling down divides the largest", "draw.py", " or most_down % down for", " for",
      DRAWING + "sampling_factors_divide_the_largest_one"),
     ("a quantization table has a head of its own kind", "draw.py", " and t[0] < 4", "",
      DRAWING + "a_malformed_table_is_not_drawn"),
-    ("a Huffman table has a head of its own kind", "draw.py",
-     "body[at] not in (0x00, 0x01, 0x10, 0x11)\n                or ", "",
+    ("a Huffman table has a head of its own kind", "draw.py", "body[at] not in (0x00, 0x01, 0x10, 0x11) or ", "",
      DRAWING + "a_malformed_table_is_not_drawn"),
     ("a Huffman table has codes that can exist", "draw.py",
      "\n                or sum(number << 15 - i for i, number in enumerate(lengths)) >= 1 << 16", "",
@@ -1369,14 +1574,10 @@ MUTANTS = (
     ("the code of all ones is not used", "draw.py", ">= 1 << 16", "> 1 << 16",
      DRAWING + "a_huffman_table_does_not_use_the_code_of_all_ones"),
     ("a Huffman table holds symbols baseline has", "draw.py",
-     "SYMBOLS[body[at] >> 4].intersection(body[at + 17:end])", "set(body[at + 17:end])",
-     DRAWING + "a_huffman_table_holds_the_symbols_of_its_class_once"),
+     "not SYMBOLS[body[at] >> 4].issuperset(body[at + 17:end])", "False",
+     DRAWING + "a_huffman_table_holds_the_symbols_of_its_class"),
     ("a DC table has symbols of its own", "draw.py", "SYMBOLS[body[at] >> 4]", "SYMBOLS[1]",
-     DRAWING + "a_huffman_table_holds_the_symbols_of_its_class_once"),
-    ("a Huffman table holds a symbol once", "draw.py",
-     "len(SYMBOLS[body[at] >> 4].intersection(body[at + 17:end])) != sum(lengths)",
-     "not SYMBOLS[body[at] >> 4].issuperset(body[at + 17:end])",
-     DRAWING + "a_huffman_table_holds_the_symbols_of_its_class_once"),
+     DRAWING + "a_huffman_table_holds_the_symbols_of_its_class"),
     ("a scan has the restarts its interval asks for", "draw.py",
      'b"".join(parts[1::2]) != bytes(0xD0 + n % 8 for n in range((units - 1) // every))', "False",
      DRAWING + "a_scan_has_the_restarts_its_interval_asks_for"),
@@ -1385,49 +1586,83 @@ MUTANTS = (
      "len(parts[1::2]) != (units - 1) // every", DRAWING + "a_scan_has_the_restarts_its_interval_asks_for"),
     ("a scan holds blocks that can be read", "draw.py", 'raise NotDrawn("not the frame\'s blocks") from None', "break",
      DRAWING + "a_scan_holds_the_frames_blocks_and_nothing_else"),
-    ("nothing follows a scan's last block", "draw.py", "-(-at // 8) != len(part) - 8 or ", "",
+    ("nothing follows a scan's last block", "draw.py", "-(-used // 8) != len(part) - 16 or ", "",
      DRAWING + "a_scan_holds_the_frames_blocks_and_nothing_else"),
-    ("a scan's last byte is filled up with ones", "draw.py", " or ~part[at >> 3] & 0xFF >> (at & 7)", "",
+    ("a scan's last byte is filled up with ones", "draw.py", " or ~part[used >> 3] & 0xFF >> (used & 7)", "",
      DRAWING + "a_scan_holds_the_frames_blocks_and_nothing_else"),
-    ("a block's values are in range", "draw.py", "if squares > SQUARES:", "if False:",
-     DRAWING + "a_file_of_two_pictures_is_not_drawn"),
-    ("the range is that of eight bits", "draw.py", "SQUARES = 1024 ** 2", "SQUARES = 1025 ** 2",
-     DRAWING + "a_block_is_in_the_range_of_eight_bits"),
-    ("a block's values count together", "draw.py", "squares += (max(", "squares = (max(",
-     DRAWING + "a_block_is_in_the_range_of_eight_bits"),
-    ("a value was rounded by half a step at most", "draw.py", "abs(value) - 0.5", "abs(value)",
-     DRAWING + "a_block_is_in_the_range_of_eight_bits"),
-    ("a value counts by its own step", "draw.py", "steps[place]) ** 2", "steps[0 * place]) ** 2",
-     DRAWING + "a_block_is_in_the_range_of_eight_bits"),
-    ("a DC value is a sum of differences", "draw.py", "before.get(component, 0) + value", "value",
-     DRAWING + "a_block_is_in_the_range_of_eight_bits"),
+    ("a sample out of range is refused: two pictures", "draw.py", 'raise NotDrawn("a sample out of range")',
+     "samples = [max(-128, min(127, sample)) for sample in samples]", DRAWING + "a_file_of_two_pictures_is_not_drawn"),
+    ("a sample out of range is refused: a negative", "draw.py", 'raise NotDrawn("a sample out of range")',
+     "samples = [max(-128, min(127, sample)) for sample in samples]",
+     DRAWING + "a_file_of_a_picture_and_its_negative_is_not_drawn"),
+    ("a sample lies at most 256 above the middle", "draw.py", "max(samples) > FARTHEST", "max(samples) > 257",
+     DRAWING + "a_sample_lies_at_most_256_from_the_middle"),
+    ("a sample lies at most 256 below the middle", "draw.py", "min(samples) < -FARTHEST", "min(samples) < -257",
+     DRAWING + "a_sample_lies_at_most_256_from_the_middle"),
+    ("a value counts by its own step", "draw.py", "value * steps[place]", "value * steps[0]",
+     DRAWING + "a_sample_lies_at_most_256_from_the_middle"),
+    ("a first value is a sum of differences", "draw.py", "before.get(component, 0) + value", "value",
+     DRAWING + "a_sample_lies_at_most_256_from_the_middle"),
     ("each component has a sum of its own", "draw.py", "before[component] = before.get(component, 0)",
-     "before[0] = before.get(0, 0)", DRAWING + "a_block_is_in_the_range_of_eight_bits"),
-    ("a sum starts again after a restart", "draw.py", '* 8, 0, {}', '* 8, 0, locals().get("before", {})',
-     DRAWING + "a_block_is_in_the_range_of_eight_bits"),
+     "before[0] = before.get(0, 0)", DRAWING + "a_sample_lies_at_most_256_from_the_middle"),
+    ("a sum starts again after a restart", "draw.py", "* 16, 0, 0, 0, {}", '* 16, 0, 0, 0, locals().get("before", {})',
+     DRAWING + "a_sample_lies_at_most_256_from_the_middle"),
+    ("a sample is rounded to the nearest", "draw.py", "int(sample + 384.5)", "int(sample + 384)",
+     DRAWING + "a_sample_is_rounded_and_held_to_eight_bits"),
+    ("a sample above the range is white", "draw.py", 'HELD = bytes(256) + bytes(range(256)) + b"\\xff" * 256',
+     "HELD = bytes(range(256)) * 3", DRAWING + "a_sample_is_rounded_and_held_to_eight_bits"),
+    ("a block's values stand in zigzag order", "draw.py", "values[ZIGZAG[place]]", "values[place]",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("the transform is that of the standard", "draw.py", "b * C5 - d * C1 + f * C7", "b * C5 - d * C1 - f * C7",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("a unit's blocks stand side by side", "draw.py", "x + unit % wide * across", "x + unit % wide * 8",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("a scan of one component has units of its own", "draw.py", "if body[0] == 1:  #", "if False:  #",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("a scan of several components has the frame's units", "draw.py", "if body[0] == 1:  #", "if True:  #",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("a unit at the right edge counts whole", "draw.py",
+     "-(-width // (8 * most_across))", "(width // (8 * most_across) or 1)",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("a unit at the lower edge counts whole", "draw.py",
+     "-(-height // (8 * most_down))", "(height // (8 * most_down) or 1)",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("a sample stands for the pixels it covers across", "draw.py", "row[x // across]", "row[min(x, len(row) - 1)]",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("a sample stands for the pixels it covers down", "draw.py", "rows[y // down]", "rows[min(y, len(rows) - 1)]",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("three components are YCbCr", "draw.py", "for factor in (1.402, 1.772)", "for factor in (1.772, 1.402)",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("green is made of both colors", "draw.py", "(-0.344136, -0.714136)", "(-0.714136, -0.344136)",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("a PNG of one component is gray", "draw.py", "2 if len(planes) == 3 else 0, 0, 0, 0)", "2, 0, 0, 0)",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("a PNG's chunks have their check", "draw.py", "zlib.crc32(chunk)", "zlib.adler32(chunk)",
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
+    ("a PNG has three chunks", "draw.py", 'b"IEND")\n', 'b"tEXtComment\\0drawn", b"IEND")\n',
+     DRAWING + "a_picture_is_drawn_as_it_is_decoded"),
     ("a quantization table holds steps", "draw.py", "len(t) == 65 and ", "",
-     DRAWING + "the_parts_copied_hold_nothing_else"),
+     DRAWING + "a_table_a_frame_and_a_scan_s_head_hold_nothing_else"),
     ("a Huffman table holds its symbols", "draw.py", "return tables if at == len(body) else {}", "return tables",
-     DRAWING + "the_parts_copied_hold_nothing_else"),
+     DRAWING + "a_table_a_frame_and_a_scan_s_head_hold_nothing_else"),
     ("a segment of tables holds one", "draw.py", "if not found:", "if not found and body:",
-     DRAWING + "the_parts_copied_hold_nothing_else"),
+     DRAWING + "a_table_a_frame_and_a_scan_s_head_hold_nothing_else"),
     ("a restart interval is two bytes", "draw.py", "if len(body) == 2 else", "if len(body) >= 2 else",
-     DRAWING + "the_parts_copied_hold_nothing_else"),
+     DRAWING + "a_table_a_frame_and_a_scan_s_head_hold_nothing_else"),
     ("a frame holds its components", "draw.py", " or len(body) != 6 + 3 * body[5]", "",
-     DRAWING + "the_parts_copied_hold_nothing_else"),
+     DRAWING + "a_table_a_frame_and_a_scan_s_head_hold_nothing_else"),
     ("a scan's head holds its components", "draw.py", " or len(body) != 4 + 2 * body[0]", "",
-     DRAWING + "the_parts_copied_hold_nothing_else"),
-    ("a scan is of one component or more", "draw.py", "if len(body) < 6 or len(body) != 4", "if len(body) < 4 or len(body) != 4",
-     DRAWING + "the_parts_copied_hold_nothing_else"),
+     DRAWING + "a_table_a_frame_and_a_scan_s_head_hold_nothing_else"),
+    ("a scan is of one component or more", "draw.py",
+     "len(body) < 6 or len(body) != 4", "len(body) < 4 or len(body) != 4",
+     DRAWING + "a_table_a_frame_and_a_scan_s_head_hold_nothing_else"),
     ("a scan is baseline", "draw.py", ' or body[-3:] != b"\\x00\\x3f\\x00"', "",
-     DRAWING + "the_parts_copied_hold_nothing_else"),
-    ("one frame", "draw.py", "            if frame:\n                raise NotDrawn(\"more than one frame\")\n", "",
-     DRAWING + "the_parts_copied_hold_nothing_else"),
+     DRAWING + "a_table_a_frame_and_a_scan_s_head_hold_nothing_else"),
+    ("a scan follows a frame", "draw.py", "if not frame or len(body) < 6", "if len(body) < 6",
+     DRAWING + "each_component_is_scanned_once"),
+    ("one frame", "draw.py", 'raise NotDrawn("more than one frame")', "pass",
+     DRAWING + "a_table_a_frame_and_a_scan_s_head_hold_nothing_else"),
     ("ten blocks in a unit", "draw.py", "if len(blocks) > 10:", "if False:",
-     DRAWING + "a_unit_of_a_scan_holds_ten_blocks_at_most"),
-    ("a scan of several components has the frame's unit", "draw.py", "(1 if body[0] == 1 else together)", "1",
-     DRAWING + "a_unit_of_a_scan_holds_ten_blocks_at_most"),
-    ("a scan of one component has one block in a unit", "draw.py", "(1 if body[0] == 1 else together)", "together",
      DRAWING + "a_unit_of_a_scan_holds_ten_blocks_at_most"),
     ("R, G and B are not drawn, with a JFIF segment", "draw.py",
      "b\"\\x01\\x02\\x03\"\n", "b\"\\x01\\x02\\x03\", b\"RGB\"\n",
@@ -1450,21 +1685,22 @@ MUTANTS = (
      DRAWING + "an_adobe_segment_after_the_frame_counts"),
     ("an Adobe segment has twelve bytes to count", "draw.py", "len(body) >= 12 and body[11] != 1:", "body[-1] != 1:",
      DRAWING + "an_adobe_segment_too_short_to_count_is_left_behind"),
-    ("one component has one reading", "draw.py", "if other_colors and len(frame) == 3:", "if other_colors:",
+    ("one component has one reading", "draw.py", "if other_colors and len(planes) == 3:", "if other_colors:",
      DRAWING + "colors_that_agree_are_drawn"),
-    ("the orientation is kept", "draw.py", "if turn > 1:", "if False:",
-     DRAWING + "nothing_of_the_exif_received_is_kept_but_the_orientation"),
-    ("an upright picture gets no segment", "draw.py", "if turn > 1:", "if turn:",
-     DRAWING + "nothing_of_the_exif_received_is_kept_but_the_orientation"),
-    ("the Exif segment is written here, not copied", "draw.py", "_segment(APP1, TURNED % turn)", "_segment(APP1, body)",
-     DRAWING + "nothing_of_the_exif_received_is_kept_but_the_orientation"),
+    ("a picture is turned as its Exif says", "draw.py",
+     "for y in range(height)], turn))", "for y in range(height)], 1))",
+     DRAWING + "a_picture_stands_as_its_exif_says_and_nothing_else_of_it_is_kept"),
+    ("rows become columns", "draw.py", "if turn in (5, 6, 7, 8):", "if turn in (6, 7, 8):",
+     DRAWING + "a_picture_stands_as_its_exif_says_and_nothing_else_of_it_is_kept"),
+    ("left becomes right", "draw.py", "if turn in (2, 3, 6, 7):", "if turn in (2, 3, 6, 8):",
+     DRAWING + "a_picture_stands_as_its_exif_says_and_nothing_else_of_it_is_kept"),
+    ("top becomes bottom", "draw.py", "if turn in (3, 4, 7, 8) else", "if turn in (3, 4, 6, 7) else",
+     DRAWING + "a_picture_stands_as_its_exif_says_and_nothing_else_of_it_is_kept"),
     ("both byte orders are read", "draw.py", "b\"II*\\0\": \"<\"", "b\"II*\\0\": \">\"",
-     DRAWING + "nothing_of_the_exif_received_is_kept_but_the_orientation"),
+     DRAWING + "a_picture_stands_as_its_exif_says_and_nothing_else_of_it_is_kept"),
     ("an Exif segment has a header", "draw.py", "\"<\"}[tiff[:4]]", "\"<\"}.get(tiff[:4], \">\")",
      DRAWING + "an_orientation_that_cannot_be_read_is_left_out"),
     ("an Exif segment is of its own kind", "draw.py", "elif kind == APP1 and ", "elif ",
-     DRAWING + "an_orientation_that_cannot_be_read_is_left_out"),
-    ("an orientation is 1 to 8", "draw.py", "return turn if 1 <= turn <= 8 else 1", "return turn",
      DRAWING + "an_orientation_that_cannot_be_read_is_left_out"),
     ("an orientation is a number of two bytes", "draw.py",
      "{field[:3]: field[3] for field in fields}.get((0x0112, 3, 1), 1)",
@@ -1481,38 +1717,23 @@ MUTANTS = (
      DRAWING + "the_first_exif_segment_before_the_frame_is_the_one_read"),
     ("an Exif segment is known by its name", "draw.py", " and body[:6] == b\"Exif\\0\\0\"", "",
      DRAWING + "the_first_exif_segment_before_the_frame_is_the_one_read"),
-    ("the first Exif segment is read", "draw.py", " and not exif and not frame:", " and not frame:",
+    ("the first Exif segment is read", "draw.py", " and not turn and not frame:", " and not frame:",
      DRAWING + "the_first_exif_segment_before_the_frame_is_the_one_read"),
-    ("an Exif segment stands before the frame", "draw.py", " and not exif and not frame:", " and not exif:",
+    ("an Exif segment stands before the frame", "draw.py", " and not turn and not frame:", " and not turn:",
      DRAWING + "the_first_exif_segment_before_the_frame_is_the_one_read"),
-    ("an interval no scan reaches is not written", "draw.py", "if key == (DRI, 0) and int", "if False and int",
-     DRAWING + "a_restart_interval_is_written_only_where_restarts_come"),
-    ("an interval as long as the scan is not written", "draw.py", ">= units:", "> units:",
-     DRAWING + "a_restart_interval_is_written_only_where_restarts_come"),
-    ("a unit at the right edge counts whole", "draw.py",
-     "-(-width * (s >> 4) // (8 * most_across))", "(width * (s >> 4) // (8 * most_across))",
-     DRAWING + "a_restart_interval_is_written_only_where_restarts_come"),
-    ("a unit at the lower edge counts whole", "draw.py",
-     "-(-height * (s & 15) // (8 * most_down))", "(height * (s & 15) // (8 * most_down))",
-     DRAWING + "a_restart_interval_is_written_only_where_restarts_come"),
-    ("a scan of one component has units of its own", "draw.py", "alone if body[0] == 1 else several", "several",
-     DRAWING + "each_scan_has_a_restart_interval_of_its_own"),
-    ("a scan of several components has units of its own", "draw.py", "alone if body[0] == 1 else several", "alone",
-     DRAWING + "each_scan_has_a_restart_interval_of_its_own"),
-    ("a table is written for the scan that uses it", "draw.py",
-     "            tables.update(", "            front += _segment(kind, body)\n            tables.update(",
-     DRAWING + "only_the_tables_a_scan_uses_are_written"),
-    ("a quantization table stands before the first scan", "draw.py",
-     "if key[0] == DQT or not scans:", "if not scans:", DRAWING + "a_quantization_table_stands_before_the_first_scan"),
-    ("a Huffman table defined again stands before its scan", "draw.py",
-     "if key[0] == DQT or not scans:", "if True:", DRAWING + "a_table_is_written_as_it_was_when_its_scan_began"),
-    ("a quantization table does not change between scans", "draw.py",
-     "if key[0] == DQT and key in written:", "if False:",
-     DRAWING + "a_quantization_table_does_not_change_between_scans"),
-    ("a table defined again is written again", "draw.py", "if written.get(key) != table:", "if key not in written:",
-     DRAWING + "a_table_is_written_as_it_was_when_its_scan_began"),
-    ("a table that is the same is written once", "draw.py", "if written.get(key) != table:", "if True:",
-     DRAWING + "a_table_is_written_as_it_was_when_its_scan_began"),
+    ("a table defined again replaces the one before", "draw.py", "tables.update(found)",
+     "tables.update({**found, **tables})", DRAWING + "a_table_is_read_as_it_was_when_its_scan_began"),
+    ("a color profile is refused", "draw.py", "if kind == APP2:", "if False:",
+     DRAWING + "a_file_with_a_color_profile_is_not_drawn"),
+    ("an APP2 segment is refused after a scan too", "draw.py", "if kind == APP2:", "if kind == APP2 and not planes:",
+     DRAWING + "a_file_with_an_app2_segment_is_not_drawn"),
+    ("an APP2 segment is refused whatever it holds", "draw.py", "if kind == APP2:",
+     'if kind == APP2 and body[:4] in (b"ICC_", b"MPF\\0"):', DRAWING + "a_file_with_an_app2_segment_is_not_drawn"),
+    ("steps do not change after a scan", "draw.py", "if kind == DQT and planes and any(", "if False and any(",
+     DRAWING + "the_steps_of_every_scan_stand_before_the_first"),
+    ("no table of steps is new after a scan", "draw.py", "tables.get(head) != table",
+     "tables.get(head, table) != table", DRAWING + "the_steps_of_every_scan_stand_before_the_first"),
+    ("a quantization step is not 0", "draw.py", " and all(t[1:])", "", DRAWING + "a_quantization_step_is_1_to_255"),
 )
 
 
@@ -1557,16 +1778,13 @@ class EveryRuleIsTested(unittest.TestCase):
 
 def outside(path):
     """What the rule does with a JPEG this file did not make. Prints numbers, never the picture.
-    The pixels are compared by djpeg, which must be installed."""
-    def pixels(raw):
-        return subprocess.run(["djpeg", "-ppm"], input=raw, capture_output=True, check=True).stdout
-
+    The pixels are compared with those of djpeg, which must be installed. It does not turn a picture."""
     raw = pathlib.Path(path).read_bytes()
     print("%s: %d bytes, SHA-256 %s" % (pathlib.Path(path).name, len(raw), hashlib.sha256(raw).hexdigest()))
     try:
         made = draw.redraw(raw)
-        print("  drawn; %d bytes received, %d in the new file; orientation written: %s; same pixels by djpeg: %s"
-              % (len(raw), len(made), made[31] if made[2:4] == b"\xff\xe1" else "none", pixels(raw) == pixels(made)))
+        print("  drawn, %d x %d pixels; a PNG of %d bytes; largest difference from `djpeg -dct float -nosmooth`: %d"
+              % (*opened(made)[:2], len(made), apart(opened(made), djpeg(raw))))
     except draw.NotDrawn as why:
         made = None
         print("  not drawn: %s" % why)
@@ -1579,7 +1797,7 @@ def outside(path):
                 print("  %s: %d %s %s" % (kind.__name__, status, verdict.code, verdict.reason))
         facts, picture, words = check.result()
         print("  %s, two requests: over 18 %s; %s" % (kind.__name__, facts[kind.AGE],
-              words or "drawn, the same new file: %s" % (picture == made)))
+              words or "drawn, the same PNG: %s" % (picture == made)))
 
 
 if __name__ == "__main__":

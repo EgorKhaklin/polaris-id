@@ -101,17 +101,26 @@ each wallet whether the person sees a choice.
 - **No address is followed.** [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html),
   section 5.1, defines `picture` as a URL. Fetching one tells its host when and where a person was checked. Only the
   data URL or the bytes are read, and no connection is opened.
-- **Baseline JPEG only**, one frame, one scan of each component, at most 512 KiB and 4,096 pixels on a side.
-- **The file received is never the file drawn.** A new file is made from the frame, the scans, and the tables and
-  restart intervals the scans use. Every application segment and comment is left behind, and so is whatever follows the
-  end marker. Refusing metadata instead would turn away real people: the reference issuer's own test picture carries
-  some. The tables a scan uses and the scan itself are copied as they are. The scan has to hold the frame's blocks and
-  nothing else, and no block out of the range of eight-bit samples: with such blocks, two decoders can show two faces.
-- **RGB is not shown as YCbCr, nor YCbCr as RGB.** A decoder tells them apart by two of the segments left behind and by
-  the numbers of the components. Three components are drawn when they are numbered 1, 2 and 3 and no Adobe segment says
+- **Baseline JPEG only**, one frame, one scan of each component, at most 512 KiB and 800 x 800 pixels in color.
+- **The file received is never the file drawn, and none of it is copied.** Two decoders can read one JPEG in two ways.
+  The rule computes the pixels itself, by the transform of ITU-T T.81 in floating point, and writes a PNG that holds
+  them and nothing else. Every segment, table and scan is left behind, and so is whatever follows the end marker.
+  Refusing metadata instead would turn away real people: the reference issuer's own test picture carries some. The
+  exception is an APP2 segment, which that picture does not have. Color profiles and the index of further pictures
+  stand there, and a program that reads them can show another face, so a file with one is refused. On the files
+  compared, no value of a pixel was more than 2 from what `djpeg -dct float -nosmooth` shows.
+- **A file whose samples run far out of range is refused.** A sample may lie at most 256 from the middle of the range.
+  From about 512, some decoders wrap from white to black: `djpeg`, `djpeg -dct float` and macOS's `sips` were seen to
+  show two faces of one such file. The scan has to hold the frame's blocks and nothing else.
+- **The issuer comes first.** The rule settles what this checker shows. It does not promise what another program shows
+  of the same file, which is why an issuer that receives a picture from an applicant signs a picture it has encoded
+  itself, in sRGB and without a color profile, and whoever approves it looks at the drawn PNG, not at the file that came
+  in. That is where a file with two faces is really stopped, and the checker's rule is the second line.
+- **RGB is not shown as YCbCr, nor YCbCr as RGB.** A decoder tells them apart by the JFIF and Adobe segments and by the
+  numbers of the components. Three components are drawn when they are numbered 1, 2 and 3 and no Adobe segment says
   anything but YCbCr. With no segment, `djpeg` and macOS's decoder read those numbers as YCbCr.
-- **The orientation is kept.** A phone may store a portrait on its side and say so in Exif. That one number is read from
-  the first Exif segment before the frame, and written into an Exif segment of the rule's own that holds nothing else.
+- **The picture stands upright.** A phone may store a portrait on its side and say so in Exif. That one number is read
+  from the first Exif segment before the frame, and the pixels are turned by it.
 - **Absence reads one way.** Declined, unanswered, not in the document, and the empty value an EU PID carries when its
   holder opted out
   ([ARF Annex 2.02](https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework/blob/main/docs/annexes/annex-2/annex-2.02-high-level-requirements-by-topic.md),
@@ -125,8 +134,8 @@ each wallet whether the person sees a choice.
   person's work, and it is hard: passport officers comparing photos with live bearers wrongly rejected 6% of the valid
   ones and wrongly accepted 14% of the fraudulent ones, and neither experience nor current training helped
   ([White and others, 2014](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0103510)).
-- **The metadata received stays behind.** The new file holds none of the application segments and comments, and takes
-  one number from them, the orientation.
+- **The metadata received stays behind.** The new file holds pixels and nothing else. One number of the metadata counts,
+  the orientation, and the pixels are turned by it.
 
 For EU PIDs the framework adds a rule about keeping: a relying party "SHALL NOT retain the portrait", with stated
 exceptions
@@ -211,7 +220,7 @@ v0.11.1
 | The second request declined | recorded as `wallet_error`; the first answer unchanged |
 | The owner answers first, a borrower who is a minor answers second with their own copy | both authentic. The first age beside the second picture reads "over 18"; the second answer alone reads "not over 18" |
 | What does the verifier hand on as `picture`? | whatever the issuer signed: a web address, an SVG, an empty string and a number all passed |
-| The reference issuer's test picture (626 x 626, 18,861 bytes) | a rule that refuses metadata turns it away; the rule above draws it, leaves 461 bytes behind, and the decoded pixels are the same |
+| The reference issuer's test picture (626 x 626, 18,861 bytes) | a rule that refuses metadata turns it away; the rule above draws it, with the pixels that `djpeg -dct float -nosmooth` shows |
 | A mark in a comment, before the frame, after the frame, after the end | drawn, with the mark left behind each time |
 | A web address, an SVG, a progressive frame, 60,000 x 60,000 pixels, a file cut short | not drawn |
 | Largest JPEG the verifier takes | 49,104 bytes in an SD-JWT VC; 522,951 in a two-element mdoc |

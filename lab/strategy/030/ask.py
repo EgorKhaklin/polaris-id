@@ -30,7 +30,7 @@ WAITING = "picture asked for"
 
 
 class Result(NamedTuple):
-    """What a checker may show: `facts` by path; `picture`, a JPEG `draw` made, or None; and `words`
+    """What a checker may show: `facts` by path; `picture`, a PNG `draw` made, or None; and `words`
     in its place, None when there is a picture or none was asked for."""
     facts: dict
     picture: Optional[bytes]
