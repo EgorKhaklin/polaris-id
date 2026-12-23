@@ -98,10 +98,10 @@ Names and marks
 
 The Apache License covers what this work's contributors wrote and drew, except
 the pictures of the Polaris card reference design and of the night cathedral,
-including the film and link artwork, in which all rights are reserved as
-REUSE.toml records. The lunar image is from NASA's Scientific Visualization
-Studio. DEVNOTES/courtyard/credits.md lists the sources of the materials and
-sound samples. Files from other projects, and
+including the link artwork, in which all rights are reserved as REUSE.toml
+records. The lunar image is from NASA's Scientific Visualization Studio.
+DEVNOTES/courtyard/credits.md lists the sources of the materials. Files from
+other projects, and
 the Code of Conduct adapted from one, keep their own licenses, and
 the OpenID Certified mark (openid-certified-mark-on-white.png, in docs/assets/
 and site/) belongs to the OpenID Foundation and is used under its certification

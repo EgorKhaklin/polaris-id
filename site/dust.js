@@ -506,11 +506,14 @@
                     word.classList.remove('dusty');
                 });
                 canvas.addEventListener('webglcontextrestored',initialise);
+                canvas.width=canvas.height=1;
+                word.appendChild(canvas);
             }
-            const gl=canvas.getContext('webgl',{antialias:true,alpha:true,depth:true});
-            if(!gl)return;
-            renderer=await sculpt(gl,geometry);
-            if(!canvas.isConnected)word.appendChild(canvas);
+            const gl=window.PolarisGL.context(canvas,{antialias:true,alpha:true,depth:true});
+            if(!gl||gl.isContextLost())return;
+            const made=await sculpt(gl,geometry);
+            if(gl.isContextLost())return;
+            renderer=made;
             dirty=true;
             schedule();
         }catch(error){

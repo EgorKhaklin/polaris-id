@@ -14,28 +14,23 @@ POLARIS_SITE="$PWD/site" python3 DEVNOTES/courtyard/preview.py --port 4733 --rel
 ```
 
 Visit `http://127.0.0.1:4733/` or use `/__phone` to check a small viewport.
-The server sends the policy in [`_headers`](_headers) and accepts media range
-requests. It serves static files only. Keep scripts, fonts, media and images
-on the same origin. Keep inline scripts and styles out of the pages and
+The server sends the policy in [`_headers`](_headers). It serves static files
+only. Keep scripts, fonts and images on the same origin. Keep inline scripts and styles out of the pages and
 mirror policy changes in [vercel.json](vercel.json).
 
-## The two openings
+## The opening
 
 | Address | Behavior |
 | --- | --- |
 | `/` | On a first visit the closed doors hold for 1.57 seconds, including the fade of the whole owl. The room, type, card and controls begin their entrance as the doors turn over three seconds. The opening is silent. |
 | `/?doors` | Replays the short opening, even with a visit recorded in session storage. Scrolling, tapping or typing gives the page back immediately. |
-| `/?intro` | The footer's **Watch the film** link, absent under reduced motion. Enter starts the walk, original score and effects as soon as the picture can run to its end. A film that cannot load or play dissolves into the page. The header and controls return when it ends. A scroll, tap or key hands the page back at any time. |
-| `/?intro&render=live` | Uses the real-time courtyard for inspection. The usual screening uses a silent H.264 picture where supported. |
-| `/#how-it-works`, `/#reader` | Go straight to a section. All fragment links and reduced motion bypass both openings. Data saver bypasses the automatic doors. |
+| `/#how-it-works`, `/#reader` | Go straight to a section. Fragment links, reduced motion and data saver bypass the doors. |
 
 [`pre.js`](pre.js) selects a path before paint. [`joinery.js`](joinery.js)
 and [`portal.js`](portal.js) draw the automatic doors. The alternative CSS
 hinges use the same camera curves and separate images of the wood and the seal.
 [`bp.js`](bp.js) cues the room and PC-0001 card, manages the lens and
-coordinates the pinned section. The longer film loads its scripts and sound
-only on the screening path. [`overture.js`](overture.js) coordinates playback,
-[`film.js`](film.js) selects the picture and [`score.js`](score.js) fades the score.
+coordinates the pinned section.
 
 ## Pages and shared assets
 
@@ -51,12 +46,11 @@ only on the screening path. [`overture.js`](overture.js) coordinates playback,
   scene effects in [airfield.js](airfield.js). The home page uses
   [cinema.js](cinema.js). Motion starts when a scene becomes visible. The
   control effects and transitions live in `controls.*` and `page-dust.*`.
-- `card/` contains the reference renders, the arrival sequence, layers and
-  drawings. `cathedral/` holds the scenes, meshes, reliefs and fallback stills.
+- `card/` contains the reference renders, layers and drawings. `cathedral/` holds the scenes, meshes, reliefs and fallback stills.
   Browsers reuse pictures in both for a day. Give a picture a new name when a
   script depends on its geometry and that changes.
   See the [production notes](../DEVNOTES/courtyard/README.md) and
-  [credits](../DEVNOTES/courtyard/credits.md) before changing artwork or audio.
+  [credits](../DEVNOTES/courtyard/credits.md) before changing artwork.
 - `share/` contains landscape, banner and square images for each page.
   Name only the landscape one in `og:image`. Some apps show every image a
   page offers.
@@ -75,17 +69,14 @@ only on the screening path. [`overture.js`](overture.js) coordinates playback,
 ## Verify a change
 
 Run from the repository root. The first tests step a simulated display clock,
-without a browser, to check the opening, the film's start and early exit, the
-shared resolution clock, that scenes are built only while the page is still and
+without a browser, to check the opening, the shared resolution clock, that scenes are built only while the page is still and
 that smoke is never cut off.
 
 ```sh
 node --test DEVNOTES/courtyard/*.test.cjs worker/*.test.mjs
-node DEVNOTES/courtyard/unreal/clearance.cjs
 python3 -m polaris_checks.run
 bash scripts/polaris-link-check.sh --ci
 ```
 
 Also check a first visit and a repeat visit on desktop and phone, a
 keyboard-only navigation, reduced motion and a session without WebGL.
-Watch the optional film through the handoff and listen for the final fade.

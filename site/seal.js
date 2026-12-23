@@ -74,7 +74,7 @@
         }`;
     async function mould(){
         canvas.width=canvas.height=1;
-        const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true});
+        const gl=glue.context(canvas,{alpha:true,antialias:true,depth:true});
         if(!gl || !gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS)) return;
         const [{object,u},map]=await Promise.all([
             glue.prepare(gl,vs,fs,'Sealing wax'),glue.photograph('cathedral/intaglio.webp')
@@ -191,7 +191,7 @@
     canvas.addEventListener('webglcontextlost',event=>{
         event.preventDefault();link.classList.remove('struck');ready=pending=false;render=null;
     });
-    canvas.addEventListener('webglcontextrestored',()=>{if(visible)warm();});
+    canvas.addEventListener('webglcontextrestored',()=>{dirty=true;warm();});
     new ResizeObserver(()=>{dirty=true;}).observe(canvas);
     still.addEventListener('change',()=>expose(visible));
     glue.observe(canvas,expose,warm,420);

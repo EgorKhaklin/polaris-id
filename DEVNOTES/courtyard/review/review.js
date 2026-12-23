@@ -9,7 +9,7 @@
     const scene=document.querySelector('#scene');
     const visit=document.querySelector('#visit');
     const scenes=[
-        ['/?doors','The doors'], ['/?intro','Full film'], ['/#hero','The card'],
+        ['/?doors','The doors'], ['/#hero','The card'],
         ['/#what-we-do','What we do'], ['/#evidence','Test results'],
         ['/#built-for','Built for'], ['/#how-it-works','How it works'],
         ['/#reader','Reader'], ['/#close','Cloister'], ['/#credits','End credits'],

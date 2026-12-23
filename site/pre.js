@@ -30,16 +30,14 @@
     const visit = performance.getEntriesByType?.('navigation')[0]?.type;
     if (visit === 'reload' || visit === 'back_forward') root.add('again');
     const query = new URLSearchParams(location.search);
-    const replay = query.has('intro') && !motion.matches && !location.hash;
-    const automatic = !replay && (!seen || query.has('doors')) &&
+    const automatic = (!seen || query.has('doors')) &&
         !motion.matches && !location.hash && !navigator.connection?.saveData;
-    root.add('js', replay ? 'lock' : 'pre-skip');
+    root.add('js');
     // Without its main script the page is the plain one, with every word in sight.
     document.addEventListener('error', event => {
-        if (event.target.matches?.('script[src$="bp.js"]')) root.remove('js', 'lock');
+        if (event.target.matches?.('script[src$="bp.js"]')) root.remove('js');
     }, true);
 
-    // Only an explicit screening owns the scroll position and media clock.
     // The short opening cues the room and card when the latch releases.
     if (automatic) {
         const controller = new AbortController();
@@ -131,66 +129,6 @@
                 frame = requestAnimationFrame(expose);
             });
         }).catch(clear);
-    }
-    if (root.contains('lock')) {
-        // A change while the scripts are arriving must also cancel the
-        // invitation. Later changes are handled by the active player.
-        const decline = () => {
-            if (!motion.matches || !root.contains('lock')) return;
-            delete window.polarisScreening;
-            root.remove('lock', 'screening');
-            root.add('pre-skip');
-        };
-        motion.addEventListener('change', decline);
-        document.addEventListener('plr-settled', () => motion.removeEventListener('change', decline), { once: true });
-        // Once it has been seen or left, a refresh returns to the page.
-        document.addEventListener('plr-settled', () => {
-            query.delete('intro');
-            history.replaceState(history.state, '', location.pathname + (query.size ? '?' + query : '') + location.hash);
-        }, { once: true });
-        // This starts from bp.js after the shared scene and interactive
-        // instruments exist. Preload in parallel and execute in script order.
-        const files = ['film', 'beeswax', 'keeper', 'candle', 'flight', 'stride', 'score', 'overture', 'concert'];
-        for (const name of files) {
-            const hint = document.createElement('link');
-            hint.rel = 'preload';
-            hint.as = 'script';
-            hint.href = name + '.js';
-            document.head.append(hint);
-        }
-        window.polarisScreening = () => {
-            document.querySelector('#soundtrack').src = 'vigil.mp3';
-            document.querySelector('.signature img').src = 'khaklin.svg';
-            return Promise.all(files.map(name => new Promise((resolve, reject) => {
-                const script = document.createElement('script');
-                script.async = false;
-                script.src = name + '.js';
-                script.onload = resolve;
-                script.onerror = () => reject(new Error('Unavailable film file ' + name));
-                document.head.append(script);
-            })));
-        };
-        // A tab can open in the background and be revealed much later.
-        // Keep the media clocks and the CSS / Web Animation cues together.
-        let dark=document.hidden?performance.now():null;
-        root.toggle('sleeping',document.hidden);
-        function visibility() {
-            root.toggle('sleeping',document.hidden);
-            if(document.hidden) {
-                if(dark===null) dark=performance.now();
-            } else if(dark!==null) {
-                const since=dark;
-                dark=null;
-                document.dispatchEvent(new CustomEvent('plr-resume',{detail:{since,until:performance.now()}}));
-            }
-        }
-        document.addEventListener('visibilitychange',visibility);
-        document.addEventListener('plr-settled',()=>document.removeEventListener('visibilitychange',visibility),{once:true});
-        const bearer = document.createElement('link');
-        bearer.rel = 'preload';
-        bearer.as = 'image';
-        bearer.href = 'cathedral/pilgrim.webp';
-        document.head.append(bearer);
     }
     document.addEventListener('plr-open', () => {
         seen = true;

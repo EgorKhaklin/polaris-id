@@ -17,13 +17,14 @@ function stage(idle) {
     if (idle) window.requestIdleCallback = fn => { timers.set(++id, [now + 4, fn]); };
     vm.runInContext(source, vm.createContext({
         window, console: { warn() {} },
-        document: { hidden: false, documentElement: { classList: { contains: name => layers.has(name) } }, addEventListener() {} },
+        document: { hidden: false, documentElement: { classList: { contains: name => layers.has(name) } }, addEventListener() {}, querySelector: () => null },
         performance: { now: () => now },
         sessionStorage: { getItem: () => null, setItem() {} },
         requestAnimationFrame() {},
         requestIdleCallback: window.requestIdleCallback,
-        addEventListener: (type, fn) => { heard[type] = fn; },
-        setTimeout: (fn, ms) => { timers.set(++id, [now + ms, fn]); return id; }
+        addEventListener: (type, fn) => { (heard[type] ??= []).push(fn); },
+        setTimeout: (fn, ms) => { timers.set(++id, [now + ms, fn]); return id; },
+        clearTimeout: id => timers.delete(id)
     }), { filename: 'scene.js' });
     const built = [];
     return {
@@ -31,11 +32,11 @@ function stage(idle) {
         build: (name, first) => window.PolarisGL.quietly(() => built.push([name, now]), first),
         fail: () => window.PolarisGL.quietly(() => { throw new Error('no context'); }),
         names: () => built.map(x => x[0]).join(''),
-        touch: fingers => heard[fingers ? 'touchstart' : 'touchend']({ touches: { length: fingers } }),
+        touch: fingers => heard[fingers ? 'touchstart' : 'touchend'].forEach(fn => fn({ touches: { length: fingers } })),
         pass(ms, moving) {
             for (const end = now + ms; now < end;) {
                 now += 10;
-                if (moving) heard.scroll({});
+                if (moving) heard.scroll.forEach(fn => fn({}));
                 for (const [key, [due, fn]] of [...timers]) if (due <= now) { timers.delete(key); fn(); }
             }
         }
@@ -67,6 +68,19 @@ for (const idle of [true, false]) {
         assert.equal(page.names(), 'a');
     });
 
+    test('what is on screen already waits only so long for a page that keeps moving' + how, () => {
+        const page = stage(idle);
+        page.pass(20, true);
+        page.build('b');
+        page.build('a', true);
+        page.pass(500, true);
+        assert.equal(page.names(), '');
+        page.pass(400, true);
+        assert.equal(page.names(), 'a', 'the scene further down still waits');
+        page.pass(500);
+        assert.equal(page.names(), 'ab');
+    });
+
     test('nothing is built under a finger' + how, () => {
         const page = stage(idle);
         page.touch(1);
@@ -86,17 +100,15 @@ for (const idle of [true, false]) {
         assert.equal(page.names(), 'a');
     });
 
-    test('nothing is built behind the film or while the doors open' + how, () => {
-        for (const layer of ['lock', 'arriving']) {
-            const page = stage(idle);
-            page.layers.add(layer);
-            page.build('a');
-            page.pass(9000);
-            assert.equal(page.names(), '', layer);
-            page.layers.delete(layer);
-            page.pass(400);
-            assert.equal(page.names(), 'a', layer);
-        }
+    test('nothing is built while the doors open' + how, () => {
+        const page = stage(idle);
+        page.layers.add('arriving');
+        page.build('a');
+        page.pass(9000);
+        assert.equal(page.names(), '');
+        page.layers.delete('arriving');
+        page.pass(400);
+        assert.equal(page.names(), 'a');
     });
 
     test('scenes are built one at a time, the one on screen first' + how, () => {

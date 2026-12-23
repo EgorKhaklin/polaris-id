@@ -32476,7 +32476,8 @@ def check_ci_changes_allowlist_measured(root: pathlib.Path) -> list[Finding]:
 # the items of its Evidence list must each equal the page's rows (a commit raised the count everywhere else and left
 # the site at the old one, and nothing here read it). 2026-11-17: the owner took the sentence off the page and the
 # tally carries the count alone; every "outside projects" a reader sees there is one of those two forms, so a count
-# said any other way is not left unread.
+# said any other way is not left unread. 2026-12-23: the tally says "N projects tested with Polaris", and the rule covers
+# every "projects" on the page, whatever word stands before it.
 _INTEROP_PAGE = "docs/reference/INTEROP.md"
 
 
@@ -32550,12 +32551,14 @@ def check_interop_page_matches_the_count(root: pathlib.Path) -> list[Finding]:
     if any(n != len(rows) for n in told):
         return _fail(name, f"the site says it was tested against {told} outside projects; "
                            f"{_INTEROP_PAGE} has {len(rows)} rows")
-    tally = [int(n) for n in re.findall(r'<p class="tally"[^>]*><b>(\d+)</b><span>outside projects</span>', site)]
+    tally = [int(n) for n in re.findall(r'<p class="tally"[^>]*><b>(\d+)</b><span>projects</span></p>\s*'
+                                        r'<p class="tag">tested with Polaris</p>', site)]
     if tally != [len(rows)]:
-        return _fail(name, f"the site's outside-projects tally reads {tally}; {_INTEROP_PAGE} has {len(rows)} rows")
-    seen = _claim_text(site).count("outside projects")
+        return _fail(name, f"the site's tally of projects tested with Polaris reads {tally}; "
+                           f"{_INTEROP_PAGE} has {len(rows)} rows")
+    seen = len(re.findall(r"\bprojects\b", _claim_text(site)))
     if seen != len(told) + len(tally):
-        return _fail(name, f"the site says \"outside projects\" {seen} times, and {len(told) + len(tally)} of them are "
+        return _fail(name, f"the site says \"projects\" {seen} times, and {len(told) + len(tally)} of them are "
                            "read (a \"tested against N outside projects\" sentence, or the tally); say the count in one "
                            "of those forms")
     ledgers = re.findall(r'<ol class="ledger">(.*?)</ol>', site, re.S)

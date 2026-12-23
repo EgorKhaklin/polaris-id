@@ -5,14 +5,6 @@
 (() => {
     'use strict';
     const still=matchMedia('(prefers-reduced-motion: reduce)');
-    // The link is absent from keyboard navigation until playback is available.
-    const invitation=document.querySelector('.watch-film');
-    if(invitation) {
-        const offer=()=>{invitation.hidden=still.matches;};
-        offer();
-        still.addEventListener('change',offer);
-        window.addEventListener('pageshow',offer);
-    }
     const cast=new Map();
     let frame=0,last=0;
     const clamp=x=>Math.max(0,Math.min(1,x));
@@ -78,7 +70,7 @@
         s.top=top;
         if(!frame)frame=requestAnimationFrame(tick);
     }
-    const buttons=document.querySelectorAll('.btn,.copy,.seg button,.menu-btn,.menu-close,.pager-btn,#enter');
+    const buttons=document.querySelectorAll('.btn,.copy,.menu-btn,.menu-close,#enter');
     for(const node of buttons) {
         let hovering=false;
         const move=e=>{

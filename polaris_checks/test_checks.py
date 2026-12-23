@@ -27541,7 +27541,7 @@ def test_edge_tls_state_shared_check_discriminates(tmp_path):
 def test_interop_page_count_check_discriminates(tmp_path):
     """The interop page's rows, its sentence, the scoreboard's summary, the README badge, the claims manifest and the
     site's count, tally and Evidence list must count and name the same implementations: each one changed, the page
-    emptied, or the site saying "outside projects" in a form the check does not read, must FAIL."""
+    emptied, or the site saying "projects" in a form the check does not read, must FAIL."""
     files = {rel: (REPO / rel).read_text(encoding="utf-8") for rel in (
         "README.md", "lab/EXTERNAL-NOUNS.md", "docs/reference/claims.json", "docs/reference/INTEROP.md",
         "site/index.html")}
@@ -27564,8 +27564,10 @@ def test_interop_page_count_check_discriminates(tmp_path):
     swiyu_item = next(ln for ln in site.splitlines() if 'href="https://github.com/swiyu-admin-ch/eidch-ios-wallet"' in ln)
     axle_row = next(ln for ln in page.splitlines() if ln.startswith("| Axle "))
     # Since 2026-11-17 the tally carries the count alone; a sentence that says the rows' count beside it still passes.
-    tally = '<p class="tally"><b>16</b><span>outside projects</span></p>'
-    assert site.count(tally) == 1, "the site's tally is not where this test looks for it"
+    tally = re.search(r'<p class="tally"><b>16</b><span>projects</span></p>\s*<p class="tag">tested with Polaris</p>', site)
+    assert tally, "the site's tally is not where this test looks for it"
+    tally = tally.group(0)
+    assert site.count(tally) == 1
 
     def said(n):
         return f"<p>In all, Polaris was tested against {n} outside projects.</p>"
@@ -27601,9 +27603,12 @@ def test_interop_page_count_check_discriminates(tmp_path):
         {"site/index.html": site.replace(tally, tally + said(15))},
         {"site/index.html": site.replace(tally, tally + "<p>Polaris was tested against many outside projects.</p>")},
         {"site/index.html": site.replace(tally, tally + "<p>Sixteen outside projects.</p>")},
+        {"site/index.html": site.replace(tally, tally + "<p>Sixteen projects tested with Polaris.</p>")},
+        {"site/index.html": site.replace(tally, tally + "<p>Tested with 17 projects.</p>")},
+        {"site/index.html": site.replace('<p class="tag">tested with Polaris</p>', '<p class="tag">use Polaris</p>')},
         {"site/index.html": site.replace(tally, tally + "<p>Tested with 16 outside projects.</p>")},
         {"site/index.html": site.replace(tally, tally + '<meta name="description" content="Tested with 16 outside projects.">')},
-        {"site/index.html": site.replace("<b>16</b><span>outside projects", "<b>15</b><span>outside projects")},
+        {"site/index.html": site.replace("<b>16</b><span>projects", "<b>15</b><span>projects")},
         {"site/index.html": site.replace('<p class="tally">', '<p class="count">')},
         {"site/index.html": site.replace(tally, tally + tally)},
         {"site/index.html": site.replace(swiyu_item + "\n", "")},

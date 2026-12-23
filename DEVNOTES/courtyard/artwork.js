@@ -5,7 +5,7 @@
 (() => {
     'use strict';
     const scenes={
-        polaris:{room:'basilica',title:'Proof over trust.',label:'Home',focus:[.5,.49]},
+        polaris:{room:'basilica',title:'Identity token system.',label:'Home',focus:[.5,.49]},
         contact:{room:'desk',title:'Write to us.',label:'Contact',focus:[.286,.676]},
         privacy:{room:'masque',title:'Privacy notice.',label:'Privacy',focus:[.692,.57]},
         rights:{room:'archive',title:'Rights and licenses.',label:'Rights',focus:[.75,.68]},

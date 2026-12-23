@@ -183,7 +183,7 @@
         // The very same answer. The second PIN is known to the visitor and to the
         // issuer, which holds the other key and is asked in every one of these cases.
         duress:{...active,aside:'A second PIN recorded a duress signal. The reader saw the same response.'},
-        revoked:{beats:fails,refused:true,label:'Revoked',word:'No longer.',
+        revoked:{beats:fails,refused:true,label:'Revoked',word:'No.',
             reason:'Declined. The card responds, but its issuer has revoked it.'}
     };
     let target=0,pan=0;
@@ -228,41 +228,23 @@
         }
         return data;
     }
-    // The same reader in the film, which takes its time.
-    function scene(t,progress,refused) {
-        const beats=[1.29,1.96,2.67];
-        const up=1-rise(progress,0,1.42)+(refused?rise(progress,3.49,5.34):0);
-        const touch=max(0,progress-1.33),water=.78*sin(t*.884);
-        return {
-            offset:[up*(4.71+.744*water),3.11-.78*up,
-                1.18+(41+water)*up+1.11*Math.exp(-touch*7)*Math.abs(sin(touch*13)),
-                .019+up*(.173+.03*sin(t*.594))],
-            age:progress-1.07,
-            lamps:beats.map(v=>rise(progress,v-.13,v+.14)),
-            refused:+refused,
-            spent:refused?rise(progress,2.67,3.7):0,
-            expose:rise(progress,1.31,1.99)*(1-rise(progress,2.93,3.95))
-        };
-    }
-    function pose(t,progress,refused,interactive=false) {
+    function pose(t,progress,refused) {
         if(quiet.matches) { progress=8;t=2; }
-        const data=interactive?trial(progress-fall,refused):scene(t,progress,refused);
-        if(interactive) {
-            const dt=last?t-last.time:0;
-            data.speed=data.offset.map((x,i)=>dt>.001&&dt<.1?(x-last.offset[i])/dt:0);
-            data.time=t;
-            last=data;
-        }
+        const data=trial(progress-fall,refused);
+        const dt=last?t-last.time:0;
+        data.speed=data.offset.map((x,i)=>dt>.001&&dt<.1?(x-last.offset[i])/dt:0);
+        data.time=t;
+        last=data;
         // Its shadow on the glass gets softer and goes as the card is lifted,
         // and the lamps go out behind it.
-        const state=interactive&&lent?{...data,lent:true,
+        const state=lent?{...data,lent:true,
             offset:data.offset.map((x,i)=>i===2?min(76,x+150*lent):x),
             lamps:data.lamps.map((v,i)=>v*(1-rise(lent,.1+.05*i,.34+.05*i)))}:data;
         return model?.render(t,(w,h)=>{
             const [pitch,yaw,roll]=stand;
-            const span=min(.575*w,(interactive?.658:.687)*h);
-            if(interactive) stance={angles:[pitch,yaw,roll],x:.489*w,y:.505*h,span,offset:data.offset,spent:data.spent};
-            return [pitch,yaw,roll,.489,interactive?.505:.481,span,0];
+            const span=min(.575*w,.658*h);
+            stance={angles:[pitch,yaw,roll],x:.489*w,y:.505*h,span,offset:data.offset,spent:data.spent};
+            return [pitch,yaw,roll,.489,.505,span,0];
         },[.5,.5,2,data.expose],[pan,0],state);
     }
     let ready=false,still=false,late=false,visible=false,inFrame=false,begun=false,toured=false;
@@ -277,7 +259,7 @@
     bare.alt='';
     bare.className='bare';
     function unload() {
-        if(bare.src||ready||quiet.matches) return;
+        if(bare.src||quiet.matches) return;
         bare.src='card/reader-bare.webp';
         bare.decode().then(()=>print.after(bare),()=>{});
     }
@@ -336,7 +318,7 @@
         const live=ready&&inFrame&&!quiet.matches;
         // The card hovers until the reader is in the window. For a photograph
         // there is no fall to wait for.
-        if(!begun&&fair&&!panel.inert&&(live||still||late)) begun=true;
+        if(!begun&&fair&&!panel.inert&&!lent&&(live||still||late)) begun=true;
         if(begun&&time<rested) {
             // Someone who has all of the reader in view already is kept waiting
             // less. After the touch nothing is ever hurried.
@@ -345,7 +327,7 @@
         }
         sceneTime+=dt;
         pan+=(target-pan)*(1-Math.exp(-5*dt));
-        if(live&&pose(sceneTime,time+fall,example.refused,true)) home.classList.add('lit');
+        if(live&&pose(sceneTime,time+fall,example.refused)) home.classList.add('lit');
         if(begun&&!calm) update(example.beats.filter(v=>time>=v).length);
         // At rest nothing is drawn.
         if(begun&&time<rested||live&&Math.abs(target-pan)>.002) schedule();
@@ -389,6 +371,8 @@
     // gone, the reader is as it was for a good card, and it stays so.
     function settle() {
         if(quiet.matches||example===active&&step===3) return;
+        // On its way already, straight from the air. The rest waits until it is gone.
+        if(!begun&&lent>0&&lent<1) return;
         reason.setAttribute('aria-live','off');
         const fell=last&&last.offset[2]-down[2]>.5;
         from=last&&{...last,speed:[0,0,0,0],offset:[...last.offset]};
@@ -441,6 +425,14 @@
             });
         },true);
     }
+    // A quick scroll does not wait for pictures: they are in before it starts.
+    function ahead() {
+        for(const image of home.querySelectorAll('img')) image.loading='eager';
+        unload();
+    }
+    const early=()=>setTimeout(ahead,900);
+    if(document.querySelector('.hero.shown')) early();
+    else document.addEventListener('plr-settled',early,{once:true});
     function expose(on) {
         visible=on;
         if(on) {
@@ -497,15 +489,11 @@
     new ResizeObserver(()=>{screen={width:canvas.clientWidth,height:canvas.clientHeight};}).observe(canvas);
     const printed=()=>({angles:stand,x:.489*screen.width,y:.505*screen.height,span:min(.575*screen.width,.658*screen.height),
         offset:step<3?above:example.refused?off:down,spent:+(step===3&&example.refused)});
-    function relocate(container) {
-        if(canvas.parentElement===(container||home)) return;
-        (container||home).append(canvas);
-        if(!container) schedule();
-    }
     // The closing scene takes the card from the reader and gives it back.
     // What a visitor has chosen stands for as long as its words can be read.
     function lend(amount) {
-        if(amount>0) {
+        // One that has not come down yet leaves from where it hovers.
+        if(amount>0&&begun) {
             if(panel.inert||example===active) settle();
             else finish();
         }
@@ -514,7 +502,7 @@
         lent=amount;
         schedule();
     }
-    window.polarisReader={prime,relocate,lend,settle,draw:pose,
+    window.polarisReader={lend,settle,
         get bare(){return bare.isConnected;},
-        get stance(){return canvas.parentElement!==home?null:home.classList.contains('lit')?stance:bare.isConnected?printed():null;}};
+        get stance(){return home.classList.contains('lit')?stance:bare.isConnected?printed():null;}};
 })();

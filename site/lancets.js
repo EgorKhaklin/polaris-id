@@ -9,11 +9,10 @@
     const bays=wall?[...wall.querySelectorAll('li')]:[];
     if (!bays.length || !('IntersectionObserver' in window)) return;
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    // How far the page has moved, in windows, when each lamp is lit. The wall is
-    // at rest, with every name in the window, before the first. On a phone the
-    // wall passes by, and a lamp is lit while its window is still coming in, so
-    // that it burns when the window stands in the middle.
-    const cues=[-.03,.08,.19,.3,.41], passing=[-.15,.29,.72,1.16,1.59];
+    // How far the page has moved, in windows, when each lamp is lit: at 0 the wall
+    // fills the window. On a phone the wall also passes by, and a lamp is lit while
+    // its window is still coming in, so that it burns when it stands in the middle.
+    const cues=[-.36,-.27,-.18,-.09,0], passing=[-.16,.2,.57,.95,1.32];
     const marks=new Map(bays.map((bay,i)=>{
         const mark=document.createElement('i');
         mark.setAttribute('aria-hidden','true');
@@ -143,8 +142,7 @@
     function walk() {
         asked=false;
         const run=wall.offsetHeight-innerHeight, p=Math.min(1,Math.max(0,-wall.getBoundingClientRect().top/run));
-        const leg=Math.min(3.999,Math.max(0,(p-.06)/.235)), step=Math.floor(leg), k=Math.min(1,(leg-step)*.235/.175);
-        row.style.setProperty('--along',(p<.06?0:step+k*k*(3-2*k)).toFixed(4));
+        row.style.setProperty('--along',(4*p).toFixed(4));
     }
     addEventListener('scroll',()=>{ if(!asked&&near) { asked=true; requestAnimationFrame(walk); } },{passive:true});
     walk();

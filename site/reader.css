@@ -16,12 +16,7 @@
     padding: max(4.8rem,9svh) max(6vw,var(--gutter)) max(2.9rem,6svh);
     color: var(--nave-ink);
 }
-.reader .shot[data-plate="gallery"] {
-    --shade: linear-gradient(#07080b2b,#07080a2b),
-             linear-gradient(99deg,#06060bf7,#090b10b8 42%,#160e0142 92%);
-}
-/* The gallery's candlelight is a composited canvas. Safari can paint it
-   over text that has no layer of its own, so the words are given one. */
+/* The words stand over the wood of the table. */
 .reader-title, .reader-panel { position: relative; z-index: 1; }
 .reader-title { grid-area: question; align-self: end; }
 .reader-title .tag { color: var(--gold); }
@@ -47,28 +42,30 @@
     pointer-events: none;
     isolation: isolate;
 }
-/* The candles wait at under half their light, rise with the yes and sink
-   with the no. The gallery behind goes with those on the stone. */
-.reader > .shot { transition: opacity .6s ease; }
-html.js .reader:not(.read) > .shot { opacity: .5; }
-.reader.refused > .shot { opacity: .3; }
-/* The stone it stands on, with its shadow and the candles in the polish.
-   DEVNOTES/courtyard/ledge.py takes the picture with the reader's camera. */
+/* The table of the mask runs on under the reader, with its shadow and the
+   candles in the polish. The picture fades out into the scene before at its
+   far end. DEVNOTES/courtyard/ledge.py takes it with the reader's camera. */
 .ledge {
     position: absolute;
-    inset: -13% -30% -22%;
+    inset: -62% -30% -22%;
     z-index: -1;
-    mask: linear-gradient(90deg,#0000 6%,#0003 14%,#000c 28%,#000 38% 90%,#0000),linear-gradient(#0000,#000 9% 66%,#000b 78%,#0004 90%,#0000),
-        radial-gradient(ellipse 95% 110% at 90% 55%,#000 56%,#0000);
-    mask-composite: intersect;
     transition: opacity .6s ease;
 }
 .reader.refused .ledge { opacity: .72; }
 .ledge img { position: absolute; inset: 0; width: 100%; height: 100%; }
-/* The same stone with the same flames burning low lies under the bright one. */
+/* The same wood with the same flames burning low lies under the bright one.
+   The candles wait at under half their light, rise with the yes and sink with
+   the no. */
+.ledge picture { position: absolute; inset: 0; }
 .ledge picture + picture img { transition: opacity .6s ease; }
 html.js .reader:not(.read) .ledge picture + picture img { opacity: .45; }
 .reader.refused .ledge picture + picture img { opacity: 0; }
+.ledge picture + picture { will-change: opacity; }
+/* The flames on the four wicks: a still of them, until airfield.js draws them. */
+.ledge > :is(.tapers,canvas) { position: absolute; inset: 33% auto auto 66%; width: 21%; height: 19%; }
+.ledge > .tapers { transition: opacity .6s ease; }
+.ledge.burning > .tapers { display: none; }
+.reader.refused .ledge > .tapers { opacity: .4; }
 /* The light of the third lamp on the stone in front of it. */
 .terminal::after {
     content: "";
@@ -206,6 +203,19 @@ html:not(.js) .aside { display: none; }
 }
 .reader-source a:hover, .acc details a { color: var(--gold); }
 
+/* What the machine is stands under it, not over the question. */
+.reader-note {
+    position: relative;
+    z-index: 1;
+    grid-area: device;
+    align-self: end;
+    justify-self: center;
+    margin: 0 0 1.9rem;
+    font: 400 clamp(14px,1vw,19px)/1.4 var(--font-sans);
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--nave-ink-2);
+}
 /* Upright, the reader stands between the answer and the choices, so that a
    thumb on the choices leaves both in view. The panel runs behind it. */
 @media (max-width: 860px), (max-aspect-ratio: 1.08) {
@@ -216,12 +226,10 @@ html:not(.js) .aside { display: none; }
         grid-template-columns: minmax(0,1fr);
         grid-template-areas: "question" "verdict";
     }
-    /* The pillars of the gallery would stand behind the lines of text here. */
-    .reader > .shot, html.js .reader:not(.read) > .shot { opacity: .34; }
-    .reader.refused > .shot { opacity: .16; }
     .reader-title h2 { font-size: min(8.7vw,4.6svh); margin: .3em 0 0; }
     .reader-panel { font-size: clamp(14px,3.74vw,19px); line-height: 1.48; }
     .terminal { grid-area: verdict; align-self: start; width: var(--device); margin-top: calc(1.08*var(--seal) - .4rem); }
+    .reader-note { grid-area: verdict; align-self: start; margin-top: calc(1.08*var(--seal) + var(--device)/1.36 - 1.8rem); font-size: 14px; }
     .decision strong { margin-bottom: calc(var(--device)/1.36 - .2rem); }
     .scenarios { margin-top: 0; }
     .scenarios span { font-size: clamp(12px,3.3vw,17px); letter-spacing: 0; min-height: 52px; }
@@ -257,6 +265,7 @@ html:not(.js) .aside { display: none; }
     .reader-title h2 { margin: 1.4svh 0 0; font-size: min(3.7vw,7.6svh); }
     .reader-panel { font-size: clamp(12.5px,1.6vw,17px); line-height: 1.42; }
     .terminal { grid-area: device; align-self: center; width: min(100%,92svh); margin: 0; }
+    .reader-note { grid-area: device; align-self: end; margin: 0; }
     .decision strong { margin-bottom: 0; }
     .scenarios { margin-top: .3em; }
     .scenarios span { font-size: clamp(12px,1.42vw,14px); min-height: 44px; }
@@ -277,56 +286,4 @@ html:not(.js) .aside { display: none; }
 .reader > :is(.reader-title,.reader-panel) { pointer-events: auto; }
 @media print {
     html.js .reader :is(.decision strong,.reason) { visibility: visible; }
-}
-
-/* This camera has no interactive controls. The score moves the actual
-   instrument to the stage and releases it to the reader when interrupted.
-   It lies on the stone of the page's reader, by the same candles. */
-.recital .verdict {
-    --span: min(37.95vw,55.2svh);
-    --high: calc(41svh - .019*min(60vw,86svh));
-}
-.recital .ledge {
-    --wide: calc(3.307*var(--span));
-    position: absolute;
-    width: var(--wide);
-    aspect-ratio: 1632/1012;
-    inset: auto;
-    z-index: auto;
-    left: calc(50% - .011*min(66vw,96svh) - .4931*var(--wide));
-    top: calc(var(--high) - .2917*var(--wide));
-    /* The flames stay whole. The stone is dark before the words. */
-    mask: linear-gradient(90deg,transparent,#000 26% 80%,transparent 98%),linear-gradient(transparent,#000 8% 56%,transparent 84%);
-    mask-composite: intersect;
-}
-.recital .ledge .place { object-fit: fill; }
-.recital .demonstration {
-    position: absolute;
-    width: min(66vw,96svh);
-    height: min(60vw,86svh);
-    left: 50%;
-    top: 41svh;
-    translate: -50% -50%;
-}
-.recital .demonstration canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.recital .ledge img { transition: none; }
-.recital .on .ledge img { will-change: opacity; }
-.recital .ruling { opacity: 1; }
-.recital .ruling span { display: inline-block; opacity: 0; }
-.recital .ruling .refused { color: #ff8656; }
-@media (max-aspect-ratio: 1.08) {
-    .recital .verdict {
-        --span: min(56.4vw,35.7svh);
-        --high: 43svh;
-    }
-    .recital .verdict .room { background: radial-gradient(ellipse 110% 34% at 66% 66%,#2b1c0e8c,transparent); }
-    /* The candles come in behind it, and it keeps its own shadow. */
-    .recital .ledge { left: calc(50% - .011*min(98vw,68svh) - .4931*var(--wide) + min(0px,46vw - .352*var(--wide))); }
-    .recital .demonstration::before {
-        content: "";
-        position: absolute;
-        inset: 33% -6% 13%;
-        background: radial-gradient(ellipse closest-side,#010203 58%,#010203b3 74%,transparent);
-    }
-    .recital .demonstration { width: min(98vw,68svh); height: 52svh; top: 44svh; }
 }

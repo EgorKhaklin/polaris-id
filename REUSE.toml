@@ -46,19 +46,19 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "LicenseRef-Polaris-Card-All-Rights-Reserved"
 
-# Original pictures and motion of the night cathedral, including the
+# Original pictures of the night cathedral, including the
 # architectural plates, drawings, reliefs and images used on shared links.
 # The separate source materials keep their upstream terms. See
 # DEVNOTES/courtyard/credits.md for the sources and the rendering process.
 [[annotations]]
-path = ["site/cathedral/**", "site/film/**", "site/share/contact-*.jpg",
-        "site/share/privacy-*.jpg", "site/share/rights-*.jpg", "site/share/missing-*.jpg", "DEVNOTES/courtyard/unreal/*-glass.webp"]
+path = ["site/cathedral/**", "site/share/contact-*.jpg",
+        "site/share/privacy-*.jpg", "site/share/rights-*.jpg", "site/share/missing-*.jpg"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "LicenseRef-Polaris-Site-Art-All-Rights-Reserved"
 
 [[annotations]]
-path = ["site/materials/**", "site/cathedral/quarter-sawn.webp"]
+path = ["site/cathedral/quarter-sawn.webp"]
 precedence = "override"
 SPDX-FileCopyrightText = "Poly Haven contributors"
 SPDX-License-Identifier = "CC0-1.0"
@@ -69,11 +69,9 @@ precedence = "closest"
 SPDX-FileCopyrightText = "NASA's Scientific Visualization Studio"
 SPDX-License-Identifier = "LicenseRef-NASA-Moon"
 
-# Original score and sound design, along with data files for the offline tools.
+# A data file for the offline tools.
 [[annotations]]
-path = ["site/vigil.mp3", "site/threshold.mp3", "DEVNOTES/courtyard/editions.json",
-        "DEVNOTES/courtyard/sound/sources.json", "DEVNOTES/courtyard/unreal/Polaris.uproject",
-        "DEVNOTES/courtyard/unreal/Config/*.ini"]
+path = ["DEVNOTES/courtyard/editions.json"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin and the Polaris contributors"
 SPDX-License-Identifier = "Apache-2.0"
