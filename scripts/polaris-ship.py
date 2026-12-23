@@ -148,6 +148,7 @@ VERIFICATION = [
       "test_serve test_cli test_conformance_capture test_status test_mdoc test_annex_c "
       "test_age_page",
       "python3 -m unittest lab/strategy/007/test_gate.py",
+      "python3 -m unittest lab/strategy/030/test_030.py",
       "python3 -m unittest lab/interop/eudi-dev/capture/test_capture.py",
       "python3 -m unittest lab/interop/negative-vectors/test_vectors.py",
       "python3 -m unittest lab/interop/swiyu/test_swiyu.py",
@@ -156,6 +157,9 @@ VERIFICATION = [
     (r"^lab/strategy/007/",
      ["python3 -m unittest lab/strategy/007/test_gate.py"],
      "the access gate moved (lab, record 007): its OIDC flow over the verifier"),
+    (r"^lab/strategy/030/",
+     ["python3 -m unittest lab/strategy/030/test_030.py"],
+     "the holder's photo moved (lab, record 030): the two requests and the drawing rule, each rule removed in a copy"),
     (r"^(lab/federation/two-authorities/|scripts/polaris-(host-lock|env|key-event|create-operator)\.sh$)",
      ["python3 -m unittest lab/federation/two-authorities/test_two_authorities.py"],
      "the two-authority demonstration (lab), or a script it is built on, moved"),
@@ -265,6 +269,10 @@ VERIFICATION = [
     (r"^scripts/ci-install-age\.sh$|^\.github/workflows/|^polaris_web/test_secretstore\.py$",
      ["cd scripts && python3 -m unittest test_ci_installs"],
      "a workflow's installs, the age installer or the suite that requires age moved"),
+    (r"^deploy/helm/polaris/|^docs/operator/KUBERNETES\.md$|^scripts/polaris-helm-upgrade-drill\.sh$"
+     r"|^scripts/test_helm_chart\.py$|^polaris_web/(config_schema|custody)\.py$",
+     ["cd scripts && POLARIS_REQUIRE_HELM=1 python3 -m unittest test_helm_chart   (needs helm)"],
+     "the chart, its guide, or the contract the app holds it to moved"),
     (r"^deploy/|^polaris_web/Dockerfile|^\.github/workflows/", ["the deploy jobs in CI (helm, rolling, failover drills); nothing runs locally"], "deployment moved"),
 ]
 #: What counts as a product path. "packages/" was missing until 2026-09-19, which meant
@@ -501,7 +509,7 @@ UNSHARDED_SUITES = {
                 "test_event_partition_migration", "test_database_settings", "test_db_state", "test_db_reference",
                 "test_pgbackrest_conf", "test_db_init", "test_dev_tunnel", "test_tree_gate",
                 "test_transparency_tools", "test_govulncheck_gate", "test_window_traffic", "test_ci_installs",
-                "test_caddy_vex_premise"],
+                "test_caddy_vex_premise", "test_helm_chart"],
     # The standalone packages. 2026-09-17: none of these was named here, and
     # `check_local_gate_covers_ci` did not notice because it compared this list against
     # `polaris-coverage.sh` instead of against the workflow that gates the push. Nine
@@ -514,6 +522,7 @@ UNSHARDED_SUITES = {
                                 "test_cli", "test_conformance_capture", "test_status", "test_mdoc",
                                 "test_mdoc_status", "test_annex_c", "test_age_page"],
     "lab/strategy/007": ["test_gate"],
+    "lab/strategy/030": ["test_030"],
     "lab/federation/two-authorities": ["test_two_authorities"],
     "lab/interop/eudi-dev/capture": ["test_capture"],
     "lab/interop/eudi-dev": ["test_walk"],
@@ -562,6 +571,7 @@ UNSHARDED_RUNNERS = {
     "sdk/python":               ("preflight", None),
     "packages/polaris-oid4vp":  ("preflight", None),
     "lab/strategy/007":         ("unittest", None),
+    "lab/strategy/030":         ("unittest", None),
     "lab/federation/two-authorities": ("unittest", None),
     "lab/interop/eudi-dev/capture": ("unittest", None),
     "lab/interop/eudi-dev":     ("unittest", None),

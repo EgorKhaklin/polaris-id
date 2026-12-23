@@ -2,6 +2,8 @@
 
 # The four self-built images plus the pinned Redis. Push them to your registry
 # and set the repositories; `kind load docker-image` for a local cluster.
+# An upgrade names all four again, at the new version, with --reset-then-reuse-values: --reuse-values
+# keeps the old chart's defaults, Redis and HAProxy among them (docs/operator/KUBERNETES.md, Operate).
 images:
   app: polaris-app:prod
   caddy: polaris-caddy:prod
@@ -94,6 +96,12 @@ app:
   extraEnv: []
   #  - {name: POLARIS_NETWORK_POLICY_ADMIN, value: "10.20.0.0/16"}
   #  - {name: POLARIS_WEBAUTHN_USER_VERIFICATION, value: required}
+  # The issuer's key in a PKCS#11 token or AWS KMS: POLARIS_CUSTODY_DRIVER in extraEnv, and the files
+  # that driver reads (a PIN, credentials) as volumes of the app pod, mounted outside /run/secrets,
+  # which is read-only. With either driver the pod gets no key file. Worked values for both:
+  # docs/operator/KUBERNETES.md, Custody.
+  extraVolumes: []
+  extraVolumeMounts: []
 
 # The cluster's DNS domain, for the fully qualified member names the router
 # resolves (HAProxy's resolvers apply no search path).
@@ -144,8 +152,9 @@ secrets:
   existingSecret: ""
   # Otherwise the chart creates one: random passwords and self-signed
   # PostgreSQL/pgbouncer certificates, kept stable across upgrades. It cannot
-  # mint an ML-DSA-65 signing key, so custody reports degraded until you add
-  # polaris_signing_key to the Secret (docs/operator/KEY-CEREMONY.md).
+  # mint an ML-DSA-65 signing key, so the app does not start until you add
+  # polaris_signing_key to the Secret (docs/operator/KEY-CEREMONY.md) or select
+  # another custody driver (app.extraVolumes above).
   create: true
 
 persistence:
@@ -154,7 +163,7 @@ persistence:
   pgbackrest: 10Gi
 
 # Lab record 017 (gate row OP-18): a Helm upgrade runs the pending migrations, then syncs the database
-# objects, from the new release's postgres image before the upgrade applies anything else
+# objects, from images.postgres (name the new release's) before the upgrade applies anything else
 # (templates/migrate-job.yaml). An install needs no Job: the init loads every migration.
 migrations:
   enabled: true

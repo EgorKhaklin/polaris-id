@@ -857,6 +857,8 @@ jobs:
       - name: Python suites under coverage, one shard (DB, with ZK binary)
         env:
           POLARIS_COVERAGE_SHARD: "${{ matrix.shard }}/3"
+          # Helm is on the runner's image: test_helm_chart renders the chart, and fails, not skips, without it.
+          POLARIS_REQUIRE_HELM: "1"
         run: bash scripts/polaris-coverage.sh --shard "$POLARIS_COVERAGE_SHARD"
 
       # The data files are dotfiles (.coverage.*), which upload-artifact leaves out unless told.
@@ -4171,6 +4173,11 @@ jobs:
       # its tests stay true as the verifier moves under it.
       - name: The access gate (lab/strategy/007) — a presentation in, an OIDC ID token out
         run: python -m unittest lab/strategy/007/test_gate.py
+      # lab/strategy/030: a photo in another issuer's credential, asked for in a request of its own and
+      # drawn under a rule, against this package's verifier. Lab code, run here for the same reason. Its
+      # last test removes each rule in a copy and requires the rule's own test to fail.
+      - name: The holder's photo (lab/strategy/030), asked for separately and drawn under a rule
+        run: python -m unittest lab/strategy/030/test_030.py
       # lab/federation/two-authorities: the checker on files the test signs itself, and the whole script
       # with stand-ins for Docker and the operator scripts. Lab code, run here so that its tests stay
       # true as polaris-verify and the operator scripts move under it.
