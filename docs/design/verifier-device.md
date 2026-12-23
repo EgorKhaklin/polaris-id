@@ -25,6 +25,17 @@ So a verdict carries three separate findings, and all three are required to acce
 **Possession alone is not acceptance.** A card that was revoked this morning still signs. The
 device says so in as many words rather than returning a bare refusal.
 
+**The status has to be this card's.** The device compares the credential the status names with
+the `credential_ref` in the signed card object, offline and online, and refuses a status that
+names another credential or none. The answer of `POST /api/v1/verify` does not name the
+credential, so the caller adds the token value it asked about, as `token_value`.
+
+**And it has to come from the card's own authority.** The device is given the keys each authority
+signs status assertions with (`status_keys`). Offline, it accepts a status signed by a key of the
+authority the card object names, and by no other key. Online, the answer has to say `accept`. One
+that says `reject`, or leaves its decision out, is refused, also when it shows the stored status
+`ACTIVE`. A device given both an assertion and an online answer accepts when both hold.
+
 ## 2. Replay to the same device
 
 The reader's challenge and scope are both inside the card's signature, so a captured response
@@ -110,9 +121,11 @@ classical-only card. That is a hard constraint with a number behind it, not a pr
 
 ## Proven by
 
-`polaris_card/test_verifier_device.py` (27 tests) and
+`polaris_card/test_verifier_device.py` (51 tests) and
 `scripts/polaris-verifier-device-drill.py` on every push: the accepting case under a real
 ML-DSA status assertion, a replay to the same device, a relay to another, a revoked credential,
 an expired window, an over-wide window, a tampered card object, possession without
-authorization, the reported linkability of every mode, two devices with different scopes getting
-different handles from one card, the QR round trip, and the capacity numbers above. `check_verifier_device` pins them.
+authorization, a status about another credential, a status signed with a key the device was not
+given for the card's authority, an online `reject`, the reported linkability of every mode, two
+devices with different scopes getting different handles from one card, the QR round trip, and the
+capacity numbers above. `check_verifier_device` pins them.

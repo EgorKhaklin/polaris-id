@@ -11,6 +11,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Security
 
+- The reference card reader (`polaris_card/verifier_device.py`) accepts a credential status only when it names the card that was read. Offline, it also has to be signed by a key of the authority the card names: `VerifierDevice` takes these keys as `status_keys`, and without them no offline status is accepted. Online, the answer has to carry `decision` `accept` and `currently_authoritative` `true`. Given both, both have to hold.
 - The package publishing tools use docutils 0.23.1, which fixes GHSA-c3cf-rq9c-2hg9 and GHSA-v94f-35v7-v735.
 - The release workflows install cosign 3.1.6, the release GHSA-8984-84r5-8mvx names as patched (`cosign verify` did not require an attestation with the predicate type `cosign sign` generates): each sigstore/cosign-installer step, still pinned to 881c63bd, passes `cosign-release: v3.1.6` (its default is 3.1.5). The verification instructions (docs/operator/VERIFY-RELEASE.md, the polaris-oid4vp image README) ask for cosign 3.1.6 or later.
 - The HA profile's etcd image (`polaris-etcd`) builds etcd 3.6.18, which fixes an RBAC authorization bypass: a request whose range_end was non-nil and zero-length was treated as an open-ended range, though the user was authorized for a single key (etcd-io/etcd#22867).

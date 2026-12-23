@@ -37,6 +37,7 @@ import datetime
 import json
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -123,8 +124,18 @@ def main():
         except Exception:      # noqa: BLE001
             return False
 
+    # Under real ML-DSA each signer has a key file of its own, as an installation has: without one the
+    # development signer makes a new key for every signature, and no device could have been given it.
+    real_pqc = os.environ.get("POLARIS_USE_REAL_PQC") == "1"
+    key_files, keys = tempfile.TemporaryDirectory(prefix="polaris-device-"), {"the issuer": None}
+    for who in ("the issuer", "a stranger") if real_pqc else ():
+        pair = pqc_signing.generate_keypair()
+        with open(os.path.join(key_files.name, who), "w") as f:
+            json.dump(pair, f)
+        keys[who] = pair["public_key_hex"]
+
     # A REAL status assertion, signed the way the app signs one.
-    def assertion(status="ACTIVE", window=120, age=0):
+    def assertion(status="ACTIVE", window=120, age=0, token_value=token_value, signer="the issuer"):
         now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         issued = now - datetime.timedelta(seconds=age)
         expires = issued + datetime.timedelta(seconds=window)
@@ -133,18 +144,21 @@ def main():
                                 "status": status, "issued_at": issued_at,
                                 "expires_at": expires_at},
                                sort_keys=True, separators=(",", ":")).encode("utf-8")
+        if real_pqc:
+            os.environ["POLARIS_PQC_SIGNING_KEY_FILE"] = os.path.join(key_files.name, signer)
         sig, label, pub = pqc_signing.signature_over_message(statement)
         return {"format": STATUS_FORMAT, "token_value": token_value, "status": status,
                 "issued_at": issued_at, "expires_at": expires_at,
                 "algorithm": label, "signature_hex": sig.hex(),
                 "public_key_hex": pub}
 
-    real_pqc = os.environ.get("POLARIS_USE_REAL_PQC") == "1"
     _note("status assertion signing", "real ML-DSA" if real_pqc else "placeholder")
     verify_status = vd._load_status_verifier()
 
-    device = vd.VerifierDevice("border-post-7", max_window_seconds=300)
-    other = vd.VerifierDevice("bank-counter-3", max_window_seconds=300)
+    # The card object names authority 7. The devices know the key it signs statuses with.
+    known = {7: [keys["the issuer"]]} if real_pqc else {}
+    device = vd.VerifierDevice("border-post-7", max_window_seconds=300, status_keys=known)
+    other = vd.VerifierDevice("bank-counter-3", max_window_seconds=300, status_keys=known)
 
     # --- NFC, offline, the accepting case --------------------------------
     presented = device.read_nfc(card, "1234")
@@ -192,6 +206,26 @@ def main():
          decide_fresh(status_assertion=assertion(window=60, age=120))["accepted"], False)
     _row("...as is a window longer than this device's ceiling",
          decide_fresh(status_assertion=assertion(window=86400))["accepted"], False)
+    yes = {"status": "ACTIVE", "currently_authoritative": True, "decision": "accept"}
+    another = decide_fresh(online_status=dict(yes, token_value="POLARIS-DEVICE-DRILL-0002"))
+    _row("another credential's ACTIVE status is refused beside this card",
+         (another["accepted"], "another credential" in (another["note"] or "")), (False, True))
+    if real_pqc:
+        another = decide_fresh(status_assertion=assertion(token_value="POLARIS-DEVICE-DRILL-0002"))
+        _row("...and so is its signed status assertion, offline",
+             (another["accepted"], "another credential" in (another["note"] or "")), (False, True))
+        forged = decide_fresh(status_assertion=assertion(signer="a stranger"))
+        _row("an ACTIVE status for this card, signed by a stranger, is refused",
+             (forged["accepted"], "not signed by a key" in (forged["note"] or "")), (False, True))
+        gate = vd.VerifierDevice("gate-9", status_keys={7: [keys["a stranger"]], 8: [keys["the issuer"]]})
+        crossed = gate.decide(gate.read_nfc(card, "1234"), verify_card_signature=issuer_verify,
+                              verify_response=verify_response, status_assertion=assertion(),
+                              verify_status_assertion=verify_status)
+        _row("...and so is one signed by another authority the device knows",
+             (crossed["accepted"], "not signed by a key" in (crossed["note"] or "")), (False, True))
+    past = decide_fresh(online_status=dict(yes, token_value=token_value,
+                                           currently_authoritative=False, decision="reject"))
+    _row("an online answer that says reject is refused though it shows ACTIVE", past["accepted"], False)
     possession_only = decide_fresh()
     _row("possession alone is NOT acceptance", possession_only["accepted"], False)
     _row("...and the device says why: it does not know whether the credential stands",
@@ -208,7 +242,8 @@ def main():
                        verify_status_assertion=verify_status)["card_authentic"], False)
 
     # --- the linkability the device must not hide ------------------------
-    online = decide_fresh(online_status={"status": "ACTIVE", "token_value": token_value})
+    online = decide_fresh(online_status=dict(yes, token_value=token_value))
+    _row("...the same answer with accept is accepted", online["accepted"], True)
     _row("ONLINE mode reports the credential as linkable, because it is",
          online["linkability"], "credential-linkable")
     offline = decide_fresh(status_assertion=assertion())
@@ -226,7 +261,7 @@ def main():
     _row("two devices get different handles from the same card", a == b, False)
 
     # --- QR ---------------------------------------------------------------
-    qr_device = vd.VerifierDevice("kiosk-2", max_window_seconds=300)
+    qr_device = vd.VerifierDevice("kiosk-2", max_window_seconds=300, status_keys=known)
     request, challenge = qr_device.qr_request()
     _row("the device's QR request carries its own scope and challenge",
          request.startswith("PCQ1:kiosk-2:"), True)
