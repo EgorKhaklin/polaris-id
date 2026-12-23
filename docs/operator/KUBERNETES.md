@@ -117,9 +117,9 @@ helm install polaris deploy/helm/polaris -n polaris \
 
 Without `secrets.existingSecret` the chart generates random passwords and
 self-signed PostgreSQL/pgbouncer certificates (kept across upgrades), but it
-cannot mint a signing key, so `/api/health` reports custody degraded until you
-add `polaris_signing_key` to the Secret ([`KEY-CEREMONY.md`](KEY-CEREMONY.md);
-the PKCS#11 and KMS custody drivers work here too, through the same env). Register its public
+cannot mint a signing key: the app does not start until you add
+`polaris_signing_key` to the Secret ([`KEY-CEREMONY.md`](KEY-CEREMONY.md)) or
+select the PKCS#11 or KMS driver ([Custody](#custody-a-pkcs11-token-or-aws-kms)). Register its public
 key for each issuing authority before the first credential is issued, as the schema owner
 (`polaris key-register`, KEY-CEREMONY.md): until then a relying party's verification of every
 credential answers "not a verifiable presentation".
@@ -135,6 +135,75 @@ The v9.189 session and origin controls (`POLARIS_NETWORK_POLICY_<ROLE>`,
 `POLARIS_WEBAUTHN_*` attestation policy) go in `app.extraEnv` as
 `{name, value}` pairs; a malformed value refuses the pod's boot, which the
 startup probe surfaces. [`HARDENING.md`](HARDENING.md) section 13.
+
+### Custody: a PKCS#11 token or AWS KMS
+
+`POLARIS_CUSTODY_DRIVER` in `app.extraEnv` says where the issuer's key lives. Unset, or
+`file`, it is the Secret's `polaris_signing_key`. With `pkcs11` or `awskms` the pod gets no
+key file, even if the Secret holds one. Once the key exists
+([`KEY-CEREMONY.md`](KEY-CEREMONY.md)):
+
+1. Build the app image with the drivers' libraries and push it over the one from
+   Prerequisites. For PKCS#11, add the vendor's module and its client configuration in an
+   image built `FROM` this one, and push that:
+   ```bash
+   POLARIS_BUILD_ARGS="--build-arg POLARIS_CUSTODY_EXTRAS=1" \
+     ./scripts/polaris-image-build.sh polaris_web/Dockerfile.prod "REGISTRY/polaris-app:$V"
+   docker push "REGISTRY/polaris-app:$V"
+   ```
+2. Put the token's PIN in `polaris_web/secrets/pkcs11_pin`, or an AWS credentials file in
+   `polaris_web/secrets/aws_credentials`, before creating the Secret above.
+3. Let the app reach the HSM or the KMS endpoint. The chart's own policies let it reach
+   pgbouncer, Redis and DNS; a policy beside them adds the address and port you name:
+   ```yaml
+   apiVersion: networking.k8s.io/v1
+   kind: NetworkPolicy
+   metadata: {name: polaris-app-custody, namespace: polaris}
+   spec:
+     podSelector:
+       matchLabels: {app.kubernetes.io/instance: polaris, app.kubernetes.io/component: app}
+     policyTypes: [Egress]
+     egress:
+       - to: [{ipBlock: {cidr: 10.0.12.0/24}}]
+         ports: [{protocol: TCP, port: 443}]
+   ```
+4. Add the driver's values to the install command as a file (`-f custody.yaml`). PKCS#11:
+   ```yaml
+   app:
+     extraEnv:
+       - {name: POLARIS_CUSTODY_DRIVER, value: pkcs11}
+       - {name: POLARIS_CUSTODY_PKCS11_MODULE, value: /opt/polaris-custody/pkcs11/libpkcs11.so}
+       - {name: POLARIS_CUSTODY_PKCS11_PIN_FILE, value: /etc/polaris-custody/pkcs11_pin}
+     extraVolumes:
+       - name: custody
+         secret:
+           secretName: polaris-secrets
+           defaultMode: 0440
+           items: [{key: pkcs11_pin, path: pkcs11_pin}]
+     extraVolumeMounts:
+       - {name: custody, mountPath: /etc/polaris-custody, readOnly: true}
+   ```
+   AWS KMS:
+   ```yaml
+   app:
+     extraEnv:
+       - {name: POLARIS_CUSTODY_DRIVER, value: awskms}
+       - {name: POLARIS_CUSTODY_AWSKMS_KEY_ID, value: "arn:aws:kms:eu-central-1:111122223333:key/KEY-ID"}
+       - {name: POLARIS_CUSTODY_AWSKMS_REGION, value: eu-central-1}
+       - {name: AWS_SHARED_CREDENTIALS_FILE, value: /etc/polaris-custody/aws_credentials}
+     extraVolumes:
+       - name: custody
+         secret:
+           secretName: polaris-secrets
+           defaultMode: 0440
+           items: [{key: aws_credentials, path: aws_credentials}]
+     extraVolumeMounts:
+       - {name: custody, mountPath: /etc/polaris-custody, readOnly: true}
+   ```
+
+`items` keeps the Secret's other files out of the app pod. The image's filesystem is read-only:
+a module that writes files needs an `emptyDir` in the same two lists. `app.extraEnv` is one list,
+so the session and origin settings above go into the same one.
 
 ## Verify
 
@@ -154,9 +223,32 @@ kubectl -n polaris exec polaris-postgres-0 -- patronictl -c /var/lib/postgresql/
 
 ## Operate
 
-- **Upgrade** (a new image tag or chart change): `helm upgrade polaris
-  deploy/helm/polaris -n polaris --reuse-values --set images.app=...`. The app
-  Deployment rolls with `maxUnavailable: 0` and readiness gating, the
+- **Upgrade** to another release: check out its tag, so the chart is that release's, put its
+  images in your registry (Prerequisites), and name all four:
+  ```bash
+  helm get values polaris -n polaris     # what your installation sets itself; read it first
+  helm upgrade polaris deploy/helm/polaris -n polaris --reset-then-reuse-values \
+    --set images.app=REGISTRY/polaris-app:$V --set images.caddy=REGISTRY/polaris-caddy:$V \
+    --set images.pgbouncer=REGISTRY/polaris-pgbouncer:$V --set images.postgres=REGISTRY/polaris-postgres:$V \
+    --wait --timeout 12m
+  ```
+  - `--reset-then-reuse-values` (Helm 3.14 or later) takes the new chart's defaults, its Redis and
+    HAProxy images among them, and puts the values you set on top. `--reuse-values` keeps the old
+    chart's defaults instead, and lacks the values the new chart adds.
+  - The migrations run from `images.postgres`: left at the old version, it applies none of the
+    new release's.
+  - With the `pkcs11` or `awskms` driver, build and push the app image as in Custody at every
+    upgrade, and name it in `images.app`: the release image carries no driver libraries.
+  - A value you set yourself wins over the new chart's default, in this upgrade and in later ones.
+    Compare `helm get values` with the new `values.yaml`. An `images.redis` or `images.haproxy` you
+    point at a mirror stays at that version until you set it again; a list such as `app.extraEnv`
+    is kept or replaced whole.
+  - The release images are `ghcr.io/egorkhaklin/polaris-<name>:v<version>`. The published chart
+    pins them by digest, so with it you name only the ones `helm get values` lists:
+    `helm upgrade polaris oci://ghcr.io/egorkhaklin/charts/polaris --version <version> -n polaris
+    --reset-then-reuse-values --wait --timeout 12m`.
+
+  The app Deployment rolls with `maxUnavailable: 0` and readiness gating, the
   Kubernetes-native form of the P1.4 zero-downtime deploy; the edge retries
   onto the remaining pod while one is replaced.
 - **Migrations** follow the expand-contract policy
@@ -168,7 +260,8 @@ kubectl -n polaris exec polaris-postgres-0 -- patronictl -c /var/lib/postgresql/
   running reads an expanded schema and the new one starts on it. A failed Job
   fails the upgrade and stays for `kubectl logs job/<release>-migrate`.
   `scripts/polaris-helm-upgrade-drill.sh` upgrades the previous release's
-  chart on kind and requires nothing pending.
+  chart on kind with the command above and requires nothing pending and no
+  image left from the old release.
 - **Rotate a secret**: update the Secret (`kubectl create secret ... --dry-run
   -o yaml | kubectl apply -f -`), then `kubectl rollout restart` the consumers
   (app, pgbouncer for the DB password; postgres needs the role updated first,
@@ -228,3 +321,6 @@ on the leader afterwards; local reference run at v9.244, the ceilings 60 s,
 60 s and 30 s. Measured on single-node kind with `tls: internal`. The
 zone-loss drill above (*Failure domains*) runs the chart across three simulated
 zones. CI renders `edge.tls=acme` and orders no certificate with it.
+`scripts/test_helm_chart.py` renders the chart with the values under *Custody* and gives the
+app's environment and files to its own configuration contract and driver selection, the token
+and KMS stood in for.
