@@ -518,8 +518,9 @@ else
 # The wallet makes its own holder key on first use. In Docker it is read through the container,
 # as the user that owns it: on Linux the file belongs to the image's user, mode 0600, and this
 # shell cannot open it. Only the public half is kept; the copy is removed as soon as it is read.
+# With the log driver `none` this script is the only reader of what the container prints.
 if [ "$MODE" = docker ]; then
-  docker run --rm -v "$WORK/home:/home/app/.eudi-dev" --entrypoint cat "$IMAGE" \
+  docker run --rm --log-driver none -v "$WORK/home:/home/app/.eudi-dev" --entrypoint cat "$IMAGE" \
     /home/app/.eudi-dev/wallet/holder.pem > holder.pem
 else
   cp "$WORK/home/wallet/holder.pem" holder.pem

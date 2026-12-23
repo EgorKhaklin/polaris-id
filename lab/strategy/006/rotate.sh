@@ -95,7 +95,8 @@ import pqc_signing
 sys.stdout = _saved
 import json
 print(json.dumps(pqc_signing.generate_keypair()))'
-NEW=$(docker run --rm polaris-app:prod python -c "${GEN}" 2>/dev/null)
+# With the log driver `none` this script is the only reader of what the container prints.
+NEW=$(docker run --rm --log-driver none polaris-app:prod python -c "${GEN}" 2>/dev/null)
 K2=$(printf '%s' "${NEW}" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["algorithm"] == "ML-DSA-65" and d["secret_key_hex"]; print(d["public_key_hex"])') \
     || fail "minting K2"
 [[ "${K2}" != "${K1}" ]] || fail "K2 equals K1"

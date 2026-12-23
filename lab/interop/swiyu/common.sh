@@ -104,10 +104,11 @@ send() {
   printf '  answered, %s bytes\n' "$(wc -c <"$RESP" | tr -d ' ')"
 }
 
-# docker_tool NAME ARGS...: the DID tool in the pinned image with no network, the key folder as /work
+# docker_tool NAME ARGS...: the DID tool in the pinned image with no network, the key folder as /work.
+# With the log driver `none` this script is the only reader of what the container prints.
 docker_tool() {
   local name="$1"; shift
-  printf 'RUN docker run --rm --pull never --network none --name %s %s java -jar didtoolbox.jar %s\n' "$name" "$DIDTOOL_IMAGE" "$*" >&2
-  docker run --rm --pull never --network none --name "$name" --user "$(id -u):$(id -g)" \
+  printf 'RUN docker run --rm --log-driver none --pull never --network none --name %s %s java -jar didtoolbox.jar %s\n' "$name" "$DIDTOOL_IMAGE" "$*" >&2
+  docker run --rm --log-driver none --pull never --network none --name "$name" --user "$(id -u):$(id -g)" \
     -v "$KEYDIR:/work" -w /work -v "$JAR:/opt/didtoolbox.jar:ro" "$DIDTOOL_IMAGE" java -jar /opt/didtoolbox.jar "$@"
 }
