@@ -49,7 +49,7 @@ inconsistently the fourteenth.
    when. If that needs a join to a separate event log, it is not an audit of
    record.
 
-## The thirty-three instances
+## The thirty-five instances
 
 | Element | What it records | Bounded mutation | Enforcement |
 |---|---|---|---|
@@ -61,7 +61,7 @@ inconsistently the fourteenth.
 | `TokenStateEpoch` | Per-epoch Merkle commitment of the active set | None after closure | `trg_epoch_immutable` |
 | `TokenStateEpochLeaf` | The leaves under each epoch commitment | None; fully append-only | `trg_epoch_leaf_append_only` |
 | `AnchorBatch` | Per-batch Merkle commitments of anchor leaves | None; fully append-only | `trg_anchor_batch_append_only` |
-| `DuressEvent` | Detected compulsion signals | `oob_notified_at`, set once when a responder acknowledges | `trg_duress_event_append_only` |
+| `DuressEvent` | Detected compulsion signals | None; fully append-only | `trg_duress_event_append_only` |
 | `AuthAuditLog` | Operator authentication events | None; fully append-only | `trg_authaudit_append_only` |
 | `IndividualErasureEvent` | Right-to-erasure ceremonies | None; fully append-only | `trg_erasure_append_only` |
 | `LifecycleArchiveCheckpoint` | The watermarks that bound every purge | None; fully append-only | `trg_checkpoint_append_only` |
@@ -90,7 +90,7 @@ inconsistently the fourteenth.
 | `RetentionPolicy` | Retention decisions per table class and jurisdiction | Supersession only, as above | `trg_retention_policy_immutable` |
 
 Every trigger above raises `insufficient_privilege`, and
-`check_aor_append_only_triggers` fails the build if any of the thirty-three stops
+`check_aor_append_only_triggers` fails the build if any of the thirty-five stops
 being guarded. The check names each table rather than counting triggers,
 because a count nobody reads can fall by one silently.
 
@@ -127,8 +127,8 @@ by being read alone, and an entity table needs its event log to answer it.
 | Entity | Its history lives in | The guard, and what it does |
 |---|---|---|
 | `Agency` | `AgencyEvent` | `trg_agency_audited` writes the event from the row diff and refuses a `DELETE` |
-| `AppUser` | `AppUserEvent` | `trg_app_user_audited` does the same, and holds no secret |
-| `RelyingParty` | `RelyingPartyEvent` | `trg_relying_party_audited` does the same, and refuses a weakening with no stated reason |
+| `AppUser` | `AppUserEvent` | `trg_app_user_audited` writes the event from the row diff, a `DELETE` included, and holds no secret |
+| `RelyingParty` | `RelyingPartyEvent` | `trg_relying_party_audited` writes the event for a registration or a change, and refuses a weakening with no stated reason |
 
 The check requires each paired table to be an instance itself, so an entry
 here cannot be an excuse: declaring that a history lives somewhere is only

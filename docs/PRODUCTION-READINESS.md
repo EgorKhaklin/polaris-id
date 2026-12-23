@@ -114,7 +114,7 @@ Whether an operator who is not the author can install, run, upgrade and recover 
 | OP-17 | One command names the failing component | PASS | `drill:lab/strategy/006/doctor.sh`, `check:doctor_names_failures` |
 | OP-18 | Schema migrations run on every upgrade path | PASS | The host deploy script runs them (`check:upgrade_drilled`); a Helm upgrade runs them in a pre-upgrade Job (`check:helm_upgrade_migrates`, `drill:scripts/polaris-helm-upgrade-drill.sh`). |
 | OP-19 | An upgrade from the previous release is drilled | PASS | `drill:scripts/polaris-upgrade-drill.sh` upgrades the previous release's Compose stack as OPERATIONS.md says (`check:upgrade_drilled`); `drill:scripts/polaris-helm-upgrade-drill.sh` upgrades its chart on kind (`check:helm_upgrade_migrates`); on a systemd host, CI runs the documented `sudo scripts/polaris-deploy.sh prod`, which reads `polaris.env` as the unit does (`check:operator_scripts_read_the_unit_env`). |
-| OP-20 | The data-integrity rules (C1 to C10) are enforced in the schema and mutation-tested | PASS | `check:aor_append_only_triggers`, `check:one_active_token_index`, `drill:scripts/polaris-constraint-mutation-drill.py` |
+| OP-20 | The data-integrity rules (C1 to C10) are enforced where MISSION.md places each one and mutation-tested | PASS | `check:aor_append_only_triggers`, `check:one_active_token_index`, `drill:scripts/polaris-constraint-mutation-drill.py`, `drill:scripts/polaris-constitution-mutation-drill.py` |
 | OP-21 | Two independent ML-DSA implementations agree at issuance | PASS | `check:pqc_second_witness` |
 | OP-22 | A signature-algorithm migration is drilled | PASS | `drill:scripts/polaris-quantum-event-drill.py` |
 | OP-23 | A same-algorithm signing-key rotation is drilled end to end | PASS | `drill:lab/strategy/006/rotate.sh`, `check:key_rotation_drilled` |
@@ -133,7 +133,7 @@ Whether an operator who is not the author can install, run, upgrade and recover 
 - **Secrets** are file-mounted; production refuses to boot on the default secret key; the database role password rotates at first boot.
 - **Algorithm-as-data (C7)**, `TokenSignature` immutability and the duress machinery are enforced in the schema.
 - **Retention** is a recorded decision with a 365-day CHECK floor; the purge refuses a cutoff inside the window.
-- **Referee enrollment**: a person with no documents can be enrolled through a trusted referee, bounded, co-signed past a threshold and invisible on the credential.
+- **Referee vouching**: the schema records a trusted referee's vouching, bounded, co-signed past a threshold and invisible on the credential.
 
 ## The rule
 

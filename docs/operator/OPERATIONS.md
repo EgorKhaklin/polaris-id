@@ -1489,8 +1489,8 @@ the app itself is down (see [DR.md](DR.md), section 4.1).
      python3 -m unittest test_check_constraints
    ```
 
-   Each C1-C10 invariant should pass. Any failure means the schema has been
-   modified.
+   Every test should pass. A failure means a constraint the suite tests is
+   not in force in this schema.
 
 3. **Check append-only triggers:**
 
