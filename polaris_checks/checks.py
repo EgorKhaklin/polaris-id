@@ -26396,6 +26396,17 @@ def check_verifier_device(root: pathlib.Path) -> list[Finding]:
                      "possession alone must not accept, and the device must say why: a card "
                      "revoked this morning still signs")
 
+    names_at, accept_at = decide.find("if not _names_card("), decide.find('v["accepted"] = True')
+    if not 0 <= names_at < accept_at:
+        return _fail(name,
+                     "the device must compare the credential the status names with the card's own "
+                     "before it accepts: each can verify alone and be about different credentials")
+    if not (0 <= decide.find("anchor_keys=self.status_keys.get(authority, ())")
+            < decide.find('if sv.get("issuer_trusted") is not True:') < accept_at):
+        return _fail(name,
+                     "an offline status counts only when a key the device was given for the card's "
+                     "own authority signed it: anybody can sign ACTIVE with a key of their own")
+
     if "_retire" not in mod or "_spent" not in mod:
         return _fail(name,
                      "the device must remember its own challenges. A response replayed to the "
@@ -26450,6 +26461,8 @@ def check_verifier_device(root: pathlib.Path) -> list[Finding]:
                          "the scope binding must be exercised"),
                         ("REVOKED credential is refused",
                          "a valid signature over a withdrawn credential must not accept"),
+                        ("another credential's ACTIVE status is refused",
+                         "a status has to be about the card in hand"),
                         ("possession alone is NOT acceptance",
                          "the device must not treat a signing card as a valid one"),
                         ("stays PAIRWISE",

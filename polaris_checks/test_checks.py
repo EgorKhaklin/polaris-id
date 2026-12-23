@@ -18881,14 +18881,19 @@ def test_verifier_device_check_discriminates(tmp_path):
            "        self._retire(presented['challenge'])\n"
            "        if status_assertion is not None:\n"
            "            v['linkability'] = 'credential-linkable'\n"
-           "            sv = verify_status_assertion(status_assertion)\n"
+           "            sv = verify_status_assertion(status_assertion,\n"
+           "                anchor_keys=self.status_keys.get(authority, ()))\n"
+           "            if sv.get(\"issuer_trusted\") is not True:\n                return v\n"
            "        v['note'] = 'the credential still stands is unknown'\n"
+           "        if not _names_card(status_assertion, ref):\n            return v\n"
+           "        v[\"accepted\"] = True\n"
            "        return v\n"
            "\ndef qr_capacity_report(sizes):\n    return {}\n"
            "\ndef _load_status_verifier():\n    return verify_status_assertion\n")
     DRILL = ("the SAME response replayed to the SAME device is refused\n"
              "...and a response relayed to ANOTHER device is refused\n"
              "a REVOKED credential is refused even with a valid signature\n"
+             "another credential's ACTIVE status is refused beside this card\n"
              "possession alone is NOT acceptance\n"
              "...while a handle-only read stays PAIRWISE\n"
              "two devices get different handles from the same card\n"
@@ -18925,6 +18930,25 @@ def test_verifier_device_check_discriminates(tmp_path):
     assert checks.check_verifier_device(tmp_path)[0].level == "FAIL", \
         "possession alone must not accept, and the device must say why"
 
+    # A STATUS ABOUT SOMEBODY ELSE'S CREDENTIAL: never compared, or compared after accepting.
+    compare = "        if not _names_card(status_assertion, ref):\n            return v\n"
+    accept = "        v[\"accepted\"] = True\n"
+    for broken in (MOD.replace(compare, ""), MOD.replace(compare + accept, accept + compare)):
+        assert broken != MOD
+        write({'polaris_card/verifier_device.py': broken})
+        assert checks.check_verifier_device(tmp_path)[0].level == "FAIL", \
+            "the status must be compared with the card before the device accepts"
+
+    # A STATUS ANYBODY SIGNED: trust not asked for, not read, or read as anything but True.
+    for old, new in (("anchor_keys=self.status_keys.get(authority, ())", "anchor_keys=None"),
+                     ("self.status_keys.get(authority, ())", "self.status_keys"),
+                     ("            if sv.get(\"issuer_trusted\") is not True:\n                return v\n", ""),
+                     ("is not True", "is False")):
+        assert old in MOD
+        write({'polaris_card/verifier_device.py': MOD.replace(old, new)})
+        assert checks.check_verifier_device(tmp_path)[0].level == "FAIL", \
+            "an offline status must be signed by a key given for the card's own authority"
+
     # THE REPLAY A SIGNATURE CANNOT REFUSE.
     write({'polaris_card/verifier_device.py': MOD.replace("_spent", "_seen_elsewhere")})
     assert checks.check_verifier_device(tmp_path)[0].level == "FAIL", \
@@ -18951,8 +18975,10 @@ def test_verifier_device_check_discriminates(tmp_path):
     # LINKABILITY REPORTED ONLY ON SUCCESS: accounting for what it accepted, not what it learned.
     write({'polaris_card/verifier_device.py': MOD.replace(
         "            v['linkability'] = 'credential-linkable'\n"
-        "            sv = verify_status_assertion(status_assertion)\n",
-        "            sv = verify_status_assertion(status_assertion)\n"
+        "            sv = verify_status_assertion(status_assertion,\n"
+        "                anchor_keys=self.status_keys.get(authority, ()))\n",
+        "            sv = verify_status_assertion(status_assertion,\n"
+        "                anchor_keys=self.status_keys.get(authority, ()))\n"
         "            v['linkability'] = 'credential-linkable'\n")})
     assert checks.check_verifier_device(tmp_path)[0].level == "FAIL", \
         "linkability must be recorded before the assertion is verified"
