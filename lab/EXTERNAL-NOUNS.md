@@ -198,6 +198,13 @@ reporter. The fix is upstream commit
 [0ac2a5db](https://github.com/openwallet-foundation/multipaz/commit/0ac2a5db612b6f71b44d4d46e3bd8b9d158745fd),
 merged the same day.
 
+**Multipaz's contributor guide names the negative vectors, 2026-11-26.** The project's
+[AGENTS.md](https://github.com/openwallet-foundation/multipaz/blob/0.103.0/AGENTS.md#L53) asks contributors to "check
+verification changes against public negative interop suites where applicable (such as RFC 9901 SD-JWT vectors, Polaris-ID
+negative vectors, and EUDI verifier negative samples)". Added in
+[PR 2242](https://github.com/openwallet-foundation/multipaz/pull/2242) (cdb07925) and still there in release 0.103.0. It
+names the vectors; it does not record a run of them.
+
 **walt.id changed after a report from here, 2026-11-24.** walt.id merged
 [PR 2436](https://github.com/walt-id/waltid-identity/pull/2436) (de2fc598) on 2026-11-24, and
 [waltid-identity v1.3.0](https://github.com/walt-id/waltid-identity/releases/tag/v1.3.0), published
@@ -232,6 +239,32 @@ project sd-jwt-dotnet's public issue
 an exp or nbf carried in a Disclosure; crit is not enforced", was opened from here on 2026-11-04. The
 fix, [PR 63](https://github.com/openwallet-foundation-labs/sd-jwt-dotnet/pull/63) (c51d04ef), whose
 author line reads Egor Khaklin, was merged to main on 2026-12-09 by thomas-tran.
+
+**Multipaz changed after two more reports from here, 2026-12-18.** The project published
+[GHSA-hgvc-cpjx-qgc7](https://github.com/openwallet-foundation/multipaz/security/advisories/GHSA-hgvc-cpjx-qgc7) and
+[GHSA-3gh5-f52m-4w2p](https://github.com/openwallet-foundation/multipaz/security/advisories/GHSA-3gh5-f52m-4w2p)
+(both severity medium) for `org.multipaz:multipaz` 0.103.0, the second crediting EgorKhaklin as
+reporter. The fixes are pull requests
+[2375](https://github.com/openwallet-foundation/multipaz/pull/2375) (279d5fb3) and
+[2374](https://github.com/openwallet-foundation/multipaz/pull/2374) (d5f0a323), merged the same day;
+each names its advisory.
+
+**Tyche's evidence kit recorded a run from here, 2026-12-21.** Tyche published
+[v0.2.1](https://github.com/tyche-institute/eudi-rp-assurance-evidence/releases/tag/v0.2.1) of its EUDI relying-party
+evidence, which "records the first independent return of the reproducer kit": Khaklin Technologies' run of v0.2.0 on
+2026-10-14, over the European Commission's verifier endpoint and walt.id. Its
+[intake record](https://github.com/tyche-institute/eudi-rp-assurance-evidence/blob/v0.2.1/real-stack-adapters/independent-reproducer-v0.2-candidate/INTAKE-KHAKLIN-2026-10-14.md)
+found all 12 verdicts and raw reasons equal to Tyche's own run, with independence "as declared by the controller".
+The kit's README and its release check changed after the report's four notes
+([issue 2](https://github.com/tyche-institute/eudi-rp-assurance-evidence/issues/2)).
+
+**Italy's wallet specification changed after a report from here, 2026-12-21.** The Italian EUDI Wallet technical
+specifications (italia/eid-wallet-it-docs) merged
+[PR 1245](https://github.com/italia/eid-wallet-it-docs/pull/1245) (76d68bc5) to their current-version branch,
+`versione-corrente`, on 2026-12-21. Opened and merged by peppelinux, a member of the project, it "resolves"
+[issue 1242](https://github.com/italia/eid-wallet-it-docs/issues/1242), opened from here on 2026-10-14: three places
+where the remote flow differed from OpenID4VP 1.0 (the encoding of `transaction_data`, the Key Binding JWT's `aud`,
+and `wallet_nonce` in an example).
 
 draft-ietf-oauth-status-list-21: the byte arrays of Section 4.2, the four Appendix C test vectors (1, 2, 4 and 8 bits, 2^20 entries) and the signed example of Section 8.2 under the example key the draft's authors publish, decided by `polaris_oid4vp.status.decide`, with tokens signed by the OpenWallet Foundation's `@sd-jwt/jwt-status-list` 0.19.0 beside them (2026-10-04, [lab/interop/status-list](interop/status-list/README.md); run by the author, not every push). Every status matched. The library's 2^20-entry list at 10% revoked was refused by 1.0.0rc15 (payload over 64 KiB); the bound is fixed in the tree.
 
@@ -301,7 +334,7 @@ the words it agreed to.
    [their comment on #312](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/issues/312#issuecomment-6106407596)
    reports. The project's home is now [gitlab.com/idfoundry/oid4vcgo](https://gitlab.com/idfoundry/oid4vcgo), where the
    same walk is the CI job `interop-polaris`, scheduled daily since 2026-12-07 and on its merge
-   requests; the newest, 2026-12-17 ([job 19067483010](https://gitlab.com/idfoundry/oid4vcgo/-/jobs/19067483010)): accepted, and every control refused.
+   requests; the newest, 2026-12-23 ([job 19246670399](https://gitlab.com/idfoundry/oid4vcgo/-/jobs/19246670399)): accepted, and every control refused.
 2. 2026-10-16 and 2026-10-28: OID4VCgo's CI runs this repository's negative vectors against its own
    verifier package, on each push to main and on pull requests
    ([polaris-vectors.yml](https://web.archive.org/web/20261107181131/https://github.com/IDFoundry/OID4VCgo/blob/main/.github/workflows/polaris-vectors.yml), an archived copy),

@@ -12,7 +12,7 @@ and 48th, PopulationCount and PopulationCountDelta, 2026-10-01; the 49th to 51st
 EnrollmentCount and EnrollmentCountDelta, 2026-10-02; the 52nd to 57th, the activity rollups,
 2026-10-02; the 58th, ChainAnchor, 2026-10-04; the 59th, BackupEvent, 2026-10-07; the 60th,
 RestoreRecord, 2026-10-07), organized
-into six functional groups. A migrated deployment holds **67 tables**: those,
+into six functional groups; the list below names the main tables of each. A migrated deployment holds **67 tables**: those,
 the `schema_version` migration registry that `00_migrations_table.sql`
 creates, the three tables the migrations under `polaris_sql/migrations/`
 add to a running database (`OperatorWebauthnCredential`, `OperatorSession`,
@@ -61,13 +61,15 @@ The natural person to whom an identity token may be issued.
 | column | type | notes |
 |---|---|---|
 | `individual_id` | SERIAL PK | |
-| `legal_name` | VARCHAR(120) NOT NULL | full name as on supporting documents |
-| `dob` | DATE NOT NULL | date of birth |
-| `country_code` | CHAR(2) | ISO 3166-1 alpha-2 |
-| `external_ref` | VARCHAR(64) UNIQUE | optional cross-reference to upstream system |
+| `legal_name` | VARCHAR(200) NOT NULL | full name as on supporting documents, or the pseudonym that replaced it (`IndividualErasureEvent`) |
+| `date_of_birth` | DATE NOT NULL | |
+| `jurisdiction` | VARCHAR(10) NOT NULL | ISO 3166-2, e.g. `US-PA`; a bare country code is also admitted |
+| `enrollment_date` | TIMESTAMP NOT NULL | defaults to the time of the insert, in UTC |
 
-Soft-delete not supported: an individual cannot be deleted if any
-IdentityToken references them, by FK.
+Soft-delete not supported: an individual cannot be deleted while a row
+references them, by FK, in IdentityToken, EnrollmentStatusEvent,
+EnrollmentCurrent, EnrollmentCode, EnrollmentProofing, RefereeVouching,
+RecoveryRequest or IndividualErasureEvent.
 
 ### `Agency`
 
@@ -77,10 +79,11 @@ deactivate, or verify tokens.
 | column | type | notes |
 |---|---|---|
 | `agency_id` | SERIAL PK | |
-| `agency_name` | VARCHAR(120) NOT NULL | |
-| `agency_type` | VARCHAR(40) NOT NULL | `ISSUING` \| `VERIFYING` \| `DEPLOYMENT` etc. |
-| `country_code` | CHAR(2) | |
-| `accreditation_status` | VARCHAR(20) | |
+| `name` | VARCHAR(200) NOT NULL | |
+| `agency_type` | VARCHAR(40) NOT NULL | `FEDERAL` \| `STATE` \| `COUNTY` \| `PRIVATE` \| `MUNICIPAL` |
+| `jurisdiction` | VARCHAR(10) NOT NULL | same format as `Individual.jurisdiction` |
+| `authorization_level` | INTEGER NOT NULL DEFAULT 1 | 1 to 5 |
+| `signing_public_key_hex` | TEXT | the authority's registered signing key; NULL means it is not federated |
 
 ### `CryptographicAlgorithm`
 
@@ -90,24 +93,26 @@ through this table, never hardcoded in app code.
 | column | type | notes |
 |---|---|---|
 | `algorithm_id` | SERIAL PK | |
-| `name` | VARCHAR(40) NOT NULL UNIQUE | e.g. `ML-DSA-65`, `SLH-DSA-128` |
-| `family` | VARCHAR(20) NOT NULL | e.g. `LATTICE`, `HASH-BASED`, `RSA`, `ECDSA` |
-| `is_post_quantum` | BOOLEAN NOT NULL | default `FALSE` |
-| `key_size` | INTEGER NOT NULL | bits |
-| `is_active` | BOOLEAN NOT NULL | when FALSE, no new tokens may be issued under this algorithm |
+| `name` | VARCHAR(60) NOT NULL UNIQUE | e.g. `ML-DSA-65`, `SLH-DSA-128s` |
+| `family` | VARCHAR(40) NOT NULL | e.g. `ML-DSA`, `SLH-DSA`, `ECDSA` |
+| `quantum_resistant` | BOOLEAN NOT NULL | the registry's classification; no default |
+| `nist_standard` | VARCHAR(40) | e.g. `FIPS 204` |
+| `security_level_bits` | INTEGER NOT NULL | 80 to 256 |
+| `public_key_size`, `signature_size` | INTEGER | bytes |
+| `deprecation_date` | DATE | the date the algorithm is retired |
 
 ### `VerificationContext`
 
-Defines a permitted purpose for verification (HEALTHCARE, BANKING,
-TRAVEL, etc.). The context determines which disclosure levels are
-permitted for that purpose.
+Defines a permitted purpose for verification. Which credentials are
+permitted in a context is `TokenPermission`.
 
 | column | type | notes |
 |---|---|---|
 | `context_id` | SERIAL PK | |
-| `context_type` | VARCHAR(40) NOT NULL UNIQUE | |
+| `context_type` | VARCHAR(40) NOT NULL UNIQUE | `BANKING` \| `EMPLOYMENT` \| `HEALTHCARE` \| `TRAVEL` \| `VOTING` \| `MOTOR_VEHICLE` \| `GOVERNMENT_BENEFITS` |
 | `description` | TEXT | |
-| `permitted_disclosure` | VARCHAR(20)[] | which disclosure levels are allowed |
+| `requires_biometric` | BOOLEAN NOT NULL DEFAULT FALSE | proof policy an authority signs into its institutional registry |
+| `min_security_level` | INTEGER NOT NULL DEFAULT 128 | the same; at least 128 |
 
 ### `AppUser`
 
@@ -124,13 +129,35 @@ this is who logs in to use the system, not who holds tokens.
 | `created_at` | TIMESTAMP NOT NULL | |
 | `last_login_at` | TIMESTAMP | |
 | `failed_login_count` | INTEGER NOT NULL DEFAULT 0 | atomic increment via `col = col + 1 RETURNING ...`; constraint C4 |
+| `last_failed_login_at` | TIMESTAMP | |
 | `locked_until` | TIMESTAMP | |
-| `webauthn_required_after` | TIMESTAMPTZ | The enforcement date once a credential is registered ([webauthn.md](../design/webauthn.md)) |
+| `webauthn_required_after` | TIMESTAMPTZ | The date after which an admin or operator with no registered credential is refused sign-in; NULL sets none ([webauthn.md](../design/webauthn.md)) |
 | `recovery_code_hash` | VARCHAR(64) | The emergency password-login authorization, hashed |
+| `agency_id` | INTEGER FK Agency | The authority the account is bound to; NULL is an instance-wide account ([per-authority-isolation.md](../design/per-authority-isolation.md)) |
 
-(Corrected at v9.237: the row set had described `username` as the key, an
-`agency_id` column that does not exist, and argon2id where the code uses
-scrypt.)
+(Corrected at v9.237: the row set had described `username` as the key and
+argon2id where the code uses scrypt.)
+
+### `RelyingParty`
+
+An outside organization registered to call the relying-party API
+(`/api/v1`) with OAuth2 client credentials. Registration and policy are the
+operator's CLI; the web application may write `last_used_at` only. No table
+records which credential a relying party verified. Changes are recorded in
+`RelyingPartyEvent`.
+
+| column | type | notes |
+|---|---|---|
+| `rp_id` | SERIAL PK | |
+| `client_id` | VARCHAR(64) NOT NULL UNIQUE | `rp_` and at least 16 characters |
+| `client_secret_hash` | VARCHAR(255) NOT NULL | scrypt; the secret is not stored |
+| `org_name` | VARCHAR(200) NOT NULL | |
+| `scope` | VARCHAR(40) NOT NULL DEFAULT 'verify' | `verify` \| `authenticate` \| `verify authenticate` |
+| `enabled` | BOOLEAN NOT NULL DEFAULT TRUE | |
+| `created_at` | TIMESTAMP NOT NULL | |
+| `last_used_at` | TIMESTAMP | |
+| `rate_limit_per_min` | INTEGER NOT NULL DEFAULT 120 | |
+| `require_zk`, `required_enrollment`, `required_context_id` | BOOLEAN, VARCHAR(20), INTEGER FK | the auth-broker policy, described under `AuthCodeConsumed` |
 
 ---
 
@@ -147,14 +174,19 @@ The core state-bearing object.
 | `physical_serial` | VARCHAR(64) NOT NULL UNIQUE | hardware serial |
 | `hardware_model` | VARCHAR(50) | |
 | `biometric_binding_type` | VARCHAR(20) NOT NULL | `NONE` \| `FINGERPRINT` \| `FACE` \| `IRIS` |
+| `biometric_enrolled_date` | TIMESTAMP | |
+| `enrollment_witness_agency_id` | INTEGER FK | |
+| `liveness_check_type` | VARCHAR(20) | `PASSIVE` \| `ACTIVE_CHALLENGE` \| `MULTI_MODAL` |
 | `individual_id` | INTEGER NOT NULL FK | the holder |
 | `issuing_agency_id` | INTEGER NOT NULL FK | |
 | `algorithm_id` | INTEGER NOT NULL FK | constraint C7 |
 | `predecessor_token_id` | INTEGER FK self | succession; `NULL` for first token |
 | `activation_sequence` | INTEGER NOT NULL DEFAULT 1 | |
 | `status` | VARCHAR(20) NOT NULL DEFAULT 'RESERVE' | state machine in `06_triggers.sql` |
-| `issued_date` | TIMESTAMP NOT NULL DEFAULT now() | |
-| `activated_date` | TIMESTAMP | required if status=ACTIVE (trigger) |
+| `issued_date` | TIMESTAMP NOT NULL | defaults to the time of the insert, in UTC |
+| `activated_date` | TIMESTAMP | required to move to ACTIVE (trigger) |
+| `expiration_date` | DATE | |
+| `duress_code_hash` | VARCHAR(255) | scrypt hash of the holder's duress code; NULL when none is enrolled |
 
 **CHECK constraint** `chk_token_value_is_a_serial` (2026-09-27): the token value is a
 credential serial, non-empty, at most 128 bytes of UTF-8, not beginning with `{`, and with no
@@ -166,16 +198,33 @@ from being interchangeable with an artifact's (WIRE-SPEC 3.7).
 
 - `uq_one_active_per_person`: partial unique on `(individual_id)
   WHERE status = 'ACTIVE'`. Constraint C3.
-- `idx_token_individual_status`: composite on
-  `(individual_id, status)` for per-holder status lookups.
-- `idx_token_status`: single-column for global status filtering.
+- `idx_identitytoken_individual`: on `(individual_id)`, for per-holder
+  lookups.
+- `idx_identitytoken_status`: on `(status)`, for global status filtering.
+
+The others are in `02_indexes.sql`.
 
 **Triggers:**
 
 - `trg_token_state_machine` (BEFORE UPDATE OF status): rejects
   illegal transitions; legal set is in `06_triggers.sql`.
-- `trg_token_audit` (AFTER UPDATE): emits a TokenLifecycleEvent for
-  every status change, automatically.
+- `trg_token_audit_state_change` (AFTER UPDATE OF status): emits a
+  TokenLifecycleEvent for every status change, automatically.
+- `trg_token_binding_owner_only` (BEFORE UPDATE): any role but the table's
+  owner may change `status` and `activated_date` only.
+- `trg_enforce_revocation_velocity` (BEFORE UPDATE OF status): refuses a move
+  to `REVOKED` made outside the procedures that revoke
+  (`uc4_activate_reserve`, `uc8_revoke_token`, `uc9_complete_recovery`).
+  `uc8_revoke_token` applies the agency's velocity bound
+  (`IssuerDiscretionPolicy`) before it revokes.
+- `trg_predecessor_same_individual` (BEFORE INSERT OR UPDATE OF
+  predecessor_token_id, in `12_v7_constraints.sql`): a predecessor must exist
+  and belong to the same person.
+- `trg_quota_issue` (BEFORE INSERT) and `trg_quota_revoke` (BEFORE UPDATE OF
+  status): refuse an issuance or a revocation past the issuing agency's live
+  cap for the day (`AgencyQuota`).
+
+The other four keep the population counts (`PopulationCountDelta`).
 
 ### `RevocationList`
 
@@ -185,10 +234,19 @@ external-facing revocation publication.
 | column | type | notes |
 |---|---|---|
 | `revocation_id` | SERIAL PK | |
-| `revoked_token_id` | INTEGER NOT NULL FK | must reference a token whose status is REVOKED, LOST, or EXPIRED (constraint enforced in `01_schema.sql`) |
-| `revocation_reason` | VARCHAR(40) NOT NULL | |
-| `effective_date` | TIMESTAMP NOT NULL | |
-| `published_at` | TIMESTAMP | NULL means not yet published |
+| `token_id` | INTEGER NOT NULL FK | the credential withdrawn |
+| `revoked_by_agency_id` | INTEGER NOT NULL FK | |
+| `revocation_timestamp` | TIMESTAMP NOT NULL | defaults to the time of the insert, in UTC |
+| `effective_date` | DATE NOT NULL | |
+| `reason_code` | VARCHAR(40) NOT NULL | `COMPROMISED` \| `LOST` \| `STOLEN` \| `SUPERSEDED` \| `ADMINISTRATIVE` \| `DEATH` |
+| `published_location` | VARCHAR(300) | the revocation list's URL, when one was given |
+
+Written only by `uc4_activate_reserve`, `uc8_revoke_token` and
+`uc9_complete_recovery`, each `SECURITY DEFINER`, which move the credential to
+its terminal status in the same transaction. `trg_revocation_status` (BEFORE
+INSERT OR UPDATE OF token_id, in `12_v7_constraints.sql`) refuses a row unless
+the credential's status is `REVOKED`, `LOST` or `EXPIRED`. The application role
+holds `SELECT` only.
 
 ---
 
@@ -200,11 +258,11 @@ Every state transition of an IdentityToken.
 
 | column | type | notes |
 |---|---|---|
-| `event_id` | SERIAL PK | |
+| `event_id` | BIGSERIAL | primary key with `event_timestamp` |
 | `token_id` | INTEGER NOT NULL FK | |
 | `actor_agency_id` | INTEGER FK | nullable (device events have no agency) |
 | `event_type` | VARCHAR(20) NOT NULL | `ISSUED` \| `ACTIVATED` \| `DEACTIVATED` \| `DEVICE_BOUND` \| `DEVICE_REVOKED` \| `REVOKED` \| `LOST` \| `EXPIRED` \| `REPLACED` |
-| `event_timestamp` | TIMESTAMP NOT NULL DEFAULT now() | |
+| `event_timestamp` | TIMESTAMP NOT NULL | defaults to the time of the insert, in UTC |
 | `reason_code` | VARCHAR(60) | |
 | `latitude`, `longitude` | DOUBLE PRECISION | nullable |
 
@@ -219,24 +277,31 @@ Every verification attempt.
 
 | column | type | notes |
 |---|---|---|
-| `event_id` | SERIAL PK | |
+| `event_id` | BIGSERIAL | primary key with `event_timestamp` |
 | `token_id` | INTEGER FK | **NULLABLE**: must be NULL for ZERO_KNOWLEDGE; constraint C2 |
 | `requesting_agency_id` | INTEGER NOT NULL FK | |
 | `context_id` | INTEGER NOT NULL FK | |
-| `event_timestamp` | TIMESTAMP NOT NULL DEFAULT now() | |
+| `event_timestamp` | TIMESTAMP NOT NULL | defaults to the time of the insert, in UTC |
 | `outcome` | VARCHAR(20) NOT NULL | `SUCCESS` \| `FAILURE` \| `EXPIRED` \| `UNAUTHORIZED` |
 | `disclosure_level` | VARCHAR(20) NOT NULL | `ZERO_KNOWLEDGE` \| `SELECTIVE` \| `FULL` |
 | `proof_commitment` | VARCHAR(128) | ZK commitment hash |
 | `requestor_location` | VARCHAR(200) | |
 | `latitude`, `longitude` | DOUBLE PRECISION | nullable |
+| `requesting_purpose_text` | VARCHAR(280) | the operator's stated reason; optional at every disclosure level |
 
 **CHECK constraint** `chk_disclosure_token_consistency`:
 - `ZERO_KNOWLEDGE` → `token_id IS NULL`
 - `FULL` → `token_id IS NOT NULL`
 - `SELECTIVE`: either is permitted
 
+**CHECK constraint** `chk_purpose_text_length`: `requesting_purpose_text`, when
+given, is 1 to 280 characters without its leading and trailing spaces.
+
 **Trigger:** `trg_verification_append_only` (BEFORE UPDATE OR DELETE)
 raises `insufficient_privilege`. Constraint C1.
+
+**Trigger:** `trg_quota_verify` (BEFORE INSERT) refuses a verification past the
+requesting agency's live cap for the hour (`AgencyQuota`).
 
 **Trigger:** `trg_verification_success_rules` (BEFORE INSERT, 2026-10-02) refuses a `SUCCESS`
 naming a credential unless the credential is `ACTIVE` and not past its expiration date, is
@@ -305,18 +370,20 @@ tree heads, exactly the bytes hashed), `checkpoint_sha256 CHAR(64) UNIQUE` (deri
 header), `recorded_at`, `recorded_by`. Written only by the schema owner (`polaris-id
 anchor-record`, after the proof verifies); the application role reads it and publishes it at
 `/api/v1/transparency/anchors`. The row is not the evidence: a verifier rereads the proof against
-block headers it reads itself. No personal data. Migration 2026-10-04-001.
+block headers it reads itself. It names no holder. Migration 2026-10-04-001.
 
 ### `BackupEvent` (constraint C1: append-only; lab record 017)
 
 The record of backups that completed and of dumps whose contents were verified (2026-10-07). `event_id
 BIGSERIAL PRIMARY KEY`, `kind` (`dump`: a pg_dump tarball from `polaris-backup.sh`; `pgbackrest`: a
 pgBackRest backup; `dump-verified`: `polaris-backup.sh --verify-latest` extracted the newest dump and
-checked it against its manifest), `completed_at`, `location` (where it went, a path or a repository label, never a credential),
-`detail`, `recorded_by`. Written by the schema owner from the backup scripts, after the backup
-itself succeeded; the application role reads the newest per kind for `/metrics`, where
-PolarisBackupStale pages when no backup has completed for 26 hours. No personal data. Migration
-2026-10-07-001.
+checked it against its manifest; `restore-verified`: `polaris-restore-check.sh` restored the newest
+pgBackRest backup into a scratch instance and compared it with the live database), `completed_at`,
+`location` (where it went, a path or a repository label, never a credential), `detail`,
+`recorded_by` (the database login that wrote the row). Written by the schema owner from the backup
+scripts, after the backup itself succeeded; the application role reads the newest per kind for
+`/metrics`, where PolarisBackupStale pages when no backup has completed for 26 hours. It names no
+holder. Migration 2026-10-07-001; the kind `restore-verified` came with migration 2026-10-07-003.
 
 ### `RestoreRecord` (constraint C1: append-only; lab record 017)
 
@@ -326,9 +393,9 @@ end held; later than `target_time` by CHECK), `recorded_at`, `operator`, `outcom
 nothing its registry calls a withdrawal is looser than at the archive's end, apart from what was
 excluded; `incomplete`: something still is), `report` (JSONB: the identifiers retired, the withdrawals
 re-applied, excluded with the reason, or still open with their remedy, the grants not re-made, the
-records lost per table), `recorded_by`. Written by the schema owner from
-`scripts/polaris-reconcile-restore.py`; the application role reads it and cannot write it. No personal
-data. Migration 2026-10-07-002.
+records lost per table), `recorded_by` (the database login that wrote the row). Written by the schema owner from
+`scripts/polaris-reconcile-restore.py`; the application role reads it and cannot write it. The report
+names people and credentials by id and operator accounts by username. Migration 2026-10-07-002.
 
 ### `ExchangeNonce` (constraint C1: append-only; roadmap P8.2d)
 
@@ -338,7 +405,7 @@ SHA3-256 of the requester's key and the nonce the envelope carries -- so an
 identical envelope replayed to any worker hits the primary key and is refused
 (`409`), and a request is never delivered twice. No body, no person. Strictly
 append-only by trigger (`trg_exchange_nonce_append_only`: a consumed nonce must
-never be un-consumed) and by privilege, exactly like `ZkVerificationNonce`.
+never be un-consumed) and by privilege.
 
 ### `AuthCodeConsumed` (constraint C1: append-only; roadmap P8.4)
 
@@ -355,8 +422,8 @@ check allows the hash and the instant only. Strictly append-only by trigger
 (`trg_auth_code_append_only`) and by privilege.
 
 The relying party's registered auth-broker policy (v9.336, migration 006) lives on
-`RelyingParty` as `require_zk`, `required_enrollment` (CHECK-constrained to the enrollment
-vocabulary) and `required_context_id` (a foreign key to `VerificationContext`): the authorize
+`RelyingParty` as `require_zk`, `required_enrollment` (CHECKed to `PENDING_ENROLLMENT`,
+`ENROLLED` and `EXEMPT`) and `required_context_id` (a foreign key to `VerificationContext`): the authorize
 route applies it and lets a holder-side request add a requirement, never remove one.
 
 ### `CredentialCopy` (constraint C1: append-only; lab/strategy/005)
@@ -388,20 +455,38 @@ active) with the instants each took effect; the signed trust list
 registry report real statuses from it. Transitions are one-way by construction;
 append-only by trigger (`trg_authority_key_event_append_only`) and by privilege.
 
-`chk_authority_key_algorithm` confines `algorithm` to `ML-DSA-65` and `ML-DSA-87` (2026-09-24), the value the trust list publishes for relying parties to verify under.
+`chk_authority_key_algorithm` confines `algorithm`, the value the trust list publishes for relying parties to verify under, to `ML-DSA-65` and `ML-DSA-87` (2026-09-24) and the experimental `Falcon-padded-1024` (migration `2026-10-06-001`).
+
+### `CardPersonalization` (constraint C1: append-only)
+
+One row for each credential put on a card, held by the unique index
+`idx_card_personalization_one_per_token`: the credential (`token_id`), the
+issuing agency, `credential_ref` (32 bytes), `profile_version`, the public keys
+of the card's normal and duress slots, the SHA3-256 of the card object, when it
+was personalized, and the operator who did it (`personalized_by`, which may be
+empty). No private key is recorded. Every card has both slots
+(`duress_public_key` is NOT NULL, and `card_slots_differ` holds the two keys
+apart), so a row does not say whether the holder enrolled a duress PIN. Written
+by the schema owner; append-only by trigger
+(`trg_card_personalization_append_only`) and by privilege.
 
 ## Operational tables
 
 ### `AuthAuditLog`
 
-| column | type |
-|---|---|
-| `auth_id` | SERIAL PK |
-| `username` | VARCHAR(64) NOT NULL FK |
-| `event_type` | VARCHAR(20) NOT NULL: `LOGIN_SUCCESS` \| `LOGIN_FAIL` \| `LOGOUT` |
-| `ip_address` | INET |
-| `event_timestamp` | TIMESTAMP NOT NULL DEFAULT now() |
-| `extra` | JSONB |
+Sign-ins and the other security events of operator accounts. Append-only by
+trigger (`trg_authaudit_append_only`).
+
+| column | type | notes |
+|---|---|---|
+| `audit_id` | BIGSERIAL | primary key with `event_timestamp` |
+| `event_timestamp` | TIMESTAMP NOT NULL | defaults to the time of the insert, in UTC |
+| `event_type` | VARCHAR(40) NOT NULL | 23 values, listed in `chk_authaudit_event_type` |
+| `username` | VARCHAR(50) | not a foreign key; a failed sign-in records the name typed |
+| `user_id` | INTEGER | not a foreign key |
+| `ip_address` | VARCHAR(45) | |
+| `user_agent` | VARCHAR(255) | |
+| `detail` | VARCHAR(500) | |
 
 ### `OperatorSession`
 
@@ -427,10 +512,11 @@ written to `AuthAuditLog`.
 
 One row per WebAuthn credential enrolled by an operator account
 (`user_id` references `AppUser`). Holds the credential id, the public
-key, the signature counter (checked non-negative, so a cloned
-authenticator that replays an old counter is detected), the transports,
-the attestation format and AAGUID the attestation policy evaluated at
-enrollment, a device label, and the enrollment and last-use timestamps.
+key, the signature counter, the transports, the attestation format and
+AAGUID the attestation policy evaluated at enrollment, a device label,
+and the enrollment and last-use timestamps. A CHECK keeps the counter
+non-negative; at sign-in the application passes the stored counter to the
+verifier library, which compares it with the authenticator's.
 Added by migration `2026-05-14-002-operator-webauthn`.
 
 ### `AuditAccessLog` (migration-added; constraint C1: append-only)
@@ -454,6 +540,8 @@ records who, when and why, never the prior name. Append-only by trigger
 The single-use nonce store behind `/api/zk/verify`. A verified proof
 consumes `(epoch_id, context_id, nonce)`; a replay of the same bundle
 hits the primary key and is rejected. Holds no token or holder data.
+Append-only by privilege: the application role holds neither `UPDATE` nor
+`DELETE`.
 
 ### `PopulationCount` (lab/strategy/008)
 
@@ -546,8 +634,9 @@ refused a second issue.
 
 One row per person to enroll, carrying the same fields a single
 issuance takes plus scratch columns (`individual_id`, `token_id`) the
-procedure fills in. `COPY` loads it; `uc_bulk_issue` reads it and
-issues the batch set-based through the full constraint set. `batch_id`
+procedure fills in, and the signature made for each token
+(`signature_bytes`, `signing_public_key_hex`). `COPY` loads it;
+`uc_bulk_issue` reads it and issues the batch set-based through the full constraint set. `batch_id`
 references the batch but does not cascade (staging is cleaned
 explicitly, never swept by a parent delete). A staged `individual_id`
 left NULL is a new person; set, it correlates a re-card to an existing
@@ -576,10 +665,11 @@ anchors carry both.
 Per-batch Merkle commitment of `BlockchainAnchor` leaves. One row per
 `close_anchor_batch` invocation. The Polaris schema is the off-chain
 audit-of-record (see `docs/design/audit-of-record.md`); append-only via
-`trg_anchor_batch_append_only`. `committed_to_chain` /
-`external_chain` / `external_chain_tx` are operator-set future-fields
-for the eventual external-PQ-ledger integration. See
-`docs/design/anchoring.md`.
+`trg_anchor_batch_append_only`. `committed_to_chain`, `external_chain`
+and `external_chain_tx` move together by CHECK
+(`batch_chain_consistency`); a batch closes with the first FALSE and the
+other two NULL. A checkpoint committed to a public chain is recorded in
+`ChainAnchor`. See `docs/design/anchoring.md`.
 
 ### `DuressEvent`
 
@@ -590,10 +680,9 @@ and the verification flow silently fired this alert while the
 coercer-visible response page proceeded identically. Append-only
 via `reject_audit_modification` trigger.
 
-The `oob_channel` field is the v1/v2 future-field: v1 ships with
-`'AUDIT_TABLE'` only; v2 production would integrate SMS/Slack/SIEM.
-The `oob_notified_at` field stays NULL until a responder
-acknowledges the alert.
+`oob_channel` records the alert's channel; the value written today is
+`AUDIT_TABLE`. `oob_notified_at` is a nullable timestamp for a
+notification.
 
 R6 anti-revealing posture: the `/verifications` operator dashboard
 does NOT join to `DuressEvent`. Only admins/auditors with explicit
@@ -613,12 +702,12 @@ SNARK-friendly for the Plonky2 circuit). See `docs/design/zk-snark.md`.
 
 ### `TokenStateEpochLeaf`
 
-Per-token witness within an epoch. Each row stores the
-(epoch_id, token_id, leaf_hash, proof_path) tuple: the prover
-reads its row to generate a ZK proof. Append-only (inherits
-`reject_audit_modification`). Unique on (epoch_id, token_id): one
-witness per token per epoch. v1 stores `proof_path` in plaintext;
-v2 would encrypt under the holder's key. See `docs/design/zk-snark.md`.
+Per-token leaf within an epoch: `epoch_id`, `token_id` and `leaf_hash`.
+Append-only (inherits `reject_audit_modification`). Unique on
+(epoch_id, token_id): one leaf per token per epoch. `proof_path` is
+nullable and not written since v9.357: the holder derives their own
+inclusion path from the published leaves on their own device. Rows closed
+before that keep the paths they recorded. See `docs/design/zk-snark.md`.
 
 ### `AgencyTrustAttestation`
 
@@ -630,21 +719,26 @@ the lookup is single-row, not transitive-closure (R1 audit
 refinement).
 
 An audit-of-record: append-only via
-`enforce_attestation_immutability`, with bounded mutation limited to
-the `(revocation_date, revocation_reason)` pair (set together
-one-way, never un-set). Three CHECK constraints:
+`enforce_attestation_immutability`, with two bounded mutations: the
+`(revocation_date, revocation_reason)` pair, set together one-way, never
+un-set, and only through `uc10_revoke_attestation`; and the three
+signature columns, set when the attestation is signed. Four CHECK
+constraints:
 - `attestation_no_self_attestation`: same-agency rows rejected
 - `attestation_validity_floor`: `valid_until > attested_date::DATE`
 - `attestation_revocation_consistency`: fields move together;
   revocation_reason ≥ 8 chars
+- `attestation_signature_complete`: the three signature columns are
+  all set or all NULL
 
 A partial unique index on `(attesting, attested, context_id) WHERE
 revocation_date IS NULL` enforces "at most one active attestation per
 triple" and serves the read path. Revoked rows fall out of the index
-and the audit trail accumulates. v1 ships with operator-logged
-attestations (`signed_by AppUser`); v2 path is cryptographic
-agency-signed attestations (left out of v8.22 by design: see
-`docs/design/federation.md`'s "v1 vs v2 split").
+and the audit trail accumulates. `signed_by` is the operator who
+recorded the attestation. The attesting agency's own signature is in
+`attestation_format`, `attestation_signature_hex` and
+`attestation_public_key_hex` (v9.348), NULL on a row that carries
+none. See `docs/design/federation.md`.
 
 ### `IssuerDiscretionPolicy`
 
@@ -739,8 +833,8 @@ as what it was called at the time.
 
 `widened` is three-valued, and that is the point of it. TRUE means the change
 strictly increased what the authority may do: creation where there was none, or a
-rise in `authorization_level`. FALSE means it granted nothing, which is a rename or
-a fall in level. NULL means the change moved the authority's SCOPE, its
+rise in `authorization_level`. FALSE means it granted nothing, which is a rename, a
+change of signing key or a fall in level. NULL means the change moved the authority's SCOPE, its
 `jurisdiction` or its `agency_type`, and the database will not guess which way.
 `authorization_level` is an integer and can be compared; `jurisdiction` is free
 text, and no comparison SQL has makes `'US'` greater than `'US-ZZ'`.
@@ -780,7 +874,7 @@ Append-only record of every decision about an operator account (v9.443):
 row diff, never by the caller.
 
 `AuthAuditLog` made this look covered and did not cover it. It records
-`LOGIN_SUCCESS`, `ACCOUNT_CREATED`, `PASSWORD_CHANGED` and eighteen other events,
+`LOGIN_SUCCESS`, `ACCOUNT_CREATED`, `PASSWORD_CHANGED` and twenty other events,
 but every row there is written by the APPLICATION and only when the application
 chooses to. An UPDATE in psql promoting an auditor to admin, reactivating a
 disabled account, or pushing the WebAuthn deadline out by a year wrote nothing
@@ -808,17 +902,17 @@ Each of those widenings needs a stated reason of at least 20 characters or the
 database refuses the statement, the floor `AgencyQuota` has held since v9.190. A
 demotion, a deactivation, a rename or a password change needs none.
 
-Four columns are deliberately **not** recorded: `last_login_at`,
-`failed_login_count`, `locked_until` and `created_at`. The first three are written
-on every sign-in and every failed attempt, so recording them would put a row per
-request into this table and bury the decisions among them. They are live state;
+Five columns are deliberately **not** recorded: `last_login_at`,
+`failed_login_count`, `last_failed_login_at`, `locked_until` and `created_at`. The
+first four are written as sign-ins succeed and fail, so recording them would put a row
+per attempt into this table and bury the decisions among them. They are live state;
 `AuthAuditLog` is where the sign-ins belong.
 
 DELETE is **recorded rather than refused**, which is the deliberate difference
 from `AgencyEvent`. An authority that issued credentials cannot be made never to
 have existed, so `Agency` refuses deletion outright; an operator account created
 by mistake before it ever acted can go. An operator who did act is already held by
-the ten foreign keys that point at `AppUser`, so the database refuses that
+the foreign keys that point at `AppUser`, so the database refuses that
 deletion on its own without needing a rule of its own.
 
 The recorder is an **AFTER** trigger and the gate a separate **BEFORE** one, which
@@ -826,7 +920,7 @@ is load-bearing rather than tidy. `INSERT ... ON CONFLICT DO UPDATE` fires a BEF
 INSERT trigger SPECULATIVELY: the trigger runs, the conflict is then detected, and
 the row is updated instead, but the trigger's write is not rolled back. A single
 BEFORE recorder therefore logs a `CREATED` event for a row that already existed.
-Five callers in this tree use that form, so this was not hypothetical: it was
+Callers in this tree use that form, so this was not hypothetical: it was
 measured, two `CREATED` rows for one account, before the split. `trg_app_user_guarded`
 (BEFORE) refuses, `trg_app_user_audited` (AFTER) records, and both ask the same
 `_app_user_widens` predicate so they cannot drift apart.
@@ -876,9 +970,10 @@ Five-status CHECK enum (`NOT_ENROLLED`, `PENDING_ENROLLMENT`,
 `trg_seed_default_enrollment_status` emits a `NOT_ENROLLED` event
 for every new `Individual` row so the default state is materialized
 rather than inferred. The append-only invariant is enforced by the
-extension of `reject_audit_modification` to this table. State-machine
-sequencing is NOT trigger-enforced: application policy enforces
-order where it matters. Implements the PDF §9 *Population coverage*
+extension of `reject_audit_modification` to this table. `status` is a
+recorded value: the CHECK admits the five words, and the schema and the
+application hold no rule about the order in which one follows another.
+Implements the PDF §9 *Population coverage*
 open problem; see `docs/design/tiered-enrollment.md` for the asymmetric
 design rationale (EXEMPT frictionless, mass-NOT_ENROLLED enumeration
 deliberate).
@@ -892,16 +987,61 @@ enumeration of `NOT_ENROLLED` is deliberately not first-class.
 
 A direct `INSERT` is refused unless it comes from the seeding trigger or the table's owner (1.0.0-rc.39): a person's enrollment status is the latest row, and the application role could otherwise make anyone `ENROLLED`.
 
+### `EnrollmentProofing` and `EnrollmentEvidence` (constraint C1: append-only)
+
+The identity proofing behind an enrollment. `EnrollmentProofing` holds one row
+per session: the person, the recording agency, `presence`
+(`REMOTE_UNSUPERVISED`, `REMOTE_SUPERVISED`, `IN_PERSON`), a biometric's
+modality, quality score and liveness result when one was taken, and
+`derived_ial`, the assurance level `polaris_web/proofing.py` derives from the
+evidence. `EnrollmentEvidence` holds one row per piece of evidence: its type,
+strength, validation and verification methods, the name of the document's
+issuer, and whether it was validated and verified. Neither table has a column
+for a document number, a scan or a biometric template. Two CHECK constraints
+bound the session: a biometric is recorded whole (`biometric_recorded_whole`),
+and IAL3 needs a supervised or in-person session with liveness passed
+(`ial3_needs_session_and_biometric`). The application role holds `SELECT` only.
+
+### `RefereeVouching` (constraint C1: append-only)
+
+A referee's vouching for an applicant who cannot present the usual evidence:
+the proofing session it belongs to, the referee, the applicant, an optional
+co-signer, the relationship (a closed list), and the referee's and the vouched
+level. CHECK constraints hold that the referee is at IAL2 or IAL3, that the
+three are different people, that a referee does not vouch above their own level,
+and that a vouching never reaches IAL3. `trg_vouching_rules` (BEFORE INSERT)
+holds the referee's level to their latest proofing, requires a co-signer to be
+proofed at IAL2 or above, and requires a co-signer once the referee has vouched
+25 times in 30 days. Nothing here reaches `IdentityToken`. The application role
+holds `SELECT` only.
+
+### `EnrollmentCode`
+
+A code sent to an applicant to show they control a channel (`POSTAL`, `SMS`,
+`EMAIL`, `IN_PERSON_HANDOVER`). The row holds the code's SHA-256, never the
+code or the address it went to, with its issuance, expiry (at most 30 days),
+redemption, attempts (at most 5) and the proofing session it was redeemed in
+(`proofing_id`). A CHECK (`a_redeemed_code_names_its_proofing`) holds that a
+redeemed code names its session and no other code does. Live state, not an audit table:
+`trg_enrollment_code_one_way_door` lets a code be redeemed once and never lets the
+attempt count fall. The application role cannot delete a row.
+
 ### `RecoveryRequest`
 
 Two-phase out-of-band recovery ceremony for catastrophic token loss
-(PDF §9.1). Four CHECK constraints encode the mechanism: cool-down ≥
+(PDF §9.1). Five CHECK constraints encode the mechanism: cool-down ≥
 48h (`cooldown_window_minimum`), three OOB channels required for
 APPROVED (`approved_requires_three_channels`), decided_at after
 cool-down (`approved_after_cooldown`), approver ≠ requester
-(`approver_differs_from_requester`). The partial unique index
+(`approver_differs_from_requester`), witness ≠ requester or approver
+(`witness_differs_from_parties`). The partial unique index
 `uq_one_pending_recovery_per_individual` (in `02_indexes.sql`)
 enforces at most one PENDING per individual at a time.
+
+`trg_recovery_request_immutable` (BEFORE UPDATE OR DELETE) refuses a
+DELETE, keeps the request's own fields fixed, admits the out-of-band
+channels only while the request is PENDING, lets `status` leave PENDING
+once, and lets the decision be written once.
 
 Implements PDF §9.1; the third leg of the *"schema doesn't
 weaponize itself against the holder"* triad alongside R11-4 (entry)
@@ -934,8 +1074,8 @@ as the deprecated-history accumulates indefinitely.
 
 Implements PDF §9.4 multi-signature transitional state. Closes the
 cryptographic-diversity leg of the issuer-trust-concentration triad
-(alongside R11-6 = constitutional limits ✅ and M2-8 = federation,
-open). See `docs/design/multi-sig-migration.md` for the adversary
+(alongside R11-6 = constitutional limits and M2-8 = federation). See
+`docs/design/multi-sig-migration.md` for the adversary
 walk and the verification consistency model.
 
 ---
@@ -956,7 +1096,9 @@ Controls which contexts a token is permitted in: a context's ZK epoch
 snapshots only its permitted tokens, `/api/v1/auth/authorize` signs only a
 permitted context, and the operator's verification form records a
 `SUCCESS` only in one (a presentation outside them is `UNAUTHORIZED`).
-`permission_level` is recorded and shown; no rule reads it.
+`permission_level` is a recorded value, CHECKed to `READ`, `VERIFY` or
+`FULL`: it is written at issuance and shown on the credential's page, and
+no rule reads it.
 
 ---
 
@@ -1023,6 +1165,7 @@ CHECK (cutoff_source IN ('FLAG','POLICY'))     -- cutoff_source_known
 CHECK (archive_sha256 ~ '^[0-9a-fA-F]{64}$')   -- archive_sha256_is_hex
 CHECK (cutoff_timestamp <= now())              -- cutoff_in_past
 CHECK (rows_purged_total >= 0)                 -- rows_purged_total_nonneg
+CHECK (each per-class cutoff, when set, <= now())  -- per_class_cutoffs_in_past
 ```
 
 **Append-only at full strictness (G30).** The trigger
@@ -1089,9 +1232,9 @@ A single decision is recorded through `uc_set_retention_policy` (1.0.0-rc.45), `
 
 ## Stored procedures (`05_procedures.sql`)
 
-The state-changing operations of the system. Each maps to a use case.
-Each sets the `polaris.*` GUCs before its UPDATE so the audit trigger
-captures the actor and reason.
+The state-changing operations of the system. A procedure that changes
+`IdentityToken.status` sets the `polaris.*` settings first, so the audit
+trigger records the actor and the reason.
 
 See `API.md` for the use case → procedure mapping.
 
@@ -1105,22 +1248,53 @@ so operators don't go looking for the wrong shape.
 
 - **Biometric enrollment** is *not* a separate table. The
   binding *type* (FINGERPRINT, FACE, IRIS) lives as a column on
-  the relevant token / device-binding rows; the template itself
+  `IdentityToken`, and a proofing session's modality, quality score
+  and liveness result on `EnrollmentProofing`; the template itself
   never enters Polaris (lives on-device). See
   `docs/operator/PRIVACY.md` § "About holders (Individuals)".
 - **Operator-lockout state** is *not* a separate table. The
   brute-force-defense counters live as columns on `AppUser`
-  (`failed_login_count`, `locked_until`). Cleared on successful
-  auth or admin reset.
-- **Per-issuance provenance** is recorded via
-  `TokenLifecycleEvent` (with `event_type = 'ISSUED'`) plus
-  `IdentityToken.issuing_agency_id` + `algorithm_id`. There is
-  no separate issuance-record table; the lifecycle stream is
-  authoritative for birth context.
+  (`failed_login_count`, `last_failed_login_at`, `locked_until`). A
+  successful sign-in clears them; an admin reset clears the count and
+  the lock.
+- **Per-issuance provenance** is `IdentityToken.issuing_agency_id`,
+  `algorithm_id` and `issued_date`. Until the retention purge, the
+  lifecycle stream records the birth too: `ISSUED` for a credential issued
+  singly or in a batch, and an activation tagged
+  `RECOVERY_ISSUED [RECOVERY:<id>]` for one issued by a recovery. There is
+  no separate issuance-record table.
 - **Substrate dependencies** (M2-3 / v8.5) live in the
   `SystemDependency` **view** (not table), defined in
   `polaris_sql/13_substrate.sql`. Queryable via `SELECT * FROM
   SystemDependency`; mirrors `docs/design/substrate.md`.
+
+---
+
+## Athena tables (`16_athena.sql`)
+
+Reference rows behind the `/athena` page. They describe the constraints and
+enforce nothing. The schema owner writes them, by loading or object-syncing
+`16_athena.sql`; the application role holds `SELECT` only. No personal data.
+
+### `athena_constitutional_rule`
+
+One row for each of C1 to C10 and one for the Vocation: `rule_code` (the
+primary key), `title`, `statement`, `kind` (`CONSTRAINT` or `VOCATION`),
+`layer` (the tier `MISSION.md` gives the rule) and `source_ref` (where the
+rule is written).
+
+### `athena_rule_enforcement`
+
+The mechanisms each rule names: `rule_code` (a foreign key to
+`athena_constitutional_rule`), `mechanism_kind` (`TRIGGER`, `INDEX`,
+`CHECK_CONSTRAINT`, `CHECK_FUNCTION` or `PROCEDURE`), `mechanism_name` and an
+optional `note`. The first three are the primary key.
+`check_athena_rule_enforcement_resolves` fails when a name is not in the tree.
+
+### `athena_key_custody`
+
+The signing-key custody drivers: `driver` (the primary key: `file`, `pkcs11`
+or `awskms`), `label`, `is_hardware` and `source_ref`. No key material.
 
 ---
 
@@ -1139,11 +1313,12 @@ not counted among the audit-of-record surfaces.
 
 ## Migration policy
 
-There are no `up`/`down` migration scripts yet (BACKLOG schema
-section). Schema reload is via `polaris_sql/00_load_all.sql` which
-runs `DROP TABLE … CASCADE` and reloads from scratch: destructive.
-Production deployments that need non-destructive migrations should
-introduce versioned migrations (Alembic-style) before going live.
+Each schema change is an `.up.sql` and `.down.sql` pair in
+`polaris_sql/migrations/`, applied by `scripts/polaris-migrate.sh` and recorded
+in `schema_version`
+([OPERATIONS.md](../operator/OPERATIONS.md#schema-migrations)). A fresh load is
+`polaris_sql/00_load_all.sql`, which runs `DROP TABLE … CASCADE` and reloads
+from scratch: destructive.
 
 The test database (`polaris_test`) is reloaded fresh on every test
-run via `_test_reload_sample_data()`.
+run via `reload_sample_data()` (`polaris_web/test_app.py`).

@@ -27,8 +27,8 @@ check that always passes is indistinguishable from no check at all.
 
 ## The constitution, and what enforces it here
 
-The ten constraints live in [MISSION.md](../MISSION.md); the database is where
-they are enforced. These checks assert that the enforcement is still present.
+The ten constraints live in [MISSION.md](../MISSION.md), whose table says where
+each one is enforced. These checks assert that the enforcement is still present.
 
 | Constraint | Check |
 |---|---|

@@ -124,8 +124,9 @@ The two-witness claim is about implementation divergence on the statement.
 
 ## Bottom line for an operator
 
-The constitutional invariants, C1 to C10, are enforced in PostgreSQL and are
-not what this ledger is about. This is only the optional ZK layer. Its
+The constraints C1 to C10 are enforced where [MISSION.md](../../MISSION.md)
+places each one and are not what this ledger is about. This is only the
+optional ZK layer. Its
 membership proof is transparent-setup and hash-based, and an independent
 second witness re-establishes the statement it proves (membership and
 binding).

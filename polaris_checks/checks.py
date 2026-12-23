@@ -25384,7 +25384,7 @@ def check_accessibility(root: pathlib.Path) -> list[Finding]:
     """Every operator surface is audited, with an engine that has the rules it claims (P6.5).
 
     An identity system a person cannot operate is one that excludes them from identity. That
-    is the same failure as the trusted-referee gap in the 800-63 mapping, at a different layer,
+    is the exclusion a trusted referee exists to prevent at enrollment, at a different layer,
     and it lands on the same people.
 
     THE ENGINE MUST HAVE THE RULES IT CLAIMS. The convenient Python wrapper bundles axe 4.4.3,
@@ -25534,7 +25534,7 @@ _GATE_PASS_PINS = {
               ("check:upgrade_drilled", "check:helm_upgrade_migrates")),
     "OP-19": ('An upgrade from the previous release is drilled',
               ("drill:scripts/polaris-upgrade-drill.sh", "drill:scripts/polaris-helm-upgrade-drill.sh")),
-    "OP-20": ('The data-integrity rules (C1 to C10) are enforced in the schema and mutation-tested',
+    "OP-20": ('The data-integrity rules (C1 to C10) are enforced where MISSION.md places each one and mutation-tested',
               ("check:aor_append_only_triggers", "drill:scripts/polaris-constraint-mutation-drill.py")),
     "OP-21": ('Two independent ML-DSA implementations agree at issuance',
               ("check:pqc_second_witness",)),

@@ -354,8 +354,9 @@ catastrophic. The complement is the early-warning system.
 
 ## How this gets used
 
-The constraints themselves are enforced at the database level
-(triggers, partial unique indexes, CHECK constraints) and checked
+The constraints themselves are enforced where `MISSION.md` places
+each one: C1, C2, C3, C7 and C10 in the schema, the others in the
+application, a response header or the threaded tests. All are checked
 in CI by `polaris_checks/` (one `check_*(repo_root)` function per
 constraint, run via `python3 -m polaris_checks.run`). This document
 is the mapping that explains WHY each constraint sits where it does

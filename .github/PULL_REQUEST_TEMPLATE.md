@@ -12,7 +12,7 @@
 
 ## Constraints
 
-<!-- Which of C1 to C10 this touches and how each stays enforced at the database level, or "none". -->
+<!-- Which of C1 to C10 this touches and how each stays enforced where MISSION.md places it, or "none". -->
 
 ## Test discipline
 
