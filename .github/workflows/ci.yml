@@ -4171,6 +4171,11 @@ jobs:
       # its tests stay true as the verifier moves under it.
       - name: The access gate (lab/strategy/007) — a presentation in, an OIDC ID token out
         run: python -m unittest lab/strategy/007/test_gate.py
+      # lab/strategy/030: a photo in another issuer's credential, asked for in a request of its own and
+      # drawn under a rule, against this package's verifier. Lab code, run here for the same reason. Its
+      # last test removes each rule in a copy and requires the rule's own test to fail.
+      - name: The holder's photo (lab/strategy/030), asked for separately and drawn under a rule
+        run: python -m unittest lab/strategy/030/test_030.py
       # lab/interop/eudi-dev/capture: one presentation the eudi-dev wallet built, kept as files
       # with the clock frozen at the capture. Verified offline against this package, with a
       # flipped byte in each signature refused.
