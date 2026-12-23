@@ -72,6 +72,9 @@ that trusts authority V), the decision is:
              AND V's manifest is authentic and fresh and trusted
              AND V's manifest attests to the credential's signing key in the presented context
 
+With the relying party's trust list, a compromised issuer key refuses and a compromised key
+vouches for nobody (WIRE-SPEC section 4, rule 4).
+
 So trust flows exactly along the attestation edges the manifests publish, never a
 transitive closure, and the whole decision is made against published keys with no
 issuer contact.

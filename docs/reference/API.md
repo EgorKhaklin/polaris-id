@@ -974,11 +974,15 @@ envelope's signed time and logged. No body is ever persisted. Verified offline w
 -- its own and its federated peers' -- with `status` (`active` / `retired` / `compromised`) and
 the instants each took effect, from the append-only key register; signed by the publishing
 authority, which must list itself active. A verifier decides a key's status at an instant with
-`key_status_at`; given a trust list, `verify_cross_authority` rejects a credential under a
-compromised issuer key and `verify_signed_document` requires the signer key active at the
-evidence's instant per the list. Recorded with the CLI's `key-register`, `key-retire`,
-`key-compromise`. Specified in [trust-lifecycle.md](../design/trust-lifecycle.md); wire spec
-section 3.15.
+`key_status_at`; given a trust list, every form of the foreign-credential decision
+(`verify_cross_authority`, `verify_cross_authority_via_bundle`, `verify_cross_authority_zk`, and
+the same decision in both SDKs) refuses a credential whose issuer key is compromised, or that is
+vouched for only with a compromised key, and reports what the list knew of both keys
+(`key_status`, `voucher_key_status`); `verify_signed_document` requires the signer key active at the
+evidence's instant per the list, as the agency with the signer's name uses it. A key several agencies
+sign with is carried once for each.
+Recorded with the CLI's `key-register`, `key-retire`, `key-compromise`. Specified in [trust-lifecycle.md](../design/trust-lifecycle.md); wire spec
+sections 3.12, 3.19 and 4.
 
 ### `GET /api/v1/registry/<agency_id>`
 

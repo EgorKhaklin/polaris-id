@@ -59,6 +59,21 @@ the trust list; `anchor_timestamp: true` at signing anchors the embedded timesta
 `require_anchored` it needs `timestamp_log_key`, the key that signs the log's heads: with none,
 nothing is anchored. See [timestamp-transparency.md](timestamp-transparency.md).
 
+A trust list may carry one key for several agencies, and it is read for each key as the agency
+that signed with it uses it. A compromise recorded for any agency counts, because it is a fact
+about the key. A retirement counts for the agency whose entry records it: a document an agency
+signed after it retired the key is not valid long term, though another agency still signs with
+that key, and the retirement does not touch what the other agency signs. An entry is an agency's
+own when it has exactly the name the document, or the timestamp, gives; the number beside the name
+does not decide, because every instance numbers its agencies itself. When no entry has that name,
+as for the older documents of an agency that was renamed since, the key counts as active only if
+no entry gives it as retired. The verdict says the word that decided: for a key its signer retired
+and another agency still uses, `signer_key_status_per_trust_list` (and `key_status_per_trust_list`
+of a timestamp) is `retired`, where `key_status_at`, which asks about the key and not about one
+agency's use of it, answers `active`. A list that is not authentic, fresh, signed by one of the verifier's trusted anchors and
+readable in every entry decides nothing: the document is not valid long term, the words are empty,
+and the note says why. The rule is WIRE-SPEC section 3.12.
+
 ## What runs
 
 `scripts/polaris-document-signing-drill.py` (the `pqc-real` CI job) signs a document under a

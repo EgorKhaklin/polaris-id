@@ -740,6 +740,81 @@ class TheKeyStatusDefaultSaysUnknownTests(unittest.TestCase):
                                                  "2026-09-17T00:00:00Z"), "unknown",
                                  "an out-of-vocabulary status must not read as usable")
 
+    def test_every_entry_that_carries_the_key_is_read(self):
+        """A key several agencies sign with is carried once for each of them, and the order of the
+        entries decides nothing."""
+        at = "2026-09-17T00:00:00Z"
+        entry = {"compromised": {"status": "compromised"}, "unknown": {"status": "suspended"},
+                 "active": {"status": "active"}, "retired": {"status": "retired"},
+                 None: {"status": "active", "registered_at": "2027-01-01T00:00:00Z"}}
+        order = list(entry)             # the first of these that either entry gives is the answer
+        for i, one in enumerate(order):
+            for j, other in enumerate(order):
+                with self.subTest(first=one, second=other):
+                    tl = {"keys": [dict(entry[one], public_key_hex=self.KEY),
+                                   {"public_key_hex": "cd" * 32, "status": "compromised"},
+                                   dict(entry[other], public_key_hex=self.KEY.upper())]}
+                    self.assertEqual(V.key_status_at(tl, self.KEY, at), order[min(i, j)])
+
+    def test_the_instants_decide_whatever_the_status_word(self):
+        before, at, after = ("2026-09-%d" % d + "T00:00:00Z" for d in (16, 17, 18))
+        for status in ("active", "retired", "compromised"):
+            entry = {"public_key_hex": self.KEY, "status": status, "registered_at": at, "retired_at": None,
+                     "compromised_at": before}
+            with self.subTest(status=status, instant="between the compromise and the registration"):
+                self.assertEqual(V.key_status_at({"keys": [entry]}, self.KEY, before), "compromised")
+            entry = dict(entry, registered_at=before, retired_at=at, compromised_at=after)
+            for instant, word in ((before, "active"), (at, "retired"), (after, "compromised")):
+                with self.subTest(status=status, instant=instant):
+                    self.assertEqual(V.key_status_at({"keys": [entry]}, self.KEY, instant), word)
+
+    def test_an_instant_that_cannot_be_read_counts_against_the_key(self):
+        """WIRE-SPEC 3.19: a retirement stated at an instant nobody can read has happened, and a
+        registration stated so has not. A compromise and an unknown word are asked first. Null is no
+        instant at all; an empty string is one that cannot be read."""
+        early, late, at = "2026-08-01T00:00:00Z", "2027-01-01T00:00:00Z", "2026-09-17T00:00:00Z"
+        for bad in ("soon", "", "2026-02-31T00:00:00Z", 5, False, ["2026-08-01"]):
+            for entry, word in (
+                    ({"retired_at": bad}, "retired"),
+                    ({"retired_at": bad, "registered_at": early}, "retired"),
+                    ({"retired_at": bad, "registered_at": late}, None),
+                    ({"retired_at": bad, "compromised_at": late}, "retired"),
+                    ({"registered_at": bad}, None),
+                    ({"registered_at": bad, "retired_at": late}, None),
+                    ({"registered_at": bad, "retired_at": early}, "retired"),
+                    ({"registered_at": bad, "retired_at": bad}, "retired"),
+                    ({"registered_at": bad, "status": "retired"}, "retired"),
+                    ({"registered_at": bad, "status": "retired", "retired_at": late}, None),
+                    ({"registered_at": bad, "compromised_at": early}, "compromised"),
+                    ({"registered_at": bad, "compromised_at": late}, None),
+                    ({"registered_at": bad, "status": "compromised"}, "compromised"),
+                    ({"registered_at": bad, "status": "suspended"}, "unknown"),
+                    ({"compromised_at": bad}, "compromised"),
+                    ({"compromised_at": bad, "registered_at": late}, "compromised")):
+                with self.subTest(unreadable=repr(bad), entry={k: v for k, v in entry.items() if v is not bad}):
+                    tl = {"keys": [{"public_key_hex": self.KEY, "status": "active", **entry}]}
+                    self.assertEqual(V.key_status_at(tl, self.KEY, at), word)
+        for entry in ({}, {"registered_at": None}, {"registered_at": None, "retired_at": None, "compromised_at": None}):
+            with self.subTest(null=entry):
+                tl = {"keys": [{"public_key_hex": self.KEY, "status": "active", **entry}]}
+                self.assertEqual(V.key_status_at(tl, self.KEY, at), "active", "null is absent, not unreadable")
+
+    def test_an_instant_written_without_an_offset_is_utc(self):
+        """An instance writes the instants of a listed key without one (WIRE-SPEC 2.2)."""
+        tl = {"keys": [{"public_key_hex": self.KEY, "status": "retired", "registered_at": "2026-09-17T09:30:00",
+                        "retired_at": "2026-09-17T09:30:01.250000", "compromised_at": None}]}
+        for at, word in (("2026-09-17T09:29:59Z", None), ("2026-09-17T09:30:00Z", "active"),
+                         ("2026-09-17T09:30:01Z", "active"), ("2026-09-17T09:30:02Z", "retired")):
+            with self.subTest(at):
+                self.assertEqual(V.key_status_at(tl, self.KEY, at), word)
+
+    def test_an_instant_with_no_time_zone_is_utc_and_an_unreadable_one_answers_none(self):
+        import datetime
+        tl = {"keys": [{"public_key_hex": self.KEY, "status": "compromised", "compromised_at": "2026-09-17T00:00:00Z"}]}
+        self.assertEqual(V.key_status_at(tl, self.KEY, datetime.datetime(2026, 9, 17)), "compromised")
+        self.assertEqual(V.key_status_at(tl, self.KEY, datetime.datetime(2026, 9, 16, 23, 59)), "active")
+        self.assertIsNone(V.key_status_at(tl, self.KEY, "not a time"))
+
 
 class TheCborDecoderIsBoundedTests(unittest.TestCase):
     """996 nested arrays, 997 bytes of input, raised RecursionError out of `verify_mdoc`,

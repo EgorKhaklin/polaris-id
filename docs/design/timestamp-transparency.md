@@ -45,7 +45,8 @@ risk, stated), and one that requires an anchor refuses it. The thief forges an a
 inclusion is self-consistent, but no trusted witness cosigned the head, so the witnessed policy
 refuses it, and the fake head is a caught split view. The trust list refuses a forgery dated
 after the compromise by the authority-key rule alone; one dated before is caught only by the
-anchor. Two independent authorities meet a quorum of two, one does not, and two timestamps from
+anchor. The same list, from a publisher the verifier does not trust, gives no long-term validity.
+Two independent authorities meet a quorum of two, one does not, and two timestamps from
 the same authority count once. The two-instance drill anchors over HTTP and shows the unanchored
 request leaving no row.
 

@@ -13348,6 +13348,7 @@ def test_wire_spec_check_discriminates(tmp_path):
 
 def test_trust_lifecycle_check_discriminates(tmp_path):
     # v9.328 (P8.7b): the trust-service lifecycle; each perturbation removes one leg.
+    import json
     APP = ("@app.route('/api/v1/trust-list/<int:agency_id>')\ndef api_v1_trust_list(agency_id):\n"
            "    _trust_list_statement(body)  polaris-trust-list/1 ; AuthorityKeyCurrent\n"
            "    'anchors': [{'status': k['status']} for k in _authority_keys(agency_id, ag['signing_public_key_hex'])]\n"
@@ -13356,8 +13357,41 @@ def test_trust_lifecycle_check_discriminates(tmp_path):
     VER = ("import json\ndef _trust_list_canonical(t): return b''\ndef verify_trust_list(t, **k): return {}\n"
            "def key_status_at(t, k, i=None): return None\n"
            "def registry_key_status(r, k): return None\n"
-           "def verify_cross_authority(p, c, m, trust_list=None): return ['listed COMPROMISED']\n"
+           "def verify_cross_authority(p, c, m, trust_list=None):\n"
+           "    listed = _ListedKeys(trust_list)\n"
+           "    issuer, voucher_key_status = listed.status(p), listed.voucher(m)\n"
+           "    return listed.refusal(issuer, voucher_key_status) or 'vouches for this issuer is listed COMPROMISED'\n"
+           "def verify_cross_authority_via_bundle(p, c, m, b, trust_list=None):\n"
+           "    return verify_cross_authority(p, c, m, trust_list=trust_list)\n"
+           "def verify_cross_authority_zk(z, e, c, m, trust_list=None):\n"
+           "    listed = _ListedKeys(trust_list)\n"
+           "    return listed.refusal(listed.status(e), listed.voucher(m))\n"
            "def verify_signed_document(d, trust_list=None): return {'signer_key_status_per_trust_list': None}\n")
+    SDK_PY = ('_F = {"polaris-trust-list/1": ["format"]}\ndef key_status_at(t, k, i=None): return None\n'
+              "def verify_cross_authority(p, c, m, trust_list=None):\n"
+              "    voucher_key_status = 'vouches for this issuer is listed COMPROMISED'\n")
+    SDK_TS = ('const F = {"polaris-trust-list/1": ["format"]};\nexport function keyStatusAt(t: any, k: any) { return null; }\n'
+              "export function verifyCrossAuthority(p: any, c: any, trustList?: any) {\n"
+              '  const voucherKeyStatus = "vouches for this issuer is listed COMPROMISED";\n}\n')
+    WIRE = ("polaris-trust-list/1\nthe\n   key of the authority that vouches for the issuer\n"
+            "Rule 4 holds in every form of the decision\n")
+    DRILL = ("COMPROMISE\nV.key_status_at(tl, k, t)\nV.verify_cross_authority(p)\nV.verify_cross_authority_via_bundle(p)\n"
+             "V.verify_cross_authority_zk(p)['voucher_key_status']\n")
+    FUZZ = 'V.verify_trust_list(o)\n"cross_authority+trust-list" "via_bundle+trust-list" "cross_authority_zk+trust-list"\n'
+
+    def cases(*outcomes, **named):
+        rows = [("case-%d" % n, o) for n, o in enumerate(outcomes)] + [
+            ("cross-authority-trust-list-" + n.replace("_", "-"), o) for n, o in named.items() if o]
+        return json.dumps({"cases": [{"artifact": "trust-list"}] + [
+            {"name": n, "artifact": "cross-authority-trust-list",
+             "expect": {"decision": d, "key_status": i, "voucher_key_status": v}} for n, (d, i, v) in rows]}, indent=2)
+    OUTCOMES = [("accept", "active", "active"), ("reject", "compromised", "active"), ("reject", "active", "compromised")]
+    NAMED = {"issuer_key_listed_twice": OUTCOMES[1], "issuer_key_listed_twice_reversed": OUTCOMES[1],
+             "voucher_key_listed_twice": OUTCOMES[2], "voucher_key_listed_twice_reversed": OUTCOMES[2],
+             "edge_signed_by_compromised_root": OUTCOMES[2], "manifest_signed_by_compromised_root": OUTCOMES[2],
+             "compromised_without_instant": OUTCOMES[1], "compromise_unreadable": OUTCOMES[1],
+             "key_in_upper_case": OUTCOMES[1], "retirement_unreadable": ("accept", "retired", "unlisted"),
+             "registration_unreadable": ("accept", "unlisted", "retired"), "instants_without_offset": OUTCOMES[0]}
     good = {
         'polaris_sql/01_schema.sql': "CREATE TABLE AuthorityKeyEvent (event VARCHAR(20) CONSTRAINT chk_authority_key_event CHECK (x));\n",
         'polaris_sql/03_view.sql': "CREATE OR REPLACE VIEW AuthorityKeyCurrent AS SELECT 1;\n",
@@ -13367,12 +13401,12 @@ def test_trust_lifecycle_check_discriminates(tmp_path):
         'packages/polaris-verify/polaris_verify_cli/verifier.py': VER,
         'polaris_cli/polaris.py': "'key-register' 'key-retire' 'key-compromise'\n",
         'polaris_web/test_canonical_equivalence.py': "flask_app._trust_list_statement\n",
-        'docs/reference/WIRE-SPEC.md': "polaris-trust-list/1\n",
-        'conformance/cases.json': '{"cases": [{"artifact": "trust-list"}]}\n',
-        'sdk/python/polaris_verify/__init__.py': '"polaris-trust-list/1": ["format"]\n',
-        'sdk/typescript/src/index.ts': '"polaris-trust-list/1": ["format"]\n',
-        'scripts/polaris-verifier-fuzz.py': "V.verify_trust_list(o)\n",
-        'scripts/polaris-trust-lifecycle-drill.py': "COMPROMISE\nV.key_status_at(tl, k, t)\n",
+        'docs/reference/WIRE-SPEC.md': WIRE,
+        'conformance/cases.json': cases(*OUTCOMES, **NAMED),
+        'sdk/python/polaris_verify/__init__.py': SDK_PY,
+        'sdk/typescript/src/index.ts': SDK_TS,
+        'scripts/polaris-verifier-fuzz.py': FUZZ,
+        'scripts/polaris-trust-lifecycle-drill.py': DRILL,
         '.github/workflows/ci.yml': '      - run: python scripts/polaris-trust-lifecycle-drill.py\n',
         'scripts/polaris-federation-instances-drill.py': "'/api/v1/trust-list/1'; 'INSERT INTO AuthorityKeyEvent'; V.verify_cross_authority(p, c, m, trust_list=tl)\n",
         'docs/reference/DATA-MODEL.md': "##`AuthorityKeyEvent`\n",
@@ -13402,6 +13436,59 @@ def test_trust_lifecycle_check_discriminates(tmp_path):
     assert checks.check_trust_lifecycle(tmp_path)[0].level == "FAIL", "must FAIL if compromise recovery is not drilled"
     write({'scripts/polaris-federation-instances-drill.py': "# no compromise across instances\n"})
     assert checks.check_trust_lifecycle(tmp_path)[0].level == "FAIL", "must FAIL if not proven across two instances"
+
+    # The list in every form of the decision, for both keys (WIRE-SPEC section 4, rule 4). Each
+    # perturbation leaves the rest of the fixture whole, so its own message must be the one given.
+    verifier = 'packages/polaris-verify/polaris_verify_cli/verifier.py'
+    py, ts = 'sdk/python/polaris_verify/__init__.py', 'sdk/typescript/src/index.ts'
+
+    def must_fail(overrides, message):
+        for rel, body in overrides.items():
+            assert body != good[rel], "the perturbation of %s changed nothing" % rel
+        write(overrides)
+        got = checks.check_trust_lifecycle(tmp_path)[0]
+        assert got.level == "FAIL" and message in got.message, \
+            "expected a FAIL naming %r, got %s: %s" % (message, got.level, got.message)
+
+    must_fail({verifier: VER.replace("m, b, trust_list=None", "m, b, other=None")},
+              "verify_cross_authority_via_bundle in polaris-verify takes no trust_list")
+    must_fail({verifier: VER.replace("e, c, m, trust_list=None", "e, c, m, other=None")},
+              "verify_cross_authority_zk in polaris-verify takes no trust_list")
+    must_fail({verifier: VER.replace("listed.status(p), listed.voucher(m)", "listed.status(p), None")},
+              "verify_cross_authority in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("listed.status(p), listed.voucher(m)", "listed.status(p), listed.status(m)")},
+              "verify_cross_authority in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("listed.status(p), listed.voucher(m)", "None, listed.voucher(m)")},
+              "verify_cross_authority in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("(p, c, m, trust_list=trust_list)", "(p, c, m, trust_list=None)")},
+              "verify_cross_authority_via_bundle in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("listed.refusal(listed.status(e), listed.voucher(m))", "(listed.status(e), listed.voucher(m))")},
+              "verify_cross_authority_zk in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("vouches for this issuer is", "is")}, "must refuse on the voucher's key")
+    must_fail({py: SDK_PY.replace("m, trust_list=None", "m")}, "the Python SDK's verify_cross_authority")
+    must_fail({py: SDK_PY.replace("def key_status_at", "def _key_status_at")}, "the Python SDK's verify_cross_authority")
+    must_fail({py: SDK_PY.replace("voucher_key_status", "status")}, "must refuse on the voucher's key")
+    must_fail({ts: SDK_TS.replace("trustList?: any", "other?: any")}, "the TypeScript SDK's verifyCrossAuthority")
+    must_fail({ts: SDK_TS.replace("export function keyStatusAt", "function keyStatusAt")}, "the TypeScript SDK's verifyCrossAuthority")
+    must_fail({ts: SDK_TS.replace("voucherKeyStatus", "status")}, "must refuse on the voucher's key")
+    # An answer no case expects any more, beside the named cases, which expect each of them too.
+    for outcome in OUTCOMES:
+        must_fail({'conformance/cases.json': cases(*[o for o in OUTCOMES if o != outcome], **NAMED)},
+                  "no other cross-authority-trust-list conformance case expects %s with the issuer's key %s and the voucher's %s" % outcome)
+    for name, outcome in NAMED.items():
+        message = "conformance case cross-authority-trust-list-%s must expect %s with the issuer's key %s and the voucher's %s" % (
+            (name.replace("_", "-"),) + outcome)
+        must_fail({'conformance/cases.json': cases(*OUTCOMES, **{**NAMED, name: None})}, message)
+        other = OUTCOMES[2] if outcome == OUTCOMES[0] else OUTCOMES[0]
+        must_fail({'conformance/cases.json': cases(*OUTCOMES, **{**NAMED, name: other})}, message)
+    must_fail({'scripts/polaris-trust-lifecycle-drill.py': DRILL.replace("_via_bundle(", "(")},
+              "through verify_cross_authority_via_bundle")
+    must_fail({'scripts/polaris-verifier-fuzz.py': FUZZ.replace("_zk+trust-list", "_zk")},
+              "hostile trust lists to verify_cross_authority_zk")
+    must_fail({'docs/reference/WIRE-SPEC.md': WIRE.replace("that vouches for the issuer", "")},
+              "the wire spec must state the trust list rule")
+    must_fail({'docs/reference/WIRE-SPEC.md': WIRE.replace("in every form", "in one form")},
+              "the wire spec must state the trust list rule")
 
 
 def test_wallet_presentation_check_discriminates(tmp_path):

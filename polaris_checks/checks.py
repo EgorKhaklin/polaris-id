@@ -19321,14 +19321,103 @@ def check_algorithm_agility(root: pathlib.Path) -> list[Finding]:
                "federation is drilled across two instances")
 
 
+#: The forms of the foreign-credential decision in the detached verifier (WIRE-SPEC section 4), each
+#: with the name the fuzzer gives it.
+_DECISION_FORMS = {"verify_cross_authority": "cross_authority",
+                   "verify_cross_authority_via_bundle": "via_bundle",
+                   "verify_cross_authority_zk": "cross_authority_zk"}
+
+#: Conformance cases that hold a verifier to the readings a first-match lookup of one signer misses:
+#: a key the list carries more than once, and both keys of an authority that signed its manifest with
+#: one root and the edge in it with another. After them, the cases that hold how one entry is read:
+#: a compromise with no instant or with one nobody can read, a key in upper case, a retirement and a
+#: registration nobody can read, and instants with no offset.
+_DECISION_CASES = {"cross-authority-trust-list-issuer-key-listed-twice": ("reject", "compromised", "active"),
+                   "cross-authority-trust-list-issuer-key-listed-twice-reversed": ("reject", "compromised", "active"),
+                   "cross-authority-trust-list-voucher-key-listed-twice": ("reject", "active", "compromised"),
+                   "cross-authority-trust-list-voucher-key-listed-twice-reversed": ("reject", "active", "compromised"),
+                   "cross-authority-trust-list-edge-signed-by-compromised-root": ("reject", "active", "compromised"),
+                   "cross-authority-trust-list-manifest-signed-by-compromised-root": ("reject", "active", "compromised"),
+                   "cross-authority-trust-list-compromised-without-instant": ("reject", "compromised", "active"),
+                   "cross-authority-trust-list-compromise-unreadable": ("reject", "compromised", "active"),
+                   "cross-authority-trust-list-key-in-upper-case": ("reject", "compromised", "active"),
+                   "cross-authority-trust-list-retirement-unreadable": ("accept", "retired", "unlisted"),
+                   "cross-authority-trust-list-registration-unreadable": ("accept", "unlisted", "retired"),
+                   "cross-authority-trust-list-instants-without-offset": ("accept", "active", "active")}
+
+
+def _trust_list_decision_gap(root: pathlib.Path) -> str | None:
+    """What WIRE-SPEC section 4, rule 4 is missing in the tree, or None: a relying party's trust list
+    is read for the issuer's key and for the voucher's in every form of the decision, by all three
+    verifiers, and the contract, the drill and the fuzzer each exercise it. A form counts as reading
+    the list when it asks the list for the issuer's key and for the voucher's and takes the list's
+    refusal, or hands the list to the form that does."""
+    sdk_rel, ts_rel = "sdk/python/polaris_verify/__init__.py", "sdk/typescript/src/index.ts"
+    try:
+        verifier = {n.name: n for n in ast.parse(_read_raw(root, _VERIFIER_REL)).body if isinstance(n, ast.FunctionDef)}
+        sdk = {n.name: n for n in ast.parse(_read_raw(root, sdk_rel)).body if isinstance(n, ast.FunctionDef)}
+    except SyntaxError as exc:
+        return "a verifier does not parse: %s" % exc
+
+    def takes_list(fn):
+        return fn is not None and "trust_list" in {a.arg for a in fn.args.args + fn.args.kwonlyargs}
+
+    for form in _DECISION_FORMS:
+        fn = verifier.get(form)
+        if not takes_list(fn):
+            return "%s in polaris-verify takes no trust_list" % form
+        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)]
+        asked = [c.func.attr for c in calls if isinstance(c.func, ast.Attribute)]
+        hands_on = any(isinstance(c.func, ast.Name) and c.func.id in _DECISION_FORMS and c.func.id != form
+                       and any(k.arg == "trust_list" and isinstance(k.value, ast.Name) and k.value.id == "trust_list"
+                               for k in c.keywords) for c in calls)
+        if not hands_on and not {"status", "voucher", "refusal"} <= set(asked):
+            return "%s in polaris-verify does not read the trust list for both keys" % form
+    if not takes_list(sdk.get("verify_cross_authority")) or "key_status_at" not in sdk:
+        return "the Python SDK's verify_cross_authority must take a trust_list, and the SDK export key_status_at"
+    ts = _read_raw(root, ts_rel)
+    decide = _ts_function(ts, "verifyCrossAuthority")
+    if decide is None or "trustList" not in decide[0] or "export function keyStatusAt" not in ts:
+        return "the TypeScript SDK's verifyCrossAuthority must take a trustList, and the SDK export keyStatusAt"
+    for rel, field in ((_VERIFIER_REL, "voucher_key_status"), (sdk_rel, "voucher_key_status"), (ts_rel, "voucherKeyStatus")):
+        source = _read_raw(root, rel)
+        if field not in source or "vouches for this issuer is listed COMPROMISED" not in source:
+            return "%s must refuse on the voucher's key and report %s" % (rel, field)
+    try:
+        cases = json.loads(_read_raw(root, "conformance/cases.json"))["cases"]
+    except (ValueError, KeyError, TypeError):
+        return "conformance/cases.json did not parse"
+    said = {c.get("name"): tuple(c.get("expect", {}).get(k) for k in ("decision", "key_status", "voucher_key_status"))
+            for c in cases if c.get("artifact") == "cross-authority-trust-list"}
+    for name, outcome in _DECISION_CASES.items():
+        if said.get(name) != outcome:
+            return "conformance case %s must expect %s with the issuer's key %s and the voucher's %s" % ((name,) + outcome)
+    answers = {outcome for name, outcome in said.items() if name not in _DECISION_CASES}
+    for outcome in (("accept", "active", "active"), ("reject", "compromised", "active"), ("reject", "active", "compromised")):
+        if outcome not in answers:
+            return "no other cross-authority-trust-list conformance case expects %s with the issuer's key %s and the voucher's %s" % outcome
+    drill = _read_raw(root, "scripts/polaris-trust-lifecycle-drill.py")
+    fuzz = _read_raw(root, "scripts/polaris-verifier-fuzz.py")
+    for form, fuzzed in _DECISION_FORMS.items():
+        if "V.%s(" % form not in drill or "voucher_key_status" not in drill:
+            return "the trust-lifecycle drill must drive both keys through %s" % form
+        if '"%s+trust-list"' % fuzzed not in fuzz:
+            return "the fuzzer must feed hostile trust lists to %s" % form
+    spec = " ".join(_read_raw(root, "docs/reference/WIRE-SPEC.md").split())
+    if ("the key of the authority that vouches for the issuer" not in spec
+            or "Rule 4 holds in every form of the decision" not in spec):
+        return "the wire spec must state the trust list rule for both keys and every form of the decision (section 4, rule 4)"
+    return None
+
+
 def check_trust_lifecycle(root: pathlib.Path) -> list[Finding]:
     """P8.7b: the trust-service lifecycle as one subsystem. Every authority key's life is an
     append-only event register (registered / retired / compromised, one-way, effective from an
     instant), derived into a current-status view; the federation manifest and the registry
     report REAL statuses from it; a signed trust list publishes it and must be signed by a key it
     lists as active for its publisher; a verifier decides a key's status AT AN INSTANT from the
-    list, so the cross-authority decision rejects a compromised issuer key and long-term
-    validation checks the signer key independently of the signer's own word; a compromise-
+    list, so every form of the cross-authority decision refuses on a compromised issuer key or
+    voucher key (_trust_list_decision_gap) and long-term validation checks the signer key independently of the signer's own word; a compromise-
     recovery drill proves it under real ML-DSA and across two instances."""
     schema = _read(root, "polaris_sql/01_schema.sql")
     if "CREATE TABLE AuthorityKeyEvent" not in schema or "chk_authority_key_event" not in schema:
@@ -19380,10 +19469,14 @@ def check_trust_lifecycle(root: pathlib.Path) -> list[Finding]:
         return _fail("trust_lifecycle", "the two-instance drill must record a compromise on one instance and see the other's decision flip over HTTP")
     if "AuthorityKeyEvent" not in _read(root, "docs/reference/DATA-MODEL.md"):
         return _fail("trust_lifecycle", "docs/reference/DATA-MODEL.md must document the key register")
+    gap = _trust_list_decision_gap(root)
+    if gap is not None:
+        return _fail("trust_lifecycle", gap)
     return _ok("trust_lifecycle",
                "the trust-service lifecycle is one subsystem: an append-only, one-way authority key register derived into "
                "current statuses, reported honestly by manifests and the registry, published as a signed trust list a "
-               "verifier decides key status AT AN INSTANT from, so a compromised issuer key rejects and long-term validity "
+               "verifier decides key status AT AN INSTANT from, so a compromised issuer key or voucher key refuses in "
+               "every form of the foreign-credential decision and in all three verifiers, and long-term validity "
                "is checked independently of the signer -- drilled under real ML-DSA and across two instances")
 
 

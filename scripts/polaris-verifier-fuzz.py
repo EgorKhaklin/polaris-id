@@ -555,6 +555,87 @@ def main():
             fails.append(("cross_authority_zk", label, "raised %s: %s" % (type(e).__name__, e)))
         cases += 1
 
+    # 7b. the relying party's trust list, in every form of the foreign-credential decision
+    #     (WIRE-SPEC section 4, rule 4), and in the Python SDK's. Everything else is genuine and
+    #     trusted, so the list alone decides: a genuine one accepts, and a list that is malformed,
+    #     altered, names a key that cannot be read, or gives either key a status that is not
+    #     "active" or "retired" in any entry refuses.
+    kp3 = pqc_signing.generate_keypair(algorithm=_FUZZ_ALG)
+    kf3 = os.path.join(tmp, "publisher.key.json")
+    with open(kf3, "w") as f:
+        json.dump(kp3, f)
+    roots = [kp2["public_key_hex"], kp3["public_key_hex"]]
+    voucher = _signed({
+        "format": "polaris-federation-manifest/1", "authority": {"agency_id": "B", "name": "Authority B"},
+        "anchors": [{"public_key_hex": kp2["public_key_hex"], "algorithm": _FUZZ_ALG, "status": "active"}],
+        "attestations": [{"attested_agency_id": "A", "attested_public_key_hex": key_hex, "context_id": 1,
+                          "valid_until": "2099-01-01"}],
+        "epoch": {"number": 1, "root_hex": "bb" * 16}, "revocation": {"as_of": _iso(now)},
+        "issued_at": _iso(now), "expires_at": _iso(now + timedelta(hours=24)), "algorithm": _FUZZ_ALG,
+    }, V._manifest_canonical, kf2)
+    checkpoint = g_checkpoint()
+
+    def fuzz_list(issuer="active", vouching="active", before=(), after=()):
+        """`before` and `after` are further entries, (key, status), under another agency."""
+        return _signed({
+            "format": "polaris-trust-list/1", "publisher": {"agency_id": 3, "name": "Publisher"},
+            "keys": [{"agency_id": n, "public_key_hex": k, "algorithm": _FUZZ_ALG, "status": st,
+                      "registered_at": _iso(now - timedelta(days=30)), "retired_at": None, "compromised_at": None}
+                     for n, k, st in ([(4, k, st) for k, st in before]
+                                      + [(1, key_hex, issuer), (2, kp2["public_key_hex"], vouching),
+                                         (3, kp3["public_key_hex"], "active")]
+                                      + [(4, k, st) for k, st in after])],
+            "issued_at": _iso(now), "expires_at": _iso(now + timedelta(hours=24)), "algorithm": _FUZZ_ALG,
+        }, V._trust_list_canonical, kf3)
+
+    # form -> did the list let the decision stand? No prover runs in the zero-knowledge form: its
+    # proof is never read, and issuer_trusted is what the list and the voucher left of the issuer.
+    guarded = [
+        ("cross_authority+trust-list",
+         lambda tl: V.verify_cross_authority(good_pack, 1, [voucher], trusted_anchors=roots, trust_list=tl),
+         lambda v: v["decision"] == "accept"),
+        ("via_bundle+trust-list",
+         lambda tl: V.verify_cross_authority_via_bundle(good_pack, 1, [voucher], good_bundle, trusted_anchors=roots,
+                                                        trust_list=tl),
+         lambda v: v["decision"] == "accept"),
+        ("cross_authority_zk+trust-list",
+         lambda tl: V.verify_cross_authority_zk({"public_inputs": {}}, checkpoint, 1, [voucher], trusted_anchors=roots,
+                                                min_anonymity_set=1, zk_binary="/nonexistent/polaris-zk", trust_list=tl),
+         lambda v: v["issuer_trusted"] is True),
+        ("sdk-python+trust-list",
+         lambda tl: sdk_py.verify_cross_authority(good_pack, 1, [voucher], trusted_anchors=roots, trust_list=tl),
+         lambda v: v.decision == "accept"),
+    ]
+    good_list = fuzz_list()
+    bad_lists = [("garbage:%r" % (b,), b) for b in ADVERSARIAL if b is not None]
+    bad_lists += [("sig-bitflip", {**good_list, "signature_hex": flip_hex_bit(good_list["signature_hex"])}),
+                  ("key-bitflip", {**good_list, "public_key_hex": flip_hex_bit(good_list["public_key_hex"])})]
+    for fld in ("format", "publisher", "keys", "issued_at", "expires_at", "algorithm"):
+        bad_lists += [("mutate:%s" % fld, {**good_list, fld: mutate_value(good_list[fld])}),
+                      ("drop:%s" % fld, {k: x for k, x in good_list.items() if k != fld})]
+        bad_lists += [("adv:%s" % fld, {**good_list, fld: b}) for b in ADVERSARIAL]
+    for word in ["compromised", "COMPROMISED", "suspended", "active ", True, 1] + ADVERSARIAL:
+        bad_lists += [("signed-status:issuer:%r" % (word,), fuzz_list(issuer=word)),
+                      ("signed-status:voucher:%r" % (word,), fuzz_list(vouching=word))]
+        # The same word in a second entry for a key that is active in its own.
+        for who, k in (("issuer", key_hex), ("voucher", kp2["public_key_hex"])):
+            bad_lists += [("signed-second-entry:%s:last:%r" % (who, word), fuzz_list(after=[(k, word)])),
+                          ("signed-second-entry:%s:first:%r" % (who, word), fuzz_list(before=[(k, word)]))]
+    for spelled in [" " + key_hex, key_hex + "\n", "0x" + key_hex, [key_hex]] + ADVERSARIAL:
+        if not isinstance(spelled, str) or not spelled or not set(spelled) <= set("0123456789abcdefABCDEF"):
+            bad_lists.append(("signed-key:%r" % (spelled if spelled in ADVERSARIAL else str(spelled)[:8],),
+                              fuzz_list(after=[(spelled, "compromised")])))
+    for form, decide, stands in guarded:
+        for label, tl in (("active", good_list), ("retired", fuzz_list("retired", "retired")),
+                          ("retired for another agency", fuzz_list(before=[(key_hex, "retired")]))):
+            accepted, crash = accepts(decide, stands, tl)
+            cases += 1
+            if not accepted:
+                fails.append((form, "genuine:%s" % label, crash or "a genuine list with both keys %s refused" % label))
+        for label, tl in bad_lists:
+            must_reject(form, label, decide, stands, tl)
+            cases += 1
+
     print("verifier fuzz: %d cases across %d signed types + 3 composed decisions (seed %d)"
           % (cases, len(specs), _SEED))
     if not fails:

@@ -621,7 +621,7 @@ paths:
       description: |
         Public; no auth (P8.7b). Each key with status (active/retired/compromised) and the instants
         each took effect, from the append-only key register; signed by the publishing authority, which
-        must list itself active. WIRE-SPEC 3.15.
+        must list itself active. WIRE-SPEC 3.19.
       parameters: [ { $ref: "#/components/parameters/AgencyId" } ]
       responses:
         "200":

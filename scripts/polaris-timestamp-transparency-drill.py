@@ -162,7 +162,8 @@ def main():
     ])
     forged_after = timestamp(TSA, material_digest, T_COMP + timedelta(days=1), nonce="deed-after")
     doc_forged_after = V.attach_ltv(doc, timestamp=forged_after, manifest=manifest(T_COMP + timedelta(days=1)))
-    per_list = dict(timestamp_anchors=TSA_ANCHORS, trust_list=tl_after)   # the list is judged authentic + fresh; signer trust stays the signer anchor
+    # The list counts only from a publisher this verifier trusts; the signer is an anchor of its own.
+    per_list = dict(timestamp_anchors=TSA_ANCHORS, trust_list=tl_after, trusted_anchors=[SIGNER["key_hex"], PUB["key_hex"]])
 
     # 5. the quorum alternative: two independent authorities, no retention anywhere
     ts_a, ts_b = timestamp(TSA, material_digest, T0, nonce="q-a"), timestamp(TSA2, material_digest, T0, nonce="q-b")
@@ -173,8 +174,10 @@ def main():
     BOTH = [TSA_KEY, TSA2["key_hex"]]
 
     def ltv(d, **kw):
-        return V.verify_signed_document(d, trusted_anchors=[SIGNER["key_hex"]], **kw)
+        return V.verify_signed_document(d, **{"trusted_anchors": [SIGNER["key_hex"]], **kw})
 
+    by_nobody = ltv(doc_anchored, require_anchored=True, trusted_witnesses=WIT, timestamp_log_key=TSA_KEY,
+                    **{**per_list, "trusted_anchors": [SIGNER["key_hex"]]})
     av_true = V.verify_timestamp_anchor(genuine, log_key=TSA_KEY, trusted_witnesses=WIT)
     checks = [
         ("a genuine ANCHORED timestamp: authentic, included in the authority's log, head witnessed",
@@ -200,6 +203,9 @@ def main():
           ltv(doc_forged, require_anchored=True, trusted_witnesses=WIT, timestamp_log_key=TSA_KEY, **per_list)["valid_long_term"]), (True, False)),
         ("the genuine anchored container passes every layer at once (trust list + anchored + witnessed)",
          ltv(doc_anchored, require_anchored=True, trusted_witnesses=WIT, timestamp_log_key=TSA_KEY, **per_list)["valid_long_term"], True),
+        ("... and the same list decides nothing when its publisher is not trusted: no key status, not valid, and the reason",
+         (by_nobody["valid_long_term"], by_nobody["ltv"]["signer_key_status_per_trust_list"],
+          "trust list is not authentic, fresh and trusted" in (by_nobody["note"] or "")), (False, None, True)),
         ("QUORUM (no retention): timestamps from TWO independent trusted authorities meet timestamp_quorum=2",
          (ltv(doc_two, timestamp_anchors=BOTH, timestamp_quorum=2)["valid_long_term"], ltv(doc_two, timestamp_anchors=BOTH, timestamp_quorum=2)["ltv"]["independent_timestamps"]), (True, 2)),
         ("... one authority does not meet a quorum of two", ltv(doc_one, timestamp_anchors=BOTH, timestamp_quorum=2)["valid_long_term"], False),

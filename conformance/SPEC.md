@@ -8,7 +8,7 @@ means (ROADMAP P3.5).
 The suite covers the **offline** checks over the protocol's signed artifacts, each
 specified normatively in [`docs/reference/WIRE-SPEC.md`](../docs/reference/WIRE-SPEC.md). It
 certifies the **authenticity** of the app-signed artifacts a relying party, a service or an
-auditor holds (27 artifact types, listed in `cases.json` and held to that file by
+auditor holds (28 artifact types, listed in `cases.json` and held to that file by
 `check_conformance_spec_counts_its_artifacts`, because this sentence said sixteen for eleven
 releases after the suite had grown past it); among them:
 
@@ -39,6 +39,9 @@ published case. A cross-authority case may set `require_signed_attestation: true
 party's option to refuse legacy (unsigned) edges; an adapter passes it through, and absent means
 false. The `cross-authority-require-signed-*` cases refuse a legacy edge under the option,
 accept a signed one under it, and accept the same legacy edge without it (1.0.0-rc.66).
+The same decision made with the relying party's trust list is an artifact of its own
+(`artifact: cross-authority-trust-list`, since 1.1.0; WIRE-SPEC section 4, rule 4), so a runner or
+a verifier that predates the rule answers that it does not know the artifact.
 Online authorization (a live call to
 `POST /api/v1/verify`, specified in [`docs/reference/API.md`](../docs/reference/API.md)) is
 the only check not in these offline vectors, because it depends on live issuer state.
@@ -89,6 +92,16 @@ key the case's expected verdict names; the verifier may report additional keys.
   "trusted_witnesses": ["<witness public key hex>", "..."],
   "threshold": 2 }
    -> { "anchored": true, "witnessed": true }
+
+{ "artifact": "cross-authority-trust-list",
+  "pack": { "...": "the foreign credential's polaris-authenticity-pack/1" },
+  "manifests": [ { "...": "the polaris-federation-manifest/1 objects this party holds" } ],
+  "trusted_anchors": ["<public key hex of an authority this party trusts>", "..."],
+  "trust_list": { "...": "the polaris-trust-list/1 this party holds" },
+  "context_id": 1,
+  "now": "2026-06-01T00:00:00Z" }
+   -> { "authentic": true, "decision": "accept", "via": { "...": "the authority that vouches" },
+        "key_status": "active", "voucher_key_status": "active" }
 
 { "artifact": "agent-grant-use",
   "grant": { "...": "a polaris-agent-grant/1" },
@@ -169,6 +182,24 @@ none past `authentic` for an object its signer did not sign:
   hashes canonical JSON, the receipt's fields hash the raw body.
 - `responder` (receipt): the receipt's signed `responder`, reported only for a genuine
   receipt; a forged receipt names nobody.
+
+For a foreign credential decided with a trust list (since 1.1.0) the verdict adds what the list
+knew of the two keys the decision rests on, on an accept as on a refusal:
+
+- `key_status` (the issuer's key) and `voucher_key_status` (the key of the authority that vouches):
+  `active`, `retired`, `compromised`, `unknown` for a status word outside the vocabulary, or
+  `unlisted` for a key the list does not carry at `now`. The voucher's key is the one that signed its
+  manifest and, where the attestation is signed, the one that signed the attestation too; for two
+  keys the word is the first that either has of `compromised`, `unknown`, `unlisted`, `retired`,
+  `active`. Every entry of the list that carries a key counts for it (WIRE-SPEC 3.19). Both fields
+  are `null` when the list is not usable: a list that is not authentic, fresh and signed by one of
+  `trusted_anchors`, or that has an entry whose key cannot be read, is a `reject`, never a decision
+  made without a list. Both are `null` for a credential that is not authentic, and
+  `voucher_key_status` is `null` when no authority vouched.
+- `decision`: `reject` when `key_status` is `compromised` or `unknown`. An attestation made with a
+  voucher's key that is either is passed over, and the decision rejects when no other one vouches.
+  `retired` and `unlisted` refuse nothing.
+- `via`: the authority that vouches, on an accept; a passed-over voucher is never named.
 
 For the timestamp anchor the verdict is:
 
@@ -326,6 +357,29 @@ so is a revocation feed whose signer wrote its count of one leaf as `1.0`
 (`revocation-feed-count-one-point-zero`, beside the same feed counted as 1). Before these cases
 both SDKs accepted both heads and the Python SDK the feed; the detached verifier refused all three.
 
+The trust list in the foreign-credential decision (`cross-authority-trust-list-*`, 1.1.0).
+Twenty-eight cases decide one credential, vouched for by two authorities, against lists that differ
+in one thing.
+The issuer's key compromised, the voucher's key compromised (for this issuer, and for one no list
+carries), a list altered after it was signed, past its window or signed by a stranger, and a status
+word outside the vocabulary on either key: each a `reject`. The controls accept: both keys active, a
+second authority that vouches in place of a compromised one, a key the list does not carry, a retired
+key. A credential whose signature does not verify is refused under the same usable list. One list
+dates both compromises ahead, and its three cases accept before the first, then refuse from each
+instant on. Four cases carry one key for two agencies, active for one and compromised for the other,
+for each of the two keys and in both orders: each a `reject`; beside them a key retired for one
+agency and active for the other is `active`. A compromise dated before the key's registration, one
+stated beside the status `active`, and an unknown word dated before the registration are each a
+`reject`, and so is a list with an entry whose key cannot be read. Three cases decide on an
+attestation signed under the vouching authority's second root, in a manifest its first root signed:
+accepted while the list gives both roots as active, refused when it gives either as compromised.
+Six more cases hold how one entry is read. The status `compromised` with no instant, a compromise
+whose instant cannot be read beside the status `active`, and an entry that writes the key in upper
+case are each a `reject`. A retirement whose instant cannot be read is `retired` from the key's
+registration on and `unlisted` before it. A registration that cannot be read leaves the key
+`unlisted`, or `retired` where the entry states a retirement that has passed. The sixth list writes
+its instants as an instance does: with no offset, which is UTC, and null where there is none.
+
 WIRE-SPEC rules (1.0.0-rc.69). Eleven cases pin three rules a read of every verifier requirement
 found split or unenforced. A revoked leaf and an epoch leaf are 64 hex digits (3.3, 3.16): a feed
 with a `null` leaf, rooted as Python spells it or as JavaScript does, was accepted by one language's
@@ -384,7 +438,7 @@ Status-assertion cases (`artifact: status-assertion`, verdict `{authentic, fresh
 ## Outside the contract
 
 Measured by `scripts/polaris-contract-reach-drill.py`, which runs every case and records which
-of the reference SDK's public functions execute: **the 307 cases enter 21 of the SDK's 24
+of the reference SDK's public functions execute: **the 341 cases enter 22 of the SDK's 25
 public functions.** Outside the contract: these three functions; an implementation provides
 them as it chooses.
 
@@ -401,7 +455,7 @@ runs it with collection disabled and requires that refusal.
 
 **The same gap, between the implementations.** Three verifiers here check these artifacts:
 the detached verifier a relying party installs, and the two reference SDKs. All three pass all
-307 cases, and a case constrains only the keys it names, so on every other key they could
+341 cases, and a case constrains only the keys it names, so on every other key they could
 differ and the suite would stay green. `scripts/polaris-sdk-agreement-drill.py` compares them
 to EACH OTHER, key for key, on every case, and CI runs it.
 
@@ -430,9 +484,9 @@ them**. The known ones stay visible rather than being buried in a count.
 
 **The same question on hostile input.** A presenter does not send published cases.
 `scripts/polaris-hostile-agreement-drill.py` takes every case, replaces each node of what a
-presenter supplies with a value of the wrong JSON type or deletes it (196,307 inputs from the
-307 cases, measured 2026-10-30), and has
-all three verifiers decide each one. It fails on a verifier that raises, on any disagreement
+presenter supplies, and of a trust list the relying party fetched, with a value of the wrong JSON
+type or deletes it (281,716 inputs from the 341 cases, measured 2026-12-23), and has all three
+verifiers decide each one. It fails on a verifier that raises, on any disagreement
 about the primary decision, and on any other disagreement that is not between two refusals or
 one of the conventions it names with its reason; `--prove-control` requires an inverted verdict
 to be caught. Its first run, 2026-09-30, found the disagreements the `1.0.0-rc.68` hostile-shape

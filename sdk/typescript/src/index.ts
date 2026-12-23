@@ -1022,6 +1022,12 @@ export type CrossAuthorityVerdict = {
   via?: unknown;
   reason?: string;
   attestationSigned?: boolean | null;
+  /** What the relying party's trust list says now of the issuer's key: "active", "retired",
+   * "compromised", "unknown" (a status word this verifier does not recognize) or "unlisted" (not
+   * carried at this instant). null with no list, or when the decision ended before it was read. */
+  keyStatus?: string | null;
+  /** The same, of the key of the authority that vouches for the issuer. */
+  voucherKeyStatus?: string | null;
 };
 
 export type HolderVerdict = {
@@ -1154,6 +1160,81 @@ export function verifyAttestation(att: any, attestingAgencyId?: number | null,
  * detached verifier reads them (WIRE-SPEC sections 3.1 and 3.3). */
 const MANIFEST_FORMAT = "polaris-federation-manifest/1";
 const REVOCATION_FEED_FORMAT = "polaris-revocation-feed/1";
+const TRUST_LIST_FORMAT = "polaris-trust-list/1";
+
+/** An instant a trust list states for a key, in epoch seconds, or null. One with no offset is UTC.
+ * Read as polaris-verify reads it, so the two answer alike on any list. */
+function listInstant(value: unknown): number | null {
+  if (typeof value !== "string" || value === "") return null;
+  return isoToEpoch(value.endsWith("Z") || value.includes("+") ? value : value + "Z");
+}
+
+/** A key's status is the first of these that any entry of the list gives it (WIRE-SPEC 3.19). One
+ * signing key may serve several agencies, and a list then carries it once for each: a compromise
+ * recorded for one of them is the key's, and one of them retiring it leaves it active for the
+ * others. */
+const KEY_STATUS_ORDER = ["compromised", "unknown", "active", "retired"];
+
+/** What one entry of a trust list gives its key at an instant, or null before it is registered. */
+function entryStatus(entry: any, at: number): string | null {
+  const registered = listInstant(entry.registered_at), retired = listInstant(entry.retired_at);
+  const compromised = listInstant(entry.compromised_at);
+  // The compromise first, and from its own instant whatever the status word and the registration
+  // say: a key can be stolen before the day it was to be used. One that is stated without an instant
+  // this verifier can read is a compromise at every instant.
+  const stated = entry.status === "compromised" || entry.compromised_at != null;
+  if (stated && (compromised === null || at >= compromised)) return "compromised";
+  if (!["active", "retired", "compromised"].includes(entry.status)) return "unknown";
+  if (registered !== null && at < registered) return null;
+  // A retirement stated without an instant this verifier can read has happened, and a registration
+  // stated so has not: the entry then gives its key as active at no instant.
+  const retires = entry.status === "retired" || entry.retired_at != null;
+  if (retires && (retired === null || at >= retired)) return "retired";
+  if (registered === null && entry.registered_at != null) return null;
+  return "active";
+}
+
+/** A key's status AT AN INSTANT per a trust list (WIRE-SPEC 3.19): "compromised" from its
+ * compromised_at, "retired" from its retired_at, "active" from its registration, and null when the
+ * list does not carry the key or the instant precedes its registration. A status outside that
+ * vocabulary is "unknown", never "active". An instant that is stated and cannot be read counts against
+ * the key; one with no offset is UTC. Every entry that carries the key is read: the first of
+ * "compromised", "unknown", "active" and "retired" that any of them gives is the answer. `instant`
+ * is an ISO-8601 string, or absent for the current time. The answer is worth what the list is:
+ * verify it first (verifySignedArtifact with your `anchors`), as verifyCrossAuthority does. */
+export function keyStatusAt(trustList: any, publicKeyHex: any, instant?: string | null): string | null {
+  const want = hexText(publicKeyHex);
+  const at = instant == null ? Date.now() / 1000 : isoToEpoch(instant);
+  if (want === null || at === null) return null;
+  const given = new Set((Array.isArray(trustList?.keys) ? trustList.keys : [])
+    .filter((k: any) => hexText(k?.public_key_hex) === want).map((k: any) => entryStatus(k, at)));
+  return KEY_STATUS_ORDER.find((word) => given.has(word)) ?? null;
+}
+
+/** A trust-list entry names its key as a non-empty string of hex digits (WIRE-SPEC 3.19). One that
+ * does not may be about any key, so what the list knows of a key cannot be read from it. */
+function namesItsKey(entry: any): boolean {
+  const key = entry?.public_key_hex;
+  return typeof key === "string" && key !== "" && HEX_DIGITS.test(key);
+}
+
+/** An authority may vouch with two of its keys, one under its manifest and one under the signed edge
+ * the manifest carries. The verdict has one word for the voucher: the first of these either has. */
+const LEAST_FAVORABLE_FIRST = ["compromised", "unknown", "unlisted", "retired", "active"];
+
+/** The words of a trust list that refuse a key (WIRE-SPEC section 4, rule 4), and why, for the
+ * issuer's key and for the key of the authority that vouches for the issuer. */
+const REFUSED_ISSUER_KEY = new Map<string | null, string>([
+  ["compromised", "the issuer key is listed COMPROMISED by a trusted trust list"],
+  ["unknown", "the trust list gives this issuer key a status this verifier does not recognize; " +
+    "refusing rather than assuming it is active"],
+]);
+const REFUSED_VOUCHER_KEY = new Map<string | null, string>([
+  ["compromised", "the key of the authority that vouches for this issuer is listed COMPROMISED " +
+    "by a trusted trust list"],
+  ["unknown", "the trust list gives the key of the authority that vouches for this issuer a " +
+    "status this verifier does not recognize; refusing rather than assuming it is active"],
+]);
 
 /** Decide a FOREIGN credential across authorities OFFLINE (P8.1, wire spec section 4). Accept
  * iff the authenticity pack is genuine, some federation manifest the relying party trusts
@@ -1161,24 +1242,57 @@ const REVOCATION_FEED_FORMAT = "polaris-revocation-feed/1";
  * the presented context (non-transitive), and -- if a revocation feed is supplied -- the
  * credential is not revoked (feed authentic, fresh, and bound to the issuer key). With no
  * `trustedAnchors` nothing is trusted: the decision is reject and `issuerTrusted` is null. No
- * network. */
+ * network.
+ *
+ * With a `trustList` (WIRE-SPEC section 4, rule 4) the list must be authentic, fresh and signed by
+ * one of `trustedAnchors`, or the decision is reject. It is then read now for the two keys the
+ * decision rests on. A credential whose issuer key it lists compromised is refused. A key it lists
+ * compromised vouches for nobody, whether it signed the manifest or the edge in it, so another edge
+ * or trusted manifest must. `keyStatus` and `voucherKeyStatus` say what the list knew of each, on an
+ * accept too. */
 export function verifyCrossAuthority(
   pack: any, contextId: any, manifests: any[], trustedAnchors?: string[] | null,
   revocationFeed?: any, now?: string | null, requireSignedAttestation: boolean = false,
+  trustList?: any,
 ): CrossAuthorityVerdict {
   const p = pack ?? {};
   if (!verifyAuthenticity(p).authentic) {
-    return { decision: "reject", authentic: false, issuerTrusted: false, reason: "credential is not authentic" };
+    return { decision: "reject", authentic: false, issuerTrusted: false, reason: "credential is not authentic",
+             keyStatus: null, voucherKeyStatus: null };
   }
   const tokenKey = hexText(p.public_key_hex);
+  if (typeof requireSignedAttestation === "object" && requireSignedAttestation !== null) {
+    // An object counts as true, so a trust list passed one place early would turn the option on and
+    // be read nowhere. JSON.parse gives `any`, which the type check lets through.
+    return { decision: "reject", authentic: true, issuerTrusted: null,
+             reason: "requireSignedAttestation is a yes or no and was given an object; the trust list is the last argument",
+             keyStatus: null, voucherKeyStatus: null };
+  }
   if (trustedAnchors == null) {
     // No root, no trusted authority. Every manifest is signed by a key it lists itself, so with no
     // anchor the relying party chose, an attacker's own manifest attesting the attacker's own
     // credential decided (2026-09-30). The detached verifier decides the same way.
     return { decision: "reject", authentic: true, issuerTrusted: null,
-             reason: "no trust anchors were given: a manifest vouches for nothing by itself" };
+             reason: "no trust anchors were given: a manifest vouches for nothing by itself",
+             keyStatus: null, voucherKeyStatus: null };
   }
   const trusted = new Set(trustedAnchors.map((t) => hexText(t)));
+  // A list that was given and cannot be used is never read as no list: it refuses below.
+  let listed: any = null;
+  let unusable: string | undefined;
+  if (trustList != null) {
+    const tv = verifySignedArtifact(trustList, now);
+    if (!(tv.authentic && tv.fresh && trustList.format === TRUST_LIST_FORMAT
+        && hexIn(trustList.public_key_hex, trusted))) {
+      unusable = "the supplied trust list is not authentic, fresh and trusted";
+    } else if (!trustList.keys.every(namesItsKey)) {
+      unusable = "the supplied trust list has an entry whose key cannot be read";
+    } else listed = trustList;
+  }
+  const statusOfKey = (key: any) => listed === null ? null : keyStatusAt(listed, key, now) ?? "unlisted";
+  const keyStatus = statusOfKey(tokenKey);
+  let voucherKeyStatus: string | null = null;
+  let refusedVoucher: string | null = null;
   let via: unknown = null;
   let signedEdge: boolean | null = null;
   // A manifest set that is not an array is no manifests, as in the detached verifier:
@@ -1202,6 +1316,14 @@ export function verifyCrossAuthority(
         // a missing one matched an edge from ANY context.
         const [admitted, signed] = edgeAdmits(att, mm, tokenKey, now);
         if (!admitted || (requireSignedAttestation && !signed)) continue;
+        // The voucher's keys: the one that signed the manifest and, for a signed edge, the one that
+        // signed the edge. A holder of either could have made it.
+        const words = [mm.public_key_hex, ...(signed ? [att.public_key_hex] : [])].map(statusOfKey);
+        voucherKeyStatus = LEAST_FAVORABLE_FIRST.find((word) => words.includes(word)) ?? null;
+        if (REFUSED_VOUCHER_KEY.has(voucherKeyStatus)) {
+          refusedVoucher ??= voucherKeyStatus;
+          continue; // a refused key vouches for nobody; another edge or manifest may
+        }
         signedEdge = signed;
         via = mm.authority;
         break;
@@ -1209,9 +1331,16 @@ export function verifyCrossAuthority(
     }
     if (via != null) break;
   }
-  if (via == null) {
+  if (via == null && refusedVoucher === null) {
     return { decision: "reject", authentic: true, issuerTrusted: false,
-             reason: "no trusted authority attests to this credential's issuer in this context" };
+             reason: "no trusted authority attests to this credential's issuer in this context",
+             keyStatus, voucherKeyStatus: null };
+  }
+  if (via == null) voucherKeyStatus = refusedVoucher;
+  const refusal = unusable ?? REFUSED_ISSUER_KEY.get(keyStatus) ?? REFUSED_VOUCHER_KEY.get(voucherKeyStatus);
+  if (refusal !== undefined) {
+    return { decision: "reject", authentic: true, issuerTrusted: false, via, reason: refusal,
+             attestationSigned: signedEdge, keyStatus, voucherKeyStatus };
   }
   if (revocationFeed != null) {
     const rf = revocationFeed ?? {};
@@ -1220,23 +1349,23 @@ export function verifyCrossAuthority(
     if (rf.format !== REVOCATION_FEED_FORMAT) {
       return { decision: "reject", authentic: true, issuerTrusted: true, via,
                reason: "the revocation feed is not a " + REVOCATION_FEED_FORMAT,
-               attestationSigned: signedEdge };
+               attestationSigned: signedEdge, keyStatus, voucherKeyStatus };
     }
     const rv = verifySignedArtifact(rf, now);
     const bound = tokenKey !== null && hexText(rf.public_key_hex) === tokenKey;
     if (!(rv.authentic && rv.fresh && bound)) {
       return { decision: "reject", authentic: true, issuerTrusted: true, via,
                reason: "the revocation feed is not authentic, fresh, and bound to the issuer key",
-               attestationSigned: signedEdge };
+               attestationSigned: signedEdge, keyStatus, voucherKeyStatus };
     }
     const leaf = bytesToHex(sha3_256(new TextEncoder().encode(String(p.token_value ?? ""))));
     const leaves = new Set((Array.isArray(rf.revoked_leaves) ? rf.revoked_leaves : []).map((x: any) => hexText(x)));
     if (leaves.has(leaf)) {
       return { decision: "reject", authentic: true, issuerTrusted: true, via, reason: "credential is revoked",
-               attestationSigned: signedEdge };
+               attestationSigned: signedEdge, keyStatus, voucherKeyStatus };
     }
   }
-  return { decision: "accept", authentic: true, issuerTrusted: true, via, attestationSigned: signedEdge };
+  return { decision: "accept", authentic: true, issuerTrusted: true, via, attestationSigned: signedEdge, keyStatus, voucherKeyStatus };
 }
 
 export type VerifierOptions = {

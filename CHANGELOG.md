@@ -11,6 +11,13 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Security
 
+- polaris-verify reads a relying party's trust list in every form of the foreign-credential decision (the credential, the credential with a status bundle, the zero-knowledge proof), and both SDKs in the one form they have, the credential: a credential whose issuer key the list gives as compromised is refused (WIRE-SPEC section 4, rule 4).
+- In those decisions a key the list gives as compromised vouches for nobody, whether it signed the manifest or the attestation in it; another authority the relying party trusts may vouch in its place.
+- Those decisions refuse on a trust list that is not authentic, fresh and signed by a trusted anchor, on one with an entry whose key cannot be read, and on a key whose status word is outside the vocabulary.
+- `key_status_at` in polaris-verify reads every entry of a trust list that carries the key, in whatever order they stand, and each entry's instants, whichever word of the vocabulary `status` carries beside them; an entry with any other word gives the key as `unknown` at every instant at which it does not give it as compromised (WIRE-SPEC 3.19).
+- polaris-verify and both SDKs count an instant of a listed key that is stated and cannot be read against the key: a compromise at every instant, a retirement from the registration on, and no registration (WIRE-SPEC 3.19).
+- polaris-verify `verify_signed_document`, given a trust list, judges the signer's key and each timestamp authority's key as that authority uses it: a compromise counts from any entry, a retirement from the entries with exactly that authority's name in whatever order they stand, and from any entry when none has it (WIRE-SPEC 3.12).
+- polaris-verify `verify_signed_document` gives no long-term validity on a trust list that is not authentic, fresh and signed by a trusted anchor, or that has an entry whose key cannot be read, and its note says why (WIRE-SPEC 3.12).
 - The package publishing tools use docutils 0.23.1, which fixes GHSA-c3cf-rq9c-2hg9 and GHSA-v94f-35v7-v735.
 - The release workflows install cosign 3.1.6, the release GHSA-8984-84r5-8mvx names as patched (`cosign verify` did not require an attestation with the predicate type `cosign sign` generates): each sigstore/cosign-installer step, still pinned to 881c63bd, passes `cosign-release: v3.1.6` (its default is 3.1.5). The verification instructions (docs/operator/VERIFY-RELEASE.md, the polaris-oid4vp image README) ask for cosign 3.1.6 or later.
 - The HA profile's etcd image (`polaris-etcd`) builds etcd 3.6.18, which fixes an RBAC authorization bypass: a request whose range_end was non-nil and zero-length was treated as an open-ended range, though the user was authorized for a single key (etcd-io/etcd#22867).
@@ -158,6 +165,10 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Added
 
+- polaris-verify `verify_cross_authority_via_bundle` and `verify_cross_authority_zk`, polaris-sdk-python `verify_cross_authority` and polaris-sdk-ts `verifyCrossAuthority` take the relying party's trust list, and `polaris-verify --zk-proof` takes it as `--trust-list FILE`.
+- The verdict of a foreign-credential decision in polaris-verify and both SDKs, and the `--zk-proof --json` output, has two more fields, `key_status` and `voucher_key_status` (`keyStatus` and `voucherKeyStatus` in polaris-sdk-ts): what the list knew of the issuer's key and of the voucher's. Both are null without a list.
+- polaris-sdk-python exports `key_status_at` and polaris-sdk-ts exports `keyStatusAt`: a key's status at an instant per a trust list.
+- The conformance suite has a `cross-authority-trust-list` artifact for the rule: thirty-four conformance cases hold the credential form to it.
 - The project site has a rights page that names its licenses and the source of every texture, and its footer links its 100% result in the Internet.nl website test.
 - docs/reference/dirm-sample/: a sample SP 800-63-4 Digital Identity Risk Management assessment for a fictional permit office that accepts wallet credentials through `polaris-oid4vp`, in the file format of NIST's DIRM tool, which imports it and produces its Digital Identity Acceptance Statement.
 - polaris-oid4vp, mdoc (experimental): an MSO's revocation status (ISO/IEC 18013-5 12.3.6) is read with `mdoc_status_resolver=mdoc_status.make_mdoc_resolver()` on `Verifier` and `verify_response`: a CWT status list or identifier list, fetched under its own media type and signed by a certificate under the IACA root the document signer chained to, refuses a revoked mdoc as `revoked`. An mdoc whose MSO names a list passes only on a checked, VALID, fresh status, and any other state is refused as `status_required`, with or without a resolver, on `Verifier`, `verify_response` and the age page alike; `require_status` also refuses an MSO that names none. A status element in neither shape is `malformed_status`.
@@ -274,6 +285,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - The polaris-oid4vp container image installs polaris-oid4vp 1.5.0 from PyPI, by hash (it installed 1.2.0), so its next tag is v1.5.0.
 - The OpenID4VP conformance drill (`scripts/polaris-oid4vp-conformance-drill.py`) runs fourteen modules of the HAIP verifier plan, adding present-credential-without-status, present-revoked-credential and wrong-vct, and reads the suite's status lists the way `serve --issuer-jwks FILE --status-same-key-prefix PREFIX` does (`--suite-ca CA.pem` for a suite on this machine), or with a resolver it labels HARNESS under `--harness-status`, which the weekly canary passes; an `--only` that selects no module exits 2; `ci.yml`, `lab/benchmark/README.md` and `lab/interop/README.md` give its counts (nine negative modules, five positive).
 - `check_public_claims_honest`, `check_duress_claims_are_aware` and `check_post_quantum_claims_are_agility` read docs/reference/INTEROP.md and docs/reference/SPEC-COMPLIANCE.md, the two docs pages that point at the certification.
+- docs/reference/WIRE-SPEC.md 2.2 says that an instant written with no offset is UTC, which is how polaris-verify and both SDKs read it.
 
 ## v1.0.0 — 2026-10-11 (an operator who is not the author runs the verifier)
 

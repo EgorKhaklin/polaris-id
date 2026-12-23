@@ -115,6 +115,33 @@ manifests carry such edges, and the verifier accepts one by default and reports
 `--require-signed-attestation` beside `--zk-proof`, or `require_signed_attestation=True` in
 `verify_cross_authority` and `verify_cross_authority_zk`.
 
+A credential of another authority rests on two keys: its issuer's, and the key of the authority
+that vouches for the issuer. An authority publishes what it knows of every key, retired and
+compromised ones included, in a signed trust list (`GET /api/v1/trust-list/<agency_id>`). Fetch the
+list of an authority you trust and pass it to every such decision. Where you trust more than one
+authority, take the list from one other than the authority that vouches; with several lists, decide
+with each and accept only when every decision accepts.
+
+```python
+from polaris_verify_cli.verifier import verify_cross_authority
+
+verdict = verify_cross_authority(credential, context_id, manifests, trusted_anchors=anchors,
+                                 revocation_feed=feed, require_signed_attestation=True,
+                                 trust_list=trust_list)
+verdict["decision"], verdict["key_status"], verdict["voucher_key_status"]
+```
+
+`verify_cross_authority_via_bundle` and `verify_cross_authority_zk` take the same `trust_list`, and
+`--zk-proof` takes `--trust-list FILE`; pass `--issuer-anchor` beside it, because the list's
+publisher is judged by your anchors. A credential whose issuer key the list says is compromised is
+refused. A compromised key vouches for nobody, whether it signed the manifest or the attestation in
+it, and another authority you trust may vouch in its place. A list that is not authentic, in date and
+signed by one of your anchors, or that has an entry whose key cannot be read, refuses too. The two
+fields say what the list knew of the issuer's key and of the voucher's, on an accept as well:
+`active`, `retired`, `compromised`, `unknown` (a status word this verifier does not recognize,
+refused) or `unlisted` (not carried at that instant, not refused). With no list both are `None`
+(`null` in JSON).
+
 ### Configuring a trust root
 
 The anchor file is a JSON list of hex keys, or an object carrying one under

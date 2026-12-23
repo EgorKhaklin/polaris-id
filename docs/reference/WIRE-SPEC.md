@@ -80,9 +80,9 @@ and every independent verifier disagree.
 
 Windowed artifacts carry `issued_at` and `expires_at` as RFC 3339 timestamps. An instant is
 read in one grammar: ASCII digits only, the whole string with no surrounding whitespace, a
-fraction of at most six digits, and an offset, when present, of at most 23:59; it is compared at
-the precision written. A verifier MUST reject an artifact unless `issued_at <= now < expires_at`. A verifier
-MAY additionally reject an artifact whose window `expires_at - issued_at` exceeds a
+fraction of at most six digits, and an offset, when present, of at most 23:59. An instant written
+with no offset is UTC. Instants are compared at the precision written. A verifier MUST reject an
+artifact unless `issued_at <= now < expires_at`. A verifier MAY additionally reject an artifact whose window `expires_at - issued_at` exceeds a
 locally configured maximum, to bound replay.
 
 ## 3. Signed artifacts
@@ -330,11 +330,27 @@ timestamp is backdatable by whoever holds the signing key, so it is convenience 
 A verifier given no timestamp-authority anchors MUST report the facts and MUST NOT claim
 long-term validity. The container MAY carry further timestamps under `ltv.timestamps` (minor
 1.1); a verifier applying a quorum MUST count only timestamps that are authentic, bound,
-trusted and independent of the signer, one per distinct authority key. With a trust list
-(3.15) the verifier MUST require the timestamp authority's key active at the instant, as the
-signer's. A verifier applying an anchored policy MUST require an anchored timestamp (3.9),
-witnessed when it names witnesses: that, or a quorum of independent authorities, is what
-survives a timestamp authority's key being stolen after the fact.
+trusted and independent of the signer, one per distinct authority key. A verifier applying an
+anchored policy MUST require an anchored timestamp (3.9), witnessed when it names witnesses:
+that, or a quorum of independent authorities, is what survives a timestamp authority's key being
+stolen after the fact.
+
+With a trust list (3.19) the verifier MUST require the timestamp authority's key active at the
+instant, as the signer's. The list MUST be authentic, fresh, signed by one of the verifier's trusted
+anchors, and one whose every entry names its key readably. A list that was supplied and is not
+decides nothing: the verifier MUST NOT claim long-term validity, and the verdict says why.
+
+It judges each key as the authority that signed with it uses it: the document's `signer`, the
+timestamp's `authority`. A compromise is a fact about the key, so a key that ANY entry of the list
+gives as compromised at the instant, or gives a status word outside the vocabulary of 3.19, MUST NOT
+be taken as active. A retirement is one authority's act over its own use of the key, so beside that
+the authority's own entries decide, the ones whose `name` is exactly the `name` the evidence gives
+for it. The `agency_id` does not decide it, because every instance numbers its agencies itself. A key
+that one of those entries gives as retired at the instant, or that none of them carries then, MUST
+NOT be taken as active, whatever the entries of other authorities say and in whatever order they
+stand. Where no entry for the key has that name, or the evidence gives no name (a non-empty string),
+the list does not say whose use a retirement ended: the key is active only if an entry gives it as active at the instant
+and none gives it as retired.
 
 ### 3.13 `polaris-id-token/1`
 
@@ -558,17 +574,43 @@ Signed fields: format, publisher, keys, issued_at, expires_at, algorithm
 Each entry of `keys` carries `agency_id`, `name`, `public_key_hex`, `algorithm`, `status`
 (`active`, `retired` or `compromised`), and the instants `registered_at`, `retired_at` and
 `compromised_at` (null where not applicable; a compromise's instant MAY predate its discovery).
-A verifier MUST confirm the signature, MUST require the list to be signed by a key it carries
-as ACTIVE for its own publisher (an impostor cannot publish a trust list in an authority's
-name; a publisher cannot sign one under a key it has retired), and MUST check freshness.
-Whether the publisher is trusted is the consumer's anchor decision. A consumer decides a key's
-status AT AN INSTANT from the list (`key_status_at`): compromised from `compromised_at`,
-retired from `retired_at`, active from `registered_at`, unknown before registration or when
-absent. The section 4 trust decision, given a trust list, MUST reject a credential whose
-issuer key is compromised; long-term validation of a signed document (section 3.12), given a
-trust list, MUST require the signer key active at the evidence's instant per the list, not
-only per the signer's own manifest. Statuses in a manifest's `anchors` (3.1) and a registry's
-`authorities` (3.10) MUST reflect the same register.
+A verifier MUST confirm the signature, MUST require the list to be signed by a key it carries for
+its own publisher in an entry whose `status` is `active` (an impostor cannot publish a trust list in
+an authority's name; a publisher cannot sign one under a key it has retired), and MUST check
+freshness.
+Whether the publisher is trusted is the consumer's anchor decision.
+
+A consumer decides a key's status AT AN INSTANT from the list (`key_status_at`). The instants
+decide, whichever word of the vocabulary `status` carries beside them. An entry with any other word
+gives its key as outside the vocabulary at every instant at which it does not give it as compromised,
+before its registration too. An entry gives its key as compromised from `compromised_at`, before its
+registration as well; as retired from `retired_at`; as active from `registered_at`; and as not
+carried before that. The status `compromised` with no instant is a compromise at every instant; the
+status `retired` with no instant is a retirement from the registration on.
+
+An instant that is present and cannot be read counts against the key. Null is absent; an empty
+string is present. A `compromised_at` that cannot be read is a compromise at every instant, and a
+`retired_at` that cannot be read is a retirement from the registration on. A `registered_at` that
+cannot be read gives no registration. Unless it gives its key as compromised or as outside the
+vocabulary, the entry then gives it as retired from its `retired_at` on (at every instant when that
+cannot be read either, or when the status `retired` has none), and does not carry it before.
+
+One signing key may serve several agencies, so a list MAY carry a key more than once: a consumer MUST
+read every entry that carries the key, comparing hex digits without regard to case, and the key's
+status is the first of these that any of them gives: compromised, a word outside the vocabulary,
+active, retired. A key that no entry gives a status is not carried. Long-term validation asks about
+one authority's use of the key instead, and section 3.12 says which entries decide it.
+
+Each entry MUST name its key as a non-empty string of hex digits. An entry that does not may be about
+any key, so a list that has one is usable neither for the section 4 decision nor for long-term
+validation.
+
+The section 4 trust decision, given a trust list, MUST reject a credential whose issuer key is
+compromised, and one vouched for only with a compromised key (section 4, rule 4, in every form of
+the decision). Long-term validation of a signed document (section 3.12), given a trust list, MUST
+require the signer key active at the evidence's instant per the list, as the signer's own authority
+uses it, not only per the signer's own manifest. Statuses in a manifest's `anchors` (3.1) and a
+registry's `authorities` (3.10) MUST reflect the same register.
 
 ### 3.20 The wallet copy (`dc+sd-jwt`, vct `urn:polaris:wallet-copy:1`) and its status list
 
@@ -614,6 +656,30 @@ A relying party decides a FOREIGN credential offline, non-transitively and in-co
    bundle carrying it (section 3.4), the credential MUST NOT be revoked, and the feed
    MUST be authentic, fresh, and bound to the issuer's key; a missing binding, a
    forged or stale feed, or a listed credential all reject (fail-closed).
+4. If the relying party supplies a trust list (section 3.19), the list MUST be authentic,
+   fresh, signed by a trusted anchor, and one whose every entry names its key readably. A list
+   that was supplied and is not MUST reject; it MUST NOT be read as no list. The verifier then
+   reads from it the status, at the instant of the decision, of BOTH keys the decision rests
+   on: the issuer's key, and the key of the authority that vouches for the issuer. The second
+   is the key that signed the manifest of rule 2 and, where the attestation in it is itself
+   signed (section 3.14), the key that signed the attestation as well; both are read. A
+   credential whose issuer key is `compromised` MUST be rejected. A `compromised` key vouches
+   for nobody: a verifier MUST NOT accept on an attestation or a manifest it signed, another
+   attestation or trusted manifest MAY satisfy rule 2 in its place, and where none does the
+   decision MUST reject, its verdict naming the first voucher refused in the order the
+   manifests, and the attestations in each, were given. A status word outside the vocabulary of
+   section 3.19 MUST be decided as `compromised` is. This rule does not refuse a key the list gives as `retired`, or one it
+   does not carry at that instant. Every accept made with a list, and every refusal that rests
+   on a key's status, MUST say what the list knew of both keys, in one word for each: `active`,
+   `retired`, `compromised`, `unknown` (a word outside the vocabulary) or `unlisted` (not
+   carried at that instant). For an authority that vouched with two keys it is the first that
+   either has of: `compromised`, `unknown`, `unlisted`, `retired`, `active`. In any other
+   verdict a field is empty when the list was not usable, when the decision ended before that
+   key was reached, or, for the voucher's key, when no authority vouched.
+
+Rule 4 holds in every form of the decision: the credential by itself, the credential with a
+status bundle, and the zero-knowledge proof, where the issuer's key is the one that signed the
+epoch checkpoint. The three forms are described next.
 
 The same decision MAY be made against a status bundle instead of a directly-fetched
 feed (section 3.4); the answer MUST equal what the issuer's own feed would give.
@@ -680,7 +746,7 @@ trust list's `keys`) carries its own `algorithm`, so one federation can hold key
 sets and a registry advertises the set it accepts (`instance.protocol.algorithms`) beside
 the set its publisher signs under (`instance.protocol.signing_algorithm`).
 
-**Migration** is a key-lifecycle event (3.15), not a protocol change: an authority
+**Migration** is a key-lifecycle event (3.19), not a protocol change: an authority
 registers a key under the new parameter set (it becomes the current signing key), issues
 under it, and retires the old key from an instant. Evidence signed under the retired key
 before that instant stays valid under long-term validation; a trust list signed under a

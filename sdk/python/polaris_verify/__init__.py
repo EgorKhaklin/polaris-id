@@ -1167,6 +1167,12 @@ class CrossAuthorityVerdict:
     # edge was found. A relying party that requires signatures passes
     # require_signed_attestation; one that merely wants to know reads this.
     attestation_signed: Optional[bool] = None
+    # What the relying party's trust list says now of the issuer's key and of the key of the
+    # authority that vouches for the issuer: "active", "retired", "compromised", "unknown" (a
+    # status word this verifier does not recognize) or "unlisted" (not carried at this instant).
+    # None with no list, or when the decision ended before the list was read for that key.
+    key_status: Optional[str] = None
+    voucher_key_status: Optional[str] = None
 
 
 @dataclasses.dataclass
@@ -1291,23 +1297,121 @@ def verify_attestation(att: dict, attesting_agency_id=None, expected_key=None) -
 #: detached verifier reads them (WIRE-SPEC sections 3.1 and 3.3).
 _MANIFEST_FORMAT = "polaris-federation-manifest/1"
 _REVOCATION_FEED_FORMAT = "polaris-revocation-feed/1"
+_TRUST_LIST_FORMAT = "polaris-trust-list/1"
+
+
+def _list_instant(value):
+    """An instant a trust list states for a key, in epoch seconds, or None. One with no offset is
+    UTC. Read as polaris-verify reads it, so the two answer alike on any list."""
+    if not isinstance(value, str) or not value:
+        return None
+    return _iso_to_epoch(value if value.endswith("Z") or "+" in value else value + "Z")
+
+
+#: A key's status is the first of these that any entry of the list gives it (WIRE-SPEC 3.19). One
+#: signing key may serve several agencies, and a list then carries it once for each: a compromise
+#: recorded for one of them is the key's, and one of them retiring it leaves it active for the others.
+_KEY_STATUS_ORDER = ("compromised", "unknown", "active", "retired")
+
+
+def _entry_status(entry, at):
+    """What one entry of a trust list gives its key at an instant, or None before it is registered."""
+    status = entry.get("status")
+    registered, retired, compromised = (_list_instant(entry.get(f)) for f in
+                                        ("registered_at", "retired_at", "compromised_at"))
+    # The compromise first, and from its own instant whatever the status word and the registration
+    # say: a key can be stolen before the day it was to be used. One that is stated without an
+    # instant this verifier can read is a compromise at every instant.
+    stated = status == "compromised" or entry.get("compromised_at") is not None
+    if stated and (compromised is None or at >= compromised):
+        return "compromised"
+    if status not in ("active", "retired", "compromised"):
+        return "unknown"
+    if registered is not None and at < registered:
+        return None
+    # A retirement stated without an instant this verifier can read has happened, and a registration
+    # stated so has not: the entry then gives its key as active at no instant.
+    if (status == "retired" or entry.get("retired_at") is not None) and (retired is None or at >= retired):
+        return "retired"
+    if registered is None and entry.get("registered_at") is not None:
+        return None
+    return "active"
+
+
+def key_status_at(trust_list, public_key_hex, instant=None) -> Optional[str]:
+    """A key's status AT AN INSTANT per a trust list (WIRE-SPEC 3.19): "compromised" from its
+    compromised_at, "retired" from its retired_at, "active" from its registration, and None when
+    the list does not carry the key or the instant precedes its registration. A status outside
+    that vocabulary is "unknown", never "active". An instant that is stated and cannot be read counts
+    against the key; one with no offset is UTC. Every entry that carries the key is read: the
+    first of "compromised", "unknown", "active" and "retired" that any of them gives is the answer.
+    `instant` is an ISO-8601 string, or None for the current time. The answer is worth what the list
+    is: verify it first (verify_signed_artifact with your `anchors`), as verify_cross_authority
+    does."""
+    want = _hex_text(public_key_hex)
+    if not isinstance(trust_list, dict) or want is None:
+        return None
+    at = time.time() if instant is None else _iso_to_epoch(instant)
+    if at is None:
+        return None
+    given = {_entry_status(k, at) for k in (trust_list.get("keys") if isinstance(trust_list.get("keys"), list) else [])
+             if isinstance(k, dict) and _hex_text(k.get("public_key_hex")) == want}
+    return next((word for word in _KEY_STATUS_ORDER if word in given), None)
+
+
+def _names_its_key(entry):
+    """A trust-list entry names its key as a non-empty string of hex digits (WIRE-SPEC 3.19). One that
+    does not may be about any key, so what the list knows of a key cannot be read from it."""
+    key = entry.get("public_key_hex") if isinstance(entry, dict) else None
+    return isinstance(key, str) and key != "" and _HEX_DIGITS.issuperset(key)
+
+
+#: An authority may vouch with two of its keys, one under its manifest and one under the signed edge
+#: the manifest carries. The verdict has one word for the voucher: the first of these either key has.
+_LEAST_FAVORABLE_FIRST = ("compromised", "unknown", "unlisted", "retired", "active")
+
+#: The words of a trust list that refuse a key (WIRE-SPEC section 4, rule 4), and why, for the
+#: issuer's key and for the key of the authority that vouches for the issuer.
+_REFUSED_ISSUER_KEY = {
+    "compromised": "the issuer key is listed COMPROMISED by a trusted trust list",
+    "unknown": "the trust list gives this issuer key a status this verifier does not recognize; "
+               "refusing rather than assuming it is active"}
+_REFUSED_VOUCHER_KEY = {
+    "compromised": "the key of the authority that vouches for this issuer is listed COMPROMISED "
+                   "by a trusted trust list",
+    "unknown": "the trust list gives the key of the authority that vouches for this issuer a "
+               "status this verifier does not recognize; refusing rather than assuming it is active"}
 
 
 def verify_cross_authority(pack: dict, context_id, manifests, trusted_anchors=None,
                            revocation_feed=None, now=None,
-                           require_signed_attestation: bool = False) -> CrossAuthorityVerdict:
+                           require_signed_attestation: bool = False, *,
+                           trust_list=None) -> CrossAuthorityVerdict:
     """Decide a FOREIGN credential across authorities OFFLINE (P8.1, wire spec section 4).
     Accept iff: the authenticity pack is genuine; some federation manifest the relying party
     trusts (authentic, fresh, and signed by one of `trusted_anchors`) attests the credential's
     signing key in the presented context, non-transitively; and, if a revocation feed is
     supplied, the credential is not revoked (the feed authentic, fresh, and bound to the
     issuer's key). With no `trusted_anchors` nothing is trusted: the decision is reject and
-    `issuer_trusted` is None. Standalone, no network."""
+    `issuer_trusted` is None. Standalone, no network.
+
+    With a `trust_list` (WIRE-SPEC section 4, rule 4) the list must be authentic, fresh and signed
+    by one of `trusted_anchors`, or the decision is reject. It is then read now for the two keys
+    the decision rests on. A credential whose issuer key it lists compromised is refused. A key it
+    lists compromised vouches for nobody, whether it signed the manifest or the edge in it, so
+    another edge or trusted manifest must. `key_status` and `voucher_key_status` say what the list
+    knew of each, on an accept too."""
     pack = pack if isinstance(pack, dict) else {}
     a = verify_authenticity(pack)
     if not a.authentic:
         return CrossAuthorityVerdict("reject", False, False, reason="credential is not authentic")
     token_key = _hex_text(pack.get("public_key_hex"))
+    if isinstance(require_signed_attestation, (dict, list, tuple)):
+        # An object counts as true, so a trust list passed one place early would turn the option on
+        # and be read nowhere.
+        return CrossAuthorityVerdict("reject", True, None,
+                                     reason="require_signed_attestation is a yes or no and was given an object; "
+                                            "pass each option by its name")
     if trusted_anchors is None:
         # No root, no trusted authority. Every manifest is signed by a key it lists itself, so
         # with no anchor the relying party chose, an attacker's own manifest attesting the
@@ -1316,6 +1420,23 @@ def verify_cross_authority(pack: dict, context_id, manifests, trusted_anchors=No
         return CrossAuthorityVerdict("reject", True, None,
                                      reason="no trust anchors were given: a manifest vouches for nothing by itself")
     trusted = {_hex_text(t) for t in trusted_anchors}
+    # A list that was given and cannot be used is never read as no list: it refuses below.
+    listed = unusable = None
+    if trust_list is not None:
+        tv = verify_signed_artifact(trust_list, now=now)
+        if not (tv.authentic and tv.fresh and trust_list.get("format") == _TRUST_LIST_FORMAT
+                and _hex_in(trust_list.get("public_key_hex"), trusted)):
+            unusable = "the supplied trust list is not authentic, fresh and trusted"
+        elif not all(_names_its_key(k) for k in trust_list["keys"]):
+            unusable = "the supplied trust list has an entry whose key cannot be read"
+        else:
+            listed = trust_list
+
+    def status_of_key(key):
+        return None if listed is None else key_status_at(listed, key, now) or "unlisted"
+
+    key_status = status_of_key(token_key)
+    voucher_status = refused_voucher = None
     via = None
     signed_edge = None
     # A manifest set that is not a list is no manifests, as in the detached verifier: `or []`
@@ -1346,14 +1467,27 @@ def verify_cross_authority(pack: dict, context_id, manifests, trusted_anchors=No
                 admitted, signed = _edge_admits(att, m, token_key, now)
                 if not admitted or (require_signed_attestation and not signed):
                     continue
+                # The voucher's keys: the one that signed the manifest and, for a signed edge, the
+                # one that signed the edge. A holder of either could have made it.
+                words = {status_of_key(o.get("public_key_hex")) for o in ([m, att] if signed else [m])}
+                voucher_status = next((w for w in _LEAST_FAVORABLE_FIRST if w in words), None)
+                if voucher_status in _REFUSED_VOUCHER_KEY:
+                    refused_voucher = refused_voucher or voucher_status
+                    continue    # a refused key vouches for nobody; another edge or manifest may
                 signed_edge = signed
                 via = m.get("authority")
                 break
         if via is not None:
             break
-    if via is None:
+    if via is None and refused_voucher is None:
         return CrossAuthorityVerdict("reject", True, False,
-                                     reason="no trusted authority attests to this credential's issuer in this context")
+                                     reason="no trusted authority attests to this credential's issuer in this context",
+                                     key_status=key_status)
+    if via is None:
+        voucher_status = refused_voucher
+    refusal = unusable or _REFUSED_ISSUER_KEY.get(key_status) or _REFUSED_VOUCHER_KEY.get(voucher_status)
+    if refusal is not None:
+        return CrossAuthorityVerdict("reject", True, False, via, refusal, signed_edge, key_status, voucher_status)
     # The authority the edge was found under, as the manifest names it (an object), as the
     # TypeScript SDK reports it; until 2026-09-30 anything but a string became None, so it
     # always did.
@@ -1367,18 +1501,19 @@ def verify_cross_authority(pack: dict, context_id, manifests, trusted_anchors=No
         if feed.get("format") != _REVOCATION_FEED_FORMAT:
             return CrossAuthorityVerdict("reject", True, True, via_str,
                                          "the revocation feed is not a %s" % _REVOCATION_FEED_FORMAT,
-                                         signed_edge)
+                                         signed_edge, key_status, voucher_status)
         rv = verify_signed_artifact(feed, now=now)
         bound = token_key is not None and _hex_text(feed.get("public_key_hex")) == token_key
         if not (rv.authentic and rv.fresh and bound):
             return CrossAuthorityVerdict("reject", True, True, via_str,
                                          "the issuer's revocation feed is not authentic, fresh, and bound to the issuer key",
-                                         signed_edge)
+                                         signed_edge, key_status, voucher_status)
         leaf = hashlib.sha3_256(str(pack.get("token_value") or "").encode("utf-8")).hexdigest()
         if leaf in {str(x).lower() for x in (feed.get("revoked_leaves") or [])}:
             return CrossAuthorityVerdict("reject", True, True, via_str,
-                                         "credential is revoked in the issuer's published feed", signed_edge)
-    return CrossAuthorityVerdict("accept", True, True, via_str, None, signed_edge)
+                                         "credential is revoked in the issuer's published feed", signed_edge,
+                                         key_status, voucher_status)
+    return CrossAuthorityVerdict("accept", True, True, via_str, None, signed_edge, key_status, voucher_status)
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
