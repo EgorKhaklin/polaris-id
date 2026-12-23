@@ -1,0 +1,161 @@
+# Two authorities that check each other's credentials
+
+**Reader:** anyone who wants to see one identity authority accept another's credentials, on their own
+machine. **Job:** three commands, what they show, and what they print.
+
+You start two authorities and name them both. Each has its own signing key, made on your machine, and
+its own database. One issues a test credential. The other learns the first one's public key, confirms
+its fingerprint, and signs a statement: we trust this authority in banking. Then a checker who trusts
+only the second authority, in a container with no network, is shown the first one's credential.
+
+The checker accepts it, and refuses six variations, each with its own reason:
+
+| Shown to the checker | Answer |
+|---|---|
+| the credential, as issued | accepted |
+| a forged credential (one digit of its serial changed) | refused: the signature does not match the credential's serial |
+| the credential after its issuer revoked it | refused: it is in the issuer's signed list of revocations |
+| the credential presented for employment, not banking | refused: wrong context |
+| a credential from an authority nobody vouched for | refused: unknown issuer |
+| the credential after its issuer's key was marked compromised | refused: the issuer's key is not trusted |
+| the credential and statement, with the checker's clock two days ahead | refused: the statement is out of date |
+
+The signature on a credential covers its serial, and nothing else in the credential's file.
+
+Then the same happens the other way round, with a statement of its own signed by the first authority.
+
+Both authorities are yours, and the person on the credential is a test entry with no biometric type.
+Every accept and refuse is decided by [`polaris-verify`](https://pypi.org/project/polaris-verify/)
+1.0.0rc10, installed from PyPI by hash; [check.py](check.py) gives it the files and prints its answer in
+words.
+
+## What you need
+
+- Docker, running, with Compose 2.24.4 or later. The two authorities together used about 450 MB of
+  memory.
+- `bash`, `python3` (3.9 or later), `curl` and `openssl`.
+- Ports 9441 and 9442 free, and an internet connection for the build and for PyPI.
+- A copy of this repository. Run the commands from its top folder.
+
+## Run it
+
+Choose the two names:
+
+```bash
+bash lab/federation/two-authorities/two-authorities.sh "Harbor Identity Office" "Summit Identity Office"
+```
+
+The first run builds four container images. Building them took 15 and a half minutes on an Apple M2
+laptop that was busy with other work. With the images built, the whole demonstration took between 51 and
+100 seconds there.
+
+## What it prints
+
+Fingerprints, dates and times will differ. This is the first direction, after the lines about building
+and starting; the second prints the same with the names exchanged.
+
+```text
+[ 80s] 4/6 Summit Identity Office decides to trust Harbor Identity Office
+  Harbor Identity Office issued test credential #12; no biometric type recorded
+  Summit Identity Office received Harbor Identity Office's public key as a file. Compare the two fingerprints:
+      read out by Harbor Identity Office, from its own key store:   45ece7fc3c1aa865
+      computed by Summit Identity Office, from the file it received: 45ece7fc3c1aa865
+  Summit Identity Office recorded the key and signed: we trust Harbor Identity Office in BANKING until 2027-03-23 (statement #12, signed)
+  Later, Harbor Identity Office revoked the credential and published its signed list of revocations again
+  Later, Summit Identity Office marked Harbor Identity Office's key compromised, as a rehearsal, and published its signed trust list again
+
+[ 86s] 6/6 a checker with no network, who trusts one authority and is shown the other's credential
+
+  polaris-verify 1.0.0rc10 from PyPI, signatures checked with cryptography; no route out of this container
+  This checker trusts one key, Summit Identity Office's. The credential is from Harbor Identity Office.
+
+  ACCEPTED the credential, as issued
+           signed by a key that Summit Identity Office vouches for in BANKING, and not on the issuer's list of revocations.
+
+  REFUSED  a forged credential: one digit of its serial changed
+           forged: the signature does not match the credential's serial.
+           (polaris-verify: credential is not authentic)
+
+  REFUSED  the same credential, after its issuer revoked it
+           revoked: Harbor Identity Office lists this credential in its signed list of revocations.
+           (polaris-verify: credential is revoked in the issuer's published revocation feed)
+
+  REFUSED  the same credential, presented in the wrong context
+           wrong context: Summit Identity Office vouches for this issuer in BANKING, and it was presented in EMPLOYMENT.
+           (polaris-verify: no trusted authority attests to this credential's issuer in this context with a signature by the attesting agency)
+
+  REFUSED  a credential from an authority nobody vouched for
+           unknown issuer: nobody this checker trusts vouches for the key that signed it.
+           (polaris-verify: no trusted authority attests to this credential's issuer in this context with a signature by the attesting agency)
+
+  REFUSED  the same credential, after its issuer's key was marked compromised
+           the issuer's key is not trusted: Summit Identity Office lists that key as compromised. This is about the issuer's key, not about the person or the credential.
+           (polaris-verify: the issuer key is listed COMPROMISED by a trusted trust list)
+
+  REFUSED  the same credential and statement, with the checker's clock set two days ahead
+           the statement is out of date: it was good until 2026-12-24T12:00:54Z, and this check is made at 2026-12-25T12:01:08Z.
+           (polaris-verify: no trusted authority attests to this credential's issuer in this context with a signature by the attesting agency; manifest is stale or not yet valid)
+```
+
+The two fingerprints are for you to compare. Between two real offices, the first is read out over a
+channel the issuer controls, such as a phone call, so that a swapped file is noticed.
+
+The command exits 0 when every answer came with the expected reason, 3 when one did not, and 1 when a
+step failed or the checker could not read a file.
+
+## Change a file and ask again
+
+Change any file in `lab/federation/two-authorities/out/checker/`, even by one character, and run only
+the checker again, on the files as they now are:
+
+```bash
+bash lab/federation/two-authorities/two-authorities.sh --check
+```
+
+It marks every answer whose reason is no longer the expected one. The signed files are good for one day.
+
+There are six kinds of file, in one folder for each direction: the one key the checker trusts, the
+credential, the signed statement of trust, the signed trust list, the signed list of revocations, and
+`names.json`. The office names it prints come from `names.json`; its answers come from the keys and the
+signatures. The two lists are there twice, and `-after` is the later one.
+
+## What each operator does
+
+The script takes these steps for you. Each one is an operator command, a form in the operator console
+or an API route, so you can also take them by hand. `polaris-key-event.sh` and `polaris-create-operator.sh` are
+in [`scripts/`](../../../scripts/README.md).
+
+| Step | Who | How |
+|---|---|---|
+| Make the signing key and passwords | each authority | `polaris-generate-secrets.sh` |
+| Create an administrator | each authority | `polaris-create-operator.sh` |
+| Name the authority | each authority | console, `/agencies/1/edit` |
+| Register its own key | each authority | `polaris-key-event.sh register 1 --current` |
+| Issue the test credential | the issuer | console, `/uc1/issue` |
+| Hand over the public key, and read out its fingerprint | the issuer | `custody.py public-key` and `custody.py describe`, in the app container |
+| Compare the fingerprints, then record the authority and its key | the one deciding to trust | console, `/agencies/new`, then `polaris-key-event.sh register` |
+| Sign the statement of trust, for one context | the one deciding to trust | `POST /api/federation/attest` |
+| Revoke the credential, with a second authority co-signing | the issuer | console, `/uc8/revoke` |
+| Mark the issuer's key compromised (a rehearsal) | the one deciding to trust | `polaris-key-event.sh compromise` |
+
+## Stop it
+
+```bash
+bash lab/federation/two-authorities/two-authorities.sh --down
+```
+
+This stops both authorities and deletes their databases, keys, passwords and files. Docker's build cache
+and six container images stay, so that the next run is quick: `polaris-app:prod`, `polaris-caddy:prod`,
+`polaris-pgbouncer:prod`, `polaris-postgres:prod`, `redis:8-alpine` and `python:3.12-slim-bookworm`. The
+last two are pinned by digest, and `docker image ls` can list them without a tag.
+
+## The files here
+
+- [two-authorities.sh](two-authorities.sh): the three commands above.
+- [console.py](console.py): the steps an administrator takes in the console, as web requests.
+- [check.py](check.py): the checker, and the seven cases.
+- [stack.yml](stack.yml): what differs from the production setup so that two can run side by side.
+
+The rules behind the statements and lists are in the
+[wire specification](../../../docs/reference/WIRE-SPEC.md), and the reasons for this shape are in
+[federation topology](../../../docs/design/federation-topology.md).

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Egor Khaklin and the Polaris contributors
+#
+# lab/federation/two-authorities/stack.yml: the last layer over the production compose, after
+# docker-compose.citest.yml (the local TLS edge) and lab/strategy/006/names.yml (no fixed container
+# names). Two stacks run at once, so each gets its own port, open to this machine only, and volumes of
+# its own in place of three directories of the checkout, so that stopping a stack removes everything
+# it made.
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:${TWO_AUTH_PORT:?set by two-authorities.sh}:8443"
+  app:
+    volumes:
+      - app_logs:/var/log/polaris
+      - app_empty:/opt/polaris/sanctum:ro
+      - app_empty:/opt/polaris/journal:ro
+
+volumes:
+  app_logs:
+    driver: local
+  app_empty:
+    driver: local
