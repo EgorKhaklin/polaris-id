@@ -43,21 +43,18 @@ Defense-in-depth:
     credential, every other one falls through to ES256/EdDSA/RS256.
 
 Defaults applied:
-  1. MFA is MANDATORY for an admin who has ENROLLED a credential, optional for
-     operator, not for auditor. It is not mandatory for an admin who has not:
-     with no credential and no deadline set, webauthn_status_for_user() returns
-     'not_required' and a password alone logs in. Whether admin MFA is required
-     at all is therefore an operator decision, recorded as one in
-     docs/PRODUCTION-READINESS.md.
+  1. An account that has ENROLLED a credential must present it, whatever its role.
+     Without one, AppUser.webauthn_required_after decides for an admin and an
+     operator alike: NULL or ahead, a password alone logs in; passed, the login
+     is refused. An auditor is not asked. Whether to keep an account's deadline
+     is an operator decision, recorded as one in docs/PRODUCTION-READINESS.md.
   2. Both platform + hardware authenticators allowed (knob to restrict)
-  3. Recovery: second-admin pairing (polaris-recover-admin.sh) AND
-     printed mnemonic (polaris-generate-recovery-code.sh)
-  4. The 30-day enrollment deadline is the MECHANISM, not a default that is
-     applied: it runs from whenever somebody sets AppUser.webauthn_required_after.
-     No provisioning path sets it (not the CLI's account creation, not the seed),
-     so an admin created today has no deadline and never becomes overdue. This
-     line previously read as though enrollment were automatic at account creation;
-     it is not, and saying so was the only thing making the policy look enforced.
+  3. Recovery for an admin: second-admin pairing (polaris-recover-admin.sh) AND
+     printed mnemonic (polaris-generate-recovery-code.sh). For an operator: an
+     admin sets a new deadline (polaris-set-webauthn-deadline.sh)
+  4. Both account-creation commands give a new admin a deadline 30 days out
+     (check_admin_mfa_deadline). An operator, and an admin the seed creates, has
+     none until polaris-set-webauthn-deadline.sh sets one.
   5. End-to-end + adversarial + recovery drills all green before close
 
 This module returns dicts ready for JSON encoding by the caller; it
@@ -257,9 +254,8 @@ def credential_is_post_quantum(public_key):
         return False
 
 
-# Role policy from §IV.1
-ROLES_REQUIRING_WEBAUTHN = {'admin'}
-ROLES_OPTIONAL_WEBAUTHN  = {'operator'}
+# Role policy from §IV.1. A new admin gets a deadline from both creation paths; an operator has
+# none until polaris-set-webauthn-deadline.sh sets one. A deadline binds either role.
 ROLES_EXEMPT_WEBAUTHN    = {'auditor'}
 
 
@@ -484,8 +480,8 @@ def webauthn_status_for_user(conn, user_id, role):
     """Determine what the login flow should do for this user, post-password.
 
     Returns one of:
-      'not_required'   — role is auditor, OR webauthn_required_after is NULL,
-                         OR (role is operator AND no credentials enrolled).
+      'not_required'   : no credential enrolled, AND the role is auditor OR
+                         webauthn_required_after is NULL.
                          Login completes immediately.
       'grace_period'   — webauthn_required_after is in the future AND no
                          credential enrolled. Login completes; the response
@@ -495,8 +491,8 @@ def webauthn_status_for_user(conn, user_id, role):
                          /auth/webauthn/assert.
       'mfa_overdue'    — webauthn_required_after is in the past AND no
                          credential enrolled. Login REFUSED with operator
-                         guidance to contact a second admin for
-                         polaris-recover-admin.sh, or to enroll out-of-band.
+                         guidance: a second admin runs polaris-recover-admin.sh
+                         for an admin, or sets an operator a new deadline.
 
     The caller (security.py:authenticate) translates this into the right
     response: complete the login / redirect to assert / show grace banner /
@@ -536,15 +532,9 @@ def webauthn_status_for_user(conn, user_id, role):
 
     now = datetime.now(timezone.utc)
 
-    # Auditor exempt (handled above)
-    # Admin: required_after governs; default NULL means not required yet
-    # Operator: optional — only enforce if credential enrolled
-
-    if role in ROLES_OPTIONAL_WEBAUTHN:
-        # Operator: if they've enrolled a credential, require it; otherwise skip.
-        return 'mfa_required' if cred_count > 0 else 'not_required'
-
-    # Admin (role in ROLES_REQUIRING_WEBAUTHN)
+    # Auditor exempt (handled above). For an admin and an operator alike an enrolled
+    # credential is required, and without one required_after governs. The roles differ in
+    # who gets a deadline: a new admin does, an operator does when somebody sets one.
     if cred_count > 0:
         return 'mfa_required'
 

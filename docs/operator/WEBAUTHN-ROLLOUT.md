@@ -24,9 +24,10 @@ account.
   `AppUser.webauthn_required_after` column governs enforcement: NULL means
   never enforced; a timestamp means the state machine below applies.
   `polaris-create-operator.sh` sets it to now + 30 days for every new admin.
-- **Optional for the operator role.** An operator who enrolls a credential
-  must present it from then on; one who has not enrolled logs in with the
-  password alone.
+- **Optional for the operator role until a deadline is set.** An operator who
+  enrolls a credential must present it from then on; one who has not enrolled and
+  has no deadline logs in with the password alone. A deadline set with
+  `polaris-set-webauthn-deadline.sh` binds an operator as it binds an admin.
 - **Exempt for the auditor role** (`ROLES_EXEMPT_WEBAUTHN`). Auditors are
   read-only; single-factor for a read-only role is the accepted risk.
 - **Post-quantum ready.** Registration options offer ML-DSA-65 (COSE -49)
@@ -39,7 +40,7 @@ The four states `webauthn_status_for_user` can return:
 
 | State | `webauthn_required_after` | credential count | Login behavior |
 |---|---|---|---|
-| `not_required` | NULL, or the auditor role, or an operator with no credential | 0 | completes with the password |
+| `not_required` | NULL, or the auditor role | 0 | completes with the password |
 | `grace_period` | in the future | 0 | completes, with a warning banner naming the days left |
 | `mfa_required` | any | 1 or more | forwards to `/auth/webauthn/assert` |
 | `mfa_overdue` | in the past | 0 | refused with HTTP 401; audited as `LOGIN_FAILED` with detail `WebAuthn enrollment deadline passed; no credential enrolled` |
@@ -161,21 +162,22 @@ Do this in Phase 2 as well; it is the only self-service recovery path.
 sets `webauthn_required_after`. The default is 30 days from now; override
 with `--days N`. The script has no `--target=docker-stack` option: it runs
 `psql -h $POLARIS_DB_HOST -U $POLARIS_DB_USER -d $POLARIS_DB_NAME` (defaults
-`localhost`, `polaris_app`, `polaris`) and exits 3 when the database is
+`localhost`, `postgres`, `polaris`) and exits 3 when the database is
 unreachable. On the compose stack, where Postgres publishes no host port,
 export those variables for a reachable Postgres or set `POLARIS_PSQL` to a
 command that runs `psql` inside the postgres container.
 
 ```bash
 # Your own account (enrolled in Phase 1)
-./scripts/polaris-set-webauthn-deadline.sh --username your-admin --days 30
+REASON="WebAuthn rollout: every admin and operator enrolls a hardware key"
+./scripts/polaris-set-webauthn-deadline.sh --username your-admin --days 30 --reason "$REASON"
 
 # The second admin (Phase 2)
-./scripts/polaris-set-webauthn-deadline.sh --username second-admin --days 30
+./scripts/polaris-set-webauthn-deadline.sh --username second-admin --days 30 --reason "$REASON"
 
 # Every admin, or every operator
-./scripts/polaris-set-webauthn-deadline.sh --all-admins --days 60
-./scripts/polaris-set-webauthn-deadline.sh --all-operators --days 60
+./scripts/polaris-set-webauthn-deadline.sh --all-admins --days 60 --reason "$REASON"
+./scripts/polaris-set-webauthn-deadline.sh --all-operators --days 60 --reason "$REASON"
 
 # Dry run: show what would change
 ./scripts/polaris-set-webauthn-deadline.sh --all-admins --days 60 --dry-run
@@ -191,10 +193,10 @@ The script:
   remaining unless `--force` (exit 7); a deadline with 7 days or fewer left
   can be shortened freely;
 - refuses a target whose role is not admin or operator (exit 8);
-- writes an `AuditAccessLog` row (`access_type` `WEBAUTHN_DEADLINE_SET`,
-  `accessed_table` `AppUser`, `access_context` `set by: <user> | new_deadline:
-  ...`), not an `AuthAuditLog` row; `--by USER` names the admin running it
-  (default `$USER`);
+- requires `--reason`, at least 20 characters (exit 2);
+- leaves an `AppUserEvent` row for each account, written by the trigger on
+  `AppUser` from the change itself, with the reason and the admin named by
+  `--by USER` (default `$USER`);
 - returns non-zero on any failure, so cron logs are greppable.
 
 The past-deadline refusal is deliberate: a deadline in the past locks the
@@ -210,9 +212,11 @@ When the deadline arrives:
 - Accounts that enrolled continue to log in through WebAuthn
   (`mfa_required`).
 - Accounts that did not enroll become `mfa_overdue` and are refused. The
-  login page tells them to have a second admin run
-  `polaris-recover-admin.sh`, or to use a printed recovery code. Both paths
-  are in [Recovery](#recovery) below.
+  login page tells an admin to have a second admin run
+  `polaris-recover-admin.sh`, or to use a printed recovery code; both paths
+  are in [Recovery](#recovery) below. It tells an operator to ask an admin for
+  a new deadline: `polaris-set-webauthn-deadline.sh --username NAME --days 7
+  --reason "..."`. The operator then signs in and enrolls.
 
 Watch the audit log for `LOGIN_FAILED` rows whose detail begins `WebAuthn
 enrollment deadline passed`. Each one is an operator who did not finish
@@ -248,10 +252,10 @@ psql -d polaris -c "DELETE FROM OperatorWebauthnCredential
 # a rough filter: with the default attestation policy every credential is 'none'
 ```
 
-This is destructive. Every affected admin drops back to `grace_period` or
-`mfa_overdue` depending on their deadline; every affected operator-role
-account drops to `not_required` (password-only) until it re-enrolls. Confirm
-a recovery path is in place first.
+This is destructive. Every affected admin or operator with a deadline drops
+back to `grace_period` or `mfa_overdue`, depending on it; an account without
+one drops to `not_required` (password-only) until it re-enrolls. Confirm a
+recovery path is in place first.
 
 ---
 
@@ -381,9 +385,11 @@ With shell access to the host you can still clear the requirement outright,
 which the deadline script treats as a sensitive, audited change:
 
 ```bash
-./scripts/polaris-set-webauthn-deadline.sh --username your-admin --clear --force-clear
+./scripts/polaris-set-webauthn-deadline.sh --username your-admin --clear --force-clear \
+    --reason "lost key, no second admin and no recovery code bound"
 # log in with the password, enroll at /settings/webauthn, then set a deadline again:
-./scripts/polaris-set-webauthn-deadline.sh --username your-admin --days 30
+./scripts/polaris-set-webauthn-deadline.sh --username your-admin --days 30 \
+    --reason "the new key is enrolled, the deadline applies again"
 ```
 
 Then bind a recovery mnemonic so the next loss does not need this path.
@@ -398,23 +404,15 @@ Use the script, which refuses without `--force-clear` and writes the audit
 row:
 
 ```bash
-./scripts/polaris-set-webauthn-deadline.sh --username specific-admin --clear --force-clear
-```
-
-The raw equivalent, if you must:
-
-```sql
-UPDATE AppUser
-   SET webauthn_required_after = NULL
- WHERE username = 'specific-admin';
+./scripts/polaris-set-webauthn-deadline.sh --username specific-admin --clear --force-clear \
+    --reason "legacy account without WebAuthn support, approved by the second admin"
 ```
 
 An enrolled credential still gates login after the deadline is cleared
 (`mfa_required` depends on the credential count, not the deadline); delete
 the credential on `/settings/webauthn` as well to return the account to
 password-only. The auditor role is exempt without any change. Do not do this
-routinely; it removes the phishing-resistant layer. Record the reason in the
-operator change log.
+routinely; it removes the phishing-resistant layer.
 
 ---
 
