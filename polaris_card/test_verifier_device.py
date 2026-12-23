@@ -20,6 +20,10 @@ except ImportError:                      # pragma: no cover - the flat layout
     import verifier_device as vd         # type: ignore
 
 
+#: What POST /api/v1/verify answers for a credential that stands, as far as the device reads it.
+YES = {"status": "ACTIVE", "currently_authoritative": True, "decision": "accept"}
+
+
 def _presentation(device, challenge=None, scope=None, card_object=None):
     return {"transport": "test", "scope": scope or device.scope,
             "challenge": challenge if challenge is not None else device.challenge(),
@@ -46,10 +50,10 @@ class ChallengeTests(unittest.TestCase):
         # valid the second time, so only the device remembering it can refuse a replay.
         p = _presentation(self.device)
         first = self.device.decide(p, verify_response=lambda b, s: True,
-                                   online_status={"status": "ACTIVE"})
+                                   online_status=YES)
         self.assertTrue(first["possession_proven"])
         second = self.device.decide(p, verify_response=lambda b, s: True,
-                                    online_status={"status": "ACTIVE"})
+                                    online_status=YES)
         self.assertFalse(second["possession_proven"])
         self.assertIn("already been answered", second["note"])
 
@@ -73,7 +77,7 @@ class ChallengeTests(unittest.TestCase):
                            verify_response=lambda b, s: True)
         v = self.device.decide(_presentation(self.device, challenge=c),
                                verify_response=lambda b, s: True,
-                               online_status={"status": "ACTIVE"})
+                               online_status=YES)
         self.assertTrue(v["possession_proven"])
 
 
@@ -91,7 +95,7 @@ class VerdictShapeTests(unittest.TestCase):
 
     def test_the_three_facts_are_reported_separately(self):
         v = self.device.decide(_presentation(self.device), verify_response=self.ok,
-                               online_status={"status": "ACTIVE"})
+                               online_status=YES)
         for field in ("possession_proven", "card_authentic", "authorization_fresh"):
             self.assertIn(field, v)
 
@@ -99,7 +103,7 @@ class VerdictShapeTests(unittest.TestCase):
         # The device never saw a signed object, so it has not established that this authority
         # issued this card.
         v = self.device.decide(_presentation(self.device), verify_response=self.ok,
-                               online_status={"status": "ACTIVE"})
+                               online_status=YES)
         self.assertFalse(v["accepted"])
         self.assertIsNone(v["card_authentic"])
         self.assertIn("never saw a signed card object", v["note"])
@@ -108,12 +112,12 @@ class VerdictShapeTests(unittest.TestCase):
         for status in ("REVOKED", "EXPIRED", "SUSPENDED", None):
             with self.subTest(status=status):
                 v = self.device.decide(_presentation(self.device), verify_response=self.ok,
-                                       online_status={"status": status})
+                                       online_status=dict(YES, status=status))
                 self.assertFalse(v["accepted"])
 
     def test_a_response_that_does_not_verify_stops_there(self):
         v = self.device.decide(_presentation(self.device), verify_response=lambda b, s: False,
-                               online_status={"status": "ACTIVE"})
+                               online_status=YES)
         self.assertFalse(v["possession_proven"])
         self.assertIsNone(v["status"], "nothing downstream of possession should have run")
 
@@ -145,7 +149,7 @@ class LinkabilityTests(unittest.TestCase):
 
     def test_an_online_check_that_names_the_credential_is_linkable(self):
         v = self.device.decide(_presentation(self.device), verify_response=self.ok,
-                               online_status={"status": "ACTIVE", "token_value": "TOK-1"})
+                               online_status=dict(YES, token_value="TOK-1"))
         self.assertEqual(v["linkability"], "credential-linkable")
 
     def test_a_status_assertion_is_linkable_even_when_it_FAILS(self):
@@ -156,8 +160,7 @@ class LinkabilityTests(unittest.TestCase):
         v = self.device.decide(
             _presentation(self.device), verify_response=self.ok,
             status_assertion={"token_value": "TOK-1", "status": "ACTIVE"},
-            verify_status_assertion=lambda a, now=None, max_window_seconds=None: {
-                "status_authentic": False, "note": "nope"})
+            verify_status_assertion=lambda a, **kw: {"status_authentic": False, "note": "nope"})
         self.assertFalse(v["accepted"])
         self.assertEqual(v["linkability"], "credential-linkable")
 
@@ -243,7 +246,7 @@ class ResponseBindingTests(unittest.TestCase):
             seen["body"] = body
             return True
         p = _presentation(device)
-        device.decide(p, verify_response=capture, online_status={"status": "ACTIVE"})
+        device.decide(p, verify_response=capture, online_status=YES)
         self.assertEqual(seen["body"],
                          cp.response_body(p["challenge"], p["scope"], p["handle"]))
 
@@ -260,10 +263,14 @@ class TheAcceptingPathTests(unittest.TestCase):
     NOW = 1_800_000_000
 
     def setUp(self):
-        self.device = vd.VerifierDevice("counter-1")
+        self.device = vd.VerifierDevice("counter-1", status_keys={1: ["aa"], 2: ["bb"]})
         self.ok = lambda b, s: True
-        self.card = cp.build_card(
-            token_value="TOK", issuing_authority=1, activation_sequence=1,
+        self.card = self._card(1)
+
+    @staticmethod
+    def _card(authority):
+        return cp.build_card(
+            token_value="TOK", issuing_authority=authority, activation_sequence=1,
             issued_at=1_757_000_000, expires_at=1_914_766_400,
             card_key_classical=bytes(cp.CLASSICAL_KEY_LEN),
             sign_classical=lambda d: b"\x01" * 71)
@@ -274,35 +281,153 @@ class TheAcceptingPathTests(unittest.TestCase):
                                   verify_card_signature=lambda d, s: card_signature_ok,
                                   now=self.NOW, **kw)
 
-    def _assertion(self, authentic=True, fresh=True, status="ACTIVE"):
-        return lambda a, now=None, max_window_seconds=None: {
-            "status_authentic": authentic, "fresh": fresh, "status": status}
+    def _assertion(self, authentic=True, fresh=True, status="ACTIVE", key="aa"):
+        """The detached verifier's answer for an assertion signed with `key`."""
+        return lambda a, now=None, max_window_seconds=None, anchor_keys=None: {
+            "status_authentic": authentic, "fresh": fresh, "status": status,
+            "issuer_trusted": None if anchor_keys is None else key in anchor_keys}
 
     def test_online_active_with_a_genuine_card_is_accepted(self):
-        self.assertTrue(self._decide(online_status={"status": "ACTIVE"})["accepted"])
+        self.assertTrue(self._decide(online_status=dict(YES, token_value="TOK"))["accepted"])
 
     def test_offline_active_fresh_and_genuine_is_accepted(self):
-        v = self._decide(status_assertion={}, verify_status_assertion=self._assertion())
+        v = self._decide(status_assertion={"token_value": "TOK"}, verify_status_assertion=self._assertion())
         self.assertTrue(v["accepted"], v["note"])
 
     def test_a_card_object_that_does_not_verify_is_refused(self):
-        v = self._decide(card_signature_ok=False, online_status={"status": "ACTIVE"})
+        v = self._decide(card_signature_ok=False, online_status=dict(YES, token_value="TOK"))
         self.assertFalse(v["accepted"])
         self.assertIs(v["card_authentic"], False)
 
     def test_every_status_but_active_is_refused_with_a_genuine_card(self):
         for status in ("SUSPENDED", "EXPIRED", "PENDING", None):
             with self.subTest(status=status):
-                self.assertFalse(self._decide(online_status={"status": status})["accepted"])
+                self.assertFalse(self._decide(online_status=dict(YES, status=status, token_value="TOK"))["accepted"])
 
     def test_a_status_assertion_that_does_not_verify_is_refused(self):
-        v = self._decide(status_assertion={}, verify_status_assertion=self._assertion(authentic=False))
+        v = self._decide(status_assertion={"token_value": "TOK"},
+                         verify_status_assertion=self._assertion(authentic=False))
         self.assertFalse(v["accepted"])
 
     def test_a_stale_status_assertion_is_refused(self):
-        v = self._decide(status_assertion={}, verify_status_assertion=self._assertion(fresh=False))
+        v = self._decide(status_assertion={"token_value": "TOK"}, verify_status_assertion=self._assertion(fresh=False))
         self.assertFalse(v["accepted"])
         self.assertIs(v["authorization_fresh"], False)
+
+    def test_a_status_about_another_credential_is_refused(self):
+        # A withdrawn card beside somebody else's ACTIVE status: each verifies, and the status
+        # says nothing about this card.
+        for name, kw in (
+                ("offline", {"status_assertion": {"token_value": "OTHER"},
+                             "verify_status_assertion": self._assertion()}),
+                ("online, by token value", {"online_status": dict(YES, token_value="OTHER")}),
+                ("online, by reference", {"online_status": dict(YES, credential_ref=cp.credential_ref("OTHER"))}),
+                ("online, one of two names", {"online_status": dict(
+                    YES, token_value="TOK", credential_ref=cp.credential_ref("OTHER"))})):
+            with self.subTest(name):
+                v = self._decide(**kw)
+                self.assertFalse(v["accepted"])
+                self.assertIs(v["card_authentic"], True)
+                self.assertIsNone(v["status"], "it is not the status of this card")
+                self.assertIsNone(v["authorization_fresh"], "nor is its age")
+                self.assertIn("another credential", v["note"])
+
+    def test_a_status_that_names_no_credential_is_refused(self):
+        for name, kw in (
+                ("offline", {"status_assertion": {}, "verify_status_assertion": self._assertion()}),
+                ("offline, not a string", {"status_assertion": {"token_value": 7},
+                                           "verify_status_assertion": self._assertion()}),
+                ("online", {"online_status": YES})):
+            with self.subTest(name):
+                v = self._decide(**kw)
+                self.assertFalse(v["accepted"])
+                self.assertIsNone(v["status"])
+
+    def test_a_status_not_signed_by_the_cards_own_authority_is_refused(self):
+        # Anybody can sign ACTIVE. It counts when the key is one the device was given for the
+        # authority the card object names.
+        for name, key, keys in (("a stranger's key", "cc", {1: ["aa"], 2: ["bb"]}),
+                                ("another authority's key", "bb", {1: ["aa"], 2: ["bb"]}),
+                                ("no key for this authority", "aa", {2: ["bb"]}),
+                                ("no keys at all", "aa", None)):
+            with self.subTest(name):
+                self.device = vd.VerifierDevice("counter-1", status_keys=keys)
+                v = self._decide(status_assertion={"token_value": "TOK"},
+                                 verify_status_assertion=self._assertion(key=key))
+                self.assertFalse(v["accepted"])
+                self.assertIs(v["card_authentic"], True)
+                self.assertIsNone(v["status"], "a status nobody vouches for is not reported")
+                self.assertIsNone(v["authorization_fresh"])
+                self.assertIn("not signed by a key", v["note"])
+
+    def test_the_authority_is_the_one_the_card_names(self):
+        # The same device and the same two keys, now with a card of the second authority.
+        self.card = self._card(2)
+        for key, accepted in (("bb", True), ("aa", False)):
+            with self.subTest(key):
+                v = self._decide(status_assertion={"token_value": "TOK"},
+                                 verify_status_assertion=self._assertion(key=key))
+                self.assertIs(v["accepted"], accepted, v["note"])
+
+    def test_given_an_offline_and_an_online_status_both_have_to_hold(self):
+        for name, online, accepted in (
+                ("both say yes", dict(YES, token_value="TOK"), True),
+                ("the online one says reject", dict(YES, token_value="TOK", decision="reject"), False),
+                ("the online one says revoked", dict(YES, token_value="TOK", status="REVOKED"), False),
+                ("the online one is about another card", dict(YES, token_value="OTHER"), False)):
+            with self.subTest(name):
+                v = self._decide(status_assertion={"token_value": "TOK"}, online_status=online,
+                                 verify_status_assertion=self._assertion())
+                self.assertIs(v["accepted"], accepted, v["note"])
+        v = self._decide(status_assertion={"token_value": "TOK"}, online_status=dict(YES, token_value="TOK"),
+                         verify_status_assertion=self._assertion(fresh=False))
+        self.assertFalse(v["accepted"], "an online yes does not stand in for a stale assertion")
+
+    def test_an_online_name_is_reported_beside_an_offline_status_without_one(self):
+        v = self._decide(status_assertion={}, online_status=dict(YES, token_value="TOK"),
+                         verify_status_assertion=self._assertion())
+        self.assertEqual(v["linkability"], "credential-linkable")
+
+    def test_a_verifier_that_did_not_evaluate_trust_is_refused(self):
+        for said in ({}, {"issuer_trusted": None}, {"issuer_trusted": "yes"}):
+            with self.subTest(said):
+                v = self._decide(status_assertion={"token_value": "TOK"},
+                                 verify_status_assertion=lambda a, **kw: dict(
+                                     said, status_authentic=True, fresh=True, status="ACTIVE"))
+                self.assertFalse(v["accepted"])
+
+    def test_an_online_answer_that_says_no_is_refused_whatever_status_it_shows(self):
+        # POST /api/v1/verify answers ACTIVE and reject together for a credential past its date.
+        yes = dict(YES, token_value="TOK")
+        self.assertTrue(self._decide(online_status=yes)["accepted"], "control")
+        for change in ({"currently_authoritative": False}, {"decision": "reject"},
+                       {"currently_authoritative": None}, {"decision": None}):
+            with self.subTest(change):
+                v = self._decide(online_status=dict(yes, **change))
+                self.assertFalse(v["accepted"])
+                self.assertIn("does not stand behind", v["note"])
+        for left_out in ("currently_authoritative", "decision"):
+            with self.subTest(left_out=left_out):
+                v = self._decide(online_status={k: said for k, said in yes.items() if k != left_out})
+                self.assertFalse(v["accepted"])
+                self.assertIn("does not stand behind", v["note"])
+
+    def test_a_token_value_that_is_no_text_is_refused_not_raised(self):
+        lone = "\ud800"      # JSON allows it; UTF-8 does not
+        for name, kw in (("online", {"online_status": dict(YES, token_value=lone)}),
+                         ("offline", {"status_assertion": {"token_value": lone},
+                                      "verify_status_assertion": self._assertion()}),
+                         ("offline, the detached verifier",
+                          {"status_assertion": {"token_value": lone},
+                           "verify_status_assertion": vd._load_status_verifier()})):
+            with self.subTest(name):
+                self.assertFalse(self._decide(**kw)["accepted"])
+
+    def test_an_online_status_may_name_the_card_by_its_reference(self):
+        ref = cp.credential_ref("TOK")
+        for named in (ref, ref.hex()):
+            with self.subTest(type(named).__name__):
+                self.assertTrue(self._decide(online_status=dict(YES, credential_ref=named))["accepted"])
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 """polaris-accessibility-drill.py - every operator surface, audited (roadmap P6.5).
 
 An identity system a person cannot operate is one that excludes them from identity. That is
-the same failure as the trusted-referee gap named in the 800-63 mapping, at a different layer,
+the exclusion a trusted referee exists to prevent at enrollment, at a different layer,
 and it lands on the same people. So this audits what an operator actually gets: the rendered
 DOM of every surface, behind a real login, in a real browser.
 

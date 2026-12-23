@@ -4,8 +4,8 @@ How the constraint-lattice framing works: a small set of fixed
 topological relationships that encode completeness, dependence, and
 non-linear adjacency across Polaris's ten hard constraints. This file
 is the philosophy doc. The mapping doc is `meta/constraint-lattice.md`.
-The canonical constraints are C1-C10 in `MISSION.md`, enforced at the
-schema level and checked by `polaris_checks`.
+The canonical constraints are C1-C10 in `MISSION.md`, enforced where
+its table places each one and checked by `polaris_checks`.
 
 The framework is engineering-grade. Its etymology, what older
 traditions the structural insights are drawn from, is captured

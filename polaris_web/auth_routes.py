@@ -70,12 +70,15 @@ def login():
             security._audit(get_db, 'LOGIN_FAILED', username=username,
                 user_id=user['user_id'],
                 detail='WebAuthn enrollment deadline passed; no credential enrolled')
-            flash(
-                'WebAuthn enrollment deadline has passed. Contact a '
-                'second admin to run scripts/polaris-recover-admin.sh, '
-                'or use a printed recovery code from polaris-generate-'
-                'recovery-code.sh to authorize emergency password login.',
-                'error')
+            if user['role'] == 'admin':
+                way_back = ('Contact a second admin to run scripts/polaris-recover-admin.sh, '
+                            'or use a printed recovery code from polaris-generate-'
+                            'recovery-code.sh to authorize emergency password login.')
+            else:
+                way_back = ('Ask an admin to set a new deadline for this account with '
+                            'scripts/polaris-set-webauthn-deadline.sh, then enroll a security '
+                            'key at /settings/webauthn.')
+            flash('WebAuthn enrollment deadline has passed. ' + way_back, 'error')
             return render_template('login.html', username=username), 401
 
         if status == 'mfa_required':
