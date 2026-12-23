@@ -35,6 +35,7 @@ import java.security.KeyPair
 import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.time.Instant
 import java.time.temporal.ChronoUnit.DAYS
 
 // ---------------------------------------------------------------------- the credentials
@@ -78,12 +79,13 @@ fun signJws(header: JsonObject, payload: JsonObject, key: PrivateKey): String {
 
 /**
  * An SD-JWT VC of [type] over [claims], every member and element behind its own disclosure and one
- * decoy digest beside them. The claims named in [whole] have one disclosure each. [plain] is
- * readable without any. A claim about the credential itself is hidden if [claims] names it.
+ * decoy digest beside them. The claims named in [whole] have one disclosure each, and no claim is
+ * hidden further down than [depth]. [plain] is readable without any. A claim about the credential
+ * itself is hidden if [claims] names it.
  */
 fun issueSdJwt(
     type: String, holder: JsonObject, claims: JsonObject, plain: JsonObject = obj(), whole: Set<String> = emptySet(),
-    chain: List<X509Certificate> = listOf(Pki.sdJwtCertificate),
+    chain: List<X509Certificate> = listOf(Pki.sdJwtCertificate), depth: Int = Int.MAX_VALUE,
 ): String {
     val disclosures = mutableListOf<String>()
     fun disclose(vararg parts: JsonElement): String {
@@ -92,12 +94,13 @@ fun issueSdJwt(
         disclosures += disclosure
         return sha256(disclosure.encodeToByteArray()).toBase64Url()
     }
-    fun hide(value: JsonElement): JsonElement = when (value) {
-        is JsonObject -> obj("_sd" to value.map { (name, member) -> disclose(json(name), hide(member)) }.sorted())
-        is JsonArray -> JsonArray(value.map { obj("..." to disclose(hide(it))) })
+    fun hide(value: JsonElement, levels: Int): JsonElement = when {
+        levels == 0 -> value
+        value is JsonObject -> obj("_sd" to value.map { (name, member) -> disclose(json(name), hide(member, levels - 1)) }.sorted())
+        value is JsonArray -> JsonArray(value.map { obj("..." to disclose(hide(it, levels - 1))) })
         else -> value
     }
-    val digests = claims.map { (name, value) -> disclose(json(name), if (name in whole) value else hide(value)) }.sorted() +
+    val digests = claims.map { (name, value) -> disclose(json(name), hide(value, if (name in whole) 0 else depth)) }.sorted() +
         random(32).toBase64Url()
     val body = obj(
         "vct" to type, "iss" to "https://issuer.test.example", "iat" to T0.epochSecond,
@@ -168,7 +171,8 @@ class Wallet {
     val signs get() = area.signs
     var reads = 0
         private set
-    val store = Store(area) { reads++ }
+    val custody = Custody(area)
+    val store = Store(custody) { reads++ }
 
     fun add(format: String, type: String, issue: (JsonObject) -> String): String = runBlocking {
         val (ref, key) = store.begin(format, type)
@@ -209,10 +213,13 @@ class Exchange(template: Template) : Transport {
     var wire: (String) -> String = { it }
     var reply: (String) -> HttpReply = { served(it) }
     var fetchSeconds = 0L
+    var posted: () -> HttpReply = { served("{}", type = "application/json") }
+    var now: Instant = T0
+    var nanos = 0L
 
-    /** Everything sent, in order. */
+    /** Everything sent, in order, and the digest named beside each post. */
     val events = mutableListOf<HttpRequest>()
-    private var nanos = 0L
+    val hashes = mutableListOf<String>()
 
     init {
         identity(Pki.leaf)
@@ -255,11 +262,16 @@ class Exchange(template: Template) : Transport {
         return reply(sign(request.body))
     }
 
-    override fun post(request: HttpRequest) = error("nothing is posted before the holder acts")
+    override fun post(request: HttpRequest, plaintextSha256: String): HttpReply {
+        events += request
+        hashes += plaintextSha256
+        return posted()
+    }
+
+    val setup get() = Setup(anchors, policy, clock = { now }, nanoTime = { nanos })
 
     fun open(wallet: Wallet): Viewed = runBlocking {
-        val setup = Setup(anchors, policy, clock = { T0 }, nanoTime = { nanos })
-        val session = Session(setup, wallet.store, this@Exchange) {}
+        val session = Session(setup, wallet.store, wallet.custody, this@Exchange) {}
         session.handle(obj("op" to "unlock"))
         session.open(launchUrl())
     }

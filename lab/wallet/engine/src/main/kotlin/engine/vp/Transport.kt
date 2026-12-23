@@ -3,6 +3,7 @@
 package engine.vp
 
 import engine.Refused
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -24,7 +25,9 @@ class HttpReply(val status: Int, val headers: List<Pair<String, String>>, val bo
 /** The two things the engine sends. Each call is one exchange: nothing is retried or followed. */
 interface Transport {
     fun fetch(request: HttpRequest): HttpReply
-    fun post(request: HttpRequest): HttpReply
+
+    /** [plaintextSha256] is of the text sealed in [request], for a caller that performs the exchange itself. */
+    fun post(request: HttpRequest, plaintextSha256: String): HttpReply
 }
 
 object Requests {
@@ -73,9 +76,10 @@ object Requests {
 /** The caller performs the exchange: the request goes out as an event and the reply comes in as an op. */
 class StdioTransport(private val nextOp: () -> JsonObject?, private val emit: (JsonObject) -> Unit) : Transport {
     override fun fetch(request: HttpRequest) = exchange("fetch", "fetched", request)
-    override fun post(request: HttpRequest) = exchange("post", "posted", request)
+    override fun post(request: HttpRequest, plaintextSha256: String) =
+        exchange("post", "posted", request, "plaintext_sha256" to JsonPrimitive(plaintextSha256))
 
-    private fun exchange(event: String, answer: String, request: HttpRequest): HttpReply {
+    private fun exchange(event: String, answer: String, request: HttpRequest, vararg more: Pair<String, JsonElement>): HttpReply {
         emit(buildJsonObject {
             put("event", event)
             put("method", request.method)
@@ -84,6 +88,7 @@ class StdioTransport(private val nextOp: () -> JsonObject?, private val emit: (J
                 for ((name, value) in request.headers) add(buildJsonArray { add(name); add(value) })
             })
             put("body", request.body.toBase64Url())
+            for ((name, value) in more) put(name, value)
         })
         val op = nextOp() ?: throw Refused("${event}_failed", "the caller closed the session before it answered")
         Ops.check(op, answer, "status", "headers", "body")

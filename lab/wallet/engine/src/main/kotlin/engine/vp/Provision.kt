@@ -2,20 +2,15 @@
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 package engine.vp
 
-import engine.Algorithms
 import engine.Refused
-import engine.engineStorage
 import kotlinx.serialization.json.JsonObject
 import org.multipaz.crypto.EcPublicKey
-import org.multipaz.securearea.CreateKeySettings
-import org.multipaz.securearea.SecureArea
-import org.multipaz.securearea.software.SoftwareSecureArea
 
 /**
- * The credentials this run holds, in memory, and the holder keys made for them. A credential is
+ * The credentials this run holds, in memory. [custody] has the holder keys made for them. A credential is
  * taken only for a key made here; who issued it is the caller's to judge.
  */
-class Store(private val secureArea: SecureArea, private val onRead: () -> Unit = {}) {
+class Store(private val custody: Custody, private val onRead: () -> Unit = {}) {
     private class Pending(val format: String, val type: String, val key: EcPublicKey)
 
     private val pending = mutableMapOf<String, Pending>()
@@ -30,9 +25,8 @@ class Store(private val secureArea: SecureArea, private val onRead: () -> Unit =
         if (made == Bounds.HELD_CREDENTIALS) {
             throw Refused("provision_format", "this run already made ${Bounds.HELD_CREDENTIALS} holder keys")
         }
-        val settings = CreateKeySettings(algorithm = Algorithms.named("ES256").keyAlgorithm)
-        val key = secureArea.createKey(null, settings).ecPublicKey
         val ref = "credential-${++made}"
+        val key = custody.newKey(ref)
         pending[ref] = Pending(format, type, key)
         return ref to key.toJwk()
     }
@@ -51,9 +45,5 @@ class Store(private val secureArea: SecureArea, private val onRead: () -> Unit =
     fun read(): List<Held> {
         onRead()
         return held.toList()
-    }
-
-    companion object {
-        suspend fun create() = Store(SoftwareSecureArea.create(engineStorage()))
     }
 }

@@ -11,7 +11,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.put
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.X509Cert
 import org.multipaz.util.toBase64Url
@@ -34,10 +36,31 @@ class VerifiedRequest(
     val query: Dcql.Query,
     val formats: JsonObject?,
     val leaf: X509Certificate,
+    val times: Times,
 )
 
+/** A Request Object's own time limits, in seconds since the epoch (RFC 7519 sections 4.1.4 to 4.1.6). */
+class Times(val exp: Double?, val nbf: Double?, val iat: Double?) {
+    /** Which limit [now] is outside of, or null. */
+    fun fault(now: Instant): String? {
+        val seconds = now.epochSecond + now.nano / 1e9
+        return when {
+            exp != null && seconds >= exp -> "exp has passed"
+            nbf != null && seconds < nbf -> "nbf is still to come"
+            iat != null && iat > seconds + 300 -> "iat is in the future"
+            else -> null
+        }
+    }
+}
+
 /** The one error that may leave after the holder has seen the refusal, and where it goes. */
-class Answer(val error: String, val responseUri: String, val responseKey: ResponseKey.Chosen)
+class Answer(val error: String, val state: String?, val responseUri: String, val responseKey: ResponseKey.Chosen) {
+    /** The text that is sealed (OpenID4VP 1.0 section 8.5). */
+    val text get() = buildJsonObject {
+        put("error", error)
+        state?.let { put("state", it) }
+    }.toString()
+}
 
 /** What an authenticated verifier asked with: a refusal after this point can be shown with a name. */
 class Verifier(val leaf: X509Certificate, val responseHost: String?)
@@ -173,7 +196,8 @@ class RequestGate(
     }
 
     private fun judge(claims: JsonObject, leaf: X509Certificate, now: Instant): VerifiedRequest {
-        checkTimes(claims, now)
+        val times = times(claims)
+        times.fault(now)?.let { throw Refused("ro_time", it) }
         checkAudience(claims["aud"])
         if ("request" in claims || "request_uri" in claims) {
             throw Refused("ro_nested_request", "the Request Object carries request or request_uri")
@@ -209,22 +233,16 @@ class RequestGate(
             throw Refused("vf_missing", "client_metadata has no vp_formats_supported")
         }
         return VerifiedRequest(
-            claims["client_id"].text()!!, nonce, state, responseUri, key, query, formats, leaf,
+            claims["client_id"].text()!!, nonce, state, responseUri, key, query, formats, leaf, times,
         )
     }
 
-    private fun checkTimes(claims: JsonObject, now: Instant) {
-        val seconds = now.epochSecond + now.nano / 1e9
+    private fun times(claims: JsonObject): Times {
         fun time(name: String): Double? = claims[name]?.let {
             (it as? JsonPrimitive)?.takeIf { value -> !value.isString }?.doubleOrNull?.takeIf(Double::isFinite)
                 ?: throw Refused("ro_time", "$name is not a time")
         }
-        val exp = time("exp")
-        val nbf = time("nbf")
-        val iat = time("iat")
-        if (exp != null && seconds >= exp) throw Refused("ro_time", "exp has passed")
-        if (nbf != null && seconds < nbf) throw Refused("ro_time", "nbf is still to come")
-        if (iat != null && iat > seconds + 300) throw Refused("ro_time", "iat is in the future")
+        return Times(time("exp"), time("nbf"), time("iat"))
     }
 
     private fun checkAudience(aud: JsonElement?) {
@@ -270,14 +288,14 @@ class RequestGate(
      */
     private fun answer(code: String, claims: JsonObject): Answer? = try {
         checkMode(claims)
-        Answer(errorCode(code), responseUri(claims), responseKey(claims))
+        Answer(errorCode(code), claims["state"].text()?.takeIf { isOpaque(it, Bounds.STATE_CHARS) }, responseUri(claims), responseKey(claims))
     } catch (_: Refused) {
         null
     }
 
     /** A refusal of [request] at the consent stage, with the error it may be answered with. */
     fun atConsent(refused: Refused, request: VerifiedRequest) = Stopped(
-        refused, Stage.CONSENT, Answer(errorCode(refused.code), request.responseUri, request.responseKey),
+        refused, Stage.CONSENT, Answer(errorCode(refused.code), request.state, request.responseUri, request.responseKey),
         Verifier(request.leaf, URI(request.responseUri).host),
     )
 

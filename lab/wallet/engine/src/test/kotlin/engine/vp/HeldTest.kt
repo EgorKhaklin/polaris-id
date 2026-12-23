@@ -19,30 +19,9 @@ import kotlin.test.assertFailsWith
  * A credential is taken only if the view can show every claim in it. The CBOR is written by hand:
  * no writer would give the forms that are refused.
  */
-class HeldTest {
+class HeldTest : CborByHand() {
     private val jwk = ecJwk(ecKeys())
     private val name = "family_name"
-
-    // ------------------------------------------------------------------ CBOR by hand
-
-    private fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
-    private fun join(parts: List<ByteArray>) = parts.fold(ByteArray(0), ByteArray::plus)
-    private val end = bytes(0xff)
-
-    /** The head of an item; [wide] writes its number in two bytes whatever its size. */
-    private fun head(major: Int, n: Int, wide: Boolean = false) = when {
-        wide || n > 255 -> bytes(major shl 5 or 25, n shr 8, n)
-        n > 23 -> bytes(major shl 5 or 24, n)
-        else -> bytes(major shl 5 or n)
-    }
-
-    private fun text(value: String, wide: Boolean = false) = head(3, value.encodeToByteArray().size, wide) + value.encodeToByteArray()
-    private fun binary(value: ByteArray, wide: Boolean = false) = head(2, value.size, wide) + value
-    private fun array(vararg items: ByteArray) = head(4, items.size) + join(items.asList())
-    private fun map(vararg members: Pair<ByteArray, ByteArray>, wide: Boolean = false) =
-        head(5, members.size, wide) + join(members.map { it.first + it.second })
-    private fun openMap(vararg members: Pair<ByteArray, ByteArray>) = bytes(0xbf) + join(members.map { it.first + it.second }) + end
-    private fun embedded(value: ByteArray, wide: Boolean = false) = bytes(0xd8, 24) + binary(value, wide)
 
     // ------------------------------------------------------------------ mdocs
 

@@ -6,10 +6,11 @@ One parameterized test runs import, select, consent, sign, seal, and an independ
 verify, across the four wallet profiles (W1: dc+sd-jwt direct response; W2: mso_mdoc direct
 response; W3 and W4: the same through the platform), under ES256, ML-DSA-65 and mixed keys (the
 request, issuer, holder and status keys each varied), with both CWT kinds (a status-list token and
-an identifier-list token).
+an identifier-list token). Under ES256 alone, W1 and W2 run as far as the CWT, on the code of
+test_round_trip.py.
 
 Each parameter is an expected failure that may fail only with NotBuilt, which the harness raises
-from one place: the stage table, at the first stage marked not built. An import error, a missing
+from one place: the stage table, at the first stage not built for its profile and key plan. An import error, a missing
 fixture or any other exception is a FAIL, never an expected failure. A stage flips to built in the
 slice that builds it; the whole test is green when the last one does.
 
@@ -21,6 +22,7 @@ run.sh sets, and Docker. liboqs and OpenSSL's ML-DSA are imported at the top: wi
 file is red, not skipped.
 """
 
+import contextlib
 import json
 import os
 import subprocess
@@ -30,6 +32,7 @@ import tempfile
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_round_trip as round_trip  # noqa: E402
 from engine_process import engine  # noqa: E402
 
 # The ML-DSA-65 witnesses the open-and-verify stage will use. An ImportError here is red (no skipif).
@@ -44,36 +47,44 @@ class NotBuilt(Exception):
 
 
 PROFILES = ("W1", "W2", "W3", "W4")
-ALL = frozenset(PROFILES)
+ROLES = ("request", "issuer", "holder", "status")
+KEY_PLANS = {"all-ES256": dict.fromkeys(ROLES, "ES256"), "all-ML-DSA-65": dict.fromkeys(ROLES, "ML-DSA-65")}
+for _role in ROLES:  # mixed: one role under ML-DSA-65, the others under ES256
+    KEY_PLANS["mixed-%s-ML-DSA-65" % _role] = dict(dict.fromkeys(ROLES, "ES256"), **{_role: "ML-DSA-65"})
+CWT_KINDS = ("status-list", "identifier-list")
+
+ALL = frozenset((profile, plan) for profile in PROFILES for plan in KEY_PLANS)
+DIRECT_POST = frozenset({("W1", "all-ES256"), ("W2", "all-ES256")})
 NONE = frozenset()
 
-# The stage table: (stage, the profiles it is built for), in order. The only place NotBuilt comes
-# from. Builtness is per profile: seal and open_and_verify are built for W1 and W2 at E7 and for W3
-# and W4 at E8, so each parameter keeps NotBuilt as its reason until its own profile is built.
+# The stage table: (stage, the profiles and key plans it is built for), in order. The only place
+# NotBuilt comes from, so each parameter keeps it as its reason until its own pair is built.
 STAGES = (
-    ("import", NONE),             # a credential into the engine (E4)
-    ("select", NONE),             # what a request asks for, against what is held (E5)
-    ("consent", NONE),            # the holder's decision on what leaves (E5)
-    ("sign", ALL),                # the dispatcher (E3, this slice)
-    ("seal", NONE),               # the response encrypted to the verifier (E7: W1, W2; E8: W3, W4)
-    ("open_and_verify", NONE),    # an independent verifier opens and checks it (E7: W1, W2; E8: W3, W4)
+    ("import", DIRECT_POST),           # a credential into the engine
+    ("select", DIRECT_POST),           # what a request asks for, against what is held
+    ("consent", DIRECT_POST),          # the holder's decision on what leaves
+    ("sign", ALL),                     # the dispatcher
+    ("seal", DIRECT_POST),             # the response encrypted to the verifier
+    ("open_and_verify", DIRECT_POST),  # an independent verifier opens and checks it
+    ("status", NONE),                  # the CWT the credential names, read by the verifier
 )
 
 
 def run_stages(stages, implementations, context):
-    """Run each stage in order for context["profile"]. A stage not built for that profile raises
-    NotBuilt; a built stage runs its implementation, and whatever that raises propagates unchanged
-    (no stage is wrapped in a catch)."""
+    """Run each stage in order for context's profile and key plan. A stage not built for that pair
+    raises NotBuilt; a built stage runs its implementation, and whatever that raises propagates
+    unchanged (no stage is wrapped in a catch)."""
+    pair = context["profile"], context["plan"]
     for name, built_for in stages:
-        if context["profile"] not in built_for:
-            raise NotBuilt("stage %r is not built for %s" % (name, context["profile"]))
+        if pair not in built_for:
+            raise NotBuilt("stage %r is not built for %s under %s" % (name, *pair))
         implementations[name](context)
     return context
 
 
 def _sign(context):
     """The built stage: the engine signs the stage's payload under the holder key's algorithm."""
-    alg = context["keys"]["holder"]
+    alg = KEY_PLANS[context["plan"]]["holder"]
     for fmt in ("jws", "cose"):
         run = engine(["sign", alg, fmt])
         if run.returncode != 0:
@@ -81,22 +92,25 @@ def _sign(context):
         context.setdefault("signed", {})[fmt] = json.loads(run.stdout)
 
 
-IMPLEMENTATIONS = {"sign": _sign}
+IMPLEMENTATIONS = {
+    "import": lambda context: context["exchange"].bring_in(),
+    "select": lambda context: context["exchange"].select(),
+    "consent": lambda context: context["exchange"].consent(),
+    "sign": _sign,
+    "seal": lambda context: context["exchange"].seal(),
+    "open_and_verify": lambda context: context["exchange"].open_and_verify(),
+}
 
-ROLES = ("request", "issuer", "holder", "status")
-KEY_PLANS = {"all-ES256": dict.fromkeys(ROLES, "ES256"), "all-ML-DSA-65": dict.fromkeys(ROLES, "ML-DSA-65")}
-for _role in ROLES:  # mixed: one role under ML-DSA-65, the others under ES256
-    KEY_PLANS["mixed-%s-ML-DSA-65" % _role] = dict(dict.fromkeys(ROLES, "ES256"), **{_role: "ML-DSA-65"})
-CWT_KINDS = ("status-list", "identifier-list")
 PARAMETERS = [(w, plan, cwt) for w in PROFILES for plan in KEY_PLANS for cwt in CWT_KINDS]
 assert len(PARAMETERS) == 4 * 6 * 2  # written by hand: 4 profiles x 6 key plans x 2 CWT kinds
 
 
 @pytest.mark.parametrize("profile,plan,cwt", PARAMETERS, ids=["-".join(p) for p in PARAMETERS])
 @pytest.mark.xfail(strict=True, raises=NotBuilt)
-def test_end_to_end(profile, plan, cwt):
-    context = {"profile": profile, "keys": KEY_PLANS[plan], "cwt": cwt}
-    run_stages(STAGES, IMPLEMENTATIONS, context)
+def test_end_to_end(profile, plan, cwt, tmp_path):
+    built = (profile, plan) in DIRECT_POST
+    with round_trip.exchange(getattr(round_trip, profile), tmp_path) if built else contextlib.nullcontext() as exchange:
+        run_stages(STAGES, IMPLEMENTATIONS, {"profile": profile, "plan": plan, "cwt": cwt, "exchange": exchange})
 
 
 # ----------------------------------------------------------------------- the meta-test
@@ -110,19 +124,29 @@ import test_end_to_end as harness
 def boom(context):
     raise ValueError("a built stage that fails")
 
+W1 = {"profile": "W1", "plan": "all-ES256"}
+
 @pytest.mark.xfail(strict=True, raises=harness.NotBuilt)
 def test_built_stage_raising_valueerror():
-    harness.run_stages((("import", harness.ALL), ("sign", harness.NONE)), {"import": boom}, {"profile": "W1"})
+    harness.run_stages((("import", harness.ALL), ("sign", harness.NONE)), {"import": boom}, W1)
 
 @pytest.mark.xfail(strict=True, raises=harness.NotBuilt)
 def test_first_stage_not_built():
-    harness.run_stages((("import", harness.NONE),), {}, {"profile": "W1"})
+    harness.run_stages((("import", harness.NONE),), {}, W1)
+
+@pytest.mark.xfail(strict=True, raises=harness.NotBuilt)
+def test_built_under_one_key_plan():
+    harness.run_stages((("import", harness.DIRECT_POST),), {"import": boom}, W1)
+
+@pytest.mark.xfail(strict=True, raises=harness.NotBuilt)
+def test_not_built_under_another():
+    harness.run_stages((("import", harness.DIRECT_POST),), {"import": boom}, dict(W1, plan="mixed-holder-ML-DSA-65"))
 '''
 
 
 def test_the_harness_fails_on_any_exception_but_notbuilt():
     """A built stage raising ValueError gives pytest's outcome `failed`; the control, a stage not
-    built, gives `xfailed`. Run in a pytest process of its own and read from its junit report."""
+    built, gives `xfailed`. The same for one stage under two key plans. Run in a pytest process of its own and read from its junit report."""
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "test_meta.py")
         with open(path, "w") as f:
@@ -139,7 +163,8 @@ def test_the_harness_fails_on_any_exception_but_notbuilt():
                 outcomes[case.get("name")] = "xfailed"
             else:
                 outcomes[case.get("name")] = "passed-or-other"
-    assert outcomes == {"test_built_stage_raising_valueerror": "failed", "test_first_stage_not_built": "xfailed"}
+    assert outcomes == {"test_built_stage_raising_valueerror": "failed", "test_first_stage_not_built": "xfailed",
+                        "test_built_under_one_key_plan": "failed", "test_not_built_under_another": "xfailed"}
 
 
 # ----------------------------------------------------------------------- runs now: HAIP refuses lab variants

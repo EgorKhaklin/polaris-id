@@ -6,9 +6,15 @@ import engine.Refused
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.multipaz.util.toBase64Url
+import java.security.MessageDigest
 
 /** The value of a JSON string, or null for anything else. A number is never read as a string. */
 internal fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+/** The SHA-256 of [text] in UTF-8, base64url. */
+internal fun sha256(text: String): String =
+    MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).toBase64Url()
 
 /** The session's ops: each has a name and exactly the members its row lists. */
 internal object Ops {

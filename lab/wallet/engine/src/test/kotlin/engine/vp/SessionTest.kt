@@ -26,7 +26,7 @@ class SessionTest {
     private class Run(val exchange: Exchange = Exchange(Templates.eudi(W.W1))) {
         val events = mutableListOf<JsonObject>()
         val wallet = Wallet()
-        private val session = Session(Setup(exchange.anchors), wallet.store, exchange) { events += it }
+        private val session = Session(Setup(exchange.anchors), wallet.store, wallet.custody, exchange) { events += it }
 
         fun op(name: String, vararg members: Pair<String, Any?>) =
             runBlocking { session.handle(obj("op" to name, *members)) }
@@ -99,8 +99,10 @@ class SessionTest {
         assertEquals("bad_op", code { run.op("provision-begin", "format" to 1, "type" to PID_TYPE) })
         assertEquals("unknown_op", code { run.op("sign") })
         assertEquals("unknown_op", code { runBlocking { run.op("Unlock") } })
-        // Answers and decisions have no place before a view.
-        for (name in listOf("grant", "deny", "dismiss", "fetched", "posted")) assertEquals("unknown_op", code { run.op(name) })
+        // Decisions have no place before a view, and the caller's answers none outside an exchange.
+        assertEquals("unexpected_op", code { run.op("grant", "digest" to "x") })
+        for (name in listOf("deny", "dismiss")) assertEquals("unexpected_op", code { run.op(name) })
+        for (name in listOf("fetched", "posted")) assertEquals("unknown_op", code { run.op(name) })
         assertEquals(emptyList<HttpRequest>(), run.exchange.events)
     }
 
@@ -229,11 +231,13 @@ class SessionTest {
 
     private val request = HttpRequest("GET", "https://$VERIFIER_HOST/request", listOf("Accept" to "x"), byteArrayOf(1, 2))
 
-    private fun exchange(vararg answers: JsonObject): Pair<Result<HttpReply>, List<JsonObject>> {
+    private fun exchange(
+        vararg answers: JsonObject, act: Transport.() -> HttpReply = { fetch(request) },
+    ): Pair<Result<HttpReply>, List<JsonObject>> {
         val events = mutableListOf<JsonObject>()
         val ops = answers.iterator()
         val transport = StdioTransport({ if (ops.hasNext()) ops.next() else null }) { events += it }
-        return runCatching { transport.fetch(request) } to events
+        return runCatching { transport.act() } to events
     }
 
     private val answer = obj(
@@ -250,6 +254,21 @@ class SessionTest {
             "event" to "fetch", "method" to "GET", "url" to request.url, "headers" to arr(arr("Accept", "x")), "body" to "AQI",
         )
         assertEquals(listOf(event), events)
+    }
+
+    // M-post-hash-dropped.
+    @Test
+    fun theCallerPostsTheAnswer() {
+        val post: Transport.() -> HttpReply = { post(request, "digest") }
+        val (reply, events) = exchange(answer.with("op", "posted"), act = post)
+        assertEquals("ok", reply.getOrThrow().body.decodeToString())
+        val event = obj(
+            "event" to "post", "method" to "GET", "url" to request.url, "headers" to arr(arr("Accept", "x")), "body" to "AQI",
+            "plaintext_sha256" to "digest",
+        )
+        assertEquals(listOf(event), events)
+        assertEquals("unexpected_op", (exchange(answer, act = post).first.exceptionOrNull() as Refused).code)
+        assertEquals("post_failed", (exchange(act = post).first.exceptionOrNull() as Refused).code)
     }
 
     // Twin theCallerPerformsTheExchange.

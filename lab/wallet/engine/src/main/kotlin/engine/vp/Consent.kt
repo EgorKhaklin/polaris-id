@@ -13,9 +13,7 @@ import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.ASN1String
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x500.style.BCStyle
-import org.multipaz.util.toBase64Url
 import java.net.URI
-import java.security.MessageDigest
 import java.security.cert.X509Certificate
 
 /**
@@ -57,8 +55,7 @@ object Consent {
     fun refusal(verifier: Verifier): JsonObject = buildJsonObject { verifier(verifier.leaf, verifier.responseHost) }
 
     /** The SHA-256 of the view's bytes as the engine emits them. */
-    fun digest(view: JsonObject): String =
-        MessageDigest.getInstance("SHA-256").digest(view.toString().encodeToByteArray()).toBase64Url()
+    fun digest(view: JsonObject): String = sha256(view.toString())
 
     /** The certificate's dNSName subject alternative names. */
     fun dnsNames(leaf: X509Certificate): List<String> =

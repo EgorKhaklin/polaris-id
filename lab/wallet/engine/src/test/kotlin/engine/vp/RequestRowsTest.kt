@@ -74,6 +74,8 @@ class RequestRowsTest {
             assertEquals(shown, stopped.verifier?.let(Consent::refusal), "what the refusal shows")
             stopped.answer?.let {
                 assertEquals(exchange.claims.at("response_uri"), json(it.responseUri))
+                // M-answer-state-off, M-answer-state-malformed.
+                assertEquals(if (code == "ns_state") null else exchange.claims["state"].text(), it.state, "the error's state")
                 assertContentEquals(Thumbprint.ecP256(ecJwk(Pki.encryption)), Thumbprint.ecP256(it.responseKey.jwk))
             }
             // M-value-in-message: standard error and the refused event say what was wrong, never what was sent.
@@ -554,9 +556,16 @@ class RequestRowsTest {
         // M-use-sig-eligible, M-private-ok.
         ek("ek-use-sig", "ek_no_key", twin = "av-enc-key-no-use") { key("use", "sig") }
         ek("ek-private-member", "ek_no_key") { key("d", ByteArray(32) { 5 }.toBase64Url()) }
-        // M-skip-to-p256.
-        ek("ek-first-candidate-x25519", "ek_no_key", twin = "av-x25519-second") { keys(x25519, key(Pki.encryption, "p256")) }
-        shows("av-x25519-second", twin = "ek-first-candidate-x25519") { keys(key(Pki.encryption, "p256"), x25519) }
+        // M-private-chosen-only.
+        val private = key(second, "two").with("d", ByteArray(32) { 5 }.toBase64Url())
+        ek("ek-private-after-good", "ek_no_key", twin = "av-two-keys") { keys(key(Pki.encryption, "one"), private) }
+        ek("ek-private-signing-key", "ek_no_key", twin = "av-jwks-signing-key") {
+            keys(key(Pki.encryption, "one"), private.with("use", "sig").with("alg", "ES256"))
+        }
+        shows("av-two-keys", twin = "ek-private-after-good") { keys(key(Pki.encryption, "one"), key(second, "two")) }
+        // M-first-ec-okp.
+        shows("av-x25519-first", twin = "ek-x25519-only") { keys(x25519, key(Pki.encryption, "p256")) }
+        shows("av-x25519-second", twin = "ek-x25519-only") { keys(key(Pki.encryption, "p256"), x25519) }
         // M-first-key.
         shows("av-unusable-keys", twin = "ek-rsa-only") { keys(mlKem, key(Pki.encryption, "p256"), unknownType) }
         shows("av-jwks-signing-key", twin = "ro-sig-key-from-jwks") {
@@ -566,16 +575,16 @@ class RequestRowsTest {
         val noUse = key(Pki.encryption, "p256").without("use")
         shows("av-enc-key-no-use", twin = "ek-use-sig") { keys(noUse) }
         // M-array-order.
-        shows("av-enc-use-first", twin = "ek-use-first-x25519", shown = { key = second }) { keys(noUse, key(second, "two")) }
-        ek("ek-use-first-x25519", "ek_no_key", twin = "av-enc-use-first") { keys(noUse, x25519) }
+        shows("av-enc-use-first", twin = "ek-use-sig", shown = { key = second }) { keys(noUse, key(second, "two")) }
+        shows("av-no-use-before-x25519", twin = "ek-x25519-only") { keys(noUse, x25519) }
         // M-parse-not-skipped.
         shows("av-enc-skips-off-curve", twin = "ek-point-off-curve", shown = { key = second }) { keys(offCurve, key(second, "two")) }
 
-        // M-enc-fallback, M-enc-empty-default, M-enc-skip-a192, M-enc-absent-refused.
+        // M-enc-fallback, M-enc-empty-default, M-enc-a192, M-enc-absent-refused.
         val enc = "$METADATA/encrypted_response_enc_values_supported"
         ek("ek-enc-none-allowed", "ek_enc", twin = "av-enc-absent") { set(enc, arr("A128CBC-HS256")) }
         ek("ek-enc-empty", "ek_enc", twin = "av-enc-absent") { set(enc, arr()) }
-        ek("ek-enc-a192-wins", "ek_enc") { set(enc, arr("A128GCM", "A192GCM")) }
+        shows("av-enc-beside-a192", twin = "ek-enc-none-allowed", shown = { this.enc = "A128GCM" }) { set(enc, arr("A192GCM", "A128GCM")) }
         shows("av-enc-absent", twin = "ek-enc-absent-strict", shown = { this.enc = "A128GCM" }) { remove(enc) }
         ek("ek-enc-absent-strict", "ek_enc", twin = "av-enc-absent") {
             remove(enc)
@@ -651,7 +660,7 @@ class RequestRowsTest {
         shows("av-authority-matched", twin = "dq-authority-unmatched") { w ->
             authority(if (w == W1) Pki.sdJwtCa else Pki.iaca)
         }
-        // M-first-alg, M-device-alg-fixed, M-kb-alg-list-order.
+        // M-first-alg, M-device-alg-own-order, M-kb-alg-list-order.
         shows("av-deviceauth-many", twin = "ag-device-mac-only", on = listOf(W2)) {
             formats(it, "deviceauth_alg_values", -65537, -7, -9)
         }
