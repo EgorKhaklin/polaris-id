@@ -80,6 +80,8 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp: a Token Status List that states neither `ttl` nor `exp`, judged with no caller bound, is not `fresh`, so `require_status` refuses it as `status_required` and names it unbounded; a list signed long ago and served again by the status host, its cache or the network was accepted as fresh. `serve` and `verdict` take `--status-max-age SECONDS`, the bound `make_resolver` passes as `max_age_seconds`, and under `require_status` a resolver's answer that does not state `fresh` true is refused.
 
 ### Fixed
+- `polaris-id revoke` offers the reasons a revocation is published under (`COMPROMISED`, `LOST`, `STOLEN`, `SUPERSEDED`, `ADMINISTRATIVE`, `DEATH`) and ends the credential with each of them. The names the database does not know (`COMPROMISE`, `POLICY_VIOLATION`, `FRAUD_DETECTED`, `INDIVIDUAL_REQUEST`) are gone.
+- The page that edits an authority hands its justification and the signed-in account to the database, so a higher level, another jurisdiction or another type is saved and recorded with them. Without a reason the page says that one is needed.
 - The project site's header keeps its height when the pointer reaches a link, and the navigation has its own room on an upright tablet. A browser that takes the graphics away no longer moves the page under a reader or leaves the card's place empty.
 - Refreshing the project site puts back what was on the screen, in the same place, without a flash of older artwork. Smoke behind the pointer drifts out through a click or a drag, and a shared link shows one preview picture.
 - The algorithm registry and documentation now name FIPS 206 as in development, as NIST's standardization page does; migration 2026-12-18-001.

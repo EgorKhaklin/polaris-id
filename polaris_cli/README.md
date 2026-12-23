@@ -126,7 +126,7 @@ polaris-id transition 4 LOST    --actor 1 --reason HOLDER_REPORTED_THEFT
 | `bind-device` | `--token`, `--fingerprint`; `--device-type` (`PHONE`/`TABLET`/`WATCH`), `--binding-method` (`SECURE_ENCLAVE`/`TITAN_SECURITY`/`TRUSTED_PLATFORM_MODULE`), `--validity-months` (default 12) |
 | `migrate-algorithm` | `--token`, `--new-algorithm`, one of `--signature-hex` / `--signature-file`; `--deprecate-old` (one-way) |
 | `warrant-audit` | `--individual`; `--window-start`, `--window-end`, `--context` |
-| `revoke` | `--token`, `--actor-agency`, `--reason` (`POLICY_VIOLATION`/`FRAUD_DETECTED`/`COMPROMISE`/`SUPERSEDED`/`ADMINISTRATIVE`/`INDIVIDUAL_REQUEST`), `--published-location`; `--cosigner-agency` (R11-6) |
+| `revoke` | `--token`, `--actor-agency`, `--reason` (`COMPROMISED`/`LOST`/`STOLEN`/`SUPERSEDED`/`ADMINISTRATIVE`/`DEATH`), `--published-location`; `--cosigner-agency` (R11-6) |
 | `recovery-initiate` | `--individual` (must have no ACTIVE token), `--requesting-agency`, `--requesting-user`; `--cooldown-hours` (default 48) |
 | `recovery-record-channel` | `--recovery-id`, `--recording-user`, `--channel`; `--sworn-statement-hash` (SWORN only, 64 hex) |
 | `recovery-complete` | `--recovery-id`, `--deciding-user`, `--decision` (`APPROVED`/`REJECTED`), `--reason`; if approved: `--new-token-value`, `--new-serial`, `--algorithm`, `--biometric-binding`, `--liveness-check`, `--published-location` |

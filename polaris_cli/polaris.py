@@ -847,6 +847,11 @@ def cmd_migrate_algorithm(args):
 # COMMAND: revoke (UC-8)
 # ----------------------------------------------------------------------------
 
+#: The reasons a revocation is published under: RevocationList.reason_code accepts these and no
+#: other. test_cli.py compares them with the constraint and revokes a credential with each.
+REVOCATION_REASONS = ('COMPROMISED', 'LOST', 'STOLEN', 'SUPERSEDED', 'ADMINISTRATIVE', 'DEATH')
+
+
 def cmd_revoke(args):
     """UC-8 / R11-6: revoke an ACTIVE token.
 
@@ -2347,7 +2352,7 @@ EPILOG = """examples:
   polaris-id issue --legal-name "A. Holder" --dob 1990-01-15 --jurisdiction US-PA \\
                    --agency 1 --algorithm 1 --token-value TKN-PA-NEW-001 \\
                    --serial SN-PA-NEW --biometric IRIS --contexts 1,4
-  polaris-id revoke --token 42 --actor-agency 1 --reason COMPROMISE \\
+  polaris-id revoke --token 42 --actor-agency 1 --reason COMPROMISED \\
                     --published-location https://crl.example/agency-1
   polaris-id warrant-audit --individual 3 --context BANKING
   polaris-id quota-show 1
@@ -2496,9 +2501,8 @@ def build_parser():
     p_8.add_argument('--actor-agency',       type=int, required=True,
         help='Agency performing the revocation (may differ from issuer)')
     p_8.add_argument('--reason', required=True,
-        choices=['POLICY_VIOLATION', 'FRAUD_DETECTED', 'COMPROMISE',
-                 'SUPERSEDED', 'ADMINISTRATIVE', 'INDIVIDUAL_REQUEST'],
-        help='Reason code (per UC-8 enum)')
+        choices=REVOCATION_REASONS,
+        help='Reason code, published with the revocation')
     p_8.add_argument('--published-location', required=True,
         help='CRL or revocation-list URL where this revocation is published')
     p_8.add_argument('--cosigner-agency', type=int, default=None,
