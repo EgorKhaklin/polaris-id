@@ -318,7 +318,7 @@ class SessionTest {
             listOf(anchors, "--transport=http"),
             listOf(anchors, "--policy=unknown"),
             listOf(anchors, "--policy="),
-            // Private addresses are for a lab run, and no command line names one yet.
+            // No option admits a private address.
             listOf(anchors, "--policy=lab-local-endpoints"),
         )) assertEquals(EXIT_USAGE to emptyList(), run(*args.toTypedArray()), args.toString())
     }

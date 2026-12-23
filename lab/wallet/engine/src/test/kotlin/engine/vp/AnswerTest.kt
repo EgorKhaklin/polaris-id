@@ -203,8 +203,8 @@ class AnswerTest {
 
     // ------------------------------------------------------------------ the reply
 
-    private fun reply(status: Int, body: String, type: String = "application/json"): Pair<String?, Run> {
-        val run = Run(Exchange(Templates.eudi(W.W1)).apply { posted = { Exchange.served(body, status, type) } })
+    private fun reply(status: Int, body: String, type: String = "application/json", vararg more: Pair<String, String>): Pair<String?, Run> {
+        val run = Run(Exchange(Templates.eudi(W.W1)).apply { posted = { Exchange.served(body, status, type, *more) } })
         val code = try {
             run.grant()
             null
@@ -215,7 +215,7 @@ class AnswerTest {
         return code to run
     }
 
-    // M-retry, M-post-status, M-reply-type, M-reply-size, M-reply-lenient.
+    // M-retry, M-post-status, M-reply-type, M-reply-type-first, M-reply-size, M-reply-lenient.
     @Test
     fun theReplyIsReadOnce() {
         val redirect = """{"redirect_uri":"https://$VERIFIER_HOST/next"}"""
@@ -229,6 +229,7 @@ class AnswerTest {
         }
         assertEquals("reply_malformed", reply(200, "{}", "text/html").first)
         assertEquals(null, reply(200, "{}", "Application/JSON; charset=utf-8").first)
+        assertEquals("reply_malformed", reply(200, "{}", more = arrayOf("Content-Type" to "text/html")).first)
     }
 
     // M-redirect-http, M-redirect-followed, M-redirect-size, M-redirect-relative.

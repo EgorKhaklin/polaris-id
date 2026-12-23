@@ -18,7 +18,10 @@ import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
+import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import java.security.MessageDigest
+import java.util.Base64
 import kotlin.test.assertEquals
 
 /**
@@ -39,6 +42,17 @@ class InspectorTest {
 
     private fun row(name: String, expected: String?, consented: Consented, envelope: () -> String): DynamicTest =
         dynamicTest(name) { assertEquals(expected, verdict(consented, envelope())) }
+
+    /** The answer tells something more of the issuer's at [place]: good where the view gave it, refused where it did not. */
+    private fun shownOrNot(name: String, consented: Consented, vararg place: Any, envelope: () -> String): List<DynamicTest> {
+        val share = consented.shares.single()
+        val rest = share.told.filter { it.location != place.toList() }
+        assertEquals(share.told.size - 1, rest.size, "the view gives $name once")
+        return listOf(
+            row("$name, shown", null, consented, envelope),
+            row("$name, not shown", "inspector_claims", consented.with(listOf(share.with(told = rest))), envelope),
+        )
+    }
 
     private fun under(group: String, rows: List<DynamicTest>) = rows.map { dynamicTest("$group: ${it.displayName}", it.executable) }
 
@@ -82,6 +96,18 @@ class InspectorTest {
         obj("year" to 2020, "site" to "north", "role" to "chief"), obj("year" to 2021, "site" to "south", "role" to "chief"),
     ))
 
+    /** The two names, each in a disclosure that its issuer wrote with padding. */
+    private fun withPadding(): String {
+        val disclosures = listOf("given_name" to "Erika", "family_name" to "Mustermann").map { (name, value) ->
+            listOf("salt", "salts", "saltss").map { arr(it, name, value).toString().encodeToByteArray() }
+                .map(Base64.getUrlEncoder()::encodeToString).first { it.endsWith("=") }
+        }
+        val (header, payload) = issueSdJwt(PID_TYPE, ecJwk(holder), obj()).substringBefore('~').split('.').take(2)
+            .map { HeldSdJwt.json(it) as JsonObject }
+        val signed = JsonObject(payload + obj("_sd" to disclosures.map { sha256(it.encodeToByteArray()).toBase64Url() }))
+        return (listOf(signJws(header, signed, Pki.sdJwtSigner.keys.private)) + disclosures).joinToString("~", postfix = "~")
+    }
+
     @TestFactory
     fun whatAnSdJwtTells(): List<DynamicTest> {
         fun one(name: String, expected: String?, consented: Consented = pid, change: SdJwtAnswer.() -> Unit) =
@@ -112,6 +138,16 @@ class InspectorTest {
         val named2 = withHeader(issueSdJwt(PID_TYPE, ecJwk(holder), JsonObject(IDENTITY_CLAIMS + obj("sub" to "Erika"))), "sub" to "Erika")
         val twice = agreed(listOf(sdJwtHeld("credential-1", named2, holder)), askSdJwt("pid", arr("sub")))
         fun twiceAnswer() = envelope("pid" to arr(SdJwtAnswer(named2, holder, "sub").text()))
+
+        fun whole(credential: String, vararg asked: JsonArray) =
+            agreed(listOf(sdJwtHeld("credential-1", credential, holder)), askSdJwt("pid", *asked)) to
+                { envelope("pid" to arr(SdJwtAnswer(credential, holder) { _, _ -> true }.text())) }
+        val (empty, emptyAnswer) = whole(
+            issueSdJwt(PID_TYPE, ecJwk(holder), obj("nationalities" to arr(), "address" to obj())), arr("nationalities"), arr("address"),
+        )
+        val (deep, deepAnswer) = whole(issueSdJwt(PID_TYPE, ecJwk(holder), obj("person" to obj("iss" to "Erika"))), arr("person"))
+        val (nested, nestedAnswer) = whole(withHeader(identity, "sub" to obj("name" to "Erika")), *paths)
+        val (padded, paddedAnswer) = whole(withPadding(), *paths)
 
         return under("sd-jwt", listOf(
             // M-list-off.
@@ -157,7 +193,16 @@ class InspectorTest {
             row("a technical name that is not there", "inspector_claims", pid.with(listOf(
                 pid.shares.single().let { it.with(technical = it.technical + "nbf") },
             ))) { envelope("pid" to arr(answer())) },
-        ))
+            // M-issued-padding: the issuer's own spelling is no fault.
+            row("disclosures written with padding", null, padded, paddedAnswer),
+        ) +
+            // M-empty-list-silent, M-empty-object-silent.
+            shownOrNot("an empty list", empty, "nationalities", envelope = emptyAnswer) +
+            shownOrNot("an empty object", empty, "address", envelope = emptyAnswer) +
+            // M-inner-technical: a credential's own names are its own at the top alone.
+            shownOrNot("a member called iss inside a claim", deep, "person", "iss", envelope = deepAnswer) +
+            // M-header-flat.
+            shownOrNot("a member inside a header's member", nested, "sub", "name", envelope = nestedAnswer))
     }
 
     // M-queries-pooled: what the answers tell is compared all together.
@@ -181,6 +226,8 @@ class InspectorTest {
             row(name, expected, pid) { envelope("pid" to arr(answer(change))) }
         fun claim(name: String, member: String, value: Any?, expected: String? = "inspector_sd_jwt") =
             one(name, expected) { claims = claims.with(member, value) }
+        fun SdJwtAnswer.presentedHash() =
+            sha256((listOf(jwt) + disclosures).joinToString("~", postfix = "~").encodeToByteArray()).toBase64Url()
         val numeric = agreed(identityHeld, askSdJwt("pid", *paths), nonce = "12345")
         return under("key binding", listOf(
             // M-string-off.
@@ -199,6 +246,10 @@ class InspectorTest {
             one("no nonce") { claims = claims.without("nonce") },
             one("sd_hash over the issuer JWT alone") { hashed = { it.substringBefore('~') } },
             one("sd_hash without the last tilde") { hashed = { it.dropLast(1) } },
+            one("sd_hash written out", null) { claims = claims.with("sd_hash", presentedHash()) },
+            one("sd_hash with padding") { claims = claims.with("sd_hash", presentedHash() + "=") },
+            // M-unpad-lenient.
+            row("a signature with padding", "inspector_sd_jwt", pid) { envelope("pid" to arr(answer() + "==")) },
             // M-kb-iat.
             claim("60 seconds old", "iat", T0.epochSecond - 60, null),
             claim("61 seconds old", "iat", T0.epochSecond - 61),
@@ -228,6 +279,28 @@ class InspectorTest {
 
     private fun pieces(answer: MdocAnswer) = answer.items.map { Piece(MDL_NAMESPACE, Cbor.encode(it)) }
 
+    /** The license with its unprotected header or its security object changed. */
+    private fun licensed(header: (DataItem) -> DataItem = { it }, security: (DataItem) -> DataItem = { it }): String {
+        val issued = Cbor.decode(license.fromBase64Url())
+        val auth = issued["issuerAuth"].asArray
+        val payload = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(security(Cbor.decode(Cbor.decode(auth[2].asBstr).asTagged.asBstr)))))
+        return Cbor.encode(issued.with("issuerAuth", buildCborArray {
+            add(auth[0])
+            add(header(auth[1]))
+            add(Bstr(Cbor.encode(payload)))
+            add(auth[3])
+        })).toBase64Url()
+    }
+
+    private val bySha512 = licensed { security ->
+        val items = Cbor.decode(license.fromBase64Url())["nameSpaces"][MDL_NAMESPACE].asArray
+        security.with("digestAlgorithm", Tstr("SHA-512")).with("valueDigests", buildCborMap {
+            put(MDL_NAMESPACE, buildCborMap {
+                items.forEachIndexed { id, item -> put(id.toLong(), Bstr(MessageDigest.getInstance("SHA-512").digest(Cbor.encode(item)))) }
+            })
+        })
+    }
+
     @TestFactory
     fun whatAnMdocTells(): List<DynamicTest> {
         val second = issueMdoc(MDL_TYPE, ecJwk(other), MDL_ELEMENTS)
@@ -248,6 +321,21 @@ class InspectorTest {
         val share = withMark.shares.single()
         fun markedAnswer() = envelope("mdl" to arr(MdocAnswer(marked, holder, *both).text()))
         val hidden = share.told.filter { it.location != listOf("holder") }
+        fun whole(credential: String) = agreed(listOf(mdocHeld("credential-1", credential, holder)), askMdoc("mdl", *both)) to
+            { envelope("mdl" to arr(MdocAnswer(credential, holder, *both).text())) }
+        val (labeled, labeledAnswer) = whole(licensed(header = { it.with("alg", Tstr("Erika")) }))
+        val (noted, notedAnswer) = whole(licensed { it.with("validityInfo", it["validityInfo"].with("note", Tstr("Erika"))) })
+        val keyInfo = buildCborMap { put(1L, "Erika") }
+        val (keyed, keyedAnswer) = whole(licensed { it.with("deviceKeyInfo", it["deviceKeyInfo"].with("keyInfo", keyInfo)) })
+        val (sha512, sha512Answer) = whole(bySha512)
+        // The record and the output agree on a namespace the issuer signed no digest for.
+        val elsewhere = mdl.shares.single().let { given ->
+            val (items, others) = given.told.partition { it.location.first() == MDL_NAMESPACE }
+            mdl.with(listOf(given.with(
+                pieces = given.pieces.map { Piece("Erika", it.bytes) },
+                told = items.map { Located(listOf("Erika") + it.location.drop(1), it.element) } + others,
+            )))
+        }
         return under("mdoc", listOf(
             mdocRow("good", null),
             mdocRow("nothing asked for", null, agreed(licenseHeld, askMdoc("mdl"))) { items = emptyList() },
@@ -272,7 +360,18 @@ class InspectorTest {
             row("a name in the security object, not shown", "inspector_claims", withMark.with(listOf(share.with(told = hidden)))) { markedAnswer() },
             row("a name in the security object, listed as technical", "inspector_claims",
                 withMark.with(listOf(share.with(told = hidden, technical = share.technical + "holder")))) { markedAnswer() },
-        ))
+            // M-digest-any-namespace.
+            mdocRow("list wrong: the items under another namespace", "inspector_mdoc", elsewhere) {
+                issuerSigned = { it.with("nameSpaces", buildCborMap { put("Erika", it["nameSpaces"][MDL_NAMESPACE]) }) }
+            },
+            // M-digest-sha256-only.
+            row("digests by SHA-512", null, sha512, sha512Answer),
+        ) +
+            // M-label-by-name: a label written as text is not the numbered label of that name.
+            shownOrNot("a text label called alg", labeled, "alg", envelope = labeledAnswer) +
+            // M-inside-unread, M-key-info-known.
+            shownOrNot("a name inside validityInfo", noted, "validityInfo", "note", envelope = notedAnswer) +
+            shownOrNot("keyInfo", keyed, "deviceKeyInfo", "keyInfo", envelope = keyedAnswer))
     }
 
     @TestFactory

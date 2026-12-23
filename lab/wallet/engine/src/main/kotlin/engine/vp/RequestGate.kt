@@ -87,7 +87,7 @@ class RequestGate(
         val leaf: X509Certificate
         val claims: JsonObject
         try {
-            val launch = LaunchUrl.parse(url, policy)
+            val launch = LaunchUrl.parse(url)
             val walletNonce = if (launch.method == Method.POST) freshNonce() else null
             val compact = fetch(Requests.fetch(launch, walletNonce))
             now = clock()
@@ -263,7 +263,7 @@ class RequestGate(
 
     private fun responseUri(claims: JsonObject): String {
         val value = claims["response_uri"].text() ?: throw Refused("ru_missing", "response_uri is absent")
-        return when (AddressRule.fault(value, policy)) {
+        return when (AddressRule.fault(value)) {
             null -> value
             AddressRule.Fault.NOT_ABSOLUTE -> throw Refused("ru_not_absolute", "response_uri is not an absolute URI with a host")
             AddressRule.Fault.NOT_HTTPS -> throw Refused("ru_not_https", "response_uri is not https")

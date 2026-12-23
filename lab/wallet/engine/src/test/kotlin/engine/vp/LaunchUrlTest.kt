@@ -17,7 +17,7 @@ class LaunchUrlTest {
 
     private fun withUri(uri: String) = "openid4vp://?$client&request_uri=" + URLEncoder.encode(uri, Charsets.UTF_8)
 
-    private fun parse(url: String) = LaunchUrl.parse(url, Policy())
+    private fun parse(url: String) = LaunchUrl.parse(url)
 
     private fun checkChange(url: String, expected: Launch) {
         assertEquals(ok, parse(control), "control")

@@ -25,12 +25,12 @@ import kotlin.concurrent.thread
  * HTTP/1.1 over TLS, one exchange per connection. The name is resolved once, every address it
  * resolved to is checked, and the connection goes to a checked address with the certificate
  * checked against the name. No proxy is used, no redirect is followed, and the request carries
- * the caller's headers and no others.
+ * the caller's headers and no others. The arguments are for this class's tests.
  */
 class HttpsTransport(
-    private val policy: Policy,
     private val sockets: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory,
     private val limitMillis: Long = Bounds.EXCHANGE_MILLIS,
+    private val admits: (InetAddress) -> Boolean = AddressRule::isPublic,
     private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
 ) : Transport {
     override fun fetch(request: HttpRequest) = exchange("fetch", request, Bounds.FETCH_BODY_BYTES)
@@ -66,7 +66,7 @@ class HttpsTransport(
         val uri = URI(request.url)
         val port = if (uri.port == -1) 443 else uri.port
         val addresses = resolve(uri.host.removeSurrounding("[", "]"))
-        if (uri.host.lowercase() !in policy.labLocalHosts && !addresses.all(AddressRule::isPublic)) {
+        if (!addresses.all(admits)) {
             throw Refused("${step}_address", "the server's name resolves outside public address space")
         }
         socket.connect(InetSocketAddress(addresses.first(), port), Bounds.CONNECT_MILLIS.toInt())

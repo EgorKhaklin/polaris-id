@@ -165,6 +165,20 @@ class GrantTest {
         assertEquals(2, wallet.signs - signs)
     }
 
+    // M-take-unlocked. The test holds the lock, so a share that is given out now was taken without it.
+    @Test
+    fun aShareIsTakenUnderTheLock() {
+        val spent = shown().give()
+        val taking = synchronized(spent) {
+            thread { spent.take(0) }.also {
+                it.join(1_000)
+                assert(it.isAlive) { "the share did not wait for the lock" }
+            }
+        }
+        taking.join()
+        assertEquals("share_signed", code { spent.take(0) })
+    }
+
     // M-retired-unread.
     @Test
     fun aRetiredKeySignsNothing() {

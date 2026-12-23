@@ -14,23 +14,24 @@ import subprocess
 import threading
 
 
-def _command(args, mounts):
+def command(args, mounts, network="none", java="", extra=(), install=None):
     """The docker command for `args`, with each (host, guest) directory in `mounts` mounted read-only.
+    A live run (live/driver.py) names its own network, options for the JVM and for docker, and the engine's directory.
     The engine runs as the calling user, so it reads what that user's tests wrote (pytest's
     temporary directories are mode 0700) and nothing more."""
-    install, image = os.environ["ENGINE_INSTALL"], os.environ["ENGINE_IMAGE"]
-    command = ["docker", "run", "--rm", "-i", "--network", "none", "--read-only", "--tmpfs", "/tmp",
-               "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-               "--user", "%d:%d" % (os.getuid(), os.getgid()),
-               "-e", "JAVA_OPTS=-XX:-UsePerfData", "-v", "%s:/e:ro" % install]
+    install, image = install or os.environ["ENGINE_INSTALL"], os.environ["ENGINE_IMAGE"]
+    line = ["docker", "run", "--rm", "-i", "--network", network, "--read-only", "--tmpfs", "/tmp",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--user", "%d:%d" % (os.getuid(), os.getgid()),
+            "-e", ("JAVA_OPTS=-XX:-UsePerfData " + java).strip(), "-v", "%s:/e:ro" % install, *extra]
     for host, guest in mounts:
-        command += ["-v", "%s:%s:ro" % (host, guest)]
-    return command + [image, "/e/bin/polaris-wallet-engine"] + list(args)
+        line += ["-v", "%s:%s:ro" % (host, guest)]
+    return line + [image, "/e/bin/polaris-wallet-engine"] + list(args)
 
 
 def engine(args, stdin=b"", mounts=()):
     """The engine's CompletedProcess for `args`, with `stdin` piped in."""
-    return subprocess.run(_command(args, mounts), input=stdin, capture_output=True, timeout=300, check=False)
+    return subprocess.run(command(args, mounts), input=stdin, capture_output=True, timeout=300, check=False)
 
 
 @contextlib.contextmanager
@@ -40,7 +41,7 @@ def session(anchors):
     next event and requires that name. After the last op the engine must say `done`, nothing more,
     and exit 0."""
     process = subprocess.Popen(
-        _command(["session", "--transport=stdio", "--request-anchors=/a/anchors.pem"], [(anchors, "/a")]),
+        command(["session", "--transport=stdio", "--request-anchors=/a/anchors.pem"], [(anchors, "/a")]),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     # Ends a session that stops answering, so a read below cannot wait forever.
     watchdog = threading.Timer(120, process.kill)

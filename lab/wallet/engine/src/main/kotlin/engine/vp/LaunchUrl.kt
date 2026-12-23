@@ -9,7 +9,7 @@ data class Launch(val clientId: String, val requestUri: String, val method: Meth
 enum class Method { GET, POST }
 
 object LaunchUrl {
-    fun parse(url: String, policy: Policy): Launch {
+    fun parse(url: String): Launch {
         // U2, policy. Bound the original URL before decoding anything.
         val limit = Bounds.LAUNCH_URL_BYTES
         if (url.length > limit || url.encodeToByteArray().size > limit) {
@@ -53,7 +53,7 @@ object LaunchUrl {
         }
 
         // U7, policy. Check the decoded URI without resolving its host.
-        when (AddressRule.fault(requestUri, policy)) {
+        when (AddressRule.fault(requestUri)) {
             null -> Unit
             AddressRule.Fault.ADDRESS ->
                 throw Refused("url_request_uri_address", "request_uri names a host outside public address space")

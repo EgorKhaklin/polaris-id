@@ -14,7 +14,7 @@ object AddressRule {
     enum class Fault { NOT_ABSOLUTE, NOT_HTTPS, ADDRESS }
 
     /** Why [value] is not an absolute https URI this engine connects to, or null. */
-    fun fault(value: String, policy: Policy): Fault? {
+    fun fault(value: String): Fault? {
         // RFC 3986 URIs are printable ASCII. java.net.URI also reads other characters.
         if (value.length > Bounds.URI_BYTES || value.any { it !in '!'..'~' }) return Fault.NOT_ABSOLUTE
         val uri = try {
@@ -30,7 +30,6 @@ object AddressRule {
         // URI.host can be null for alternate IPv4 spellings such as 0x7f.1. Check the
         // authority for numeric forms too. Only URI.host can establish a valid host.
         val host = (uri.host ?: uri.rawAuthority?.substringBefore(':')).orEmpty().removeSuffix(".")
-        if (host.lowercase() in policy.labLocalHosts) return null
         if (host.equals("localhost", ignoreCase = true)) return Fault.ADDRESS
         val parts = host.split('.')
         if (host.startsWith('[') || (parts.size <= 4 && parts.all(numericPart::matches))) {

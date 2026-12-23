@@ -82,12 +82,17 @@ class ScanTest {
 
     private val lookups = Regex("\\bgetByName\\(")
 
-    // Mutants: a logo read by its URL in Consent.kt, a host name looked up in LaunchUrl.kt.
+    private val client = Regex("HttpsTransport")
+
+    // Mutants: a logo read by its URL in Consent.kt, a host name looked up in LaunchUrl.kt, and a session that
+    // judges addresses itself, with the client's name as it is, before a space, or by another name.
     @Test
     fun oneFileOpensConnections() {
         assertEquals(emptyList(), mainLines(connections, "vp/HttpsTransport.kt"))
         // AddressRule hands getByName address literals alone. It would look any other name up.
         assertEquals(emptyList(), mainLines(lookups, "vp/AddressRule.kt"))
+        // The engine takes the client as it is, in one place: its rule on addresses has no exception.
+        assertEquals(listOf("vp/Session.kt: \"https\" -> HttpsTransport()"), mainLines(client, "vp/HttpsTransport.kt"))
     }
 
     // Mutant: a word boundary is asked for after a parenthesis, or a name is taken out of a pattern.
