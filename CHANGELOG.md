@@ -78,8 +78,8 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp: a Token Status List that states neither `ttl` nor `exp`, judged with no caller bound, is not `fresh`, so `require_status` refuses it as `status_required` and names it unbounded; a list signed long ago and served again by the status host, its cache or the network was accepted as fresh. `serve` and `verdict` take `--status-max-age SECONDS`, the bound `make_resolver` passes as `max_age_seconds`, and under `require_status` a resolver's answer that does not state `fresh` true is refused.
 
 ### Fixed
+- The project site's header keeps its height when the pointer reaches a link, and the navigation has its own room on an upright tablet. A browser that takes the graphics away no longer moves the page under a reader or leaves the card's place empty.
 - Refreshing the project site puts back what was on the screen, in the same place, without a flash of older artwork. Smoke behind the pointer drifts out through a click or a drag, and a shared link shows one preview picture.
-- The site's film starts on phones that ask for part of the file first: the Worker answers byte ranges for the film and its sound.
 - The algorithm registry and documentation now name FIPS 206 as in development, as NIST's standardization page does; migration 2026-12-18-001.
 - The issuer design record said the wallet-copy key signs only copies; it also signs their status lists, as the code always has.
 
@@ -158,8 +158,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Added
 
-- The project site has a rights page that names its licenses and the source of every texture and sound, and its footer links its 100% result in the Internet.nl website test.
-- On the project site a visitor can try to turn a signed "no" into a "yes" and see the signature refuse it. The check runs in the browser with a test key (ECDSA P-256).
+- The project site has a rights page that names its licenses and the source of every texture, and its footer links its 100% result in the Internet.nl website test.
 - docs/reference/dirm-sample/: a sample SP 800-63-4 Digital Identity Risk Management assessment for a fictional permit office that accepts wallet credentials through `polaris-oid4vp`, in the file format of NIST's DIRM tool, which imports it and produces its Digital Identity Acceptance Statement.
 - polaris-oid4vp, mdoc (experimental): an MSO's revocation status (ISO/IEC 18013-5 12.3.6) is read with `mdoc_status_resolver=mdoc_status.make_mdoc_resolver()` on `Verifier` and `verify_response`: a CWT status list or identifier list, fetched under its own media type and signed by a certificate under the IACA root the document signer chained to, refuses a revoked mdoc as `revoked`. An mdoc whose MSO names a list passes only on a checked, VALID, fresh status, and any other state is refused as `status_required`, with or without a resolver, on `Verifier`, `verify_response` and the age page alike; `require_status` also refuses an MSO that names none. A status element in neither shape is `malformed_status`.
 - polaris-oid4vp `serve --experimental --format mso_mdoc --mdoc-status` reads the status list or identifier list an mdoc's MSO names, under the IACA root its document signer chained to, with `--require-status` and `--status-max-age SECONDS`; without `--mdoc-status`, a document whose MSO names a list is refused as `status_required`.
@@ -198,11 +197,11 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - docs/reference/INTEROP.md lists, beside the SD-JWT VC table, the mdoc presentations (experimental), the outside issuers, the outside libraries that checked a credential Polaris issued, the conformance suites and test corpora, and the outside projects whose CI runs `polaris-oid4vp` or its negative vectors.
 
 ### Changed
+- The project site says what Polaris is on its first screen, an identity token system, and uses shorter sentences throughout. Its film and music are gone, and the opening doors stay. The page never holds the scroll at the statue or the five windows, a visitor can turn the card by hand, and the card reader stands on the table of the scene before it. Shared links carry the same words in their title and picture.
 - The project site runs as one story, from the opening doors to the pole star. One card opens under the vault, goes through the reader and rises into the night, and scenes blend into the next without dividing lines. The question the age dial answers comes right after the opening, the five national sandboxes have a scene of their own, and phones and tablets have their own layout of each scene. The first screen leads with its question.
-- The project site's film has a longer score.
 - The project site's privacy notice names the two entries it keeps in session storage and the one attribute its verifier requests in the German EUDI Wallet sandbox.
-- The site builds its scenes while the page is still, sends smaller pictures, and lets a slow device give up resolution before frames. The altar and candles of the opening hall are redrawn, and the film is not offered under reduced motion.
-- The project site opens with a silent pair of carved doors. The card, reader simulation, page transitions and mobile layouts share the same setting. Visitors can choose the longer film with its original score from the footer. Contact, privacy, the missing page, their link previews and the site icons have been updated.
+- The site builds its scenes while the page is still, sends smaller pictures, and lets a slow device give up resolution before frames. The altar and candles of the opening hall are redrawn.
+- The project site opens with a silent pair of carved doors. The card, reader simulation, page transitions and mobile layouts share the same setting. Contact, privacy, the missing page, their link previews and the site icons have been updated.
 - The landing page shows the five national digital-wallet sandboxes Polaris was admitted to (Germany, Norway, Taiwan, Denmark, Romania), set like the count of outside projects above it, and its refusal-tests card names Multipaz, whose CI runs tests made from the mdoc negative vectors.
 - The NIST SP 800-63 mapping links NIST's SP 800-63-4 implementation resources: the hub, account recovery, the FAQs, the Subscriber Controlled Wallets guide, the DIRM tool and the conformance criteria.
 - The site's contact form sends a message (name, email address, message) to the project inbox through a Worker (worker/), the site's first server-side code: it refuses an outside origin, a body over 16 KB, a field over its limit or a control character in the name or email address, keeps no copy and logs nothing; the mail draft remains without JavaScript. The privacy notice says so.

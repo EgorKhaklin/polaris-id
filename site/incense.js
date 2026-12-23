@@ -9,7 +9,6 @@
     'use strict';
     const fine=matchMedia('(any-pointer: fine) and (prefers-reduced-motion: no-preference)');
     const root=document.documentElement;
-    const cover=document.querySelector('.approach');
     const hero=document.querySelector('.hero');
     const footer=document.querySelector('.foot');
     const LIFE=3.7;
@@ -17,10 +16,7 @@
     let width,height,nib=null;
     const path=[];
     function allowed() {
-        return fine.matches&&!document.hidden&&!hero?.classList.contains('performing')&&
-            !root.classList.contains('dusting')&&
-            (!hero||root.classList.contains('doors-gone')||root.classList.contains('pre-skip')||
-             (cover?.classList.contains('invited')&&!cover.classList.contains('walking')));
+        return fine.matches&&!document.hidden&&!root.classList.contains('dusting');
     }
     const vertex=`#version 300 es
         out vec2 uv;

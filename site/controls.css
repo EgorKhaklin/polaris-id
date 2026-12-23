@@ -9,10 +9,13 @@ img, svg, canvas, .shot, .stage, .band-tile, .atlas, .iris, .terminal, .close-bg
     -webkit-user-drag: none;
 }
 html { -webkit-tap-highlight-color: #ffd68917; scrollbar-color: #78552f #0d0a08; }
+/* With a mouse or a trackpad no page can be pulled past its ends, header and all.
+   A finger keeps its own pull. */
+@media (hover: hover) and (pointer: fine) { html { overscroll-behavior-y: none; } }
 
 /* A narrow glint sweeps across the chamfer, behind the label. Keep
    the fine cuts legible on both gold and dark enamel. */
-:is(.btn,.copy,.seg button,.menu-btn,.menu-close,.pager-btn), #enter {
+:is(.btn,.copy,.menu-btn,.menu-close), #enter {
     position: relative;
     isolation: isolate;
     --over-fill: #241304;
@@ -30,11 +33,11 @@ html { -webkit-tap-highlight-color: #ffd68917; scrollbar-color: #78552f #0d0a08;
 }
 /* Use the stone-cut capitals on signs. Keep tabular type on coordinates,
    part numbers and reader output. */
-.top :is(.nav,.btn,.menu-btn,.top-link),.menu-close,.close .close-ask,.forge .btn,.way .btn,.contact-send .btn {
+.top :is(.nav,.btn,.menu-btn,.top-link),.menu-close,.close .close-ask,.way .btn,.contact-send .btn {
     font: 600 clamp(13px,1.01vw,19px)/1.28 var(--font-display);
     letter-spacing: .065em;
 }
-.top .btn,.close .close-ask,.forge .btn,.way .btn,.contact-send .btn {
+.top .btn,.close .close-ask,.way .btn,.contact-send .btn {
     isolation: isolate;
     color: #23150a;
     /* One matte gold, and it stands still: a hand on it warms the whole plate. */
@@ -61,7 +64,7 @@ html { -webkit-tap-highlight-color: #ffd68917; scrollbar-color: #78552f #0d0a08;
 .top .brand { min-height: 44px; }
 .top .top-link { display: inline-flex; align-items: center; min-height: 44px; color: #eee1ca; }
 :is(.top-link,.menu nav a) .btn-arrow { width: .62em; height: .62em; margin-left: .55em; }
-html body :is(.top,.close,.forge,.way,.contact-send) .btn::before { background: #ffe9bd6b; box-shadow: none; }
+html body :is(.top,.close,.way,.contact-send) .btn::before { background: #ffe9bd6b; box-shadow: none; }
 #top .menu-btn::before,#menu .menu-close::before { background: #ffe9bd21; box-shadow: none; }
 .top-r .top-link::after {
     content: "";
@@ -72,7 +75,7 @@ html body :is(.top,.close,.forge,.way,.contact-send) .btn::before { background: 
     transform: scaleX(0);
     transition: transform .63s cubic-bezier(.19,.76,.16,1);
 }
-.top-r .top-link:is(:hover,:focus-visible)::after,
+.top-r .top-link:is(:hover,:focus-visible)::after { transform: scaleX(1); }
 .top-r .top-link { position: relative; padding-block: .94em; }
 @media(min-width:960px) and (min-height:500px) {
     .night .top .nav {
@@ -123,56 +126,8 @@ html body :is(.top,.close,.forge,.way,.contact-send) .btn::before { background: 
 @media(max-width:400px) {
     .top .menu-btn,.top .btn { font-size: 12px; }
 }
-.seg,.menu-btn,.copy { border-radius: 2px; }
-.seg { overflow: hidden; }
-.inlay { display: none; }
-.seg.sliding {
-    isolation: isolate;
-    border-radius: 3px;
-    background: linear-gradient(154deg,#251e16b8,#0b0d12e8 56%,#17130fec);
-    box-shadow: 0 4px 15px #06050536,inset 0 1px 0 #ffecbe22;
-}
-.seg.sliding button,
-.seg.sliding button:is(.on,[aria-pressed]) {
-    border: 0;
-    background: none;
-    color: var(--nave-ink);
-    box-shadow: none;
-    transition: none;
-    font-variant-numeric: tabular-nums;
-}
-.sliding.seg button + button { box-shadow: inset 1px 0 #cda46852; }
-.sliding button .inlay {
-    --start: calc(var(--edge-x) - var(--origin));
-    --end: calc(var(--start) + var(--band));
-    position: absolute;
-    display: grid;
-    place-items: center;
-    inset: 0;
-    pointer-events: none;
-    color: #211407;
-    background: url("grain.png") 58% 50% / 150px, #dcb673;
-    background-blend-mode: soft-light;
-    box-shadow: inset 0 1px 0 #f3d9a4,inset 0 -1px 0 #7d542b;
-    clip-path: inset(0 max(0px,100% - var(--end)) 0 max(0px,var(--start)));
-}
-.inlay::after { content: attr(data-ink); }
-.inlay::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: radial-gradient(ellipse 41% 149% at var(--spark-x) var(--spark-y),#fffcdeee,transparent);
-    opacity: calc(.75 * var(--spark));
-    box-shadow: inset 0 2px calc(15px * var(--press)) #85400436;
-    z-index: -1;
-}
-.sliding.seg button:focus-visible,
-.sliding button:focus-visible .inlay { outline: 2px solid currentColor; outline-offset: -5px; }
-@media(forced-colors:active) {
-    .sliding button .inlay { display: none; }
-    .sliding button[aria-pressed=true] { text-decoration: underline; }
-}
-:is(.seg button,.menu-btn,.menu-close,.copy,.pager-btn):focus-visible {
+.menu-btn,.copy { border-radius: 2px; }
+:is(.menu-btn,.menu-close,.copy):focus-visible {
     outline: 2px solid currentColor;
     outline-offset: -5px;
 }
@@ -189,7 +144,7 @@ html body :is(.top,.close,.forge,.way,.contact-send) .btn::before { background: 
         background-origin: border-box;
     }
 }
-:is(.btn,.seg button,.menu-btn,.menu-close,.copy,.pager-btn)::before, #enter::before {
+:is(.btn,.menu-btn,.menu-close,.copy)::before, #enter::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -202,7 +157,7 @@ html body :is(.top,.close,.forge,.way,.contact-send) .btn::before { background: 
         #fff9d437 var(--spark-x),#fff3c711 calc(var(--spark-x) + 14%),transparent calc(var(--spark-x) + 30%));
     box-shadow: inset 0 0 0 1px #efba6e87,inset 0 -1px 8px #fca4352b;
 }
-:is(.btn,.seg button.on)::before, #enter::before {
+.btn::before, #enter::before {
     background: radial-gradient(ellipse 54% 157% at var(--spark-x) var(--spark-y),#fffbe6b9,#ffce672f 52%,transparent),
         linear-gradient(110deg,transparent calc(var(--spark-x) - 25%),#fff6d152 calc(var(--spark-x) - 12%),
         #fffdeac9 var(--spark-x),#fffeda33 calc(var(--spark-x) + 13%),transparent calc(var(--spark-x) + 26%));
@@ -215,8 +170,7 @@ html body :is(.top,.close,.forge,.way,.contact-send) .btn::before { background: 
     }
     .foot-cols a,.top-link { transition: color .38s,text-shadow .48s; }
     :is(.foot-cols a,.top-link):is(:hover,:focus-visible) { text-shadow: 0 0 1em #e9b86b93; }
-    .pager-btn::after { transition: box-shadow .32s,border-color .39s; }
 }
 @media(prefers-reduced-motion:reduce) {
-    :is(.btn,.copy,.seg button,.menu-btn,.menu-close,.pager-btn,#enter):is(:hover,:focus-visible)::before { opacity: .59; }
+    :is(.btn,.copy,.menu-btn,.menu-close,#enter):is(:hover,:focus-visible)::before { opacity: .59; }
 }

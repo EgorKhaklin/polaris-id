@@ -114,7 +114,7 @@ test('one intact owl fades before either hinge moves and the room starts at rele
     assert.equal(view.window.polarisDoors, undefined);
     assert.equal(view.layers.has('arriving'), false);
     assert.equal(view.pending.size + view.timers.size, 0);
-    assert.ok(!view.requests.some(file => /film|mp[34]|score/.test(file)));
+    assert.ok(view.requests.every(file => /quarter-sawn|escutcheon|portico-/.test(file)), 'the opening loads its doors and its owl, nothing else');
 });
 
 test('the first action or an asset timeout always gives the page back', async () => {
@@ -149,15 +149,10 @@ test('only a refresh or a step back puts the page back without its entrance', ()
 
 test('direct links, repeat visits and device preferences skip all opening assets', () => {
     for (const flags of [{hash: '#reader'}, {reduce: true}, {seen: true}, {saveData: true},
-        {search: '?intro', reduce: true}, {search: '?doors', hash: '#hero'}]) {
+        {search: '?doors', hash: '#hero'}]) {
         const view = page(flags);
         assert.deepEqual(view.requests, []);
         assert.equal(view.window.polarisDoors, undefined);
-        assert.equal(view.layers.has('lock'), false);
     }
     assert.ok(page({seen: true, search: '?doors'}).window.polarisDoors);
-    const film = page({search: '?intro'});
-    assert.equal(film.layers.has('lock'), true);
-    assert.equal(film.window.polarisDoors, undefined);
-    assert.ok(film.requests.includes('film.js'));
 });

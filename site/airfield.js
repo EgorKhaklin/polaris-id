@@ -22,12 +22,6 @@
     }
     const gold=halo('255,163,64'),ice=halo('196,223,255'),wax=halo('255,224,151');
     const particles=Array.from({length:377},()=>[Math.random(),Math.random(),Math.random(),Math.random()*6.28]);
-    // Bright centres on the right bank of the gallery, in camera space.
-    const gallery=[[198,623,48],[784,689,27],[838,613,16],[891,622,16],[956,584,9],
-        [1013,580,12],[1053,641,14],[1096,561,12],[1109,603,15],[1134,521,18],
-        [1150,435,25],[1169,504,25],[1190,580,15],[1212,473,26],[1231,596,21],
-        [1263,395,29],[1301,380,27],[1360,425,42],[1367,578,37],[1457,416,57],
-        [1512,525,33],[1615,647,36],[1642,660,19],[1667,561,19]];
     // The openings of the mask, just inside their gold rims.
     const eyes=new Path2D('M954 503C975 496 995 494 1012 498C1042 507 1062 533 1070 562C1073 582 1071 602 1066 614C1060 600 1045 594 1026 592C1008 591 990 590 981 582C962 570 953 540 954 503Z '+
         'M1177 634C1190 600 1207 566 1232 545C1258 526 1285 523 1313 527C1350 535 1395 558 1430 567L1452 571C1436 595 1412 616 1383 625C1345 636 1300 636 1270 627C1240 620 1210 620 1186 629Z');
@@ -62,42 +56,54 @@
     // A thin stream of fuel rises from the blackened wick. Sample the
     // breeze at the instant each parcel left the wick, so a draft travels
     // up the flame and the tip always follows the base.
-    function burner(plate) {
-        const desk=plate==='desk';
+    const draft=t=>sin(t*3.017)*4.6+sin(t*5.93+2.7)*2.37+sin(t*11.6)*1.3
+        +Math.pow(.5+.5*cos(t*1.81),9)*7.2*cos(t*4.91);
+    // The gas itself, on a sheet of 60 by 117 units with n dots to a unit. A
+    // small flame is not white: it has a yellow heart and an orange skin.
+    function vapor(n,small=false) {
         const plume=document.createElement('canvas');
-        plume.width=120;
-        plume.height=234;
+        const w=plume.width=Math.round(60*n),rows=plume.height=Math.round(117*n),m=n/2;
         const g=plume.getContext('2d');
-        const image=g.createImageData(120,234);
+        const image=g.createImageData(w,rows);
         const data=image.data;
         const clamp=x=>Math.max(0,Math.min(1,x));
         const curve=x=>clamp(x)**2*(3-2*clamp(x));
-        const draft=t=>sin(t*3.017)*4.6+sin(t*5.93+2.7)*2.37+sin(t*11.6)*1.3
-            +Math.pow(.5+.5*cos(t*1.81),9)*7.2*cos(t*4.91);
-        return function draw(ctx,t,power,size=1) {
-            const height=75.8+12.5*(power-.56)+3.79*sin(10.38*t)+2.28*cos(19.33*t);
-            const lean=draft(t-.137);
+        return (t,height)=>{
             data.fill(0);
-            for(let i=0;i<2*height;i++) {
-                const h=i/(2*height),u=t-.137*h;
-                const x0=60+2*h*(draft(u)*h-2.4+.98*sin(18.2*u+1.219*h));
-                const r=(25.5-1.52*sin(u*12.21))*(1-Math.exp(-17*h))*Math.pow(1-h,.755);
+            for(let i=0;i<Math.min(rows,n*height);i++) {
+                const h=i/(n*height),u=t-.137*h;
+                const x0=w/2+n*h*(draft(u)*h-2.4+.98*sin(18.2*u+1.219*h));
+                const r=m*(25.5-1.52*sin(u*12.21))*(1-Math.exp(-17*h))*Math.pow(1-h,.755);
                 const lower=curve(19*h);
                 const upper=curve(6.4*(h-.064));
-                for(let j=Math.max(0,Math.floor(x0-r)-7);j<Math.min(120,x0+r+7);j++) {
-                    const k=4*((233-i)*120+j);
+                for(let j=Math.max(0,Math.floor(x0-r-7*m));j<Math.min(w,x0+r+7*m);j++) {
+                    const k=4*((rows-1-i)*w+j);
                     const d=Math.abs(j-x0);
-                    const edge=curve((r+4.1-d)/7);
-                    const core=curve((r+1.2-d)/6.4);
+                    const edge=curve((r+4.1*m-d)/(7*m));
+                    const core=curve((r+1.2*m-d)/(6.4*m));
                     const cone=curve((h-.193+.147*(d/(r+.1))**2)*8+.46);
                     const heat=cone*upper;
                     data[k]=132+123*curve((h-.015)*13);
                     data[k+1]=146+109*(.61*core+.39*heat);
                     data[k+2]=235+core*20-145*upper*(1-heat*core);
                     data[k+3]=255*edge*lower*(.37+.63*cone);
+                    if(small) {
+                        data[k+1]+=(150+92*core-data[k+1])*upper;
+                        data[k+2]+=(36+122*core*(1-.45*h)-data[k+2])*upper;
+                    }
                 }
             }
             g.putImageData(image,0,0);
+            return plume;
+        };
+    }
+    function burner(plate) {
+        const desk=plate==='desk';
+        const gas=vapor(2);
+        return function draw(ctx,t,power,size=1) {
+            const height=75.8+12.5*(power-.56)+3.79*sin(10.38*t)+2.28*cos(19.33*t);
+            const lean=draft(t-.137);
+            const plume=gas(t,height);
             ctx.save();
             ctx.globalAlpha=1;
             ctx.globalCompositeOperation='source-over';
@@ -170,7 +176,7 @@
         const [left,top,right,bottom,worth]={
             athena:[438,-552,1672,1074,1.25],archive:[872,-8,1672,860,1.25],
             cloister:[10,84,1216,948,1.5],desk:[88,4,872,866,1.5],
-            floor:[56,-22,1134,582,1],gallery:[0,110,1672,941,1],
+            floor:[56,-22,1134,582,1],
             masque:[654,-106,1672,1094,1.5],vigil:[810,56,1552,896,1.5]
         }[plate]||[0,-14,1672,946,1];
         // The openings of each room, traced on its photograph. Snow falls
@@ -357,14 +363,6 @@
                 // The moon on wet stone.
                 glow(ice,790,420,340,120,.032+.018*sin(t*.31));
                 glow(ice,745,365,120,46,.03+.022*cos(t*.53));
-            } else if(plate==='gallery') {
-                for(const [x,y,r] of gallery) {
-                    const draft=sin(t*4.02-x*.019);
-                    const intensity=.4*pulse+.29+.17*cos(t*8.67+y)+.09*draft;
-                    glow(gold,x+draft*r*.115,y,r*4.6,r*5.2,intensity*.42);
-                    glow(wax,x,y,r,r*1.68,intensity*.38);
-                    glow(gold,x,y+r*3,r*1.84,r*4.87,intensity*.136);
-                }
             } else if(plate==='masque') {
                 // The wick, brow of the mask, stamped star and polished
                 // oak catch different parts of the same wavering flame.
@@ -475,4 +473,80 @@
         }
         return {draw,disconnect};
     };
+    // The four candles on the reader's table. ledge.py models them unlit and
+    // prints where each wick is: across and down, in parts of the picture,
+    // then how tall its flame stands and how far the camera sees it lean.
+    const wicks=[[0.7112,0.4428,0.0315,0.174],[0.7559,0.4083,0.0384,0.205],
+        [0.7744,0.4918,0.0271,0.231],[0.8190,0.4507,0.0350,0.259]];
+    const box=[.66,.33,.21,.19];
+    const table=document.querySelector('.ledge');
+    function tapers() {
+        if(quiet.matches) {quiet.addEventListener('change',tapers,{once:true});return;}
+        const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+        if(!ctx)return;
+        const reader=table.closest('.reader'),light=table.querySelector('picture + picture');
+        const gas=vapor(1.5,true);
+        let frame=0,previous=0,t=0,odd=false,seen=false,level=.7,wide=0,high=0;
+        const size=new ResizeObserver(()=>{wide=table.clientWidth;high=table.clientHeight;});
+        function draw() {
+            const dpi=Math.min(3,Math.max(devicePixelRatio||1,1));
+            const w=Math.round(wide*box[2]*dpi),h=Math.round(high*box[3]*dpi);
+            if(canvas.width!==w||canvas.height!==h) {canvas.width=w;canvas.height=h;}
+            else ctx.clearRect(0,0,w,h);
+            let sum=0;
+            wicks.forEach(([x,y,tall,lean],i)=>{
+                const own=t*(1+.043*i)+i*19.7;
+                const power=.5+.3*sin(own*3.1)*sin(own*1.27+i)+.2*sin(own*7.9)*cos(own*2.3);
+                sum+=power;
+                const height=75.8+9*(power-.5)+3.2*sin(10.38*own)+1.9*cos(19.33*own);
+                const plume=gas(own,height),unit=tall*high*dpi/75.8*(.46+.54*level);
+                ctx.save();
+                ctx.translate((x-box[0])*wide*dpi,(y-box[1])*high*dpi);
+                ctx.rotate(lean);
+                ctx.scale(1.28*unit,unit);
+                // The gas begins about the middle of the wick.
+                ctx.drawImage(plume,-30,-99,60,117);
+                ctx.restore();
+            });
+            // They redden as they sink.
+            ctx.globalCompositeOperation='source-atop';
+            ctx.fillStyle='rgba(255,112,30,'+(.42*(1-level)).toFixed(3)+')';
+            ctx.fillRect(0,0,w,h);
+            ctx.globalCompositeOperation='source-over';
+            // The light on the wood moves with the flames that throw it.
+            light.style.opacity=(.86+.14*Math.min(1,sum/4*1.45)).toFixed(3);
+        }
+        function tick(now) {
+            frame=0;
+            if(!seen||document.hidden) {previous=0;return;}
+            const step=previous?Math.min(.076,(now-previous)*.001):0;
+            previous=now;
+            t+=step;
+            const goal=reader.classList.contains('refused')?.2:reader.classList.contains('read')?1:.7;
+            level+=(goal-level)*(1-Math.exp(-step/.28));
+            odd=!odd;
+            if((odd||!handheld.matches)&&wide) {
+                draw();
+                if(!canvas.isConnected) {table.append(canvas);table.classList.add('burning');}
+            }
+            frame=requestAnimationFrame(tick);
+        }
+        const wake=()=>{if(!frame&&seen&&!document.hidden)frame=requestAnimationFrame(tick);};
+        const watch=new IntersectionObserver(entries=>{seen=entries[entries.length-1].isIntersecting;wake();},{rootMargin:'60px 0px'});
+        size.observe(table);
+        watch.observe(table);
+        document.addEventListener('visibilitychange',wake);
+        quiet.addEventListener('change',()=>{
+            // Where nothing may move, the still flames of the picture stand again.
+            cancelAnimationFrame(frame);
+            size.disconnect();
+            watch.disconnect();
+            document.removeEventListener('visibilitychange',wake);
+            table.classList.remove('burning');
+            light.style.opacity='';
+            canvas.remove();
+            tapers();
+        },{once:true});
+    }
+    if(table)tapers();
 })();

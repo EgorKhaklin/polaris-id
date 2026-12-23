@@ -168,7 +168,7 @@
     const pool=`
         precision highp float;
         uniform sampler2D shade;
-        uniform float expression,noon;
+        uniform float noon;
         varying vec2 q;
         varying vec3 edge;
         float noise(vec2 v){return fract(sin(dot(v,vec2(41.7,289.3)))*43758.5453);}
@@ -185,7 +185,7 @@
             float shadow=1.-(1.-.86*near/14.)*(1.-.72*min(1.,1.3*far/14.));
             vec2 d=(q-vec2(.16,-.12))/vec2(1.95,1.62);
             float light=exp(-2.6*dot(d,d))*smoothstep(1.,.55,length(d))*smoothstep(1.,.66,abs(edge.x/edge.z));
-            vec3 stone=vec3(1.,.72,.41)*(.2+.26*noon+.06*expression)*light;
+            vec3 stone=vec3(1.,.72,.41)*(.2+.26*noon)*light;
             float grain=(noise(gl_FragCoord.yx)-.5)/255.;
             gl_FragColor=vec4(max(vec3(0.),stone*(1.-shadow)+grain*light),.74*shadow*light);
         }
@@ -193,7 +193,7 @@
     const fs=`
         precision highp float;
         uniform sampler2D sky;
-        uniform float time,expression,shed,wave,noon,open;
+        uniform float time,shed,wave,noon,open;
         varying vec3 p,n,material;
         varying float reach;
         const vec3 gold=vec3(1.,.741,.38);
@@ -217,7 +217,7 @@
             float filament=abs(sin(R.y*7.3-R.x*2.38+time*.37));
             float taper=pow(filament,27.);
             float brightness=.125+.165*max(0.,dot(N,L))+.42*edge+.23*filament;
-            vec3 color=gold*(brightness+.16*fire)+room*.58+pearl*(.66*windows+(.25+.23*expression)*taper);
+            vec3 color=gold*(brightness+.16*fire)+room*.58+pearl*(.66*windows+.25*taper);
             float kind=material.z;
             if(kind<1.5) {
                 float t=material.x/6.283185;
@@ -270,12 +270,12 @@
             gl_FragColor=vec4(vec3(1.,.83,.52)*light*spot.z,0.);
         }
     `;
-    let pending,draw,visible=false,cue=false,ra=0,dirty=true;
+    let pending,draw,visible=false,ra=0,dirty=true;
     let targetX=0,targetY=0,x=0,y=0;
     const host=place.querySelector('.instrument');
     async function make(photo) {
         canvas.width=canvas.height=1;
-        const gl=canvas.getContext('webgl',{antialias:true,alpha:true,depth:true});
+        const gl=window.PolarisGL.context(canvas,{antialias:true,alpha:true,depth:true});
         if(!gl) return;
         const {object,u}=await prepare(gl,vs,fs,'Armillary');
         const [geometry,faces]=instrument();
@@ -306,8 +306,8 @@
         const size=256,shade=texture(gl,new ImageData(size,size),1);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
         gl.generateMipmap(gl.TEXTURE_2D);
-        const film=gl.createFramebuffer();
-        gl.bindFramebuffer(gl.FRAMEBUFFER,film);
+        const plane=gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER,plane);
         gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,shade,0);
         gl.bindFramebuffer(gl.FRAMEBUFFER,null);
         rings();
@@ -325,72 +325,63 @@
                 canvas.height=Math.max(1,Math.round(high*d));
                 dirty=false;
             }
-            const W=canvas.width,H=canvas.height,S=cue?Math.min(W,H):H/1.32;
-            // The film has its own stage. Here the sphere hangs in the upper
-            // square of the canvas and the floor lies below it.
-            const rise=cue?0:1-S/H;
-            const voice=window.polarisScore?.meter()||0;
+            const W=canvas.width,H=canvas.height,S=H/1.32;
+            // The sphere hangs in the upper square of the canvas and the floor
+            // lies below it.
+            const rise=1-S/H;
             gl.uniform3f(u.angles,t*.237,.369*Math.sin(t*.47)+x+tilt,.091*Math.cos(t*.51)+y);
-            gl.uniform1f(u.open,cue?1:open);
-            gl.uniform1f(u.wave,cue?0:wave);
-            gl.uniform1f(u.noon,cue?.68:noon);
-            gl.uniform1f(u.stand,cue?0:1);
-            if(!cue) {
-                gl.bindFramebuffer(gl.FRAMEBUFFER,film);
-                gl.viewport(0,0,size,size);
-                gl.clear(gl.COLOR_BUFFER_BIT);
-                gl.disable(gl.DEPTH_TEST);
-                gl.enable(gl.BLEND);
-                gl.blendFunc(gl.ONE,gl.ONE);
-                gl.uniform1f(u.shed,1);
-                gl.drawElements(gl.TRIANGLES,faces.length,gl.UNSIGNED_SHORT,0);
-                gl.uniform1f(u.shed,0);
-                gl.disable(gl.BLEND);
-                gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-                gl.activeTexture(gl.TEXTURE1);
-                gl.bindTexture(gl.TEXTURE_2D,shade);
-                gl.generateMipmap(gl.TEXTURE_2D);
-            }
+            gl.uniform1f(u.open,open);
+            gl.uniform1f(u.wave,wave);
+            gl.uniform1f(u.noon,noon);
+            gl.uniform1f(u.stand,1);
+            gl.bindFramebuffer(gl.FRAMEBUFFER,plane);
+            gl.viewport(0,0,size,size);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.disable(gl.DEPTH_TEST);
+            gl.enable(gl.BLEND);
+            gl.blendFunc(gl.ONE,gl.ONE);
+            gl.uniform1f(u.shed,1);
+            gl.drawElements(gl.TRIANGLES,faces.length,gl.UNSIGNED_SHORT,0);
+            gl.uniform1f(u.shed,0);
+            gl.disable(gl.BLEND);
+            gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D,shade);
+            gl.generateMipmap(gl.TEXTURE_2D);
             gl.viewport(0,0,W,H);
             gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-            if(!cue) {
-                gl.useProgram(floor.object);
-                gl.bindBuffer(gl.ARRAY_BUFFER,square);
-                gl.vertexAttribPointer(corner,2,gl.FLOAT,false,0,0);
-                gl.enableVertexAttribArray(corner);
-                gl.uniform3f(floor.u.lens,S/W,S/H,4.57*zoom);
-                gl.uniform1f(floor.u.rise,rise);
-                gl.uniform1f(floor.u.expression,voice);
-                gl.uniform1f(floor.u.noon,noon);
-                gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-                rings();
-            }
+            gl.useProgram(floor.object);
+            gl.bindBuffer(gl.ARRAY_BUFFER,square);
+            gl.vertexAttribPointer(corner,2,gl.FLOAT,false,0,0);
+            gl.enableVertexAttribArray(corner);
+            gl.uniform3f(floor.u.lens,S/W,S/H,4.57*zoom);
+            gl.uniform1f(floor.u.rise,rise);
+            gl.uniform1f(floor.u.noon,noon);
+            gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+            rings();
             gl.enable(gl.DEPTH_TEST);
             gl.uniform3f(u.lens,S/W,S/H,4.57*zoom);
             gl.uniform1f(u.rise,rise);
             gl.uniform1f(u.time,t);
-            gl.uniform1f(u.expression,voice);
             gl.drawElements(gl.TRIANGLES,faces.length,gl.UNSIGNED_SHORT,0);
-            if(!cue) {
-                // Where the tip of the axle is, by the same turns as in the shader.
-                const lean=.654*ease(.12,.74,open),length=1.187*Math.max(.03,ease(.36,.96,open));
-                const yaw=.369*sin(t*.47)+x+tilt-.226,pitch=.091*cos(t*.51)+y+.19+.95*(1-ease(0,.62,open));
-                const px=length*sin(lean),py=length*cos(lean),pz=px*sin(yaw);
-                const Y=py*cos(pitch)-pz*sin(pitch),w=5.72-(py*sin(pitch)+pz*cos(pitch));
-                const scale=4.57*zoom/w;
-                gl.useProgram(star.object);
-                gl.disable(gl.DEPTH_TEST);
-                gl.enable(gl.BLEND);
-                gl.blendFunc(gl.ONE,gl.ONE);
-                gl.bindBuffer(gl.ARRAY_BUFFER,square);
-                gl.vertexAttribPointer(tip,2,gl.FLOAT,false,0,0);
-                gl.enableVertexAttribArray(tip);
-                gl.uniform4f(star.u.spot,px*cos(yaw)*scale*S/W,Y*scale*S/H+rise,ease(.5,1,open)*(.5+.6*noon),0);
-                gl.uniform2f(star.u.span,.36*scale*S/W,.36*scale*S/H);
-                gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-                gl.disable(gl.BLEND);
-                rings();
-            }
+            // Where the tip of the axle is, by the same turns as in the shader.
+            const lean=.654*ease(.12,.74,open),length=1.187*Math.max(.03,ease(.36,.96,open));
+            const yaw=.369*sin(t*.47)+x+tilt-.226,pitch=.091*cos(t*.51)+y+.19+.95*(1-ease(0,.62,open));
+            const px=length*sin(lean),py=length*cos(lean),pz=px*sin(yaw);
+            const Y=py*cos(pitch)-pz*sin(pitch),w=5.72-(py*sin(pitch)+pz*cos(pitch));
+            const scale=4.57*zoom/w;
+            gl.useProgram(star.object);
+            gl.disable(gl.DEPTH_TEST);
+            gl.enable(gl.BLEND);
+            gl.blendFunc(gl.ONE,gl.ONE);
+            gl.bindBuffer(gl.ARRAY_BUFFER,square);
+            gl.vertexAttribPointer(tip,2,gl.FLOAT,false,0,0);
+            gl.enableVertexAttribArray(tip);
+            gl.uniform4f(star.u.spot,px*cos(yaw)*scale*S/W,Y*scale*S/H+rise,ease(.5,1,open)*(.5+.6*noon),0);
+            gl.uniform2f(star.u.span,.36*scale*S/W,.36*scale*S/H);
+            gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+            gl.disable(gl.BLEND);
+            rings();
             return true;
         };
     }
@@ -407,7 +398,7 @@
         draw=pending=null;
         place.classList.remove('modeled');
     });
-    canvas.addEventListener('webglcontextrestored',()=>{dirty=true;begin();});
+    canvas.addEventListener('webglcontextrestored',()=>{dirty=true;draw=pending=null;prime();begin();});
     let time=0,last=0;
     // The page opens the sphere: how far it is open follows from how high it
     // stands in the window. It never opens or folds in front of a visitor who
@@ -429,7 +420,7 @@
     }
     function update(now) {
         ra=0;
-        if(cue||!visible||document.hidden) return;
+        if(!visible||document.hidden) return;
         const dt=last?Math.min(.09,Math.max(0,(now-last)/1000)):0;
         last=now;
         time+=dt;
@@ -442,7 +433,7 @@
         if(!motion.matches) ra=requestAnimationFrame(update);
     }
     function begin(){
-        if(!visible||cue||document.hidden) return;
+        if(!visible||document.hidden) return;
         const late=!draw&&!place.classList.contains('modeled');
         prime().then(ok=>{
             if(!ok||ra) return;
@@ -460,7 +451,7 @@
         else {cancelAnimationFrame(ra);ra=0;whole=false;}
     },()=>{if(!motion.matches)prime();});
     window.PolarisGL.leave([place],()=>{
-        if(!draw||cue) return;
+        if(!draw) return;
         place.classList.remove('modeled');
         canvas.width=canvas.height=1;
         dirty=true;
@@ -473,10 +464,4 @@
     });
     place.addEventListener('pointerleave',()=>{targetX=targetY=0;});
     motion.addEventListener('change',begin);
-    window.polarisSphere={prime,draw:(...args)=>draw?.(...args),relocate(node){
-        cue=!!node;
-        x=y=0;
-        (node||host).append(canvas);
-        if(!cue) begin();
-    }};
 })();

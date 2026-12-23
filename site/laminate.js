@@ -147,7 +147,7 @@
         uniform vec3 angles,lens;
         uniform vec2 origin;
         uniform vec4 offset;
-        uniform float separation,rift,lift[5],hinge[5],middle[5];
+        uniform float separation,lift[5],hinge[5],middle[5];
         varying vec3 local,N0,toEye;
         varying vec2 id;
         varying float raised;
@@ -180,8 +180,6 @@
                 p.x+=lift[i]*1.53;
                 // A changed answer: no sheet lies true on the next.
                 float turn=part.x-2.;
-                p.xy=rotation(rift*.068*sin(turn*2.3+.8))*p.xy;
-                p.xy+=rift*vec2(2.9*sin(turn*1.9),1.7*cos(turn*2.7));
                 p.z+=raised;
                 p.xy=rotation(offset.w)*p.xy;
                 p.xyz+=offset.xyz;
@@ -199,8 +197,9 @@
     const fragment=`
         precision highp float;
         uniform sampler2D printing,room;
-        uniform float time,separation,reverse,expression,spent,hall,outside,thin,lamp,lift[5];
+        uniform float time,separation,reverse,spent,hall,outside,thin,lamp,lift[5];
         uniform vec3 answer;
+        uniform vec2 reading;
         uniform vec2 pointer,resolution;
         uniform vec4 aperture;
         uniform vec2 trace;
@@ -404,7 +403,7 @@
                 float gleam=pow(clamp(dot(V,pressed),0.,1.),5.);
                 vec3 alloy=mix(gold,silk,.28+.19*sheen);
                 cutting=metal;
-                vec3 leaf=alloy*(.67*faceLight+.24*sheen+.115*gleam+.117*grain)+burnish*(.65+.137*expression);
+                vec3 leaf=alloy*(.67*faceLight+.24*sheen+.115*gleam+.117*grain)+burnish*.65;
                 col=mix(coal,leaf,pow(metal,.86));
                 col+=silk*max(.0,.23*cut+.16*lift);
                 col*=1.-.82*line(socket,.327)*face;
@@ -449,7 +448,7 @@
                 float charge=pow(contact,32.)*max(scan,spread);
                 vec3 copper=vec3(1.,.493,.195);
                 col=copper*(.46+warm*.34+.39*sheen)+sky*.28;
-                col=mix(col,vec3(1.,.76,.5),min(.86,(.72+.34*expression)*charge));
+                col=mix(col,vec3(1.,.76,.5),min(.86,.72*charge));
                 col+=silver*beam*.12+gold*ember*.5*exp(-.13*length(chip));
                 // Where it passes behind the name it holds back.
                 float word=smoothstep(34.,36.,p.x)*(1.-smoothstep(5.,9.,abs(p.y+18.6)));
@@ -508,6 +507,13 @@
                     col+=(1.-light)*vec3(1.,.62,.27)*answer.z*(.17*exp(-sun*sun*.02)+.06*exp(-sun*sun*.004));
                     col=mix(col,mix(vec3(1.,.6,.24),vec3(1.,.88,.66),along),min(1.,along));
                 }
+            }
+            // At the doors a line of light reads it from the top to the foot. The
+            // gold takes most of it.
+            if(reading.y>.001&&!edge&&toward>.5) {
+                float at=p.y-reading.x,ray=line(at,.42)+.3*line(at,3.1);
+                float metal=min(1.,max(0.,col.r-col.b)*3.6);
+                col+=mix(vec3(1.,.68,.34),vec3(1.,.94,.82),min(1.,ray))*ray*reading.y*(.3+1.15*metal);
             }
             // The rim of the glass throws a shadow into the card. And while
             // the sun has the light, the chip leaves it to the sun.
@@ -625,12 +631,10 @@
                 const reverse=cos(yaw)*cos(pitch)<0;
                 function setup(loc) {
                     gl.uniform1f(loc.time,time);
-                    gl.uniform1f(loc.expression,window.polarisScore?.meter()||0);
                     gl.uniform3f(loc.angles,pitch,yaw,roll);
                     gl.uniform2f(loc.origin,width*(x-.5),height*(.5-y));
                     gl.uniform3f(loc.lens,width,height,size/85.6);
                     gl.uniform1f(loc.separation,open);
-                    gl.uniform1f(loc.rift,settings?.rift||0);
                     gl.uniform1fv(loc.lift,lift||rack.map(z=>z*open));
                     gl.uniform1fv(loc.hinge,hinge||[0,0,0,0,0]);
                     gl.uniform4fv(loc.offset,settings?.offset||[0,0,0,0]);
@@ -663,6 +667,7 @@
                 gl.uniform1f(u.spent,settings?.spent||0);
                 gl.uniform1f(u.hall,settings?.hall||0);
                 gl.uniform3fv(u.answer,settings?.answer||[0,0,0]);
+                gl.uniform2fv(u.reading,settings?.beam||[0,0]);
                 gl.uniform1f(u.outside,settings?.outside||0);
                 gl.uniform1f(u.thin,settings?.thin||0);
                 gl.uniform1f(u.lamp,lamp);
@@ -690,7 +695,7 @@
             // The size comes with the first frame, not from the markup.
             canvas.width=canvas.height=1;
             dirty=true;
-            const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true});
+            const gl=window.PolarisGL.context(canvas,{alpha:true,antialias:true,depth:true});
             if(!gl) return loading=Promise.resolve(false);
             loading=Promise.resolve().then(()=>Promise.all([window.polarisArtwork(),window.PolarisGL.vault()]))
                 .then(async ([sheet,ceiling])=>{ draw=await init(gl,sheet,ceiling);return true; })
@@ -708,7 +713,7 @@
         });
         // The next call for a frame asks for the pixels again.
         function rest() {
-            if(!draw||canvas.width<2||canvas.closest('.recital')) return;
+            if(!draw||canvas.width<2) return;
             canvas.width=canvas.height=1;
             dirty=true;
         }

@@ -28,7 +28,7 @@
 .lost h1 { font-size: var(--title); white-space: nowrap; }
 /* The star that ends the first page stands over the way home. */
 .polestar {
-    --size: clamp(92px,7.5vw,190px);
+    --size: clamp(190px,15.5vw,400px);
     position: absolute;
     left: calc(.39*var(--title) - var(--size)/2);
     top: calc(-1.7*var(--title) - var(--size)/2);
@@ -37,8 +37,9 @@
     pointer-events: none;
 }
 @media(prefers-reduced-motion:no-preference) {
-    .polestar { animation: star-up 1.9s 1.2s cubic-bezier(.3,.05,.2,1) both; }
-    @keyframes star-up { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
+    .polestar { animation: star-up 1.9s 1.2s cubic-bezier(.3,.05,.2,1) backwards,twinkle 7.3s 3.1s infinite; }
+    @keyframes star-up { from { opacity: 0; transform: scale(.4); } }
+    @keyframes twinkle { 11% { opacity: .84; } 19% { opacity: 1; } 34% { opacity: .9; } 47% { opacity: 1; } 63% { opacity: .78; } 71% { opacity: .97; } 82% { opacity: .88; } }
 }
 .lost .blurb { font-size: clamp(16px,1.27vw,26px); color: var(--nave-ink-2); margin: 1em 0 2.1em; text-wrap: balance; }
 .lost .blurb span { display: inline-block; }

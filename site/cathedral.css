@@ -35,16 +35,15 @@ main, .top, .menu, footer { --gold: var(--gilt); }
 /* The sun is ink black on the paper sections and gold on dark ones (owner, 2026-12-16); nothing behind it. */
 .top.on-paper .brand img { filter: brightness(0.11); }
 .top, .top .bw-gold { transition: none; }
-.nav a, .top-link, .pager-btn { opacity: 1; }
+.nav a, .top-link{ opacity: 1; }
 .correspondence .top-link { color: var(--nave-ink-2); opacity: 1; }
 .correspondence .top-link:hover { color: var(--gold); }
 .menu { background: var(--night); }
-.menu-btn, .seg, .copy {
+.menu-btn, .copy {
     background: var(--nave-ground) var(--enamel);
     box-shadow: inset 0 0 0 1px #c29556, inset 0 2px 3px #ffda901f;
 }
-.seg { border-color: #cda468; box-shadow: 0 3px 13px #0805037a; }
-.btn, .seg button.on {
+.btn {
     color: var(--nave-ground);
     background: var(--gilt) var(--leaf);
     box-shadow: inset 0 1px 0 #fff5cf, inset 0 -1px 0 #825929, inset 1px 0 0 #ffe4a8;
@@ -60,11 +59,11 @@ main, .top, .menu, footer { --gold: var(--gilt); }
     background: var(--paper) var(--leaf);
     box-shadow: inset 0 0 0 1px #805520;
 }
-:where(.btn, .copy, .seg button):is(.pressed,.filled,:focus-visible) { box-shadow: none; }
+:where(.btn,.copy):is(.pressed,.filled,:focus-visible) { box-shadow: none; }
 :is(.paper,.top.on-paper) a:focus-visible { outline-color: var(--paper-ink); }
 .top.on-paper .menu-btn:focus-visible { outline-color: var(--paper-ink); }
-.seg button:focus-visible, .btn:focus-visible { outline-color: var(--over-fill); }
-:is(.nav a, .top-link, .pager-btn, .menu-btn, .menu-close, summary, .foot-cols a):focus-visible {
+.btn:focus-visible { outline-color: var(--over-fill); }
+:is(.nav a,.top-link,.menu-btn,.menu-close,summary,.foot-cols a):focus-visible {
     box-shadow: 0 0 0 .12rem var(--nave-ground);
 }
 
@@ -102,7 +101,7 @@ main, .top, .menu, footer { --gold: var(--gilt); }
                 linear-gradient(transparent, #000 4.5%, #000 92%, transparent);
     mask-composite: intersect;
 }
-.why-row, .acc details, .contact-meta > div {
+.why-row, .acc details {
     border-image: var(--fillet) 1;
 }
 /* Lightly ruled vellum. The line of leaf is painted in the existing one pixel rules. */
@@ -121,7 +120,7 @@ main, .top, .menu, footer { --gold: var(--gilt); }
     background: #936124 linear-gradient(125deg, #74410e, #bd8837 45%, #ffe3a1 54%, #8b521c 78%);
     box-shadow: 0 0 0 1px #714619, 0 2px 2px #7940085e;
 }
-.oidc, .how-fig, .caps figure {
+.oidc, .caps figure {
     background-color: white;
     box-shadow: 0 0 0 1px #b0894f, 0 0 .45rem #fff9ec9c, 0 .25rem .7rem #451e051e;
 }
@@ -130,7 +129,7 @@ footer.foot { border-image: var(--fillet) 1; }
 
 /* Contact and the two standalone notices. */
 .correspondence .statement { color: var(--nave-ink); }
-.contact-meta dd, .field .tag { color: var(--nave-ink-2); }
+.field .tag { color: var(--nave-ink-2); }
 .contact-form {
     border-image: var(--fillet) 1;
 }
@@ -138,9 +137,6 @@ footer.foot { border-image: var(--fillet) 1; }
 .field :focus-visible { border-bottom-color: transparent; }
 .field ::placeholder { color: var(--nave-ink-3); }
 .field:focus-within .tag { color: var(--gold); }
-.sky .t1 { background: conic-gradient(from 20deg, transparent 0 52%, #ffda908c 74%, transparent 75%); }
-.sky .t2 { background: conic-gradient(from 160deg, transparent 0 40%, #d6a75f66 66%, transparent 67%); }
-.sky .t3 { background: conic-gradient(from 260deg, transparent 0 58%, #fff4df47 80%, transparent 81%); }
 
 /* Both prints share one crop below the artwork. Only the upper print fades. */
 .hero, .band-pin, .why, .built, .close, .paper, footer.foot, .menu, body:has(> .shot) {
@@ -168,7 +164,6 @@ footer.foot, body:has(> .shot) { position: relative; }
 .shot[data-plate="nave"] { --quick: url("cathedral/nave-small.webp"); }
 .shot[data-plate="vault"] { --quick: url("cathedral/vault-small.webp"); }
 .shot[data-plate="aisle"] { --quick: url("cathedral/aisle-small.webp"); }
-.shot[data-plate="gallery"] { --quick: url("cathedral/gallery-small.webp?2"); }
 .shot img, .shot::before, .shot::after {
     position: absolute;
     inset: 0;
@@ -186,7 +181,7 @@ footer.foot, body:has(> .shot) { position: relative; }
 @media (prefers-reduced-motion: no-preference) {
     .shot.entered .east.exposed { animation: candlelight 7.6s ease-in-out infinite paused; }
     .shot.running .east.exposed { animation-play-state: running; }
-    .sleeping .pre *, .sleeping .trail { animation-play-state: paused; }
+    .sleeping .trail { animation-play-state: paused; }
 }
 @keyframes candlelight {
     0%,100% { opacity: 0; }
@@ -249,9 +244,9 @@ footer.foot, body:has(> .shot) { position: relative; }
 .why .statement, .band-label, .callout .name {
     text-shadow: .018em 0 #0d0805, -.018em 0 #0d0805, 0 .018em #0d0805, 0 -.018em #0d0805, 0 0 .15em #0d0805;
 }
-.callout .code, .tag { letter-spacing: .1em; }
+.tag { letter-spacing: .1em; }
 .callout .name { color: var(--nave-ink); }
-.callout .line, .callout .code, .band-cap, .pager-n {
+.callout .line {
     text-shadow: 1px 0 1px #0a0605,-1px 0 1px #0a0605,0 1px 1px #0a0605,0 -1px 1px #0a0605,0 0 4px #0a0605;
 }
 @media (min-width: 1024px) and (min-aspect-ratio: 29/20) {
@@ -268,7 +263,6 @@ footer.foot, body:has(> .shot) { position: relative; }
         --shade: linear-gradient(#090605b0, transparent 15% 38%, #0b060525 44%, #0a0705d6 var(--crow), #100905d6 69%, #0a060559 82%, var(--join));
     }
     .lens { width: 21%; }
-    .callout .code { letter-spacing: .07em; }
 }
 
 /* The low camera starts on the rib vault and settles on the polished flags. */
@@ -280,7 +274,6 @@ footer.foot, body:has(> .shot) { position: relative; }
 .band-tile { background: transparent; }
 html.js .band-label { font-size: 3.9rem; max-width: 59vw; }
 .band-label .w { padding-inline: .06em; margin-inline: -.06em; }
-.band-cap { text-shadow: 0 1px 3px #090403,0 0 .14em #0a0403; }
 .band-label > span + i + span { font-size: .77em; margin-top: .13em; }
 .why .shot {
     --position: 51% 60%;
@@ -288,13 +281,11 @@ html.js .band-label { font-size: 3.9rem; max-width: 59vw; }
         linear-gradient(90deg, #0c0705bd 0% 32%, #0e080503 48%, transparent 53%, #0b0806d1 59% 94%, #0b0806b0);
 }
 .why .statement { max-width: 7.15em; }
-.why-body { line-height: 1.76; }
 .built .shot {
     --position: 50% 63%;
     --shade: linear-gradient(90deg, #09090b, #09090bb3 34%, #120a07d9 43% 96%, #0e0906bd);
     transform: scaleX(-1);
 }
-.built-fig { box-shadow: 0 0 1.25rem 1rem #09090b,0 0 3.7rem 2rem #09090bd1; }
 .acc summary { position: relative; }
 .acc summary::after {
     content: "";
@@ -320,16 +311,12 @@ html.js .band-label { font-size: 3.9rem; max-width: 59vw; }
     .hero.changed .callout-item.on {
         transition: opacity .46s .19s ease-out, translate .69s .1s var(--cut-ease);
     }
-    .pager-n b { display: inline-grid; line-height: inherit; font-variant-numeric: tabular-nums; }
-    .pager-n b span { grid-area: 1 / 1; }
 }
 @media (max-width: 1023.98px), (max-aspect-ratio: 1/1) {
     .band-pin .shot { --shade: linear-gradient(var(--join), #10090686 14%, #0c0706bf 24% 37%, transparent 54%, #0806054d 76%, var(--join)); }
     .why .shot { --position: 45% center; --shade: linear-gradient(var(--join), #10090653 26%, #0c0806d9 48% 84%, #0d07066b); }
     .why .statement { max-width: 10em; }
-    .why-body { text-shadow: 0 1px 1px #0a0605,0 0 3px #0a0605; }
     .built .shot { --shade: linear-gradient(#09090b33, #09090b70 21%, #0d0806de 38% 93%, #10090588); }
-    .built-fig { box-shadow: 0 0 .36rem .3rem #09090b, 0 0 1.55rem .85rem #09090bf5, 0 0 3rem 1rem #0a0807bf; }
     html.js .band-label { font-size: min(2.3rem, 9vw); max-width: calc(100% - 2 * var(--gutter)); }
 }
 @media (min-width: 600px) and (aspect-ratio > 1) {
@@ -383,7 +370,7 @@ html.js .band-label { font-size: 3.9rem; max-width: 59vw; }
 }
 .ledger a { overflow-wrap: anywhere; }
 .tally b { color: #4d260e; }
-.oidc, .how-fig, .caps figure {
+.oidc, .caps figure {
     box-shadow: 0 0 0 1px #805528, 0 0 0 4px #fff1d170, 0 0 0 5px #9a642756, .08rem .4rem .82rem #411f0829;
 }
 .caps .no { letter-spacing: .18em; }
@@ -460,7 +447,6 @@ body:has(.sky) > .shot {
         linear-gradient(90deg, transparent, #090605c9 calc(50% - 285px), #090605c9 calc(50% + 285px), transparent);
 }
 body:has(.sky) main { min-width: 0; overflow-wrap: anywhere; }
-body:has(.sky) .code { color: var(--gilt); }
 body:has(.sky) .btn { height: auto; min-height: 46px; transition: none; }
 body:has(.sky) .foot a { max-width: 100%; }
 body:has(.sky) > .shot:not(.running) ~ main .trail { animation-play-state: paused; }
@@ -495,13 +481,12 @@ body:has(.sky) > .shot:not(.running) ~ main .trail { animation-play-state: pause
         transition: transform .46s var(--cut-ease);
     }
     .nav a:is(:hover,:focus-visible,.on)::after { transform: scaleX(1); }
+    .top:has(.nav) .menu-btn { display: none; }
 }
 @media (max-width: 959.98px), (max-height: 499.98px) {
     body:has(.hero) .top { align-items: center; }
     body:has(.hero) .top :is(.nav,.top-link) { display: none; }
     .top .menu-btn { display: block; padding: .6em 1em; min-height: 44px; }
-}
-@media (max-width: 899px) {
 }
 @media (min-width: 600px) and (max-width: 839px) and (aspect-ratio > 1) and (min-height: 500px) {
     /* The stacked navigation leaves more space next to the brand. */
@@ -532,12 +517,10 @@ body:has(.sky) > .shot:not(.running) ~ main .trail { animation-play-state: pause
 :is(.top,main,footer) :is(a,button,summary,input,textarea) { scroll-margin-top: 6rem; }
 html.js [data-r]:focus-within { opacity: 1; translate: none; transition: none; }
 .top.on-paper .btn:is(:focus-visible,.filled,.pressed) { color: var(--paper-ink); background: var(--gilt); }
-.btn, .seg button, .copy { transition: none; }
+.btn, .copy { transition: none; }
 .menu-btn { color: var(--nave-ink); }
-.pager-btn { position: relative; }
-.pager-btn::after { content: ""; position: absolute; inset: 0 -6px; }
 @media (hover: hover) and (pointer: fine) {
-    body, .lens { cursor: url("cathedral/nib.svg") 2 2, auto; }
+    body { cursor: url("cathedral/nib.svg") 2 2, auto; }
     :is(p,h1,h2,dt,dd,li,input,textarea,label,.tag,.count,.statement) { cursor: text; }
     :is(a,button,summary) *, :is(a,button,summary,.acc summary) { cursor: url("cathedral/select.svg") 15 15, pointer; }
 }
@@ -548,7 +531,6 @@ html.js [data-r]:focus-within { opacity: 1; translate: none; transition: none; }
     html.js .band-label { position: static; max-width: 100%; translate: none; opacity: 1 !important; }
     html.js .band-tile { position: relative; aspect-ratio: 16/9; transform: none !important; }
     html.js .band-stage { width: 100%; left: 0; transform: none !important; }
-    html.js .band .band-cap { opacity: 1; }
     .band.ready .band-stage .band-poster { visibility: visible; }
     .band.ready .band-stage > canvas { opacity: 0; }
     .close-bg { transform: none !important; }
@@ -560,7 +542,7 @@ html.js [data-r]:focus-within { opacity: 1; translate: none; transition: none; }
 html.js .hero .w > span { opacity: 1; translate: none; transition: none; }
 html.js .hero:not(.shown) .h1 { opacity: 0; }
 html.js .hero:not(.live) .aperture { visibility: hidden; }
-html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
+html.js .hero:not(.carousel) :is(.lens,.callout,.pager,.stage-xray) {
     transition: none;
 }
 
@@ -578,17 +560,9 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
     body:has(.hero) { font-size: 14px; line-height: 1.55; letter-spacing: .035em; }
     html.js { scrollbar-gutter: auto; }
     html.js .hero:not(.carousel) ~ .band .band-poster { display: none; }
-    .pre-door { will-change: transform; }
-    /* Resolve the hinge and bevel animations under the closed leaves.
-       bp.js holds them at zero until the release timestamp. */
-    .pre.staged .pre-door {
-        animation: unseat var(--unseat) ease-in-out, part var(--swing) var(--unseat) forwards;
-    }
-    .pre.staged .pre-door::after { animation: catch var(--swing) var(--unseat) both; }
     @media (prefers-reduced-motion: no-preference) {
         .hero.shown:not(.live) .shot:not(.entered) .east.exposed { animation: candlelight 7.6s ease-in-out infinite paused; }
     }
-    .pre-door i, .pre-owl { will-change: opacity; }
     .hero.shown:not(.carousel) :is(.shot, .stage-still.on) { will-change: transform; }
     .hero:not(.away) :is(.aperture, .glass) { will-change: transform; }
     html.js .hero.shown:not(.live) .aperture { visibility: visible; }
@@ -609,21 +583,13 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
     .top.scrolled .brand { pointer-events: auto; }
     .top.scrolled .brand-word { opacity: 1; }
     .top .brand-word, .top-link, .acc .vw, .btn-arrow, .turn { transition: none; }
-    .tag, .acc .vw, .code, .band-cap { font-size: 13px; }
+    .tag, .acc .vw { font-size: 13px; }
     .tag { letter-spacing: .115em; }
 
     /* A shared baseline for the switch and the side selector. The time marks
        run beneath the count, leaving a full thumb width at either end. */
     .hero .h1 { transform: none !important; }
-    .seg, .pager { bottom: var(--toe); height: 48px; }
-    .seg { left: var(--gutter); right: auto; }
-    .seg button { min-width: 44px; min-height: 44px; font-size: 13px; padding: 0 clamp(8px, 2.8vw, 18px); }
-    .pager { right: var(--gutter); gap: 0; font-size: 13px; }
-    .pager-btn, .pager-btn.prev { display: block; width: 44px; height: 48px; padding: 0; font-size: 21px; }
-    .pager-btn::after { content: none; }
-    .pager-n { text-align: center; padding-bottom: 10px; white-space: nowrap; }
     .callout .line { max-width: 34ch; text-wrap: pretty; }
-    .callout .code { letter-spacing: .055em; }
 
     /* The vault is one exposure for the entire shot. The studio frames have
        black margins, with the top foil starting 5.5% down the last frame.
@@ -641,14 +607,6 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
         mask-composite: intersect;
     }
     .band-label { text-align: center; line-height: 1.08; }
-    .band-cap::before {
-        content: "";
-        order: 1;
-        flex: 1;
-        height: 1px;
-        background: var(--fillet);
-    }
-    .band-cap span:last-child { order: 2; }
     @media (prefers-reduced-motion: no-preference) {
         html.js .band { height: 204svh; }
         html.js .band-pin { min-height: 430px; }
@@ -660,21 +618,12 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
             max-width: none;
             font-size: min(9vw, 6svh);
         }
-        html.js .band .band-cap {
-            right: var(--gutter);
-            top: calc(50% + var(--plate-width) * .28 + 1rem);
-            bottom: auto;
-            gap: 1rem;
-            align-items: center;
-            opacity: 1;
-        }
     }
     @media (prefers-reduced-motion: reduce) {
         html.js .band-pin { padding: 4rem 0; }
         html.js .band-label { font-size: 8.7vw; }
         html.js .band-tile { height: auto; aspect-ratio: auto; margin-block: 1rem; }
         html.js .band-stage { position: relative; width: 130%; left: -15%; translate: none; }
-        html.js .band .band-cap { position: static; align-items: center; margin-inline: var(--gutter); }
     }
 
     /* Lead each linked chapter with a clear margin. */
@@ -683,7 +632,6 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
     .why > .tag, .what-intro .tag, .built .tag { margin-bottom: 1.45rem; }
     .why-row { gap: 1.5rem; padding-bottom: 1.8rem; }
     .why .statement { font-size: min(12.8vw, 64px); line-height: 1.02; }
-    .why-body { max-width: 46ch; line-height: 1.7; text-wrap: pretty; }
     .what-intro { grid-template-columns: 1fr; gap: 1.3rem; }
     .paper .statement { font-size: min(7.5vw, 40px); line-height: 1.1; }
     .proof {
@@ -698,7 +646,7 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
     .ledger { columns: 1; font-size: 14px; letter-spacing: .015em; }
     .ledger li { min-height: 46px; padding: 0; gap: .85rem; align-items: center; }
     .ledger li::before { font-size: 12px; }
-    .ledger a, .contact-meta a {
+    .ledger a {
         display: flex;
         align-items: center;
         min-height: 46px;
@@ -712,7 +660,6 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
     .caps h3 { font-size: min(6.25vw, 30px); line-height: 1.1; text-wrap: balance; }
     .caps li > p:last-child { max-width: 42ch; }
     .built { gap: 2.25rem; }
-    .built-fig { max-width: min(80%, 19rem); justify-self: center; }
     .acc summary { gap: .65rem .75rem; padding: 1.35rem 0; }
     .acc .ti { font-size: min(6vw, 29px); line-height: 1.1; text-wrap: balance; }
     .acc details > p { margin: 0 0 1.5rem; }
@@ -740,10 +687,7 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
     .correspondence .top-link { display: inline-flex; align-items: center; padding-block: 0; }
     .contact { padding-top: 1.5rem; }
     .contact .statement { font-size: min(11.5vw, 56px); }
-    .contact-row { grid-template-columns: minmax(0,1fr); gap: 1rem; }
-    .contact-meta > div { padding-block: .85rem; gap: .15rem; }
-    .contact-meta dd, .contact-note { font-size: 15px; }
-    .contact-meta dd:has(.copy) { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+    .contact-note { font-size: 15px; }
     .copy { margin: 0 0 0 auto; min-height: 44px; }
     .field input, .field textarea { font-size: 16px; min-width: 0; }
     .contact-form { padding: 1.4rem 1.25rem; }
@@ -777,7 +721,9 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
         --ca: max(36.5svh, var(--head) + 32px + .21 * var(--csw));
         --crow: max(54.5svh, var(--ca) + .197 * var(--csw));
         /* Leave room for the longest caption, also with the browser bars up. */
-        min-height: calc(var(--crow) + 118px + 2 * var(--h1) + 94px + var(--toe));
+        /* Three lines, the motto and the two rows. */
+        --hook: min(8.6vw,.74*var(--h1));
+        min-height: calc(var(--crow) + 3.45 * var(--hook) + min(24px,2.8svh) + .55 * var(--h1) + 86px + var(--toe));
     }
     .hero .h1 { bottom: calc(var(--toe) + 70px); }
     .stage {
@@ -795,8 +741,6 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
         .top .brand-word { max-width: 24vw; }
         .top .btn { padding-inline: 10px; }
         .top-r { gap: 8px; }
-        .seg button { font-size: 12px; padding-inline: 6px; }
-        .pager { font-size: 12px; }
     }
     @media (max-width: 309px) {
         .top .brand-word { display: none; }
@@ -838,14 +782,13 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
     @media (prefers-reduced-motion: no-preference) {
         html.js .band-pin { min-height: 0; }
         html.js .band-stage { left: calc(70vw - .5 * var(--sw)); }
-        html.js .band-label, html.js .band .band-cap {
+        html.js .band-label {
             width: 36vw;
             text-align: left;
             top: 46%;
             bottom: auto;
         }
         html.js .band-label { translate: 0 -100%; font-size: min(4vw, 8svh); }
-        html.js .band .band-cap { top: 53%; }
     }
     @media (prefers-reduced-motion: reduce) {
         html.js .band-pin { padding-block: 2.5rem; }
@@ -861,7 +804,6 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
     .caps figure { grid-row: 1 / 5; margin: 0; }
     .caps h3 { font-size: 3.25vw; }
     .built { grid-template-columns: 1fr 31%; }
-    .built-fig { order: 0; max-width: 100%; }
     .acc .ti { font-size: 3.3vw; }
     .how-head { grid-template-columns: 1fr; }
     .steps { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2rem; }
@@ -870,7 +812,6 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
     .close { flex-direction: row; padding: 3rem var(--gutter); min-height: 100svh; }
     .close-bg { width: 55%; margin-left: -10%; }
     .close .close-line { font-size: 4vw; }
-    .contact-row { grid-template-columns: minmax(0, 40%) minmax(0,1fr); gap: 4vw; }
     .contact .statement { font-size: 5.5vw; }
     .contact-form .compose { grid-template-columns: 1fr; }
     .copy { margin-left: 0; }
@@ -887,4 +828,54 @@ html.js .hero:not(.carousel) :is(.lens, .callout, .seg, .pager, .stage-xray) {
     body:has(.sky) h1 { font-size: min(3.6vw, 26px); }
     body:has(.sky) h1::before, body:has(.sky) .foot::before { margin-bottom: .65rem; }
     body:has(.sky) .btn { justify-self: center; }
+}
+
+/* The nave behind the opening. */
+.hero .shot[data-plate="nave"] {
+    --position: center 65%;
+    --quick: url("cathedral/basilica-small.webp?2");
+    --shade: linear-gradient(#03050aa6, transparent 24% 59%, #0a0704a1 89%, var(--join)),
+        radial-gradient(ellipse 43% 47% at 6% 40%, #050509bf, transparent),
+        linear-gradient(90deg, #06060a36, #04060b12 50%, #13090533);
+}
+.hero .shot picture, .hero .candle-air { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* The photograph is lit like the drawn hall, which comes up through it. */
+.hero .shot .print { filter: brightness(.76); }
+@media (prefers-reduced-motion: no-preference) {
+    .hero .candle-air.lit { animation: come-up .9s ease-in-out backwards; }
+}
+.hero .candle-air:not(.lit) { opacity: 0; }
+@keyframes come-up { from { opacity: 0; } }
+.hero .shot::before { transition: opacity 2.1s ease-in-out; }
+html.pre-done:not(.doors-gone) .hero .shot::before { opacity: .18; }
+.hero .shot::after { opacity: .061; }
+@media (max-aspect-ratio: 1/1) {
+    .hero .shot[data-plate="nave"] {
+        --shade: linear-gradient(#030408a8, #07070b10 22%, #09080724 38%, #070608ba 65%, #0c080885 85%, var(--join));
+    }
+}
+/* Match the upper edge of the resting face on the 16:9 card stage. */
+.card-rim {
+    position: absolute;
+    z-index: 2;
+    left: 42.5%;
+    top: 26.4%;
+    width: 42.5%;
+    transform-origin: 0 0;
+    transform: rotate(.76deg);
+    pointer-events: none;
+}
+.card-rim i {
+    position: absolute;
+    width: 25%;
+    height: 2px;
+    opacity: 0;
+    background: linear-gradient(90deg, transparent, #ffd37e, #fffce9, #ffd37e, transparent);
+    filter: drop-shadow(0 0 4px #ffb551);
+}
+.card-rim i::after {
+    content: "";
+    position: absolute;
+    inset: -1.6rem 0;
+    background: radial-gradient(ellipse, #ffc6755e, transparent 68%);
 }

@@ -2,7 +2,7 @@
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 // Two camera setups share the machined object. The stage camera can
 // turn over the card while the magnifier is in motion. The other camera
-// travels with the score and is returned to the reader on interaction.
+// has the card in the vault and in the last scene.
 (() => {
     'use strict';
     const stage=document.getElementById('stage'),band=document.getElementById('band');
@@ -27,14 +27,37 @@
     stage.insertBefore(specimen,stage.querySelector('.lens'));
     const home=card.parentNode;
     const holder=close.querySelector('.assembly');
+    // The page takes its printed form only where a card is near. Further on
+    // it would shorten the vault above a reader, and the page would jump.
+    const near=()=>[stage,band,close].some(place=>{
+        const box=place.getBoundingClientRect();
+        return box.top<innerHeight*2 && box.bottom>-innerHeight;
+    });
+    let doubt=0,lacking=false;
+    const miss=()=>{
+        clearTimeout(doubt);
+        doubt=0;
+        lacking=true;
+        if(!document.hidden && near()) doubt=setTimeout(()=>{
+            doubt=0;
+            if(document.hidden || !near()) return;
+            lacking=false;
+            document.dispatchEvent(new Event('plr-flat'));
+        },4000);
+    };
+    window.addEventListener('scroll',()=>{if(lacking && !doubt && near()) miss();},{passive:true});
+    document.addEventListener('visibilitychange',()=>{if(lacking)miss();});
+    document.addEventListener('drawable',()=>{lacking=false;clearTimeout(doubt);});
     const first=window.polarisLaminator(specimen,()=>{
         projection=null;
         stage.classList.remove('machined');
+        document.dispatchEvent(new Event('plr-lost'));
+        miss();
     });
     const second=window.polarisLaminator(card,()=>{
         band.classList.remove('ready');
         close.classList.remove('ready');
-        document.dispatchEvent(new Event('plr-flat'));
+        miss();
     });
     const prime=()=>second.prime().then(drawn=>{
         if(!drawn) document.dispatchEvent(new Event('plr-flat'));
@@ -100,60 +123,63 @@
         [[-27.8,2.98],[18.84,4.48]]
     ];
     const yawSpring=oscillator(7.6),pitchSpring=oscillator(8.57);
-    const rock=oscillator(14.7),tilt=oscillator(15.4);
-    const turnSpring=oscillator(8.79);
-    let last=0,index=0,orientation=0;
+    const tilt=oscillator(15.4);
+    let last=0;
     const poses=[
         [.69,.081,-.065,.628,.454,.493],
-        [.586,PI-.16,.118,.626,.458,.478],
-        [.772,tau+.375,.046,.631,.443,.496]
+        [.586,-.16,.118,.626,.458,.478],
+        [.772,.375,.046,.631,.443,.496]
     ];
-    let from=poses[0],pose=poses[0],to=poses[0],turnAt=-10,duration=1.39;
-    let velocity=poses[0].map(()=>0),momentum=velocity;
-    let bank=0,startBank=0;
+    // It is turned by hand, and its whole attitude follows from one number: the
+    // half turns it has made. On a whole number it rests on a side: the front,
+    // the back, the front again from another angle, and the back.
+    const sideOf=n=>[0,1,2,1][n&3];
+    let turned=0,spin=0,rest=0,facing=0,grasp=null;
+    function swing(dt,grip) {
+        if(grip) {
+            // Picked up where it is, even on its way round, and held by a short
+            // stiff spring, so that it follows the hand and not each of its events.
+            grasp??=turned;
+            const w=36,aim=grasp+grip.turn,d=turned-aim,k=spin+w*d,e=exp(-w*dt);
+            turned=aim+(d+k*dt)*e;
+            spin=(spin-w*k*dt)*e;
+        } else {
+            if(grasp!==null) {
+                // Let go, it keeps its speed. A third of the way over is enough.
+                const ahead=turned+.24*spin,moved=ahead-grasp,near=Math.round(grasp);
+                rest=Math.abs(moved)<.05?Math.round(ahead):moved>0?Math.floor(ahead+.7):Math.ceil(ahead-.7);
+                rest=Math.max(near-2,Math.min(near+2,rest));
+                grasp=null;
+            }
+            // It comes down on its side like a thing with a weight.
+            const w=4.9,z=.87,q=w*Math.sqrt(1-z*z),e=exp(-z*w*dt),c=cos(q*dt),s=sin(q*dt);
+            const d=turned-rest,b=(spin+z*w*d)/q;
+            turned=rest+e*(d*c+b*s);
+            spin=e*((q*b-z*w*d)*c-(q*d+z*w*b)*s);
+        }
+        if(Math.abs(turned-facing)>.54) facing=Math.round(turned);
+    }
+    function attitude() {
+        const n=Math.floor(turned),f=turned-n,a=poses[sideOf(n)],b=poses[sideOf(n+1)];
+        const pose=a.map((v,i)=>mix(v,b[i],i===1?f:ease(f)));
+        pose[1]+=turned*PI;
+        return pose;
+    }
+    // For a key or a press on the words, and a first small swing by itself.
+    function turn(by) { const at=Math.round(turned); rest=Math.max(at-2,Math.min(at+2,rest+by)); }
+    function nudge(push) { if(grasp===null&&Math.abs(turned-rest)<.02) spin+=push; }
     // Where the stage has to stand for the card to be on its way to the
     // next room, in pixels. See `carry` below.
     const course=[0,0];
-    function hero({now,view,lens,x,y,grip,arrival=1,scale=1,rect,room,density=1,carry,said=-1}) {
+    function hero({now,lens,x,y,grip,arrival=1,scale=1,rect,room,density=1,carry,said=-1}) {
         if(motion.matches) return;
         const t=now*.001,dt=Math.min(.12,(now-last)*.001);
         last=now;
-        if(view!==index) {
-            const dir=(view-index+3)%3===1?1:-1;
-            from=pose;
-            momentum=velocity;
-            startBank=bank;
-            const a=poses[index][1],b=poses[view][1];
-            let rotation=b-a;
-            if(dir>0&&rotation<-.5)rotation+=tau;
-            if(dir<0&&rotation>.5)rotation-=tau;
-            // Third position is an oblique view of the front. It only
-            // needs a short tilt to return to the opening angle.
-            if(index===2&&view===0) rotation=b+tau-a;
-            if(index===0&&view===2) rotation=b-tau-a;
-            orientation+=rotation;
-            to=poses[view].slice();
-            to[1]=poses[0][1]+orientation;
-            // Rapid presses can queue several complete revolutions before
-            // the first turn is over. Use the equivalent nearby orientation.
-            while(Math.abs(to[1]-from[1])>PI*1.42) {
-                orientation-=Math.sign(to[1]-from[1])*tau;
-                to[1]=poses[0][1]+orientation;
-            }
-            duration=1.05+.34*clip(Math.abs(to[1]-from[1])/PI);
-            index=view;
-            turnAt=t;
-        }
-        const u=clip((t-turnAt)/duration),amount=ease(u);
-        // Carry both angular momentum and the existing pitch/foreshortening
-        // across a reversal. A new target must not reset the edge-on pose.
-        const a=bank=(1-amount)*(startBank+4*amount*(1-startBank));
-        pose=to.map((v,i)=>mix(from[i],v,amount)+momentum[i]*duration*u*(1-u)**3);
-        velocity=to.map((v,i)=>(v-from[i])*6*u*(1-u)/duration+momentum[i]*(1-u)**2*(1-4*u));
+        swing(dt,grip);
+        // Edge on, it is lifted a little and leans into the turn.
+        const pose=attitude(),a=sin(PI*turned)**2;
         const travel=1-ease(arrival);
-        const turn=turnSpring(pose[1],dt);
         const wx=yawSpring(x,dt),wy=pitchSpring(y,dt);
-        const dx=rock(grip?Math.tanh(grip.dx*6.14)*1.12:0,dt);
         const dy=tilt(grip?Math.tanh(grip.dy*5.37)*.447:0,dt);
         const drift=(1-travel)*scale;
         // On the way to the vault the card turns once through the light and
@@ -167,7 +193,7 @@
             lit*ease((said-1.5)/.45)*(1-.42*after)];
         const active=first.render(t,(width,height)=>{
             const pitch=pose[0]-.24*a-.59*travel+drift*(wy*.127+.027*cos(t*.637))+dy;
-            const yaw=pose[1]+(turn-pose[1])*.21+1.159*travel+drift*(wx*.183+.037*sin(t*.541))+dx;
+            const yaw=pose[1]+1.159*travel+drift*(wx*.183+.037*sin(t*.541));
             const roll=pose[2]-.067*travel+.073*a+.013*cos(t*.714)*drift;
             const y=pose[4]+.113*travel+.0029*sin(.967*t)*drift-.009*a;
             const span=pose[5]*width*(1.-.092*a-.22*travel);
@@ -186,11 +212,10 @@
                 optic[9]=next[9].map(z=>z*go);
             }
             projection=camera(optic,width,height);
-            projection.station=stations[view];
+            projection.station=stations[sideOf(facing)];
             if(rect && room && room.width>0) {
                 projection.reflection=projection.floor(rect,room,density*ease(arrival)*(1-ease(go*2.4)));
             }
-            if(rect) hung={optic,answer,left:rect.left,top:rect.top,width:rect.width,height:rect.height};
             return optic;
         },typeof lens==='function'?()=>lens(projection):lens,[wx*kept,wy*kept],{hall:kept,answer});
         if(active&&!stage.classList.contains('machined')) stage.classList.add('machined');
@@ -213,12 +238,7 @@
         if(motion.matches) return;
         first.prime().then(report,()=>report(false));
     };
-    // The studio credit and exterior have priority on first load. The
-    // card starts warming up while the moon is still above the steeple.
-    if(document.documentElement.classList.contains('lock')) {
-        setTimeout(activate,3870);
-        document.addEventListener('plr-open',activate,{once:true});
-    } else if (window.polarisDoors) {
+    if (window.polarisDoors) {
         // Start the live card when the room opens. An interrupted visit
         // skips straight to rest, so it also needs a chance to start.
         document.addEventListener('plr-open',activate,{once:true});
@@ -243,7 +263,7 @@
         return [pitch,yaw,roll,x,y,span*zoom*(1-.079*amount+.042*turn),amount];
     }
     // Five sheets, each with a weight of its own. The page says where one
-    // should be, and it gets there a little late and settles. The top film
+    // should be, and it gets there a little late and settles. The top foil
     // with the gold contacts goes first and the back of the print last. They
     // come together in the opposite order.
     const sheets=[[.18,.41,.2,8.1],[.25,.4,.05,7.3],[0,1,0,8],[.12,.42,0,8.8],[.03,.42,.16,9.7]];
@@ -257,7 +277,7 @@
         for(let i=0;i<5;i++) {
             const [from,over,back,w]=sheets[i];
             const read=ease((progress-.52*from)/(.52*over))*(1-ease((progress-.43-.45*back)/.15));
-            const aim=Math.max(read,window.polarisForge?.broken?.8:0)*(1-ease((shut-back)/.8));
+            const aim=read*(1-ease((shut-back)/.8));
             if(dt<0||dt>.4) {lift[i]=aim;pace[i]=0;}
             else {
                 const z=.74,q=w*Math.sqrt(1-z*z),e=exp(-z*w*dt),c=cos(q*dt),s=sin(q*dt);
@@ -271,23 +291,18 @@
         lit=(lift[0]+lift[1]+lift[3]+lift[4])>3.8?Math.min(4,lit+calm):Math.max(0,Math.min(1.1,lit)-calm*2.4);
     }
     // The pose in the vault, by how far the page has come through it.
-    let rift=0,seenAt=0;
     function opened(t,progress,w,h,shut=0) {
         part(t,progress,shut);
         const spread=ease((progress-.03)/.31)*(1-ease((progress-.44)/.2));
-        const lean=Math.max(spread,.5*rift);
-        const pose=stand(t,lean,ease((progress+.129)/1.191),w,h);
+        const pose=stand(t,spread,ease((progress+.129)/1.191),w,h);
         // The face of the print stays in view between the sheets.
-        pose[0]-=.11*lean;
+        pose[0]-=.11*spread;
         pose[6]=clip((lift[0]+lift[1]+lift[3]+lift[4])/4);
         // Upright, the nearest sheet would come too close to the glass, and
         // in a wide window the top one too close to the header.
         if(w<=h*1.08) {
-            pose[5]*=1-.09*Math.max(spread,rift);
+            pose[5]*=1-.09*spread;
             pose[3]-=.018*pose[6];
-            // and the words stand under the card.
-            const low=w<600?clip((2.05-h/w)/.5):0;
-            pose[4]-=(.085+.075*low)*ease((progress-.46)/.16);
         } else {
             pose[4]+=(h<500?.062:.045)*pose[6];
             pose[3]-=.012*pose[6];
@@ -298,26 +313,6 @@
         pose[9]=lift.map((x,i)=>Math.sign(i-2)*4.4*4*clip(x)*(1-clip(x)));
         pose[10]=ease(lit/.8)+.55*exp(-(((lit-.95)/.42)**2));
         return pose;
-    }
-    function draw({time:t,amount,spin,shift=0,zoom=1,tilt=0}){
-        return second.render(t,(w,h)=>{
-            const pose=stand(t,amount,spin,w,h,shift,zoom);
-            pose[0]-=tilt;
-            return pose;
-        });
-    }
-    // The film takes the card out of the nave. It leaves from where it hung last,
-    // in the light it had there, and by way=1 it is the one that opens.
-    let hung=null;
-    function pass({time:t,way,amount,spin,shift,zoom,aside}) {
-        const from=way<1?hung:null,k=from?way:1;
-        return second.render(t,(w,h)=>{
-            const to=stand(t,amount,spin,w,h,shift,zoom);
-            to[3]+=aside;
-            if(!from) return to;
-            const o=from.optic;
-            return [o[0],o[1],o[2],(from.left+o[3]*from.width)/w,(from.top+o[4]*from.height)/h,o[5],0].map((v,i)=>mix(v,to[i],k));
-        },undefined,undefined,{hall:1-k,answer:from?from.answer.map((v,i)=>i?v*(1-k):v):[0,0,0]});
     }
     let called=false;
     function summon() {
@@ -335,17 +330,13 @@
         if (motion.matches) return;
         if (card.parentNode===holder) relocate();
         if (card.parentNode!==home) return;
-        const t=now*.001,dt=clip((now-seenAt)*.001/.1)*.1,broken=!!window.polarisForge?.broken;
-        seenAt=now;
-        rift+=(broken-rift)*(1-exp(-dt*(broken?11:9)));
-        if(rift<.002&&!broken) rift=0;
+        const t=now*.001;
         if(second.render(t,(w,h)=>{
             const pose=opened(t,progress,w,h,shut);
-            pose[2]+=.05*rift;
             pose[0]-=.33*ease(shut);
             pose[4]-=rise;
             return pose;
-        },[0,0,0,0],[0,0],{rift:rift*(1-ease(shut)),spent:rift*(1-ease(shut))})) band.classList.add('ready');
+        })) band.classList.add('ready');
         else summon();
     }
     let mouseX=0,mouseY=0,previous=0;
@@ -456,6 +447,5 @@
         if(!held) requestAnimationFrame(()=>{ if(!held) holder.style.visibility='hidden'; });
         return points;
     }
-    window.polarisCard={available,prime,draw,relocate,manual,hero,coda,summon,course,get camera(){return projection;}};
-    window.polarisCard.pass=pass;
+    window.polarisCard={available,manual,prime,hero,coda,summon,course,turn,nudge,get side(){return sideOf(facing);},get camera(){return projection;}};
 })();

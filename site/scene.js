@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
-// Small WebGL 1 helpers shared by the courtyard, nave and card. Each scene
+// Small WebGL 1 helpers shared by the nave, the card and the rooms. Each scene
 // owns its context and keeps its static alternative until the first draw.
 (() => {
     'use strict';
@@ -76,6 +76,7 @@
         return inspect(gl,object,name);
     }
     function inspect(gl, object, name) {
+        if (gl.isContextLost()) throw new Error(name + ' lost its graphics card.');
         if (!gl.getProgramParameter(object, gl.LINK_STATUS)) {
             const message = gl.getAttachedShaders(object).map(s => gl.getShaderInfoLog(s)).join('\n');
             gl.deleteProgram(object);
@@ -220,47 +221,71 @@
             if(event.touches) touching=event.touches.length>0;
         },{passive:true,capture:true});
     }
+    // What can be seen already waits for that only so long.
+    const due=new WeakMap(),overdue=()=>!touching&&queue.length&&performance.now()>due.get(queue[0]);
+    const press=work=>{if(!due.has(work)) due.set(work,performance.now()+600);};
     function quietly(work,first=false) {
-        if(first) queue.unshift(work);
+        if(first) {queue.unshift(work);press(work);}
         else queue.push(work);
         if(!turn) turn=setTimeout(next,40);
     }
     // What has come on screen while it waited is built before the rest.
     function hasten(work) {
         const at=queue.indexOf(work);
+        if(at>=0) press(work);
         if(at>0) queue.unshift(...queue.splice(at,1));
     }
     function next() {
         const page=document.documentElement.classList;
         const since=performance.now()-stirred,asked=stirred;
-        if(since<150||touching&&since<3000||page.contains('arriving')||page.contains('lock')) {
+        if(since<150&&!overdue()||touching&&since<3000||page.contains('arriving')) {
             turn=setTimeout(next,Math.max(50,150-since));
             return;
         }
         const run=()=>{
             // The page may have moved while the browser found a moment.
-            if(asked!==stirred) return next();
+            if(asked!==stirred&&!overdue()) return next();
             // A scene that cannot be built keeps its print. The rest go on.
             try { queue.shift()(); }
             catch(err) { console.warn('A scene keeps its print.',err); }
             turn=queue.length?setTimeout(next,180):0;
+            if(!turn) plan(320);
         };
         if(window.requestIdleCallback) requestIdleCallback(run,{timeout:250});
         else run();
     }
+    // What is further down is built while the visitor still looks at the first
+    // picture, the nearest first. A quick scroll then finds everything ready.
+    const ahead=[];
+    let planned=0;
+    function plan(ms) {
+        clearTimeout(planned);
+        planned=setTimeout(()=>{
+            if(turn||document.hidden||!document.querySelector('.hero.shown')) return;
+            let best=null,least=Infinity;
+            for(const one of ahead) {
+                if(one.begun()) continue;
+                const way=Math.abs(one.element.getBoundingClientRect().top);
+                if(way<least) {least=way;best=one;}
+            }
+            best?.begin();
+        },ms);
+    }
+    document.addEventListener('plr-settled',()=>plan(1100));
+    document.addEventListener('visibilitychange',()=>plan(1100));
     // Keep setup separate from play. Warm the next chapter once, without
     // advancing its clock. Only exposed pixels can start the frame loop.
     function observe(element,show,warm,margin=530) {
         let hot=false,warmed=!warm,near=false,visible=false,playing=false;
         margin=Math.max(margin,innerHeight*1.5);
         const job=()=>{warmed=true;warm();sync();};
+        const begin=first=>{hot=true;quietly(job,first);};
+        if(warm) ahead.push({element,begin,begun:()=>hot});
         function sync() {
             const obscured=document.documentElement.classList.contains('menu-open');
             const canPlay=visible&&!document.hidden&&!obscured;
-            if((canPlay||near)&&!hot&&!document.hidden&&warm) {
-                hot=true;
-                quietly(job,canPlay);
-            } else if(canPlay&&hot&&!warmed) hasten(job);
+            if((canPlay||near)&&!hot&&!document.hidden&&warm) begin(canPlay);
+            else if(canPlay&&hot&&!warmed) hasten(job);
             const play=canPlay&&warmed;
             if(playing!==play)show(playing=play);
         }
@@ -310,5 +335,43 @@
         for(const place of places) watch.observe(place);
         return ()=>{ clearTimeout(wait);watch.disconnect(); };
     }
-    window.PolarisGL = { program, prepare, mesh, texture, quad, photograph, pixels, vault, observe, leave, quietly, share };
+    // All pages of a site share sixteen contexts. When one more is wanted, the
+    // browser takes away the one that has rested the longest, and it does not
+    // bring it back by itself. A scene that is near again asks for its own.
+    const stages=[];
+    let missing=false,looking=0;
+    function context(canvas,options,again) {
+        const gl=canvas.getContext('webgl',options);
+        if(!gl||stages.some(one=>one.canvas===canvas)) return gl;
+        const lever=gl.getExtension('WEBGL_lose_context');
+        const one={canvas,gl,again,lever,since:-1e4,tries:0};
+        stages.push(one);
+        canvas.addEventListener('webglcontextlost',()=>{missing=true;look();});
+        canvas.addEventListener('webglcontextrestored',()=>{one.tries=0;});
+        return gl;
+    }
+    function look() { if(!looking) looking=setTimeout(recall,160); }
+    function recall() {
+        looking=0;
+        if(document.hidden) return;
+        missing=false;
+        const now=performance.now();
+        for(const one of stages) {
+            if(!one.gl.isContextLost()) continue;
+            missing=true;
+            const box=(one.canvas.parentElement||one.canvas).getBoundingClientRect();
+            if(box.top>innerHeight*2||box.bottom<-innerHeight||now-one.since<3000||one.tries>3) continue;
+            one.since=now;
+            one.tries++;
+            quietly(()=>{
+                if(!one.gl.isContextLost()) return;
+                if(!one.again) return one.lever?.restoreContext();
+                stages.splice(stages.indexOf(one),1);
+                one.again();
+            },box.top<innerHeight&&box.bottom>0);
+        }
+    }
+    addEventListener('scroll',()=>{if(missing)look();},{passive:true});
+    document.addEventListener('visibilitychange',()=>{if(missing)look();});
+    window.PolarisGL = { context, program, prepare, mesh, texture, quad, photograph, pixels, vault, observe, leave, quietly, share };
 })();
