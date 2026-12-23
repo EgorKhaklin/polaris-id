@@ -301,7 +301,10 @@ copy, updates the database role, recreates the affected container, and writes
 through to the sealed store, keeping the previous blob as `<name>.age.prev`
 (or `.kms.prev`). The store never lags the running stack, so a reboot
 re-unseals the new value. `polaris-secrets.sh verify` asserts that invariant
-(sealed == materialized).
+(sealed == materialized). The value is sealed before the store is changed: if
+that fails, the store is as it was and the script exits with an error. If the run
+is stopped on the way, the next start finds the previous value or the new one
+under the secret's name.
 
 **The wrapping key** (a new age identity, or a new KMS key), without changing
 any secret's value:
