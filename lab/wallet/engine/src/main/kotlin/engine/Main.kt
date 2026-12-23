@@ -9,8 +9,11 @@
 //   engine verify PROFILE FORMAT JWK the bytes on stdin under the key in the JWK file
 //   engine pqc-classes               whether each class Multipaz loads ML-DSA from is present
 //   engine zk-contract E C N S       a membership proof's bundle on stdin through the format interface
+//   engine session OPTIONS           one OpenID4VP request, from its URL to the holder's view; ops on
+//                                    stdin and events on stdout, one JSON object per line
 package engine
 
+import engine.vp.Session
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -52,7 +55,7 @@ fun main(args: Array<String>) {
 }
 
 private fun usage(): Int {
-    System.err.println("usage: engine emit | sign ALG FORMAT | verify PROFILE FORMAT JWKFILE | pqc-classes | zk-contract EPOCH CONTEXT NONCE SCOPE")
+    System.err.println("usage: engine emit | sign ALG FORMAT | verify PROFILE FORMAT JWKFILE | pqc-classes | zk-contract EPOCH CONTEXT NONCE SCOPE | ${Session.USAGE}")
     return EXIT_USAGE
 }
 
@@ -140,6 +143,7 @@ private suspend fun run(args: List<String>): Int {
             })
             return 0
         }
+        "session" -> return Session.run(args.drop(1), System.`in`) { println(it); System.out.flush() }
         else -> return usage()
     }
 }
