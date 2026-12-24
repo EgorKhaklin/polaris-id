@@ -736,10 +736,10 @@ the relying party's, as in the authorize request; `algorithm` is the holder key'
 sends `login_proof {issued_at, signature_hex}` with the request, and the issuer MUST rebuild the
 statement from the request it is answering, MUST verify it under the credential's live holder
 key, MUST refuse one whose `issued_at` is more than 300 seconds from its clock, and MUST accept
-only a key registered with a code, or rotated from one that was. A holder's device SHOULD show
-the `client_id` it signs for before it signs. A `polaris-holder-proof/1` (3.15) is not a login
-proof: it is another statement, over other fields. Like that proof, this one does not cover the
-presented code, so a login under duress carries the same proof an ordinary one does.
+only a key registered with a code, or rotated from one that was. A holder's device SHOULD name
+the `client_id` it signs for and sign only on the holder's yes. A `polaris-holder-proof/1` (3.15)
+is not a login proof: it is another statement, over other fields. Like that proof, this one does
+not cover the presented code, so a login under duress carries the same proof an ordinary one does.
 
 ## 4. The federation trust decision
 

@@ -264,9 +264,9 @@ class HolderWalletTests(unittest.TestCase):
         self.assertIn("holder-keygen", r.stderr)
         self.assertEqual(sent, [])
         self.assertEqual(self._run("holder-keygen", "--instance", url, "--code", self._registration_code()).returncode, 0)
-        r = self._run(*login)
+        r = self._run(*login, "--yes")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("for the relying party with client id rp_shop", r.stderr)
+        self.assertIn('for the relying party with client id "rp_shop" (context 1)', r.stderr)
         self.assertEqual(json.loads(r.stdout), {"code": "c", "expires_in": 120}, "stdout is the answer and nothing else")
         body = sent[-1][1]
         with open(os.path.join(self.wallet, "holder_key.json")) as f:
@@ -280,6 +280,71 @@ class HolderWalletTests(unittest.TestCase):
             self.assertTrue(v.verify(hashlib.sha3_256(statement).digest(),
                                      bytes.fromhex(body["login_proof"]["signature_hex"]),
                                      bytes.fromhex(key["public_key_hex"])))
+
+    def _asked(self, answer, *args):
+        """Run the wallet on a terminal and answer once its question stands there: (exit code, stdout,
+        what the terminal showed)."""
+        import threading
+        ours, its = os.openpty()
+        p = subprocess.Popen([sys.executable, _WALLET, "--wallet", self.wallet, *args],
+                             stdin=its, stderr=its, stdout=subprocess.PIPE)
+        os.close(its)
+        late = threading.Timer(60, p.kill)
+        late.start()
+        shown = chunk = b""
+        while chunk or not shown:
+            try:
+                chunk = os.read(ours, 4096)
+            except OSError:     # Linux reports the closed end as an error, macOS as an empty read
+                break
+            shown += chunk
+            if answer and b"Enter for no: " in shown:
+                os.write(ours, answer)
+                answer = None
+        out = p.communicate()[0]
+        late.cancel()
+        os.close(ours)
+        return p.returncode, out.decode(), shown.decode()
+
+    def _sent_on_a_yes_alone(self, *how):
+        """What the instance received from one typed yes and one --yes, after every other answer sent nothing."""
+        url, sent = self._instance(*[("/api/v1/auth/authorize", 200, {"code": "c"})] * 9)
+        # A client id that would write over itself on a terminal: the question shows each character.
+        login = ("login", "--instance", url, "--client-id", "rp_bank\r\x1b[2Krp_shop", "--nonce", "n-1",
+                 "--code-challenge", "c" * 43, "--context", "7", *how)
+        for name, answer in (("no", b"no\n"), ("an empty line", b"\n"), ("y", b"y\n"), ("the end of the input", b"\x04")):
+            with self.subTest(answer=name):
+                code, out, shown = self._asked(answer, *login)
+                self.assertEqual(sent, [], "the wallet sent a login without a yes")
+                self.assertEqual((code, out), (4, ""))
+                self.assertIn(r'client id "rp_bank\r\u001b[2Krp_shop" (context 7)', shown)
+                self.assertIn("Say no if you did not start this login yourself", shown)
+                self.assertIn("Nothing was sent", shown)
+        ours, its = os.openpty()
+        self.addCleanup(os.close, ours)
+        self.addCleanup(os.close, its)
+        os.write(ours, b"yes\n")
+        for name, given in (("no input", {"stdin": subprocess.DEVNULL}), ("a yes from a pipe", {"input": "yes\n"}),
+                            ("a yes to a question nobody saw", {"stdin": its})):
+            with self.subTest(no_terminal=name):
+                r = self._run(*login, **given)
+                self.assertEqual(sent, [], "the wallet sent a login with no terminal to ask on")
+                self.assertEqual((r.returncode, r.stdout), (4, ""))
+        code, out, shown = self._asked(b"yes\n", *login)
+        self.assertEqual((code, json.loads(out), shown.count("Enter for no")), (0, {"code": "c"}, 1), shown)
+        self.assertEqual(self._run(*login, "--yes", stdin=subprocess.DEVNULL).returncode, 0)
+        return [body for _, body in sent]
+
+    def test_a_login_is_sent_on_the_holders_yes_alone(self):
+        self._enroll()
+        self.assertEqual(["login_proof" in body for body in self._sent_on_a_yes_alone()], [False, False])
+
+    @unittest.skipUnless(_HAVE_OQS, "a step-up needs liboqs; CI runs it under the real-PQC interpreter")
+    def test_a_step_up_is_signed_and_sent_on_the_holders_yes_alone(self):
+        self._enroll()
+        url, _ = self._instance(("/api/v1/holder-key", 200, self._BOUND))
+        self.assertEqual(self._run("holder-keygen", "--instance", url, "--code", self._registration_code()).returncode, 0)
+        self.assertEqual(["login_proof" in body for body in self._sent_on_a_yes_alone("--step-up")], [True, True])
 
     def test_prove_membership_roundtrips_through_polaris_zk(self):
         binary = _zk_binary()
@@ -467,7 +532,7 @@ class WalletAgainstAnIssuerTests(unittest.TestCase):
     def test_login_presents_the_credential_under_pkce_and_prints_the_code(self):
         issuer = self._issuer({"/api/v1/auth/authorize": (200, {"code": "code-1"})})
         base = ["login", "--instance", issuer.url, "--client-id", "rp-1", "--nonce", "n-1",
-                "--code-challenge", "ch-1", "--context", "3"]
+                "--code-challenge", "ch-1", "--context", "3", "--yes"]
         r = self._run(*base)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), {"code": "code-1"})
@@ -482,10 +547,26 @@ class WalletAgainstAnIssuerTests(unittest.TestCase):
         self.assertNotIn("presented_code", first, "no code is sent unless the holder gives one")
         self.assertEqual(second["presented_code"], "4321")
 
+    def test_a_relying_partys_value_is_taken_whatever_it_begins_with(self):
+        """Its nonce and challenge are random: one in 64 begins with a hyphen, and none is read as an option."""
+        issuer = self._issuer({"/api/v1/auth/authorize": (200, {"code": "c"})})
+        for value in ("-x", "--yes"):
+            for written in (lambda option: [option, value], lambda option: [option + "=" + value]):
+                with self.subTest(written=written("--nonce")):
+                    r = self._run("login", "--instance", issuer.url, *written("--client-id"), *written("--nonce"),
+                                  *written("--code-challenge"), "--context", "1", "--yes")
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    body = json.loads(issuer.seen[-1][1])
+                    self.assertEqual([body[k] for k in ("client_id", "nonce", "code_challenge")], [value] * 3)
+                    r = self._run("present", *written("--verifier-scope"))
+                    self.assertEqual(json.loads(r.stdout or "{}").get("verifier_scope"), value, r.stderr)
+                    r = self._run("present", *written("--holder-nonce"))
+                    self.assertIn("no holder key in this wallet", r.stderr, "the nonce was not taken as one")
+
     def test_a_refused_login_is_an_exit_with_the_reason(self):
         issuer = self._issuer({"/api/v1/auth/authorize": (401, {"error": "invalid_client"})})
         r = self._run("login", "--instance", issuer.url, "--client-id", "rp-1", "--nonce", "n",
-                      "--code-challenge", "c", "--context", "1")
+                      "--code-challenge", "c", "--context", "1", "--yes")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("authorization refused: HTTP 401", r.stderr)
 

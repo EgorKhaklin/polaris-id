@@ -16,6 +16,8 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - The sign-in checks a duress code once the login is proved, by the credential and by `login_proof` where one is asked for or sent, and before it judges the credential's state, and is answered as it is for any other code.
 - A login that does not meet its step-up is refused with `insufficient_assurance` before the credential's state, its contexts and the enrollment are judged.
 - A duress record is written once the answer has been sent; a worker that ends in the ordinary ways writes what it holds.
+- `polaris-wallet login` names the relying party's client id and the context and asks the holder once before it signs or sends anything: only a typed yes goes on, and any other answer, or no terminal to ask on, sends nothing and exits with 4. A script that runs it passes `--yes`.
+- `polaris-wallet` takes a relying party's client id, nonce, challenge or scope whatever its first character is, a hyphen included.
 
 ## v1.1.0 — 2026-12-26 (security fixes, two authorities that check one another's IDs, and a card without a phone)
 

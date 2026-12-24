@@ -88,10 +88,16 @@ issuer trust.
 ## Step-up, and the registered policy that binds it
 
 **What the step-up is for.** It protects a relying party's logins against another relying
-party. Every relying party that takes a full showing has seen what an ordinary login presents;
-none of them has the holder's key. The proof names the relying party it is made for, its nonce
-and its PKCE challenge, so a proof made for one login does not step up another, and the wallet
-shows the client id of the relying party it signs for before it signs.
+party that has seen the credential. Every relying party that takes a full showing has seen what
+an ordinary login presents; none of them has the holder's key. The proof names the relying party
+it is made for, its nonce and its PKCE challenge, so a proof made for one login does not step up
+another.
+
+**What stops a login that is passed on** is the wallet's question. Before `polaris-wallet login`
+signs or sends anything, it names the client id and the context the login is for and asks once.
+The holder says no to a login they did not start themselves, at that service. Only a typed yes
+goes on: any other answer, and no terminal to ask on, sends nothing and exits with 4. `--yes`
+answers for drills and scripts.
 
 `require_holder_key` makes the holder present `login_proof`: the signature of the holder's own
 key over a `polaris-login-proof/1` statement (WIRE-SPEC 3.21), made within 300 seconds. The

@@ -586,15 +586,37 @@ def cmd_sign(args):
     return 0
 
 
+_NOT_SENT = 4       # exit code: the holder did not say yes, and nothing was sent
+
+
+def _holder_says_yes(question):
+    """Ask once, on the terminal, and beside the answer rather than in it: stdout is the caller's.
+    Only a typed yes is yes. With no terminal to show the question or to answer it, it is no."""
+    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+        sys.stderr.write("Nothing was sent: no terminal to ask on, and no --yes.\n")
+        return False
+    sys.stderr.write(question)
+    sys.stderr.flush()
+    try:
+        said_yes = input().strip().lower() == "yes"
+    except (EOFError, KeyboardInterrupt):
+        said_yes = False
+        sys.stderr.write("\n")
+    if not said_yes:
+        sys.stderr.write("Nothing was sent.\n")
+    return said_yes
+
+
 def cmd_login(args):
     """Authenticate to a relying party through your issuing authority (P8.4): present the held
     credential at the authorize endpoint with the relying party's nonce and PKCE challenge and
     receive the authorization code to hand back to the relying party. Nothing about the login
     is recorded at the authority.
 
-    With --step-up the registered holder key signs this one login: the relying party, its nonce and
-    its PKCE challenge. The wallet shows the client id it signs for before it signs, because that
-    is the thing to read: a relying party can use only a signature that names it."""
+    The wallet names the client id and the context and asks once before it signs or sends
+    anything: whoever started the login is let in by it, and only the holder knows whether that was
+    them. --yes answers for drills and scripts. With --step-up the registered holder key signs this
+    one login: the relying party, its nonce and its PKCE challenge."""
     import urllib.error
     wallet = _wallet_dir(args)
     pack = _load_credential(wallet)
@@ -604,17 +626,26 @@ def cmd_login(args):
             "signature_hex": pack.get("signature_hex")}
     if args.code:
         body["presented_code"] = args.code
+    no_key = ("a step-up needs the holder key registered with your code (run: polaris-wallet "
+              "holder-keygen) and liboqs-python")
+    if args.step_up and not _holder_key_algorithm(wallet):
+        raise SystemExit(no_key)
+    # json.dumps: whoever sent the holder here chose these characters, and none of them may move the
+    # cursor or stand for another letter unseen.
+    sys.stderr.write("This login is for the relying party with client id %s (context %d).\n"
+                     % (json.dumps(args.client_id), args.context))
+    if not args.yes and not _holder_says_yes(
+            "Say no if you did not start this login yourself, at that service: whoever did start it "
+            "would be let in as you.\nGo on? Type yes, or press Enter for no: "):
+        return _NOT_SENT
     if args.step_up:
-        sys.stderr.write("signing this login for the relying party with client id %s (context %d)\n"
-                         % (args.client_id, args.context))
         proof = {"format": "polaris-login-proof/1", "token_value": pack.get("token_value"),
                  "client_id": args.client_id, "context_id": args.context, "nonce": args.nonce,
                  "code_challenge": args.code_challenge, "issued_at": _utc_now(),
                  "algorithm": _holder_key_algorithm(wallet)}
         signed = _sign_with_holder_key(wallet, hashlib.sha3_256(_login_proof_canonical(proof)).digest())
         if not signed:
-            raise SystemExit("a step-up needs the holder key registered with your code (run: polaris-wallet "
-                             "holder-keygen) and liboqs-python")
+            raise SystemExit(no_key)
         body["login_proof"] = {"issued_at": proof["issued_at"], "signature_hex": signed[0]}
     try:
         out = _post_json(args.instance, "/api/v1/auth/authorize", body)
@@ -727,6 +758,20 @@ def cmd_prove_membership(args):
     return 0
 
 
+#: Options that carry a relying party's text. It may be random and begin with a hyphen, which the
+#: parser takes for another option unless the value is joined to its own.
+_THEIR_TEXT = ("--client-id", "--nonce", "--code-challenge", "--holder-nonce", "--verifier-scope")
+
+
+def _joined(argv):
+    """The arguments with each of those values joined to its option: `--nonce -x` as `--nonce=-x`."""
+    out, rest = [], iter(argv)
+    for arg in rest:
+        value = next(rest, None) if arg in _THEIR_TEXT else None
+        out.append(arg if value is None else arg + "=" + value)
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Polaris holder wallet (PE.7).")
     ap.add_argument("--wallet", help="wallet directory (default: ~/.polaris-wallet)")
@@ -813,6 +858,9 @@ def main(argv=None):
     p.add_argument("--code", help="a code for the issuing authority (a duress code records a signal and is served identically)")
     p.add_argument("--step-up", action="store_true",
                    help="sign this login with your registered holder key, for a relying party that asks for it")
+    p.add_argument("--yes", action="store_true",
+                   help="answer yes when the wallet asks whether you started this login, for drills and scripts; "
+                        "without a yes it sends nothing (exit 4)")
     p.set_defaults(fn=cmd_login)
 
     p = sub.add_parser("sign", help="sign a document on your behalf via your issuing authority (the document never leaves the wallet)")
@@ -823,7 +871,7 @@ def main(argv=None):
     p.add_argument("--out", help="write the signed container to a file instead of stdout")
     p.set_defaults(fn=cmd_sign)
 
-    args = ap.parse_args(argv)
+    args = ap.parse_args(_joined(sys.argv[1:] if argv is None else argv))
     return args.fn(args)
 
 
