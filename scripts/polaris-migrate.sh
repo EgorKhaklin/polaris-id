@@ -225,8 +225,16 @@ require_readable_registry() {
     fi
 }
 
+# A name stands in the text of a query below: run_psql asks with -c, where psql writes no variable, and in the
+# stack it gives psql no input. So it is held to a migration's before the query is built, wherever it comes from.
+refuse_the_name() {  # refuse_the_name NAME WHAT-IS-NOT-DONE
+    echo "  ✗ '${1//[^A-Za-z0-9_.-]/?}' is not the name of a migration, so schema_version is not asked for it; $2." >&2
+    exit "${EXIT_FILENAME}"
+}
+
 is_currently_applied() {
     local name="$1"
+    [[ "${name}" =~ ${NAME_PATTERN} ]] || refuse_the_name "${name}" "nothing more was applied"
     local last_event
     last_event=$(read_registry "
         SELECT event_type FROM public.schema_version
@@ -239,15 +247,19 @@ is_currently_applied() {
 }
 
 # Returns the recorded SHA-256 for the most recent 'applied' event
-# of the given migration name. Empty string if never applied.
+# of the given migration name. Empty string if never applied. A name that is no
+# migration's, and a registry that cannot be read, stop the run and say so.
 last_apply_sha() {
     local name="$1"
-    read_registry "
+    [[ "${name}" =~ ${NAME_PATTERN} ]] || refuse_the_name "${name}" "nothing more was reverted"
+    local recorded
+    recorded=$(read_registry "
         SELECT file_sha256 FROM public.schema_version
         WHERE name = '${name}' AND event_type = 'applied'
         ORDER BY occurred_at DESC, event_id DESC
         LIMIT 1
-    " 2>/dev/null | tr -d '[:space:]'
+    " 2>/dev/null) || { echo "  ✗ cannot read schema_version for ${name}; nothing more was reverted." >&2; exit "${EXIT_DB}"; }
+    tr -d '[:space:]' <<< "${recorded}"
 }
 
 # Before anything else runs as the owner, the three steps 09_grants.sql begins with, each in a transaction
@@ -487,7 +499,7 @@ do_down() {
         fi
         # Tamper-detection: file SHA-256 must match the one recorded at apply.
         local recorded current
-        recorded=$(last_apply_sha "${name}")
+        recorded=$(last_apply_sha "${name}") || exit "$?"
         current=$(sha256_of "${up_file}")
         if [[ "${recorded}" != "${current}" ]]; then
             echo "  ✗ revert refused: ${name}.up.sql SHA-256 has changed since apply" >&2

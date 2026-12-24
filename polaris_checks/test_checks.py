@@ -22878,6 +22878,16 @@ def test_local_gate_covers_ci_check_discriminates(tmp_path):
     assert level("polaris_sim.test_sim") == "FAIL", \
         "must read a sharded `mine && run` line and FAIL on the suite it names"
 
+    # A command over several lines is read whole, and one the shell would end early is refused.
+    LONG = COV + 'mine && run_standalone "$ROOT/scripts" unittest test_app \\\n    test_capacity %s\n    test_cli\n'
+    write(cov=LONG % '\\')
+    assert level() == "OK", "a command over three lines must PASS"
+    write(cov=LONG % 'test_unheard_of \\')
+    assert level("test_unheard_of") == "FAIL", "must read the second line of a command"
+    for end in ('\\ test_app', '\\ ', '\\\t'):
+        write(cov=LONG % end)
+        assert level("polaris-coverage.sh:5 has a blank after a backslash") == "FAIL", end
+
     # The 2026-09-17 shape, and the one the old check could not see: the suite runs in the
     # WORKFLOW and appears nowhere in coverage.sh. Reading coverage.sh alone reports OK.
     write(ship='DEFAULT_MODULES = ["test_app"]\n'
@@ -27548,6 +27558,35 @@ def test_the_grants_have_one_source_check_discriminates(tmp_path):
         assert level() == "FAIL", text + " in a script must FAIL"
     other.write_text("true\n")
     assert level() == "OK"
+    # What is named with its reason, in the script that holds it: once, as it is written, and nowhere else.
+    line = "            EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %s GRANT %s ON %s TO %s', r.owner, entry.privileges, r.kind, entry.grantee);\n"
+    (rel, lines, source, why), = checks._GRANTS_POSTGRESQL_GIVES_ITSELF
+    real = (REPO / rel).read_text(encoding="utf-8")
+    assert why and lines.count(line) == 1
+    named = tmp_path / rel
+    named.write_text(real)
+    assert level() == "OK", checks.check_the_grants_have_one_source(tmp_path)[0].message
+    for what, broken in {
+            "a second such line": real.replace(line, line * 2),
+            "a grant on all tables further down": real + "GRANT SELECT ON ALL TABLES IN SCHEMA public TO polaris_app;\n",
+            "the line with other text": real.replace(line, line.replace("GRANT %s ON", "GRANT ALL ON")),
+            "a second such line elsewhere": real + line,
+            "the lines twice": real + lines,
+            "the line for the application's role": real.replace(line, line.replace("entry.grantee", "'polaris_app'")),
+            "that one as a second": real + line.replace("entry.grantee", "'polaris_app'"),
+            "other rights": real.replace(line, line.replace("entry.privileges", "'ALL'")),
+            "another list to grant": real.replace("FROM aclexplode(r.builtin) x GROUP BY 1", "FROM aclexplode(r.acl) x GROUP BY 1"),
+            "another default": real.replace(source, source.replace("d.defaclrole)", "'polaris_app'::regrole)"))}.items():
+        assert broken != real, what
+        named.write_text(broken)
+        assert level() == "FAIL", what
+        if broken.startswith(real):
+            said = checks.check_the_grants_have_one_source(tmp_path)[0].message
+            assert "%s:%d" % (rel, broken.count("\n", 0, broken.rindex("GRANT")) + 1) in said, (what, said)
+    named.unlink()
+    other.write_text(lines + source)
+    assert level() == "FAIL", "the named lines in another script must FAIL"
+    other.write_text("true\n")
     grants.unlink()
     assert level() == "FAIL", "no 09_grants.sql must FAIL"
 
@@ -28726,3 +28765,188 @@ def test_negative_vectors_readme_counts_discriminates(tmp_path):
         write()
         (tmp_path / rel).unlink()
         assert result().level == "FAIL", "must FAIL with %s deleted" % rel
+
+
+def test_answers_never_become_sql_check_discriminates(tmp_path):
+    """An answer of the stack expanded inside an SQL text fails, in each way a script can hold one and
+    write one; the same value given to psql as a variable, or printed, does not."""
+    from polaris_checks import checks
+    script = tmp_path / "scripts" / "polaris-x.sh"
+    script.parent.mkdir(parents=True)
+
+    def result(body, name="polaris-x.sh"):
+        for old in script.parent.iterdir():
+            old.unlink()
+        (script.parent / name).write_text("#!/usr/bin/env bash\n" + body)
+        return checks.check_answers_never_become_sql(tmp_path)[0]
+
+    run = 'run_psql() {\n    docker compose exec -T postgres psql -U postgres "$@"\n}\n'
+    app = 'HASH=$(printf \'%s\' "$PW" | docker compose -f "$F" exec -T app python -c "x")\n'
+    into = "INSERT INTO AppUser (password_hash) VALUES "
+    rows = run + 'rows=$(run_psql -c "SELECT tablename FROM pg_tables")\n'
+    good = {
+        "a psql variable": run + app + "run_psql -v h=\"${HASH}\" <<'SQL'\n" + into + "(:'h');\nSQL\n",
+        "a printed answer": run + 'N=$(run_psql -c "SELECT count(*) FROM Agency")\necho "updated: ${N}, see UPDATE in the manual"\n'
+                                  'cat <<DONE\nThe table takes no\nUPDATE; it holds ${N} rows.\nDONE\n',
+        "the script's own value": run + 'DAYS="$1"\nrun_psql -c "SELECT now() - interval \'${DAYS} days\'"\n',
+        "a question whose answer is printed": run + app + 'echo "$(run_psql -c "SELECT 1") ${HASH}"\n',
+        "a commented line": run + app + '# run_psql -c "SELECT \'${HASH}\'"\n',
+        "the script's own list": run + 'for t in agency token; do\n    run_psql -c "SELECT count(*) FROM $t"\ndone\n',
+        "a function given the script's own value": 'count() {\n    psql -c "SELECT count(*) FROM $1"\n}\nN=$(count agency)\necho "$N"\n',
+        "a sentence in lower case": run + 'N=$(run_psql -c "SELECT 1")\necho "${N} rows: update the table, then delete what is left"\n',
+        "a loop that prints": run + 'run_psql -c "SELECT 1" | while read -r n; do\n    echo "$n"\ndone\n',
+    }
+    for why, body in good.items():
+        assert result(body).level == "OK", (why, result(body).message)
+    bad = {
+        "a heredoc": app + "psql <<SQL\n" + into + "('${HASH}');\nSQL\n",
+        "a heredoc into a file": app + 'cat > "$TMP" <<EOF\n' + into + "('$HASH');\nEOF\npsql -f \"$TMP\"\n",
+        "a -c string": app + 'psql -c "' + into + "('${HASH}')\"\n",
+        "a text built first": app + 'sql="UPDATE AppUser SET password_hash = \'${HASH}\'"\npsql -c "$sql"\n',
+        "a here-string": app + 'psql <<< "' + into + "('${HASH}')\"\n",
+        "a function that asks": run + 'ID=$(run_psql -c "SELECT user_id FROM AppUser LIMIT 1")\nrun_psql -c "DELETE FROM t WHERE id = ${ID}"\n',
+        "a copy of an answer": run + 'row=$(run_psql -c "SELECT 1")\nID="${row}"\nrun_psql -c "SELECT * FROM t WHERE id = ${ID}"\n',
+        "a quoted command": 'ID="$(psql -tAc "SELECT 1")"\npsql -c "CALL uc_x(${ID})"\n',
+        "read from a command": run + 'read -r a b < <(run_psql -c "SELECT 1, 2")\npsql -c "DROP TABLE t_${b}"\n',
+        "read in a loop": run + 'while IFS= read -r t; do\n    psql -c "DROP TABLE ${t}"\ndone < <(run_psql -c "SELECT tablename FROM pg_tables")\n',
+        "nested in a string": app + 'echo "got $(psql -c "SELECT \'${HASH}\'")"\n',
+        "read in a loop from a kept answer": rows + 'while IFS= read -r t; do\n    psql -c "DROP TABLE ${t}"\ndone <<< "$rows"\n',
+        "read once from a kept answer": rows + 'IFS="|" read -r a b <<< "${rows}"\npsql -c "DROP TABLE t_${b}"\n',
+        "for over a command": run + 'for t in $(run_psql -c "SELECT 1"); do\n    psql -c "DROP TABLE $t"\ndone\n',
+        "for over a kept answer": rows + 'for t in ${rows}; do\n    psql -c "DROP TABLE $t"\ndone\n',
+        "a pipe into a loop": run + 'run_psql -c "SELECT 1" \\\n    | sort | while read -r t; do\n    psql -c "DROP TABLE $t"\ndone\n',
+        "mapfile": run + 'mapfile -t all < <(run_psql -c "SELECT 1")\npsql -c "DROP TABLE ${all[0]}"\n',
+        "backticks": 'ID=`psql -tAc "SELECT 1"`\npsql -c "DROP TABLE t_${ID}"\n',
+        "lower case": rows + 'psql -c "delete from t where id = ${rows}"\n',
+        "a value through a function": rows + 'trim() {\n    echo "${1# }"\n}\nID=$(trim "${rows}")\npsql -c "DROP TABLE t_${ID}"\n',
+        "a function's argument": rows + 'drop() {\n    psql -c "DROP TABLE $1"\n}\ndrop "${rows}"\n',
+        "all of a function's arguments": rows + 'drop() {\n    psql -c "DROP TABLE $*"\n}\ndrop t "${rows}"\n',
+        "a text around an answer": rows + 'where="id = ${rows}"\npsql -c "SELECT * FROM t WHERE ${where}"\n',
+        "a variable that names psql": 'PSQL="${POLARIS_PSQL:-psql}"\nID=$("$PSQL" -tAc "SELECT 1")\n"$PSQL" -c "DROP TABLE t_${ID}"\n',
+        "GRANT": rows + 'psql -c "GRANT CONNECT ON DATABASE polaris TO ${rows}"\n',
+        "REVOKE": rows + 'psql -c "REVOKE ALL ON SCHEMA public FROM ${rows}"\n',
+        "SET ROLE": rows + 'psql -c "SET ROLE ${rows}"\n',
+        "SET SESSION AUTHORIZATION": rows + 'psql -c "SET SESSION AUTHORIZATION ${rows}"\n',
+        "SET LOCAL": rows + 'psql -c "SET LOCAL ROLE ${rows}"\n',
+        "SET search_path": rows + 'psql -c "SET search_path = ${rows}"\n',
+        "DO": rows + 'psql -c "DO \\$\\$ BEGIN PERFORM f(\'${rows}\'); END \\$\\$"\n',
+        "WITH": rows + 'psql -c "WITH x AS (VALUES (\'${rows}\')) TABLE x"\n',
+        "COPY from": rows + 'psql -c "COPY ${rows} FROM STDIN"\n',
+        "COPY to": rows + 'psql -c "COPY t TO \'${rows}\'"\n',
+        "ANALYZE": rows + 'psql -c "ANALYZE ${rows}"\n',
+        "VACUUM": rows + 'psql -c "VACUUM ${rows}"\n',
+        "REFRESH": rows + 'psql -c "REFRESH MATERIALIZED VIEW ${rows}"\n',
+        "REINDEX": rows + 'psql -c "REINDEX TABLE ${rows}"\n',
+        "COMMENT ON": rows + 'psql -c "COMMENT ON TABLE t IS \'${rows}\'"\n',
+        "ALTER SYSTEM": rows + 'psql -c "ALTER SYSTEM SET x = \'${rows}\'"\n',
+        "ALTER DEFAULT PRIVILEGES": rows + 'psql -c "ALTER DEFAULT PRIVILEGES FOR ROLE ${rows} ${WHAT}"\n',
+        "ALTER SEQUENCE": rows + 'psql -c "ALTER SEQUENCE ${rows} RESTART"\n',
+        "ALTER PROCEDURE": rows + 'psql -c "ALTER PROCEDURE ${rows} OWNER TO x"\n',
+        "ALTER ROUTINE": rows + 'psql -c "ALTER ROUTINE ${rows} OWNER TO x"\n',
+        "ALTER MATERIALIZED VIEW": rows + 'psql -c "ALTER MATERIALIZED VIEW ${rows} OWNER TO x"\n',
+        "ALTER POLICY": rows + 'psql -c "ALTER POLICY ${rows} ON t RENAME TO x"\n',
+        "a container's own name": app.replace("compose -f \"$F\" exec -T app", "exec polaris-app") + 'psql -c "DROP TABLE t_${HASH}"\n',
+        "exec with a variable of the environment": app.replace("exec -T app", 'exec -T -e P="$PW" app') + 'psql -c "DROP TABLE t_${HASH}"\n',
+        "exec with an option in quotes": app.replace("exec -T app", 'exec -T -e "P=a $PW" app') + 'psql -c "DROP TABLE t_${HASH}"\n',
+        "exec with a long option": app.replace("exec -T app", "exec --user=polaris app") + 'psql -c "DROP TABLE t_${HASH}"\n',
+        "docker compose run": app.replace("exec -T app", "run --rm app") + 'psql -c "DROP TABLE t_${HASH}"\n',
+        "a function that calls one that asks": run + 'ask() {\n    run_psql -tA "$@"\n}\nID=$(ask -c "SELECT 1")\nask -c "DROP TABLE t_${ID}"\n',
+    }
+    for why, body in bad.items():
+        got = result(body)
+        assert got.level == "FAIL" and "polaris-x.sh:" in got.message, (why, got.message)
+    # a drill runs on a stack it makes; a tree whose scripts ask nothing measures nothing
+    assert "nothing measures nothing" in result(bad["a heredoc"], "polaris-x-drill.sh").message
+    assert result("echo hello\n").level == "FAIL"
+
+
+def test_an_answer_named_as_harmless_is_held_to_its_lines(tmp_path):
+    """Each answer that may stand in an SQL text, in the script that holds it: accepted as the script is
+    written, and a finding again when its line changes, when a line it rests on changes, when another line
+    gives the variable an answer, and in any other script."""
+    from polaris_checks import checks
+    named = checks._ANSWERS_THAT_MAY_STAND_IN_SQL
+    folder = tmp_path / "scripts"
+    folder.mkdir()
+
+    def level(text, name):
+        for old in folder.iterdir():
+            old.unlink()
+        (folder / name).write_text(text, encoding="utf-8")
+        got = checks.check_answers_never_become_sql(tmp_path)[0]
+        return got.level, got.message
+
+    def changed(text, line):
+        out = [ln + "  # x" if ln.strip() == line else ln for ln in text.split("\n")]
+        assert out != text.split("\n"), line
+        return "\n".join(out)
+
+    assert len({entry[:3] for entry in named}) == len(named) and all(entry[4] for entry in named)
+    for rel in sorted({entry[0] for entry in named}):
+        text, name = (REPO / rel).read_text(encoding="utf-8"), pathlib.Path(rel).name
+        mine = [entry for entry in named if entry[0] == rel]
+        got = level(text, name)
+        assert got[0] == "OK" and "but for %d named" % len(mine) in got[1], (rel, got)
+        assert level(text, "polaris-other.sh")[0] == "FAIL", rel
+        for _, var, line, rests, _ in mine:
+            for one in (line, *rests):
+                got = level(changed(text, one), name)
+                assert got[0] == "FAIL" and "(%s)" % var in got[1], (rel, var, one, got)
+            got = level(text + '\n%s=$(psql -c "SELECT 1")\n' % var, name)
+            assert got[0] == "FAIL" and "(%s)" % var in got[1], (rel, var, got)
+
+
+def test_restore_queries_fix_their_path_check_discriminates(tmp_path):
+    """Built from the scripts themselves: each place that puts the path before a query, taken away."""
+    from polaris_checks import checks
+    real = {n: (REPO / "scripts" / ("polaris-%s.sh" % n)).read_text(encoding="utf-8") for n in ("env", "restore", "backup")}
+    (tmp_path / "scripts").mkdir()
+
+    def result(name=None, old=None, new=None):
+        for n, text in real.items():
+            if n == name and old is not None:
+                assert old in text, old
+                text = text.replace(old, new, 1)
+            (tmp_path / "scripts" / ("polaris-%s.sh" % n)).write_text(text, encoding="utf-8")
+        return checks.check_restore_queries_fix_their_path(tmp_path)[0]
+
+    assert result().level == "OK", result().message
+    assert checks.check_restore_queries_fix_their_path(tmp_path)[0].level == "OK"
+    path, given = '"${POLARIS_SQL_PATH} $2"', ' -c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"'
+    host = real["restore"].index(path, real["restore"].index(path) + 1)
+    first, second = (real["backup"].index(given, at) for at in (0, real["backup"].index(given) + 1))
+    for name, old, new in (
+            ("restore", path, '"$2"'),                                                      # the stack's
+            ("restore", real["restore"][host - 200:host + len(path)],
+             real["restore"][host - 200:host] + '"$2"'),                                    # the host's
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\npsql -X -c "SELECT 1"\n'),   # a query beside db_sql
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nn=$(docker compose exec -T postgres \\\n    psql -c "SELECT 1")\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nPOLARIS_SQL_PATH=""\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nn=$(/usr/bin/psql -X -c "SELECT 1")\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nn=$("psql" -X -c "SELECT 1")\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nother() { local POLARIS_SQL_PATH=""; db_sql "$@"; }\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nunset POLARIS_SQL_PATH\n'),
+            ("restore", '-c "SET idle_session_timeout = 0; SET tcp_keepalives_idle = 60" -f -', '-c "SELECT count(*) FROM pg_stat_activity" -f -'),   # the session that stays, asked
+            ("restore", 'SET tcp_keepalives_idle = 60" -f -', 'SET tcp_keepalives_idle = 60" -c "SELECT 1" -f -'),
+            ("restore", "; SET tcp_keepalives_idle = 60", ""),                                                          # and cut for its silence
+            ("restore", "SET idle_session_timeout = 0; ", ""),
+            ("restore", 'psql -U postgres -d "${TARGET_DB}" -X -qAt -c "SET idle', 'psql -U postgres -c "SELECT 1" -d "${TARGET_DB}" -X -qAt -c "SET idle'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\necho "SELECT 1;" >&4\n'),                              # and through its pipe
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\ncat query.sql > "${WORK}/stay"\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\ncat query.sql > /dev/fd/4\n'),
+            ("restore", '            psql -U "${PGUSER:-postgres}" -d "${TARGET_DB}" -X -qAt -c "SET idle', '            true -U "${PGUSER:-postgres}" -d "${TARGET_DB}" -X -qAt -c "SET idle'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\ndb_sql polaris "SET search_path = public; SELECT 1"\n'),
+            ("restore", "CONNECT_FACTS=$(cat <<'SQL'\n", "CONNECT_FACTS=$(cat <<'SQL'\nSET search_path = public;\n"),
+            ("backup", "\nset -euo pipefail\n", "\nset -euo pipefail\nunset POLARIS_SQL_PATH\n"),
+            ("env", "= pg_catalog, pg_temp;", "= public, pg_temp;"),
+            ("env", "= pg_catalog, pg_temp;", "= pg_catalog, public;"),
+            ("env", "POLARIS_SQL_PATH=", "POLARIS_SQL_WAY="),
+            ("backup", real["backup"][first - 60:first + len(given)], real["backup"][first - 60:first] + ' -c "${SETTINGS_QUERY}"'),
+            ("backup", real["backup"][second - 60:second + len(given)], real["backup"][second - 60:second] + ' -c "${SETTINGS_QUERY}"')):
+        got = result(name, old, new)
+        assert got.level == "FAIL", (name, new[-80:], got.message)
+    assert result().level == "OK"
+    # A line that only prints a command is no query.
+    assert result("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\necho "psql -d polaris"\n').level == "OK"
+    (tmp_path / "scripts" / "polaris-backup.sh").unlink()
+    assert checks.check_restore_queries_fix_their_path(tmp_path)[0].level == "FAIL"

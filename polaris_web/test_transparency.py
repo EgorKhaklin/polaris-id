@@ -285,6 +285,18 @@ class ReportTests(unittest.TestCase):
         self.assertIn("| 2026-Q2 | withheld |", md)
         self.assertIn("| 2026-Q3 | 40 |", md)
 
+    def test_the_rows_no_quarter_could_hold_are_said_and_a_small_number_of_them_is_not(self):
+        none = self.report()
+        self.assertEqual(none["rows_left_out_for_their_date"], {"warrant_audits": 0, "anchors": 0})
+        self.assertNotIn("Rows in no figure above", render_markdown(none))
+        few = "fewer than %d" % SUPPRESSION_THRESHOLD
+        for n, published in ((1, few), (SUPPRESSION_THRESHOLD - 1, few), (SUPPRESSION_THRESHOLD, SUPPRESSION_THRESHOLD), (41, 41)):
+            with self.subTest(n):
+                r = self.report(left_out={"warrant_audits": n, "anchors": 2})
+                self.assertEqual(r["rows_left_out_for_their_date"], {"warrant_audits": published, "anchors": 2})
+                self.assertEqual(r["figures"], none["figures"])
+                self.assertIn("Warrant audits: %s. Anchors: 2." % published, render_markdown(r))
+
     def test_the_rendering_grades_a_declared_target(self):
         md = render_markdown(self.report(anchor_cadence_target_hours=24))
         self.assertIn("Declared maximum gap: 24.0 hours.", md)
@@ -324,6 +336,20 @@ class QueryShapeTests(unittest.TestCase):
         self.assertIn("AnchorBatch", sql)
         self.assertIn("max_gap_hours", sql)
         self.assertIn("lag(created_at)", sql)
+
+    def test_what_a_query_leaves_out_is_what_the_count_of_them_counts(self):
+        """The three figures take the rows a quarter can hold; query_left_out counts the others."""
+        q = self.Recorder()
+        for figure in (transparency.query_warrant_audits, transparency.query_distinct_subjects,
+                       transparency.query_anchor_cadence):
+            figure(q)
+        with self.assertRaises(IndexError):         # the recorder answers no row
+            transparency.query_left_out(q)
+        audits, anchors = (transparency.IN_A_QUARTER.format(c) for c in ("accessed_at", "created_at"))
+        for (sql, _), condition in zip(q.calls, (audits, audits, anchors)):
+            self.assertIn(condition, sql)
+        self.assertIn("NOT (" + audits + ")", q.calls[3][0])
+        self.assertIn("NOT (" + anchors + ")", q.calls[3][0])
 
     def test_no_query_selects_a_subject_identifier_into_the_figures(self):
         """The report aggregates; it never carries a person out of the log."""

@@ -256,7 +256,9 @@ docker run --rm -v "$PG_VOLUME":/data -v "$(pwd)":/snap busybox \
 #    drill runs the same command without --type=time, and
 #    scripts/polaris-pitr-drill.sh runs it with --type=time and checks that
 #    exactly what was committed by the target came back.
-TARGET_TIME="2026-05-14 03:14:00 UTC"
+#    Write the time with its offset, as here (+00 is UTC): step 6 reads the same
+#    text and refuses a zone's name.
+TARGET_TIME="2026-05-14 03:14:00+00"
 $COMPOSE stop postgres
 $COMPOSE run --rm --no-deps --user postgres postgres sh -c \
     "rm -rf /var/lib/postgresql/data/* && \

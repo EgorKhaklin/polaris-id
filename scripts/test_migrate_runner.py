@@ -35,7 +35,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts" / "polaris-migrate.sh"
-EXIT_DB = 5
+EXIT_FILENAME, EXIT_DB = 4, 5
 
 
 def closed_port():
@@ -67,6 +67,28 @@ class RunnerRefusesAnUnreadableRegistry(unittest.TestCase):
     def test_down_stops_without_planning(self):
         r = self.run_runner("--down", "1")
         self.assertEqual(r.returncode, EXIT_DB, r.stdout + r.stderr)
+
+    def test_a_name_is_a_migrations_before_it_stands_in_a_query(self):
+        """Both functions that write a name into a query, with a stand-in that shows what the registry was asked."""
+        folder = tempfile.mkdtemp(prefix="polaris-name-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        text, asked = RUNNER.read_text(), pathlib.Path(folder, "asked")
+        parts = [re.search(r"^NAME_PATTERN=.*$", text, re.M).group(0), "EXIT_FILENAME=%d EXIT_DB=%d" % (EXIT_FILENAME, EXIT_DB),
+                 'read_registry() { echo asked >> "$ASKED"; echo applied; }']
+        parts += [re.search(r"^%s\(\) \{.*?^\}$" % f, text, re.M | re.S).group(0) for f in ("refuse_the_name", "is_currently_applied", "last_apply_sha")]
+        for function, undone in (("is_currently_applied", "applied"), ("last_apply_sha", "reverted")):
+            for name, shown in ((AFileRunsOnce.NAME, None), ("2026-01-01-001-it's", "2026-01-01-001-it?s"), ("", ""),
+                                (AFileRunsOnce.NAME + "\n' OR true --", AFileRunsOnce.NAME + "???OR?true?--"), ("\x1b[2J", "??2J")):
+                with self.subTest(function, name=name):
+                    asked.unlink(missing_ok=True)
+                    r = subprocess.run(["bash", "-c", "set -euo pipefail\n%s\n%s \"$1\"" % ("\n".join(parts), function), "bash", name],
+                                       env=dict(os.environ, ASKED=str(asked)), capture_output=True, text=True, timeout=60)
+                    self.assertEqual(asked.exists(), shown is None, r.stderr)
+                    if shown is None:
+                        self.assertEqual((r.returncode, r.stderr), (0, ""))
+                    else:
+                        self.assertEqual((r.returncode, r.stderr), (EXIT_FILENAME, "  ✗ '%s' is not the name of a migration, so "
+                                         "schema_version is not asked for it; nothing more was %s.\n" % (shown, undone)))
 
 
 # A stand-in psql: an object file (-f) applies; the floor is read from $STUB/floor; the raise sets a
@@ -344,6 +366,33 @@ class AFileRunsOnce(unittest.TestCase):
         r = self.migrate("--up")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.fails_once(("--down", "1"), (True, "applied"), (False, "applied reverted"))
+
+    def test_a_revert_that_cannot_ask_for_its_migration_says_so(self):
+        """A recorded name that is no migration's, whose file is there, and a registry that does not answer: one sentence each,
+        and nothing is reverted."""
+        self.write()
+        r = self.migrate("--up")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        stand_in = self.tree / "bin"
+        stand_in.mkdir()
+        (stand_in / "psql").write_text("#!/bin/bash\ncase \"$*\" in *'SELECT file_sha256 FROM'*) echo 'ERROR:  a stand-in' >&2; exit 3 ;; esac\n"
+                                       "exec '%s' \"$@\"\n" % shutil.which("psql"))
+        (stand_in / "psql").chmod(0o755)
+        path, self.env["PATH"] = self.env["PATH"], "%s:%s" % (stand_in, self.env["PATH"])
+        r = self.migrate("--down", "1")
+        self.env["PATH"] = path
+        self.assertEqual((r.returncode, r.stderr), (EXIT_DB, "  ✗ cannot read schema_version for %s; nothing more was reverted.\n" % self.NAME))
+        self.assertEqual(self.state()[:2], (True, "applied"))
+
+        other = "2026-01-01-002-it's"
+        (self.migrations / (other + ".down.sql")).write_text("DROP TABLE made;\n")
+        r = self.psql(self.db, "-c", "ALTER TABLE schema_version DROP CONSTRAINT schema_version_name_format; INSERT INTO schema_version "
+                                     "(name, event_type, file_sha256) VALUES ('2026-01-01-002-it''s', 'applied', repeat('0', 64))")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.migrate("--down", "1")
+        self.assertEqual((r.returncode, r.stderr), (EXIT_FILENAME, "  ✗ '2026-01-01-002-it?s' is not the name of a migration, so "
+                                                                   "schema_version is not asked for it; nothing more was reverted.\n"))
+        self.assertEqual(self.state()[:2], (True, "applied applied"))
 
 
 if __name__ == "__main__":

@@ -600,7 +600,7 @@ for agency in ${UNREGISTERED}; do
         echo "    credentials until:  sudo scripts/polaris-key-event.sh register ${agency} --current"
     else
         echo "  ! agency ${agency} holds credentials under a key it had not registered when they were signed"
-        echo "    (agency:key ${KEYS}): only the ceremony registers it, and only a key it minted; a key nobody"
+        echo "    (agency:key $(polaris_shown "${KEYS}")): only the ceremony registers it, and only a key it minted; a key nobody"
         echo "    minted was planted, never register it (docs/operator/KEY-CEREMONY.md)"
     fi
 done

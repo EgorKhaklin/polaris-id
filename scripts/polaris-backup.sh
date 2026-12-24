@@ -210,12 +210,12 @@ if [[ -s "${STAGE}/polaris.dump" ]]; then
     SETTINGS_QUERY=$(python3 "${SCRIPT_DIR}/polaris_db_settings.py" query)
     if grep -qx postgres <<<"$RUNNING_SERVICES"; then
         read_settings() {
-            docker compose -f "${COMPOSE_FILE}" exec -T postgres psql -X -At -v ON_ERROR_STOP=1 -U postgres -d polaris -c "${SETTINGS_QUERY}"
+            docker compose -f "${COMPOSE_FILE}" exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d polaris -c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"
         }
     else
         read_settings() {
-            psql -X -At -v ON_ERROR_STOP=1 -h "${POLARIS_DB_HOST:-localhost}" -U "${POLARIS_DB_USER:-postgres}" \
-                -d "${POLARIS_DB_NAME:-polaris}" -c "${SETTINGS_QUERY}"
+            psql -X -qAt -v ON_ERROR_STOP=1 -h "${POLARIS_DB_HOST:-localhost}" -U "${POLARIS_DB_USER:-postgres}" \
+                -d "${POLARIS_DB_NAME:-polaris}" -c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"
         }
     fi
     if ! settings_raw=$(read_settings 2>"${WORK}/settings.err") \
@@ -233,6 +233,13 @@ if [[ -s "${STAGE}/polaris.dump" ]]; then
         exit 5
     fi
     echo "  ✓ ${settings_count} database settings recorded"
+    # A role sets its own settings, the application's role included, and one that SET cannot write again
+    # would first be noticed by the restore. It is named now, while the database it came from is running.
+    if ! left_out=$(python3 "${SCRIPT_DIR}/polaris_db_settings.py" unreplayable "${STAGE}/database-settings.json" 2>&1); then
+        echo "  ! a restore of this backup cannot set these again: it restores the rest, names them and exits 12:" >&2
+        printf '%s\n' "${left_out}" | sed 's/^/      /' >&2
+        echo "      To clear one: ALTER ROLE ... IN DATABASE ... RESET ..., or set it again in quotes; then back up again." >&2
+    fi
 fi
 
 # 3. Manifest with hashes

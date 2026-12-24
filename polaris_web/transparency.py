@@ -408,6 +408,11 @@ def missing_periods(published_periods, first_period_start, through):
 
 WARRANT_AUDIT_ROUTE = "/uc7/warrant-audit"
 
+# A row belongs to the quarter its date falls in. A date that is not one (infinity, a year before the
+# common era) or that has not come yet belongs to none this report can publish: the row is counted by
+# query_left_out and in no quarter. {0} is the column.
+IN_A_QUARTER = "{0} >= TIMESTAMP '0001-01-01' AND {0} <= CURRENT_TIMESTAMP"
+
 
 def warrant_audit_cells(rows, threshold=SUPPRESSION_THRESHOLD):
     """Build the warrant-audit cells from AuditAccessLog rows.
@@ -444,6 +449,7 @@ def query_warrant_audits(query_fn):
                count(*)                                        AS n
         FROM   AuditAccessLog
         WHERE  filter_criteria_jsonb->>'route' = %s
+          AND  """ + IN_A_QUARTER.format("accessed_at") + """
         GROUP  BY 1, 2
         ORDER  BY 1, 2
     """, (WARRANT_AUDIT_ROUTE,))
@@ -459,6 +465,7 @@ def query_distinct_subjects(query_fn):
         FROM   AuditAccessLog
         WHERE  filter_criteria_jsonb->>'route' = %s
           AND  filter_criteria_jsonb ? 'individual_id'
+          AND  """ + IN_A_QUARTER.format("accessed_at") + """
         GROUP  BY 1
         ORDER  BY 1
     """, (WARRANT_AUDIT_ROUTE,))
@@ -481,6 +488,7 @@ def query_anchor_cadence(query_fn):
                        to_char(created_at, 'Q')          AS period,
                    created_at - lag(created_at) OVER (ORDER BY created_at) AS gap
             FROM   AnchorBatch
+            WHERE  """ + IN_A_QUARTER.format("created_at") + """
         )
         SELECT period,
                count(*)                                            AS anchors,
@@ -490,6 +498,22 @@ def query_anchor_cadence(query_fn):
         ORDER  BY period
     """)
     return [dict(r) for r in rows]
+
+
+def query_left_out(query_fn):
+    """How many rows the three queries above left out for their date, exactly.
+
+    For the operator. build_report publishes the warrant-audit number as it publishes any count of
+    that kind: withheld below the threshold.
+    """
+    row = query_fn("""
+        SELECT (SELECT count(*) FROM AuditAccessLog
+                 WHERE filter_criteria_jsonb->>'route' = %s
+                   AND NOT (""" + IN_A_QUARTER.format("accessed_at") + """)) AS warrant_audits,
+               (SELECT count(*) FROM AnchorBatch
+                 WHERE NOT (""" + IN_A_QUARTER.format("created_at") + """)) AS anchors
+    """, (WARRANT_AUDIT_ROUTE,))[0]
+    return {"warrant_audits": int(row["warrant_audits"]), "anchors": int(row["anchors"])}
 
 
 # ----------------------------------------------------------------------------
@@ -519,7 +543,7 @@ def report_digest(report):
 def build_report(period, warrant_rows, distinct_rows, anchor_rows, check_results,
                  first_period_start, published_periods=(), previously_published=(),
                  previously_published_total=None, threshold=SUPPRESSION_THRESHOLD,
-                 anchor_cadence_target_hours=None, generated_at=None):
+                 anchor_cadence_target_hours=None, generated_at=None, left_out=None):
     """Assemble one transparency report, refusing to emit an invertible one.
 
     Args:
@@ -541,6 +565,7 @@ def build_report(period, warrant_rows, distinct_rows, anchor_rows, check_results
             rather than derived, and a program that declares none publishes that
             fact instead of a column of gap figures nobody can grade.
         generated_at: overridable for reproducible tests.
+        left_out: as returned by query_left_out: the rows no quarter could hold.
 
     Returns a dict, plus its digest under "digest".
 
@@ -588,12 +613,19 @@ def build_report(period, warrant_rows, distinct_rows, anchor_rows, check_results
     gaps = missing_periods(tuple(published_periods) + (period,),
                            first_period_start, gen.date())
 
+    left_out = left_out or {"warrant_audits": 0, "anchors": 0}
+    n = left_out["warrant_audits"]
     report = {
         "label": REPORT_DIGEST_LABEL,
         "period": period,
         "generated_at": gen.replace(microsecond=0).isoformat(),
         "cadence_days": CADENCE_DAYS,
         "periods_with_no_report": gaps,
+        # In no figure below and in no total, so the number adds no equation to them.
+        "rows_left_out_for_their_date": {
+            "warrant_audits": "fewer than %d" % threshold if 0 < n < threshold else n,
+            "anchors": left_out["anchors"],
+        },
         "figures": {
             "warrant_audits": {
                 "by_period": {p: t.as_dict() for p, t in tables.items()},
@@ -763,6 +795,16 @@ def render_markdown(report):
                      + ". A missing period is part of the record.")
     else:
         lines.append("No period since the program began is missing a report.")
+    out = report["rows_left_out_for_their_date"]
+    if out["warrant_audits"] or out["anchors"]:
+        lines += [
+            "",
+            "## Rows in no figure above",
+            "",
+            "Their recorded date is not a date, or had not come when this report was generated, so "
+            "they belong to no quarter. "
+            f"Warrant audits: {out['warrant_audits']}. Anchors: {out['anchors']}.",
+        ]
     lines += [
         "",
         "## What this report does not tell you",

@@ -117,6 +117,11 @@ scripts/polaris-pilot.sh down                                 # stop, data kept
 
 `down` is not a wind-down. Stopping a pilot is not ending one, and the command says so.
 
+`report` and `winddown` run as the owner of the schema: set `POLARIS_DB_USER` and
+`POLARIS_DB_PASSWORD` to that role. Both refuse any other role, the application's included,
+before they read or revoke anything: the catalog views and row-level security show a role that
+does not own the tables only part of them, and a report that is short must not exist.
+
 ## 6. The pack you owe your DPO, before you start
 
 **Run `report` before you enrol anybody, not only at the end.** It prints, derived from the
@@ -124,8 +129,8 @@ live schema rather than transcribed:
 
 - every table and roughly what it holds;
 - **every identifying column found by name across the whole schema**, which is the list a
-  hand-written inventory gets wrong. On the shipped seed it finds 77, including a `legal_name`
-  re-exposed through a view and the duress columns nobody wants enumerated;
+  hand-written inventory gets wrong. On the schema a deployment has, after the migrations, it
+  includes a `legal_name` re-exposed through a view and the duress columns nobody wants enumerated;
 - the effective retention policy per class, from `RetentionPolicy` and not from prose;
 - who can read it, by role;
 - what survives a wind-down;
