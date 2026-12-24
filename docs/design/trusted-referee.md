@@ -83,17 +83,17 @@ for a signature rather than closing the door.
 both verify this as an **absence** -- the drill asks the live catalog, because absences are the
 kind of property that gets added back by accident.
 
-A credential asserts an assurance **level**. It does not assert the circumstances its holder was
-in when they got it. A person who enrolled through a referee has usually been through enough
-without carrying a mark for it at every counter for the rest of their life, and a relying party
-that needs to know the assurance level already has it.
+A credential carries neither the enrollment's assurance level nor the circumstances its holder
+was in when they got it. The authority keeps the level with the proofing record. A person who
+enrolled through a referee has usually been through enough without carrying a mark for it at
+every counter for the rest of their life.
 
 The authority keeps the entire record, because a referee found to have vouched falsely makes
 every credential they touched a question that has to be answerable. `vouchings_by()` is an index
 scan, and `RefereeVouching` is append-only by the same trigger guard as the audit of record
-(`reject_audit_modification`), one of the tables that carry an append-only trigger though not
-among the fourteen canonical instances the design record names: the list cannot be shortened
-after the fact by the authority that would most want to shorten it.
+(`reject_audit_modification`) and is one of the instances [the design record](audit-of-record.md)
+names: the list cannot be shortened after the fact by the authority that would most want to
+shorten it.
 
 **Accountability sits with the authority; the holder carries something that looks like everybody
 else's.** Those are separable, and separating them is the whole design.

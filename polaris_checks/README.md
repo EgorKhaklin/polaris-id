@@ -28,7 +28,8 @@ check that always passes is indistinguishable from no check at all.
 ## The constitution, and what enforces it here
 
 The ten constraints live in [MISSION.md](../MISSION.md), whose table says where
-each one is enforced. These checks assert that the enforcement is still present.
+each one is enforced; its six rules say what the software holds of each. These
+checks assert that the enforcement is still present.
 
 | Constraint | Check |
 |---|---|
@@ -42,6 +43,7 @@ each one is enforced. These checks assert that the enforcement is still present.
 | C8 bounded result sets | `check_c8_atlas_caps` |
 | C9 real concurrency tests | `check_c9_concurrency_threading` |
 | C10 identity is not money | `check_c10_no_money_tables` |
+| Rules 4 and 5: no field for a biometric, religion, race or ethnicity | `check_no_biometric_religion_race_fields` |
 
 The other checks cover production posture rather than the constitution: the
 container and compose hardening, the backup and restore path, the alert rules

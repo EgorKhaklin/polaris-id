@@ -1291,6 +1291,63 @@ def test_c10_no_money_check_fails_on_money_table(tmp_path):
     assert checks.check_c10_no_money_tables(tmp_path)[0].level == "OK", "a comment is not a column"
 
 
+def test_no_biometric_religion_race_fields_check(tmp_path):
+    mig = tmp_path / "polaris_sql" / "migrations"
+    mig.mkdir(parents=True)
+    schema, up = tmp_path / "polaris_sql" / "01_schema.sql", mig / "2026-01-01-001-x.up.sql"
+
+    def run(sql, migration=""):
+        schema.write_text(sql)
+        up.write_text(migration)
+        return checks.check_no_biometric_religion_race_fields(tmp_path)[0]
+
+    # The columns that carry such a word today, and harmless names that contain one.
+    good = ("CREATE TABLE Individual (individual_id SERIAL, legal_name VARCHAR(200));\n"
+            "CREATE TABLE EnrollmentProofing (biometric_modality VARCHAR(16) CHECK (biometric_modality IN ('FACE', 'IRIS')),\n"
+            "    biometric_quality NUMERIC(5,2), biometric_liveness_passed BOOLEAN, notes TEXT);\n"
+            "CREATE TABLE IdentityToken (biometric_binding_type VARCHAR(20), biometric_enrolled_date TIMESTAMP);\n"
+            "CREATE TABLE RecoveryRequest (biometric_verified BOOLEAN, biometric_recorded_by INTEGER);\n"
+            "CREATE TABLE VerificationContext (requires_biometric BOOLEAN);\n"
+            "CREATE TABLE DeviceBinding (device_fingerprint VARCHAR(128) UNIQUE);\n"
+            "CREATE TABLE Harmless (trace_id INTEGER, grace_until DATE, interface TEXT, surface TEXT, invoice_no TEXT);\n")
+    assert run(good).level == "OK", "must PASS on the names that exist today and on harmless neighbors"
+    assert run(good, "-- ALTER TABLE Individual ADD COLUMN religion TEXT;\n/* race TEXT */\n").level == "OK", \
+        "a comment is not a column"
+
+    # A schema that defines nothing holds nothing.
+    assert run("-- CREATE TABLE Individual (individual_id SERIAL);\n").level == "FAIL", "must FAIL on an empty schema"
+
+    def refused(name, sql, migration=""):
+        out = run(sql, migration)
+        assert out.level == "FAIL" and name in out.message, "must FAIL naming %s, got: %s" % (name, out.message)
+
+    # Rule 4: a template, a picture, or a body part; by column, by table, in any case or quoting.
+    for col in ("biometric_template BYTEA", "face_embedding BYTEA", "irisCode TEXT", "fingerprints JSONB", "portrait BYTEA",
+                "minutiae BYTEA", '"voiceprint" BYTEA', "template BYTEA", "selfie_uri TEXT", "picture BYTEA", "person_picture BYTEA",
+                "headshot BYTEA", "mugshot BYTEA", "finger_image BYTEA", "thumbprint BYTEA"):
+        refused(col.split()[0].strip('"'), good + "CREATE TABLE Extra (extra_id SERIAL, %s);\n" % col)
+    refused("FaceGallery", good + "CREATE UNLOGGED TABLE IF NOT EXISTS public.FaceGallery (gallery_id SERIAL, body BYTEA);\n")
+    # Rule 5.
+    for col in ("religion VARCHAR(40)", "religious_affiliation TEXT", "race TEXT", "race_code CHAR(2)", "ethnicity TEXT",
+                "ethnic_group INTEGER", "faith TEXT", "caste TEXT", "tribal_id TEXT"):
+        refused(col.split()[0], good.replace("legal_name", col + ", legal_name"))
+        refused(col.split()[0], good, "alter table Individual add column if not exists %s;\n" % col)
+    # A column that carries the word today, widened into a place for a template.
+    refused("biometric_quality", good.replace("NUMERIC(5,2)", "BYTEA"))
+    refused("biometric_modality", good, "ALTER TABLE EnrollmentProofing ALTER COLUMN biometric_modality TYPE TEXT;\n")
+    # The shapes a reader of the first name alone would pass.
+    refused("religion", good, "ALTER TABLE Individual ADD COLUMN note TEXT, ADD COLUMN religion TEXT;\n")
+    refused("ethnicity", good, "ALTER TABLE Individual RENAME COLUMN note TO ethnicity;\n")
+    refused("RaceRegister", good, "ALTER TABLE Harmless RENAME TO RaceRegister;\n")
+    refused("religion", good, "DO $$ BEGIN EXECUTE 'ALTER TABLE Individual ADD COLUMN religion TEXT'; END $$;\n")
+    # Two shapes whose columns the check does not read are refused as shapes; a temporary table is not stored.
+    refused("Copied", good, "CREATE TABLE Copied AS SELECT * FROM Individual;\n")
+    refused("Pair", good, "CREATE TYPE public.Pair AS (a TEXT, b BYTEA);\n")
+    assert run(good, "CREATE TEMP TABLE passing AS SELECT * FROM Individual;\nCREATE TYPE mood AS ENUM ('a');\n").level == "OK"
+    # A string that closes a parenthesis or holds a comment mark does not hide what follows it.
+    refused("race", good + "CREATE TABLE Extra (label TEXT DEFAULT 'a) -- b', race TEXT);\n")
+
+
 def test_open_redirect_guard_fails_on_naive_guard(tmp_path):
     (tmp_path / "polaris_web").mkdir()
     # The helper exists, but app.py still uses the naive '//'-only guard it was
@@ -3037,16 +3094,17 @@ def test_claims_manifest_holds_the_certification_sentences_on_the_tree(monkeypat
     tail = r"not\s+an\s+endorsement\s+(?:or\s+an|and\s+not\s+an)\s+independent\s+verification"
     # The README states the scope and leaves the 3(e) sentence to the other pages (owner, 2026-12-23): each part of its
     # sentence is held, and so is SPEC-COMPLIANCE.md's, and the mark is never on the page without it.
-    for path, by, profile in (("README.md", " by Egor Khaklin", " Verifier profile"),
-                              ("docs/reference/SPEC-COMPLIANCE.md", " by Egor Khaklin", r"\*\*Verifier\*\* profile")):
-        assert red(path, r"`polaris-oid4vp 1\.0\.0rc7` is OpenID", "`polaris-oid4vp 1.0.0` is OpenID"), path + ": the version changes"
-        assert red(path, r"`polaris-oid4vp 1\.0\.0rc7` is OpenID", "Polaris is OpenID"), path + ": the subject changes"
+    for path, by, profile, q in (("README.md", " by Egor Khaklin", " Verifier profile", ""),
+                              ("docs/reference/SPEC-COMPLIANCE.md", " by Egor Khaklin", r"\*\*Verifier\*\* profile", "`")):
+        formats = r"\(%ssd_jwt_vc%s, %sdirect_post\.jwt%s\)" % (q, q, q, q)
+        assert red(path, q + r"polaris-oid4vp 1\.0\.0rc7" + q + " is OpenID", "`polaris-oid4vp 1.0.0` is OpenID"), path + ": the version changes"
+        assert red(path, q + r"polaris-oid4vp 1\.0\.0rc7" + q + " is OpenID", "Polaris is OpenID"), path + ": the subject changes"
         assert red(path, by, ""), path + ": who certified it is dropped"
         assert red(path, profile, " profile"), path + ": the role is cut"
-        assert red(path, r"\(`sd_jwt_vc`, `direct_post\.jwt`\)", ""), path + ": the format is cut"
-        assert red(path, r"\(`sd_jwt_vc`, `direct_post\.jwt`\)", "(`sd_jwt_vc`, `mso_mdoc`, `direct_post.jwt`)"), \
+        assert red(path, formats, ""), path + ": the format is cut"
+        assert red(path, formats, "(`sd_jwt_vc`, `mso_mdoc`, `direct_post.jwt`)"), \
             path + ": a format is added"
-    assert red("README.md", r"`polaris-oid4vp 1\.0\.0rc7` is OpenID[^\n]*", ""), "README.md: the mark without its sentence"
+    assert red("README.md", r"polaris-oid4vp 1\.0\.0rc7 is OpenID[^\n]*", ""), "README.md: the mark without its sentence"
     assert red("README.md", r'<img src="docs/assets/openid-certified-mark-on-white\.png"[^>]*>', ""), \
         "README.md: the mark gone while its entry stands"
     for path in ("polaris_web/templates/landing.html", "TRADEMARKS.md",
@@ -27684,8 +27742,20 @@ def test_interop_page_count_check_discriminates(tmp_path):
     def level():
         return checks.check_interop_page_matches_the_count(tmp_path)[0].level
 
+    (tmp_path / "docs/assets").mkdir(parents=True)
+    drawings = {rel: (REPO / rel).read_bytes() for rel in checks._README_DRAWINGS}
+    for rel, drawn in drawings.items():
+        (tmp_path / rel).write_bytes(drawn)
     write()
     assert level() == "OK"
+    # The drawn counts: a cut with one byte more, a cut gone, and a count the drawings do not show must FAIL.
+    for rel, drawn in drawings.items():
+        (tmp_path / rel).write_bytes(drawn + b"\n")
+        assert level() == "FAIL", "must FAIL when %s is another drawing" % rel
+        (tmp_path / rel).unlink()
+        assert level() == "FAIL", "must FAIL when %s is missing" % rel
+        (tmp_path / rel).write_bytes(drawn)
+        assert level() == "OK"
     page, board, readme, manifest, spec, site = (files[r] for r in (
         "docs/reference/INTEROP.md", "lab/EXTERNAL-NOUNS.md", "README.md", "docs/reference/claims.json",
         "docs/reference/SPEC-COMPLIANCE.md", "site/index.html"))
@@ -27725,11 +27795,16 @@ def test_interop_page_count_check_discriminates(tmp_path):
         {"docs/reference/SPEC-COMPLIANCE.md": spec.replace(counted + "\n", "")},
         {"docs/reference/SPEC-COMPLIANCE.md": ""},
         {"README.md": readme + "\n" + counted.replace("tested_against-16", "tested_against-17") + "\n"},
-        {"README.md": readme.replace("[16 outside implementations]", "[17 outside implementations]")},
-        {"README.md": readme.replace("[16 outside implementations]", "[many outside implementations]")},
-        {"README.md": readme.replace("[16 outside implementations]", "[outside software]")},
-        {"README.md": readme.replace("eight wallets ran unmodified", "nine wallets ran unmodified")},
-        {"README.md": readme.replace("eight wallets ran unmodified", "wallets ran unmodified")},
+        {"README.md": readme.replace("16 outside implementations", "17 outside implementations")},
+        {"README.md": readme.replace("16 outside implementations", "many outside implementations")},
+        {"README.md": readme.replace("16 outside implementations", "outside software")},
+        {"README.md": readme.replace("8 wallets ran unmodified", "9 wallets ran unmodified")},
+        {"README.md": readme.replace("8 wallets ran unmodified", "wallets ran unmodified")},
+        {"README.md": readme.replace("5 national wallet sandboxes", "6 national wallet sandboxes")},
+        {"README.md": readme.replace("5 national wallet sandboxes", "national wallet sandboxes")},
+        {"README.md": readme + "\nSix national wallet sandboxes.\n"},
+        {"README.md": readme.replace("docs/assets/proof-tall-", "docs/assets/proof-long-")},
+        {"lab/EXTERNAL-NOUNS.md": board.replace("| 2026-12-02 | Romania's", "| | Romania's", 1)},
         {"README.md": readme + "\nIt met 17 outside implementations.\n"},
         {"docs/reference/claims.json": manifest.replace('"scoreboard": "Axle"', '"scoreboard": "Axel"')},
         {"docs/reference/claims.json": manifest.replace('"scoreboard": "Multipaz"', '"scoreboard": "OpenWallet Foundation"')},

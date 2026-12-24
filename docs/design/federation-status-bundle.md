@@ -166,8 +166,8 @@ a bundle buys availability and a fresher *envelope*, not fresher *feeds*.
 ## Privacy
 
 A bundle is published trust data. Each member feed is a CRL of revoked leaves
-(`SHA3-256(token_value)`), never the active population: a leaf is derivable only by a
-holder of the credential, and no `token_value` appears. The bundle carries no
+(`SHA3-256(token_value)`), never the active population: a leaf is computed from the
+credential's `token_value`, which the feed does not carry. The bundle carries no
 personal data. Because a relying party verifies entirely offline, neither the issuer
 nor the aggregator learns that a verification happened, so distributing status this
 way is more private than an online status callback, not less.

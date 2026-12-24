@@ -273,7 +273,7 @@ Written only by `uc1_issue_and_activate`, `uc5_bind_device`, `uc_bulk_issue` and
 
 ### `VerificationEvent`
 
-Every verification attempt.
+Every verification an operator records with the verification form. A check through the API or offline writes no row.
 
 | column | type | notes |
 |---|---|---|
@@ -998,9 +998,10 @@ evidence. `EnrollmentEvidence` holds one row per piece of evidence: its type,
 strength, validation and verification methods, the name of the document's
 issuer, and whether it was validated and verified. Neither table has a column
 for a document number, a scan or a biometric template. Two CHECK constraints
-bound the session: a biometric is recorded whole (`biometric_recorded_whole`),
-and IAL3 needs a supervised or in-person session with liveness passed
-(`ial3_needs_session_and_biometric`). The application role holds `SELECT` only.
+bound the session: a named biometric carries its quality score and its liveness
+result (`biometric_recorded_whole`), and IAL3 needs a supervised or in-person
+session with liveness passed (`ial3_needs_session_and_biometric`). The
+application role holds `SELECT` only.
 
 ### `RefereeVouching` (constraint C1: append-only)
 
