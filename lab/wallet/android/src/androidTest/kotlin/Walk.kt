@@ -2,8 +2,10 @@
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 package org.polarisid.lab.wallet
 
+import android.app.KeyguardManager
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.credentials.registry.provider.digitalcredentials.DigitalCredentialEntry
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -19,11 +21,14 @@ import engine.vp.PID_TYPE
 import engine.vp.issueMdoc
 import engine.vp.issueSdJwt
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Before
+import org.junit.Rule
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /** A service that keeps for the test what it was given, last first. [takes] is whether it does what it is asked. */
 class Told(var takes: Boolean = true) : Service {
@@ -38,17 +43,43 @@ abstract class Walk {
     protected val app = run.targetContext.applicationContext as WalletApp
     protected val device = UiDevice.getInstance(run)
     protected val pin: String get() = assertNotNull(InstrumentationRegistry.getArguments().getString("pin"), "walk.sh hands over the PIN")
+    /** walk.sh hands over a PIN for its own emulator alone, never for a phone in someone's hand. */
+    private val emulator = InstrumentationRegistry.getArguments().containsKey("pin")
     protected val pictures = File(app.getExternalFilesDir(null), "walk").apply { mkdirs() }
+
+    /** On the emulator a test that fails leaves a picture and what was in front, before the phone goes home. */
+    @get:Rule
+    val end = object : TestWatcher() {
+        override fun failed(e: Throwable, test: Description) {
+            if (!emulator) return
+            val name = "failed-${test.methodName}"
+            val said = listOf("dumpsys window displays", "dumpsys window policy", "uptime").flatMap { shell(it).decodeToString().lines() }
+            File(pictures, "$name.txt").writeText(said.filter { line -> listOf("mCurrentFocus", " showing=", "load average").any { it in line } }.joinToString("\n"))
+            picture(name)
+        }
+
+        override fun finished(test: Description) {
+            device.pressHome()
+        }
+    }
 
     @Before
     fun wake() {
         device.wakeUp()
         shell("wm dismiss-keyguard")
-    }
-
-    @After
-    fun leave() {
-        device.pressHome()
+        if (!emulator) return
+        val lock = app.getSystemService(KeyguardManager::class.java)
+        val end = SystemClock.uptimeMillis() + WAIT
+        while (true) {
+            // The phone's own "isn't responding" would lie over the first screen: the answer is Wait.
+            device.findObject(By.res("android", "aerr_wait"))?.click()
+            if (!lock.isKeyguardLocked) return
+            assertTrue(SystemClock.uptimeMillis() < end, "the phone is locked")
+            Thread.sleep(2_000)
+            shell("input text $pin")
+            shell("input keyevent KEYCODE_ENTER")
+            Thread.sleep(2_000)
+        }
     }
 
     /** A wallet with two test IDs, whose keys are in this phone's key store, and the verifier as its network. */

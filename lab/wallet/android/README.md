@@ -53,7 +53,8 @@ IDs. Every library and build tool that Gradle downloads is held to the SHA-256 i
     export ANDROID_HOME=/abs/sdk JAVA_HOME=/abs/jdk-21 GRADLE=/abs/gradle/bin/gradle
     bash lab/wallet/android/walk.sh PICTURES [TEST]
 
-`PICTURES` is the directory the screenshots are left in. What the script needs is written at its top. It downloads nothing
+`PICTURES` is the directory the screenshots are left in. A test that fails leaves a picture there too, with the window that was in
+front, and the phone's log. What the script needs is written at its top. It downloads nothing
 itself; Gradle fetches the libraries and its build tools. The walk runs inside the app's process and plays the issuer and the
 verifier with the engine's own test helpers, so the app has no entrance made for a test. It looks at the screen, presses the
 buttons, types the PIN into the system's prompt, and opens what left with the verifier's key

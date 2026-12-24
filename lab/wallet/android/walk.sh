@@ -129,21 +129,46 @@ done
 PIN=$(printf '%06d' $(( (RANDOM * 32768 + RANDOM) % 1000000 )))
 "$ADB" -s "$SERIAL" shell locksettings set-pin "$PIN" > /dev/null
 "$ADB" -s "$SERIAL" shell svc power stayon true
-# The lock screen may not be there yet or may miss a digit, so this looks at what came of it.
-locked() { "$ADB" -s "$SERIAL" shell dumpsys window policy | tr -d '\r' | grep 'showing=true' > /dev/null; }
-for _ in $(seq 1 10); do
-  "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP
-  "$ADB" -s "$SERIAL" shell wm dismiss-keyguard
-  sleep 2
-  "$ADB" -s "$SERIAL" shell input text "$PIN"
-  "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_ENTER
-  sleep 2
-  locked || break
-done
-if locked; then echo "RESULT: FAIL, the phone stayed locked" >&2; exit 1; fi
+# After a start the phone says that it is locked, then that it is not, and only then does its lock screen come up. So it is
+# opened, locked and opened again: "locked" after "not locked" is a lock screen that is there. No answer is neither.
+front() { "$ADB" -s "$SERIAL" shell dumpsys window displays | tr -d '\r' | sed -n 's/^ *mCurrentFocus=//p' | sed -n 1p; }
+says() { "$ADB" -s "$SERIAL" shell dumpsys window policy | tr -d '\r' | grep -E "^ *showing=$1\$" > /dev/null; }
+closed() {
+  for _ in $(seq 1 60); do
+    says true && return
+    "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_SLEEP
+    sleep 1
+  done
+  return 1
+}
+# The lock screen may miss a digit, so this looks at what came of it. On a machine with too much to do the phone may put up
+# its own "isn't responding" with "Close app" chosen: nothing is typed into that.
+opened() {
+  for _ in $(seq 1 20); do
+    says false && return
+    "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP
+    "$ADB" -s "$SERIAL" shell wm dismiss-keyguard
+    sleep 2
+    case $(front) in *"Not Responding"*) continue ;; esac
+    "$ADB" -s "$SERIAL" shell input text "$PIN"
+    "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_ENTER
+    sleep 2
+  done
+  return 1
+}
+opened && closed && opened || { echo "RESULT: FAIL, the phone could not be locked and opened; in front: $(front)" >&2; exit 1; }
 # Navigation by gestures: on this image the three buttons are white on a white band.
 "$ADB" -s "$SERIAL" shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
 for a in window_animation_scale transition_animation_scale animator_duration_scale; do "$ADB" -s "$SERIAL" shell settings put global $a 0; done
+# The home screen may come up late too, over whatever is there by then.
+home() { case $(front) in *com.android.launcher3*) ;; *) return 1 ;; esac; }
+for _ in $(seq 1 60); do
+  home && break
+  "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_HOME
+  sleep 1
+done
+home || { echo "RESULT: FAIL, the home screen did not come; in front: $(front)" >&2; exit 1; }
+"$ADB" -s "$SERIAL" logcat -G 16M
 else
   step chrome "$(version com.android.chrome)"
   step services "$(version com.google.android.gms)"
@@ -179,6 +204,8 @@ step pictures "$(ls "$PICTURES" | grep -c '\.png$' || true) in $PICTURES"
 if [ "$ran" != "$want" ] || [ "$passed" != "$want" ]; then
   grep -E "^INSTRUMENTATION_(STATUS: stack|RESULT|FAILED|CODE)|^\s+at org\.polarisid|Error|Exception" "$WORK/walk.log" | tr -d '\r' | sed -n 1,60p >&2 || true
   cp "$WORK/walk.log" "$PICTURES/walk.log"
+  # The log of a phone in someone's hand is theirs.
+  [ -n "$HAND" ] || "$ADB" -s "$SERIAL" logcat -d -v threadtime > "$PICTURES/phone.log" 2>/dev/null || true
   echo "RESULT: FAIL, $passed of $want tests passed; all the phone said is in $PICTURES/walk.log" >&2
   exit 1
 fi
