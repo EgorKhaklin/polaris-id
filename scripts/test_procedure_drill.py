@@ -249,6 +249,56 @@ class MainTests(unittest.TestCase):
         self.assertIn("negative control: deleting a tested refusal", db_runs[2])
         self.assertNotIn("p00#0", db_runs[1])
 
+    def test_no_transaction_of_the_drill_is_open_while_a_suite_runs(self):
+        """Every suite run reloads 09_grants.sql, which waits until each open transaction of the database has ended."""
+        db, seen = FakeCatalog(self.COUNTS, survivors=()), []
+
+        class Connection:
+            """As psycopg2's: outside autocommit any statement, a SELECT too, opens a transaction."""
+            autocommit = in_transaction = False
+
+            def cursor(self):
+                return Cursor()
+
+            def commit(self):
+                self.in_transaction = False
+            rollback = close = commit
+
+        class Cursor:
+            rows: list = []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return None
+
+            def execute(self, sql, args=None):
+                conn.in_transaction = not conn.autocommit
+                if sql.startswith("CREATE"):
+                    db.install(None, sql)
+                self.rows = list(db.now.items()) if "pg_get_functiondef" in sql else []
+
+            def fetchall(self):
+                return self.rows
+        conn = Connection()
+
+        def suites(env, targets, show=False):
+            seen.append(conn.in_transaction)
+            return db.red(env, targets, show)
+        with mock.patch.object(drill, "_interpreter_can_run_the_suite", lambda *a: ""), \
+                mock.patch.object(drill.psycopg2, "connect", lambda **_: conn), \
+                mock.patch.object(drill, "_suites_red", suites), \
+                mock.patch.object(drill, "_classes_exercising", lambda name: ["test_app.T"]), \
+                mock.patch.object(drill, "CONTROL", ("p00", "'p00 r0'")), \
+                mock.patch.object(drill, "SURVIVORS_EXPECTED", {}), \
+                mock.patch.dict("os.environ", {"POLARIS_DB_NAME": "polaris_test"}), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out):
+            rc = drill.main([])
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertGreater(len(seen), sum(self.COUNTS.values()), "the baseline, the control and each refusal")
+        self.assertNotIn(True, seen, "a session of the drill sits idle in a transaction while a suite would run")
+
 
 if __name__ == "__main__":
     unittest.main()
