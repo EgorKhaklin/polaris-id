@@ -22,6 +22,7 @@ on that.
 - **(d) Nobody needs it.** By 2027-03-12, no named outside party has asked for a picture, or declined to give one, in
   an exchange with `polaris-oid4vp`, on a date, with a result. Running this repository's tests does not count. It
   stays in `lab/`.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 
 ## The finding that started it
 
