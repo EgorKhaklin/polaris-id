@@ -53,7 +53,9 @@ is published and cosigned by independent witnesses, so a forgery has to be absen
 witnessed head of its claimed era. A conformant verifier decides, offline, that the
 inclusion proof is for this timestamp's own hash, that it reconstructs a head the expected
 log key signed, and (when the case names trusted witnesses) that enough distinct trusted
-witnesses cosigned that exact head.
+witnesses cosigned that exact head. Which timestamps then count for a signed document is decided by
+WIRE-SPEC section 3.12, each at its own instant and none that is the signer's own, by key or by the
+name a trust list gives; the `signed-document` cases are about the document's signature.
 
 ## The verifier contract
 
@@ -485,11 +487,12 @@ them**. The known ones stay visible rather than being buried in a count.
 **The same question on hostile input.** A presenter does not send published cases.
 `scripts/polaris-hostile-agreement-drill.py` takes every case, replaces each node of what a
 presenter supplies, and of a trust list the relying party fetched, with a value of the wrong JSON
-type or deletes it (281,716 inputs from the 341 cases, measured 2026-12-23), and has all three
-verifiers decide each one. It fails on a verifier that raises, on any disagreement
-about the primary decision, and on any other disagreement that is not between two refusals or
-one of the conventions it names with its reason; `--prove-control` requires an inverted verdict
-to be caught. Its first run, 2026-09-30, found the disagreements the `1.0.0-rc.68` hostile-shape
+type or deletes it (in a list, the first three items), and has all three verifiers decide each one.
+An input that the detached verifier's test adapter cannot express is compared between the two SDKs
+only, and the drill prints how many those are. It fails on a verifier that raises, on any
+disagreement about the primary decision, and on any other disagreement that is not between two
+refusals or one of the conventions it names with its reason; `--prove-control` requires an inverted
+verdict to be caught. Its first run, 2026-09-30, found the disagreements the `1.0.0-rc.68` hostile-shape
 cases now pin, and one more on the handle: both SDK adapters derived a `pairwise_handle` from an
 object whose format says it is not a holder binding, where the detached verifier and this contract
 ("of the bound holder key") give none. CI runs a third of the variants on every push.

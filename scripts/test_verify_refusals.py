@@ -19,8 +19,10 @@ passing, so a verifier that refuses everything cannot satisfy it. The mutation d
 
     cd scripts && python3 -m unittest test_verify_refusals
 """
+import functools
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import pathlib
@@ -1397,6 +1399,7 @@ class SignedDocumentLongTermValidation(unittest.TestCase):
              "retired": {"status": "retired", "registered_at": "2026-01-01T00:00:00Z", "retired_at": "2026-04-20T00:00:00Z"},
              "retired later": {"status": "retired", "registered_at": "2026-01-01T00:00:00Z", "retired_at": "2026-06-01T00:00:00Z"},
              "compromised": {"status": "compromised", "registered_at": "2026-01-01T00:00:00Z", "compromised_at": "2026-04-20T00:00:00Z"},
+             "compromised later": {"status": "compromised", "registered_at": "2026-01-01T00:00:00Z", "compromised_at": "2026-06-01T00:00:00Z"},
              "unknown": {"status": "suspended", "registered_at": "2026-01-01T00:00:00Z"},
              "not registered yet": {"status": "active", "registered_at": "2026-06-01T00:00:00Z"},
              "retirement unreadable": {"status": "active", "registered_at": "2026-01-01T00:00:00Z", "retired_at": "soon"},
@@ -1424,7 +1427,7 @@ class SignedDocumentLongTermValidation(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.signer, cls.stamper, cls.second, cls.publisher = (_mldsa_signer() for _ in range(4))
-        cls.log, cls.witness, cls.stranger = (_mldsa_signer() for _ in range(3))
+        cls.log, cls.witness, cls.stranger, cls.third = (_mldsa_signer() for _ in range(4))
         cls.body = b"%PDF-1.7 a notional report\n"
 
     @staticmethod
@@ -1435,27 +1438,29 @@ class SignedDocumentLongTermValidation(unittest.TestCase):
         out["public_key_hex"] = pk.hex()
         return out
 
-    def document(self, on_behalf_of=None, signer=None):
+    def document(self, on_behalf_of=None, signer=None, signed_at=SIGNED):
         return self.seal({"format": V._SIGNED_DOCUMENT_FORMAT,
                           "document": {"name": "report.pdf", "digest_algorithm": "SHA3-256",
                                        "digest_hex": hashlib.sha3_256(self.body).hexdigest()},
                           "signer": signer or {"agency_id": 1, "name": "Notional Authority"},
-                          "on_behalf_of": on_behalf_of, "purpose": "approval", "signed_at": self.SIGNED},
+                          "on_behalf_of": on_behalf_of, "purpose": "approval", "signed_at": signed_at},
                          V._signed_document_canonical, self.signer)
 
-    def timestamp(self, doc, key=None, digest_hex=None, authority="Notional Time Authority"):
+    def timestamp(self, doc, key=None, digest_hex=None, authority="Notional Time Authority", at=None):
         return self.seal({"format": V._TIMESTAMP_FORMAT, "authority": authority,
                           "digest_hex": digest_hex or hashlib.sha3_256(V.document_signature_material(doc)).hexdigest(),
-                          "digest_algorithm": "SHA3-256", "nonce": "n-1", "issued_at": self.STAMPED},
+                          "digest_algorithm": "SHA3-256", "nonce": "n-1", "issued_at": self.STAMPED if at is None else at},
                          V._timestamp_canonical, key or self.stamper)
 
-    def manifest(self, status="active", expires="2026-06-01T00:00:00Z"):
+    def manifest(self, status="active", expires="2026-06-01T00:00:00Z", issued="2026-04-01T00:00:00Z", by=None):
+        """The signer's manifest, or one with the signer's name and key that `by` signed, listing its own key too."""
         return self.seal({"format": "polaris-federation-manifest/1",
                           "authority": {"agency_id": 1, "name": "Notional Authority"},
-                          "anchors": [{"public_key_hex": self.signer[1].hex(), "algorithm": "ML-DSA-65", "status": status}],
+                          "anchors": [{"public_key_hex": self.signer[1].hex(), "algorithm": "ML-DSA-65", "status": status}]
+                          + ([{"public_key_hex": by[1].hex(), "algorithm": "ML-DSA-65", "status": "active"}] if by else []),
                           "attestations": [], "epoch": None, "revocation": None,
-                          "issued_at": "2026-04-01T00:00:00Z", "expires_at": expires},
-                         V._manifest_canonical, self.signer)
+                          "issued_at": issued, "expires_at": expires},
+                         V._manifest_canonical, by or self.signer)
 
     def feed(self, leaves):
         return self.seal({"format": V._REVOCATION_FEED_FORMAT, "authority": {"agency_id": 1},
@@ -1496,14 +1501,17 @@ class SignedDocumentLongTermValidation(unittest.TestCase):
                             revocation_feed=kw.get("feed"), timestamps=kw.get("timestamps"))
 
     def decide(self, container, **kw):
-        kw.setdefault("timestamp_anchors", [self.stamper[1].hex(), self.second[1].hex()])
+        kw.setdefault("timestamp_anchors", [k[1].hex() for k in (self.stamper, self.second, self.third)])
         kw.setdefault("trusted_anchors", [self.signer[1].hex()])
         return V.verify_signed_document(container, now=self.NOW, **kw)
 
     def anchored(self, doc, head_key, witnessed=True):
-        """A container whose timestamp (the stamper's) carries an anchor: its inclusion proof in a
-        timestamp log whose head `head_key` signed, cosigned by the witness when `witnessed`."""
-        ts = self.timestamp(doc)
+        """A container whose timestamp (the stamper's) is in the log."""
+        return self.container(doc, timestamp=self.in_the_log(self.timestamp(doc), head_key, witnessed))
+
+    def in_the_log(self, ts, head_key, witnessed=True):
+        """The timestamp with an anchor: its inclusion proof in a timestamp log whose head `head_key`
+        signed, cosigned by the witness when `witnessed`."""
         h = V.timestamp_hash(ts)
         entries = [hashlib.sha3_256(b"other-%d" % i).hexdigest() for i in range(5)] + [h]
         idx = len(entries) - 1
@@ -1513,12 +1521,11 @@ class SignedDocumentLongTermValidation(unittest.TestCase):
         cosignatures = [self.seal({"format": "polaris-transparency-cosignature/1", "log_id": sth["log_id"],
                                    "tree_size": sth["tree_size"], "root_hash_hex": sth["root_hash_hex"]},
                                   V._cosignature_canonical, self.witness)] if witnessed else []
-        ts["anchor"] = {"log_id": V._TIMESTAMP_LOG_ID, "timestamp_hash": h,
-                        "proof": {"log_id": V._TIMESTAMP_LOG_ID, "index": idx, "tree_size": len(entries),
-                                  "entry_hex": h, "proof_hex": [p.hex() for p in V.inclusion_proof(idx, entries)],
-                                  "root_hash_hex": sth["root_hash_hex"]},
-                        "sth": sth, "cosignatures": cosignatures}
-        return self.container(doc, timestamp=ts)
+        return dict(ts, anchor={"log_id": V._TIMESTAMP_LOG_ID, "timestamp_hash": h,
+                                "proof": {"log_id": V._TIMESTAMP_LOG_ID, "index": idx, "tree_size": len(entries),
+                                          "entry_hex": h, "proof_hex": [p.hex() for p in V.inclusion_proof(idx, entries)],
+                                          "root_hash_hex": sth["root_hash_hex"]},
+                                "sth": sth, "cosignatures": cosignatures})
 
     #: The clause an anchored policy adds to the note when the relying party named no log key.
     NO_LOG_KEY = "no anchored timestamp under an anchored policy (no timestamp log key was named)"
@@ -1558,6 +1565,36 @@ class SignedDocumentLongTermValidation(unittest.TestCase):
             v = self.decide(container, **kw)
             self.assertIs(v["valid_long_term"], False, why)
             self.assertIn(why, v["note"] or "", why)
+
+    def test_a_manifest_that_another_key_signed_says_nothing_of_the_signer(self):
+        """Anyone can sign a manifest that lists its own key and the signer's as active."""
+        foreign = self.manifest(by=self.stranger)
+        self.assertIs(V.verify_manifest(foreign)["manifest_authentic"], True, "it is refused for whose it is")
+        for label, evidence in (("no list", {}), ("a list that has the signer's key active", self.with_list())):
+            with self.subTest(label):
+                v = self.decide(self.container(manifest=foreign), **evidence)
+                self.assertIs(v["valid_long_term"], False)
+                self.assertIs(v["ltv"]["signer_key_active_at_instant"], False)
+                self.assertIn("signer_key_active_at_instant", v["note"])
+                self.assertIs(self.decide(self.container(), **evidence)["valid_long_term"], True, "control: the signer's own manifest")
+
+    def test_an_altered_manifest_or_feed_and_a_manifest_that_retires_the_key_prove_nothing(self):
+        leaf = hashlib.sha3_256(b"TKN-NOTIONAL-1").hexdigest()
+        doc = self.document(on_behalf_of={"credential_hash": leaf, "holder": "notional"})
+        ended = dict(self.manifest(expires="2026-04-15T00:00:00Z"), expires_at="2026-06-01T00:00:00Z")
+        retired = {k: x for k, x in self.manifest(status="retired").items() if k not in ("signature_hex", "public_key_hex")}
+        retired["anchors"] = retired["anchors"] + [{"public_key_hex": self.second[1].hex(), "algorithm": "ML-DSA-65", "status": "active"}]
+        retired = self.seal(retired, V._manifest_canonical, self.signer)
+        listing = dict(self.feed([leaf]), revoked_leaves=[], revoked_count=0, revoked_root_hex=V.revoked_root([]))
+        for label, manifest, feed, why in (
+                ("the evidence as it was signed", self.manifest(), self.feed([]), None),
+                ("a manifest given a longer window", ended, self.feed([]), "signer_key_active_at_instant"),
+                ("a manifest with the signing key retired and another active", retired, self.feed([]), "signer_key_active_at_instant"),
+                ("a feed with the credential taken out", self.manifest(), listing, "no authentic, fresh revocation feed from the signer")):
+            with self.subTest(label):
+                v = self.decide(self.container(doc, manifest=manifest, feed=feed))
+                self.assertIs(v["valid_long_term"], why is None, v["note"])
+                self.assertIn(why or "", v["note"] or "")
 
     def test_a_quorum_counts_distinct_trusted_authorities(self):
         doc = self.document()
@@ -1682,8 +1719,8 @@ class SignedDocumentLongTermValidation(unittest.TestCase):
                 self.assertIs(v["valid_long_term"], valid, v["note"])
 
     #: The authorities as the evidence names them: the number is the signer's own.
-    SIGNER, TIME, TIME_2 = ({"agency_id": 1, "name": "Notional Authority"}, {"agency_id": 5, "name": "Notional Time Authority"},
-                            {"agency_id": 8, "name": "Second Time Authority"})
+    SIGNER, TIME, TIME_2, TIME_3 = ({"agency_id": 1, "name": "Notional Authority"}, {"agency_id": 5, "name": "Notional Time Authority"},
+                                    {"agency_id": 8, "name": "Second Time Authority"}, {"agency_id": 12, "name": "Third Time Authority"})
 
     @staticmethod
     def listed(authority):
@@ -1840,6 +1877,515 @@ class SignedDocumentLongTermValidation(unittest.TestCase):
                          ["active", "active"])
         self.assertIs(v["valid_long_term"], False)
         self.assertIn("no signer anchors were given", v["note"])
+
+    #: Instants after STAMPED. The signer's manifest holds until June: at MINUTES and WEEKS it does, at
+    #: LATE it does not. What a list says to happen "later", or not "yet", happens on 1 June too.
+    MINUTES, WEEKS, LATE = "2026-05-01T00:04:10Z", "2026-05-20T00:00:00Z", "2026-08-31T12:00:00Z"
+
+    #: What a verdict says of the document, whichever of its timestamps stands first.
+    OF_THE_DOCUMENT = ("instant", "independent_timestamps", "timestamp_anchored", "timestamp_witnessed", "signer_key_active_at_instant",
+                       "credential_unrevoked_at_instant", "signer_key_status_per_trust_list")
+
+    def stamp(self, doc, who, at=None, anchored=None, **kw):
+        """A timestamp by the "first", "further" or "third" authority, in the log and cosigned when asked."""
+        key, authority = {"first": (self.stamper, self.TIME), "further": (self.second, self.TIME_2),
+                          "third": (self.third, self.TIME_3)}[who]
+        ts = self.timestamp(doc, **{"key": key, "authority": authority, "at": at, **kw})
+        return self.in_the_log(ts, self.log, witnessed=anchored == "witnessed") if anchored else ts
+
+    def every_order(self, doc, stamps, manifest=None, feed=None, **kw):
+        """The verdict on `doc` under these timestamps, the same in each order of them, with what it
+        says of each timestamp in the order given here."""
+        verdicts = []
+        for order in itertools.permutations(range(len(stamps))):
+            first, *rest = (stamps[i] for i in order)
+            v = self.decide(self.container(doc, timestamp=first, timestamps=rest, manifest=manifest, feed=feed), **kw)
+            each = dict(zip(order, v["ltv"]["timestamps"]))
+            verdicts.append({"valid": v["valid_long_term"], "note": v["note"], **{k: v["ltv"][k] for k in self.OF_THE_DOCUMENT},
+                             "each": [each[i] for i in range(len(stamps))]})
+            self.assertEqual(verdicts[-1], verdicts[0], "the order of the timestamps decides nothing: %s" % (order,))
+        return verdicts[0]
+
+    def judged(self, v, valid, instant, count, counted, *reasons):
+        """The verdict, the instant it was made at, how many authorities stand behind it, which of the
+        timestamps count, and what the note says when it is not valid."""
+        self.assertEqual((v["valid"], v["instant"], v["independent_timestamps"]), (valid, instant, count), v["note"])
+        self.assertEqual([t["qualifies"] for t in v["each"]], counted)
+        self.assertEqual([t["note"] is None for t in v["each"]], counted, "a timestamp that does not count says why")
+        if valid:
+            self.assertIsNone(v["note"])
+        for reason in reasons:
+            self.assertIn(reason, v["note"])
+
+    #: The two policies that outlive the theft of one timestamp authority's key.
+    def a_quorum(self, size=2):
+        return {"timestamp_quorum": size}
+
+    def an_anchor(self):
+        return {"require_anchored": True, "trusted_witnesses": [self.witness[1].hex()], "timestamp_log_key": self.log[1].hex()}
+
+    def with_list(self, **words):
+        """A trust list from a trusted publisher, with the signer and two authorities active but for `words`."""
+        return {"trust_list": self.listing(*self.everyone(words)), "trusted_anchors": [self.publisher[1].hex()]}
+
+    def test_a_backdated_timestamp_beside_an_honest_later_one_shows_only_the_later_instant(self):
+        """One timestamp authority's key and the signer's are stolen: a timestamp dated STAMPED, and an
+        honest one of LATE that a quorum or an anchored policy needs. The document is shown to have
+        existed by LATE, so the signer's evidence is asked for LATE."""
+        doc = self.document()
+        back, honest = self.stamp(doc, "first"), self.stamp(doc, "further", self.LATE, anchored="witnessed")
+        stolen = self.with_list(signer="compromised later", first="compromised later")
+        for label, evidence, reason in (("no list", {}, "signer_key_active_at_instant"),
+                                        ("a list with both keys as stolen", stolen, "signer key not active at the instant per the trust list")):
+            for policy, asked, alone in (("a quorum", self.a_quorum(), "timestamp quorum not met (1 of 2"),
+                                         ("an anchor", self.an_anchor(), "no anchored timestamp under an anchored policy")):
+                with self.subTest(label, policy=policy):
+                    self.judged(self.every_order(doc, [back], **asked, **evidence), False, self.STAMPED, 1, [True], alone)
+                    v = self.every_order(doc, [back, honest], **asked, **evidence)
+                    self.judged(v, False, self.LATE, 2, [True, True], reason, self.LATE)
+                    self.judged(self.every_order(doc, [honest], **self.an_anchor(), **evidence), False, self.LATE, 1, [True], reason)
+        # The signer's key signs the manifest too, so a thief has one of any day, and the relying party has
+        # the key among its own anchors. The list refuses the document, and nothing else does.
+        of_that_day = self.manifest(expires="2026-12-01T00:00:00Z")
+        anchors = {"trusted_anchors": [self.signer[1].hex(), self.publisher[1].hex()]}
+        for policy in (self.a_quorum(), self.an_anchor()):
+            with self.subTest("a manifest that holds at the honest instant", policy=sorted(policy)):
+                v = self.every_order(doc, [back, honest], manifest=of_that_day, **{**policy, **stolen, **anchors})
+                self.judged(v, False, self.LATE, 2, [True, True])
+                self.assertEqual(v["note"], "long-term validation failed: the timestamps this policy asks for are complete only at %s, the "
+                                            "instant judged, signer key not active at the instant per the trust list" % self.LATE)
+                v = self.every_order(doc, [back, honest], manifest=of_that_day, **{**policy, **self.with_list(first="compromised later"), **anchors})
+                self.judged(v, True, self.LATE, 2, [True, True])
+
+    def test_the_verdict_names_the_earliest_instant_that_the_policy_and_the_evidence_allow(self):
+        doc = self.document()
+        first, soon, late = self.stamp(doc, "first"), self.stamp(doc, "further", self.MINUTES), self.stamp(doc, "further", self.LATE)
+        third, listed = self.stamp(doc, "third", self.WEEKS), self.with_list()
+        soon_anchored = self.stamp(doc, "further", self.MINUTES, anchored="witnessed")
+        for label, stamps, asked, instant, count, counted in (
+                ("one authority is enough", [first, late], {}, self.STAMPED, 1, [True, False]),
+                ("one instant in two spellings", [first, self.stamp(doc, "further", "2026-05-01T02:00:10+02:00")], {}, self.STAMPED, 2, [True, True]),
+                ("two authorities within minutes", [first, soon], self.a_quorum(), self.MINUTES, 2, [True, True]),
+                ("two of three", [first, soon, third], self.a_quorum(), self.MINUTES, 2, [True, True, False]),
+                ("three of three", [first, soon, third], self.a_quorum(3), self.WEEKS, 3, [True, True, True]),
+                ("a second one much later, the list covers it", [first, late], {**self.a_quorum(), **listed}, self.LATE, 2, [True, True]),
+                ("the anchored one minutes later", [first, soon_anchored], self.an_anchor(), self.MINUTES, 2, [True, True]),
+                ("the anchored one first", [self.stamp(doc, "first", anchored="witnessed"), late], self.an_anchor(), self.STAMPED, 1, [True, False]),
+                ("anchored under a head nobody witnessed, a witnessed one minutes later", [self.stamp(doc, "first", anchored="unwitnessed"), soon_anchored],
+                 self.an_anchor(), self.MINUTES, 2, [True, True]),
+                ("the anchored one much later, the list covers it", [first, self.stamp(doc, "further", self.LATE, anchored="witnessed")],
+                 {**self.an_anchor(), **listed}, self.LATE, 2, [True, True])):
+            with self.subTest(label):
+                self.judged(self.every_order(doc, stamps, **asked), True, instant, count, counted)
+
+    def test_a_later_timestamp_needs_evidence_of_the_signer_for_its_own_instant(self):
+        """With no list only the manifest speaks for the signer's key, and only within its window. The
+        list speaks for every instant, and the manifest then has to hold at a timestamp that counts."""
+        doc = self.document()
+        first, late = self.stamp(doc, "first"), self.stamp(doc, "further", self.LATE)
+        two = self.a_quorum()
+        self.judged(self.every_order(doc, [first, late], **two), False, self.LATE, 2, [True, True], "signer_key_active_at_instant", self.LATE)
+        # A manifest that holds at LATE too speaks for it, and LATE is the instant the verdict names.
+        self.judged(self.every_order(doc, [first, late], manifest=self.manifest(expires="2026-12-01T00:00:00Z"), **two),
+                    True, self.LATE, 2, [True, True])
+        for word, says in (("active", "active"), ("retired later", "retired"), ("compromised later", "compromised")):
+            with self.subTest(signer=word):
+                v = self.every_order(doc, [first, late], **two, **self.with_list(signer=word))
+                self.assertEqual(v["signer_key_status_per_trust_list"], says)
+                self.judged(v, says == "active", self.LATE, 2, [True, True],
+                            *(() if says == "active" else ("signer key not active at the instant per the trust list",)))
+        ended = self.manifest(expires="2026-04-15T00:00:00Z")
+        self.judged(self.every_order(doc, [first, late], manifest=ended, **two, **self.with_list()), False, self.LATE, 2, [True, True],
+                    "signer_key_active_at_instant")
+        # A manifest of a later timestamp says nothing of an earlier one: the list has the key as retired by then.
+        summer, of_summer = self.stamp(doc, "further", "2026-07-01T00:00:00Z"), self.manifest(issued="2026-06-15T00:00:00Z", expires="2026-08-01T00:00:00Z")
+        v = self.every_order(doc, [first, summer], manifest=of_summer, **self.with_list(signer="retired later"))
+        self.judged(v, False, self.STAMPED, 1, [True, False], "signer_key_active_at_instant")
+        self.judged(self.every_order(doc, [first, summer], **self.with_list(signer="retired later")), True, self.STAMPED, 1, [True, False])
+        # The manifest holds at a timestamp nobody trusts, which is no instant of this document's.
+        self.judged(self.every_order(doc, [first, late], **self.with_list(), timestamp_anchors=[self.second[1].hex()]),
+                    False, self.LATE, 1, [False, True], "signer_key_active_at_instant")
+
+    def test_any_timestamp_at_which_the_evidence_holds_is_enough_for_one_authority(self):
+        """The evidence is not signed, so its order and what it leaves out are the word of whoever
+        hands it over. The verdict names the instant it was made at."""
+        doc = self.document()
+        first, late = self.stamp(doc, "first"), self.stamp(doc, "further", self.LATE)
+        v = self.every_order(doc, [first, late], **self.with_list(signer="not registered yet"))
+        self.judged(v, True, self.LATE, 2, [True, True])
+        self.judged(self.every_order(doc, [first], **self.with_list(signer="not registered yet")), False, self.STAMPED, 1, [True],
+                    "signer key not active at the instant per the trust list")
+        self_made = self.stamp(doc, "first", key=self.signer)
+        v = self.every_order(doc, [self_made, self.stamp(doc, "further", self.MINUTES)])
+        self.judged(v, True, self.MINUTES, 1, [False, True])
+
+    def test_each_timestamp_authority_is_judged_at_its_own_instant(self):
+        doc = self.document()
+        first = self.stamp(doc, "first")
+        for word, at, says in (("compromised later", self.WEEKS, "active"), ("compromised later", self.LATE, "compromised"),
+                               ("retired later", self.WEEKS, "active"), ("retired later", self.LATE, "retired"),
+                               ("not registered yet", self.WEEKS, None), ("not registered yet", self.LATE, "active"),
+                               ("compromised", self.WEEKS, "compromised"), ("unknown", self.WEEKS, "unknown")):
+            with self.subTest(word, at=at):
+                further = self.stamp(doc, "further", at)
+                v = self.every_order(doc, [first, further], **self.a_quorum(), **self.with_list(further=word))
+                self.assertEqual([t["key_status_per_trust_list"] for t in v["each"]], ["active", says])
+                self.assertEqual([t["instant"] for t in v["each"]], [self.STAMPED, at])
+                if says == "active":
+                    self.judged(v, True, at, 2, [True, True])
+                else:
+                    why = "timestamp authority key not active at its timestamp's instant per the trust list (%s)" % (says or "not listed then")
+                    self.judged(v, False, self.STAMPED, 1, [True, False], "timestamp quorum not met (1 of 2", why)
+                    self.assertEqual(v["each"][1]["note"], why)
+
+    def test_one_authority_is_one_voice_under_each_of_its_keys(self):
+        """A quorum of k holds when no k-1 authorities could have made all the timestamps: by key, and
+        with a list by the names the list gives each key."""
+        doc = self.document()
+        first, further = self.stamp(doc, "first"), self.stamp(doc, "further", self.MINUTES)
+        third, also = self.stamp(doc, "third", self.WEEKS), self.stamp(doc, "first", self.MINUTES, key=self.second)
+        time, time_2, time_3 = (self.listed(who) for who in (self.TIME, self.TIME_2, self.TIME_3))
+        signer = (self.signer, self.listed(self.SIGNER), "active")
+
+        def listing(*entries):
+            return {"trust_list": self.listing(signer, *entries), "trusted_anchors": [self.publisher[1].hex()]}
+
+        a, b, c = (self.stamper, time, "active"), (self.second, time_2, "active"), (self.third, time_3, "active")
+        for label, stamps, evidence, count in (
+                ("two timestamps under one key", [first, self.stamp(doc, "first", self.MINUTES)], {}, 1),
+                ("two keys, no list to say whose", [first, also], {}, 2),
+                ("two keys of one authority", [first, also], listing(a, (self.second, time, "active")), 1),
+                ("two keys of one authority, a second name in one timestamp", [first, further],
+                 listing(a, (self.second, time, "active")), 1),
+                ("a key that was the first authority's before", [first, further],
+                 listing(a, (self.second, time, "retired"), b), 1),
+                ("one key of two authorities", [first, self.stamp(doc, "further", self.MINUTES, key=self.stamper)],
+                 listing(a, (self.stamper, time_2, "active")), 1),
+                ("a key of two authorities beside a key of one of them", [first, further], listing(a, b, (self.second, time, "active")), 1),
+                ("a key of two authorities beside a key of each", [first, further, third],
+                 listing(a, b, (self.second, time_3, "active"), c), 2),
+                ("three keys, each shared by two of three authorities", [first, further, third],
+                 listing(a, (self.stamper, time_2, "active"), b, (self.second, time_3, "active"), c, (self.third, time, "active")), 2),
+                ("two keys whose entries name nobody", [first, further], listing((self.stamper, (5, None), "active"), (self.second, (8, ""), "active")), 1),
+                ("three authorities", [first, further, third], listing(a, b, c), 3)):
+            for quorum in (1, 2, 3):
+                with self.subTest(label, quorum=quorum):
+                    v = self.every_order(doc, stamps, **self.a_quorum(quorum), **evidence)
+                    self.assertIs(v["valid"], count >= quorum, v["note"])
+                    if count < quorum:
+                        self.assertIn("timestamp quorum not met (%d of %d independent authorities)" % (count, quorum), v["note"])
+
+    #: Whose the list says the two keys are, the signing key and the timestamp's, and whether the
+    #: timestamp is then independent of the signer. "own" is the signer's authority, "time" another.
+    WHOSE = (("another authority's key", ("own",), ("time",), True),
+             ("a second key of the signer's authority", ("own",), ("own",), False),
+             ("the same, numbered otherwise", ("own",), ("own, renumbered",), False),
+             ("a key the signer's authority shares with another", ("own",), ("time", "own"), False),
+             ("the signing key is another authority's too, and the timestamp is under a key of that one", ("own", "time"), ("time",), False),
+             ("the list has the signing key under another name than the document", ("time",), ("time",), False),
+             ("a name spelled otherwise", ("own",), ("own, spelled otherwise",), True),
+             ("two keys whose entries name nobody", ("nobody",), ("nobody either",), False))
+
+    def of_whose(self):
+        """WHOSE, with the list for each row; the first timestamp authority's key is always its own."""
+        number, name = self.listed(self.SIGNER)
+        who = {"own": (number, name), "own, renumbered": (31, name), "own, spelled otherwise": (number, name.lower()),
+               "time": self.listed(self.TIME_2), "nobody": (1, None), "nobody either": (8, "")}
+        for label, signs, stamps, independent in self.WHOSE:
+            entries = [(self.signer, who[w], "active") for w in signs] + [(self.second, who[w], "active") for w in stamps]
+            yield label, independent, {"trust_list": self.listing((self.stamper, self.listed(self.TIME), "active"), *entries),
+                                       "trusted_anchors": [self.publisher[1].hex()]}
+
+    #: Why such a timestamp does not count.
+    THE_SIGNER_S_OWN = "timestamp_independent: the trust list gives the key that made the timestamp to the signer's own authority"
+
+    def test_a_timestamp_under_any_key_of_the_signer_s_authority_is_the_signer_s_own(self):
+        """A signer can backdate its own timestamp, under each of its keys. Whose a key is the list says,
+        by name, and not the timestamp; with no list another key is another authority's."""
+        doc = self.document()
+        for says in (self.TIME_2, self.SIGNER):
+            ts = self.stamp(doc, "further", self.MINUTES, anchored="witnessed", authority=says)
+            for label, independent, evidence in self.of_whose():
+                for policy in ({}, self.an_anchor()):
+                    with self.subTest(label, says=says["name"], policy=sorted(policy)):
+                        v = self.every_order(doc, [ts], **policy, **evidence)
+                        self.judged(v, independent, self.MINUTES, int(independent), [independent],
+                                    *(() if independent else ("timestamp quorum not met (0 of 1", self.THE_SIGNER_S_OWN)))
+                        self.assertEqual((v["each"][0]["independent"], v["each"][0]["note"]),
+                                         (True, None) if independent else (False, self.THE_SIGNER_S_OWN))
+                        self.assertIs(self.decide(self.container(doc, timestamp=ts), **evidence)["ltv"]["timestamp_independent"], independent)
+            self.judged(self.every_order(doc, [ts]), True, self.MINUTES, 1, [True])
+
+    def test_the_signing_key_is_the_signer_s_own_whatever_a_list_says_of_it(self):
+        doc = self.document()
+        ts, why = self.stamp(doc, "further", key=self.signer), "timestamp_independent: the key that signed the document made the timestamp"
+        other = (self.stamper, self.listed(self.TIME), "active")
+        for label, evidence in (("no list", {}), ("a list that does not carry it", {"trust_list": self.listing(other)}),
+                                ("a list that gives it to another authority", {"trust_list": self.listing((self.signer, self.listed(self.TIME_2), "active"), other)})):
+            with self.subTest(label):
+                anchors = {"trusted_anchors": [self.signer[1].hex(), self.publisher[1].hex()], "timestamp_anchors": [self.signer[1].hex()]}
+                v = self.every_order(doc, [ts], **anchors, **evidence)
+                self.judged(v, False, self.STAMPED, 0, [False], why)
+                self.assertEqual((v["each"][0]["independent"], v["each"][0]["note"]), (False, why))
+
+    def test_the_signer_s_own_timestamp_is_no_voice_in_a_quorum_and_no_anchor(self):
+        doc = self.document()
+        other, own = self.stamp(doc, "first"), self.stamp(doc, "further", self.MINUTES, anchored="witnessed")
+        for policy in (self.a_quorum(), self.an_anchor()):
+            for label, independent, evidence in self.of_whose():
+                with self.subTest(label, policy=sorted(policy)):
+                    v = self.every_order(doc, [other, own], **policy, **evidence)
+                    if independent:
+                        self.judged(v, True, self.MINUTES, 2, [True, True])
+                    else:
+                        self.judged(v, False, self.STAMPED, 1, [True, False], self.THE_SIGNER_S_OWN)
+            self.judged(self.every_order(doc, [other, own], **policy), True, self.MINUTES, 2, [True, True])
+
+    def test_two_keys_that_one_authority_could_hold_are_one_voice(self):
+        """One key is Alpha's or Beta's and the other Beta's or Gamma's, so Beta could hold both. Where the
+        signing key has one of these names too, a key that shares it is the signer's own."""
+        doc = self.document()
+        stamps = [self.stamp(doc, "first"), self.stamp(doc, "further", self.MINUTES)]
+        alpha, beta, gamma = (2, "Alpha"), (3, "Beta"), (4, "Gamma")
+        self.judged(self.every_order(doc, stamps, **self.a_quorum()), True, self.MINUTES, 2, [True, True])
+        for label, signs, count, counted in (("the signer is none of them", self.listed(self.SIGNER), 1, [True, True]),
+                                             ("the signer is Alpha", alpha, 1, [False, True]),
+                                             ("the signer is Beta", beta, 0, [False, False]),
+                                             ("the signer is Gamma", gamma, 1, [True, False])):
+            with self.subTest(label):
+                tl = self.listing((self.signer, signs, "active"), (self.stamper, alpha, "active"), (self.stamper, beta, "active"),
+                                  (self.second, beta, "active"), (self.second, gamma, "active"))
+                for order in (stamps, stamps[::-1]):
+                    v = self.decide(self.container(doc, timestamp=order[0], timestamps=[order[1]]), trust_list=tl,
+                                    trusted_anchors=[self.publisher[1].hex()], **self.a_quorum())
+                    self.assertIs(v["valid_long_term"], False)
+                    self.assertEqual(v["ltv"]["independent_timestamps"], count)
+                    self.assertEqual({t["authority"]["name"]: t["qualifies"] for t in v["ltv"]["timestamps"]},
+                                     dict(zip((self.TIME["name"], self.TIME_2["name"]), counted)))
+                    self.assertIn("timestamp quorum not met (%d of 2" % count, v["note"])
+
+    def test_the_credential_must_be_unrevoked_at_the_instant_itself(self):
+        """The list speaks for keys and not for a credential, so the feed has to hold at the instant."""
+        leaf = hashlib.sha3_256(b"TKN-NOTIONAL-1").hexdigest()
+        doc = self.document(on_behalf_of={"credential_hash": leaf, "holder": "notional"})
+        first, soon, late = self.stamp(doc, "first"), self.stamp(doc, "further", self.MINUTES), self.stamp(doc, "further", self.LATE)
+        for label, evidence in (("no list", {}), ("a list", self.with_list())):
+            with self.subTest(label):
+                feed = self.feed(["aa" * 32])
+                self.judged(self.every_order(doc, [first, soon], feed=feed, **self.a_quorum(), **evidence), True, self.MINUTES, 2, [True, True])
+                self.judged(self.every_order(doc, [first, late], feed=feed, **evidence), True, self.STAMPED, 1, [True, False])
+                v = self.every_order(doc, [first, late], feed=feed, **self.a_quorum(), **evidence)
+                self.judged(v, False, self.LATE, 2, [True, True], "no authentic, fresh revocation feed from the signer at the instant")
+                self.assertIs(v["credential_unrevoked_at_instant"], False)
+
+    def test_a_timestamp_counts_only_for_what_it_shows_and_says_so(self):
+        doc = self.document()
+        first, untrusted = self.stamp(doc, "first"), "timestamp authority not trusted"
+        for label, bad, why in (
+                ("an instant that cannot be read", self.stamp(doc, "further", "yesterday"), "timestamp_authentic: issued_at is not a valid instant"),
+                ("an instant that is no text", self.stamp(doc, "further", at=0), "timestamp_authentic: issued_at is not a valid instant"),
+                ("another document's", self.stamp(doc, "further", digest_hex="00" * 32), "timestamp_binds: "),
+                ("made by the signing key", self.stamp(doc, "further", key=self.signer), "timestamp_independent: "),
+                ("from a stranger", self.stamp(doc, "further", key=self.stranger), untrusted),
+                ("altered", dict(self.stamp(doc, "further"), issued_at=self.MINUTES), "timestamp_authentic: timestamp signature is invalid")):
+            with self.subTest(label):
+                kw = {"timestamp_anchors": [k[1].hex() for k in (self.stamper, self.second, self.signer)]}
+                self.judged(self.every_order(doc, [first, bad], **kw), True, self.STAMPED, 1, [True, False])
+                v = self.every_order(doc, [first, bad], **self.a_quorum(), **kw)
+                self.judged(v, False, self.STAMPED, 1, [True, False], "timestamp quorum not met (1 of 2", why)
+                self.assertIn(why, v["each"][1]["note"])
+        v = self.every_order(doc, [first, self.stamp(doc, "further", self.LATE)])
+        self.assertEqual(v["each"][1]["note"], "later than the instant the document is judged at")
+
+    def test_a_timestamp_from_before_the_document_was_signed_counts_for_nothing(self):
+        """signed_at is under the document's signature, so it says of every timestamp alike whether it is
+        older than the document. Five minutes are for clocks that differ. The signer's evidence holds at
+        each of these instants, and the early timestamp is anchored under a witnessed head."""
+        doc = self.document()
+        honest, before = self.stamp(doc, "further", self.MINUTES), "the timestamp states an instant more than five minutes before the document's signed_at"
+        for at, counts in (("2026-04-30T23:55:00Z", True), ("2026-05-01T01:55:00+02:00", True), ("2026-04-30T23:55:00.000001Z", True),
+                           ("2026-04-30T23:54:59Z", False), ("2026-05-01T01:54:59+02:00", False), ("2026-04-30T23:54:59.999999Z", False),
+                           ("2026-04-02T00:00:00Z", False)):
+            early = self.stamp(doc, "first", at, anchored="witnessed")
+            for label, evidence in (("no list", {}), ("a list", self.with_list())):
+                with self.subTest(at=at, evidence=label):
+                    alone = self.every_order(doc, [early], **evidence)
+                    one = self.every_order(doc, [early, honest], **evidence)
+                    two = self.every_order(doc, [early, honest], **self.a_quorum(), **evidence)
+                    anchored = self.every_order(doc, [early, honest], **self.an_anchor(), **evidence)
+                    if counts:
+                        self.judged(alone, True, at, 1, [True])
+                        self.judged(one, True, at, 1, [True, False])
+                        self.judged(two, True, self.MINUTES, 2, [True, True])
+                        self.judged(anchored, True, at, 1, [True, False])
+                        continue
+                    self.judged(alone, False, at, 0, [False], before)
+                    self.judged(one, True, self.MINUTES, 1, [False, True])
+                    self.judged(two, False, self.MINUTES, 1, [False, True], "timestamp quorum not met (1 of 2", before)
+                    self.judged(anchored, False, self.MINUTES, 1, [False, True], "no anchored timestamp under an anchored policy", before)
+                    self.assertEqual({v["each"][0]["note"] for v in (alone, one, two, anchored)}, {before})
+
+    def test_a_signed_at_that_states_no_instant_is_not_compared(self):
+        """The format signs the member and does not ask for an instant in it, so without one the document
+        is authentic and its timestamps count as they do for any other."""
+        def judged_with(doc, valid):
+            v = self.decide(self.container(doc, timestamp=self.stamp(doc, "first", "2026-04-02T00:00:00Z")))
+            self.assertEqual((v["document_authentic"], v["valid_long_term"], v["ltv"]["timestamps"][0]["qualifies"]), (True, valid, valid), v["note"])
+
+        for signed_at in (None, "", "soon", 5, True, [], {}, "2026-02-31T00:00:00Z", " 2026-05-01T00:00:00Z", "2026-05-01T00:00:00+24:00"):
+            with self.subTest(signed_at=signed_at):
+                judged_with(self.document(signed_at=signed_at), True)
+        with self.subTest("no such member"):
+            judged_with({k: x for k, x in self.document(signed_at=None).items() if k != "signed_at"}, True)
+        for signed_at, valid in (("0001-01-01T00:00:00+23:59", True), ("9999-12-31T23:59:59-23:59", False)):
+            with self.subTest("an end of the calendar", signed_at=signed_at):
+                judged_with(self.document(signed_at=signed_at), valid)
+
+    def test_further_timestamps_that_are_no_list_and_a_missing_first_one(self):
+        doc = self.document()
+        good = self.container(doc, timestamp=self.stamp(doc, "first"))
+        for junk in (5, True, "x", {"a": 1}, [None, 7, "x", []], (), None):
+            with self.subTest(timestamps=junk):
+                v = self.decide(dict(good, ltv=dict(good["ltv"], timestamps=junk)))
+                self.assertIs(v["valid_long_term"], True, v["note"])
+                self.assertEqual(len(v["ltv"]["timestamps"]), 1)
+                v = self.decide(dict(good, ltv={"manifest": self.manifest(), "timestamps": junk}))
+                self.assertIs(v["valid_long_term"], False)
+                self.assertEqual((v["ltv"]["timestamps"], v["ltv"]["instant"]), ([], None))
+                self.assertIn("no timestamp in the evidence", v["note"])
+        v = self.decide(dict(good, ltv={"manifest": self.manifest(), "timestamps": [self.stamp(doc, "further", self.MINUTES)]}))
+        self.assertIs(v["valid_long_term"], True, v["note"])
+        self.assertEqual((v["ltv"]["instant"], v["ltv"]["timestamp_authentic"]), (self.MINUTES, False),
+                         "timestamp_authentic is about ltv.timestamp, which this container does not have")
+
+    def test_evidence_of_any_shape_gets_a_verdict(self):
+        """The evidence is not signed, so each node of it may hold anything. The two timestamps are of
+        two instants and the policy needs both, so none of them can be replaced and leave a valid verdict."""
+        leaf = hashlib.sha3_256(b"TKN-NOTIONAL-1").hexdigest()
+        doc = self.document(on_behalf_of={"credential_hash": leaf, "holder": "notional"})
+        genuine = self.container(doc, timestamp=self.stamp(doc, "first"), feed=self.feed(["aa" * 32]),
+                                 timestamps=[self.stamp(doc, "further", self.MINUTES, anchored="witnessed")])
+        kw = {**self.a_quorum(), **self.an_anchor(), **self.with_list()}
+        self.assertIs(self.decide(genuine, **kw)["valid_long_term"], True)
+
+        def nodes(v, path=()):
+            for k, x in v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, list) else ():
+                yield path + (k,)
+                yield from nodes(x, path + (k,))
+
+        asked = 0
+        for path in nodes(genuine["ltv"]):
+            for value in (None, True, 0, -1, 2 ** 70, 1.5, "", "x", "é", "2026-02-31T00:00:00Z", [], [None], [{}], {}, {"a": 1}):
+                changed = json.loads(json.dumps(genuine))
+                at = changed["ltv"]
+                for k in path[:-1]:
+                    at = at[k]
+                at[path[-1]] = value
+                v = self.decide(changed, **kw)
+                asked += 1
+                self.assertIsInstance(v["valid_long_term"], bool)
+                json.dumps(v)
+                if path[0] in ("timestamp", "timestamps") and len(path) < 3 and path != ("timestamp", "anchor"):
+                    self.assertIs(v["valid_long_term"], False, (path, value))
+        self.assertGreater(asked, 1000)
+
+    #: The oracle's timestamps: whose key, when, and whether anchored under a witnessed head. "again" is
+    #: a second key of the first authority and "shared" a key of the second and the third.
+    WORLD = (("first", STAMPED, False), ("first", LATE, True), ("further", MINUTES, False), ("further", LATE, False),
+             ("again", WEEKS, True), ("shared", WEEKS, False))
+
+    #: The oracle's two documents, by signed_at, and the first instant at which a timestamp of each counts.
+    #: The later one is signed five minutes after MINUTES, so STAMPED is too early for it.
+    COUNTS_FROM = {SIGNED: "2026-04-30T23:55:00Z", "2026-05-01T00:09:10Z": MINUTES}
+
+    def disagreements(self, only=slice(None)):
+        """Every choice of up to four of WORLD's timestamps in every order, a quorum of 1 to 3, an anchor
+        asked for or not, under each state of the keys: the verdict against the rule as WIRE-SPEC 3.12
+        words it. What the module says of one timestamp, anchor, manifest or list by itself is worked
+        out once and kept, so that all of them can be asked."""
+        def once(name):
+            real, kept = getattr(V, name), {}
+
+            def answer(obj, **kw):
+                key = id(obj), repr(sorted(kw.items()))
+                if key not in kept:
+                    kept[key] = obj, real(obj, **kw)
+                return kept[key][1]
+            return unittest.mock.patch.object(V, name, answer)
+
+        with once("verify_timestamp"), once("verify_timestamp_anchor"), once("verify_manifest"), once("verify_trust_list"):
+            return self.asked_and_found(only)
+
+    def asked_and_found(self, only):
+        manifest, june = self.manifest(), "2026-06-01T00:00:00Z"
+        docs = {signed_at: self.document(signed_at=signed_at) for signed_at in self.COUNTS_FROM}
+        keys = {"first": self.stamper, "further": self.second, "again": self.third, "shared": self.stranger}
+        owners = {"first": {self.TIME["name"]}, "further": {self.TIME_2["name"]}, "again": {self.TIME["name"]},
+                  "shared": {self.TIME_2["name"], self.TIME_3["name"]}}
+        numbers = {who["name"]: self.listed(who) for who in (self.TIME, self.TIME_2, self.TIME_3)}
+        stamps = {}
+        for (signed_at, doc), (who, at, anchored) in itertools.product(docs.items(), self.WORLD):
+            ts = self.timestamp(doc, key=keys[who], authority={"agency_id": 5, "name": sorted(owners[who])[0]}, at=at)
+            stamps[signed_at, (who, at, anchored)] = self.in_the_log(ts, self.log) if anchored else ts
+        own = self.SIGNER["name"]
+        numbers[own] = self.listed(self.SIGNER)
+        worlds = [("no list", None, (), {who: {who} for who in keys}, {"signer"}, self.SIGNED)]
+        for stolen, changed, signs in (((), {}, {own}), (("signer",), {}, {own}), (("first",), {}, {own}), (("signer", "first"), {}, {own}),
+                                       (("signer", "further"), {}, {own}), ((), {"again": {own}}, {own}),
+                                       (("first",), {"again": {own}}, {own, self.TIME_3["name"]})):
+            names = {**owners, **changed}
+            entries = [(self.signer, numbers[name], "compromised later" if "signer" in stolen else "active") for name in sorted(signs)]
+            entries += [(keys[who], numbers[name], "compromised later" if who in stolen else "active") for who in keys for name in sorted(names[who])]
+            worlds.append(("stolen in June: %s, the signer's: %s" % (stolen, sorted(signs)), self.listing(*entries), stolen, names, signs, self.SIGNED))
+        # The later document: with no list, with nothing stolen, and with the signer's key and one authority's stolen.
+        worlds += [world[:-1] + (max(docs),) for world in (worlds[0], worlds[1], worlds[4])]
+        found, asked = [], 0
+        for label, tl, stolen, names, signs, signed_at in worlds[only]:
+            everybody = sorted(set().union(*names.values()))
+            label, doc, since = "%s, signed at %s" % (label, signed_at), docs[signed_at], self.COUNTS_FROM[signed_at]
+
+            def rule(chosen, quorum, anchor):
+                counted = [s for s in chosen if s[1] >= since and (s[0] not in stolen or s[1] < june) and names[s[0]].isdisjoint(signs)]
+                for instant in sorted({at for _who, at, _anchored in counted}):
+                    made = [s for s in counted if s[1] <= instant]
+                    signer_known = (any(at < june for _who, at, _anchored in made) and not ("signer" in stolen and instant >= june)
+                                    if tl else instant < june)
+                    if signer_known and (not anchor or any(s[2] for s in made)) and all(
+                            any(names[s[0]].isdisjoint(liars) for s in made) for liars in itertools.combinations(everybody, quorum - 1)):
+                        return True, instant
+                return False, None
+
+            valid = set()
+            for size in range(1, 5):
+                for chosen in itertools.permutations(self.WORLD, size):
+                    container = self.container(doc, manifest=manifest, timestamp=stamps[signed_at, chosen[0]],
+                                               timestamps=[stamps[signed_at, s] for s in chosen[1:]])
+                    for quorum, anchor in itertools.product((1, 2, 3), (False, True)):
+                        v = self.decide(container, trust_list=tl, trusted_anchors=[self.publisher[1].hex() if tl else self.signer[1].hex()],
+                                        timestamp_anchors=[k[1].hex() for k in keys.values()], timestamp_quorum=quorum,
+                                        **(self.an_anchor() if anchor else {}))
+                        asked += 1
+                        said = (v["valid_long_term"], v["ltv"]["instant"] if v["valid_long_term"] else None)
+                        if said != rule(chosen, quorum, anchor):
+                            found.append((label, chosen, quorum, anchor, said))
+                        if said[0]:
+                            valid.add((frozenset(chosen), quorum, anchor))
+                        elif any((frozenset(chosen) - {s}, quorum, anchor) in valid for s in chosen):
+                            found.append((label, chosen, quorum, anchor, "one timestamp more undid a valid verdict"))
+        return asked, found
+
+    def test_every_order_and_choice_of_timestamps_agrees_with_the_rule(self):
+        with unittest.mock.patch.object(V, "_verify_liboqs", functools.lru_cache(maxsize=None)(V._verify_liboqs)), \
+                unittest.mock.patch.object(V, "_verify_cryptography", functools.lru_cache(maxsize=None)(V._verify_cryptography)):
+            asked, found = self.disagreements()
+            self.assertEqual((asked, found[:3]), (11 * 6 * (6 + 30 + 120 + 360), []))
+            # The control: with each key a voice of its own, the comparison finds the difference.
+            with unittest.mock.patch.object(V, "_fewest_authorities", len):
+                self.assertTrue(self.disagreements(only=slice(1, 2))[1])
+            # And with one second less than five minutes, and with a limit that none of them passes.
+            for seconds in (299, 10 ** 9):
+                with unittest.mock.patch.object(V, "_SIGNED_AT_TOLERANCE_SECONDS", seconds):
+                    self.assertTrue(self.disagreements(only=slice(8, 9))[1], seconds)
 
     def test_with_anchors_an_untrusted_signer_is_not_valid_long_term(self):
         """The container's manifest is the signer's own, so it says only that the key was active

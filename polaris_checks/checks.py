@@ -18838,7 +18838,10 @@ def check_timestamp_transparency(root: pathlib.Path) -> list[Finding]:
     verifier checks the anchor offline and, when the relying party names witnesses, requires
     the head cosigned; long-term validation takes an anchored policy, a quorum of independent
     authorities as the no-retention alternative, and the authority's key status per the trust
-    list. The default request retains nothing, and every surface says so."""
+    list. Each timestamp counts at its own instant: its authority's key is judged there, the
+    signer's evidence is asked for the instant by which the policy is met, and a later timestamp
+    does not count, nor does one from more than five minutes before the document's own signed_at.
+    The default request retains nothing, and every surface says so."""
     schema = _read(root, "polaris_sql/01_schema.sql")
     if "CREATE TABLE TimestampLog" not in schema or "chk_timestamp_log_hash" not in schema:
         return _fail("timestamp_transparency", "01_schema.sql must define the append-only TimestampLog of anchored-timestamp hashes")
@@ -18862,11 +18865,25 @@ def check_timestamp_transparency(root: pathlib.Path) -> list[Finding]:
                 '"timestamp_authority_key_status_per_trust_list"', '"independent_timestamps"', "timestamps=None"):
         if sym not in v:
             return _fail("timestamp_transparency", "scripts/polaris-verify.py must verify anchors, quorums and the authority's key status (%s missing)" % sym)
+    for sym, why in (('made = _parse_iso(ts.get("issued_at"))', "read each timestamp's own instant"),
+                     ('listed.used_by(ts.get("authority"), ts_key, made)', "judge each timestamp authority's key at that instant"),
+                     ("_fewest_authorities(frozenset(keys)) >= quorum", "count authorities toward the quorum, not keys"),
+                     ("if suffices(signer_evidence(e[0]))", "ask the signer's evidence for the instant by which the policy is met"),
+                     ("if made > when:", "leave out a timestamp later than the instant it decides at"),
+                     ("_SIGNED_AT_TOLERANCE_SECONDS = 300", "allow five minutes between the clocks of a signer and a timestamp authority"),
+                     ('signed_at = _parse_iso(doc.get("signed_at"))', "read the document's own signed_at"),
+                     ("(signed_at - made).total_seconds() > _SIGNED_AT_TOLERANCE_SECONDS", "compare each timestamp's instant with signed_at"),
+                     ("    if before_signing:\n        return ", "leave out a timestamp from before the document was signed")):
+        if sym not in v:
+            return _fail("timestamp_transparency", "long-term validation in polaris-verify must %s (%s missing)" % (why, sym))
+    if "def test_every_order_and_choice_of_timestamps_agrees_with_the_rule" not in _read(root, "scripts/test_verify_refusals.py"):
+        return _fail("timestamp_transparency", "the package's tests must hold long-term validation to the rule on every order and choice of timestamps")
     for mod in _VERIFIER_FORBIDDEN_IMPORTS:
         if re.search(rf"^\s*(?:import|from)\s+{re.escape(mod)}\b", v, re.M):
             return _fail("timestamp_transparency", f"the offline verifier imports {mod!r}; it must stay standalone")
     drill = _read(root, "scripts/polaris-timestamp-transparency-drill.py")
-    for sym in ("AFTER THE THEFT", "SPLIT VIEW", "QUORUM", "the residual risk, stated"):
+    for sym in ("AFTER THE THEFT", "SPLIT VIEW", "QUORUM", "the residual risk, stated",
+                "STOLEN KEYS, A QUORUM", "STOLEN KEYS, AN ANCHOR", "AT ITS OWN INSTANT: a timestamp", "BEFORE THE SIGNING: a document"):
         if sym not in drill:
             return _fail("timestamp_transparency", "scripts/polaris-timestamp-transparency-drill.py must show the stolen-key forgery, the split view and the quorum (%s)" % sym)
     if "polaris-timestamp-transparency-drill.py" not in _read(root, ".github/workflows/ci.yml"):
@@ -18883,6 +18900,10 @@ def check_timestamp_transparency(root: pathlib.Path) -> list[Finding]:
     for sym in ("`anchor`", "polaris-timestamp-log", "quorum"):
         if sym not in spec:
             return _fail("timestamp_transparency", "the wire spec must specify the anchor, the timestamp log and the quorum rule (%s)" % sym)
+    if "The verdict names the earliest such T" not in " ".join(spec.split()):
+        return _fail("timestamp_transparency", "the wire spec must say at which instant several timestamps are judged (section 3.12)")
+    if "more than five minutes before the document's own `signed_at` MUST NOT count" not in " ".join(spec.split()):
+        return _fail("timestamp_transparency", "the wire spec must say that a timestamp from before the document's own signed_at does not count (section 3.12)")
     if not _read(root, "docs/design/timestamp-transparency.md"):
         return _fail("timestamp_transparency", "docs/design/timestamp-transparency.md must record the design and the retention trade-off")
     if "unless the caller asks for an anchor" not in _read(root, "docs/design/timestamp-authority.md"):
@@ -18895,7 +18916,7 @@ def check_timestamp_transparency(root: pathlib.Path) -> list[Finding]:
                "an anchored timestamp (the caller's choice) is a leaf in an append-only, published timestamp log with stapled "
                "inclusion evidence the detached verifier checks offline, witnessed when the relying party names witnesses; "
                "long-term validation takes an anchored policy, a quorum of independent authorities, and the authority's key "
-               "status per the trust list; drilled under a stolen key, across two instances, and stated on every surface")
+               "status per the trust list, each timestamp at its own instant; drilled under a stolen key, across two instances, and stated on every surface")
 
 
 # What no check written in this repository can back, stated as a claim: an outside review or
@@ -19073,15 +19094,21 @@ def check_qr_resource_bounds(root: pathlib.Path) -> list[Finding]:
 def check_ltv_timestamp_trust(root: pathlib.Path) -> list[Finding]:
     """v9.334: long-term validation of a signed document trusts its TIME EVIDENCE only when the
     timestamp authority is one the verifier trusts (timestamp_anchors, distinct from the signer
-    anchors) and is distinct from the signing key. An authentic timestamp is not a trusted one
+    anchors) and is not the signer: another key than the signing key and, with a trust list, one the
+    list gives no name in common with it. An authentic timestamp is not a trusted one
     (anyone can sign one) and a signer's own timestamp is backdatable by whoever holds the key;
     without anchors the verdict reports the facts and claims nothing. The signing route can
     take its timestamp from another federated agency. Drilled: untrusted, self-issued, and
     anchorless evidence all fail to claim long-term validity."""
     v = _read(root, _VERIFIER_REL)
+    # Each timestamp is judged by itself: one counts only when _timestamp_fault finds nothing against it.
     for sym in ("timestamp_anchors=None", "verify_timestamp(ts, anchor_keys=timestamp_anchors)",
-                '"timestamp_authority_trusted"', '"timestamp_independent"',
-                'L["timestamp_authority_trusted"] is True and L["timestamp_independent"]'):
+                '"timestamp_authority_trusted"', '"timestamp_independent"', "def _timestamp_fault(",
+                'if entry["trusted"] is None:', 'if not entry["trusted"]:', 'if not entry["independent"]:',
+                "signers = listed.owners(signer_key)",
+                '"independent": bool(ts_key) and ts_key != signer_key and signers.isdisjoint(listed.owners(ts_key))',
+                'entry["note"] = _timestamp_fault(', 'entry["qualifies"] = entry["note"] is None',
+                'if entry["qualifies"]:\n            good.append('):
         if sym not in v:
             return _fail("ltv_timestamp_trust", "scripts/polaris-verify.py must require a trusted, independent timestamp authority for long-term validity (%s missing)" % sym)
     for mod in _VERIFIER_FORBIDDEN_IMPORTS:
@@ -19093,15 +19120,19 @@ def check_ltv_timestamp_trust(root: pathlib.Path) -> list[Finding]:
     for sym in ("SELF-issued timestamp", "does NOT trust", "without trusted timestamp-authority anchors"):
         if sym not in drill:
             return _fail("ltv_timestamp_trust", "the document-signing drill must prove untrusted, self-issued and anchorless time evidence claims nothing (%s)" % sym)
-    if "timestamp authority the verifier trusts" not in _read(root, "docs/reference/WIRE-SPEC.md"):
-        return _fail("ltv_timestamp_trust", "the wire spec must require a trusted, signer-independent timestamp authority for long-term validity")
+    spec = " ".join(_read(root, "docs/reference/WIRE-SPEC.md").split())
+    for sentence in ("timestamp authority the verifier trusts", "the list MUST give the two keys no `name` in common"):
+        if sentence not in spec:
+            return _fail("ltv_timestamp_trust", "the wire spec must require a trusted, signer-independent timestamp authority for long-term validity (%s)" % sentence)
+    if "THE SIGNER'S OWN TIMESTAMP" not in _read(root, "scripts/polaris-timestamp-transparency-drill.py"):
+        return _fail("ltv_timestamp_trust", "the timestamp-transparency drill must show that a timestamp under another key of the signer's authority is the signer's own")
     if "timestamp_anchors=" not in _read(root, "scripts/polaris-trust-lifecycle-drill.py"):
         return _fail("ltv_timestamp_trust", "the trust-lifecycle drill must decide long-term validity with trusted timestamp anchors (its documents are timestamped by the publisher)")
     if "timestamp_anchors" not in _read(root, "docs/design/document-signing.md") or "timestamp_agency_id" not in _read(root, "docs/reference/API.md"):
         return _fail("ltv_timestamp_trust", "the design record and the API reference must describe the timestamp trust inputs")
     return _ok("ltv_timestamp_trust",
                "long-term validity of a signed document requires time evidence from a timestamp authority the verifier "
-               "trusts and that is distinct from the signer; authentic-but-untrusted, self-issued and anchorless "
+               "trusts and that is not the signer, by key and by the trust list's names; authentic-but-untrusted, self-issued and anchorless "
                "evidence claims nothing, drilled under real ML-DSA; the signing route can timestamp at another agency")
 
 

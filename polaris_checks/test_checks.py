@@ -15102,15 +15102,26 @@ def test_exchange_trust_directional_check_discriminates(tmp_path):
 def test_ltv_timestamp_trust_check_discriminates(tmp_path):
     # v9.334: long-term validity needs a trusted, independent timestamp authority.
     VER = ("import json\ndef verify_signed_document(doc, now=None, trusted_anchors=None, document_bytes=None, trust_list=None, timestamp_anchors=None):\n"
-           "    tv = verify_timestamp(ts, anchor_keys=timestamp_anchors)\n"
            "    L = {\"timestamp_authority_trusted\": None, \"timestamp_independent\": None}\n"
-           "    ok = L[\"timestamp_authority_trusted\"] is True and L[\"timestamp_independent\"]\n")
+           "    for ts in stamps:\n"
+           "        tv = verify_timestamp(ts, anchor_keys=timestamp_anchors)\n"
+           "        signers = listed.owners(signer_key)\n"
+           "        entry = {\"independent\": bool(ts_key) and ts_key != signer_key and signers.isdisjoint(listed.owners(ts_key))}\n"
+           "        entry[\"note\"] = _timestamp_fault(entry)\n"
+           "        entry[\"qualifies\"] = entry[\"note\"] is None\n"
+           "        if entry[\"qualifies\"]:\n"
+           "            good.append(entry)\n"
+           "def _timestamp_fault(entry):\n"
+           "    if entry[\"trusted\"] is None: return 'no anchors'\n"
+           "    if not entry[\"trusted\"]: return 'not trusted'\n"
+           "    if not entry[\"independent\"]: return 'the signer made it'\n")
     good = {
         'packages/polaris-verify/polaris_verify_cli/verifier.py': VER,
         'polaris_web/app.py': "tid = fields.get('timestamp_agency_id')\n",
         'scripts/polaris-document-signing-drill.py': "SELF-issued timestamp; does NOT trust; without trusted timestamp-authority anchors\n",
         'scripts/polaris-trust-lifecycle-drill.py': "V.verify_signed_document(doc, timestamp_anchors=TSA)\n",
-        'docs/reference/WIRE-SPEC.md': "MUST come from a timestamp authority the verifier trusts\n",
+        'scripts/polaris-timestamp-transparency-drill.py': "THE SIGNER'S OWN TIMESTAMP\n",
+        'docs/reference/WIRE-SPEC.md': "MUST come from a timestamp authority the verifier trusts; the list MUST give the two\nkeys no `name` in common\n",
         'docs/design/document-signing.md': "timestamp_anchors\n",
         'docs/reference/API.md': "timestamp_agency_id\n",
     }
@@ -15124,12 +15135,24 @@ def test_ltv_timestamp_trust_check_discriminates(tmp_path):
     assert first.level == "OK", "must PASS on the full fixture: " + first.message
     write({'packages/polaris-verify/polaris_verify_cli/verifier.py': VER.replace("verify_timestamp(ts, anchor_keys=timestamp_anchors)", "verify_timestamp(ts)")})
     assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL if the timestamp is verified without anchors"
-    write({'packages/polaris-verify/polaris_verify_cli/verifier.py': VER.replace(' and L["timestamp_independent"]', "")})
-    assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL if a self-issued timestamp counts"
+    for part, what in (('if not entry["independent"]', "a self-issued timestamp"), ('if not entry["trusted"]', "an untrusted timestamp"),
+                       ('if entry["trusted"] is None', "a timestamp nobody was named to trust"),
+                       (" and ts_key != signer_key", "a timestamp under the signing key"),
+                       (" and signers.isdisjoint(listed.owners(ts_key))", "a timestamp under another key of the signer's authority"),
+                       ("listed.owners(signer_key)", "a timestamp of the signer's authority by the signer's own word"),
+                       ('entry["qualifies"] = entry["note"] is None', "a timestamp with a fault"),
+                       ('        if entry["qualifies"]:\n', "every timestamp"), ('entry["note"] = _timestamp_fault(entry)', "a timestamp nobody judged")):
+        assert VER.count(part) == 1, part
+        write({'packages/polaris-verify/polaris_verify_cli/verifier.py': VER.replace(part, "        if True:\n" if part.endswith("\n") else "if False")})
+        assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL if %s counts" % what
     write({'scripts/polaris-document-signing-drill.py': "only the happy path\n"})
     assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the negative drill cases"
     write({'docs/reference/WIRE-SPEC.md': "any authentic timestamp\n"})
     assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the normative rule"
+    write({'docs/reference/WIRE-SPEC.md': "MUST come from a timestamp authority the verifier trusts\n"})
+    assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the rule on the signer's other keys"
+    write({'scripts/polaris-timestamp-transparency-drill.py': "only the happy path\n"})
+    assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the drill's row for them"
 
 
 def test_qr_resource_bounds_check_discriminates(tmp_path):
@@ -15467,7 +15490,15 @@ def test_timestamp_transparency_check_discriminates(tmp_path):
            "            'transparency_logs': [_LOG_ID, _RECEIPT_LOG_ID, _TIMESTAMP_LOG_ID],\n    if fields.get('anchor_timestamp') is True:\n")
     VER = ("def timestamp_hash(ts): pass\ndef verify_timestamp_anchor(ts, log_key=None, trusted_witnesses=None, threshold=1): pass\n"
            "def verify_signed_document(doc, timestamp_quorum=1, require_anchored=False): pass\n"
-           "L = {\"timestamp_authority_key_status_per_trust_list\": None, \"independent_timestamps\": 0}\ndef attach_ltv(doc, timestamps=None): pass\n")
+           "L = {\"timestamp_authority_key_status_per_trust_list\": None, \"independent_timestamps\": 0}\ndef attach_ltv(doc, timestamps=None): pass\n"
+           "made = _parse_iso(ts.get(\"issued_at\"))\nword = listed.used_by(ts.get(\"authority\"), ts_key, made)\n"
+           "met = _fewest_authorities(frozenset(keys)) >= quorum\ndecided = next((e for e in existed if suffices(signer_evidence(e[0]))), None)\n"
+           "if made > when: pass\n"
+           "_SIGNED_AT_TOLERANCE_SECONDS = 300\nsigned_at = _parse_iso(doc.get(\"signed_at\"))\n"
+           "before_signing = (signed_at - made).total_seconds() > _SIGNED_AT_TOLERANCE_SECONDS\n"
+           "def _timestamp_fault(entry, before_signing):\n    if before_signing:\n        return 'before'\n")
+    DRILL = ("AFTER THE THEFT; SPLIT VIEW; QUORUM; the residual risk, stated; STOLEN KEYS, A QUORUM; STOLEN KEYS, AN ANCHOR; "
+             "AT ITS OWN INSTANT: a timestamp; BEFORE THE SIGNING: a document\n")
     good = {
         'polaris_sql/01_schema.sql': "CREATE TABLE TimestampLog (chk_timestamp_log_hash)\n",
         'polaris_sql/06_triggers.sql': ("CREATE TRIGGER trg_timestamp_log_append_only\n"
@@ -15479,12 +15510,14 @@ def test_timestamp_transparency_check_discriminates(tmp_path):
         'polaris_sql/migrations/2026-09-09-007-timestamp-log.down.sql': "DROP TABLE IF EXISTS TimestampLog;\n",
         'polaris_web/app.py': APP,
         'packages/polaris-verify/polaris_verify_cli/verifier.py': VER,
-        'scripts/polaris-timestamp-transparency-drill.py': "AFTER THE THEFT; SPLIT VIEW; QUORUM; the residual risk, stated\n",
+        'scripts/polaris-timestamp-transparency-drill.py': DRILL,
+        'scripts/test_verify_refusals.py': "def test_every_order_and_choice_of_timestamps_agrees_with_the_rule(self): pass\n",
         '.github/workflows/ci.yml': "      - run: python scripts/polaris-timestamp-transparency-drill.py\n",
         'scripts/polaris-federation-instances-drill.py': '{"anchor": True}; V.verify_timestamp_anchor(x)\n',
         'polaris_web/test_app.py': "class TimestampLogTests: pass  retains nothing\n",
         'polaris_web/test_check_constraints.py': '"TimestampLog",\n',
-        'docs/reference/WIRE-SPEC.md': "`anchor` polaris-timestamp-log quorum\n",
+        'docs/reference/WIRE-SPEC.md': "`anchor` polaris-timestamp-log quorum. The verdict names\nthe earliest such T. One more than five minutes before the\n"
+                                       "document's own `signed_at` MUST NOT count\n",
         'docs/design/timestamp-transparency.md': "Timestamp transparency\n",
         'docs/design/timestamp-authority.md': "keeps no per-request record unless the caller asks for an anchor\n",
         'docs/PRODUCTION-READINESS.md': "one digest per anchored timestamp\n",
@@ -15511,6 +15544,28 @@ def test_timestamp_transparency_check_discriminates(tmp_path):
     assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL if the verifier cannot check an anchor"
     write({'scripts/polaris-timestamp-transparency-drill.py': "# happy path only\n"})
     assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL without the stolen-key drill"
+    # Each timestamp counts at its own instant: every part of that rule in the verifier, its test, its drill rows and its text.
+    verifier = 'packages/polaris-verify/polaris_verify_cli/verifier.py'
+    for rel, text, part, gone in (
+            (verifier, VER, 'made = _parse_iso(ts.get("issued_at"))', "made = instant"),
+            (verifier, VER, "ts_key, made)", "ts_key, instant)"),
+            (verifier, VER, "_fewest_authorities(frozenset(keys)) >= quorum", "len(keys) >= quorum"),
+            (verifier, VER, "suffices(signer_evidence(e[0]))", "suffices(signer_evidence(first))"),
+            (verifier, VER, "if made > when: pass", "# if made > when: pass"),
+            (verifier, VER, "SECONDS = 300", "SECONDS = 86400"),
+            (verifier, VER, 'signed_at = _parse_iso(doc.get("signed_at"))', "signed_at = made"),
+            (verifier, VER, "(signed_at - made).total_seconds() > ", "(made - signed_at).total_seconds() > "),
+            (verifier, VER, "    if before_signing:\n", "    if False:\n"),
+            ('scripts/test_verify_refusals.py', good['scripts/test_verify_refusals.py'], "every_order_and_choice", "one_order"),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "STOLEN KEYS, A QUORUM; ", ""),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "STOLEN KEYS, AN ANCHOR; ", ""),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "AT ITS OWN INSTANT: a timestamp", ""),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "BEFORE THE SIGNING: a document", ""),
+            ('docs/reference/WIRE-SPEC.md', good['docs/reference/WIRE-SPEC.md'], "the earliest such T", "an instant"),
+            ('docs/reference/WIRE-SPEC.md', good['docs/reference/WIRE-SPEC.md'], "MUST NOT count", "counts")):
+        assert text.count(part) == 1, part
+        write({rel: text.replace(part, gone)})
+        assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL without: " + part
     write({'docs/design/timestamp-authority.md': "keeps no per-request record\n"})
     assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL if the promise is not restated honestly"
 

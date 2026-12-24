@@ -255,9 +255,10 @@ append-only timestamp log only for an anchored request. A verifier that relies o
 MUST check that the proof is for this timestamp's hash, that the head is an authentic head of
 the timestamp log signed by the log key the relying party names, and that the proof reconstructs the head; a verifier
 that names trusted witnesses MUST also require the head cosigned by its threshold of them, since
-a stolen authority key can sign a fresh head over a fabricated log but cannot make a witness
-have cosigned that head at the claimed time. An unanchored timestamp is authentic evidence of
-the authority's signature and nothing more.
+a stolen key that signs the log's heads too can sign one over a fabricated log, and a witness
+cosigns only a head that extends the last one it accepted. For such a verifier a stolen key alone
+cannot anchor a timestamp: its hash has to be in the authority's own log. An unanchored timestamp
+is authentic evidence of the authority's signature and nothing more.
 
 ### 3.10 `polaris-registry/1`
 
@@ -311,34 +312,71 @@ Signed fields: format, document, signer, on_behalf_of, purpose, signed_at, algor
 
 `document.digest_hex` MUST be the lowercase SHA3-256 hex of the document bytes and
 `document.digest_algorithm` MUST be `SHA3-256`; the document itself never appears. A verifier
-MUST confirm the signature and, holding the document, MUST check the binding.
+MUST confirm the signature and, holding the document, MUST check the binding. The `signer`, in the
+statement and in a verdict, is the signer's own word, as a timestamp's `authority` is: which
+authority a key belongs to is for the trust list or the verifier's anchors to say.
 
 **Long-term validation.** The container MAY carry an unsigned `ltv` object of evidence fixed at
 the instant of signing: `timestamp` (section 3.9) over the *signature material* -- the
 canonical statement, a newline (0x0a), and the lowercase `signature_hex` -- so the timestamp
 proves the SIGNATURE existed at its instant; the signer's `manifest` (3.1), `epoch_checkpoint`
 (3.2) and `revocation_feed` (3.3) at that instant. A verifier deciding long-term validity MUST
-verify the timestamp and its binding to the signature material, MUST verify the manifest as of
-the timestamp's instant and require the signing key listed active in it, and, for a
-holder-authorized signature, MUST verify the feed as of that instant and require the
-credential hash absent from it. Validity is decided at the evidence's instant, never at
-verification time, which is what keeps a signature valid after its key is rotated or retired.
+verify the timestamp and its binding to the signature material, MUST verify the signer's manifest and
+require the signing key listed active in it, and, for a holder-authorized signature, MUST verify the
+signer's feed and require the credential hash absent from it, each as the rule for the instant T
+below says.
+Validity is decided at the evidence's instant, never at verification time, which is what keeps a
+signature valid after its key is rotated or retired.
 The time evidence MUST come from a timestamp authority the verifier trusts (a set of anchors
-distinct from the signer anchors) and MUST be signed by a key distinct from the signing key:
-an authentic timestamp is not a trusted one, since anyone can sign one, and a signer's own
-timestamp is backdatable by whoever holds the signing key, so it is convenience evidence only.
+distinct from the signer anchors) and MUST be independent of the signer: it MUST be signed by a key
+distinct from the signing key and, with a trust list (3.19), the list MUST give the two keys no
+`name` in common. An authentic timestamp is not a trusted one, since anyone can sign one, and a
+signer can backdate its own timestamp under any of its keys, so that is convenience evidence only: it
+counts neither as the timestamp asked for here, nor as the anchored one, nor toward a quorum.
 A verifier given no timestamp-authority anchors MUST report the facts and MUST NOT claim
-long-term validity. The container MAY carry further timestamps under `ltv.timestamps` (minor
-1.1); a verifier applying a quorum MUST count only timestamps that are authentic, bound,
-trusted and independent of the signer, one per distinct authority key. A verifier applying an
-anchored policy MUST require an anchored timestamp (3.9), witnessed when it names witnesses:
-that, or a quorum of independent authorities, is what survives a timestamp authority's key being
-stolen after the fact.
+long-term validity.
 
-With a trust list (3.19) the verifier MUST require the timestamp authority's key active at the
-instant, as the signer's. The list MUST be authentic, fresh, signed by one of the verifier's trusted
-anchors, and one whose every entry names its key readably. A list that was supplied and is not
-decides nothing: the verifier MUST NOT claim long-term validity, and the verdict says why.
+**The instant that decides.** The container MAY carry further timestamps under `ltv.timestamps`
+(minor 1.1). `ltv` is not signed, so a verifier MUST read those and `ltv.timestamp` alike, and their
+order decides nothing. A timestamp shows that the signature existed by the instant it states, and
+nothing of an earlier one. It counts only if it is authentic, bound, trusted and independent of the
+signer and, with a trust list, its authority's key was active at that same instant. A timestamp that
+states an instant more than five minutes before the document's own `signed_at` MUST NOT count: a
+signature is no older than the statement it signs, whoever holds only a timestamp authority's key
+cannot change that statement, and the five minutes are for clocks that differ. The format does not
+require an instant in `signed_at`; one that is absent or cannot be read as an instant (2.2) is not
+compared, and is no reason to refuse the document or its timestamps.
+
+With a quorum of k (1 when the verifier asks for none) the document is valid long term when one of the
+counted timestamps states an instant T such that
+
+- at least k different authorities have stamped the document no later than T;
+- under an anchored policy, one of those timestamps is anchored (3.9), and witnessed when the verifier
+  names witnesses;
+- the signer's evidence holds at T. The manifest MUST be within its window at T. With a trust list, the
+  list MUST give the signer's key as active at T, and the manifest MUST be within its window at T or at
+  the instant of an earlier counted timestamp. For a holder-authorized signature the feed MUST be
+  within its window at T, with a trust list or without: a list says nothing of a credential.
+
+The verdict names the earliest such T, which need not be the instant of `ltv.timestamp`. A quorum of
+independent authorities is what survives one timestamp authority's key being stolen after the fact:
+whatever instant a timestamp under that key states, T is no earlier than the others that the quorum
+needs. A stolen key alone cannot anchor a timestamp for a verifier that names witnesses, since its hash
+has to be in the authority's own log (3.9). The timestamps of a quorum are made together, within the
+windows of the manifest and the feed; one made after the manifest's window needs a trust list that gives
+the signer's key as active at its instant.
+
+Timestamps under one key are one authority's. With a trust list, two keys that the list gives one
+`name` are one authority's too, and a key that it gives several names is the key of any one of them: k
+different authorities have stamped the document when no k-1 of the names could account for all the
+counted timestamps. The entries that give no name (a non-empty string) count as one name, here and
+where the signer's keys are told from the others.
+
+With a trust list (3.19) the verifier MUST require the key of each counted timestamp active at the
+instant that timestamp states, and the signer's at T. The list MUST be authentic, fresh, signed by one
+of the verifier's trusted anchors, and one whose every entry names its key readably. A list that was
+supplied and is not decides nothing: the verifier MUST NOT claim long-term validity, and the verdict
+says why.
 
 It judges each key as the authority that signed with it uses it: the document's `signer`, the
 timestamp's `authority`. A compromise is a fact about the key, so a key that ANY entry of the list
@@ -349,8 +387,8 @@ for it. The `agency_id` does not decide it, because every instance numbers its a
 that one of those entries gives as retired at the instant, or that none of them carries then, MUST
 NOT be taken as active, whatever the entries of other authorities say and in whatever order they
 stand. Where no entry for the key has that name, or the evidence gives no name (a non-empty string),
-the list does not say whose use a retirement ended: the key is active only if an entry gives it as active at the instant
-and none gives it as retired.
+the list does not say whose use a retirement ended: the key is active only if an entry gives it as
+active at the instant and none gives it as retired.
 
 ### 3.13 `polaris-id-token/1`
 

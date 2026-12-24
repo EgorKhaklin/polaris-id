@@ -9,18 +9,30 @@ signature can tell it from a genuine one. This drill shows the layers under real
 
   1. an ANCHORED timestamp (its digest in the authority's append-only timestamp log, the head
      cosigned by an independent witness) verifies: authentic, included, witnessed;
-  2. after the key is stolen, a BACKDATED timestamp is authentic and trusted, so a verifier with
-     no anchoring policy still accepts it (the residual risk, stated); a verifier that requires an
-     anchor does not;
+  2. after the key is stolen, a BACKDATED timestamp of a document signed before the instant it states
+     is authentic and trusted, so a verifier with no anchoring policy still accepts it (the residual
+     risk, stated); a verifier that requires an anchor does not;
   3. the thief forges an anchor too (a fabricated log, a head signed under the stolen key): the
      inclusion proof is self-consistent, but no trusted witness cosigned that head, so a
      verifier that names witnesses refuses it, and the fake head against the witnessed one of
      the same size is a caught split view (equivocation);
   4. the trust list marks the key compromised from an instant: a forged timestamp dated after
-     it is refused by the authority-key rule alone; one dated before is caught only by the anchor;
+     it is refused by the authority-key rule alone; one dated before it, and after the document's
+     signing, is caught only by the anchor;
   5. a QUORUM of independent authorities is the no-retention alternative: two authorities pass
      `timestamp_quorum=2`, one does not, and two timestamps from the same authority count once;
-  6. hostile anchors do not crash the verifier.
+  6. each timestamp counts AT ITS OWN INSTANT: with the signer's key and one authority's stolen, a
+     backdated timestamp beside an honest one of yesterday shows the document to have existed by
+     yesterday. Under a quorum and under an anchored policy, in either order, a trust list that
+     records the theft refuses it: the signer's key was not active yesterday, whatever manifest the
+     thief signs. Without a list too it is judged at yesterday and never at the backdated instant:
+     with the manifest of the backdated day it is refused. Two honest ones minutes apart pass, and so
+     does a much later one when the list has the signer's key active then;
+  7. a timestamp under a second key of the SIGNER'S OWN authority, as the trust list names it, is the
+     signer's own: alone it shows nothing, and beside another authority's it is no second voice;
+  8. a timestamp dated more than five minutes BEFORE THE SIGNING counts for nothing: the document's
+     `signed_at` is under the signer's signature, so a stolen timestamp key does not move it;
+  9. hostile anchors do not crash the verifier.
 
 No database, no network. Needs liboqs + cryptography (real ML-DSA); exits 3 (skip) without them.
     python3 scripts/polaris-timestamp-transparency-drill.py
@@ -83,13 +95,18 @@ def main():
     SIGNER, TSA, TSA2, WITNESS, PUB = issuer("signer"), issuer("tsa"), issuer("tsa-2"), issuer("witness"), issuer("publisher")
     TSA_KEY, W_KEY = TSA["key_hex"], WITNESS["key_hex"]
 
+    def document(when):
+        return signed({"format": "polaris-signed-document/1",
+                       "document": {"digest_hex": hashlib.sha3_256(b"the deed").hexdigest(), "digest_algorithm": "SHA3-256", "media_type": None, "name": "deed"},
+                       "signer": {"agency_id": 2, "name": "Signer"}, "on_behalf_of": None, "purpose": "drill",
+                       "signed_at": _iso(when), "algorithm": "ML-DSA-65"}, V._signed_document_canonical, SIGNER)
+
+    def material(document):
+        return hashlib.sha3_256(V.document_signature_material(document)).hexdigest()
+
     # the document, signed by SIGNER long before the theft
-    doc = {"format": "polaris-signed-document/1",
-           "document": {"digest_hex": hashlib.sha3_256(b"the deed").hexdigest(), "digest_algorithm": "SHA3-256", "media_type": None, "name": "deed"},
-           "signer": {"agency_id": 2, "name": "Signer"}, "on_behalf_of": None, "purpose": "drill",
-           "signed_at": _iso(T_COMP - timedelta(days=200)), "algorithm": "ML-DSA-65"}
-    doc = signed(doc, V._signed_document_canonical, SIGNER)
-    material_digest = hashlib.sha3_256(V.document_signature_material(doc)).hexdigest()
+    doc = document(T_COMP - timedelta(days=200))
+    material_digest = material(doc)
 
     def manifest(when):
         m = {"format": "polaris-federation-manifest/1", "authority": {"agency_id": 2, "name": "Signer"},
@@ -152,14 +169,11 @@ def main():
         tl = {"format": "polaris-trust-list/1", "publisher": {"agency_id": 9, "name": "Publisher"}, "keys": keys,
               "issued_at": _iso(now - timedelta(hours=1)), "expires_at": _iso(now + timedelta(hours=23)), "algorithm": "ML-DSA-65"}
         return signed(tl, V._trust_list_canonical, PUB)
-    tl_after = trust_list([
-        {"agency_id": 9, "name": "Publisher", "public_key_hex": PUB["key_hex"], "algorithm": "ML-DSA-65", "status": "active",
-         "registered_at": _iso(now - timedelta(days=400)), "retired_at": None, "compromised_at": None},
-        {"agency_id": 2, "name": "Signer", "public_key_hex": SIGNER["key_hex"], "algorithm": "ML-DSA-65", "status": "active",
-         "registered_at": _iso(now - timedelta(days=400)), "retired_at": None, "compromised_at": None},
-        {"agency_id": 1, "name": "tsa", "public_key_hex": TSA_KEY, "algorithm": "ML-DSA-65", "status": "compromised",
-         "registered_at": _iso(now - timedelta(days=400)), "retired_at": None, "compromised_at": _iso(T_COMP)},
-    ])
+    def entry(number, name, who, stolen=False):
+        return {"agency_id": number, "name": name, "public_key_hex": who["key_hex"], "algorithm": "ML-DSA-65",
+                "status": "compromised" if stolen else "active", "registered_at": _iso(now - timedelta(days=400)),
+                "retired_at": None, "compromised_at": _iso(T_COMP) if stolen else None}
+    tl_after = trust_list([entry(9, "Publisher", PUB), entry(2, "Signer", SIGNER), entry(1, "tsa", TSA, stolen=True)])
     forged_after = timestamp(TSA, material_digest, T_COMP + timedelta(days=1), nonce="deed-after")
     doc_forged_after = V.attach_ltv(doc, timestamp=forged_after, manifest=manifest(T_COMP + timedelta(days=1)))
     # The list counts only from a publisher this verifier trusts; the signer is an anchor of its own.
@@ -175,6 +189,47 @@ def main():
 
     def ltv(d, **kw):
         return V.verify_signed_document(d, **{"trusted_anchors": [SIGNER["key_hex"]], **kw})
+
+    # 6. each timestamp at its own instant. The thief holds SIGNER's key and TSA's; TSA2 is honest and
+    #    says when it was asked. TSA2's log is genuine and its head is witnessed.
+    YESTERDAY, SOON = now - timedelta(days=1), T0 + timedelta(minutes=4)
+
+    def in_log(ts, when):
+        log = [hashlib.sha3_256(b"another").hexdigest(), V.timestamp_hash(ts)]
+        sth = head(log, TSA2, when)
+        return anchor(ts, log, sth, [cosign(sth, WITNESS)])
+
+    back = timestamp(TSA, material_digest, T0, nonce="back")
+    honest, honest_soon = (in_log(timestamp(TSA2, material_digest, when, nonce="honest"), when) for when in (YESTERDAY, SOON))
+    after_theft, before_theft = (timestamp(TSA, material_digest, when, nonce="tsa") for when in (YESTERDAY, T0))
+    # The signer's key is an anchor of the relying party's own, so where a list refuses the document it is
+    # for what the list says of the key at the instant, and not because nobody vouches for the signer.
+    lists = {word: dict(trust_list=trust_list([entry(9, "Publisher", PUB), entry(2, "Signer", SIGNER, stolen=word == "both stolen"),
+                                               entry(1, "tsa", TSA, stolen=True), entry(3, name, TSA2)]),
+                        trusted_anchors=[SIGNER["key_hex"], PUB["key_hex"]])
+             for word, name in (("both stolen", "tsa-2"), ("one stolen", "tsa-2"), ("one owner", "tsa"), ("the signer's", "Signer"))}
+    TWO = dict(timestamp_anchors=BOTH, timestamp_quorum=2)
+    ANCHORED = dict(timestamp_anchors=BOTH, require_anchored=True, trusted_witnesses=WIT, timestamp_log_key=TSA2["key_hex"])
+
+    def judged(first, *further, shown=T0, of=doc, **kw):
+        """(valid, the instant judged, authorities behind it) with the signer's manifest of the day `shown`."""
+        v = ltv(V.attach_ltv(of, timestamp=first, manifest=manifest(shown), timestamps=list(further)), **kw)
+        return v["valid_long_term"], v["ltv"]["instant"], v["ltv"]["independent_timestamps"]
+
+    def either_order(one, other, **kw):
+        """judged(), the same whichever timestamp comes first, or both answers."""
+        said = judged(one, other, **kw), judged(other, one, **kw)
+        return said[0] if said[0] == said[1] else said
+
+    def by_each_manifest(**kw):
+        """The thief's two choices: the manifest of the backdated day, and one signed for yesterday."""
+        return tuple(either_order(back, honest, shown=day, **kw) for day in (T0, YESTERDAY))
+
+    # 8. a document that the signer signed yesterday and says so, and one timestamp of it by `who` at `when`
+    doc_of_yesterday, LIMIT = document(YESTERDAY), YESTERDAY - timedelta(minutes=5)
+
+    def of_yesterday(who, when, shown):
+        return judged(timestamp(who, material(doc_of_yesterday), when), of=doc_of_yesterday, shown=shown, timestamp_anchors=BOTH, **lists["one stolen"])
 
     by_nobody = ltv(doc_anchored, require_anchored=True, trusted_witnesses=WIT, timestamp_log_key=TSA_KEY,
                     **{**per_list, "trusted_anchors": [SIGNER["key_hex"]]})
@@ -211,6 +266,34 @@ def main():
         ("... one authority does not meet a quorum of two", ltv(doc_one, timestamp_anchors=BOTH, timestamp_quorum=2)["valid_long_term"], False),
         ("... two timestamps from the SAME authority count once", ltv(doc_same_twice, timestamp_anchors=BOTH, timestamp_quorum=2)["ltv"]["independent_timestamps"], 1),
         ("... and a quorum of two also refuses the thief's lone backdated timestamp", ltv(doc_forged, timestamp_anchors=BOTH, timestamp_quorum=2)["valid_long_term"], False),
+        ("STOLEN KEYS, A QUORUM: beside a backdated timestamp an honest one says yesterday, and the list has the signer's key stolen by then: "
+         "refused with the manifest of the backdated day, and with one the thief signed yesterday",
+         by_each_manifest(**TWO, **lists["both stolen"]), ((False, _iso(YESTERDAY), 2),) * 2),
+        ("STOLEN KEYS, AN ANCHOR: the same when the honest timestamp is the anchored and witnessed one",
+         by_each_manifest(**ANCHORED, **lists["both stolen"]), ((False, _iso(YESTERDAY), 2),) * 2),
+        ("... control: the same evidence is valid at yesterday under a list that has the signer's key active, so the list's word decides (a quorum; an anchor)",
+         (by_each_manifest(**TWO, **lists["one stolen"]), by_each_manifest(**ANCHORED, **lists["one stolen"])), (((True, _iso(YESTERDAY), 2),) * 2,) * 2),
+        ("... without a list it is judged at yesterday too, not at the backdated instant: with the manifest of the backdated day, refused (a quorum; an anchor)",
+         (either_order(back, honest, **TWO), either_order(back, honest, **ANCHORED)), ((False, _iso(YESTERDAY), 2),) * 2),
+        ("... control: two honest timestamps minutes apart meet the quorum, and the anchored policy, at the later one",
+         (either_order(before_theft, honest_soon, **TWO), either_order(before_theft, honest_soon, **ANCHORED)), ((True, _iso(SOON), 2),) * 2),
+        ("... control: a second timestamp made much later counts when the list has the signer's key active then",
+         (either_order(before_theft, honest, **TWO, **lists["one stolen"]), either_order(before_theft, honest, **ANCHORED, **lists["one stolen"])),
+         ((True, _iso(YESTERDAY), 2),) * 2),
+        ("AT ITS OWN INSTANT: a timestamp dated after its authority's key was stolen does not count, one dated before does",
+         (either_order(after_theft, honest_soon, **TWO, **lists["one stolen"]), either_order(before_theft, honest_soon, **TWO, **lists["one stolen"])),
+         ((False, _iso(SOON), 1), (True, _iso(SOON), 2))),
+        ("... two keys the list gives one authority are one voice", either_order(before_theft, honest_soon, **TWO, **lists["one owner"]), (False, _iso(SOON), 1)),
+        ("THE SIGNER'S OWN TIMESTAMP: under a second key that the list gives to the signer's authority it shows nothing alone, and is no second voice",
+         (judged(honest_soon, timestamp_anchors=BOTH, **lists["the signer's"]), either_order(before_theft, honest_soon, **TWO, **lists["the signer's"])),
+         ((False, _iso(SOON), 0), (False, _iso(T0), 1))),
+        ("... control: the same timestamp counts, alone and as a second voice, when the list gives that key to another authority",
+         (judged(honest_soon, timestamp_anchors=BOTH, **lists["one stolen"]), either_order(before_theft, honest_soon, **TWO, **lists["one stolen"])),
+         ((True, _iso(SOON), 1), (True, _iso(SOON), 2))),
+        ("BEFORE THE SIGNING: a document signed yesterday, a timestamp under the stolen key dated long before, and one five minutes and a second before signed_at: "
+         "neither counts; one exactly five minutes before does",
+         (of_yesterday(TSA, T0, T0), of_yesterday(TSA2, LIMIT - timedelta(seconds=1), LIMIT - timedelta(hours=1)), of_yesterday(TSA2, LIMIT, LIMIT - timedelta(hours=1))),
+         ((False, _iso(T0), 0), (False, _iso(LIMIT - timedelta(seconds=1)), 0), (True, _iso(LIMIT), 1))),
         ("hostile anchors do not crash the verifier",
          (V.verify_timestamp_anchor("nope")["anchored"], V.verify_timestamp_anchor(dict(genuine, anchor={"proof": 1, "sth": []}))["anchored"],
           V.verify_timestamp_anchor(dict(genuine, anchor={"proof": {"index": "x"}, "sth": {}}))["anchored"],
@@ -227,8 +310,8 @@ def main():
         return 1
     print("\nOK: an ANCHORED timestamp survives its authority's key being stolen -- a backdated forgery has no witnessed "
           "inclusion evidence, a forged head is unwitnessed and a caught split view -- while the trust list refuses "
-          "forgeries dated after the compromise and a quorum of independent authorities is the no-retention alternative; "
-          "all under real ML-DSA-65.")
+          "forgeries dated after the compromise and a quorum of independent authorities is the no-retention alternative, "
+          "each timestamp counting at its own instant; all under real ML-DSA-65.")
     return 0
 
 

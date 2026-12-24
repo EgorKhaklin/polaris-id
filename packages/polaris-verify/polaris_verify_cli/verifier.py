@@ -1300,6 +1300,14 @@ class _ListedKeys:
             return None
         return _key_status_for(self._list, public_key_hex, authority, instant)
 
+    def owners(self, public_key_hex):
+        """Whose key this may be: the names its entries give it, "" for an entry that names nobody, or
+        the key itself when no usable list was given. Two keys with an owner in common may be in one hand."""
+        if self._list is None:
+            return frozenset({public_key_hex})
+        return frozenset(name if isinstance(name, str) else ""
+                         for name, _word in _listed_uses(self._list, public_key_hex, self._now))
+
     def voucher(self, manifest, att, signed):
         """The word for the authority that vouches: the less favorable of what the list says of the
         key that signed its manifest and, where the edge is signed, of the key that signed the edge.
@@ -2436,9 +2444,10 @@ def verify_timestamp_anchor(ts, log_key=None, trusted_witnesses=None, threshold=
     timestamp's hash, the head is an authentic head of that log signed by `log_key` (the log
     key the caller names; with none, nothing is anchored), and the proof reconstructs the head.
     With trusted_witnesses the head must also be cosigned by `threshold` distinct trusted
-    witnesses (`anchor.cosignatures`): a stolen authority key can sign a fresh head over a
-    fabricated log, but it cannot make a witness have cosigned that head at the claimed time.
-    Total on hostile input."""
+    witnesses (`anchor.cosignatures`): a stolen key that signs the log's heads too can sign one
+    over a fabricated log, and a witness cosigns only a head that extends the last one it
+    accepted. For a caller that names witnesses a stolen key alone cannot anchor a timestamp: its
+    hash has to be in the authority's own log. Total on hostile input."""
     v = {"anchored": False, "sth_authentic": False, "log_matches": None, "witnessed": None,
          "cosigner_count": 0, "timestamp_hash": None, "index": None, "tree_size": None, "note": None}
     if not isinstance(ts, dict):
@@ -3009,39 +3018,103 @@ def attach_ltv(doc, timestamp=None, manifest=None, epoch_checkpoint=None, revoca
     return out
 
 
+def _fewest_authorities(keys):
+    """How many different authorities a set of keys shows for certain, each key given as the set of its
+    owners: the fewest that could hold them all (WIRE-SPEC 3.12). An owner with a key of its own is one
+    of them; a key that is left has several owners, none of them counted yet, and any could hold it."""
+    certain = {owner for owners in keys if len(owners) == 1 for owner in owners}
+    left = frozenset(owners for owners in keys if not owners & certain)
+    if not left:
+        return len(certain)
+    one = min(left, key=lambda owners: (len(owners), sorted(owners)))
+    return len(certain) + 1 + min(_fewest_authorities(rest) for rest in {
+        frozenset(owners for owners in left if owner not in owners) for owner in one})
+
+
+#: How long before the document's own signed_at a timestamp may be and still count (WIRE-SPEC 3.12): the
+#: clocks of the signer and of a timestamp authority may differ by this much.
+_SIGNED_AT_TOLERANCE_SECONDS = 300
+
+
+def _timestamp_fault(entry, signature_note, listed, list_given, same_key, before_signing):
+    """Why a timestamp shows nothing, whatever instant is asked about, or None (WIRE-SPEC 3.12).
+    `same_key` says that the key which signed the document made it, and `before_signing` that its
+    instant is too long before the document's own signed_at."""
+    if not entry["authentic"]:
+        return "timestamp_authentic: %s" % (signature_note or "the timestamp is not authentic")
+    if not entry["binds"]:
+        return "timestamp_binds: the timestamp is not over this statement and signature"
+    if entry["trusted"] is None:
+        return "no trusted timestamp-authority anchors given"
+    if not entry["trusted"]:
+        return "timestamp authority not trusted"
+    if not entry["independent"]:
+        return "timestamp_independent: " + (
+            "the key that signed the document made the timestamp" if same_key else
+            "the trust list gives the key that made the timestamp to the signer's own authority")
+    if listed.problem is not None:
+        return listed.problem
+    if list_given and entry["key_status_per_trust_list"] != "active":
+        return ("timestamp authority key not active at its timestamp's instant per the trust list (%s)"
+                % (entry["key_status_per_trust_list"] or "not listed then"))
+    if before_signing:
+        return "the timestamp states an instant more than five minutes before the document's signed_at"
+    return None
+
+
+#: What the verdict says of a good timestamp made after the instant it judges the document at.
+_LATER_TIMESTAMP = "later than the instant the document is judged at"
+
+
 def verify_signed_document(doc, now=None, trusted_anchors=None, document_bytes=None, trust_list=None, timestamp_anchors=None,
                            require_anchored=False, trusted_witnesses=None, witness_threshold=1, timestamp_quorum=1,
                            timestamp_log_key=None):
     """Verify a signed document OFFLINE (P8.5): the signer's ML-DSA-65 signature over
     SHA3-256(canonical) (two witnesses); with trusted_anchors, signer trust; with
-    document_bytes, that the container binds them. Then LONG-TERM VALIDATION from the embedded
-    evidence: the timestamp is authentic and binds the statement AND signature (so the
-    signature existed at the timestamp's instant); the signer's manifest was authentic and
-    fresh AT THAT INSTANT and listed the signing key as active; and, for a holder-authorized
-    signature, the signer's revocation feed at that instant did not list the credential.
-    P8.5b (v9.341): `timestamp_quorum` demands that many DISTINCT trusted, independent authorities
-    among ltv.timestamp and ltv.timestamps; `require_anchored` demands an anchored timestamp
-    (inclusion evidence in the authority's append-only timestamp log), cosigned by
-    `witness_threshold` of `trusted_witnesses` when those are given, under a head signed by
-    `timestamp_log_key`, the log key the relying party names. It has no default: the timestamp's
-    own key is not the log's (the product signs a timestamp with the agency key and the log's head
-    with the instance key), so with no log key nothing is anchored. With a trust list the
-    timestamp authority's key must have been active at the instant, like the signer's, each as its
-    own authority uses it: a compromise counts whichever authority's entry records it, a retirement
-    only for the authority whose name the entry has, or any retirement when no entry has the name of
-    that authority (_key_status_for). The list must be authentic, fresh, signed by one of
-    `trusted_anchors`, and readable in every entry: any other says nothing of any key, so the document
-    is not valid long term, and `note` gives the reason. With no anchors its publisher is not judged
-    and its words are reported, as every other fact is, beside a valid_long_term of False.
-    `timestamp_anchors` (v9.334) names the timestamp authorities the verifier trusts, distinct
-    from the signer anchors: valid_long_term requires the timestamp trusted AND independent of
-    the signing key, so neither a stranger's timestamp nor a signer's own (backdatable) one counts.
-    valid_long_term is the conjunction: it holds even after the key is rotated or retired,
-    because it is decided at the instant the evidence fixes, not now. It also requires the
-    SIGNER trusted: its key among `trusted_anchors`, or active at the instant on a trust list
-    whose publisher is among them, so with no signer anchors it is False. The manifest in the
-    container is the signer's own, so without that a stranger's key with its own manifest and a
-    trusted authority's timestamp was valid long-term. No network."""
+    document_bytes, that the container binds them. `signer` is the signer's own word, as `authority`
+    is a timestamp's: whose key it is, the trust list or the anchors say. Then LONG-TERM VALIDATION
+    from the embedded evidence, decided at one instant and not now, so it holds after the key is
+    rotated or retired.
+
+    The evidence is not signed, and neither is the order of its timestamps, so ltv.timestamp and
+    ltv.timestamps are read alike. A timestamp shows that the signature existed by the instant it
+    states. It counts when it is authentic and binds the statement AND signature, when its key is
+    among `timestamp_anchors` (distinct from the signer anchors) and is not the signer's own, and,
+    with a trust list, when that key was active at that instant for the timestamp's authority. The
+    signer's own keys are the signing key and, with a trust list, each key that the list gives a name
+    it gives the signing key. One that states an instant more than five minutes before the document's
+    own `signed_at` does not count; a `signed_at` that is absent or states no instant is not compared.
+    The document is valid long term if at the instant T of one of the counted timestamps
+
+      * `timestamp_quorum` different authorities have stamped it, by T. Two keys are one authority's
+        when the trust list gives them a name in common, and with no list each key is one;
+      * with `require_anchored`, one of those timestamps is anchored (inclusion evidence in the
+        authority's append-only timestamp log), under a head signed by `timestamp_log_key` and, when
+        `trusted_witnesses` are given, cosigned by `witness_threshold` of them. The log key has no
+        default: the product signs a timestamp with the agency key and the log's head with the
+        instance key, so with none named nothing is anchored;
+      * the signer's key was active. The signer's manifest shows it within its window; with a trust
+        list the list has to show it at T, and the manifest at T or at a counted timestamp before it;
+      * for a holder-authorized signature, the signer's revocation feed held at T and did not list
+        the credential. A trust list says nothing of a credential;
+      * and the signer is trusted: its key among `trusted_anchors`, or active on a trust list one of
+        them publishes. The manifest is the signer's own word, so with no anchors nothing is valid.
+
+    `ltv.instant` is the earliest such T, which need not be the instant of ltv.timestamp, and
+    `independent_timestamps`, `timestamp_anchored`, `timestamp_witnessed` and the signer's fields are
+    about it. When there is none, it is the earliest instant by which the quorum and the anchor are
+    met, or the last timestamp's when they never are, and `note` gives the reasons. The fields named
+    timestamp_authentic, _binds, _authority_trusted, _independent and _authority_key_status are about
+    ltv.timestamp. `ltv.timestamps` has one entry for each timestamp, with its own `instant`, whether
+    it counted (`qualifies`) and, if not, why (`note`).
+
+    A trust list judges each key as its own authority uses it: a compromise counts whichever
+    authority's entry records it, a retirement only for the authority whose name the entry has, or any
+    retirement when no entry has the name of that authority (_key_status_for). The list must be
+    authentic, fresh, signed by one of `trusted_anchors`, and readable in every entry: any other says
+    nothing of any key, so the document is not valid long term, and `note` gives the reason. With no
+    anchors its publisher is not judged and its words are reported, as every other fact is, beside a
+    valid_long_term of False. No network."""
     if not isinstance(doc, dict):
         doc = {}
     d = doc.get("document") if isinstance(doc.get("document"), dict) else {}
@@ -3121,50 +3194,122 @@ def verify_signed_document(doc, now=None, trusted_anchors=None, document_bytes=N
         return v
     L = v["ltv"]
     L["present"] = True
-    ts = ltv.get("timestamp")
-    # v9.334: a cryptographically authentic timestamp is not yet TRUSTED time evidence. Anyone
-    # can mint an ML-DSA key and sign a timestamp, and a signer's own key (or a thief holding
-    # it) can backdate one; so long-term validity requires the timestamp authority to be one
-    # the verifier trusts (timestamp_anchors, distinct from the signer anchors) AND distinct
-    # from the signing key. Without anchors the verdict reports the facts and claims nothing.
-    tv = verify_timestamp(ts, anchor_keys=timestamp_anchors)
-    L["timestamp_authentic"] = bool(tv.get("timestamp_authentic"))
-    L["timestamp_binds"] = bool(timestamp_binds(ts, document_signature_material(doc)))
-    L["timestamp_authority_trusted"] = tv.get("issuer_trusted")
-    ts_key = _hex_text((ts.get("public_key_hex") if isinstance(ts, dict) else ""))
-    L["timestamp_independent"] = bool(ts_key) and ts_key != signer_key
-    L["instant"] = tv.get("issued_at")
-    try:
-        instant = _parse_iso(tv.get("issued_at"))
-    except Exception:
-        instant = None
-    manifest = ltv.get("manifest")
-    if instant is not None and isinstance(manifest, dict):
-        mv = verify_manifest(manifest, now=instant)
-        active = signer_key is not None and any(isinstance(a, dict) and _hex_text(a.get("public_key_hex")) == signer_key
-                     and _status_of(a) == "active" for a in mv.get("anchors") or [])
-        L["signer_key_active_at_instant"] = bool(mv.get("manifest_authentic") and mv.get("fresh")
-                                                 and _hex_text(manifest.get("public_key_hex")) == signer_key and active)
-    else:
-        L["signer_key_active_at_instant"] = False
-    obo = doc.get("on_behalf_of") if isinstance(doc.get("on_behalf_of"), dict) else None
-    revocation_why = None
-    if obo and obo.get("credential_hash"):
-        feed = ltv.get("revocation_feed")
-        if instant is not None and isinstance(feed, dict):
-            fv = verify_revocation_feed(feed, now=instant, issuer_key=signer_key)
-            feed_ok = bool(fv.get("feed_authentic") and fv.get("fresh") and fv.get("issuer_matches") is not False)
-            listed = is_revoked_leaf(feed, obo["credential_hash"])
-            L["credential_unrevoked_at_instant"] = feed_ok and not listed
-            revocation_why = ("credential revoked at the instant" if feed_ok and listed else
-                              "no authentic, fresh revocation feed from the signer at the instant")
-        else:
-            L["credential_unrevoked_at_instant"] = False
-            revocation_why = "no revocation feed at the instant for a holder-authorized signature"
-    # P8.7b: with a trust list the verifier trusts, the signer key's status AT THE INSTANT is
-    # decided independently of the signer's own manifest (which a compromised key could forge).
+    signer, material = doc.get("signer"), document_signature_material(doc)
     listed = _ListedKeys(trust_list, now, None, trusted_anchors)
-    L["signer_key_status_per_trust_list"] = listed.used_by(doc.get("signer"), signer_key, instant)
+    # Each timestamp by itself. A cryptographically authentic one is not yet TRUSTED time evidence:
+    # anyone can mint an ML-DSA key and sign a timestamp, and a signer's own key (or a thief holding
+    # it) can backdate one, so its authority is one the verifier trusts (timestamp_anchors, distinct
+    # from the signer anchors) and its key is not the signing key nor, where a trust list gives names,
+    # another key of the signer's authority. With a trust list that key was active, for the
+    # timestamp's authority, at the instant the timestamp itself states.
+    signers = listed.owners(signer_key)
+    try:
+        signed_at = _parse_iso(doc.get("signed_at"))
+    except Exception:
+        signed_at = None    # the format signs the member and asks for no instant in it: nothing to compare
+    first, further = ltv.get("timestamp"), ltv.get("timestamps")
+    L["timestamp_authentic"] = L["timestamp_binds"] = L["timestamp_independent"] = False
+    when = None    # the instant the document is judged at; ltv.timestamp's until a timestamp counts
+    good = []      # (its instant, the instant as stated, its key's owners, its entry), of each that counts
+    for ts in [first] + (list(further) if isinstance(further, (list, tuple)) else []):
+        if not isinstance(ts, dict):
+            continue
+        tv = verify_timestamp(ts, anchor_keys=timestamp_anchors)
+        ts_key = _hex_text(ts.get("public_key_hex"))
+        try:
+            made = _parse_iso(ts.get("issued_at"))
+        except Exception:
+            made = None       # and the timestamp is not authentic (verify_timestamp)
+        entry = {"authority": ts.get("authority"), "instant": ts.get("issued_at"),
+                 "authentic": bool(tv.get("timestamp_authentic")), "binds": bool(timestamp_binds(ts, material)),
+                 "trusted": tv.get("issuer_trusted"),
+                 "independent": bool(ts_key) and ts_key != signer_key and signers.isdisjoint(listed.owners(ts_key)),
+                 "anchored": None, "witnessed": None,
+                 "key_status_per_trust_list": listed.used_by(ts.get("authority"), ts_key, made)}
+        if isinstance(ts.get("anchor"), dict):
+            av = verify_timestamp_anchor(ts, log_key=timestamp_log_key, trusted_witnesses=trusted_witnesses,
+                                         threshold=witness_threshold)
+            entry["anchored"], entry["witnessed"] = bool(av.get("anchored")), av.get("witnessed")
+        # signed_at is under the document's signature, so a timestamp authority's key does not move it.
+        before_signing = (signed_at is not None and made is not None
+                          and (signed_at - made).total_seconds() > _SIGNED_AT_TOLERANCE_SECONDS)
+        entry["note"] = _timestamp_fault(entry, tv.get("note"), listed, trust_list is not None, ts_key == signer_key, before_signing)
+        entry["qualifies"] = entry["note"] is None
+        if entry["qualifies"]:
+            good.append((made, ts.get("issued_at"), listed.owners(ts_key), entry))
+        L["timestamps"].append(entry)
+        if ts is first:
+            L["instant"], when = entry["instant"], made
+            L["timestamp_authentic"], L["timestamp_binds"] = entry["authentic"], entry["binds"]
+            L["timestamp_authority_trusted"], L["timestamp_independent"] = entry["trusted"], entry["independent"]
+            L["timestamp_authority_key_status_per_trust_list"] = entry["key_status_per_trust_list"]
+    good.sort(key=lambda g: g[:2])
+    # The signer's evidence. Its signatures are checked once; what changes with the instant is
+    # whether the manifest and the feed hold then, and what the list says of the key.
+    manifest, feed = ltv.get("manifest"), ltv.get("revocation_feed")
+    obo = doc.get("on_behalf_of") if isinstance(doc.get("on_behalf_of"), dict) else {}
+    own_manifest = own_feed = revoked = False
+    if isinstance(manifest, dict):
+        mv = verify_manifest(manifest)
+        own_manifest = bool(mv.get("manifest_authentic") and signer_key is not None
+                            and _hex_text(manifest.get("public_key_hex")) == signer_key
+                            and any(isinstance(a, dict) and _hex_text(a.get("public_key_hex")) == signer_key
+                                    and _status_of(a) == "active" for a in mv.get("anchors") or []))
+    if obo.get("credential_hash") and isinstance(feed, dict):
+        fv = verify_revocation_feed(feed, issuer_key=signer_key)
+        own_feed = bool(fv.get("feed_authentic") and fv.get("issuer_matches") is not False)
+        revoked = is_revoked_leaf(feed, obo["credential_hash"])
+
+    def holds(signed, at):
+        window = {"fresh": False}
+        if at is not None:
+            _verify_window(signed, window, at, None)
+        return window["fresh"]
+
+    manifest_from = next((g[0] for g in good if own_manifest and holds(manifest, g[0])), None)
+
+    def signer_evidence(at):
+        """What the evidence shows of the signer at an instant, in the verdict's fields. A fact that
+        holds for a window is shown within it; the list alone can show the key active after it."""
+        word = listed.used_by(signer, signer_key, at)
+        return {"signer_key_status_per_trust_list": word,
+                "signer_key_active_at_instant": own_manifest and (
+                    holds(manifest, at) or (word == "active" and manifest_from is not None and manifest_from <= at)),
+                "credential_unrevoked_at_instant":
+                    (own_feed and holds(feed, at) and not revoked) if obo.get("credential_hash") else None}
+
+    def suffices(shown):
+        return (shown["signer_key_active_at_instant"] and shown["credential_unrevoked_at_instant"] is not False
+                and (trust_list is None or shown["signer_key_status_per_trust_list"] == "active"))
+
+    # A timestamp shows that the document existed by its instant and nothing of an earlier one, and up
+    # to quorum - 1 of the authorities may be lying. So the document is shown to have existed at the
+    # instant by which a whole quorum, and the anchored timestamp where one is asked for, have
+    # stamped it, and at each later one: the earliest of these at which the signer's evidence holds
+    # decides. No timestamp added to the container undoes that, and their order is no part of it.
+    quorum = max(1, int(timestamp_quorum or 1))
+    keys, anchored, existed = set(), not require_anchored, []
+    for made, stated, owners, entry in good:
+        keys.add(owners)
+        anchored = anchored or bool(entry["anchored"] and (trusted_witnesses is None or entry["witnessed"]))
+        if existed or (anchored and _fewest_authorities(frozenset(keys)) >= quorum):
+            existed.append((made, stated))
+    decided = next((e for e in existed if suffices(signer_evidence(e[0]))), None)
+    if good:
+        when, L["instant"] = decided or (existed[0] if existed else good[-1][:2])
+    L.update(signer_evidence(when))
+    keys = set()
+    L["timestamp_anchored"], L["timestamp_witnessed"] = False, None if trusted_witnesses is None else False
+    for made, _stated, owners, entry in good:
+        if made > when:
+            entry["qualifies"], entry["note"] = False, _LATER_TIMESTAMP
+            continue
+        keys.add(owners)
+        if entry["anchored"]:
+            L["timestamp_anchored"] = True
+            if trusted_witnesses is not None and entry["witnessed"]:
+                L["timestamp_witnessed"] = True
+    L["independent_timestamps"] = _fewest_authorities(frozenset(keys))
     listed_by_trusted_publisher = trusted_anchors is not None and L["signer_key_status_per_trust_list"] == "active"
     # A trust anchor set names who may sign. The signer's own manifest says only that the key
     # was active in ITS OWN view, so the signer must be one of the anchors, or be listed active
@@ -3172,70 +3317,15 @@ def verify_signed_document(doc, now=None, trusted_anchors=None, document_bytes=N
     # before this change, so a stranger's signature with a trusted authority's timestamp was
     # valid long-term.
     signer_trust_ok = v["signer_trusted"] is True or listed_by_trusted_publisher
-    # P8.5b (v9.341): every timestamp the container carries (ltv.timestamp, then ltv.timestamps)
-    # is judged the same way; those that are authentic, bound, trusted and independent of the
-    # signer count toward a QUORUM of distinct authorities. An anchored timestamp (inclusion
-    # evidence in the timestamp log, witnessed when the verifier names witnesses) is what
-    # survives the authority's key being stolen later. With a trust list, the authority's key
-    # must have been ACTIVE at the instant for that authority, exactly as the signer's must.
-    material = document_signature_material(doc)
-    quorum_keys = set()
-    for t in [ts] + [x for x in (ltv.get("timestamps") or []) if isinstance(x, dict)]:
-        if not isinstance(t, dict):
-            continue
-        tv_i = verify_timestamp(t, anchor_keys=timestamp_anchors)
-        t_key = _hex_text(t.get("public_key_hex"))
-        entry = {"authority": t.get("authority"), "authentic": bool(tv_i.get("timestamp_authentic")),
-                 "binds": bool(timestamp_binds(t, material)), "trusted": tv_i.get("issuer_trusted"),
-                 "independent": bool(t_key) and t_key != signer_key, "anchored": None, "witnessed": None,
-                 "key_status_per_trust_list": listed.used_by(t.get("authority"), t_key, instant)}
-        if isinstance(t.get("anchor"), dict):
-            av = verify_timestamp_anchor(t, log_key=timestamp_log_key, trusted_witnesses=trusted_witnesses,
-                                         threshold=witness_threshold)
-            entry["anchored"] = bool(av.get("anchored"))
-            entry["witnessed"] = av.get("witnessed")
-        qualifies = (entry["authentic"] and entry["binds"] and entry["trusted"] is True and entry["independent"]
-                     and (trust_list is None or entry["key_status_per_trust_list"] == "active"))
-        entry["qualifies"] = qualifies
-        if qualifies:
-            quorum_keys.add(t_key)
-            if entry["anchored"]:
-                L["timestamp_anchored"] = True
-                if trusted_witnesses is not None and entry["witnessed"]:
-                    L["timestamp_witnessed"] = True
-        L["timestamps"].append(entry)
-    L["independent_timestamps"] = len(quorum_keys)
-    if L["timestamp_anchored"] is None:
-        L["timestamp_anchored"] = False
-    if trusted_witnesses is not None and L["timestamp_witnessed"] is None:
-        L["timestamp_witnessed"] = False
-    if L["timestamps"]:
-        L["timestamp_authority_key_status_per_trust_list"] = L["timestamps"][0]["key_status_per_trust_list"]
-    quorum = max(1, int(timestamp_quorum or 1))
-    anchored_ok = (not require_anchored) or (L["timestamp_anchored"] and (trusted_witnesses is None or L["timestamp_witnessed"]))
-    v["valid_long_term"] = bool(v["document_authentic"] and L["timestamp_authentic"] and L["timestamp_binds"]
-                                and L["timestamp_authority_trusted"] is True and L["timestamp_independent"]
-                                and (trust_list is None or L["timestamp_authority_key_status_per_trust_list"] == "active")
-                                and L["independent_timestamps"] >= quorum and anchored_ok
-                                and L["signer_key_active_at_instant"]
-                                and L["credential_unrevoked_at_instant"] is not False
-                                and (trust_list is None or L["signer_key_status_per_trust_list"] == "active")
-                                and signer_trust_ok)
+    v["valid_long_term"] = decided is not None and signer_trust_ok
     if not v["valid_long_term"]:
         # One list, joined once: the note read "failed: , signer not trusted" when only the trust
         # gates failed, each clause carrying its own leading separator (before this change).
-        why = [k for k in ("timestamp_authentic", "timestamp_binds", "timestamp_independent",
-                           "signer_key_active_at_instant") if not L[k]]
-        if L["timestamp_authority_trusted"] is None:
-            why.append("no trusted timestamp-authority anchors given")
-        elif L["timestamp_authority_trusted"] is False:
-            why.append("timestamp authority not trusted")
-        if listed.problem is not None:
+        why = sorted({e["note"] for e in L["timestamps"]} - {None, _LATER_TIMESTAMP})
+        if not L["timestamps"]:
+            why.append("no timestamp in the evidence")
+        if listed.problem is not None and listed.problem not in why:
             why.append(listed.problem)
-        elif trust_list is not None:
-            why += ["%s key not active at the instant per the trust list" % whose for whose, status in (
-                ("signer", L["signer_key_status_per_trust_list"]),
-                ("timestamp authority", L["timestamp_authority_key_status_per_trust_list"])) if status != "active"]
         if L["independent_timestamps"] < quorum:
             why.append("timestamp quorum not met (%d of %d independent authorities)" % (L["independent_timestamps"], quorum))
         if require_anchored and not L["timestamp_anchored"]:
@@ -3243,8 +3333,19 @@ def verify_signed_document(doc, now=None, trusted_anchors=None, document_bytes=N
                        + ("" if timestamp_log_key is not None else " (no timestamp log key was named)"))
         elif require_anchored and trusted_witnesses is not None and not L["timestamp_witnessed"]:
             why.append("the anchor's head is not witnessed by a trusted witness")
+        if existed and existed[0][0] > good[0][0]:
+            why.append("the timestamps this policy asks for are complete only at %s, the instant judged" % L["instant"])
+        if not L["signer_key_active_at_instant"]:
+            why.append("signer_key_active_at_instant: the signer's manifest does not show its key active at the instant")
+        if trust_list is not None and listed.problem is None and L["signer_key_status_per_trust_list"] != "active":
+            why.append("signer key not active at the instant per the trust list")
         if L["credential_unrevoked_at_instant"] is False:
-            why.append(revocation_why)
+            if when is None or not isinstance(feed, dict):
+                why.append("no revocation feed at the instant for a holder-authorized signature")
+            elif own_feed and holds(feed, when):
+                why.append("credential revoked at the instant")
+            else:
+                why.append("no authentic, fresh revocation feed from the signer at the instant")
         if trusted_anchors is None:
             why.append("no signer anchors were given, so signer trust was not evaluated")
         elif not signer_trust_ok:
