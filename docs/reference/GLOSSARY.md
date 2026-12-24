@@ -108,8 +108,9 @@ UC-12 (Duress).
 
 **Verification context**: see Context.
 
-**Verification event**: a row in `VerificationEvent`. Recorded
-every time a token is verified.
+**Verification event**: a row in `VerificationEvent`. Written when an
+operator records a verification; a check through the API or offline
+writes none.
 
 ---
 

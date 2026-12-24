@@ -4489,6 +4489,120 @@ def check_c10_no_money_tables(root: pathlib.Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# MISSION.md, the six rules: 4 (no biometric database) and 5 (no field for religion, race or
+# ethnicity) are held by structural absence, as C10 is.
+# ---------------------------------------------------------------------------
+#: Matched anywhere in a name: no other word contains them.
+_PERSON_STEMS = ("biometr", "finger", "thumb", "faceprint", "voiceprint", "minutia", "religio", "ethnic")
+#: Matched only as a whole word of a name, because harmless words contain them: `trace_id`,
+#: `grace_until`, `interface`, `surface` and `invoice` are not hits.
+_PERSON_WORDS = frozenset({
+    "face", "faces", "facial", "iris", "retina", "palm", "voice", "gait", "dna", "template", "templates",
+    "photo", "photos", "photograph", "picture", "pictures", "portrait", "portraits", "selfie", "headshot", "mugshot",
+    "faith", "creed", "race", "races", "racial", "caste", "tribe", "tribal",
+})
+#: The columns that carry such a word and hold no body data: a kind, a date, a yes or no, a score, an
+#: operator's number, and a device's own fingerprint. Each is pinned to its type, so none can be
+#: widened into a place for a template.
+_PERSON_WORD_COLUMNS = {
+    "biometric_binding_type": "VARCHAR(20)", "biometric_enrolled_date": "TIMESTAMP",
+    "biometric_modality": "VARCHAR(16)", "biometric_quality": "NUMERIC(5,2)",
+    "biometric_liveness_passed": "BOOLEAN", "biometric_verified": "BOOLEAN",
+    "biometric_recorded_by": "INTEGER", "requires_biometric": "BOOLEAN",
+    "device_fingerprint": "VARCHAR(128)",
+}
+_SQL_NAME = r'(?:"?\w+"?\s*\.\s*)?"?(\w+)"?'
+_SQL_TYPE = r"(\w+(?:\s*\([^)]*\))?(?:\s*\[\s*\])?)"
+#: Two ways to make a stored table without naming its columns where _sql_fields reads them. A temporary
+#: table is not stored and may be made so.
+_SQL_UNREAD_COLUMNS = (r"\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?" + _SQL_NAME + r"(?:\s*\([^)]*\))?\s+AS\b",
+                       r"\bCREATE\s+TYPE\s+" + _SQL_NAME + r"\s+AS\s*\(")
+
+
+def _sql_plain(sql: str) -> str:
+    """The SQL without its comments, and without the marks inside a string that would end a table's body
+    early; a string's words stay, because a migration may run its DDL from a string."""
+    return re.sub(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/",
+                  lambda m: re.sub(r"[(),;]", " ", m.group(0)) if m.group(0)[0] == "'" else " ", sql, flags=re.S)
+
+
+def _sql_fields(sql: str) -> list[tuple[str, str, str]]:
+    """(table, column, type) for each table and column the SQL creates, adds, renames or retypes. A
+    table's own name comes with an empty column; a new name given by RENAME comes with an empty type.
+    Every ADD of one ALTER TABLE is read, not the first."""
+    sql = _sql_plain(sql)
+    out = []
+    for m in re.finditer(r"\bCREATE\s+(?:(?:GLOBAL|LOCAL|TEMP|TEMPORARY|UNLOGGED)\s+)*TABLE\s+"
+                         r"(?:IF\s+NOT\s+EXISTS\s+)?" + _SQL_NAME + r"\s*(\()?", sql, re.I):
+        out.append((m.group(1), "", ""))
+        if not m.group(2):
+            continue
+        depth, i = 1, m.end()
+        while i < len(sql) and depth:
+            depth += {"(": 1, ")": -1}.get(sql[i], 0)
+            i += 1
+        for item in _split_top_level(sql[m.end():i - 1]):
+            col = re.match(r'\s*"?(\w+)"?\s+' + _SQL_TYPE, item)
+            if col and col.group(1).lower() not in _C10_NOT_COLUMNS:
+                out.append((m.group(1), col.group(1), col.group(2)))
+    for m in re.finditer(r"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?" + _SQL_NAME + r"\s([^;]*)", sql, re.I):
+        table, body = m.groups()
+        for a in re.finditer(r'\bADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)"?\s+' + _SQL_TYPE, body, re.I):
+            if a.group(1).lower() not in _C10_NOT_COLUMNS:
+                out.append((table, a.group(1), a.group(2)))
+        for a in re.finditer(r'\bALTER\s+(?:COLUMN\s+)?"?(\w+)"?\s+(?:SET\s+DATA\s+)?TYPE\s+' + _SQL_TYPE, body, re.I):
+            out.append((table, a.group(1), a.group(2)))
+        for a in re.finditer(r'\bRENAME\s+(?:COLUMN\s+)?"?\w+"?\s+TO\s+"?(\w+)"?', body, re.I):
+            out.append((table, a.group(1), ""))
+        for a in re.finditer(r'\bRENAME\s+TO\s+"?(\w+)"?', body, re.I):
+            out.append((a.group(1), "", ""))
+    return out
+
+
+def _person_words(name: str) -> set:
+    split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
+    return (set(re.findall(r"[a-z]+", split)) & _PERSON_WORDS) | {s for s in _PERSON_STEMS if s in split}
+
+
+def check_no_biometric_religion_race_fields(root: pathlib.Path) -> list[Finding]:
+    """MISSION.md's rules 4 and 5 as structural absence: no table and no column, anywhere a database is
+    built from (the load files and the migrations), is named for a fingerprint, a face, an iris, a
+    template or a picture of a person, or for religion, race or ethnicity.
+
+    It reads names and types, not contents: what an operator writes into a reason or a note is the
+    authority's duty, which is how MISSION.md states it.
+    """
+    files = sorted((root / "polaris_sql").glob("*.sql")) + sorted((root / "polaris_sql" / "migrations").glob("*.up.sql"))
+    # Raw, not `_read_path`: _sql_plain strips the comments itself, telling them from strings.
+    texts = [(p, p.read_text(encoding="utf-8", errors="replace")) for p in files]
+    unread = sorted({"%s in %s" % (m.group(1), p.name) for p, text in texts for shape in _SQL_UNREAD_COLUMNS
+                     for m in re.finditer(shape, _sql_plain(text), re.I)})
+    if unread:
+        return _fail("no_person_fields", "made AS a query or as a composite type, whose columns this check does not read: "
+                     + ", ".join(unread[:8]) + ". Name the columns in a CREATE TABLE")
+    fields = [f for _, text in texts for f in _sql_fields(text)]
+    columns = {(t.lower(), c.lower()) for t, c, _ in fields if c}
+    if not columns:
+        return _fail("no_person_fields", "polaris_sql/ defines no columns at all; rules 4 and 5 have nothing to be true of")
+    found = set()
+    for table, col, typ in fields:
+        words = _person_words(col or table)
+        if not words:
+            continue
+        allowed = _PERSON_WORD_COLUMNS.get(col.lower())
+        if allowed is None or re.sub(r"\s+", "", typ).upper() != allowed:
+            found.add("%s (%s)" % (" ".join(filter(None, ("column %s.%s" % (table, col) if col else "table %s" % table,
+                                                            typ))), ", ".join(sorted(words))))
+    if found:
+        return _fail("no_person_fields", "the schema has a field MISSION.md's rules 4 and 5 refuse: "
+                     + "; ".join(sorted(found)[:8]) + ". A column that carries such a word and holds no body data is "
+                     "listed with its type in _PERSON_WORD_COLUMNS")
+    return _ok("no_person_fields", "none of the %d tables and %d columns the load files and the migrations define is a "
+               "field for a biometric template or a person's picture, or for religion, race or ethnicity "
+               "(MISSION.md, rules 4 and 5)" % (len({t.lower() for t, _, _ in fields}), len(columns)))
+
+
+# ---------------------------------------------------------------------------
 # Open redirect (CWE-601) — every post-login ?next= redirect routes through
 # one guard that rejects off-site targets, including the backslash trick that
 # browsers normalize to '//host'. The naive '//'-only guard must not survive.
@@ -33060,6 +33174,7 @@ CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_c8_atlas_caps,
     check_c9_concurrency_threading,
     check_c10_no_money_tables,
+    check_no_biometric_religion_race_fields,
     check_open_redirect_guard,
     check_cookie_secure_in_production,
     check_prod_app_password_synced,
