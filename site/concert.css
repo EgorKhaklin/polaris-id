@@ -1069,7 +1069,9 @@ html.js:not(.flat) .band-poster { visibility: hidden; }
            come to the end of its hold too early. */
         --sunk: var(--drop);
         height: calc(200svh + var(--sky) + var(--hold));
-        overflow: clip visible;
+        /* Not "clip visible": in a section cut off one way only, an iPhone sets what
+           stands still down on whole points, and the scene trembles as the page goes by. */
+        overflow: visible;
     }
     html.js.night #close .close-frame { margin-top: -108svh; }
     html.js.night #close :is(.assembly,.close-line) { pointer-events: none; }
