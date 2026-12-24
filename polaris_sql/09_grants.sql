@@ -310,6 +310,11 @@ BEGIN
     END IF;
 END$$;
 
+-- 2026-12-24. The role's rights change in one transaction. The grants on all tables and all functions are wider than
+-- what the role keeps, and a deploy runs this file on a database in use: until the COMMIT below, which stands after
+-- the last right taken back, every other session sees the rights as they were. Where a statement fails, they stay so.
+BEGIN;
+
 -- Grant CONNECT on the CURRENT database, not a hardcoded name. This file loads
 -- into whatever DB it runs against: 'polaris_test' in dev/CI, 'polaris' in the
 -- prod compose. Hardcoding 'polaris_test' made prod init ERROR ("database
@@ -325,6 +330,15 @@ GRANT USAGE ON SCHEMA public TO polaris_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO polaris_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO polaris_app;
+
+-- 2026-12-24. An authority is created without a key. The application role inserts the four columns of Agency the
+-- product writes when it creates one (operator_routes.py, polaris agency-create) and no other: agency_id comes
+-- from its sequence, and signing_public_key_hex is set on an authority that stands, by the owner or by an UPDATE
+-- that enforce_agency_key_registered (06_triggers.sql) holds to the key register. A column Agency gains later is
+-- the role's to insert only once it is named here. A REVOKE on the table takes its columns' grants too, so a
+-- second run ends where the first did.
+REVOKE INSERT ON Agency FROM polaris_app;
+GRANT INSERT (name, agency_type, jurisdiction, authorization_level) ON Agency TO polaris_app;
 
 -- Default privileges for any future objects in the public schema.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
@@ -814,6 +828,9 @@ BEGIN
         END LOOP;
     END IF;
 END$$;
+
+-- The last right taken back from polaris_app stands above this line; a new one goes above it too.
+COMMIT;
 
 -- 2026-09-25: the minimum anonymity set for a zero-knowledge epoch, 20 unless something already
 -- set it (the notional sample data sets 1, and says why). uc11_close_epoch refuses to close an

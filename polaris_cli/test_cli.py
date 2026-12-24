@@ -1109,6 +1109,20 @@ class CommandsNoTestRanTests(CLIBaseTestCase):
         self.assertIn('a test authority for the CLI', history.stdout,
                       'agency-history shows the reason the creation recorded')
 
+    def test_agency_create_works_as_the_application_role(self):
+        """2026-12-24. The role inserts four columns of Agency and no other, and the command writes those four.
+        The test above runs as whoever POLARIS_DB_USER names, the schema owner in most runs."""
+        r = GovernanceCommandsRefuseTheAppRole._as_app(
+            self, 'agency-create', 'Notional Authority Delta', '--agency-type', 'COUNTY', '--jurisdiction', 'US-NJ',
+            '--justification', 'a test authority the application role creates')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        agency_id = int(re.search(r'Authority #(\d+)', r.stdout).group(1))
+        row = self._fetch("SELECT a.name, a.agency_type, a.jurisdiction, a.signing_public_key_hex, e.db_role "
+                          "  FROM Agency a JOIN AgencyEvent e ON e.agency_id = a.agency_id AND e.event_type = 'CREATED' "
+                          " WHERE a.agency_id = %s", (agency_id,))[0]
+        self.assertEqual(dict(row), {'name': 'Notional Authority Delta', 'agency_type': 'COUNTY', 'jurisdiction': 'US-NJ',
+                                     'signing_public_key_hex': None, 'db_role': 'polaris_app'})
+
     def test_transparency_report_prints_the_digest_of_what_it_printed(self):
         sys.path.insert(0, os.path.dirname(HERE))
         from polaris_web import transparency

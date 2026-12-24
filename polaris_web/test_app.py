@@ -2681,6 +2681,43 @@ class AgencyCRUDTests(PolarisTestCase):
                                                'justification': why})
 
 
+class AnAuthorityIsCreatedAsTheApplicationRoleTests(PolarisTestCase):
+    """2026-12-24. The application role inserts four columns of Agency and no other. The page that creates an
+    authority is run as that role here, as production runs it: every test above runs as the schema owner, whom
+    no grant binds."""
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        app_cfg = dict(user='polaris_app',
+                       password=os.environ.get('POLARIS_APP_TEST_PASSWORD', 'polaris_dev_password'))
+        try:
+            psycopg2.connect(**dict(flask_app.DB_CONFIG, **app_cfg)).close()
+        except psycopg2.OperationalError as exc:
+            if os.environ.get('CI'):
+                self.fail('polaris_app unreachable in CI: %s' % exc)
+            self.skipTest('polaris_app unreachable: %s' % exc)
+        patcher = mock.patch.dict(flask_app.DB_CONFIG, app_cfg)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_page_creates_an_authority_and_it_holds_no_key(self):
+        r = self._post('/agencies/new', data={
+            'name': 'Notional Authority Gamma',
+            'agency_type': 'STATE',
+            'jurisdiction': 'US-NJ',
+            'authorization_level': '3',
+            'justification': AgencyCRUDTests.WHY,
+        }, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertHTML(r, 'Notional Authority Gamma', 'is created')
+        row = _sql("SELECT a.agency_type, a.jurisdiction, a.authorization_level, a.signing_public_key_hex, e.db_role "
+                   "  FROM Agency a JOIN AgencyEvent e ON e.agency_id = a.agency_id AND e.event_type = 'CREATED' "
+                   " WHERE a.name = %s", ('Notional Authority Gamma',), fetch='one')
+        self.assertEqual(dict(row), {'agency_type': 'STATE', 'jurisdiction': 'US-NJ', 'authorization_level': 3,
+                                     'signing_public_key_hex': None, 'db_role': 'polaris_app'})
+
+
 # ============================================================================
 # TOKEN TESTS
 # ============================================================================

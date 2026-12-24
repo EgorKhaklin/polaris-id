@@ -1904,6 +1904,52 @@ class TestC1PrivilegeBoundary(unittest.TestCase):
             self.assertEqual(cur.rowcount, 1)
         owner.rollback()
 
+    def test_app_role_creates_an_authority_without_a_key(self):
+        """2026-12-24. The role inserts into Agency the four columns the product writes when it creates an
+        authority, and no other: the register guard above watches UPDATE, so the grant holds the insert.
+        The columns come from the catalog, so one that Agency gains later is asked for here too."""
+        written = "name, agency_type, jurisdiction, authorization_level"
+        values = "'Notional created', 'STATE', 'US-PA', 2"
+        key = os.urandom(32).hex()
+        conn = self._app_conn()
+
+        def attempt(sql, args=None):
+            with conn.cursor() as cur:
+                cur.execute("SELECT set_config('polaris.justification', 'a notional authority, for this test', true)")
+                cur.execute(sql, args)
+                return cur.fetchone() if cur.description else None
+        with conn.cursor() as cur:
+            cur.execute("SELECT a.attname AS name, has_column_privilege('polaris_app', a.attrelid, a.attnum, 'INSERT') AS may "
+                        "FROM pg_attribute a WHERE a.attrelid = 'public.agency'::regclass AND a.attnum > 0 AND NOT a.attisdropped")
+            may = {r["name"]: r["may"] for r in cur.fetchall()}
+        conn.rollback()
+        with self.subTest("the columns the catalog says it may insert"):
+            self.assertEqual({c for c, held in may.items() if held}, set(written.split(", ")))
+        others = sorted(set(may) - set(written.split(", ")))
+        self.assertIn("signing_public_key_hex", others)
+        refused = [("the column %s, by its default" % c,
+                    "INSERT INTO Agency (%s, %s) VALUES (%s, DEFAULT)" % (written, c, values), None) for c in others]
+        refused += [
+            ("a key", "INSERT INTO Agency (%s, signing_public_key_hex) VALUES (%s, %%s)" % (written, values), (key,)),
+            ("a key, no column named", "INSERT INTO Agency VALUES (DEFAULT, %s, %%s)" % values, (key,)),
+            ("a key, by MERGE", "MERGE INTO Agency USING (SELECT 1) s ON false WHEN NOT MATCHED THEN "
+                                "INSERT (%s, signing_public_key_hex) VALUES (%s, %%s)" % (written, values), (key,)),
+            # A view over Agency writes to it with its caller's rights. This one shows no key; of what it does show,
+            # the number is the column the role may not write.
+            ("a number, through a view", "INSERT INTO v_athena_agency (%s, agency_id) VALUES (%s, 990001)" % (written, values), None)]
+        for label, sql, args in refused:
+            with self.subTest(label):
+                with self.assertRaises(pg_errors.InsufficientPrivilege) as ctx:
+                    attempt(sql, args)
+                self.assertIn("permission denied for table agency", str(ctx.exception))
+            conn.rollback()
+        created = attempt("INSERT INTO Agency (%s) VALUES (%s) RETURNING agency_id, signing_public_key_hex" % (written, values))
+        self.assertIsNone(created["signing_public_key_hex"])
+        with self.assertRaises(pg_errors.InsufficientPrivilege) as ctx:
+            attempt("UPDATE Agency SET signing_public_key_hex = %s WHERE agency_id = %s", (key, created["agency_id"]))
+        self.assertIn("changes only to a key registered in AuthorityKeyEvent", str(ctx.exception))
+        conn.rollback()
+
     def test_app_role_cannot_revive_an_algorithm_or_grant_itself_one(self):
         """1.0.0-rc.58. Nothing the application runs writes the algorithm registry or the
         authorizations uc1, uc8 and uc_bulk_issue read. As polaris_app a plain UPDATE

@@ -113,6 +113,10 @@ EXECUTABLE = ("SELECT count(*) FROM pg_proc p, (VALUES ('polaris_app'), ('polari
 CREATORS = ("SELECT r.role FROM (VALUES ('polaris_app'), ('polaris_console_reader'), ('public')) r(role) "
             "WHERE has_schema_privilege(r.role, 'public', 'CREATE') ORDER BY 1")
 RULES_MIGRATION = "2026-12-23-020-rules-rest-on-the-schemas-own-objects"
+# The columns the application role may write on an authority it creates.
+AGENCY_INSERTS = ("SELECT a.attname FROM pg_attribute a WHERE a.attrelid = 'public.agency'::regclass AND a.attnum > 0 AND NOT "
+                  "a.attisdropped AND has_column_privilege('polaris_app', a.attrelid, a.attnum, 'INSERT') ORDER BY 1")
+AGENCY_MIGRATION = "2026-12-24-010-authority-created-without-a-key"
 
 
 def _env():
@@ -279,6 +283,124 @@ class OneSyncChangesNothing(unittest.TestCase):
             self.assertEqual(self.psql(db, CREATORS), [], when + ": a role may create in the schema")
             self.migrate(db, "--sync-objects")
         self.assertEqual(sorted(fresh ^ self.facts(db)), [], "the fresh and the upgraded database differ")
+
+    def test_an_authority_is_created_without_a_key_fresh_upgraded_and_after_two_deploys(self):
+        """The columns of Agency the application role inserts: the four the product writes, in a database made from
+        the files, in one that is upgraded, down and up again, and after a deploy, twice. An authority whose key the
+        register does not hold keeps it, and the upgrade names it by its number, one whose insert is under way when
+        the migration begins included."""
+        db = self.grant_db
+        four = ["agency_type", "authorization_level", "jurisdiction", "name"]
+        self.assertEqual(self.psql(db, AGENCY_INSERTS), four, "fresh")
+        fresh = self.facts(db)
+        ups = sorted(p.name[:-len(".up.sql")] for p in (ROOT / "polaris_sql" / "migrations").glob("*.up.sql"))
+        self.migrate(db, "--down", str(len(ups) - ups.index(AGENCY_MIGRATION)))
+        self.assertEqual(self.psql(db, AGENCY_INSERTS), sorted(four + ["agency_id", "signing_public_key_hex"]),
+                         "fixture: the state the migration starts from")
+        self.psql(db, "INSERT INTO AuthorityKeyEvent (agency_id, public_key_hex, event) VALUES (1, repeat('a1', 32), 'registered'), "
+                      "(2, repeat('b2', 32), 'registered'); UPDATE Agency SET signing_public_key_hex = CASE agency_id "
+                      "WHEN 1 THEN repeat('A1', 32) WHEN 2 THEN repeat('a1', 32) WHEN 3 THEN repeat('c3', 32) ELSE '' END "
+                      "WHERE agency_id <= 4")
+        named = re.compile(r"no registration of the current signing key of agency ([\d, ]+);")
+        # The runner waits for the transactions open when it begins; this insert begins after that, so the file runs alone.
+        insert = subprocess.Popen(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", db, "-c",
+                                   "SET LOCAL ROLE polaris_app; SET LOCAL polaris.justification = 'a notional authority, for this test'; "
+                                   "INSERT INTO Agency (name, agency_type, jurisdiction, authorization_level, signing_public_key_hex) "
+                                   "VALUES ('Notional', 'STATE', 'US-PA', 2, repeat('d4', 32)); SELECT pg_sleep(6)"],
+                                  env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        writing = ("SELECT count(*) FROM pg_locks WHERE relation = 'public.agency'::regclass AND mode = 'RowExclusiveLock' AND granted "
+                   "AND EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.pid = pg_locks.pid AND a.wait_event = 'PgSleep')")
+        while self.psql(db, writing) == ["0"]:
+            self.assertIsNone(insert.poll(), "fixture: the insert ended before the migration began")
+        alone = _run(["psql", "-X", "-q", "-1", "-v", "ON_ERROR_STOP=1", "-d", db, "-f",
+                      str(ROOT / "polaris_sql" / "migrations" / (AGENCY_MIGRATION + ".up.sql"))], self.env)
+        self.assertEqual((insert.wait(60), insert.stderr.read()), (0, ""), "fixture")
+        insert.stderr.close()
+        made = self.psql(db, "SELECT max(agency_id) FROM Agency")[0]
+        # 1 holds its registered key in capitals and 4 an empty one; 2 holds 1's key, and 3 one nobody registered.
+        self.assertEqual((alone.returncode, named.findall(alone.stderr)), (0, ["2, 3, " + made]), alone.stderr)
+        keys = "SELECT agency_id || ':' || coalesce(signing_public_key_hex, '-') FROM Agency ORDER BY agency_id"
+        held = self.psql(db, keys)
+        up = _run(["bash", str(SCRIPTS / "polaris-migrate.sh"), "--up"], dict(self.env, POLARIS_DB_NAME=db))
+        self.assertEqual((up.returncode, named.findall(up.stderr)), (0, ["2, 3, " + made]), (up.stdout + up.stderr)[-1500:])
+        self.assertEqual(self.psql(db, keys), held, "the migration changed a row")
+        for when in ("upgraded", "upgraded, then a deploy", "upgraded, then two deploys"):
+            self.assertEqual(self.psql(db, AGENCY_INSERTS), four, when)
+            self.assertEqual(sorted(fresh ^ self.facts(db)), [], when)
+            self.migrate(db, "--sync-objects")
+        # The control: a deploy from files without the line hands the role the whole table again, and is seen.
+        changed = self.sync_from_a_copy(db, "polaris_sql/09_grants.sql", "REVOKE INSERT ON Agency FROM polaris_app;\n", "")
+        self.assertEqual(changed, ["+ column polaris_app agency.agency_id INSERT",
+                                   "+ column polaris_app agency.signing_public_key_hex INSERT", "+ table polaris_app agency INSERT"])
+        self.migrate(db, "--sync-objects")
+        self.assertEqual(sorted(fresh ^ self.facts(db)), [], "the next deploy narrows it again")
+
+    def test_a_deploy_changes_the_roles_rights_in_one_transaction(self):
+        """09_grants.sql grants on all tables before it takes back what the application role may not have. A copy of
+        the file stops right after that grant, and one before the first REVOKE of the two writes below, until this
+        test lets it go on; meanwhile the role tries to write an operator account and a key event, and is refused
+        both. The control is the first copy without its BEGIN. A caller's own transaction would end at the file's
+        COMMIT, so the file does not begin inside one."""
+        db, grants, lock = self.grant_db, ROOT / "polaris_sql" / "09_grants.sql", 20261224
+        lent = "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO polaris_app;\n"
+        taken = "REVOKE INSERT, UPDATE, DELETE ON AppUser FROM polaris_app;\n"
+        text = grants.read_text()
+        self.assertEqual((text.count(lent), text.count("\nBEGIN;\n"), text.count(taken)), (1, 1, 1), "the test's anchors drifted")
+        self.assertNotRegex(text[text.index(lent):text.index(taken)], r"REVOKE[^;]*INSERT[^;]*AuthorityKeyEvent", "the anchors drifted")
+        stop = "SELECT pg_advisory_lock(%d);\nSELECT pg_advisory_unlock(%d);\n" % (lock, lock)
+        stops = text.replace(lent, lent + stop)
+        writes = ("UPDATE AppUser SET role = role WHERE user_id = (SELECT min(user_id) FROM AppUser)",
+                  "INSERT INTO AuthorityKeyEvent (agency_id, public_key_hex, event) VALUES (1, repeat('e5', 32), 'registered')")
+
+        def answers():
+            """What PostgreSQL answers the role, each write in a transaction that is rolled back."""
+            said = []
+            for write in writes:
+                r = _run(["psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-d", db, "-c", "SET SESSION AUTHORIZATION polaris_app",
+                          "-c", "BEGIN", "-c", write, "-c", "ROLLBACK"], self.env, timeout=60)
+                said.append(r.stdout.splitlines()[2] if r.returncode == 0 else r.stderr.strip())
+            return said
+        refused = ["ERROR:  permission denied for table appuser", "ERROR:  permission denied for table authoritykeyevent"]
+        before = self.facts(db)
+        for name, script, answered in (("after the grant", stops, refused),
+                                       ("before the first REVOKE", text.replace(taken, stop + taken), refused),
+                                       ("the control, without its BEGIN", stops.replace("\nBEGIN;\n", "\n"), ["UPDATE 1", "INSERT 0 1"])):
+            with self.subTest(name):
+                path = pathlib.Path(self.tmp) / "stops.sql"
+                path.write_text(script)
+                self.assertEqual(answers(), refused, "fixture: before the deploy")
+                holder = subprocess.Popen(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", db], env=self.env, text=True,
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                assert holder.stdin and holder.stdout
+                deploy = None
+                try:
+                    holder.stdin.write("SELECT pg_advisory_lock(%d);\n\\echo held\n" % lock)
+                    holder.stdin.flush()
+                    self.assertEqual([holder.stdout.readline(), holder.stdout.readline()], ["\n", "held\n"], "fixture")
+                    deploy = subprocess.Popen(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", db, "-f", str(path)],
+                                              env=self.env, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                    stopped = ("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = %d AND NOT granted AND "
+                               "database = (SELECT oid FROM pg_database WHERE datname = current_database())" % lock)
+                    while self.psql(db, stopped) == ["0"]:
+                        self.assertIsNone(deploy.poll(), "fixture: the file did not stop")
+                    meanwhile = answers()
+                    holder.stdin.close()
+                    _, said = deploy.communicate(timeout=300)
+                    self.assertEqual((deploy.returncode, meanwhile), (0, answered), said)
+                finally:
+                    for p in (deploy, holder):
+                        if p and p.poll() is None:
+                            p.kill()
+                            p.wait(timeout=60)
+                    for pipe in (holder.stdin, holder.stdout, deploy and deploy.stderr):
+                        if pipe:
+                            pipe.close()
+                self.assertEqual(answers(), refused, "after the deploy")
+                self.assertEqual(sorted(before ^ self.facts(db)), [], "the deploy left other rights than it found")
+        inside = _run(["psql", "-X", "-q", "-1", "-v", "ON_ERROR_STOP=1", "-d", db, "-f", str(grants)], self.env)
+        self.assertNotEqual(inside.returncode, 0, "the file ran in its caller's transaction")
+        self.assertIn("run it outside a transaction block", inside.stderr)
+        self.assertEqual(sorted(before ^ self.facts(db)), [])
 
     def test_a_trigger_function_made_later_is_the_owners_after_the_next_deploy(self):
         """The default privileges and PostgreSQL hand a new function to polaris_app and to PUBLIC; the next

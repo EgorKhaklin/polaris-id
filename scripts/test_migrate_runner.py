@@ -26,6 +26,7 @@ create a database; the others need none.
 """
 import os
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -329,6 +330,14 @@ class AFileRunsOnce(unittest.TestCase):
     def test_up(self):
         self.write(up=self.COUNTED)
         self.fails_once(("--up",), (False, ""), (True, "applied"))
+
+    def test_a_warning_of_a_migration_reaches_the_operator(self):
+        """What a migration found and left as it is, it says in a warning; the runner prints that line once."""
+        self.write(up="DO $$ BEGIN RAISE NOTICE 'read this'; RAISE WARNING 'agency 7 is left as it is'; END $$;\n")
+        r = self.migrate("--up")
+        self.assertEqual((r.returncode, self.state()[:2]), (0, (True, "applied")), r.stdout + r.stderr)
+        self.assertEqual(re.findall(r"WARNING:  (.*)", r.stderr), ["agency 7 is left as it is"])
+        self.assertNotIn("read this", r.stdout + r.stderr)
 
     def test_down(self):
         self.write(down=self.COUNTED)

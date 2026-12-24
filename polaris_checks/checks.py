@@ -818,6 +818,57 @@ _ASKS_THE_TABLE_OWNER = {
 }
 
 
+#: What the grant on all tables leaves of Agency.
+_AGENCY_NARROWED = (r"REVOKE\s+INSERT\s+ON\s+Agency\s+FROM\s+polaris_app\s*;\s*"
+                    r"GRANT\s+INSERT\s*\(([^)]*)\)\s+ON\s+Agency\s+TO\s+polaris_app\s*;")
+#: What widens the application role's rights beyond what it keeps, and what takes them back. The one right taken
+#: outside is CREATE on the schema, which the file's first step takes and commits before it grants anything.
+_RIGHTS_CHANGED = re.compile(r"\bGRANT\s[^;]*?\bON\s+ALL\s[^;]*?\bTO\s[^;]*?\bpolaris_app\b"
+                             r"|\bREVOKE\s+(?!CREATE\s+ON\s+SCHEMA\b)[^;]*?\bFROM\s[^;]*?\bpolaris_app\b"
+                             r"|\bpolaris_lock_event_partitions\s*\(", re.I)
+_AGENCY_MIGRATION = "2026-12-24-010-authority-created-without-a-key.up.sql"
+
+
+def _column_names(text: str) -> set[str]:
+    return {c.strip().strip('"').lower() for c in text.split(",")}
+
+
+def _outside_one_transaction(sql: str) -> str:
+    """What in SQL, comments stripped, keeps the application role's rights from changing in one transaction; "" where
+    nothing does. A deploy re-runs the file on a database in use: a grant on all tables that commits before the last
+    REVOKE is the role's until that REVOKE commits too."""
+    # What stands in dollar quotes or in a string is no statement of the file's own: a block's BEGIN opens no transaction.
+    outline = re.sub(r"\$(\w*)\$.*?\$\1\$|'[^']*'", lambda m: re.sub(r"[^\n]", " ", m.group(0)), sql, flags=re.S)
+    ends = [(m.start(1), " ".join(m.group(1).upper().split()) + ";") for m in
+            re.finditer(r"(?:\A|(?<=;))\s*((?:BEGIN|START|COMMIT|END|ROLLBACK|ABORT|PREPARE\s+TRANSACTION)\b[^;]*)(?=;)",
+                        outline, re.I)]
+    if [statement for _, statement in ends] != ["BEGIN;", "COMMIT;"]:
+        return "one BEGIN; and one COMMIT; are wanted, and it holds " + (" ".join(st for _, st in ends) or "neither")
+    begin, commit = ends[0][0], ends[1][0]
+    # A psql command stands between two statements and is none: one leaves the session, one runs another file's.
+    left = re.search(r"\\\w*", outline[begin:commit]) or re.search(r"\b(?:COMMIT|ROLLBACK)\b", sql[begin:commit], re.I)
+    if left:
+        return "between BEGIN; and COMMIT; stands " + left.group(0)
+    early = re.search(r"\bGRANT\s[^;]*?\bTO\s[^;]*?\bpolaris_app\b", sql[:begin], re.I)
+    changed = ([early] if early else []) + [m for m in _RIGHTS_CHANGED.finditer(sql) if not begin < m.start() < commit]
+    outside = [" ".join(m.group(0).split()) for m in changed]
+    return "outside BEGIN; and COMMIT; stands " + outside[0] if outside else ""
+
+
+def _inserts_lent(sql: str, table: str) -> list[tuple[int, set[str] | None]]:
+    """Each GRANT in SQL, comments stripped, that lets polaris_app or PUBLIC insert into TABLE: where it stands,
+    and the columns it names (None: the whole table)."""
+    lent = []
+    for m in re.finditer(r"\bGRANT\s+([^;]*?)\s+ON\s+([^;]*?)\s+TO\s+([^;]*)", sql, re.I):
+        right = re.search(r"\b(?:INSERT|ALL(?:\s+PRIVILEGES)?)\b\s*(?:\(([^)]*)\))?", m.group(1), re.I)
+        on = [re.sub(r"^(?:table\s+)?(?:public\s*\.\s*)?", "", t.strip().replace('"', "").lower())
+              for t in m.group(2).split(",")]
+        if (right and re.search(r"\b(?:polaris_app|PUBLIC)\b", m.group(3), re.I)
+                and any(t == table or re.match(r"all\s+tables\b", t) for t in on)):
+            lent.append((m.start(), None if right.group(1) is None else _column_names(right.group(1))))
+    return lent
+
+
 def check_aor_privilege_boundary(root: pathlib.Path) -> list[Finding]:
     grants = _read(root, "polaris_sql/09_grants.sql")
     # The append-only tables whose trigger honors the purge_in_progress GUC.
@@ -1079,11 +1130,45 @@ def check_aor_privilege_boundary(root: pathlib.Path) -> list[Finding]:
                                     "to a key the authority's register does not hold as registered and "
                                     "unrevoked (enforce_agency_key_registered, admitting only the owner), "
                                     "or the application role swaps the key the trust list serves (C1)")
+    # 2026-12-24: and an authority is created without a key. That rule watches UPDATE; what the role may put on an
+    # authority it creates is what the grant names, which is what the product's own inserts write.
+    inserts = [m.group(1) for src in (_read_app(root), _read(root, "polaris_cli/polaris.py"))
+               for m in re.finditer(r"\bINSERT\s+INTO\s+(?:public\.)?Agency\b\s*(?:\(([^)]*)\))?", src, re.I)]
+    if not inserts or None in inserts or any("signing_public_key_hex" in _column_names(c) for c in inserts):
+        return _fail("c1_aor_priv", "every INSERT INTO Agency in polaris_web/ and polaris_cli/polaris.py must name its "
+                                    "columns, and none may write signing_public_key_hex: an authority is created "
+                                    "without a key, and its key comes from the register (C1)")
+    product = set().union(*(_column_names(c) for c in inserts))
+    narrowed = re.search(_AGENCY_NARROWED, sql_grants, re.I)
+    lent = [at for at, _ in _inserts_lent(sql_grants, "agency")]
+    if not narrowed or _column_names(narrowed.group(1)) != product or not any(at < narrowed.start() for at in lent):
+        return _fail("c1_aor_priv", "09_grants.sql must grant on all tables, then REVOKE INSERT ON Agency and GRANT INSERT "
+                                    "on the columns the product writes there (" + ", ".join(sorted(product)) + "): with any "
+                                    "other column the application role creates an authority that holds a key (C1)")
+    if len(lent) != 2:
+        return _fail("c1_aor_priv", "09_grants.sql grants INSERT on Agency, or on all tables, a second time (C1)")
+    # 2026-12-24: the file grants on all tables first and takes back what the role may not have, in one transaction.
+    apart = _outside_one_transaction(sql_grants)
+    if apart:
+        return _fail("c1_aor_priv", "09_grants.sql must change the application role's rights in one transaction, from the "
+                                    "first grant to polaris_app to the last REVOKE from it: " + apart + ". Until the REVOKE "
+                                    "commits, a deploy leaves the role what the grant gave it (C1)")
+    migrations = [m for m in sorted((root / "polaris_sql" / "migrations").glob("*.up.sql")) if m.name >= _AGENCY_MIGRATION]
+    step = re.search(_AGENCY_NARROWED, _strip_sql_comments(_read(root, "polaris_sql/migrations/" + _AGENCY_MIGRATION)), re.I)
+    if not step or _column_names(step.group(1)) != product:
+        return _fail("c1_aor_priv", "migration " + _AGENCY_MIGRATION + " must leave an upgraded database the rights on "
+                                    "Agency that 09_grants.sql gives a new one (C1)")
+    for f in [p for p in sorted((root / "polaris_sql").glob("*.sql")) if p.name != "09_grants.sql"] + migrations:
+        if any(columns != product for _, columns in _inserts_lent(_strip_sql_comments(_read_path(f)), "agency")):
+            return _fail("c1_aor_priv", f.name + " grants the application role INSERT on Agency beyond the columns the "
+                                        "product writes (" + ", ".join(sorted(product)) + ") (C1)")
     return _ok("c1_aor_priv",
                "append-only tables revoke UPDATE/DELETE from polaris_app, which holds no privilege on "
                "any partition of the four event tables; the lifecycle log and the ZK epoch tables refuse "
                "the application's INSERT, and so do the trust graph, revoked only from its "
-               "procedure, the holder key register and the four records their recorders write; "
+               "procedure, the holder key register and the four records their recorders write; an authority "
+               "is created with the columns the product writes and no key; the grants file changes the "
+               "role's rights in one transaction; "
                "uc_archive_purge, uc11_close_epoch, uc10, uc_record_holder_key_event and the "
                "recorders are SECURITY DEFINER; the rules that admit them ask for the owner of the "
                "table by TG_RELID, and no trigger function looks a routine up by name (C1)")
