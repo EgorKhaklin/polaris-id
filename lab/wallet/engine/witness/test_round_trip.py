@@ -130,10 +130,10 @@ ELEMENTS = {"family_name": "Mustermann", "birth_date": cbor.Tagged(1004, "1971-0
             "portrait": bytes(range(250, 256)), "age_in_years": 55}
 
 
-def issue_mdoc(holder, key=ISSUER_KEY, signer=MDL_SIGNER):
-    """An mDL with ELEMENTS, base64url."""
+def issue_mdoc(holder, key=ISSUER_KEY, signer=MDL_SIGNER, elements=None):
+    """An mDL with ELEMENTS, or with `elements`, base64url."""
     items = [cbor.tag24(cbor.encode({"digestID": i, "random": os.urandom(32), "elementIdentifier": element, "elementValue": value}))
-             for i, (element, value) in enumerate(ELEMENTS.items())]
+             for i, (element, value) in enumerate((elements or ELEMENTS).items())]
 
     def moment(days):
         return cbor.Tagged(0, (NOW + datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ"))

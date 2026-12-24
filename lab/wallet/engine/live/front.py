@@ -140,8 +140,10 @@ class Front(BaseHTTPRequestHandler):
         return reply["status"], reply["headers"], base64.b64decode(reply["body"])
 
     def pass_on(self, host, netloc, body):
-        headers = {name: value for name, value in self.headers.items() if name.lower() not in PER_CONNECTION}
-        headers |= {"X-Forwarded-Proto": "https", "X-Forwarded-Host": host, "X-Forwarded-Port": "443"}
+        ours = {"X-Forwarded-Proto": "https", "X-Forwarded-Host": host, "X-Forwarded-Port": "443",
+                "X-Ssl-Protocol": self.request.version(), "X-Ssl-Cipher": self.request.cipher()[0]}
+        dropped = PER_CONNECTION | {name.lower() for name in ours}
+        headers = {name: value for name, value in self.headers.items() if name.lower() not in dropped} | ours
         verifier = http.client.HTTPConnection(netloc, timeout=SECONDS)
         try:
             verifier.request(self.command, self.path, body, headers)
