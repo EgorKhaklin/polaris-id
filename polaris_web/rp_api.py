@@ -2812,8 +2812,8 @@ def api_v1_exchange_receipt_inclusion(receipt_hash):
 # for an ANCHORED timestamp, and only then does the timestamp's SHA3-256 join TimestampLog,
 # published as a third RFC-6962 log (log_id polaris-timestamp-log) with signed heads the same
 # monitor and witness daemons watch (--log timestamps). The caller staples the inclusion
-# evidence to the timestamp, so a verifier decides offline that the timestamp existed when a
-# witnessed head of the log did: a backdated timestamp is one absent from every such head.
+# evidence to the timestamp, so a verifier that names witnesses decides offline that it is in the
+# log. A stolen key alone cannot anchor a timestamp there: its hash has to be in this log.
 def _timestamp_hash(ts):
     """A timestamp's log entry: the SHA3-256 hex of its canonical statement (the bytes its
     signature covers). MUST match scripts/polaris-verify.py's timestamp_hash."""

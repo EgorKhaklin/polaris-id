@@ -126,6 +126,12 @@ export function decide(caseObj: any): Record<string, unknown> {
       caseObj.trusted_anchors ?? null, caseObj.revocation_feed ?? null, caseObj.now ?? null,
       caseObj.require_signed_attestation === true);
     return { decision: v.decision, authentic: v.authentic, issuer_trusted: v.issuerTrusted };
+  } else if (artifact === "cross-authority-trust-list") {
+    const v = verifyCrossAuthority(caseObj.pack ?? {}, caseObj.context_id, caseObj.manifests ?? [],
+      caseObj.trusted_anchors ?? null, caseObj.revocation_feed ?? null, caseObj.now ?? null,
+      caseObj.require_signed_attestation === true, caseObj.trust_list ?? null);
+    return { decision: v.decision, authentic: v.authentic, via: v.via ?? null,
+      key_status: v.keyStatus ?? null, voucher_key_status: v.voucherKeyStatus ?? null };
   } else {
     return { error: "unknown artifact: " + artifact };
   }

@@ -111,8 +111,8 @@ SURVIVORS_EXPECTED = (
     # there is no case in which it being wrong changes an answer.
     "verify_attestation.valid_until",
     "verify_cosignature.witness_matches",
-    "verify_cross_authority.authentic",
-    "verify_cross_authority.via",
+    # `verify_cross_authority.authentic` and `.via` stood here until the trust-list cases: each
+    # of those names the authority that vouches on an accept, and one refuses a forged credential.
     "verify_epoch_checkpoint.issuer_matches",
     "verify_epoch_leaves.count_matches",
     "verify_epoch_leaves.epoch_matches",

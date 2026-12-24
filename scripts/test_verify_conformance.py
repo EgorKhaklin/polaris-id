@@ -245,7 +245,7 @@ def _verdict_for(case):
                       and proof["fresh"] is not False)
         return {"proved": proved}
 
-    if artifact == "cross-authority":
+    if artifact in ("cross-authority", "cross-authority-trust-list"):
         pack = _load(case["pack_file"])
         manifests = [_load(f) for f in case.get("manifest_files", [])]
         anchors = case.get("trusted_anchors")
@@ -256,7 +256,10 @@ def _verdict_for(case):
             pack, case.get("context_id"), manifests, trusted_anchors=anchors,
             revocation_feed=_load(case["feed_file"]) if "feed_file" in case else None,
             now=case.get("now"),
-            require_signed_attestation=case.get("require_signed_attestation") is True)
+            require_signed_attestation=case.get("require_signed_attestation") is True,
+            trust_list=_load(case["trust_list_file"]) if artifact == "cross-authority-trust-list" else None)
+        if artifact == "cross-authority-trust-list":
+            return {k: v[k] for k in ("decision", "authentic", "via", "key_status", "voucher_key_status")}
         return {"decision": v["decision"], "authentic": v["authentic"],
                 "issuer_trusted": v.get("key_status") not in ("revoked", "unknown")}
 
@@ -318,7 +321,7 @@ class ConformanceContractTests(unittest.TestCase):
         for c in _cases():
             for k in ("pack_file", "object_file", "assertion_file", "timestamp_file",
                       "credential_file", "binding_file", "proof_file", "feed_file",
-                      "grant_file", "revocation_file"):
+                      "grant_file", "revocation_file", "trust_list_file"):
                 if k in c:
                     named.add(os.path.basename(c[k]))
             for f in c.get("manifest_files", []):

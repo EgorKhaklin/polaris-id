@@ -356,9 +356,9 @@ UNIQUE` (CHECK-constrained to lowercase SHA3-256 hex), `anchored_at TIMESTAMP`. 
 ANCHORED timestamp, and only when the caller asked for the anchor: the timestamp authority keeps
 no per-request record otherwise. The row holds only the timestamp's SHA3-256 (the timestamp is
 never retained; no document, no requester). Published as an RFC-6962 log
-(`/api/v1/transparency/timestamps/*`), strictly append-only by trigger and by privilege, so a
-timestamp backdated under a stolen authority key is one absent from every witnessed head of its
-claimed era. Migration 007.
+(`/api/v1/transparency/timestamps/*`), strictly append-only by trigger and by privilege. For a
+verifier that names witnesses a stolen authority key alone cannot anchor a timestamp: its hash has
+to be in this log. Migration 007.
 
 ### `ChainAnchor` (constraint C1: append-only; decision 013)
 

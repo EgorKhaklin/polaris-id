@@ -13583,6 +13583,7 @@ def test_wire_spec_check_discriminates(tmp_path):
 
 def test_trust_lifecycle_check_discriminates(tmp_path):
     # v9.328 (P8.7b): the trust-service lifecycle; each perturbation removes one leg.
+    import json
     APP = ("@app.route('/api/v1/trust-list/<int:agency_id>')\ndef api_v1_trust_list(agency_id):\n"
            "    _trust_list_statement(body)  polaris-trust-list/1 ; AuthorityKeyCurrent\n"
            "    'anchors': [{'status': k['status']} for k in _authority_keys(agency_id, ag['signing_public_key_hex'])]\n"
@@ -13591,8 +13592,41 @@ def test_trust_lifecycle_check_discriminates(tmp_path):
     VER = ("import json\ndef _trust_list_canonical(t): return b''\ndef verify_trust_list(t, **k): return {}\n"
            "def key_status_at(t, k, i=None): return None\n"
            "def registry_key_status(r, k): return None\n"
-           "def verify_cross_authority(p, c, m, trust_list=None): return ['listed COMPROMISED']\n"
+           "def verify_cross_authority(p, c, m, trust_list=None):\n"
+           "    listed = _ListedKeys(trust_list)\n"
+           "    issuer, voucher_key_status = listed.status(p), listed.voucher(m)\n"
+           "    return listed.refusal(issuer, voucher_key_status) or 'vouches for this issuer is listed COMPROMISED'\n"
+           "def verify_cross_authority_via_bundle(p, c, m, b, trust_list=None):\n"
+           "    return verify_cross_authority(p, c, m, trust_list=trust_list)\n"
+           "def verify_cross_authority_zk(z, e, c, m, trust_list=None):\n"
+           "    listed = _ListedKeys(trust_list)\n"
+           "    return listed.refusal(listed.status(e), listed.voucher(m))\n"
            "def verify_signed_document(d, trust_list=None): return {'signer_key_status_per_trust_list': None}\n")
+    SDK_PY = ('_F = {"polaris-trust-list/1": ["format"]}\ndef key_status_at(t, k, i=None): return None\n'
+              "def verify_cross_authority(p, c, m, trust_list=None):\n"
+              "    voucher_key_status = 'vouches for this issuer is listed COMPROMISED'\n")
+    SDK_TS = ('const F = {"polaris-trust-list/1": ["format"]};\nexport function keyStatusAt(t: any, k: any) { return null; }\n'
+              "export function verifyCrossAuthority(p: any, c: any, trustList?: any) {\n"
+              '  const voucherKeyStatus = "vouches for this issuer is listed COMPROMISED";\n}\n')
+    WIRE = ("polaris-trust-list/1\nthe\n   key of the authority that vouches for the issuer\n"
+            "Rule 4 holds in every form of the decision\n")
+    DRILL = ("COMPROMISE\nV.key_status_at(tl, k, t)\nV.verify_cross_authority(p)\nV.verify_cross_authority_via_bundle(p)\n"
+             "V.verify_cross_authority_zk(p)['voucher_key_status']\n")
+    FUZZ = 'V.verify_trust_list(o)\n"cross_authority+trust-list" "via_bundle+trust-list" "cross_authority_zk+trust-list"\n'
+
+    def cases(*outcomes, **named):
+        rows = [("case-%d" % n, o) for n, o in enumerate(outcomes)] + [
+            ("cross-authority-trust-list-" + n.replace("_", "-"), o) for n, o in named.items() if o]
+        return json.dumps({"cases": [{"artifact": "trust-list"}] + [
+            {"name": n, "artifact": "cross-authority-trust-list",
+             "expect": {"decision": d, "key_status": i, "voucher_key_status": v}} for n, (d, i, v) in rows]}, indent=2)
+    OUTCOMES = [("accept", "active", "active"), ("reject", "compromised", "active"), ("reject", "active", "compromised")]
+    NAMED = {"issuer_key_listed_twice": OUTCOMES[1], "issuer_key_listed_twice_reversed": OUTCOMES[1],
+             "voucher_key_listed_twice": OUTCOMES[2], "voucher_key_listed_twice_reversed": OUTCOMES[2],
+             "edge_signed_by_compromised_root": OUTCOMES[2], "manifest_signed_by_compromised_root": OUTCOMES[2],
+             "compromised_without_instant": OUTCOMES[1], "compromise_unreadable": OUTCOMES[1],
+             "key_in_upper_case": OUTCOMES[1], "retirement_unreadable": ("accept", "retired", "unlisted"),
+             "registration_unreadable": ("accept", "unlisted", "retired"), "instants_without_offset": OUTCOMES[0]}
     good = {
         'polaris_sql/01_schema.sql': "CREATE TABLE AuthorityKeyEvent (event VARCHAR(20) CONSTRAINT chk_authority_key_event CHECK (x));\n",
         'polaris_sql/03_view.sql': "CREATE OR REPLACE VIEW AuthorityKeyCurrent AS SELECT 1;\n",
@@ -13602,12 +13636,12 @@ def test_trust_lifecycle_check_discriminates(tmp_path):
         'packages/polaris-verify/polaris_verify_cli/verifier.py': VER,
         'polaris_cli/polaris.py': "'key-register' 'key-retire' 'key-compromise'\n",
         'polaris_web/test_canonical_equivalence.py': "flask_app._trust_list_statement\n",
-        'docs/reference/WIRE-SPEC.md': "polaris-trust-list/1\n",
-        'conformance/cases.json': '{"cases": [{"artifact": "trust-list"}]}\n',
-        'sdk/python/polaris_verify/__init__.py': '"polaris-trust-list/1": ["format"]\n',
-        'sdk/typescript/src/index.ts': '"polaris-trust-list/1": ["format"]\n',
-        'scripts/polaris-verifier-fuzz.py': "V.verify_trust_list(o)\n",
-        'scripts/polaris-trust-lifecycle-drill.py': "COMPROMISE\nV.key_status_at(tl, k, t)\n",
+        'docs/reference/WIRE-SPEC.md': WIRE,
+        'conformance/cases.json': cases(*OUTCOMES, **NAMED),
+        'sdk/python/polaris_verify/__init__.py': SDK_PY,
+        'sdk/typescript/src/index.ts': SDK_TS,
+        'scripts/polaris-verifier-fuzz.py': FUZZ,
+        'scripts/polaris-trust-lifecycle-drill.py': DRILL,
         '.github/workflows/ci.yml': '      - run: python scripts/polaris-trust-lifecycle-drill.py\n',
         'scripts/polaris-federation-instances-drill.py': "'/api/v1/trust-list/1'; 'INSERT INTO AuthorityKeyEvent'; V.verify_cross_authority(p, c, m, trust_list=tl)\n",
         'docs/reference/DATA-MODEL.md': "##`AuthorityKeyEvent`\n",
@@ -13637,6 +13671,59 @@ def test_trust_lifecycle_check_discriminates(tmp_path):
     assert checks.check_trust_lifecycle(tmp_path)[0].level == "FAIL", "must FAIL if compromise recovery is not drilled"
     write({'scripts/polaris-federation-instances-drill.py': "# no compromise across instances\n"})
     assert checks.check_trust_lifecycle(tmp_path)[0].level == "FAIL", "must FAIL if not proven across two instances"
+
+    # The list in every form of the decision, for both keys (WIRE-SPEC section 4, rule 4). Each
+    # perturbation leaves the rest of the fixture whole, so its own message must be the one given.
+    verifier = 'packages/polaris-verify/polaris_verify_cli/verifier.py'
+    py, ts = 'sdk/python/polaris_verify/__init__.py', 'sdk/typescript/src/index.ts'
+
+    def must_fail(overrides, message):
+        for rel, body in overrides.items():
+            assert body != good[rel], "the perturbation of %s changed nothing" % rel
+        write(overrides)
+        got = checks.check_trust_lifecycle(tmp_path)[0]
+        assert got.level == "FAIL" and message in got.message, \
+            "expected a FAIL naming %r, got %s: %s" % (message, got.level, got.message)
+
+    must_fail({verifier: VER.replace("m, b, trust_list=None", "m, b, other=None")},
+              "verify_cross_authority_via_bundle in polaris-verify takes no trust_list")
+    must_fail({verifier: VER.replace("e, c, m, trust_list=None", "e, c, m, other=None")},
+              "verify_cross_authority_zk in polaris-verify takes no trust_list")
+    must_fail({verifier: VER.replace("listed.status(p), listed.voucher(m)", "listed.status(p), None")},
+              "verify_cross_authority in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("listed.status(p), listed.voucher(m)", "listed.status(p), listed.status(m)")},
+              "verify_cross_authority in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("listed.status(p), listed.voucher(m)", "None, listed.voucher(m)")},
+              "verify_cross_authority in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("(p, c, m, trust_list=trust_list)", "(p, c, m, trust_list=None)")},
+              "verify_cross_authority_via_bundle in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("listed.refusal(listed.status(e), listed.voucher(m))", "(listed.status(e), listed.voucher(m))")},
+              "verify_cross_authority_zk in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("vouches for this issuer is", "is")}, "must refuse on the voucher's key")
+    must_fail({py: SDK_PY.replace("m, trust_list=None", "m")}, "the Python SDK's verify_cross_authority")
+    must_fail({py: SDK_PY.replace("def key_status_at", "def _key_status_at")}, "the Python SDK's verify_cross_authority")
+    must_fail({py: SDK_PY.replace("voucher_key_status", "status")}, "must refuse on the voucher's key")
+    must_fail({ts: SDK_TS.replace("trustList?: any", "other?: any")}, "the TypeScript SDK's verifyCrossAuthority")
+    must_fail({ts: SDK_TS.replace("export function keyStatusAt", "function keyStatusAt")}, "the TypeScript SDK's verifyCrossAuthority")
+    must_fail({ts: SDK_TS.replace("voucherKeyStatus", "status")}, "must refuse on the voucher's key")
+    # An answer no case expects any more, beside the named cases, which expect each of them too.
+    for outcome in OUTCOMES:
+        must_fail({'conformance/cases.json': cases(*[o for o in OUTCOMES if o != outcome], **NAMED)},
+                  "no other cross-authority-trust-list conformance case expects %s with the issuer's key %s and the voucher's %s" % outcome)
+    for name, outcome in NAMED.items():
+        message = "conformance case cross-authority-trust-list-%s must expect %s with the issuer's key %s and the voucher's %s" % (
+            (name.replace("_", "-"),) + outcome)
+        must_fail({'conformance/cases.json': cases(*OUTCOMES, **{**NAMED, name: None})}, message)
+        other = OUTCOMES[2] if outcome == OUTCOMES[0] else OUTCOMES[0]
+        must_fail({'conformance/cases.json': cases(*OUTCOMES, **{**NAMED, name: other})}, message)
+    must_fail({'scripts/polaris-trust-lifecycle-drill.py': DRILL.replace("_via_bundle(", "(")},
+              "through verify_cross_authority_via_bundle")
+    must_fail({'scripts/polaris-verifier-fuzz.py': FUZZ.replace("_zk+trust-list", "_zk")},
+              "hostile trust lists to verify_cross_authority_zk")
+    must_fail({'docs/reference/WIRE-SPEC.md': WIRE.replace("that vouches for the issuer", "")},
+              "the wire spec must state the trust list rule")
+    must_fail({'docs/reference/WIRE-SPEC.md': WIRE.replace("in every form", "in one form")},
+              "the wire spec must state the trust list rule")
 
 
 def test_wallet_presentation_check_discriminates(tmp_path):
@@ -15250,15 +15337,26 @@ def test_exchange_trust_directional_check_discriminates(tmp_path):
 def test_ltv_timestamp_trust_check_discriminates(tmp_path):
     # v9.334: long-term validity needs a trusted, independent timestamp authority.
     VER = ("import json\ndef verify_signed_document(doc, now=None, trusted_anchors=None, document_bytes=None, trust_list=None, timestamp_anchors=None):\n"
-           "    tv = verify_timestamp(ts, anchor_keys=timestamp_anchors)\n"
            "    L = {\"timestamp_authority_trusted\": None, \"timestamp_independent\": None}\n"
-           "    ok = L[\"timestamp_authority_trusted\"] is True and L[\"timestamp_independent\"]\n")
+           "    for ts in stamps:\n"
+           "        tv = verify_timestamp(ts, anchor_keys=timestamp_anchors)\n"
+           "        signers = listed.owners(signer_key)\n"
+           "        entry = {\"independent\": bool(ts_key) and ts_key != signer_key and signers.isdisjoint(listed.owners(ts_key))}\n"
+           "        entry[\"note\"] = _timestamp_fault(entry)\n"
+           "        entry[\"qualifies\"] = entry[\"note\"] is None\n"
+           "        if entry[\"qualifies\"]:\n"
+           "            good.append(entry)\n"
+           "def _timestamp_fault(entry):\n"
+           "    if entry[\"trusted\"] is None: return 'no anchors'\n"
+           "    if not entry[\"trusted\"]: return 'not trusted'\n"
+           "    if not entry[\"independent\"]: return 'the signer made it'\n")
     good = {
         'packages/polaris-verify/polaris_verify_cli/verifier.py': VER,
         'polaris_web/app.py': "tid = fields.get('timestamp_agency_id')\n",
         'scripts/polaris-document-signing-drill.py': "SELF-issued timestamp; does NOT trust; without trusted timestamp-authority anchors\n",
         'scripts/polaris-trust-lifecycle-drill.py': "V.verify_signed_document(doc, timestamp_anchors=TSA)\n",
-        'docs/reference/WIRE-SPEC.md': "MUST come from a timestamp authority the verifier trusts\n",
+        'scripts/polaris-timestamp-transparency-drill.py': "THE SIGNER'S OWN TIMESTAMP\n",
+        'docs/reference/WIRE-SPEC.md': "MUST come from a timestamp authority the verifier trusts; the list MUST give the two\nkeys no `name` in common\n",
         'docs/design/document-signing.md': "timestamp_anchors\n",
         'docs/reference/API.md': "timestamp_agency_id\n",
     }
@@ -15272,12 +15370,24 @@ def test_ltv_timestamp_trust_check_discriminates(tmp_path):
     assert first.level == "OK", "must PASS on the full fixture: " + first.message
     write({'packages/polaris-verify/polaris_verify_cli/verifier.py': VER.replace("verify_timestamp(ts, anchor_keys=timestamp_anchors)", "verify_timestamp(ts)")})
     assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL if the timestamp is verified without anchors"
-    write({'packages/polaris-verify/polaris_verify_cli/verifier.py': VER.replace(' and L["timestamp_independent"]', "")})
-    assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL if a self-issued timestamp counts"
+    for part, what in (('if not entry["independent"]', "a self-issued timestamp"), ('if not entry["trusted"]', "an untrusted timestamp"),
+                       ('if entry["trusted"] is None', "a timestamp nobody was named to trust"),
+                       (" and ts_key != signer_key", "a timestamp under the signing key"),
+                       (" and signers.isdisjoint(listed.owners(ts_key))", "a timestamp under another key of the signer's authority"),
+                       ("listed.owners(signer_key)", "a timestamp of the signer's authority by the signer's own word"),
+                       ('entry["qualifies"] = entry["note"] is None', "a timestamp with a fault"),
+                       ('        if entry["qualifies"]:\n', "every timestamp"), ('entry["note"] = _timestamp_fault(entry)', "a timestamp nobody judged")):
+        assert VER.count(part) == 1, part
+        write({'packages/polaris-verify/polaris_verify_cli/verifier.py': VER.replace(part, "        if True:\n" if part.endswith("\n") else "if False")})
+        assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL if %s counts" % what
     write({'scripts/polaris-document-signing-drill.py': "only the happy path\n"})
     assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the negative drill cases"
     write({'docs/reference/WIRE-SPEC.md': "any authentic timestamp\n"})
     assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the normative rule"
+    write({'docs/reference/WIRE-SPEC.md': "MUST come from a timestamp authority the verifier trusts\n"})
+    assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the rule on the signer's other keys"
+    write({'scripts/polaris-timestamp-transparency-drill.py': "only the happy path\n"})
+    assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the drill's row for them"
 
 
 def test_qr_resource_bounds_check_discriminates(tmp_path):
@@ -15615,7 +15725,15 @@ def test_timestamp_transparency_check_discriminates(tmp_path):
            "            'transparency_logs': [_LOG_ID, _RECEIPT_LOG_ID, _TIMESTAMP_LOG_ID],\n    if fields.get('anchor_timestamp') is True:\n")
     VER = ("def timestamp_hash(ts): pass\ndef verify_timestamp_anchor(ts, log_key=None, trusted_witnesses=None, threshold=1): pass\n"
            "def verify_signed_document(doc, timestamp_quorum=1, require_anchored=False): pass\n"
-           "L = {\"timestamp_authority_key_status_per_trust_list\": None, \"independent_timestamps\": 0}\ndef attach_ltv(doc, timestamps=None): pass\n")
+           "L = {\"timestamp_authority_key_status_per_trust_list\": None, \"independent_timestamps\": 0}\ndef attach_ltv(doc, timestamps=None): pass\n"
+           "made = _parse_iso(ts.get(\"issued_at\"))\nword = listed.used_by(ts.get(\"authority\"), ts_key, made)\n"
+           "met = _fewest_authorities(frozenset(keys)) >= quorum\ndecided = next((e for e in existed if suffices(signer_evidence(e[0]))), None)\n"
+           "if made > when: pass\n"
+           "_SIGNED_AT_TOLERANCE_SECONDS = 300\nsigned_at = _parse_iso(doc.get(\"signed_at\"))\n"
+           "before_signing = (signed_at - made).total_seconds() > _SIGNED_AT_TOLERANCE_SECONDS\n"
+           "def _timestamp_fault(entry, before_signing):\n    if before_signing:\n        return 'before'\n")
+    DRILL = ("AFTER THE THEFT; SPLIT VIEW; QUORUM; the residual risk, stated; STOLEN KEYS, A QUORUM; STOLEN KEYS, AN ANCHOR; "
+             "AT ITS OWN INSTANT: a timestamp; BEFORE THE SIGNING: a document\n")
     good = {
         'polaris_sql/01_schema.sql': "CREATE TABLE TimestampLog (chk_timestamp_log_hash)\n",
         'polaris_sql/06_triggers.sql': ("CREATE TRIGGER trg_timestamp_log_append_only\n"
@@ -15627,12 +15745,14 @@ def test_timestamp_transparency_check_discriminates(tmp_path):
         'polaris_sql/migrations/2026-09-09-007-timestamp-log.down.sql': "DROP TABLE IF EXISTS TimestampLog;\n",
         'polaris_web/app.py': APP,
         'packages/polaris-verify/polaris_verify_cli/verifier.py': VER,
-        'scripts/polaris-timestamp-transparency-drill.py': "AFTER THE THEFT; SPLIT VIEW; QUORUM; the residual risk, stated\n",
+        'scripts/polaris-timestamp-transparency-drill.py': DRILL,
+        'scripts/test_verify_refusals.py': "def test_every_order_and_choice_of_timestamps_agrees_with_the_rule(self): pass\n",
         '.github/workflows/ci.yml': "      - run: python scripts/polaris-timestamp-transparency-drill.py\n",
         'scripts/polaris-federation-instances-drill.py': '{"anchor": True}; V.verify_timestamp_anchor(x)\n',
         'polaris_web/test_app.py': "class TimestampLogTests: pass  retains nothing\n",
         'polaris_web/test_check_constraints.py': '"TimestampLog",\n',
-        'docs/reference/WIRE-SPEC.md': "`anchor` polaris-timestamp-log quorum\n",
+        'docs/reference/WIRE-SPEC.md': "`anchor` polaris-timestamp-log quorum. The verdict names\nthe earliest such T. One more than five minutes before the\n"
+                                       "document's own `signed_at` MUST NOT count\n",
         'docs/design/timestamp-transparency.md': "Timestamp transparency\n",
         'docs/design/timestamp-authority.md': "keeps no per-request record unless the caller asks for an anchor\n",
         'docs/PRODUCTION-READINESS.md': "one digest per anchored timestamp\n",
@@ -15659,6 +15779,28 @@ def test_timestamp_transparency_check_discriminates(tmp_path):
     assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL if the verifier cannot check an anchor"
     write({'scripts/polaris-timestamp-transparency-drill.py': "# happy path only\n"})
     assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL without the stolen-key drill"
+    # Each timestamp counts at its own instant: every part of that rule in the verifier, its test, its drill rows and its text.
+    verifier = 'packages/polaris-verify/polaris_verify_cli/verifier.py'
+    for rel, text, part, gone in (
+            (verifier, VER, 'made = _parse_iso(ts.get("issued_at"))', "made = instant"),
+            (verifier, VER, "ts_key, made)", "ts_key, instant)"),
+            (verifier, VER, "_fewest_authorities(frozenset(keys)) >= quorum", "len(keys) >= quorum"),
+            (verifier, VER, "suffices(signer_evidence(e[0]))", "suffices(signer_evidence(first))"),
+            (verifier, VER, "if made > when: pass", "# if made > when: pass"),
+            (verifier, VER, "SECONDS = 300", "SECONDS = 86400"),
+            (verifier, VER, 'signed_at = _parse_iso(doc.get("signed_at"))', "signed_at = made"),
+            (verifier, VER, "(signed_at - made).total_seconds() > ", "(made - signed_at).total_seconds() > "),
+            (verifier, VER, "    if before_signing:\n", "    if False:\n"),
+            ('scripts/test_verify_refusals.py', good['scripts/test_verify_refusals.py'], "every_order_and_choice", "one_order"),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "STOLEN KEYS, A QUORUM; ", ""),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "STOLEN KEYS, AN ANCHOR; ", ""),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "AT ITS OWN INSTANT: a timestamp", ""),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "BEFORE THE SIGNING: a document", ""),
+            ('docs/reference/WIRE-SPEC.md', good['docs/reference/WIRE-SPEC.md'], "the earliest such T", "an instant"),
+            ('docs/reference/WIRE-SPEC.md', good['docs/reference/WIRE-SPEC.md'], "MUST NOT count", "counts")):
+        assert text.count(part) == 1, part
+        write({rel: text.replace(part, gone)})
+        assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL without: " + part
     write({'docs/design/timestamp-authority.md': "keeps no per-request record\n"})
     assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL if the promise is not restated honestly"
 

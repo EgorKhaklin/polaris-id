@@ -129,7 +129,7 @@ def _load_cases():
                 payload["trusted_witnesses"] = sorted(
                     {x["public_key_hex"] for x in payload["timestamp"]["anchor"].get("cosignatures", [])
                      if isinstance(x, dict) and x.get("public_key_hex")})
-        elif artifact == "cross-authority":
+        elif artifact in ("cross-authority", "cross-authority-trust-list"):
             payload["pack"] = _load_file(c["pack_file"])
             manifests = [_load_file(f) for f in c.get("manifest_files", [])]
             payload["manifests"] = manifests
@@ -147,6 +147,10 @@ def _load_cases():
                 payload["now"] = c["now"]
             if "require_signed_attestation" in c:
                 payload["require_signed_attestation"] = c["require_signed_attestation"]
+            if artifact == "cross-authority-trust-list":
+                # The same decision with the relying party's trust list. It has a name of its own
+                # because a verifier that ignored the field would answer as if none were given.
+                payload["trust_list"] = _load_file(c["trust_list_file"])
         else:
             raise ValueError("unknown artifact %r in case %r" % (artifact, c["name"]))
         cases.append((c["name"], payload, c["expect"]))

@@ -86,12 +86,39 @@ language.
   trust is `issuer_trusted`, answered only against the agency keys you pass in `anchors`;
   without them it is `None`.
 - `verify_cross_authority(...)`: the federation trust decision (accept / reject) under the relying party's trust anchors; with none, no manifest is trusted. By default it accepts a trust edge the attesting agency did not sign, as version 1 manifests carry; a relying party should pass `require_signed_attestation=True` to require that agency's signature.
+  Pass the `trust_list` you hold: it is read for the issuer's key and for the key of the authority
+  that vouches for the issuer (below).
+- `key_status_at(trust_list, public_key_hex, instant)`: what a trust list says of a key at an
+  instant: `active`, `retired`, `compromised`, `unknown` for a status word outside the vocabulary,
+  or `None` for a key it does not carry then. An instant the list states and that cannot be read
+  counts against the key. Verify the list first.
 - `verify_exchange_request(...)`, `verify_exchange_receipt(...)`, `verify_exchange_mint(...)`: an
   exchange artifact in use: whether it is by the party expected, whether the requester was
   attested in its context at a stated instant (and by whom, for a receipt), and whether the
   bodies held match the commitments.
 
-The SDK passes every case of the conformance suite (299 cases, measured against the repository on 2026-10-28) and every case of the frozen
+A credential of another authority, decided with the trust list
+(`GET /api/v1/trust-list/<agency_id>`) of an authority you trust. Where you trust more than one
+authority, take the list from one other than the authority that vouches; with several lists, decide
+with each and accept only when every decision accepts.
+
+```python
+from polaris_verify import verify_cross_authority
+
+verdict = verify_cross_authority(credential, context_id, manifests, trusted_anchors=anchors,
+                                 revocation_feed=feed, require_signed_attestation=True,
+                                 trust_list=trust_list)
+verdict.decision, verdict.key_status, verdict.voucher_key_status
+```
+
+A credential whose issuer key the list says is compromised is refused. A compromised key vouches for
+nobody, whether it signed the manifest or the attestation in it, and another authority you trust may
+vouch in its place. A list that is not authentic, in date and signed by one of your anchors, or that
+has an entry whose key cannot be read, refuses too. The two fields say what the list knew of the
+issuer's key and of the voucher's, on an accept as well; a key it does not carry reads `unlisted` and
+is not refused. With no list both are `None`.
+
+The SDK passes every case of the conformance suite (341 cases, measured against the repository on 2026-12-23) and every case of the frozen
 version-1 set under `scripts/polaris-compat-suite.py`, which runs on every CI push.
 
 ## Conformance

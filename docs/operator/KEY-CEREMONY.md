@@ -256,7 +256,10 @@ signature carries its public key, so a credential signed under a retired key kee
    signing; it signs nothing new, so destroy the old private key (shred the file; delete the
    token object; schedule KMS deletion with the waiting period). Publish both public keys to
    verifiers that check offline (`polaris-verify --issuer-anchor`), or point them at the trust list.
-5. Once every credential under the old key has expired or been re-issued, stop publishing it.
+5. Once every credential under the old key has expired or been re-issued, stop publishing it. A
+   verifier that decides with the trust list does not refuse a key for being retired: retired
+   says that the key signs nothing new, not that anyone else held it. If someone else may have
+   had a copy, record the compromise below for that key too, although it is retired already.
 
 Compromise: rotate at once, then `polaris key-compromise <agency> <old public key hex>
 --effective-at <the earliest instant someone else may have used it>`. Credentials it signed from

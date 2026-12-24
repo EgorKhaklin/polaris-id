@@ -165,6 +165,14 @@ def decide(case):
                                    revocation_feed=case.get("revocation_feed"), now=case.get("now"),
                                    require_signed_attestation=case.get("require_signed_attestation") is True)
         return {"decision": v.decision, "authentic": v.authentic, "issuer_trusted": v.issuer_trusted}
+    if artifact == "cross-authority-trust-list":
+        v = verify_cross_authority(case.get("pack") or {}, case.get("context_id"),
+                                   case.get("manifests") or [], trusted_anchors=case.get("trusted_anchors"),
+                                   revocation_feed=case.get("revocation_feed"), now=case.get("now"),
+                                   require_signed_attestation=case.get("require_signed_attestation") is True,
+                                   trust_list=case.get("trust_list"))
+        return {"decision": v.decision, "authentic": v.authentic, "via": v.via,
+                "key_status": v.key_status, "voucher_key_status": v.voucher_key_status}
     return {"error": "unknown artifact: %s" % artifact}
 
 

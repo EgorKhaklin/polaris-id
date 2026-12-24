@@ -500,9 +500,10 @@ COMMENT ON TABLE ExchangeReceiptLog IS
 -- per-request record; when a caller asks for an ANCHORED timestamp (its own choice,
 -- for evidence that must survive the authority's key being stolen later), only the
 -- timestamp's SHA3-256 joins this append-only sequence, published as an RFC-6962 log
--- with signed heads, so a backdated timestamp is one absent from every witnessed
--- head of its claimed era. One digest and one instant per anchored timestamp; no
--- document, no requester, no unanchored request is ever recorded here.
+-- with signed heads: for a verifier that names witnesses, a stolen key alone cannot
+-- anchor a timestamp, since its hash has to be in this log. One digest and one instant
+-- per anchored timestamp; no document, no requester, no unanchored request is ever
+-- recorded here.
 CREATE TABLE TimestampLog (
     seq             BIGSERIAL    PRIMARY KEY,
     timestamp_hash  CHAR(64)     NOT NULL UNIQUE

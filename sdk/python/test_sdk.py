@@ -1690,6 +1690,304 @@ class OnlyAFederationManifestIsReadAsOneTests(unittest.TestCase):
             self.assertEqual((r.requester_authorized, r.via, r.attestation_signed), (True, _XA_HOME, signed))
 
 
+@unittest.skipUnless(_mldsa_available(), "needs ML-DSA-65")
+class TrustListGuardsTheDecisionTests(unittest.TestCase):
+    """WIRE-SPEC section 4, rule 4: verify_cross_authority reads the relying party's trust list for
+    the issuer's key and for the key of the authority that vouches for the issuer, as polaris-verify
+    does. H and K are trusted authorities, L the list's publisher, also trusted, I the issuer both
+    vouch for, X an issuer H vouches for and no list carries, S a stranger, R a second active root
+    of H."""
+
+    COMPROMISED = {"status": "compromised", "compromised_at": "2026-04-01T00:00:00Z"}
+    RETIRED = {"status": "retired", "retired_at": "2026-04-01T00:00:00Z"}
+    ISSUER = "the issuer key is listed COMPROMISED by a trusted trust list"
+    VOUCHER = ("the key of the authority that vouches for this issuer is listed COMPROMISED "
+               "by a trusted trust list")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.key = {n: _Key() for n in "HKLIXSR"}
+        cls.who = {n: {"agency_id": i + 1, "name": n} for i, n in enumerate("HKLIXS")}
+
+        def manifest(name, issuers):
+            return cls.key[name].sign(_xa_manifest(cls.who[name], [cls.key[name].pk],
+                                                   [_xa_edge(cls.key[i].pk) for i in issuers]))
+        cls.h, cls.k = manifest("H", "IX"), manifest("K", "I")
+        cls.pack = {n: cls.key[n].pack("XA-LIST-" + n) for n in "IX"}
+
+    def by_two_roots(self, *edges):
+        """A manifest of H with two active roots, signed by the first, H, carrying `edges`: (issuer, signer)."""
+        return self.key["H"].sign(_xa_manifest(self.who["H"], [self.key["H"].pk, self.key["R"].pk], [
+            _xa_edge(self.key[i].pk, s and self.key[s], self.who["H"]) for i, s in edges]))
+
+    def trust_list(self, signer="L", issued=_XA_ISSUED, expires=_XA_EXPIRES, before=(), after=(), **changed):
+        def more(entries):      # (key, changes), under another agency
+            return [dict({"agency_id": 77, "public_key_hex": self.key[n].pk, "status": "active"}, **c) for n, c in entries]
+        keys = more(before) + [
+            dict({"agency_id": self.who[n]["agency_id"], "public_key_hex": self.key[n].pk, "status": "active",
+                  "registered_at": "2026-01-01T00:00:00Z"}, **changed.get(n, {})) for n in "HKLI"] + more(after)
+        if signer not in "HKLI":
+            keys.append({"agency_id": self.who[signer]["agency_id"], "public_key_hex": self.key[signer].pk,
+                         "status": "active"})
+        return self.key[signer].sign({"format": "polaris-trust-list/1", "publisher": self.who[signer], "keys": keys,
+                                      "issued_at": issued, "expires_at": expires, "algorithm": "ML-DSA-65"})
+
+    def verdict(self, who="I", manifests=None, now=_XA_NOW, **kw):
+        return pv.verify_cross_authority(self.pack[who], 1, [self.h] if manifests is None else manifests,
+                                         [self.key[n].pk for n in "HKL"], None, now=now, **kw)
+
+    def said(self, v):
+        return v.decision, v.reason, v.key_status, v.voucher_key_status
+
+    def test_a_compromised_issuer_key_is_refused(self):
+        v = self.verdict(trust_list=self.trust_list(I=self.COMPROMISED))
+        self.assertEqual(self.said(v), ("reject", self.ISSUER, "compromised", "active"))
+        self.assertIs(v.issuer_trusted, False)
+
+    def test_a_compromised_voucher_key_is_refused_also_for_an_issuer_in_no_list(self):
+        tl = self.trust_list(H=self.COMPROMISED)
+        for who, listed in (("I", "active"), ("X", "unlisted")):
+            with self.subTest(issuer=who):
+                v = self.verdict(who, trust_list=tl)
+                self.assertEqual(self.said(v), ("reject", self.VOUCHER, listed, "compromised"))
+                self.assertEqual((v.issuer_trusted, v.via, v.attestation_signed), (False, None, None))
+
+    def test_a_refused_voucher_is_passed_over_for_another_that_vouches(self):
+        for state in (self.COMPROMISED, {"status": "suspended"}):
+            tl = self.trust_list(H=state)
+            for order in ([self.h, self.k], [self.k, self.h]):
+                with self.subTest(state=state["status"], first=order[0]["authority"]["name"]):
+                    v = self.verdict(manifests=order, trust_list=tl)
+                    self.assertEqual(self.said(v), ("accept", None, "active", "active"))
+                    self.assertEqual(v.via, self.who["K"])
+
+    def test_the_first_voucher_refused_is_the_one_named(self):
+        """In the order the manifests, and the attestations in each, were given."""
+        tl = self.trust_list(H=self.COMPROMISED, K={"status": "suspended"})
+        two = self.trust_list(after=[("R", self.COMPROMISED), ("S", {"status": "suspended"})])
+
+        def one_manifest(*signers):
+            return [self.key["H"].sign(_xa_manifest(self.who["H"], [self.key[n].pk for n in "HRS"], [
+                _xa_edge(self.key["I"].pk, self.key[s], self.who["H"]) for s in signers]))]
+        for label, given, manifests, word in (("H, K", tl, [self.h, self.k], "compromised"),
+                                              ("K, H", tl, [self.k, self.h], "unknown"),
+                                              ("R, S", two, one_manifest("R", "S"), "compromised"),
+                                              ("S, R", two, one_manifest("S", "R"), "unknown")):
+            with self.subTest(order=label):
+                v = self.verdict(manifests=manifests, trust_list=given)
+                self.assertEqual((v.decision, v.key_status, v.voucher_key_status), ("reject", "active", word))
+                self.assertIn("listed COMPROMISED" if word == "compromised" else "does not recognize", v.reason)
+
+    def test_an_instant_that_cannot_be_read_counts_against_the_key(self):
+        """WIRE-SPEC 3.19, by the word on the verdict: neither refuses the decision."""
+        early, late = "2026-04-01T00:00:00Z", "2027-01-01T00:00:00Z"
+        for bad in ("soon", "", 5, False):
+            for state, word in (({"retired_at": bad}, "retired"), ({"retired_at": bad, "registered_at": late}, "unlisted"),
+                                ({"registered_at": bad}, "unlisted"), ({"registered_at": bad, "retired_at": early}, "retired"),
+                                ({"registered_at": bad, "retired_at": late}, "unlisted"),
+                                ({"registered_at": bad, "retired_at": bad}, "retired"),
+                                ({"registered_at": bad, "status": "retired"}, "retired")):
+                with self.subTest(unreadable=repr(bad), state={k: v for k, v in state.items() if v is not bad}):
+                    self.assertEqual(self.said(self.verdict(trust_list=self.trust_list(I=state))), ("accept", None, word, "active"))
+                    self.assertEqual(self.said(self.verdict(trust_list=self.trust_list(H=state))), ("accept", None, "active", word))
+            for state, word in (({"registered_at": bad, "status": "compromised"}, "compromised"),
+                                ({"registered_at": bad, "status": "suspended"}, "unknown")):
+                with self.subTest(unreadable=repr(bad), status=state["status"]):
+                    v = self.verdict(trust_list=self.trust_list(I=state))
+                    self.assertEqual((v.decision, v.key_status), ("reject", word))
+        v = self.verdict(trust_list=self.trust_list(I={"registered_at": None, "retired_at": None, "compromised_at": None}))
+        self.assertEqual(self.said(v), ("accept", None, "active", "active"), "null is absent, not unreadable")
+
+    def test_both_keys_compromised_names_the_issuer_and_reports_both(self):
+        v = self.verdict(trust_list=self.trust_list(H=self.COMPROMISED, I=self.COMPROMISED))
+        self.assertEqual(self.said(v), ("reject", self.ISSUER, "compromised", "compromised"))
+
+    def test_a_list_that_is_not_usable_is_never_read_as_no_list(self):
+        good = self.trust_list()
+        for label, tl in (("forged", dict(good, signature_hex=self.h["signature_hex"])),
+                          ("edited", dict(good, keys=good["keys"][:-1])),
+                          ("stale", self.trust_list(issued="2026-04-01T00:00:00Z", expires="2026-04-02T00:00:00Z")),
+                          ("published by a stranger", self.trust_list(signer="S")),
+                          ("another artifact", self.h), ("an empty object", {}), ("not an object", "x"),
+                          ("an empty list", []), ("false", False)):
+            with self.subTest(label):
+                v = self.verdict(trust_list=tl)
+                self.assertEqual(self.said(v), ("reject", "the supplied trust list is not authentic, fresh and trusted",
+                                                None, None))
+                self.assertIs(v.issuer_trusted, False)
+
+    def test_a_status_word_outside_the_vocabulary_is_refused_for_either_key(self):
+        for word in ("COMPROMISED", "suspended", None, 1):
+            with self.subTest(word=word):
+                v = self.verdict(trust_list=self.trust_list(I={"status": word}))
+                self.assertEqual((v.decision, v.key_status, v.voucher_key_status), ("reject", "unknown", "active"))
+                self.assertIn("gives this issuer key a status this verifier does not recognize", v.reason)
+                v = self.verdict(trust_list=self.trust_list(H={"status": word}))
+                self.assertEqual((v.decision, v.key_status, v.voucher_key_status), ("reject", "active", "unknown"))
+                self.assertIn("gives the key of the authority that vouches for this issuer a status", v.reason)
+
+    def test_a_compromise_counts_from_its_own_instant(self):
+        at = {"status": "compromised", "compromised_at": "2026-05-01T12:00:00Z"}
+        for who, reason in (("I", self.ISSUER), ("H", self.VOUCHER)):
+            with self.subTest(key=who):
+                tl = self.trust_list(**{who: at})
+                self.assertEqual(self.said(self.verdict(trust_list=tl)), ("accept", None, "active", "active"))
+                after = self.verdict(trust_list=tl, now="2026-05-01T20:00:00Z")
+                self.assertEqual((after.decision, after.reason), ("reject", reason))
+
+    def test_a_key_carried_for_two_agencies_is_read_from_every_entry(self):
+        later = {"registered_at": "2027-01-01T00:00:00Z"}
+        for label, one, other, word in (("active, compromised", {}, self.COMPROMISED, "compromised"),
+                                        ("retired, compromised", self.RETIRED, self.COMPROMISED, "compromised"),
+                                        ("not registered yet, compromised", later, self.COMPROMISED, "compromised"),
+                                        ("active, an unknown word", {}, {"status": "suspended"}, "unknown"),
+                                        ("retired, active", self.RETIRED, {}, "active"),
+                                        ("not registered yet, retired", later, self.RETIRED, "retired")):
+            decision = "reject" if word in ("compromised", "unknown") else "accept"
+            for key in "IH":
+                want = (word, "active") if key == "I" else ("active", word)
+                for tl in (self.trust_list(before=[(key, one)], **{key: other}),
+                           self.trust_list(after=[(key, one)], **{key: other})):
+                    with self.subTest(entries=label, key=key, first=tl["keys"][0]["agency_id"]):
+                        v = self.verdict(trust_list=tl)
+                        self.assertEqual((v.decision, v.key_status, v.voucher_key_status), (decision,) + want)
+
+    def test_a_compromise_counts_whatever_else_its_entry_says(self):
+        ahead = "2027-01-01T00:00:00Z"
+        for label, state, word in (("registered ahead", dict(self.COMPROMISED, registered_at=ahead), "compromised"),
+                                   ("the word active", dict(self.COMPROMISED, status="active"), "compromised"),
+                                   ("the word retired", dict(self.COMPROMISED, status="retired"), "compromised"),
+                                   ("an unreadable instant", {"compromised_at": "soon"}, "compromised"),
+                                   ("an unknown word, registered ahead", {"status": "suspended", "registered_at": ahead}, "unknown")):
+            with self.subTest(label):
+                v = self.verdict(trust_list=self.trust_list(I=state))
+                self.assertEqual((v.decision, v.key_status, v.voucher_key_status), ("reject", word, "active"))
+                v = self.verdict(trust_list=self.trust_list(H=state))
+                self.assertEqual((v.decision, v.key_status, v.voucher_key_status), ("reject", "active", word))
+
+    def test_the_key_that_signed_the_edge_is_the_vouchers_too(self):
+        m = [self.by_two_roots(("I", "R"), ("X", "R"))]
+        for strict in (False, True):
+            kw = {"manifests": m, "require_signed_attestation": strict}
+            for label, state, want in (("active", [("R", {})], ("accept", None, "active", "active")),
+                                       ("compromised", [("R", self.COMPROMISED)], ("reject", self.VOUCHER, "active", "compromised")),
+                                       ("retired", [("R", self.RETIRED)], ("accept", None, "active", "retired")),
+                                       ("not carried", [], ("accept", None, "active", "unlisted"))):
+                with self.subTest(second_root=label, strict=strict):
+                    self.assertEqual(self.said(self.verdict(trust_list=self.trust_list(after=state), **kw)), want)
+            # The other way round: an edge under the good root does not clear the manifest's key.
+            v = self.verdict(trust_list=self.trust_list(H=self.COMPROMISED, after=[("R", {})]), **kw)
+            self.assertEqual(self.said(v), ("reject", self.VOUCHER, "active", "compromised"))
+            v = self.verdict(trust_list=self.trust_list(H=self.RETIRED, after=[("R", {})]), **kw)
+            self.assertEqual(self.said(v), ("accept", None, "active", "retired"))
+            v = self.verdict("X", trust_list=self.trust_list(after=[("R", self.COMPROMISED)]), **kw)
+            self.assertEqual(self.said(v), ("reject", self.VOUCHER, "unlisted", "compromised"))
+
+    def test_a_refused_edge_is_passed_over_for_another(self):
+        tl = self.trust_list(after=[("R", self.COMPROMISED)])
+        for label, manifests, via in (("the same manifest", [self.by_two_roots(("I", "R"), ("I", "H"))], "H"),
+                                      ("unsigned", [self.by_two_roots(("I", "R"), ("I", None))], "H"),
+                                      ("another authority", [self.by_two_roots(("I", "R")), self.k], "K")):
+            with self.subTest(label):
+                v = self.verdict(manifests=manifests, trust_list=tl)
+                self.assertEqual(self.said(v), ("accept", None, "active", "active"))
+                self.assertEqual(v.via, self.who[via])
+
+    def test_a_list_with_an_entry_that_names_no_readable_key_is_not_usable(self):
+        k, unreadable = self.key["I"].pk, "the supplied trust list has an entry whose key cannot be read"
+        for bad in (" " + k, k + "\n", "0x" + k, [k], "", None, 7):
+            with self.subTest(key=str(bad)[:6]):
+                v = self.verdict(trust_list=self.trust_list(I=dict(self.COMPROMISED, public_key_hex=bad)))
+                self.assertEqual(self.said(v), ("reject", unreadable, None, None))
+        good = self.trust_list()
+        for junk in (None, "x", 1, []):
+            with self.subTest(entry=junk):
+                v = self.verdict(trust_list=self.key["L"].sign(dict(good, keys=[junk] + good["keys"])))
+                self.assertEqual(self.said(v), ("reject", unreadable, None, None))
+        v = self.verdict(trust_list=self.trust_list(I=dict(self.COMPROMISED, public_key_hex=k.upper())))
+        self.assertEqual(self.said(v), ("reject", self.ISSUER, "compromised", "active"), "upper case is readable")
+        v = self.verdict(trust_list=self.trust_list(after=[("I", dict(self.COMPROMISED, public_key_hex=k[:-1]))]))
+        self.assertEqual(self.said(v), ("accept", None, "active", "active"), "hex digits that are no key")
+
+    def test_a_list_in_the_place_of_a_yes_or_no_is_refused(self):
+        import inspect
+        m = [self.by_two_roots(("I", "H"))]
+        for wrong in (self.trust_list(H=self.COMPROMISED), [], {}):
+            with self.subTest(wrong=type(wrong).__name__):
+                v = self.verdict(manifests=m, require_signed_attestation=wrong)
+                self.assertEqual(self.said(v), ("reject", "require_signed_attestation is a yes or no and was given an "
+                                                          "object; pass each option by its name", None, None))
+        self.assertEqual(self.verdict(manifests=m, require_signed_attestation=True).decision, "accept", "control")
+        self.assertIs(inspect.signature(pv.verify_cross_authority).parameters["trust_list"].kind,
+                      inspect.Parameter.KEYWORD_ONLY)
+
+    def test_an_accept_says_what_the_list_knew_and_no_list_leaves_both_empty(self):
+        retired = self.RETIRED
+        for label, who, tl, want in (("both active", "I", self.trust_list(), ("active", "active")),
+                                     ("an unlisted issuer", "X", self.trust_list(), ("unlisted", "active")),
+                                     ("a retired issuer key", "I", self.trust_list(I=retired), ("retired", "active")),
+                                     ("a retired voucher key", "I", self.trust_list(H=retired), ("active", "retired")),
+                                     ("no list", "I", None, (None, None))):
+            with self.subTest(label):
+                self.assertEqual(self.said(self.verdict(who, trust_list=tl)), ("accept", None) + want)
+
+    def test_no_voucher_and_the_early_refusals(self):
+        tl = self.trust_list()
+        v = self.verdict("X", manifests=[self.k], trust_list=tl)
+        self.assertEqual((v.decision, v.key_status, v.voucher_key_status), ("reject", "unlisted", None))
+        for label, v in (("not authentic", pv.verify_cross_authority({}, 1, [self.h], [], trust_list=tl)),
+                         ("no anchor", pv.verify_cross_authority(self.pack["I"], 1, [self.h], trust_list=tl))):
+            with self.subTest(label):
+                self.assertEqual((v.decision, v.key_status, v.voucher_key_status), ("reject", None, None))
+
+    def test_the_lookup_answers_as_polaris_verify_answers(self):
+        """key_status_at, over every status word and instant a list can carry: this SDK's answer is
+        the detached verifier's."""
+        import importlib.util
+        name = "polaris_verify_detached_for_key_status"
+        spec = importlib.util.spec_from_file_location(name, os.path.join(_ROOT, "scripts", "polaris-verify.py"))
+        D = sys.modules[name] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(D)
+        stamps = (None, "", "2026-05-01", "2026-05-01T12:00:00", "2026-05-01T12:00:00Z", "2026-05-01T12:00:00z",
+                  "2026-05-01T14:00:00+02:00", "2026-05-01T07:00:00-05:00", "yesterday", 5, True, ["2026-05-01"])
+        instants = (None, "2026-04-30T00:00:00Z", "2026-05-01T12:00:00Z", "2026-05-01T11:59:59Z", "never", "")
+        asked, answers = 0, set()
+        for status in ("active", "retired", "compromised", "COMPROMISED", "suspended", None, 1, []):
+            for field in ("registered_at", "retired_at", "compromised_at"):
+                for stamp in stamps:
+                    tl = {"keys": [None, {"public_key_hex": "AB", "status": status, field: stamp}]}
+                    for at in instants:
+                        want = D.key_status_at(tl, "ab", at)
+                        self.assertEqual(pv.key_status_at(tl, "ab", at), want, (status, field, stamp, at))
+                        asked += 1
+                        answers.add(want)
+        self.assertEqual(asked, 8 * 3 * 12 * 6)
+        self.assertEqual(answers, {None, "active", "retired", "compromised", "unknown"}, "each answer is reached")
+        # Every instant an entry can state beside every other, then every two entries for one key.
+        import itertools
+        EARLY, LATE, at = "2026-04-01T00:00:00Z", "2026-06-01T00:00:00Z", "2026-05-01T12:00:00Z"
+        entries = [{"public_key_hex": "AB", "status": status, "registered_at": reg, "retired_at": ret, "compromised_at": comp}
+                   for status in ("active", "retired", "compromised", "suspended")
+                   for reg, ret, comp in itertools.product((None, EARLY, LATE, "soon"), repeat=3)]
+        lone = {i: D.key_status_at({"keys": [e]}, "ab", at) for i, e in enumerate(entries)}
+        for i, e in enumerate(entries):
+            self.assertEqual(pv.key_status_at({"keys": [e]}, "ab", at), lone[i], e)
+        first = {}                              # one entry for each answer an entry can give
+        for i, e in enumerate(entries):
+            first.setdefault(lone[i], e)
+        self.assertEqual(set(first), answers)
+        worst = ("compromised", "unknown", "active", "retired", None)
+        for one, other in itertools.product(first, repeat=2):
+            with self.subTest(first=one, second=other):
+                tl = {"keys": [first[one], {"public_key_hex": "cd", "status": "compromised"}, first[other]]}
+                self.assertEqual([D.key_status_at(tl, "ab", at), pv.key_status_at(tl, "ab", at)],
+                                 [min(one, other, key=worst.index)] * 2)
+        for tl, key in (({"keys": []}, "ab"), ({"keys": 1}, "ab"), (None, "ab"), ("x", "ab"), ({}, "ab"),
+                        ({"keys": [{"public_key_hex": None, "status": "active"}]}, None)):
+            with self.subTest(tl=tl, key=key):
+                self.assertIsNone(pv.key_status_at(tl, key))
+
+
 class SignedCountsAreNumbersTests(unittest.TestCase):
     """A signed count is a JSON number, never a boolean, and it must equal what it counts
     (2026-09-30, a three-way differential sweep of the published cases). Python's `==` has
