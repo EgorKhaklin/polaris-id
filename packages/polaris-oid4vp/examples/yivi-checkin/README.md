@@ -42,7 +42,7 @@ this credential type.
 
 `CHECKIN_EVENT` puts an event name over the headline, for example `Technology Club`.
 `CHECKIN_LOGO` sets the emblem on the desk. It defaults to the project site's,
-`site/polaris_logo.webp`, and the desk shows no emblem when that file is absent. The desk uses the
+`site/mark.webp`, and the desk shows no emblem when that file is absent. The desk uses the
 site's colours, from `site/tokens.css`.
 
 ## What is checked

@@ -91,6 +91,7 @@ behaviour only under `POLARIS_ENV=production`.
 
 - **Nobody uses it.** If no named operator outside the project attempts an install from release
   artifacts by 2027-01-15, stop after the single-host node and record why.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 - **It is not plug-and-play.** If an install on a fresh host from release artifacts needs more than
   five operator inputs or fifteen minutes, packaging is not the gap; record what is.
 - **The gate says more than its evidence.** If a PASS row's citation stops resolving, the check

@@ -1,80 +1,68 @@
+{# How many people stand in each enrollment state, by jurisdiction. Counts only: listing the people
+   who are not enrolled is deliberately not a query this console has (docs/design/tiered-enrollment.md).
+   The stored code of each state stands in a title attribute. CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}Enrollment Summary{% endblock %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Enrollment summary{% endblock %}
+{% set words = {'NOT_ENROLLED': 'Not enrolled', 'PENDING_ENROLLMENT': 'Pending', 'ENROLLED': 'Enrolled',
+                'EXEMPT': 'Exempt', 'LAPSED': 'Lapsed'} %}
 {% block content %}
-<h1>Civic Enrollment Summary</h1>
-<p class="subtitle">
-    Per-jurisdiction counts of individuals in each enrollment state. Civic
-    queries answer "is this person known" without requiring an active token.
-    <strong>Counts only</strong>: per-individual enumeration of NOT_ENROLLED
-    is deliberately not a first-class query.
-</p>
+{{ ui.page_head('Enrollment summary', lede='How many people stand in each enrollment state, by jurisdiction. Counts only: who they are is not listed, on purpose.') }}
 
-<div class="actions-bar">
-    <form method="get" class="inline-form">
+<form method="get" class="status-form list-pick">
+    <div class="form-group">
         <label for="jurisdiction">Jurisdiction</label>
         <select id="jurisdiction" name="jurisdiction" data-submit-on-change>
             <option value="">All</option>
             {% for j in jurisdictions %}
-                <option value="{{ j.jurisdiction }}"
-                        {% if j.jurisdiction == jurisdiction_filter %}selected{% endif %}>
-                    {{ j.jurisdiction }}
-                </option>
+            <option value="{{ j.jurisdiction }}"{% if j.jurisdiction == jurisdiction_filter %} selected{% endif %}>{{ j.jurisdiction }}</option>
             {% endfor %}
         </select>
-        <noscript><button type="submit" class="btn btn-sm">Filter</button></noscript>
-    </form>
-    <a href="{{ url_for('individuals_list') }}" class="btn btn-secondary">Back to Individuals</a>
-</div>
+    </div>
+    <noscript><button type="submit" class="btn">Show</button></noscript>
+</form>
 
 {% if pivot %}
-    <div class="table-wrap">
-    <table class="data">
-        <thead>
-            <tr>
-                <th>Jurisdiction</th>
-                {% for s in statuses %}
-                    <th class="mono">{{ s }}</th>
-                {% endfor %}
-                <th>Total</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for jur, counts in pivot.items() %}
-                {% set jur_total = counts.values()|sum %}
-                <tr>
-                    <td class="mono"><strong>{{ jur }}</strong></td>
-                    {% for s in statuses %}
-                        <td>{{ counts.get(s, 0) }}</td>
-                    {% endfor %}
-                    <td><strong>{{ jur_total }}</strong></td>
-                </tr>
+<div class="table-wrap">
+<table class="data rows enrolled">
+    <thead>
+        <tr>
+            <th scope="col">Jurisdiction</th>
+            {% for s in statuses %}<th scope="col" class="num" title="{{ s }}">{{ words.get(s, s) }}</th>{% endfor %}
+            <th scope="col" class="num">People</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for jur, counts in pivot.items() %}
+        <tr>
+            <td class="row-name">{{ jur }}</td>
+            {% for s in statuses %}{% set n = counts.get(s, 0) %}
+            <td class="num" data-label="{{ words.get(s, s) }}">{% if n %}{{ n|num }}{% else %}<span class="muted">0</span>{% endif %}</td>
             {% endfor %}
-        </tbody>
-    </table>
-    </div>
+            <td class="num" data-label="People"><strong>{{ counts.values()|sum|num }}</strong></td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+</div>
 {% else %}
-    <p class="empty-state">No enrollment data for this jurisdiction.</p>
+{{ ui.nothing('No one is on record in this jurisdiction.', url_for('enrollment_summary'), 'Show all of them') }}
 {% endif %}
 
-<div class="info-panel">
-    <h2>Enrollment vocabulary</h2>
-    <dl>
-        <dt><code>NOT_ENROLLED</code></dt>
-        <dd>Default state for every new Individual. The absence of enrollment, materialized but not weaponized.</dd>
-        <dt><code>PENDING_ENROLLMENT</code></dt>
-        <dd>Enrollment process initiated; biometrics or documentation in progress.</dd>
-        <dt><code>ENROLLED</code></dt>
-        <dd>Holds at least one non-terminal IdentityToken (RESERVE or ACTIVE). Recorded as a policy event, not auto-derived from token state.</dd>
-        <dt><code>EXEMPT</code></dt>
-        <dd>Civic policy recognition of non-token participation (biometric incompatibility, religious exemption, conscientious objection). The accepted path without a token.</dd>
-        <dt><code>LAPSED</code></dt>
-        <dd>Was ENROLLED, now isn't, by policy event. Distinct from NOT_ENROLLED (never enrolled).</dd>
+<section class="sect list-words" aria-labelledby="words-h">
+    <h2 id="words-h">What each state means</h2>
+    <dl class="facts">
+        <dt title="NOT_ENROLLED">Not enrolled</dt>
+        <dd>Where every new person starts. It says only that no enrollment is recorded.</dd>
+        <dt title="PENDING_ENROLLMENT">Pending</dt>
+        <dd>Enrollment has begun; biometrics or papers are still to come.</dd>
+        <dt title="ENROLLED">Enrolled</dt>
+        <dd>Holds at least one active or reserve credential. This is recorded as a decision; it does not follow from the credential by itself.</dd>
+        <dt title="EXEMPT">Exempt</dt>
+        <dd>Takes part without a credential, by an accepted path: a biometric that cannot be taken, a religious exemption, a conscientious objection.</dd>
+        <dt title="LAPSED">Lapsed</dt>
+        <dd>Was enrolled and no longer is, by a recorded decision. Not the same as never enrolled.</dd>
     </dl>
-    <p class="footnote">
-        Per-individual enrollment history is recorded in the
-        append-only <code>EnrollmentStatusEvent</code> table.
-        See <code>docs/design/tiered-enrollment.md</code> for the
-        asymmetric-design rationale.
-    </p>
-</div>
+    <p class="note">Every change of state stays in each person’s <span title="EnrollmentStatusEvent">enrollment history</span>, which can be added to and never altered.</p>
+</section>
 {% endblock %}

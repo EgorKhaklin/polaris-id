@@ -1,17 +1,16 @@
-{# UC-5, device binding. The page starts from one credential, found by what the operator holds
+{# Bind a device (UC-5). The page starts from one credential, found by what the operator holds
    (lookup.py), and never lists the population (lab/strategy/008). uc5_bind_device holds the rule.
    CSP C5: no inline script. #}
 {% extends "base.html" %}
 {% block title %}Bind a device{% endblock %}
 {% block content %}
 {% import "_ui.html" as ui with context %}
-{{ ui.page_head('Bind a device', eyebrow='Operations · UC-5',
-                lede='Records that the holder’s device carries this credential, attested by the device’s secure hardware. No credential material is stored on a server.') }}
+{{ ui.page_head('Bind a device', lede='Records that the person’s own phone, tablet or watch carries this credential.') }}
 
-<div class="op">
-<div class="op-main">
-    <section class="panel" aria-labelledby="op-record-h">
-        <div class="panel-head"><h2 id="op-record-h">Credential</h2></div>
+<div class="two work">
+<div>
+    <section class="sect" aria-labelledby="record-h">
+        <h2 id="record-h">The credential</h2>
         {% if credential %}
             {{ ui.credential_card(credential, change=url_for('uc5_bind_device')) }}
         {% else %}
@@ -21,59 +20,52 @@
     </section>
 
     {% if credential and (credential.status != 'ACTIVE' or credential.past_expiry) %}
-    <div class="callout callout-warn" role="note">
-        {{ ui.icon('info') }}
-        <p>A device is bound only to an active credential within its validity, and this one is
-           {{ 'past its expiry' if credential.status == 'ACTIVE' else ui.state_words(credential.status) }}.</p>
-    </div>
+    {{ ui.notice('A device is bound only to an active credential that is not past its expiry, and this one is '
+                 ~ ('past its expiry' if credential.status == 'ACTIVE' else ui.state_words(credential.status)|trim) ~ '.', 'warn') }}
     {% elif credential %}
-    <form method="post" class="panel op-form" aria-labelledby="op-act-h">
-        <div class="panel-head"><h2 id="op-act-h">Device</h2></div>
+    <form method="post" class="sect form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="token_id" value="{{ credential.token_id }}">
-        <div class="form-row">
-            <div class="form-group">
-                <label for="device_type">Kind of device</label>
+        <section aria-labelledby="device-h">
+            <h2 id="device-h">The device</h2>
+            {% call ui.field('device_fingerprint', 'Device fingerprint', help='The code the device’s secure hardware attests. Two bindings cannot share one.') %}
+            <input type="text" id="device_fingerprint" name="device_fingerprint" required maxlength="128" class="mono" autocomplete="off" spellcheck="false" aria-describedby="device_fingerprint-help">
+            {% endcall %}
+            <div class="form-row">
+                {% call ui.field('device_type', 'Kind of device') %}
                 <select id="device_type" name="device_type" required>
-                    <option value="PHONE" selected>Phone</option>
+                    <option value="">Choose&hellip;</option>
+                    <option value="PHONE">Phone</option>
                     <option value="TABLET">Tablet</option>
                     <option value="WATCH">Watch</option>
                 </select>
-            </div>
-            <div class="form-group">
-                <label for="binding_method">Attested by</label>
+                {% endcall %}
+                {% call ui.field('binding_method', 'Attested by') %}
                 <select id="binding_method" name="binding_method" required>
-                    <option value="SECURE_ENCLAVE" selected>Secure enclave</option>
+                    <option value="">Choose&hellip;</option>
+                    <option value="SECURE_ENCLAVE">Secure enclave</option>
                     <option value="TITAN_SECURITY">Titan security chip</option>
                     <option value="TRUSTED_PLATFORM_MODULE">Trusted platform module</option>
                 </select>
+                {% endcall %}
+                {% call ui.field('validity_months', 'Months it is valid', help='From 1 to 60.') %}
+                <input type="number" id="validity_months" name="validity_months" required min="1" max="60" value="12" inputmode="numeric" aria-describedby="validity_months-help">
+                {% endcall %}
             </div>
-            <div class="form-group">
-                <label for="validity_months">Valid for (months)</label>
-                <input type="number" id="validity_months" name="validity_months" required min="1" max="60" value="12" inputmode="numeric">
-            </div>
-        </div>
-        <div class="form-group">
-            <label for="device_fingerprint">Device fingerprint</label>
-            <input type="text" id="device_fingerprint" name="device_fingerprint" required maxlength="128"
-                   class="mono" autocomplete="off" spellcheck="false" placeholder="SE-AAPL-A18-…"
-                   aria-describedby="fp-help">
-            <p class="help" id="fp-help">The fingerprint the device’s secure hardware attests. Two bindings cannot share one.</p>
-        </div>
+        </section>
         <div class="form-actions">
-            <button type="submit" class="btn btn-primary">{{ ui.icon('smartphone') }}Bind the device to #{{ credential.token_id }}</button>
-            <a href="{{ url_for('tokens_detail', tok_id=credential.token_id) }}" class="btn btn-secondary">Cancel</a>
+            <button type="submit" class="btn btn-primary">Bind the device to #{{ credential.token_id }}</button>
+            <a href="{{ url_for('tokens_detail', tok_id=credential.token_id) }}" class="btn btn-ghost">Cancel</a>
         </div>
     </form>
     {% endif %}
 </div>
 
-<aside class="panel op-rule" aria-labelledby="op-rule-h">
-    <div class="panel-head"><h2 id="op-rule-h">The rule</h2></div>
-    <p>A device is bound to an active credential that has not passed its expiry. The holder, not
-       an authority, binds a device, so the lifecycle records the binding with no acting
-       authority.</p>
-    <p class="muted">Enforced in the database by <span class="mono">uc5_bind_device</span>.</p>
+<aside class="two-side sect" aria-labelledby="what-h">
+    <h2 id="what-h">What happens</h2>
+    <p>The binding is written in the credential’s history. No credential material is stored on a server.</p>
+    <p>The person binds the device, not an authority, so the history names no authority for it.</p>
+    <p class="note" title="UC-5, uc5_bind_device">The database itself holds these rules.</p>
 </aside>
 </div>
 {% endblock %}

@@ -8,24 +8,17 @@
 {% block title %}Verification log{% endblock %}
 {% block content %}
 {% import "_ui.html" as ui with context %}
-{% call ui.page_head('Verification log', eyebrow='Verification',
-                     lede='Every recorded presentation of a credential, newest first. A recorded event is never changed or removed.') %}
-    {% if current_user.role in ('admin', 'operator') %}
-    <a class="btn btn-primary" href="{{ url_for('verifications_new') }}">{{ ui.icon('shield-check') }}Record a verification</a>
+{% set can_operate = current_user.role in ('admin', 'operator') %}
+{% set filtered = context or outcome or disclosure or token_id %}
+{% call ui.page_head('Verification log',
+                     lede='Every recorded check of a credential, newest first: proof of who asked, when, and what the answer was. No one can change or remove an entry from this console.') %}
+    {% if can_operate %}
+    <a class="btn btn-primary" href="{{ url_for('verifications_new') }}">Record a verification</a>
     {% endif %}
 {% endcall %}
 
-<form method="get" class="panel list-filter" aria-label="Filter the log">
+<form method="get" class="list-filter filter-pairs" aria-label="Filter the log">
     <div class="list-filter-row">
-        <div class="form-group">
-            <label for="context">Context</label>
-            <select id="context" name="context">
-                <option value="">Every context</option>
-                {% for c in contexts %}
-                <option value="{{ c.context_type }}"{% if context == c.context_type %} selected{% endif %}>{{ c.context_type|replace('_', ' ')|title }}</option>
-                {% endfor %}
-            </select>
-        </div>
         <div class="form-group">
             <label for="outcome">Outcome</label>
             <select id="outcome" name="outcome">
@@ -36,9 +29,18 @@
             </select>
         </div>
         <div class="form-group">
-            <label for="disclosure">Disclosure</label>
+            <label for="context">Context</label>
+            <select id="context" name="context">
+                <option value="">Every context</option>
+                {% for c in contexts %}
+                <option value="{{ c.context_type }}"{% if context == c.context_type %} selected{% endif %}>{{ c.context_type|replace('_', ' ')|capitalize }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="disclosure">What was shown</label>
             <select id="disclosure" name="disclosure">
-                <option value="">Every disclosure</option>
+                <option value="">Any amount</option>
                 {% for d in ['ZERO_KNOWLEDGE', 'SELECTIVE', 'FULL'] %}
                 <option value="{{ d }}"{% if disclosure == d %} selected{% endif %}>{{ d|replace('_', '-')|capitalize }}</option>
                 {% endfor %}
@@ -46,56 +48,63 @@
         </div>
         <div class="form-group">
             <label for="token_id">Credential number</label>
-            <input type="text" id="token_id" name="token_id" inputmode="numeric" class="mono"
+            <input type="text" id="token_id" name="token_id" inputmode="numeric"
                    value="{{ token_id or '' }}" placeholder="Any credential" autocomplete="off">
         </div>
-        <button type="submit" class="btn">Filter</button>
-        {% if context or outcome or disclosure or token_id %}<a class="btn btn-ghost" href="{{ url_for('verifications_list') }}">Clear</a>{% endif %}
+        <div class="actions">
+            <button type="submit" class="btn">Filter</button>
+            {% if filtered %}<a class="btn btn-ghost" href="{{ url_for('verifications_list') }}">Show all</a>{% endif %}
+        </div>
     </div>
 </form>
 
 {# A filtered page reads a bounded window of the log and says so (lab/strategy/008 step 3). #}
 {% if searched_to %}
-<div class="callout" role="note">
-    {{ ui.icon('info') }}
-    <p>A filtered page looks through at most {{ filter_window|num }} verifications, and these are the
-       matches among them. The pager goes on from where it stopped looking,
-       {{ searched_to[0].strftime('%Y-%m-%d %H:%M') }} UTC.</p>
-</div>
+<div class="callout" role="note">{{ ui.icon('info') }}<p>A filtered page looks through at most {{ filter_window|num }} verifications, and these are the
+    matches among them. The pager goes on from where it stopped looking,
+    {{ searched_to[0].strftime('%Y-%m-%d %H:%M') }} UTC.</p></div>
 {% endif %}
 
+{% if rows %}
 <div class="table-wrap">
-<table class="data">
+<table class="data rows">
     <thead>
         <tr>
-            <th scope="col">When (UTC)</th><th scope="col">Outcome</th><th scope="col">Holder</th>
-            <th scope="col" class="col-wide">Event</th><th scope="col" class="col-wide">Context</th>
-            <th scope="col" class="col-wide">Verifier</th><th scope="col" class="col-wide">Disclosure</th>
-            <th scope="col" class="col-wide">Location</th>
+            <th scope="col">Holder</th><th scope="col">Outcome</th><th scope="col">Checked by</th>
+            <th scope="col">Shown</th><th scope="col">Place</th><th scope="col">When (UTC)</th>
         </tr>
     </thead>
     <tbody>
         {% for r in rows %}
         <tr data-key="{{ r.event_id }}">
-            <td class="mono">{{ r.event_timestamp.strftime('%Y-%m-%d %H:%M') }}</td>
-            <td>{{ ui.pill(r.outcome) }}</td>
-            <td>{% if r.holder_name %}{{ r.holder_name }}{% else %}<span class="redacted">None (zero-knowledge)</span>{% endif %}</td>
-            <td class="mono col-wide">#{{ r.event_id }}</td>
-            <td class="col-wide">{{ r.context_type|replace('_', ' ')|title }}</td>
-            <td class="col-wide">{{ r.verifier_name }}</td>
-            <td class="col-wide">{{ ui.pill(r.disclosure_level) }}</td>
-            <td class="col-wide">{{ r.requestor_location or absent }}</td>
+            <td class="row-name">{% if r.holder_name %}{{ r.holder_name }}{% else %}<span class="redacted nowrap">Not named</span>{% endif %}<span class="sub nowrap">Event #{{ r.event_id }}</span></td>
+            <td class="row-state">{{ ui.pill(r.outcome) }}</td>
+            <td data-label="Checked by">{{ r.verifier_name }}<span class="sub" title="{{ r.context_type }}">{{ r.context_type|replace('_', ' ')|capitalize }}</span></td>
+            <td data-label="Shown" class="disclosed">{{ ui.pill(r.disclosure_level, r.disclosure_level|replace('_', '-')|capitalize) }}</td>
+            <td data-label="Place">{% if r.requestor_location %}{{ r.requestor_location }}{% elif r.disclosure_level == 'ZERO_KNOWLEDGE' %}<span class="muted">not shown</span>{% else %}{{ absent }}{% endif %}</td>
+            <td data-label="When (UTC)" class="nowrap">{{ r.event_timestamp.strftime('%Y-%m-%d %H:%M') }}</td>
         </tr>
-        {% else %}
-        <tr><td colspan="8" class="empty">No verification matches.</td></tr>
         {% endfor %}
     </tbody>
 </table>
 </div>
+{% elif filtered %}
+{{ ui.nothing('No verification here matches the filter.' if has_next or has_prev else 'No verification matches the filter.') }}
+{% elif has_prev or (page or 1) > 1 or request.args.get('cursor') or request.args.get('prev_cursor') %}
+{{ ui.nothing('This page is past the end of the log.', url_for('verifications_list'), 'Go to its beginning') }}
+{% elif session.get('operator_agency_id') is not none %}
+{{ ui.nothing('No verification your authority may see is on record.') }}
+{% elif can_operate %}
+{{ ui.nothing('No verification is recorded yet.', url_for('verifications_new'), 'Record the first one') }}
+{% else %}
+{{ ui.nothing('No verification is recorded yet.') }}
+{% endif %}
+{% if rows or has_prev or has_next %}
 {{ render_pager(page, has_prev, has_next, page_size,
                 cursor_mode=cursor_mode|default(false),
                 first_cursor=first_cursor|default(none),
                 last_cursor=last_cursor|default(none)) }}
-<p class="footnote">The log is append-only by trigger: the database refuses an update or a delete
-   of any recorded event.</p>
+{% endif %}
+<p class="note">A zero-knowledge check proves that a credential is valid without saying whose it is, so the log
+   shows no holder, no credential and no place for it. A selective check may leave the credential unnamed too.</p>
 {% endblock %}

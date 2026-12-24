@@ -220,14 +220,14 @@ class WhatOnlyASiteChangeMaySkip(unittest.TestCase):
             self.assertEqual((r["full"], r["beyond_site"]), (False, True), other)
 
     def test_the_emblem_an_example_serves_runs_them(self):
-        # The Yivi check-in example serves site/polaris_logo.webp as its default emblem: code
+        # The Yivi check-in example serves site/mark.webp as its default emblem: code
         # outside the site reads it.
         app = ROOT / "packages" / "polaris-oid4vp" / "examples" / "yivi-checkin" / "app.py"
-        self.assertIn("site/polaris_logo.webp", app.read_text())
-        for paths in (["site/polaris_logo.webp"], ["site/index.html", "site/polaris_logo.webp"]):
+        self.assertIn("site/mark.webp", app.read_text())
+        for paths in (["site/mark.webp"], ["site/index.html", "site/mark.webp"]):
             r = classify(paths)
             self.assertEqual((r["full"], r["beyond_site"]), (False, True), paths)
-        self.assertFalse(classify(["site/polaris_logo_512.png"])["beyond_site"])
+        self.assertFalse(classify(["site/mark-512.webp"])["beyond_site"])
 
     def test_a_dependency_file_under_the_site_runs_them(self):
         for p in ("site/package-lock.json", "site/package.json", "site/requirements.txt",
@@ -700,7 +700,7 @@ class TheSiteMeasurement(unittest.TestCase):
         jobs = jobs or {}
         text = "".join(jobs.get(j, "  %s:\n    runs-on: x\n" % j)
                        for j in ch.ALWAYS_RUN_JOBS + ch.SITE_SKIPPED_JOBS if j != "invariants")
-        base = {ch.CI_YML: workflow + text + invariants, "site/polaris_logo.webp": "x\n",
+        base = {ch.CI_YML: workflow + text + invariants, "site/mark.webp": "x\n",
                 "docs/reference/API.md": "# API\n"}
         if site:
             base["site/index.html"] = "<p>x</p>\n"
@@ -789,7 +789,7 @@ class TheSiteMeasurement(unittest.TestCase):
             self.assertIn(gone, self.fixture({}))
 
     def test_the_emblem_an_example_serves_is_not_site_only(self):
-        problems = self.fixture({"packages/x/app.py": 'LOGO = ROOT / "site" / "polaris_logo.webp"\n'})
+        problems = self.fixture({"packages/x/app.py": 'LOGO = ROOT / "site" / "mark.webp"\n'})
         self.assertEqual([p for p in problems if "is site-only" in p], [])
 
     def test_the_site_only_class_rests_on_the_invariant_checks_job(self):

@@ -128,3 +128,4 @@ compromised key without re-issuing every credential it signed.
 5. **No new door.** If the change gives the application role a write it lacked, stop.
 6. **Kill date.** If no operator outside the project has asked for key rotation or rollback of
    existing credentials by 2027-03-12, the product step is not taken and this stays a lab result.
+   *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*

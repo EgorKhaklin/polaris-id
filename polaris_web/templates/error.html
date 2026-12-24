@@ -1,67 +1,75 @@
+{# What happened, and what to do next. A record that is not there and one this account may not see
+   read the same, so an address is not an oracle (lookup.py). CSP C5: no inline script. #}
 {% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
 {% set headline = {
     400: 'That request was not understood',
-    403: 'You do not have access to this',
+    403: 'This is not open to your account',
     404: 'Nothing here',
-    413: 'That request was too large',
+    413: 'That was too large to send',
     429: 'Too many requests',
     500: 'Something failed on the server'
    }.get(code, 'Something went wrong') %}
-{% block title %}{{ code }} · {{ headline }}{% endblock %}
+{% block title %}{{ headline }}{% endblock %}
 {% block body_class %}body-error{% endblock %}
 {% block content %}
-{% import "_ui.html" as ui with context %}
+{# The list each address belongs to: a record that is not found leads back to where it can be found,
+   and a page number past the bound to the start of its list, where Next reaches any depth. #}
+{% set credentials = ('tokens_list', 'Find a credential', 'No credential you may see has that number.') %}
+{% set people = ('individuals_list', 'Find a person', 'No person has that number.') %}
+{% set back = {
+    'tokens_list': ('tokens_list', 'Back to the credentials', none),
+    'individuals_list': ('individuals_list', 'Back to the people', none),
+    'verifications_list': ('verifications_list', 'Back to the verification log', none),
+    'tokens_detail': credentials, 'investigate_token': credentials,
+    'individuals_edit': people, 'investigate_individual': people,
+    'agencies_edit': ('agencies_list', 'Back to the authorities', 'No authority has that number.')
+   }.get(request.endpoint) if current_user else none %}
 
-<section class="error-page page" aria-labelledby="error-title">
-    <p class="error-code">Error {{ code }}</p>
+<section class="error-page" aria-labelledby="error-title">
     <h1 id="error-title">{{ headline }}</h1>
-    {% if message %}<p class="lede">{{ message }}</p>{% endif %}
-
-    <div class="stack" style="margin-top: var(--s-5)">
-    {% if code == 404 %}
-        <p class="error-hint">
-            That path is not part of Polaris. If you followed a link from Polaris's own
-            documentation, the link is wrong: tell an operator, and quote the request id below.
-        </p>
-    {% elif code == 403 and hint %}
-        <p class="error-hint">{{ hint }}</p>
-    {% elif code == 403 %}
-        <p class="error-hint">
-            You are signed in, but this page needs a different role. An administrator can grant it.
-        </p>
-    {% elif code == 429 %}
-        <p class="error-hint">
-            The rate limit is per address, and it resets on a rolling one-minute window.
-        </p>
+    {% if code == 404 and back and back[2] %}
+    <p class="lede">{{ back[2] }}</p>
+    <p>Check the number, or look it up by what you have in hand.</p>
+    {% elif code == 404 %}
+    <p class="lede">{{ message or 'No page exists at that address.' }}</p>
+    <p>Check the address for a typing slip. If a link in Polaris brought you here, the link is wrong: tell
+       whoever runs this system.</p>
     {% elif code == 500 %}
-        <p class="error-hint">
-            The failure is recorded in the log with the request id below. If it happens again, send
-            that id to the on-call operator; the response runbooks are in
-            <code>docs/operator/RUNBOOKS.md</code>.
-        </p>
+    <p class="lede">The request could not be completed. It is not something you typed wrong, and the failure is in the log.</p>
+    <p>Before you do it again, look whether your last change was saved. If it fails again, tell whoever runs
+       this system<span title="docs/operator/RUNBOOKS.md"> and quote the reference below</span>.</p>
+    {% else %}
+    {% if message %}<p class="lede">{{ message }}</p>{% endif %}
+    {% if code == 403 and hint %}
+    <p>{{ hint }}</p>
+    {% elif code == 403 and current_user %}
+    <p>You are signed in as {{ current_user.username }}, in the role of {{ current_user.role }}. If your work needs
+       this, an administrator can change the role.{% if request.method == 'POST' %} If you were sending a form, open its page again
+       and send it once more: one opened before your last sign-in is refused.{% endif %}</p>
+    {% elif code == 403 %}
+    <p>Sign in, then try again.</p>
+    {% elif code == 429 %}
+    <p>The limit counts the last minute, for each address. Nothing else is wrong.</p>
+    {% elif code == 413 %}
+    <p>Send less at once.</p>
+    {% elif code == 400 and not back %}
+    <p>Go back, correct it and send it again.</p>
+    {% endif %}
     {% endif %}
 
-        <dl class="kv">
-            <dt>Request id</dt>
-            <dd><code>{{ request_id }}</code></dd>
-        </dl>
-    </div>
-
-    {# A refusal on a list (a page number past the bound) offers that list back, from its start,
-       where Next reaches any depth; everything else goes back to the overview. #}
-    {% set list_back = {'tokens_list': 'the credentials', 'individuals_list': 'the people',
-                        'verifications_list': 'the verification log'}.get(request.endpoint) %}
-    <div class="footer-actions">
-        {% if current_user and list_back %}
-            <a href="{{ url_for(request.endpoint) }}" class="btn btn-primary">{{ ui.icon('list') }}Back to {{ list_back }}</a>
-            <a href="{{ url_for('dashboard') }}" class="btn btn-ghost">Overview</a>
+    <div class="form-actions">
+        {% if back %}
+        <a href="{{ url_for(back[0]) }}" class="btn btn-primary">{{ back[1] }}</a>
+        <a href="{{ url_for('dashboard') }}" class="btn btn-ghost">Overview</a>
         {% elif current_user %}
-            <a href="{{ url_for('dashboard') }}" class="btn btn-primary">{{ ui.icon('layout-dashboard') }}Back to the overview</a>
+        <a href="{{ url_for('dashboard') }}" class="btn btn-primary">Back to the overview</a>
         {% else %}
-            <a href="{{ url_for('home') }}" class="btn btn-primary">Back to the home page</a>
-            <a href="{{ url_for('login') }}" class="btn btn-ghost">Sign in</a>
+        <a href="{{ url_for('home') }}" class="btn">Back to the first page</a>
+        <a href="{{ url_for('login') }}" class="btn btn-ghost">Sign in</a>
         {% endif %}
     </div>
-</section>
 
+    <p class="note">Error {{ code }}. Reference for whoever runs this system: <span class="mono">{{ request_id }}</span></p>
+</section>
 {% endblock %}

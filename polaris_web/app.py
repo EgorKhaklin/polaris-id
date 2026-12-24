@@ -1528,6 +1528,11 @@ def _inject_security_context():
         # Every console page states the signing mode in force, so nobody mistakes the
         # development placeholder for a signature (docs/design/console-design.md).
         'signing': {'real': pqc_signing.is_enabled(), 'algorithm': pqc_signing.algorithm_name()},
+        # Outside production every page carries a small "Test system" mark.
+        'test_system': not _PRODUCTION,
+        # An expiry is never written back to the status, so a row may read ACTIVE a day after its
+        # last. A page compares the date with this one, the day _not_expired asks for.
+        'utc_today': datetime.now(timezone.utc).date(),
     })
     return ctx
 

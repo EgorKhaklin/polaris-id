@@ -1,7 +1,7 @@
 # Trademarks
 
 The [Apache License](LICENSE) covers what Polaris's contributors wrote and drew, except the
-pictures of the Polaris card reference design and of the night cathedral behind the site's pages
+pictures of the Polaris card reference design and of the night cathedral behind the pages
 (all rights reserved; see [NOTICE](NOTICE)). Files from other projects, and the Code of Conduct
 adapted from one, keep their own licenses, and the
 OpenID Certified mark is the OpenID Foundation's (see below). The license grants no right to use
@@ -13,7 +13,8 @@ means in practice.
 | Mark | Files |
 |---|---|
 | The Polaris and Polaris ID names, as the names of this project and its packages | throughout |
-| The Polaris logo and star mark | `site/polaris_logo_clean.png`, `site/polaris_logo.webp`, `site/favicon.ico`, `site/icon-*.png`, `site/mark.webp`, `site/wordmark.svg`, `polaris_web/static/favicon.svg` |
+| The Polaris logo (the sun) and star mark | `site/mark.webp`, `site/favicon.ico`, `site/icon-*.png`, `site/wordmark.svg`, `polaris_web/static/brand/polaris-mark.webp`, `polaris_web/static/brand/icon-*.png` |
+| The earlier Polaris logo, kept for released links | `site/polaris_logo_clean.png`, `site/polaris_logo.webp` |
 | The owl emblem | `docs/assets/seal.svg` |
 | The Khaklin Technologies name and lockup | `site/khaklin.svg` |
 

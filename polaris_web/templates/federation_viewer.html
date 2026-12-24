@@ -1,89 +1,58 @@
+{# Federation (docs/design/federation.md): read-only. A row says the attesting agency accepts what the
+   attested agency issues, in one context: _federation_trust_holds looks for exactly one live row from
+   the verifier to the issuer. CSP C5: no inline script. #}
 {% extends "base.html" %}
 {% block title %}Federation{% endblock %}
 {% block content %}
-<h1>Issuer Federation</h1>
-<p class="subtitle">
-    Explicit-only trust attestations. An attesting
-    agency vouches that an attested agency may verify in a context, until
-    <code>valid_until</code> or explicit revocation. The
-    <code>_federation_trust_holds()</code> check gates SUCCESS outcomes
-    on verifications crossing agency boundaries. <strong>No transitive
-    trust</strong>: if A vouches for B and B vouches for C, A does NOT
-    implicitly vouch for C. Same-agency verifications are implicit.
-</p>
+{% import "_ui.html" as ui with context %}
+{{ ui.page_head('Federation',
+                lede='Which authority accepts the credentials of which other, for what, and until when. Each line is proof of who decided that, and when.') }}
 
-<div class="actions-bar">
-    <span class="record-count">
-        <span class="pill pill-success">{{ counts.active or 0 }} ACTIVE</span>
-        <span class="pill pill-warn" style="margin-left: 0.5em;">{{ counts.expired or 0 }} EXPIRED</span>
-        <span class="pill pill-revoked" style="margin-left: 0.5em;">{{ counts.revoked or 0 }} REVOKED</span>
-    </span>
-</div>
+<section class="sect" aria-labelledby="trust-h">
+    <div class="sect-head"><h2 id="trust-h">Who accepts whom <span class="count">{{ rows|length|num }}</span></h2>
+        <span class="note">{{ (counts.active or 0)|num }} active, {{ (counts.expired or 0)|num }} expired, {{ (counts.revoked or 0)|num }} revoked{% if rows|length >= 500 %}; the latest 500 are listed{% endif %}</span></div>
+    {% if rows %}
+    <div class="table-wrap">
+    <table class="data rows">
+        <thead>
+            <tr>
+                <th scope="col">Authority</th><th scope="col">Accepts credentials from</th><th scope="col">For</th>
+                <th scope="col">State</th><th scope="col">Valid</th><th scope="col">Recorded by</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for r in rows %}
+            <tr>
+                <td class="row-name">{{ r.attesting_name }}<span class="sub">{{ r.attesting_type|replace('_', ' ')|capitalize }}</span></td>
+                <td data-label="Accepts">{{ r.attested_name }}<span class="sub">{{ r.attested_type|replace('_', ' ')|capitalize }}</span></td>
+                <td data-label="For" title="{{ r.context_type }}">{{ r.context_type|replace('_', ' ')|capitalize }}</td>
+                <td data-label="State" title="{{ r.state }}">{{ ui.pill(r.state) }}{% if r.state == 'REVOKED' and r.revocation_reason %}<span class="sub">{{ r.revocation_reason }}</span>{% endif %}</td>
+                <td data-label="Valid"><span class="nowrap">{{ r.attested_date.strftime('%Y-%m-%d') }}</span> <span class="nowrap">to {{ r.valid_until.strftime('%Y-%m-%d') }}</span></td>
+                <td data-label="Recorded by">{{ r.signed_by_username }}<span class="sub">Entry #{{ r.attestation_id }}</span></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    {{ ui.nothing('No authority accepts another yet. Each can verify only the credentials it issued itself.') }}
+    {% endif %}
+</section>
 
-{% if not rows %}
-    <div class="empty-state">No attestations recorded.</div>
-{% else %}
-<table class="data">
-    <thead>
-        <tr>
-            <th>ID</th>
-            <th>Attesting Agency</th>
-            <th></th>
-            <th>Attested Agency</th>
-            <th>Context</th>
-            <th>Attested</th>
-            <th>Valid Until</th>
-            <th>State</th>
-            <th>Signed By</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for r in rows %}
-        <tr>
-            <td class="mono">#{{ r.attestation_id }}</td>
-            <td>
-                <strong>{{ r.attesting_name }}</strong>
-                <div class="footnote mono">{{ r.attesting_type }}</div>
-            </td>
-            <td class="mono fed-arrow">→</td>
-            <td>
-                <strong>{{ r.attested_name }}</strong>
-                <div class="footnote mono">{{ r.attested_type }}</div>
-            </td>
-            <td><span class="pill">{{ r.context_type }}</span></td>
-            <td class="mono">{{ r.attested_date.strftime('%Y-%m-%d') }}</td>
-            <td class="mono">{{ r.valid_until.strftime('%Y-%m-%d') }}</td>
-            <td>
-                {% if r.state == 'ACTIVE' %}
-                    <span class="pill pill-success">ACTIVE</span>
-                {% elif r.state == 'EXPIRED' %}
-                    <span class="pill pill-warn">EXPIRED</span>
-                {% else %}
-                    <span class="pill pill-revoked">REVOKED</span>
-                    {% if r.revocation_reason %}
-                    <div class="footnote">{{ r.revocation_reason }}</div>
-                    {% endif %}
-                {% endif %}
-            </td>
-            <td class="mono">{{ r.signed_by_username }}</td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
-{% endif %}
-
-<div class="info-panel">
-    <h2>How federation gating works</h2>
-    <ol>
-        <li><strong>Same-agency verification:</strong> when the verifying agency is the same as the issuing agency, no attestation lookup is needed. Trust is implicit at issuance.</li>
-        <li><strong>Cross-agency verification:</strong> the <code>verifications_new</code> handler calls <code>_federation_trust_holds(verifier_agency_id, token_id, context_id)</code> before flipping the outcome to SUCCESS. The check joins <code>AgencyTrustAttestation</code> filtered to the context and to today's date, with <code>revocation_date IS NULL</code>.</li>
-        <li><strong>Explicit-only:</strong> there is no recursive walk. A → B and B → C does NOT imply A → C. If you want A → C, write that attestation.</li>
-        <li><strong>Audit-of-record:</strong> <code>AgencyTrustAttestation</code> is an audit-of-record instance. Rows are append-only at the data-content level (an immutability trigger blocks mutation of any field except <code>revocation_date</code> and <code>revocation_reason</code>); revocation is recorded as a state transition, not a delete.</li>
-    </ol>
-    <p class="footnote">
-        Mechanism design: <code>docs/design/federation.md</code>.
-        Concurrency: per-attesting-agency lock is the 5th entry in
-        <code>docs/design/concurrency.md</code>.
-    </p>
-</div>
+<section class="sect" aria-labelledby="fed-rules-h">
+    <h2 id="fed-rules-h">How trust works here</h2>
+    <dl class="rules rules-wide">
+        <dt>One's own credentials</dt>
+        <dd>An authority always accepts what it issued itself. No entry is needed.</dd>
+        <dt>Another's credentials</dt>
+        <dd>A successful verification is recorded only while an active entry covers that verifier, that
+            issuer and that context.</dd>
+        <dt>No transitive trust</dt>
+        <dd>If A accepts B and B accepts C, A does not accept C. Whoever wants that writes the entry.</dd>
+        <dt>Ending it</dt>
+        <dd>An entry is revoked with a date and a reason, never deleted. Verifications made before then
+            stay as they are.</dd>
+    </dl>
+    <p class="note">In full: <span class="mono">docs/design/federation.md</span>.</p>
+</section>
 {% endblock %}
