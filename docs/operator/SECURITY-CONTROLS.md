@@ -229,9 +229,11 @@ Invariants     : 119 checks, each with a detection test (polaris_checks, v9.237)
 
 Run with:
 ```bash
-cd polaris_sql && psql -d polaris_test -f 08_tests.sql
-cd polaris_web && python3 -m pytest test_app.py test_check_constraints.py test_secretstore.py -q
-cd polaris_cli && python3 -m pytest test_cli.py -q
+export POLARIS_DB_HOST=localhost POLARIS_DB_NAME=polaris_test POLARIS_DB_USER=postgres   # the role that owns polaris_test
+(cd polaris_sql && psql -h "$POLARIS_DB_HOST" -U "$POLARIS_DB_USER" -d polaris_test -f 00_load_all.sql) | grep 'Total: [0-9]'   # drops polaris_test's tables and loads them again
+./scripts/polaris-migrate.sh --up                               # the suites need the migrations
+(cd polaris_web && python3 -m pytest test_app.py test_check_constraints.py test_secretstore.py -q)
+(cd polaris_cli && python3 -m pytest test_cli.py -q)
 python3 -m polaris_checks.run
 ```
 

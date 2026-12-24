@@ -88,10 +88,11 @@ class RequestRowsTest {
             val waltid = "iss" in exchange.claims
             val shown = Shown(w, waltid).apply { shown(w) }
             val request = viewed.request
-            assertEquals(exchange.claims["client_id"], json(request.clientId))
+            val to = request.to as Destination.Address
+            assertEquals(exchange.claims["client_id"], json(to.clientId))
             assertEquals(exchange.claims["nonce"], json(request.nonce))
             assertEquals(exchange.claims["state"], request.state?.let(::json))
-            assertEquals(exchange.claims["response_uri"], json(request.responseUri))
+            assertEquals(exchange.claims["response_uri"], json(to.responseUri))
             assertEquals(shown.enc, request.responseKey.enc)
             assertContentEquals(Thumbprint.ecP256(ecJwk(shown.key)), Thumbprint.ecP256(request.responseKey.jwk))
             val match = viewed.matches.single()

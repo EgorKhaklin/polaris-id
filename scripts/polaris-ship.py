@@ -928,6 +928,11 @@ def make_db(db, env):
     r = _psql(db, ["-f", "00_load_all.sql"], env)
     if r.returncode != 0:
         raise SystemExit("run: loading the schema into %s failed:\n%s" % (db, r.stderr[-1500:]))
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    from polaris_sql_self_tests import sql_self_tests
+    passed, said = sql_self_tests(r.stdout + r.stderr)
+    if not passed:
+        raise SystemExit("run: the SQL self-tests failed on %s: %s" % (db, said))
     for f in sorted(glob.glob(os.path.join(SQL, "migrations", "*.up.sql"))):
         r = _psql(db, ["-f", f], env)
         if r.returncode != 0:

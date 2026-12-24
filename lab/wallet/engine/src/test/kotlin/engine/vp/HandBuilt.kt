@@ -39,7 +39,7 @@ fun agreed(
 ): Consented {
     val query = Dcql.parse(obj("credentials" to arr(*queries)))
     val key = ResponseKey.Chosen(jwk, enc)
-    val request = VerifiedRequest(clientId, nonce, state, responseUri, key, query, formats, Pki.leaf, times)
+    val request = VerifiedRequest(Destination.Address(clientId, responseUri), nonce, state, key, query, formats, Pki.leaf, times)
     return Consented.of(request, Dcql.select(query, held, formats))
 }
 
@@ -54,7 +54,7 @@ private fun ask(id: String, format: String, meta: JsonObject, paths: Array<out J
 
 /** A copy of the record with one thing in it other than the engine would have written it. */
 fun Consented.with(shares: List<Share>): Consented =
-    rebuild(this, view, digest, clientId, nonce, state, responseUri, responseKey, times, shares)
+    rebuild(this, view, digest, to, nonce, state, responseKey, times, shares)
 
 fun Share.with(
     issuerPart: ByteArray = this.issuerPart, pieces: List<Piece> = this.pieces, told: List<Located> = this.told,

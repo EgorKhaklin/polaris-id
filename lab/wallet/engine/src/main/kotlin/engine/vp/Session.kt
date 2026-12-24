@@ -33,9 +33,11 @@ class Viewed(val request: VerifiedRequest, val matches: List<Dcql.Match>, val co
 }
 
 /**
- * One run of the wallet: credentials are provisioned, the holder unlocks, and one launch URL ends
- * in a view or a refusal. The holder grants or denies the view, or dismisses the refusal, and at
- * most one answer leaves. Each op is a JSON object with exactly the members its row names.
+ * One run of the wallet: credentials are provisioned, the holder unlocks, and one launch URL or one
+ * request of the platform ends in a view or a refusal. The holder grants or denies the view, or
+ * dismisses the refusal, and at most one answer leaves. A page that asked through the platform gets the
+ * answer or the event `cancel`, which is the same whatever the reason: there a grant that is refused is
+ * a refusal like any other. Each op is a JSON object with exactly the members its row names.
  */
 class Session(
     private val setup: Setup, private val store: Store, private val custody: Custody, transport: Transport,
@@ -45,9 +47,14 @@ class Session(
     private val responder = Responder(transport)
     private var locked = true
     private var opened = false
+    private var forPage = false
 
-    /** The view that waits for the holder, or the refusal that ends this run. */
+    /** The page had its one event. */
+    private var told = false
+
+    /** The view that waits for the holder and the request it is of, or the refusal that ends this run. */
     private var shown: Spent.Grant? = null
+    private lateinit var request: VerifiedRequest
     private var stopped: Stopped? = null
     private var dismissed = false
     val refusal get() = stopped?.refused
@@ -77,45 +84,54 @@ class Session(
             }
             "open" -> {
                 Ops.check(op, name, "url")
-                val consented = try {
-                    open(Ops.text(op, name, "url")).consented
-                } catch (e: Stopped) {
-                    return report(e.refused, e)
-                }
-                event("view") {
-                    put("view", consented.view)
-                    put("digest", consented.digest)
-                }
+                show { open(Ops.text(op, name, "url")) }
+            }
+            "open-for-page" -> {
+                Ops.check(op, name, "origin", "request")
+                show { openForPage(Ops.text(op, name, "origin"), Ops.text(op, name, "request")) }
             }
             "grant" -> {
                 Ops.check(op, name, "digest")
-                val spent = waiting().spend(Ops.text(op, name, "digest"))
-                val text = Assembler.envelope(spent, custody)
-                Inspector(spent.consented, setup.clock).check(text)
-                send(text, spent.consented.responseKey, spent.consented.responseUri)
+                val digest = Ops.text(op, name, "digest")
+                val grant = waiting()
+                try {
+                    answer(grant.spend(digest))
+                } catch (e: Refused) {
+                    // Without an event the page could tell a yes that came too late from a no.
+                    if (!forPage || told) throw e
+                    report(e, gate.atConsent(e, request).also { stopped = it })
+                }
             }
             "deny" -> {
                 Ops.check(op, name)
                 val consented = waiting().deny()
-                send(Answer("access_denied", consented.state, consented.responseUri, consented.responseKey))
+                close(gate.denial(consented.to, consented.state, consented.responseKey))
             }
             "dismiss" -> {
                 Ops.check(op, name)
                 val refusal = stopped ?: throw Refused("unexpected_op", "there is no refusal to dismiss")
                 dismissed = true
-                refusal.answer?.let { send(it) }
+                close(refusal.answer)
             }
             else -> throw Refused("unknown_op", "the session has no such op")
         }
     }
 
     /** The request path from the URL to the view. Throws [Stopped] for a refusal of the request. */
-    suspend fun open(url: String): Viewed {
+    suspend fun open(url: String): Viewed = view { gate.open(url) }
+
+    /** The same from the platform's request, which the page at [origin] made. */
+    suspend fun openForPage(origin: String, request: String): Viewed {
+        forPage = true
+        return view { gate.openForPage(origin, request) }
+    }
+
+    private suspend fun view(read: suspend () -> VerifiedRequest): Viewed {
         if (locked) throw Refused("locked", "the wallet is locked")
         if (opened) throw Refused("unexpected_op", "this session already opened a request")
         opened = true
         try {
-            val request = gate.open(url)
+            request = read()
             val matches = try {
                 Dcql.select(request.query, store.read(), request.formats)
             } catch (e: Refused) {
@@ -132,7 +148,44 @@ class Session(
 
     private fun waiting() = shown ?: throw Refused("unexpected_op", "no view waits for the holder")
 
-    private suspend fun send(answer: Answer) = send(answer.text, answer.responseKey, answer.responseUri)
+    private suspend fun show(open: suspend () -> Viewed) {
+        val consented = try {
+            open().consented
+        } catch (e: Stopped) {
+            return report(e.refused, e)
+        }
+        event("view") {
+            put("view", consented.view)
+            put("digest", consented.digest)
+        }
+    }
+
+    /** Builds the answer to what was granted, reads it back, and lets it leave. */
+    private suspend fun answer(spent: Spent) {
+        val text = Assembler.envelope(spent, custody)
+        Inspector(spent.consented, setup.clock).check(text)
+        when (val to = spent.consented.to) {
+            is Destination.Address -> send(text, spent.consented.responseKey, to.responseUri)
+            is Destination.Page -> {
+                val sealed = responder.seal(text, spent.consented.responseKey)
+                tell("answer") {
+                    put("protocol", to.protocol)
+                    put("data", buildJsonObject { put("response", sealed) })
+                }
+            }
+        }
+    }
+
+    /** Ends without an answer: [answer] is the error an address gets, if it may get one. */
+    private suspend fun close(answer: Answer?) {
+        if (forPage) tell("cancel") {} else if (answer != null) send(answer.text, answer.responseKey, answer.responseUri)
+    }
+
+    /** What the page gets, once. */
+    private fun tell(name: String, members: JsonObjectBuilder.() -> Unit) {
+        told = true
+        event(name, members)
+    }
 
     /** Sends [text] and hands on where the holder goes next. */
     private suspend fun send(text: String, key: ResponseKey.Chosen, responseUri: String) {
@@ -155,6 +208,9 @@ class Session(
         private const val MAX_LINE_BYTES = 2 * 1024 * 1024
         private val OPTIONS = setOf("--request-anchors", "--transport", "--policy")
 
+        /** The start of a page's request, up to the request itself. */
+        private val FOR_PAGE = Regex("""\{"op":"open-for-page","origin":"[^"\\]*","request":""")
+
         const val USAGE = "session --request-anchors=PEMFILE [--transport=https|stdio] [--policy=NAME,...]"
 
         /** `engine session`: ops as JSON lines on [input], events as JSON lines through [print]. */
@@ -167,7 +223,7 @@ class Session(
             val policy = policy(options["--policy"]) ?: return usage()
             val anchors = anchors(options["--request-anchors"] ?: return usage()) ?: return usage()
             val emit = { event: JsonObject -> print(event.toString()) }
-            val nextOp = { readLine(input)?.let(::parseOp) }
+            val nextOp = { readOp(input) }
             val transport = when (options["--transport"] ?: "https") {
                 "https" -> HttpsTransport()
                 "stdio" -> StdioTransport(nextOp, emit)
@@ -200,6 +256,7 @@ class Session(
                     "haip-defaults" -> policy.copy(strictVerifierRules = false)
                     "strict-verifier-rules" -> policy.copy(strictVerifierRules = true)
                     "response-host-rule" -> policy.copy(responseHostRule = true)
+                    "localhost-origin" -> policy.copy(localhostOrigin = true)
                     else -> return null
                 }
             }
@@ -221,16 +278,24 @@ class Session(
             null
         } ?: throw Refused("bad_op", "an op is one JSON object on a line")
 
-        /** One line without its end, read no further than the limit; null at the end of the input. */
-        private fun readLine(input: InputStream): String? {
+        /**
+         * The op on the next line, or null at the end of the input. No more than the limit is kept of a line. How long a
+         * page's request is, the page decides, so there a line over the limit is no fault of the caller's: the request is
+         * left out, and what refuses every request that is too long refuses this one.
+         */
+        private fun readOp(input: InputStream): JsonObject? {
             val line = ByteArrayOutputStream()
+            var over = false
             while (true) {
                 val byte = input.read()
                 if (byte == -1 && line.size() == 0) return null
-                if (byte == -1 || byte == '\n'.code) return line.toString(Charsets.UTF_8)
-                if (line.size() == MAX_LINE_BYTES) throw Refused("bad_op", "an op is over the size limit")
-                line.write(byte)
+                if (byte == -1 || byte == '\n'.code) break
+                if (line.size() < MAX_LINE_BYTES) line.write(byte) else over = true
             }
+            val text = line.toString(Charsets.UTF_8)
+            if (!over) return parseOp(text)
+            val start = FOR_PAGE.matchAt(text, 0) ?: throw Refused("bad_op", "an op is over the size limit")
+            return parseOp(start.value + "\"\"}")
         }
     }
 }

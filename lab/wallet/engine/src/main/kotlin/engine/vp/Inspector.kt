@@ -93,7 +93,11 @@ class Inspector(private val consented: Consented, private val clock: () -> Insta
             val claims = objectOf(text(unpad(body)))
             require(objectOf(text(unpad(header))) == JsonObject(mapOf("typ" to JsonPrimitive("kb+jwt"), "alg" to share.holderAlg)))
             require(claims.keys == setOf("iat", "aud", "nonce", "sd_hash"))
-            require(string(claims["aud"]) == consented.clientId && string(claims["nonce"]) == consented.nonce)
+            val audience = when (val to = consented.to) {
+                is Destination.Address -> to.clientId
+                is Destination.Page -> "origin:" + to.origin
+            }
+            require(string(claims["aud"]) == audience && string(claims["nonce"]) == consented.nonce)
             require(unpad(string(claims["sd_hash"])).contentEquals(digest("SHA-256", text.removeSuffix(binding).encodeToByteArray())))
             val iat = (claims["iat"] as JsonPrimitive).also { require(!it.isString) }.content.toLong()
             require(abs(clock().epochSecond - iat) <= CLOCK_SECONDS)
@@ -212,24 +216,31 @@ class Inspector(private val consented: Consented, private val clock: () -> Insta
         else Seen(listOf(if (label is Tstr) label.value else label.asNumber.toString()), value.toJson(), null)
     }
 
-    /** RFC 9052 section 4.4 over the DeviceAuthentication of OpenID4VP 1.0 Appendix B.2.6.1. */
+    /** RFC 9052 section 4.4 over the DeviceAuthentication of OpenID4VP 1.0 Appendix B.2.6.1, or B.2.6.2 for a page. */
     private fun deviceInput(protected: ByteArray, type: String): ByteArray {
         val (crv, kty, x, y) = listOf("crv", "kty", "x", "y").map { string(consented.responseKey.jwk[it]) }
         val thumbprint = digest("SHA-256", """{"crv":"$crv","kty":"$kty","x":"$x","y":"$y"}""".encodeToByteArray())
-        val info = Cbor.encode(buildCborArray {
-            add(consented.clientId)
-            add(consented.nonce)
-            add(thumbprint)
-            add(consented.responseUri)
-        })
+        val (handover, info) = when (val to = consented.to) {
+            is Destination.Address -> "OpenID4VPHandover" to buildCborArray {
+                add(to.clientId)
+                add(consented.nonce)
+                add(thumbprint)
+                add(to.responseUri)
+            }
+            is Destination.Page -> "OpenID4VPDCAPIHandover" to buildCborArray {
+                add(to.origin)
+                add(consented.nonce)
+                add(thumbprint)
+            }
+        }
         val authentication = Cbor.encode(buildCborArray {
             add("DeviceAuthentication")
             add(buildCborArray {
                 add(Simple.NULL)
                 add(Simple.NULL)
                 add(buildCborArray {
-                    add("OpenID4VPHandover")
-                    add(digest("SHA-256", info))
+                    add(handover)
+                    add(digest("SHA-256", Cbor.encode(info)))
                 })
             })
             add(type)

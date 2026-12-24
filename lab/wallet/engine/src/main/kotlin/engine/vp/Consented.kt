@@ -37,10 +37,9 @@ class Share private constructor(
 class Consented private constructor(
     val view: JsonObject,
     val digest: String,
-    val clientId: String,
+    val to: Destination,
     val nonce: String,
     val state: String?,
-    val responseUri: String,
     val responseKey: ResponseKey.Chosen,
     val times: Times,
     val shares: List<Share>,
@@ -49,7 +48,7 @@ class Consented private constructor(
         fun of(request: VerifiedRequest, matches: List<Dcql.Match>): Consented {
             val view = Consent.view(request, matches)
             return Consented(
-                view, Consent.digest(view), request.clientId, request.nonce, request.state, request.responseUri,
+                view, Consent.digest(view), request.to, request.nonce, request.state,
                 request.responseKey, request.times, matches.map(Share::of),
             )
         }

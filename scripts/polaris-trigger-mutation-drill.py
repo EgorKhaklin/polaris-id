@@ -223,6 +223,26 @@ def _failed_tests(stderr: str) -> list[str]:
     return sorted({m.group(1) for m in map(_FAILED_TEST.match, stderr.splitlines()) if m})
 
 
+def _red_before(env: dict[str, str], suites=None) -> bool:
+    """Whether a suite is red before anything is mutated, said with its tests' names.
+
+    A suite that is red anyway "catches" every mutation, so both modes ask this first. Until
+    2026-12-24 only --refusals did: with test_check_constraints red on a fresh load, the trigger
+    mode reported each of its triggers as noticed."""
+    for suite in suites or FAST_SUITES:
+        if _suite_is_red(suite, env):
+            # Say which tests: a red baseline that names nothing cannot be triaged from a CI log.
+            r = polaris_bounded_run.run([sys.executable, "-m", "unittest", suite],
+                                        cwd=str(ROOT / "polaris_web"), env=env,
+                                        capture_output=True, text=True)
+            named = [ln for ln in r.stderr.splitlines() if ln.startswith(("FAIL:", "ERROR:"))]
+            tail = r.stderr.splitlines()[-25:]
+            print(f"FAIL: {suite} is red before anything is mutated:\n"
+                  + "\n".join("  " + ln for ln in named[:30] + ["last lines:"] + tail), file=sys.stderr)
+            return True
+    return False
+
+
 def _suite_catches(module: str, env: dict[str, str]) -> bool:
     """Red, and red again: the tests that failed under a mutation fail a second time.
 
@@ -344,6 +364,8 @@ def main(argv: list[str]) -> int:
     print(f"Polaris trigger mutation drill: {len(trigs)} top-level triggers, {mode}")
     print(f"database {env['POLARIS_DB_NAME']}, catalog holds {before} including partitions")
     print()
+    if _red_before(env, FAST_SUITES + ((APP_SUITE,) if args.exhaustive else ())):
+        return 1
 
     survivors: list[tuple[str, str]] = []
     unclassified: list[str] = []
@@ -441,17 +463,8 @@ def _refusals(env: dict[str, str]) -> int:
     fns = _trigger_functions(conn)
     print(f"Polaris trigger mutation drill: refusals inside {len(fns)} trigger functions")
     print()
-    for suite in FAST_SUITES:
-        if _suite_is_red(suite, env):
-            # Say which tests: a red baseline that names nothing cannot be triaged from a CI log.
-            r = polaris_bounded_run.run([sys.executable, "-m", "unittest", suite],
-                                        cwd=str(ROOT / "polaris_web"), env=env,
-                                        capture_output=True, text=True)
-            named = [ln for ln in r.stderr.splitlines() if ln.startswith(("FAIL:", "ERROR:"))]
-            tail = r.stderr.splitlines()[-25:]
-            print(f"FAIL: {suite} is red before anything is mutated:\n"
-                  + "\n".join("  " + ln for ln in named[:30] + ["last lines:"] + tail), file=sys.stderr)
-            return 1
+    if _red_before(env):
+        return 1
     untested: list[str] = []
     stale: list[str] = []
     broken: list[str] = []

@@ -26,16 +26,19 @@ import java.util.Base64
 /** Where a refusal stopped the session. */
 enum class Stage(val label: String) { STORE_READ("store read"), CONSENT("consent") }
 
-/** A request every check passed. Each value comes from the signed Request Object and from nothing else. */
+/**
+ * A request every check passed. Each value comes from the signed Request Object and from nothing
+ * else, but for a page: its origin is the platform's word, and what it asks may be unsigned. Then
+ * there is no [leaf].
+ */
 class VerifiedRequest(
-    val clientId: String,
+    val to: Destination,
     val nonce: String,
     val state: String?,
-    val responseUri: String,
     val responseKey: ResponseKey.Chosen,
     val query: Dcql.Query,
     val formats: JsonObject?,
-    val leaf: X509Certificate,
+    val leaf: X509Certificate?,
     val times: Times,
 )
 
@@ -62,10 +65,20 @@ class Answer(val error: String, val state: String?, val responseUri: String, val
     }.toString()
 }
 
-/** What an authenticated verifier asked with: a refusal after this point can be shown with a name. */
-class Verifier(val leaf: X509Certificate, val responseHost: String?)
+/** Who asked. [leaf] is there once a verifier authenticated, and [origin] when a page asked through the platform. */
+class Verifier(val leaf: X509Certificate?, val responseHost: String?, val origin: String? = null) {
+    companion object {
+        fun of(request: VerifiedRequest) = when (val to = request.to) {
+            is Destination.Address -> Verifier(request.leaf, URI(to.responseUri).host)
+            is Destination.Page -> Verifier(request.leaf, null, to.origin)
+        }
+    }
+}
 
-/** A refusal with its stage. [answer] is null when nothing may leave, [verifier] when nobody authenticated. */
+/**
+ * A refusal with its stage. [answer] is null when nothing may leave: always for a page, which learns
+ * that the call ended and not why. [verifier] is null when nobody can be named as the one who asked.
+ */
 class Stopped(val refused: Refused, val stage: Stage, val answer: Answer?, val verifier: Verifier?) :
     Exception(refused.message)
 
@@ -91,9 +104,9 @@ class RequestGate(
             val walletNonce = if (launch.method == Method.POST) freshNonce() else null
             val compact = fetch(Requests.fetch(launch, walletNonce))
             now = clock()
-            val (signer, payload) = verify(compact, now)
-            leaf = signer
-            claims = parseObject(payload, "the Request Object's payload")
+            val signed = verify(compact, now)
+            leaf = signed.leaf
+            claims = parseObject(signed.payload, "the Request Object's payload")
             authenticate(claims, launch.clientId, leaf, walletNonce)
         } catch (e: Refused) {
             throw Stopped(e, Stage.STORE_READ, answer = null, verifier = null)
@@ -102,6 +115,43 @@ class RequestGate(
             judge(claims, leaf, now)
         } catch (e: Refused) {
             throw Stopped(e, Stage.STORE_READ, answer(e.code, claims, leaf), Verifier(leaf, responseHost(claims)))
+        }
+    }
+
+    /** The same for a request the platform handed over. [origin] is what the platform says about the caller. */
+    suspend fun openForPage(origin: String, request: String): VerifiedRequest {
+        try {
+            PlatformRequest.checkOrigin(origin, policy)
+        } catch (e: Refused) {
+            throw Stopped(e, Stage.STORE_READ, answer = null, verifier = null)
+        }
+        var signer: X509Certificate? = null
+        try {
+            val call = PlatformRequest.parse(origin, request)
+            val now = clock()
+            val (claims, leaf) = when (val asked = call.asked) {
+                is PlatformRequest.Asked.Unsigned -> asked.parameters to null
+                is PlatformRequest.Asked.Signed -> {
+                    val signed = verify(asked.compact, now)
+                    val claims = parseObject(signed.payload, "the Request Object's payload")
+                    checkClient(claims["client_id"], signed.leaf)
+                    claims to signed.leaf
+                }
+                is PlatformRequest.Asked.MultiSigned -> {
+                    val signed = firstTrusted(asked.compacts, now)
+                    val claims = parseObject(signed.payload, "the Request Object's payload")
+                    if ("client_id" in claims || "verifier_info" in claims) {
+                        throw Refused("ci_place", "the shared payload names a client that belongs in a signature's own header")
+                    }
+                    claims to signed.leaf
+                }
+            }
+            if (leaf != null) checkExpectedOrigins(claims, origin)
+            // Not before: whoever signed a request for another page is not the one who asks here.
+            signer = leaf
+            return judgeForPage(claims, call.page, leaf, now)
+        } catch (e: Refused) {
+            throw Stopped(e, Stage.STORE_READ, answer = null, Verifier(signer, null, origin))
         }
     }
 
@@ -132,7 +182,25 @@ class RequestGate(
 
     // ------------------------------------------------------------------ the signed object
 
-    private suspend fun verify(compact: String, now: Instant): Pair<X509Certificate, ByteArray> {
+    private class Signed(val leaf: X509Certificate, val header: JsonObject, val payload: ByteArray)
+
+    /**
+     * The first signature that passes every check. The others are passed over: they are for other
+     * trust frameworks, and a page can add any. All sign the one payload, so none can change what is asked.
+     */
+    private suspend fun firstTrusted(compacts: List<String>, now: Instant): Signed {
+        var first: Refused? = null
+        for (compact in compacts) {
+            try {
+                return verify(compact, now).also { checkClient(it.header["client_id"], it.leaf) }
+            } catch (e: Refused) {
+                first = first ?: e
+            }
+        }
+        throw first!!
+    }
+
+    private suspend fun verify(compact: String, now: Instant): Signed {
         val parts = compact.split('.')
         if (parts.size == 5) throw Refused("ro_encrypted", "the Request Object is encrypted and no key was offered for that")
         if (parts.size != 3 || parts[0].isEmpty() || parts[1].isEmpty()) throw notCompact()
@@ -159,7 +227,7 @@ class RequestGate(
         } catch (_: Refused) {
             throw Refused("ro_signature", "the Request Object's signature does not verify under its certificate")
         }
-        return certificates.first() to payload
+        return Signed(certificates.first(), header, payload)
     }
 
     /** The leaf's public key, if its row is in the profile and [alg] is that row's label. */
@@ -195,23 +263,72 @@ class RequestGate(
         }
     }
 
-    private fun judge(claims: JsonObject, leaf: X509Certificate, now: Instant): VerifiedRequest {
+    /** HAIP 1.0 section 5: the client is the certificate. No URL named it before. */
+    private fun checkClient(claim: JsonElement?, leaf: X509Certificate) {
+        val clientId = claim.text() ?: throw Refused("ci_object_missing", "the signed request has no client_id")
+        if (clientId.substringBefore(':', "") != "x509_hash") throw Refused("ci_prefix", "the client_id prefix is not x509_hash")
+        X509Trust.checkHash(leaf, clientId.substringAfter(':'))
+    }
+
+    /** What every signed object is held to. */
+    private fun checkObject(claims: JsonObject, now: Instant): Times {
         val times = times(claims)
         times.fault(now)?.let { throw Refused("ro_time", it) }
         checkAudience(claims["aud"])
         if ("request" in claims || "request_uri" in claims) {
             throw Refused("ro_nested_request", "the Request Object carries request or request_uri")
         }
+        return times
+    }
+
+    private fun checkType(claims: JsonObject) {
         val responseType = claims["response_type"].text() ?: throw Refused("rt_missing", "response_type is absent or not a string")
         if (responseType != "vp_token") throw Refused("rt_response_type", "response_type is not vp_token")
+    }
+
+    private fun nonce(claims: JsonObject): String = claims["nonce"].text()?.takeIf(opaque::matches)
+        ?: throw Refused("ns_nonce", "nonce is absent, empty or outside the URL-safe characters")
+
+    private fun formats(claims: JsonObject): JsonObject? {
+        val formats = metadata(claims)["vp_formats_supported"] as? JsonObject
+        if (formats == null && policy.strictVerifierRules) {
+            throw Refused("vf_missing", "client_metadata has no vp_formats_supported")
+        }
+        return formats
+    }
+
+    /**
+     * A page's request (OpenID4VP 1.0 Appendix A.2). What is not listed there is ignored, `state`, `scope` and
+     * `response_uri` among it, and in an unsigned request `client_id` and `expected_origins` as well.
+     */
+    private fun judgeForPage(claims: JsonObject, page: Destination.Page, leaf: X509Certificate?, now: Instant): VerifiedRequest {
+        val times = if (leaf == null) Times(null, null, null) else checkObject(claims, now)
+        checkType(claims)
+        if (claims["response_mode"].text() != "dc_api.jwt") throw Refused("rm_response_mode", "response_mode is not dc_api.jwt")
+        val nonce = nonce(claims)
+        if (nonce.length > Bounds.NONCE_CHARS) throw Refused("ns_bound", "nonce is over this wallet's limit")
+        if ("transaction_data" in claims) throw Refused("td_present", "transaction_data is not supported")
+        val query = Dcql.parse(claims["dcql_query"] ?: throw Refused("dq_missing", "dcql_query is absent"))
+        return VerifiedRequest(page, nonce, null, responseKey(claims), query, formats(claims), leaf, times)
+    }
+
+    /** Whether the signed request was made for this page. Without this a page could pass on another's request as its own. */
+    private fun checkExpectedOrigins(claims: JsonObject, origin: String) {
+        val expected = (claims["expected_origins"] as? JsonArray)?.map { it.text() }
+        if (expected.isNullOrEmpty() || null in expected) {
+            throw Refused("eo_missing", "expected_origins is not a list of origins")
+        }
+        if (origin !in expected) throw Refused("eo_mismatch", "the request was signed for another origin")
+    }
+
+    private fun judge(claims: JsonObject, leaf: X509Certificate, now: Instant): VerifiedRequest {
+        val times = checkObject(claims, now)
+        checkType(claims)
         checkMode(claims)
         val responseUri = responseUri(claims)
         checkHost(claims, leaf)
         if ("redirect_uri" in claims) throw Refused("ru_redirect_uri", "redirect_uri is present beside response_uri")
-        val nonce = claims["nonce"].text()
-        if (nonce == null || !opaque.matches(nonce)) {
-            throw Refused("ns_nonce", "nonce is absent, empty or outside the URL-safe characters")
-        }
+        val nonce = nonce(claims)
         val state = claims["state"]?.let {
             it.text()?.takeIf(opaque::matches) ?: throw Refused("ns_state", "state is empty or outside the URL-safe characters")
         }
@@ -230,12 +347,8 @@ class RequestGate(
         if (dcql == null) throw Refused("dq_missing", "dcql_query is absent")
         val query = Dcql.parse(dcql)
         val key = responseKey(claims)
-        val formats = metadata(claims)["vp_formats_supported"] as? JsonObject
-        if (formats == null && policy.strictVerifierRules) {
-            throw Refused("vf_missing", "client_metadata has no vp_formats_supported")
-        }
         return VerifiedRequest(
-            claims["client_id"].text()!!, nonce, state, responseUri, key, query, formats, leaf, times,
+            Destination.Address(claims["client_id"].text()!!, responseUri), nonce, state, key, query, formats(claims), leaf, times,
         )
     }
 
@@ -303,11 +416,15 @@ class RequestGate(
         null
     }
 
-    /** A refusal of [request] at the consent stage. The store was read, so the word is the one a denial sends. */
-    fun atConsent(refused: Refused, request: VerifiedRequest) = Stopped(
-        refused, Stage.CONSENT, Answer("access_denied", request.state, request.responseUri, request.responseKey),
-        Verifier(request.leaf, URI(request.responseUri).host),
-    )
+    /** A refusal of [request] at the consent stage. The store was read, so what leaves is what a denial sends. */
+    fun atConsent(refused: Refused, request: VerifiedRequest) =
+        Stopped(refused, Stage.CONSENT, denial(request.to, request.state, request.responseKey), Verifier.of(request))
+
+    /** What a no sends to an address. A page gets nothing. */
+    fun denial(to: Destination, state: String?, key: ResponseKey.Chosen): Answer? = when (to) {
+        is Destination.Address -> Answer("access_denied", state, to.responseUri, key)
+        is Destination.Page -> null
+    }
 
     /**
      * The word for a refusal before the store is read. A clause's own word leaves only where a clause

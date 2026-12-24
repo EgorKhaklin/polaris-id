@@ -16,6 +16,8 @@ data class Policy(
     val strictVerifierRules: Boolean = false,
     /** On, response_uri's host must be a DNS name in the verifier's certificate. */
     val responseHostRule: Boolean = false,
+    /** On, a page at http://localhost with a port may ask through the platform. For a page on the developer's own machine. */
+    val localhostOrigin: Boolean = false,
 )
 
 /** Every limit on what a verifier can make the engine read, in one place. */
@@ -25,6 +27,8 @@ object Bounds {
     const val FETCH_HEADER_BYTES = 16 * 1024
     const val FETCH_BODY_BYTES = 64 * 1024
     const val REPLY_BODY_BYTES = 16 * 1024
+    const val PLATFORM_REQUEST_BYTES = 128 * 1024
+    const val SIGNATURES = 4
     const val EXCHANGE_MILLIS = 10_000L
     const val CONNECT_MILLIS = 5_000L
     const val JSON_DEPTH = 32

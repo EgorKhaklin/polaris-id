@@ -54,7 +54,7 @@ $$;
 DO $$
 DECLARE
     v_tables INTEGER;
-    v_total  INTEGER;
+    v_off    TEXT;
 BEGIN
     -- A.1: 12 tables exist
     SELECT COUNT(*) INTO v_tables FROM information_schema.tables
@@ -67,24 +67,27 @@ BEGIN
     PERFORM _record('A.1: 12 tables exist', v_tables = 12,
         format('found %s tables', v_tables));
 
-    -- A.2: 76 rows total in v1 sample data.
-    --   v8.16 / R11-4 added 3 Individual rows demonstrating non-ENROLLED
-    --   states; the v1 baseline was 73 across these 12 tables.
-    SELECT (SELECT COUNT(*) FROM Individual)
-         + (SELECT COUNT(*) FROM Agency)
-         + (SELECT COUNT(*) FROM CryptographicAlgorithm)
-         + (SELECT COUNT(*) FROM VerificationContext)
-         + (SELECT COUNT(*) FROM IdentityToken)
-         + (SELECT COUNT(*) FROM TokenLifecycleEvent)
-         + (SELECT COUNT(*) FROM VerificationEvent)
-         + (SELECT COUNT(*) FROM DeviceBinding)
-         + (SELECT COUNT(*) FROM BlockchainAnchor)
-         + (SELECT COUNT(*) FROM RevocationList)
-         + (SELECT COUNT(*) FROM AgencyAlgorithmAuth)
-         + (SELECT COUNT(*) FROM TokenPermission)
-    INTO v_total;
-    PERFORM _record('A.2: 76 rows total', v_total = 76,
-        format('found %s rows', v_total));
+    -- A.2: the rows the seed leaves in each of the twelve tables. A change of the seed changes
+    -- its table's line here, and a failure names the table. The rows come from 04_data.sql;
+    -- TokenLifecycleEvent has more, which the auto-audit trigger writes.
+    SELECT string_agg(format('%s has %s rows, not %s', t.name, t.found, t.seeded), '; ' ORDER BY t.name)
+      INTO v_off
+      FROM (VALUES
+        ('Individual',              8, (SELECT count(*) FROM Individual)),
+        ('Agency',                  6, (SELECT count(*) FROM Agency)),
+        ('CryptographicAlgorithm',  6, (SELECT count(*) FROM CryptographicAlgorithm)),
+        ('VerificationContext',     7, (SELECT count(*) FROM VerificationContext)),
+        ('IdentityToken',           5, (SELECT count(*) FROM IdentityToken)),
+        ('TokenLifecycleEvent',     9, (SELECT count(*) FROM TokenLifecycleEvent)),
+        ('VerificationEvent',       8, (SELECT count(*) FROM VerificationEvent)),
+        ('DeviceBinding',           5, (SELECT count(*) FROM DeviceBinding)),
+        ('BlockchainAnchor',        2, (SELECT count(*) FROM BlockchainAnchor)),
+        ('RevocationList',          1, (SELECT count(*) FROM RevocationList)),
+        ('AgencyAlgorithmAuth',     9, (SELECT count(*) FROM AgencyAlgorithmAuth)),
+        ('TokenPermission',        11, (SELECT count(*) FROM TokenPermission))
+      ) AS t(name, seeded, found)
+     WHERE t.found <> t.seeded;
+    PERFORM _record('A.2: the twelve tables hold the rows the seed gives them', v_off IS NULL, v_off);
 END $$;
 
 -- ============================================================================
@@ -1189,18 +1192,17 @@ END $$;
 -- P. ISSUER FEDERATION (R11-3 / M2-8)
 -- ============================================================================
 
--- P.1: seed produced six AgencyTrustAttestation rows. Idempotent under
--- repeated 08_tests.sql runs (later test sections may add attestations).
+-- P.1: the eight trust attestations 10_auth.sql seeds (its one INSERT INTO AgencyTrustAttestation).
+-- They carry the seed's date; later tests add attestations of their own.
 DO $$
 DECLARE v_count INTEGER;
 BEGIN
-    -- Count only the seed rows (signed_by admin user with the seed date).
     SELECT count(*) INTO v_count
       FROM AgencyTrustAttestation
      WHERE attested_date = '2026-01-15 09:00:00';
-    PERFORM _record('P.1: seed produced six AgencyTrustAttestation rows',
-        v_count = 6,
-        format('count=%s', v_count));
+    PERFORM _record('P.1: the seed gives eight AgencyTrustAttestation rows',
+        v_count = 8,
+        format('10_auth.sql seeds them; count=%s', v_count));
 END $$;
 
 -- P.2: self-attestation rejected by CHECK constraint.
@@ -1595,9 +1597,16 @@ END $$;
 -- reach the purge as two cutoffs, not one.
 -- ----------------------------------------------------------------------------
 
+-- S.9 to S.11 adopt a retention template for everyone, add old records and purge them. None of
+-- that may stay in the database: the block ends by raising, which rolls all of it back, and the
+-- results, held in variables, are recorded after it.
+--
 -- S.9: policy mode purges each class at its own cutoff. Verification rows
 -- three years old go under a 730-day verification retention while lifecycle
 -- rows the same age stay, held by the 1825-day civic-record retention.
+-- S.10: the checkpoint records what actually applied, per class.
+-- S.11: the ceiling holds. A policy-mode purge never deletes past the boundary
+-- the archive covers, even where the retention would allow more.
 DO $$
 DECLARE
     v_admin       INTEGER;
@@ -1605,127 +1614,100 @@ DECLARE
     v_life_before INTEGER;
     v_life_after  INTEGER;
     v_ver_after   INTEGER;
+    v_kept        INTEGER;
     v_cp          BIGINT;
+    r             RECORD;
+    v_s9          BOOLEAN := TRUE;
+    v_s10         BOOLEAN := TRUE;
+    v_s11         BOOLEAN := TRUE;
+    v_s9_detail   TEXT := 'skipped: no admin or token in the sample data';
+    v_s10_detail  TEXT := 'skipped: S.9 did not run';
+    v_s11_detail  TEXT := 'skipped: no admin or token in the sample data';
 BEGIN
     SELECT user_id INTO v_admin FROM AppUser WHERE role = 'admin' ORDER BY user_id LIMIT 1;
     SELECT token_id INTO v_token FROM IdentityToken ORDER BY token_id LIMIT 1;
-    IF v_admin IS NULL OR v_token IS NULL THEN
-        PERFORM _record('S.9: policy mode purges each class at its own cutoff',
-            TRUE, 'skipped: no admin or token in the sample data');
-        RETURN;
+    IF v_admin IS NOT NULL AND v_token IS NOT NULL THEN
+    BEGIN
+        CALL uc_apply_retention_template('MINIMIZED', NULL, v_admin);
+
+        INSERT INTO TokenLifecycleEvent (token_id, event_type, event_timestamp, reason_code)
+        VALUES (v_token, 'ISSUED', now() - interval '1100 days', 'S9_LIFECYCLE');
+        INSERT INTO VerificationEvent
+            (token_id, context_id, requesting_agency_id, event_timestamp, outcome, disclosure_level)
+        SELECT v_token, context_id, requesting_agency_id,
+               now() - interval '1100 days', 'SUCCESS', 'SELECTIVE'
+          FROM VerificationEvent ORDER BY event_id LIMIT 1;
+
+        SELECT count(*) INTO v_life_before FROM TokenLifecycleEvent
+         WHERE event_timestamp < now() - interval '1000 days';
+
+        CALL uc_archive_purge(
+            -- The manifest scalar is the oldest of the per-class cutoffs.
+            p_cutoff_timestamp   := now() - interval '1825 days',
+            p_archive_uri        := 'file:///tmp/s9.tar.gz',
+            p_archive_sha256     := repeat('9', 64),
+            p_actor_user_id      := v_admin,
+            p_jurisdiction       := NULL,
+            p_class_cutoffs      := ARRAY[
+                now() - interval '1825 days',   -- TOKEN_LIFECYCLE
+                now() - interval '1000 days',   -- VERIFICATION
+                now() - interval '1825 days',   -- ENROLLMENT
+                now() - interval '1000 days'    -- AUTH_AUDIT
+            ]::timestamptz[],
+            checkpoint_id_out    := v_cp);
+
+        SELECT count(*) INTO v_life_after FROM TokenLifecycleEvent
+         WHERE event_timestamp < now() - interval '1000 days';
+        SELECT count(*) INTO v_ver_after FROM VerificationEvent
+         WHERE event_timestamp < now() - interval '1000 days';
+        v_s9 := v_life_after = v_life_before AND v_ver_after = 0;
+        v_s9_detail := format('lifecycle %s -> %s (must not change), verification remaining %s (must be 0)',
+                              v_life_before, v_life_after, v_ver_after);
+
+        SELECT cutoff_source, cutoff_lifecycle, cutoff_verification
+          INTO r
+          FROM LifecycleArchiveCheckpoint WHERE checkpoint_id = v_cp;
+        v_s10 := COALESCE(r.cutoff_source = 'POLICY' AND r.cutoff_verification > r.cutoff_lifecycle, FALSE);
+        v_s10_detail := format('source=%s lifecycle=%s verification=%s (verification must be the later cutoff)',
+                               r.cutoff_source, r.cutoff_lifecycle, r.cutoff_verification);
+
+        -- Old enough for the 730-day verification retention, but newer than the
+        -- ceiling this purge is given.
+        INSERT INTO VerificationEvent
+            (token_id, context_id, requesting_agency_id, event_timestamp, outcome, disclosure_level)
+        SELECT v_token, context_id, requesting_agency_id,
+               now() - interval '900 days', 'SUCCESS', 'SELECTIVE'
+          FROM VerificationEvent ORDER BY event_id LIMIT 1;
+
+        CALL uc_archive_purge(
+            p_cutoff_timestamp   := now() - interval '1825 days',
+            p_archive_uri        := 'file:///tmp/s11.tar.gz',
+            p_archive_sha256     := repeat('b', 64),
+            p_actor_user_id      := v_admin,
+            p_jurisdiction       := NULL,
+            p_class_cutoffs      := ARRAY[
+                now() - interval '1825 days',   -- TOKEN_LIFECYCLE
+                now() - interval '1200 days',   -- VERIFICATION, ceilinged by the archive
+                now() - interval '1825 days',   -- ENROLLMENT
+                now() - interval '1200 days'    -- AUTH_AUDIT
+            ]::timestamptz[],
+            checkpoint_id_out    := v_cp);
+
+        SELECT count(*) INTO v_kept FROM VerificationEvent
+         WHERE event_timestamp < now() - interval '890 days'
+           AND event_timestamp > now() - interval '910 days';
+        v_s11 := v_kept = 1;
+        v_s11_detail := format('a 900-day-old verification row survived a purge ceilinged at 1200 days: kept=%s', v_kept);
+
+        RAISE EXCEPTION 'undo S.9 to S.11' USING ERRCODE = 'UNDOS';
+    EXCEPTION WHEN SQLSTATE 'UNDOS' THEN
+        NULL;
+    END;
     END IF;
 
-    CALL uc_apply_retention_template('MINIMIZED', NULL, v_admin);
-
-    INSERT INTO TokenLifecycleEvent (token_id, event_type, event_timestamp, reason_code)
-    VALUES (v_token, 'ISSUED', now() - interval '1100 days', 'S9_LIFECYCLE');
-    INSERT INTO VerificationEvent
-        (token_id, context_id, requesting_agency_id, event_timestamp, outcome, disclosure_level)
-    SELECT v_token, context_id, requesting_agency_id,
-           now() - interval '1100 days', 'SUCCESS', 'SELECTIVE'
-      FROM VerificationEvent ORDER BY event_id LIMIT 1;
-
-    SELECT count(*) INTO v_life_before FROM TokenLifecycleEvent
-     WHERE event_timestamp < now() - interval '1000 days';
-
-    CALL uc_archive_purge(
-        -- The manifest scalar is the oldest of the per-class cutoffs.
-        p_cutoff_timestamp   := now() - interval '1825 days',
-        p_archive_uri        := 'file:///tmp/s9.tar.gz',
-        p_archive_sha256     := repeat('9', 64),
-        p_actor_user_id      := v_admin,
-        p_jurisdiction       := NULL,
-        p_class_cutoffs      := ARRAY[
-            now() - interval '1825 days',   -- TOKEN_LIFECYCLE
-            now() - interval '1000 days',   -- VERIFICATION
-            now() - interval '1825 days',   -- ENROLLMENT
-            now() - interval '1000 days'    -- AUTH_AUDIT
-        ]::timestamptz[],
-        checkpoint_id_out    := v_cp);
-
-    SELECT count(*) INTO v_life_after FROM TokenLifecycleEvent
-     WHERE event_timestamp < now() - interval '1000 days';
-    SELECT count(*) INTO v_ver_after FROM VerificationEvent
-     WHERE event_timestamp < now() - interval '1000 days';
-
-    PERFORM _record('S.9: policy mode purges each class at its own cutoff',
-        v_life_after = v_life_before AND v_ver_after = 0,
-        format('lifecycle %s -> %s (must not change), verification remaining %s (must be 0)',
-               v_life_before, v_life_after, v_ver_after));
-END $$;
-
--- S.10: the checkpoint records what actually applied, per class.
-DO $$
-DECLARE r RECORD;
-BEGIN
-    SELECT cutoff_source, jurisdiction, cutoff_lifecycle, cutoff_verification,
-           cutoff_enrollment, cutoff_authaudit
-      INTO r
-      FROM LifecycleArchiveCheckpoint
-     WHERE archive_uri = 'file:///tmp/s9.tar.gz'
-     ORDER BY checkpoint_id DESC LIMIT 1;
-
-    IF r IS NULL THEN
-        PERFORM _record('S.10: the checkpoint records the per-class cutoffs',
-            TRUE, 'skipped: S.9 did not run');
-        RETURN;
-    END IF;
-
-    PERFORM _record('S.10: the checkpoint records the per-class cutoffs',
-        r.cutoff_source = 'POLICY'
-        AND r.cutoff_lifecycle IS NOT NULL
-        AND r.cutoff_verification IS NOT NULL
-        AND r.cutoff_verification > r.cutoff_lifecycle,
-        format('source=%s lifecycle=%s verification=%s (verification must be the later cutoff)',
-               r.cutoff_source, r.cutoff_lifecycle, r.cutoff_verification));
-END $$;
-
--- S.11: the ceiling holds. A policy-mode purge never deletes past the boundary
--- the archive covers, even where the retention would allow more.
-DO $$
-DECLARE
-    v_admin  INTEGER;
-    v_token  INTEGER;
-    v_kept   INTEGER;
-    v_cp     BIGINT;
-BEGIN
-    SELECT user_id INTO v_admin FROM AppUser WHERE role = 'admin' ORDER BY user_id LIMIT 1;
-    SELECT token_id INTO v_token FROM IdentityToken ORDER BY token_id LIMIT 1;
-    IF v_admin IS NULL OR v_token IS NULL THEN
-        PERFORM _record('S.11: a policy-mode purge stops at the archive ceiling',
-            TRUE, 'skipped: no admin or token in the sample data');
-        RETURN;
-    END IF;
-
-    -- Old enough for the 730-day verification retention, but newer than the
-    -- ceiling this purge is given.
-    INSERT INTO VerificationEvent
-        (token_id, context_id, requesting_agency_id, event_timestamp, outcome, disclosure_level)
-    SELECT v_token, context_id, requesting_agency_id,
-           now() - interval '900 days', 'SUCCESS', 'SELECTIVE'
-      FROM VerificationEvent ORDER BY event_id LIMIT 1;
-
-    CALL uc_archive_purge(
-        p_cutoff_timestamp   := now() - interval '1825 days',
-        p_archive_uri        := 'file:///tmp/s11.tar.gz',
-        p_archive_sha256     := repeat('b', 64),
-        p_actor_user_id      := v_admin,
-        p_jurisdiction       := NULL,
-        p_class_cutoffs      := ARRAY[
-            now() - interval '1825 days',   -- TOKEN_LIFECYCLE
-            now() - interval '1200 days',   -- VERIFICATION, ceilinged by the archive
-            now() - interval '1825 days',   -- ENROLLMENT
-            now() - interval '1200 days'    -- AUTH_AUDIT
-        ]::timestamptz[],
-        checkpoint_id_out    := v_cp);
-
-    SELECT count(*) INTO v_kept FROM VerificationEvent
-     WHERE event_timestamp < now() - interval '890 days'
-       AND event_timestamp > now() - interval '910 days';
-
-    PERFORM _record('S.11: a policy-mode purge stops at the archive ceiling',
-        v_kept = 1,
-        format('a 900-day-old verification row survived a purge ceilinged at 1200 days: kept=%s', v_kept));
+    PERFORM _record('S.9: policy mode purges each class at its own cutoff', v_s9, v_s9_detail);
+    PERFORM _record('S.10: the checkpoint records the per-class cutoffs', v_s10, v_s10_detail);
+    PERFORM _record('S.11: a policy-mode purge stops at the archive ceiling', v_s11, v_s11_detail);
 END $$;
 
 -- S.12: flag mode is unchanged. The refusal still stands, so an operator who
@@ -1755,25 +1737,35 @@ BEGIN
     END;
 END $$;
 
--- S.13: the section retires the policies it created, so a loaded database
--- carries only the shipped defaults as effective. Retiring rather than
--- deleting is the point: a retention decision cannot be erased, so the test
--- rows stay visible as superseded history.
+-- S.13: what the section leaves behind is what 04_data.sql ships: the four STANDARD-5Y rules
+-- for everyone, no rule for one jurisdiction, and no purge on record. The section's own
+-- jurisdictions are retired first. Retiring rather than deleting is the point: a retention
+-- decision cannot be erased, so those rows stay visible as superseded history.
 DO $$
-DECLARE v_effective INTEGER;
+DECLARE
+    v_shipped INTEGER;
+    v_other   TEXT;
+    v_purges  INTEGER;
 BEGIN
     UPDATE RetentionPolicy
        SET superseded_at = now()
      WHERE jurisdiction LIKE 'US-TEST-%'
        AND superseded_at IS NULL;
 
-    SELECT count(*) INTO v_effective
-      FROM RetentionPolicy
-     WHERE superseded_at IS NULL
-       AND jurisdiction IS NOT NULL;
+    SELECT count(*) FILTER (WHERE shipped),
+           string_agg(format('%s %s for %s', table_class, retention_days, COALESCE(jurisdiction, 'everyone')),
+                      ', ' ORDER BY table_class, jurisdiction) FILTER (WHERE NOT shipped)
+      INTO v_shipped, v_other
+      FROM (SELECT p.*, p.jurisdiction IS NULL AND p.retention_days = 1825
+                        AND p.justification LIKE 'Shipped default (STANDARD-5Y)%' AS shipped
+              FROM RetentionPolicy p
+             WHERE p.superseded_at IS NULL) in_force;
+    SELECT count(*) INTO v_purges FROM LifecycleArchiveCheckpoint;
 
-    PERFORM _record('S.13: test policies retire, leaving only shipped defaults effective',
-        v_effective = 0, v_effective || ' jurisdiction-scoped policies still effective');
+    PERFORM _record('S.13: the shipped retention is in force and nothing was purged',
+        v_shipped = 4 AND v_other IS NULL AND v_purges = 0,
+        format('shipped rules in force: %s of 4; others: %s; purges on record: %s',
+               v_shipped, COALESCE(v_other, 'none'), v_purges));
 END $$;
 
 -- ============================================================================

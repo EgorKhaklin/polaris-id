@@ -58,6 +58,9 @@ sealed class Held(val ref: String, val format: String, val type: String, val cha
     abstract val holderAlgList: String
     abstract val holderAlgRefusal: Refused
 
+    /** The path of each claim a query can name, without its value. What an array holds is not told apart. */
+    abstract val names: List<List<String>>
+
     /** What [path] selects, or null where that is a processing error. */
     abstract fun select(path: JsonArray): List<Located>?
 
@@ -98,6 +101,11 @@ class HeldSdJwt private constructor(
     override val holderAlgList get() = "kb-jwt_alg_values"
     override val holderAlgRefusal
         get() = Refused("kb_alg_unsupported", "the verifier's kb-jwt_alg_values does not list ES256")
+    override val names get() = names(claims, emptyList())
+
+    private fun names(at: JsonObject, path: List<String>): List<List<String>> = at.flatMap { (name, value) ->
+        if (value is JsonObject && value.isNotEmpty()) names(value, path + name) else listOf(path + name)
+    }
 
     override fun select(path: JsonArray) = try {
         ClaimsPath.locate(claims, path)
@@ -317,6 +325,7 @@ class HeldMdoc private constructor(
     override val holderAlgList get() = "deviceauth_alg_values"
     override val holderAlgRefusal
         get() = Refused("dq_not_met", "the verifier's deviceauth_alg_values lists no signature this device key makes")
+    override val names get() = elements.keys.map { it.toList() }
 
     /** RFC 8949 section 6.1 gives the element's JSON value. */
     override fun select(path: JsonArray): List<Located>? {
