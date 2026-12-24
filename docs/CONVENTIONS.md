@@ -1,7 +1,7 @@
 # docs/CONVENTIONS.md: naming + structural conventions
 
 The implicit conventions that make Polaris's structure coherent,
-named explicitly so future contributors (and future agents) can
+named explicitly so future contributors can
 follow them without re-deriving.
 
 If the convention isn't named here, it isn't a convention: it's
@@ -19,7 +19,7 @@ unprefixed nouns for everything else.
 | `polaris_<domain>/` | `polaris_web/`, `polaris_sql/`, `polaris_checks/`, `polaris_zk/`, `polaris_cli/`, `polaris_card/`, `polaris_sim/` | Python package convention; namespaced; unambiguous when `pip install`'d |
 | Unprefixed singular | `site/` | One thing: the published project page and the images it shares with the README |
 | Unprefixed plural | `docs/`, `scripts/`, `meta/`, `deploy/`, `packages/`, `vectors/`, `attacks/` | Container of similar items |
-| Unprefixed singular, one arm | `lab/`, `sdk/`, `conformance/` | One arm of the project that holds its own sub-directories: the lab and its scoreboard, the two verify SDKs, the conformance contract |
+| Unprefixed singular, one arm | `lab/`, `sdk/`, `conformance/` | One arm of the project that holds its own sub-directories: the lab and its record of what Polaris works with, the two verify SDKs, the conformance contract |
 | ALL_CAPS | `DEVNOTES/` | The one exception, kept because renaming it moves hundreds of references for no reader's benefit |
 
 **Rule:** a top-level rename moves every cross-reference to it, so it needs a
@@ -159,19 +159,18 @@ as new entries cross-referencing the prior.
 `POLARIS_VERSION` lives in [`polaris_web/__version__.py`](../polaris_web/__version__.py)
 (canonical source as of v9.06 / C5). Format: a semantic version with an optional pre-release
 tag (`1.0.0-rc.1`). The v9 series counted ships (`9.466`); since 1.0.0-rc.1 the version moves
-only for an externally observable change, under the
-[operating contract](OPERATING-CONTRACT.md). The five published packages carry their own
+only for something that can be seen from outside
+([how work is chosen](OPERATING-CONTRACT.md)). The five published packages carry their own
 semantic versions in their manifests and go out through `publish.yml`
 ([RELEASING.md](RELEASING.md)).
 
-**A git tag marks a RELEASE, never a ship.** The v9 series counted more than four hundred ships
-and tagged none of them, because a tag per ship makes the tag list useless for the one thing it
-is for, which is finding the versions a stranger can install. A release also gets a GitHub
-Release object, which is a separate thing from the tag and does not appear by pushing one:
-render its body with `scripts/polaris-release-notes.sh <version>`, push the tag, create the
-Release as a draft on it (`gh release create v<version> --draft --verify-tag`), and dispatch
-`sbom.yml` with the tag, which attaches the SBOMs and their provenance and then publishes the
-draft. A published release is immutable, so nothing can be attached afterwards.
+**A git tag marks a release, never a ship.** A
+release also gets a GitHub Release object, which is a separate thing from the tag and does not
+appear by pushing one: render its body with `scripts/polaris-release-notes.sh <version>`, push
+the tag, create the Release as a draft on it (`gh release create v<version> --draft
+--verify-tag`), and dispatch `sbom.yml` with the tag, which attaches the SBOMs and their
+provenance and then publishes the draft. A published release is immutable, so nothing can be
+attached afterwards.
 
 **Bump procedure** (the version discipline in [`RELEASING.md`](RELEASING.md)), all in one ship:
 1. Edit the `__version__` literal, `appVersion` in `deploy/helm/polaris/Chart.yaml`, and

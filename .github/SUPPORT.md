@@ -1,6 +1,6 @@
 # Getting help
 
-Polaris ID is pre-pilot software with one maintainer. Where each kind of message goes:
+Polaris ID has one maintainer. Where each kind of message goes:
 
 | You have | Where it goes |
 |---|---|

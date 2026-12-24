@@ -1,6 +1,6 @@
 # Contributing to Polaris
 
-Contributions are welcome. Polaris is pre-pilot software. The ten constraints in
+Contributions are welcome. The ten constraints in
 [MISSION.md](MISSION.md) are enforced where its table places each one, and a change that weakens
 one is refused however it is submitted. Participation is
 governed by the [Code of Conduct](CODE_OF_CONDUCT.md); decisions and roles by [GOVERNANCE.md](GOVERNANCE.md).
@@ -13,10 +13,7 @@ honest work at every level.
 - **Pick a [good first issue](https://github.com/EgorKhaklin/polaris-id/labels/good%20first%20issue)**
   or a [help wanted](https://github.com/EgorKhaklin/polaris-id/labels/help%20wanted) one: each is
   scoped and self-contained.
-- **The most useful first contribution needs no code:** walk [the stranger's path](docs/STRANGER-PATH.md)
-  with a wallet this project has not tested, and open an issue with the result. A named outside
-  presentation is the one thing the scoreboard ([lab/EXTERNAL-NOUNS.md](lab/EXTERNAL-NOUNS.md)) cannot
-  generate for itself.
+- To see it work, walk [the stranger's path](docs/STRANGER-PATH.md).
 - **By skill:** Python and PostgreSQL (the engine, `polaris_web/` and `polaris_sql/`); TypeScript (the
   verification SDK, `sdk/typescript/`); cryptography and security (the verifiers under `packages/`, and
   the attacks on our own claims under `attacks/`); OpenID4VP and OpenID4VCI (interoperability,
@@ -176,7 +173,7 @@ Do not open a public issue for a vulnerability; see [SECURITY.md](SECURITY.md).
 
 ## License
 
-[Apache 2.0](LICENSE). Building on Polaris is encouraged, provided the constitutional constraints are
-not weakened in the derivative.
+[Apache 2.0](LICENSE). A changed version carries its own name ([TRADEMARKS.md](TRADEMARKS.md)). A version
+that weakens the constitution is not Polaris.
 
 *Maintainer: Egor Khaklin. Last updated: 2026-12-24 (v1.0.0).*

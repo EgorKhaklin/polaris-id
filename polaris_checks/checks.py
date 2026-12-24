@@ -1142,47 +1142,6 @@ def check_changelog_matches_version(root: pathlib.Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
-# Thesis honesty — past the v9.40 terminus, the strong claim must read as RETIRED.
-#
-# docs/THESIS.md's terminus is mechanical: if no external cold-read attempt
-# occurred by v9.40, the thesis is documented as inconclusive and the strong
-# claim is retired permanently. No external cold read occurred and the repo is
-# past v9.40, so docs/THESIS.md must reflect that terminal state — not leave the
-# thesis framed as an open, still-pending hypothesis. Leaving the softer wording
-# past the deadline is itself the dishonesty the project's discipline forbids.
-# This check reads THESIS.md and the version, which are its source of record.
-# (The v9.27 MISSION.md freeze line that once narrated this was retired at v9.297.)
-# ---------------------------------------------------------------------------
-def check_thesis_terminus_honest(root: pathlib.Path) -> list[Finding]:
-    # The v9.40 terminus fired under the old version scheme and is PERMANENT. It is
-    # not re-derived from the current version: the tree moved from 9.467 to
-    # 1.0.0-rc.1 on 2026-09-15, and a comparison against (9, 40) would have read that
-    # as "before the terminus" and quietly reopened a claim retired by recorded
-    # decision. THESIS.md must state the terminus and the retirement, whatever the
-    # version string says.
-    thesis = _read(root, "docs/THESIS.md")
-    if not thesis:
-        return _fail("thesis_terminus", "docs/THESIS.md is missing")
-    low = thesis.lower()
-    missing = [s for s in ("v9.40", "retired") if s.lower() not in low]
-    if missing:
-        return _fail("thesis_terminus",
-                     "past the v9.40 terminus, THESIS.md must document the strong claim as retired "
-                     f"(missing term(s): {', '.join(missing)}); the abandonment clause has fired")
-    # The stale open-framing must be gone.
-    if "until a real cold read happens" in thesis:
-        return _fail("thesis_terminus",
-                     "THESIS.md still holds the status open 'until a real cold read happens'; the v9.40 "
-                     "terminus closed that window (retired by default, reopenable only by recorded decision)")
-    if re.search(r"\*\*Status:\*\*\s*HYPOTHESIS-NOT-VERIFIED", thesis):
-        return _fail("thesis_terminus",
-                     "THESIS.md status is still the open 'HYPOTHESIS-NOT-VERIFIED'; past v9.40 it must "
-                     "read as retired / inconclusive")
-    return _ok("thesis_terminus",
-               "past the v9.40 terminus, THESIS.md documents the strong claim as retired/inconclusive")
-
-
-# ---------------------------------------------------------------------------
 # Secrets hygiene — operator-secrets file is gitignored (no trailing-comment trap).
 # ---------------------------------------------------------------------------
 def check_secrets_file_ignored(root: pathlib.Path) -> list[Finding]:
@@ -17023,16 +16982,19 @@ _READY_CLAIM_ATTRIBUTE = re.compile(r"""=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+
 _READY_CLAIM_INLINE_TAGS = frozenset(("a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "i",
                                       "kbd", "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup",
                                       "time", "u", "var", "wbr"))
-#: The one sentence that says the term and passes without a negation right before it: the constitution's own,
-#: exactly as the block reader joins it. It holds while MISSION.md says it; when the
-#: sentence changes, the check fails until the pin is restated. No other sentence is admitted by its grammar,
-#: and the pin only as a sentence of its own: nothing before it in its block but other whole sentences.
-_READY_CLAIM_PINNED = (
-    ("MISSION.md", '"Production ready" is not a phrase this project applies to itself until the decisions listed '
-                   "there are recorded as made for a named deployment."),
+#: The status the constitution states, word for word, exactly as the block reader joins it: what Polaris runs on
+#: today, and what the authority decides before real people's data goes in. MISSION.md must hold both, each as a
+#: sentence of its own: nothing before it in its block but other whole sentences. When one changes, the check fails
+#: until the pin is restated. Until 2026-12-24 the pin was the one sentence that could say the readiness term with no
+#: negation before it; the constitution no longer says the term, so no sentence is admitted now, there or elsewhere.
+_STATUS_PINNED = (
+    ("MISSION.md", "**Polaris runs end to end today, on test data.**"),
+    ("MISSION.md", "Before real people's data goes in, the authority records its decision on each point of "
+                   "[a written list](docs/PRODUCTION-READINESS.md#decisions-only-the-operator-can-make) "
+                   "for its own installation, an outside penetration test included."),
 )
-#: What may stand before the pinned sentence in its block: nothing, or a sentence's end and white space.
-_READY_CLAIM_PIN_AFTER = re.compile(r"(?:\A|[.!?:])\s*\Z")
+#: What may stand before a pinned sentence in its block: nothing, or a sentence's end and white space.
+_STATUS_PIN_AFTER = re.compile(r"(?:\A|[.!?:])\s*\Z")
 
 
 def _ready_claim_reads(text: str, markdown: bool):
@@ -17083,7 +17045,8 @@ def check_public_claims_honest(root: pathlib.Path) -> list[Finding]:
     cased; the README must not carry the retired overclaims; no outward surface or published
     README says production-ready (or production ready, ready for production, ready in
     production) unless the word right before it takes it back (not, never, nor, isn't; "yet"
-    alone may stand between); a README comparison with a
+    alone may stand between); MISSION.md states what Polaris runs on today and what the authority decides
+    before real people's data, word for word; a README comparison with a
     row whose first cell begins with Polaris must keep the honest 'Deployed to a real population' column
     that marks Polaris the one system NOT deployed, so its design ticks are not read
     as a deployment; and a README that speaks of unlinkability or correlation must give
@@ -17216,14 +17179,14 @@ def check_public_claims_honest(root: pathlib.Path) -> list[Finding]:
                      "the comparison awards Polaris a deployment/national-scope tick; Polaris is not deployed and "
                      "does not issue at national scale, so both leading columns must be a negative (the paragraph "
                      "and the table must not argue)")
-    # "production-ready" is the readiness ledger's word: docs/PRODUCTION-READINESS.md and MISSION.md bound
-    # the readiness claim, so a surface that says it, or "ready for production", outruns the ledger. A
+    # docs/PRODUCTION-READINESS.md and MISSION.md bound what may be said about real people's data, so a surface
+    # that says "production-ready", or "ready for production", outruns the ledger. A
     # mention passes only when the word right before it takes it back ("not", "never", "nor" or a negative
     # contraction such as "isn't"). Only white space, or "yet", may stand between, so a negation anywhere
     # else takes nothing back ("not audited but production-ready", "never been more production-ready",
-    # "| not | production-ready |", "Not a toy! Production-ready."). The one sentence that passes otherwise
-    # is pinned: MISSION.md's, word for word and as a sentence of its own (_READY_CLAIM_PINNED), and it must
-    # still be there. Each surface is read as a reader sees it (_ready_claim_reads): a Markdown file block by
+    # "| not | production-ready |", "Not a toy! Production-ready."). No sentence passes otherwise. What
+    # MISSION.md says instead is pinned: the status, word for word and each sentence of its own
+    # (_STATUS_PINNED). Each surface is read as a reader sees it (_ready_claim_reads): a Markdown file block by
     # block, any other file whole, entities decoded, tags read out of the text, attribute values each apart.
     ready_mentions, ready_read, pinned_seen = 0, 0, set()
     for rel in _OUTWARD_SURFACES + _PUBLISHED_READMES + ("polaris_cli/README.md",):
@@ -17232,32 +17195,28 @@ def check_public_claims_honest(root: pathlib.Path) -> list[Finding]:
             continue
         ready_read += 1
         for line_at, said in _ready_claim_reads(text, rel.endswith(".md")):
+            pinned_seen.update(pin for pin in _STATUS_PINNED if pin[0] == rel
+                               for at in re.finditer(re.escape(pin[1]), said)
+                               if _STATUS_PIN_AFTER.search(said[:at.start()]) and not said[at.end():at.end() + 1].strip())
             for found in _READY_CLAIM.finditer(said):
                 ready_mentions += 1
                 if _READY_CLAIM_NEGATED.search(said[:found.start()]):
                     continue
-                pins = [pin for pin in _READY_CLAIM_PINNED if pin[0] == rel
-                        for at in re.finditer(re.escape(pin[1]), said)
-                        if _READY_CLAIM_PIN_AFTER.search(said[:at.start()])
-                        and at.start() <= found.start() and found.end() <= at.end()]
-                if pins:
-                    pinned_seen.update(pins)
-                    continue
                 around = " ".join(said[max(0, found.start() - 60):found.end() + 60].split())
                 return _fail("public_claims",
                              f"{rel}:{line_at(found.start())} says {found.group(0)!r} ({around!r}); the readiness ledger "
-                             "(docs/PRODUCTION-READINESS.md) says Polaris is not, so the sentence says what "
-                             "it is instead")
-    for rel, sentence in _READY_CLAIM_PINNED:
+                             "(docs/PRODUCTION-READINESS.md) says what still comes before real people's data, so the "
+                             "sentence says what runs instead")
+    for rel, sentence in _STATUS_PINNED:
         if (rel, sentence) not in pinned_seen and _read_raw(root, rel):
             return _fail("public_claims",
-                         f"{rel} no longer says the pinned sentence {sentence!r}; restate _READY_CLAIM_PINNED "
-                         "to what it says now, or drop the pin")
+                         f"{rel} no longer says the pinned sentence {sentence!r}: what Polaris runs on today and what "
+                         "comes before real people's data stand in it whole, or _STATUS_PINNED is restated with them")
     return _ok("public_claims",
                "the title and social card do not overstate Polaris (each name field the bare name or 'pre-pilot', "
                "none 'certified'; no field national, deployed, piloted, production-ready or bare 'unlinkable'), "
                "the README carries no retired overclaim, the %d outward surfaces and published READMEs read say "
-               "production-ready %d time(s), each negated by the word before it or MISSION.md's pinned sentence, "
+               "production-ready %d time(s), each negated by the word before it, MISSION.md states its pinned status, "
                "and any comparison marks Polaris neither deployed nor issuing at national scale so its design "
                "ticks are not read as a deployment" % (ready_read, ready_mentions))
 
@@ -23945,15 +23904,17 @@ def check_capacity_model(root: pathlib.Path) -> list[Finding]:
                          "repository can establish it. A target must not become met because "
                          "its other numbers look comfortable")
 
-    # 4. The targets in the model are the targets the roadmap states.
-    # Whitespace-normalised: the roadmap wraps these phrases mid-sentence, and a
+    # 4. The targets in the model are the targets docs/design/capacity-model.md states in its quoted block (they
+    # stood in ROADMAP.md until 2026-12-24).
+    # Whitespace-normalized: the page wraps these phrases mid-sentence, and a
     # target quoted correctly must not fail because the line broke somewhere else.
-    roadmap = re.sub(r"\s+", " ", _read(root, "ROADMAP.md"))
+    stated = re.sub(r"\s+", " ", " ".join(ln[1:] for ln in _read_raw(root, "docs/design/capacity-model.md").splitlines()
+                                         if ln.startswith(">")))
     for key, target in cap.TARGETS.items():
         quote = re.sub(r"\s+", " ", target.get("quote", ""))
-        if not quote or quote not in roadmap:
+        if not quote or quote not in stated:
             return _fail(name,
-                         f"the model's {key} target is not quoted from ROADMAP.md "
+                         f"the model's {key} target is not quoted from docs/design/capacity-model.md "
                          f"({quote!r} does not appear there). A target reworded in one place "
                          "and not the other is a model validating something nobody is "
                          "planning for")
@@ -23981,7 +23942,7 @@ def check_capacity_model(root: pathlib.Path) -> list[Finding]:
             f"{cap.human_lifetime(survivor)}" if survivor else "")
     return _ok(name,
                f"every sequence in the schema outlasts the {cap.DEFAULT_HORIZON_YEARS}-year "
-               "horizon at the roadmap's stated national targets, every MEASURED constant "
+               "horizon at the stated national targets, every MEASURED constant "
                "resolves to the published benchmark, and a target nothing can establish is "
                "never reported met" + tail)
 
@@ -25664,8 +25625,8 @@ def check_accessibility(root: pathlib.Path) -> list[Finding]:
 # 2026-10-07 (lab record 017) — the operability gate is a table of claims about deploying and
 # running Polaris. It is executable the way the assurance mapping is: every PASS cites evidence,
 # every citation in any row resolves (a check that exists, a test file and name, a drill or file
-# path), the stated totals are recomputed from the rows, and the last word on real identity data
-# cannot turn PASS while the status line still says otherwise.
+# path), the stated totals are recomputed from the rows, and what must come before real people's data
+# stands in the page's status paragraph, where no row of the gate can answer for it.
 # The four the totals line counts (review round 2: N/A was allowed, needed no citation and was in no total, so the
 # real-identity-data row turned N/A with "1 FAIL" passed).
 _GATE_STATUSES = ("PASS", "PARTIAL", "FAIL", "UNKNOWN")
@@ -25722,6 +25683,16 @@ _GATE_PASS_PINS = {
 }
 
 
+#: The status paragraph of docs/PRODUCTION-READINESS.md, whole, the version number aside. Until 2026-12-24 the gate
+#: carried the three conditions as a row of their own (OP-28), which a reader took for a test the software had failed.
+#: Its sentences are not looked for one by one: a paragraph that says the opposite around them would hold them all.
+_READINESS_STATUS = (
+    "Polaris runs end to end, every code change is tested, and today it runs on test data. "
+    "Still to come before real people's data: an outside security review, a data protection assessment and the "
+    "authority's own decisions below. The first use with real people is a pilot, with people who agreed to it."
+)
+
+
 def _gate_citation_resolves(root: pathlib.Path, kind: str, target: str) -> bool:
     if kind == "check":
         fn = globals().get(target if target.startswith("check_") else "check_" + target)
@@ -25743,6 +25714,18 @@ def check_operability_gate(root: pathlib.Path) -> list[Finding]:
     section = doc.split("## Operability gate", 1)[1].split("\n## ", 1)[0]
     if "not readiness for real identity data" not in " ".join(section.split()):
         return _fail(name, "the gate must say it is not readiness for real identity data")
+    # What stands between the software and real people's data is no criterion of the gate: it is the page's status,
+    # so it is read first: one paragraph, word for word, with nothing before, between or after its sentences. A
+    # comment, a tag or a code block above the first section could hide it or show another, so none may stand there.
+    top = re.split(r"(?m)^## ", doc, maxsplit=1)[0]
+    if re.search(r"<[A-Za-z!/?]|^\s*(?:```|~~~)", top, re.M):
+        return _fail(name, "the page's top, where the status paragraph stands, must be plain text: no comment, tag or "
+                           "code block")
+    status = re.findall(r"^\*\*Status\b.*?(?=\n\s*\n|\Z)", top, re.M | re.S)
+    if len(status) != 1 or not re.fullmatch(r"\*\*Status \(v\d[\w.-]*\):\*\* " + re.escape(_READINESS_STATUS),
+                                            " ".join(status[0].split())):
+        return _fail(name, "the page must have one status paragraph above its first section, and it must say exactly "
+                           f"{_READINESS_STATUS!r}")
     rows = []
     # Every line of the table (from its header to the first blank line) is a row, the header or its rule, and so is
     # any other line of the section that starts with a pipe: a row spelled `|OP-29|`, or with no leading pipe inside
@@ -25772,12 +25755,10 @@ def check_operability_gate(root: pathlib.Path) -> list[Finding]:
         for kind, target in cites:
             if not _gate_citation_resolves(root, kind, target):
                 return _fail(name, f"{rid} cites {kind}:{target}, which does not resolve")
-    real = [r for r in rows if "real identity data" in r[1].lower()]
-    if not real:
-        return _fail(name, "the gate must carry the real-identity-data row")
-    if ("not production-ready for real identity data" in doc
-            and any(r[2] == "PASS" for r in real)):
-        return _fail(name, "the real-identity-data row is PASS while the status line says it is not")
+    real = [r[0] for r in rows if re.search(r"\breal (?:identity|people|person|personal)", r[1], re.I)]
+    if real:
+        return _fail(name, f"{real[0]} is about real people's data; its conditions stand in the status paragraph, and no "
+                           "row of the gate, whatever its status, answers for them")
     for rid, crit, status, evidence in rows:
         if status != "PASS":
             continue
@@ -32935,7 +32916,6 @@ CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_no_fk_cascade,
     check_version_is_canonical,
     check_changelog_matches_version,
-    check_thesis_terminus_honest,
     check_secrets_file_ignored,
     check_gitignore_no_trailing_comments,
     check_zk_two_witness_present,

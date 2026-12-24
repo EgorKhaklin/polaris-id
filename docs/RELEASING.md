@@ -163,8 +163,7 @@ install is a clone: `cd sdk/typescript && npm ci`, then `npm install
 ## What the version number says
 
 The packages went to 1.0.0-rc.1 on 15 September 2026 (`1.0.0rc1` in the Python metadata, which
-is how PEP 440 spells the same thing). The go-forward contract names five conditions for calling anything
-1.0.0, and all five hold:
+is how PEP 440 spells the same thing). Five conditions hold for 1.0.0:
 
 1. A clean-machine install works: the product boundary drill, on every push and before every
    publish, and the registry installs above.
@@ -174,15 +173,11 @@ is how PEP 440 spells the same thing). The go-forward contract names five condit
    on 2026-09-15.
 4. A named external conformance suite has been run: the OpenID Foundation's hosted suite,
    `oid4vp-1final-verifier-haip-test-plan`, across the open internet.
-5. That result is published where it is not green: 7 PASSED, 4 REVIEW, in the README, on the
-   site and in the scoreboard. REVIEW is not PASSED.
+5. That result is published: of 11 modules, 7 PASSED and 4 in REVIEW, where the suite asks a person
+   to look at a screenshot ([the record](../lab/EXTERNAL-NOUNS.md#conformance-profile)).
 
-Why a candidate and not 1.0.0: the contract's 90-day objective also asks for an operator who
-is not the author to have used the verifier. A release candidate was the number that said both
-things at once. That operator makes 1.0.0; a defect found in the candidate made the next
-candidate, which is what rc.2 was. Nothing else did. The condition was met on 2026-10-11:
-IDFoundry/OID4VCgo's CI has run polaris-oid4vp since that day, now every day ([the scoreboard](../lab/EXTERNAL-NOUNS.md#use)), and the tree and polaris-oid4vp moved to 1.0.0.
-The other four packages keep their release candidates.
+1.0.0 went out on 2026-10-11: the tree and polaris-oid4vp. The other four packages keep their release
+candidates.
 The next candidate is cut as a release, one tag and one GitHub Release that collect every defect
 fixed since the last one, and not per fix (2026-09-26; rc.4 to rc.62 moved per fix, untagged, and
 v1.0.0-rc.62 was released as one candidate covering all of them).
@@ -484,7 +479,5 @@ guard runs before the index is joined, and a publish that fails part way is fini
 
 ## After publishing
 
-Record it in [`lab/EXTERNAL-NOUNS.md`](../lab/EXTERNAL-NOUNS.md). Being installable is not
-external use and does not fill in a scoreboard row on its own: a registry download count is
-not a person. The rows that count are a named wallet, a named conformance profile with a
-score, a named relying party, and a defect filed by somebody who is not the author.
+A version run against an outside implementation gets a dated row in
+[what Polaris works with](../lab/EXTERNAL-NOUNS.md).

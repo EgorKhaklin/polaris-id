@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use or build on Polaris ID, please cite it as below."
-title: "Polaris ID: a pre-pilot, issuer-unlinkable, duress-aware identity-token system signed with ML-DSA-65 under an audited algorithm-migration path"
+title: "Polaris ID: an open-core identity system"
 type: software
 authors:
   - family-names: Khaklin
@@ -18,17 +18,15 @@ keywords:
   - ML-DSA
   - anti-coercion
 abstract: >-
-  Polaris ID is a working, pre-pilot identity-token system whose audit
-  and identity rules live in the database schema, with post-quantum signatures
-  (ML-DSA-65 by default, ML-DSA-87 accepted), zero-knowledge verification with
-  an independent second witness, an append-only audit of record, duress-aware
-  operation, and an institutional protocol of signed statements (a registry, a
-  trust list, exchange receipts, timestamps, signed documents, a credential-bound
-  login token, offline wallet presentations) verified offline by a detached
-  verifier and two SDKs against a frozen, conformance-tested wire specification.
-  The cryptographic claim is algorithm AGILITY under an audited migration path --
-  the algorithm is a row in the schema, not a constant, and migration runs on
-  every push. Its cryptographic posture is stated in
+  Polaris ID is an open-core identity system: an authority signs an ID, a person
+  holds it, and anyone can check the signature offline. Version 1.0.0 is out. It
+  runs end to end, every code change is tested, and today it runs on test data.
+  An ID is signed with ML-DSA-65, from a post-quantum standard published by NIST,
+  and it can move to a new algorithm; a copy in a phone wallet carries ES256, the
+  signature outside wallets are tested with. A private check shows the checker
+  that an ID is on an active list the authority published, without showing which
+  one, and the database refuses to store an ID number with it; as shipped it is
+  for test data. What comes before real people's data is in
   docs/PRODUCTION-READINESS.md.
 references:
   - type: report
