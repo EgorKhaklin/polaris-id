@@ -220,7 +220,7 @@ class RestoreKeepsTheBackupsPrivileges(_RestoreHarness):
     AppUser to its four lockout columns, the owner-only routines. pg_restore --clean recreates every
     object, a new object takes the database's default privileges, and pg_dump writes grants as a
     difference from PostgreSQL's built-in default, so the narrowing was never replayed: restored into
-    an initialised database (the stack's, after its first start; a host's after setup.sh), polaris_app
+    an initialized database (the stack's, after its first start; a host's after 00_load_all.sql), polaris_app
     could write all of them again and run the retention purge. Each case restores into a database
     initialised the way the stack is; the expectations are the source's own privileges, read when its
     backup was taken."""

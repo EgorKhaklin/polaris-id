@@ -299,8 +299,8 @@ such check carries a test proving it fails on a broken fixture.
 
 Four deployment paths exist, each with its own runbook:
 
-1. [**INSTALL.md**](operator/INSTALL.md): the macOS launcher, for
-   evaluation on a laptop. Double-click, wait, log in.
+1. [**INSTALL.md**](operator/INSTALL.md): Polaris on your own computer,
+   for a first look. `./polaris.sh`, wait, sign in.
 2. [**DEPLOYMENT.md**](operator/DEPLOYMENT.md): single-host Docker
    Compose, the reference production path. `polaris-deploy.sh prod`
    brings up the five services (Caddy edge, gunicorn, PgBouncer,

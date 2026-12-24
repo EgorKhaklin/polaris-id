@@ -5,11 +5,12 @@ rotates the production secrets of a Polaris deployment. **Job:** know every
 secret the stack reads, where each one is read from, how to generate and
 rotate it, and what the sealed store adds on top of the plaintext directory.
 
-This document covers production. The dev launcher
-([`polaris_mac_launch.sh`](../../polaris_mac_launch.sh)) uses fixed dev
+This document covers production. The laptop stack
+([`polaris.sh`](../../polaris.sh)) uses fixed dev
 credentials (`polaris_dev_password` for the database role) and generates the
-session key once, persisting it in `$POLARIS_STATE_DIR/secret_key` (default
-`/tmp/polaris-state`); `POLARIS_SECRET_KEY` set in the shell overrides it.
+session key once, keeping it in `polaris-state/secret_key` beside the script
+(`POLARIS_STATE_DIR` names another folder); `POLARIS_SECRET_KEY` set in the
+shell overrides it.
 The production runbook that calls into this document is
 [OPERATIONS.md](OPERATIONS.md); installation is [INSTALL.md](INSTALL.md) and
 [LINUX-SERVER.md](LINUX-SERVER.md).
@@ -428,10 +429,10 @@ pins the following; `python -m polaris_checks.run` must end with `READY`
   (`check_secrets_reach_only_their_readers`).
 - `polaris.env` is gitignored (`check_secrets_file_ignored`).
 
-The dev launcher generates `POLARIS_SECRET_KEY` once and persists it in
-`$POLARIS_STATE_DIR/secret_key` (default `/tmp/polaris-state`), so a dev
-session cookie survives a relaunch; delete that file to force a rotation, and
-a value set in the shell overrides it. Production does not auto-rotate on restart; rotation is the
+On a laptop, `polaris.sh` generates `POLARIS_SECRET_KEY` once and keeps it in
+`polaris-state/secret_key`, so a sign-in lasts from start to start; delete that
+file and start again to end every session, and a value set in the shell
+overrides it. Production does not auto-rotate on restart; rotation is the
 operator's explicit act ([section 4](#4-rotation)).
 
 The audit-of-record tables (`TokenLifecycleEvent`, `VerificationEvent`,

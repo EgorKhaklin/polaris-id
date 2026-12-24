@@ -5425,88 +5425,122 @@ def check_metrics_edge_acl(root: pathlib.Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
-# Launcher currency: the macOS launcher must
-# track the real stack, not drift. Pin the three properties that went stale: it
-# installs native deps from requirements.txt (not a hardcoded list that misses
-# prometheus_client/redis/hypothesis/pytest), its `test` command runs the
-# canonical suite (not just test_app), and it builds/points at the ZK binary so
-# /api/zk/* is not silently dead on a native launch.
+# Launcher currency: polaris.sh runs what this tree builds, and nothing else. It installs no
+# package on the computer it runs on; it builds the image on every start, so the running code
+# is the checkout's; that image installs from the hashed lock and not from a list of names. The
+# suites a contributor runs are the canonical ones, in the two scripts that run them.
 # ---------------------------------------------------------------------------
+_LAUNCHER_REL = "polaris.sh"
+
+
 def check_launcher_current(root: pathlib.Path) -> list[Finding]:
-    sh = _read(root, "polaris_mac_launch.sh")
+    name = "launcher_current"
+    sh = _read(root, _LAUNCHER_REL)
     if not sh:
-        return _fail("launcher_current", "polaris_mac_launch.sh is missing")
-    # Installs via `pip install ... -r <…>` AND the file it points at is
-    # requirements.txt (referenced directly or through a variable).
-    if not (re.search(r"pip install[^\n]*\s-r\b", sh) and "requirements.txt" in sh):
-        return _fail("launcher_current",
-                     "the launcher must install native deps from requirements.txt, not a hardcoded list")
-    if re.search(r"pip install[^\n]*\bflask\b[^\n]*\bpsycopg2-binary\b[^\n]*\bgunicorn\b", sh):
-        return _fail("launcher_current",
-                     "the launcher still pip-installs a hardcoded package list; use requirements.txt")
-    missing = [s for s in ("polaris_checks", "test_check_constraints",
-                           "test_invariants_property", "test_redaction_property")
-               if s not in sh]
+        return _fail(name, "%s is missing" % _LAUNCHER_REL)
+    installs = re.findall(r"(?m)(?:^|[;&|({\s])((?:brew|apt|apt-get|dnf|yum|npm|cargo)\s+(?:install|build|upgrade)|"
+                          r"pip3?\s+install|sudo\b)", sh)
+    if installs:
+        return _fail(name, "%s must install nothing on the computer it runs on, and runs: %s"
+                     % (_LAUNCHER_REL, ", ".join(sorted(set(installs)))))
+    ups = re.findall(r"\bcompose\s+up\b[^\n|&;]*", sh)
+    if not ups or not all("--build" in up for up in ups) or "--no-build" in sh:
+        return _fail(name, "every `compose up` in %s must carry --build, or a start serves the image of an "
+                           "earlier checkout" % _LAUNCHER_REL)
+    image = _dockerfile_code(_read(root, "polaris_web/Dockerfile"))
+    pips = re.findall(r"\bpip3?\s+install\b[^\n&;|]*", image)
+    if not pips or not all("--require-hashes" in p and re.search(r"-r\s+\S*requirements\.txt\b", p) for p in pips):
+        return _fail(name, "polaris_web/Dockerfile, the image %s builds, must install from requirements.txt "
+                           "with --require-hashes, not from a hardcoded list" % _LAUNCHER_REL)
+    runner = _read(root, "scripts/polaris-test.sh")
+    m = re.search(r"-m unittest (test_app\b[^)]*)\)", runner)
+    missing = [s for s in ("test_app", "test_check_constraints", "test_invariants_property",
+                           "test_redaction_property") if not m or s not in m.group(1).split()]
+    if "-m polaris_checks.run" not in _read(root, "scripts/polaris-preflight.sh"):
+        missing.append("polaris_checks")
     if missing:
-        return _fail("launcher_current",
-                     "the launcher's test command omits canonical suite(s): " + ", ".join(missing))
-    if "polaris-zk" not in sh and "POLARIS_ZK_BINARY" not in sh:
-        return _fail("launcher_current",
-                     "the launcher never builds or references the ZK binary; /api/zk/* would be dead natively")
-    return _ok("launcher_current",
-               "launcher installs from requirements.txt, runs the canonical suite, and builds the ZK binary")
+        return _fail(name, "scripts/polaris-test.sh or scripts/polaris-preflight.sh omits canonical "
+                           "suite(s): " + ", ".join(missing))
+    return _ok(name, "%s installs nothing, builds the image on every start from the hashed lock, and the "
+                     "contributor's scripts run the canonical suites" % _LAUNCHER_REL)
 
 
 # ---------------------------------------------------------------------------
-# Code-object currency (v9.152) — the launcher preserves DATA across launches
-# (it skips the schema reload when the core tables already exist), so a change
-# to a function/trigger/view SIGNATURE in the repo does NOT reach an existing
-# database through that path. Migrations cover schema/data deltas; CODE objects
-# (procedures, triggers, atlas functions, ontology views) must be re-applied on
-# every launch or a stale function 500s the app (the "ATLAS FEED INTERRUPTED"
-# bug: v9.146 changed the atlas function signatures and old DBs kept the old
-# ones). Pin that the launcher re-applies the atlas function file every launch.
+# Code-object currency: a start keeps the database's data, so a changed function, trigger or view
+# in the repository reaches an existing database only when a start applies it. polaris.sh applies
+# the pending migrations and the code objects through scripts/polaris-migrate.sh, the one place
+# that lists the object files.
 # ---------------------------------------------------------------------------
 def check_launcher_refreshes_code(root: pathlib.Path) -> list[Finding]:
-    sh = _read(root, "polaris_mac_launch.sh")
+    name = "launcher_code"
+    sh = _read(root, _LAUNCHER_REL)
     if not sh:
-        return _fail("launcher_code", "polaris_mac_launch.sh is missing")
-    mig = _read(root, "scripts/polaris-migrate.sh")
-    # v9.152 pinned this with a bare "11_atlas.sql appears in the launcher"
-    # grep, and that pin passed for months while the DOCKER path (the default)
-    # never refreshed anything: the string lived only in the native branch, a
-    # persistent dev volume kept pre-v9.146 atlas signatures, and the app 500d
-    # with the exact failure the check existed to prevent. Presence is not
-    # coverage. Assert each piece on its actual path:
+        return _fail(name, "%s is missing" % _LAUNCHER_REL)
     # 1. The object-file list lives in polaris-migrate.sh and covers the atlas.
-    if "11_atlas.sql" not in mig:
-        return _fail("launcher_code",
-                     "polaris-migrate.sh --sync-objects does not cover 11_atlas.sql; a changed "
-                     "atlas function signature would never reach an existing DB")
-    # 2. The launcher syncs through that one tool (no private file list to drift).
-    if "--sync-objects" not in sh:
-        return _fail("launcher_code",
-                     "the launcher never invokes polaris-migrate.sh --sync-objects; code-object "
-                     "refresh has no path to any database")
-    # 3. The DOCKER path syncs. launch_docker's body must reach a dev-stack sync.
-    m = re.search(r"^launch_docker\(\)\s*\{(.*?)^\}", sh, re.M | re.S)
-    if not m:
-        return _fail("launcher_code", "launch_docker() not found in the launcher")
-    if "sync_db_docker" not in m.group(1):
-        return _fail("launcher_code",
-                     "launch_docker() never calls sync_db_docker; the Docker path (the "
-                     "launcher default) would leave a persistent volume with stale "
-                     "functions and migrations (the v9.159 regression)")
-    sync = re.search(r"^sync_db_docker\(\)\s*\{(.*?)^\}", sh, re.M | re.S)
-    if not sync or "--target=dev-stack" not in sync.group(1) \
-            or "--up" not in sync.group(1) or "--sync-objects" not in sync.group(1):
-        return _fail("launcher_code",
-                     "sync_db_docker() must apply BOTH halves against the dev stack: "
-                     "migrations (--target=dev-stack --up) and code objects "
-                     "(--target=dev-stack --sync-objects)")
-    return _ok("launcher_code",
-               "both launcher paths sync migrations + code objects through "
-               "polaris-migrate.sh on every launch (single object-file list)")
+    if "11_atlas.sql" not in _read(root, "scripts/polaris-migrate.sh"):
+        return _fail(name, "polaris-migrate.sh --sync-objects does not cover 11_atlas.sql; a changed "
+                           "atlas function signature would never reach an existing DB")
+    # 2. sync_database applies both halves, against this stack, and fails when either does.
+    sync = _sh_function_body(sh, "sync_database")
+    calls = re.findall(r"polaris-migrate\.sh\"?\s+--target=dev-stack\s+(--[a-z-]+)", sync)
+    if calls != ["--up", "--sync-objects"] or not re.search(r"--up\s*\\?\s*&&", sync):
+        return _fail(name, "sync_database() must apply BOTH halves against the dev stack, the second only "
+                           "after the first succeeds: migrations (--target=dev-stack --up) and code "
+                           "objects (--target=dev-stack --sync-objects)")
+    # 3. Every start reaches it, after the stack is up, and stops when it fails.
+    start = _sh_function_body(sh, "start")
+    up, synced = start.find("step Polaris bring_up"), start.find("step Database sync_database || fail")
+    if up < 0 or synced < up:
+        return _fail(name, "start() must run sync_database after bring_up and stop when it fails; a kept "
+                           "volume would otherwise hold older functions than the application calls")
+    if re.search(r"\b(?:return|exit)\b", start[:synced]):
+        return _fail(name, "start() can leave before sync_database, so a start may skip the database")
+    return _ok(name, "every start of %s applies the migrations and the code objects through "
+                     "polaris-migrate.sh (one object-file list), and stops when either fails" % _LAUNCHER_REL)
+
+
+# ---------------------------------------------------------------------------
+# The laptop stack answers the computer it runs on: the port its compose file publishes and the
+# address `python3 app.py` listens on are 127.0.0.1, and POLARIS_BIND_ADDRESS names any other.
+# ---------------------------------------------------------------------------
+_LOOPBACK_PORT = re.compile(r"^(?:127\.0\.0\.1|\$\{POLARIS_BIND_ADDRESS:-127\.0\.0\.1\}):"
+                            r"(?:\d+|\$\{POLARIS_HOST_PORT:-\d+\}):\d+$")
+
+
+def check_laptop_stack_answers_this_computer(root: pathlib.Path) -> list[Finding]:
+    name = "laptop_loopback"
+    compose = _read(root, "polaris_web/docker-compose.yml")
+    published, wrong = 0, []
+    for block in re.findall(r"(?m)^    ports:([^\n]*(?:\n(?:      [^\n]*|[ \t]*(?=\n)))*)", compose):
+        for entry in [ln.strip() for ln in block.split("\n") if ln.strip()]:
+            published += 1
+            value = entry[2:].strip().strip("\"'") if entry.startswith("- ") else ""
+            if not _LOOPBACK_PORT.match(value):
+                wrong.append(entry)
+    if not published:
+        return _fail(name, "polaris_web/docker-compose.yml publishes no port this check can read")
+    if wrong or "network_mode" in compose:
+        return _fail(name, "polaris_web/docker-compose.yml must publish each port on 127.0.0.1, or on the "
+                           "address POLARIS_BIND_ADDRESS names with 127.0.0.1 as its default; it has: "
+                           + ("; ".join(wrong) or "network_mode"))
+    try:
+        tree = ast.parse(_read(root, "polaris_web/app.py"))
+    except SyntaxError as exc:
+        return _fail(name, f"polaris_web/app.py does not parse: {exc}")
+    named = [ast.unparse(n.value) for n in ast.walk(tree) if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == "bind_address" for t in n.targets)]
+    runs = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) == "app.run"]
+    if not runs:
+        return _fail(name, "polaris_web/app.py has no app.run() start line to read")
+    if named != ["os.environ.get('POLARIS_BIND_ADDRESS') or '127.0.0.1'"] or any(
+            [ast.unparse(k.value) for k in run.keywords if k.arg == "host"] != ["bind_address"]
+            or run.args or any(k.arg is None for k in run.keywords) for run in runs):
+        return _fail(name, "polaris_web/app.py must start with app.run(host=bind_address), where bind_address is "
+                           "POLARIS_BIND_ADDRESS or 127.0.0.1")
+    if 'ADDRESS="${POLARIS_BIND_ADDRESS:-127.0.0.1}"' not in _read(root, _LAUNCHER_REL):
+        return _fail(name, "%s must hand the stack POLARIS_BIND_ADDRESS, or 127.0.0.1" % _LAUNCHER_REL)
+    return _ok(name, f"the {published} published port(s) and app.py's start line are 127.0.0.1 unless "
+                     "POLARIS_BIND_ADDRESS names another address")
 
 
 # ---------------------------------------------------------------------------
@@ -22191,9 +22225,8 @@ def check_property_suite_identifies_its_refusals(root: pathlib.Path) -> list[Fin
 def check_csrf_exemptions_do_not_trust_the_session(root: pathlib.Path) -> list[Finding]:
     """"CSRF does not apply here" is a claim, and it expires quietly (v9.418).
 
-    Of the 49 state-changing routes, 31 carry `@csrf_protect`, 2 are the launcher's anonymous
-    local-control endpoints and carry `@reject_cross_site`, and 16 are the machine API and the
-    pre-session auth endpoints. The 16 are right to take no token: CSRF only bites where a browser
+    Of the 55 state-changing routes, 36 carry `@csrf_protect` and 19 are the machine API and the
+    pre-session auth endpoints. The 19 are right to take no token: CSRF only bites where a browser
     attaches ambient authority, and those have none to attach.
 
     That stops being true the moment one of them reads the operator's identity out of the session,
@@ -22212,8 +22245,8 @@ def check_csrf_exemptions_do_not_trust_the_session(root: pathlib.Path) -> list[F
     if not app or not suite:
         return _fail(name, "polaris_web/app.py or test_app.py is absent")
     problems = []
-    if "__polaris_csrf_protected__" not in sec or "__polaris_rejects_cross_site__" not in sec:
-        problems.append("the CSRF and cross-site guards no longer publish what they enforce, so "
+    if "__polaris_csrf_protected__" not in sec:
+        problems.append("the CSRF guard no longer publishes what it enforces, so "
                         "the partition cannot be read off the route table")
     if "CSRF_EXEMPT" not in suite:
         problems.append("the declared exemptions are gone; a route taking no token is then "
@@ -25407,10 +25440,11 @@ def check_formal_specs(root: pathlib.Path) -> list[Finding]:
     invariant holds under it.
 
     AND THE ASSUMPTION IS ENFORCED WHERE IT CAN BE BROKEN. The C1 result is that purge coverage
-    does NOT follow from the trigger, which permits any DELETE while the carve-out GUC is TRUE.
-    It follows from that GUC having exactly one setter, which writes the checkpoint in the same
-    transaction. A formal result whose assumption nothing enforces is a result about a system
-    nobody is running, so this check counts the setters."""
+    does NOT follow from the trigger, which permits a DELETE by the owner of uc_archive_purge
+    while the carve-out GUC is TRUE, whether or not a checkpoint was written. It follows from
+    that GUC having exactly one setter, which writes the checkpoint in the same transaction. A
+    formal result whose assumption nothing enforces is a result about a system nobody is
+    running, so this check counts the setters."""
     name = "formal_specs"
     tla = root / "meta" / "tla"
     if not tla.is_dir():
@@ -25481,7 +25515,8 @@ def check_formal_specs(root: pathlib.Path) -> list[Finding]:
         return _fail(name,
                      "polaris.purge_in_progress must be SET in exactly one place and is set in "
                      "%d: %s. C1PurgeCoverage proves that purge coverage does NOT follow from "
-                     "the trigger, which permits any DELETE while that GUC is true, but from "
+                     "the trigger, which permits a DELETE by the owner of uc_archive_purge while "
+                     "that GUC is true, checkpoint or none, but from "
                      "the GUC having a single setter that writes the checkpoint in the same "
                      "transaction. A second setter makes a committed uncovered delete "
                      "reachable, which the counterpart configuration demonstrates"
@@ -28590,25 +28625,15 @@ def check_seed_restart_resets_dependent_records(root: pathlib.Path) -> list[Find
 
 
 # ---------------------------------------------------------------------------
-# The launcher-watch surface. Four guards on it were deleted as collateral in
-# v9.55 and the failure class they covered reached the user again 104 days later.
+# The launcher's session key: kept between starts, readable by its owner only, and the one the
+# running container signs with.
 # ---------------------------------------------------------------------------
-#: The two files that decide whether a running stack is torn down. The browser half
-#: beats; the launcher half decides what a missing beat means. Neither is product code
-#: and both are read by a person on their first day, which is the whole reason the
-#: teardown bugs were reported as "it will not launch" rather than as a teardown.
-_LAUNCHER_REL = "polaris_mac_launch.sh"
-_HEARTBEAT_REL = "polaris_web/static/heartbeat.js"
-
-
 def _js_code(text: str) -> str:
     """JavaScript with its comments blanked, line numbers preserved.
 
     `_read` does not strip `.js`, because `_COMMENT_SYNTAX` has no entry for it and the
-    line-based stripper could not remove a `/* */` block anyway. heartbeat.js keeps the
-    reason its listeners are absent in exactly such a block, naming `pagehide` and
-    `beforeunload` five times, so a check that grepped the file as written would read the
-    explanation of the fix as the bug it describes.
+    line-based stripper could not remove a `/* */` block anyway. A comment that names what the
+    code must not do would otherwise read as the code doing it.
     """
     out = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.DOTALL)
     # Only after block comments are gone, and never inside a `://`, so a URL survives.
@@ -28618,9 +28643,8 @@ def _js_code(text: str) -> str:
 def _sh_function_body(text: str, fname: str) -> str:
     """The body of a shell function defined as `name() {` and closed by `}` at column 0.
 
-    Scoped rather than whole-file because the guard this serves is about WHICH branch
-    rotates the session secret, and every string it looks for appears somewhere in a
-    67KB script for some other reason.
+    Scoped rather than whole-file because the guards this serves are about WHERE a step
+    happens, and a string they look for can appear elsewhere for some other reason.
     """
     m = re.search(r"^%s\s*\(\)\s*\{" % re.escape(fname), text, re.M)
     if not m:
@@ -28629,313 +28653,105 @@ def _sh_function_body(text: str, fname: str) -> str:
     return text[m.end():m.end() + end.start()] if end else ""
 
 
-def check_launcher_stale_threshold_survives_tab_throttling(root: pathlib.Path) -> list[Finding]:
-    """The launcher's no-heartbeat teardown threshold is at least 120s, and its header says so.
-
-    Browsers throttle `setInterval` in a hidden tab to about one beat a minute. The default
-    was 45s until v8.51, so switching away from the tab for a minute tore the stack down
-    underneath a working session, which is the "localhost refused to connect" report in
-    DEVNOTES/known-gotchas.md. 120s is two missed beats at the worst-case throttled rate and
-    is the floor; the value is 180.
-
-    The second half is the one that had actually rotted. The script's own WATCH MODE header
-    told the reader the stack comes down when the heartbeat is stale for more than 45
-    seconds: the pre-v8.51 number, still being described to every reader as current four
-    months after the fix removed it. Nothing failed, because no check had ever read that
-    paragraph, and a stale comment is the one form of documentation that cannot be caught by
-    running the thing it documents. So the documented number is compared against the default
-    rather than trusted, and the two move together or this fails.
-    """
-    name = "launcher_stale_threshold"
-    raw = _read_raw(root, _LAUNCHER_REL)
-    # The default is CODE and the sentence describing it is PROSE, so they are read at
-    # different layers: commenting the assignment out has to remove it, and blanking the
-    # comment would remove the half this compares against.
-    code = _read(root, _LAUNCHER_REL)
-    if not raw:
-        return _fail(name, "%s is unreadable or empty, so the teardown threshold could not be "
-                           "measured" % _LAUNCHER_REL)
-    m = re.search(r"POLARIS_WATCH_STALE:-(\d+)", code)
-    if not m:
-        return _fail(name, "%s defines no POLARIS_WATCH_STALE default. The watch loop needs one "
-                           "to decide when a missing heartbeat means the tab is gone"
-                     % _LAUNCHER_REL)
-    default = int(m.group(1))
-    if default < 120:
-        return _fail(name, "POLARIS_WATCH_STALE defaults to %ds. A hidden tab is throttled to "
-                           "about one beat a minute, so anything under 120s (two missed beats) "
-                           "tears the stack down under a session somebody is using, which is "
-                           "what the 45s default did before v8.51" % default)
-    documented = re.findall(r"stale for >(\d+) seconds", raw)
-    if not documented:
-        return _fail(name, "%s no longer states its staleness threshold in the WATCH MODE "
-                           "header. The header is where a reader learns when the stack comes "
-                           "down; if it stops saying, this check stops comparing and the number "
-                           "can drift again" % _LAUNCHER_REL)
-    wrong = [d for d in documented if int(d) != default]
-    if wrong:
-        return _fail(name, "%s tells the reader the heartbeat may be stale for >%ss while the "
-                           "default is %ds. The header said 45 for four months after v8.51 "
-                           "raised it, describing the exact value whose removal was the fix"
-                     % (_LAUNCHER_REL, "s, >".join(wrong), default))
-    return _ok(name, "the launcher tears down after %ds without a heartbeat, at or above the "
-                     "120s floor that survives background-tab throttling, and its WATCH MODE "
-                     "header states the same number rather than the pre-v8.51 45s it described "
-                     "for four months after the fix" % default)
-
-
-def check_heartbeat_beats_on_foreground_return(root: pathlib.Path) -> list[Finding]:
-    """heartbeat.js beats when a tab comes back to the foreground, in code and not in a comment.
-
-    The v8.51 fix is two-sided: the launcher raised its threshold and the page learned to beat
-    the moment it is looked at again, so returning to a throttled tab produces a fresh beat
-    immediately instead of up to a minute later.
-
-    The test this restores asserted `'focus' in body` against the file as written. That passes
-    on a file whose listeners have been commented out and whose rationale block mentions all
-    three event names, which is the state heartbeat.js is one edit away from at all times: its
-    own docstring names `pagehide` and `beforeunload` five times to explain their absence.
-    Comments are stripped and the listener has to be a real `addEventListener` call.
-    """
-    name = "heartbeat_foreground"
-    code = _js_code(_read_raw(root, _HEARTBEAT_REL))
-    if not code.strip():
-        return _fail(name, "%s is unreadable or has no code outside its comments"
-                     % _HEARTBEAT_REL)
-    missing = [ev for ev in ("visibilitychange", "focus", "pageshow")
-               if not re.search(r"addEventListener\s*\(\s*['\"]%s['\"]" % ev, code)]
-    if missing:
-        return _fail(name, "%s wires no addEventListener for %s. Without it a tab throttled to "
-                           "one beat a minute does not beat on return, and the launcher counts "
-                           "the gap toward teardown while the user is looking at the page"
-                     % (_HEARTBEAT_REL, ", ".join(missing)))
-    if "visibilityState" not in code:
-        return _fail(name, "%s listens for visibilitychange but never reads "
-                           "document.visibilityState, so it beats on the way out as well as the "
-                           "way in and the listener is not doing what it was added for"
-                     % _HEARTBEAT_REL)
-    return _ok(name, "heartbeat.js wires visibilitychange, focus and pageshow as real listeners "
-                     "with the comments stripped, and reads document.visibilityState, so a tab "
-                     "returning from background throttling beats at once")
-
-
-def check_heartbeat_does_not_quit_on_navigation(root: pathlib.Path) -> list[Finding]:
-    """heartbeat.js registers no `pagehide` or `beforeunload` listener.
-
-    Both fire on every navigation and not only on tab close, and there is no browser API that
-    separates the two. Until v8.55 they sent a quit beacon, so every click inside the site
-    wrote the quit file and the launcher took the stack down on its next poll: the second
-    "localhost refused to connect" root cause.
-
-    The absence is the guarantee, so this needs an anchor or it would pass against a heartbeat
-    that registers nothing at all. `addEventListener` must appear before the forbidden names
-    are judged absent, which is what makes it fail on an empty file rather than congratulate
-    it.
-    """
-    name = "heartbeat_no_quit_on_nav"
-    code = _js_code(_read_raw(root, _HEARTBEAT_REL))
-    if "addEventListener" not in code:
-        return _fail(name, "%s registers no listeners at all, so 'no quit-on-navigation "
-                           "listener' is true of a file that does nothing. The heartbeat is "
-                           "what keeps the stack up; if it stopped wiring events the teardown "
-                           "is on a timer nobody is resetting" % _HEARTBEAT_REL)
-    found = re.findall(r"addEventListener\s*\(\s*['\"](pagehide|beforeunload)['\"]", code)
-    if found:
-        return _fail(name, "%s registers %s again. Both fire on every in-site navigation, so "
-                           "the quit beacon they were wired to made one click indistinguishable "
-                           "from closing the tab, and the launcher tore the stack down under "
-                           "the click. v8.55 removed them and the file keeps the reason"
-                     % (_HEARTBEAT_REL, " and ".join(sorted(set(found)))))
-    return _ok(name, "heartbeat.js wires listeners and none of them is pagehide or beforeunload, "
-                     "so navigating inside the site cannot be read as closing the tab. Staleness "
-                     "is the sole teardown signal, which is what it was always for")
+def _sh_function_line(text: str, fname: str) -> str:
+    """The body of a shell function written on one line, `name() { ...; }`, or of a longer one."""
+    m = re.search(r"(?m)^%s\s*\(\)\s*\{(.*)\}[ \t]*$" % re.escape(fname), text)
+    return m.group(1) if m else _sh_function_body(text, fname)
 
 
 def check_launcher_applies_session_secret_when_already_running(root: pathlib.Path) -> list[Finding]:
-    """Neither already-running branch of the launcher skips establishing the session secret.
+    """A start hands the running container the session key it keeps, whatever was running before.
 
-    v8.56 made the launcher establish POLARIS_SECRET_KEY per launch, and v8.58 found that both
-    launch paths returned early when the stack was already up, so the call the fix added never
-    ran in the case it was written for.
+    A container left up from an earlier start holds the key it started with, and the compose file
+    carries a development value for anyone who starts it directly, so a start that found the stack
+    up and left early would keep one key while the container signs with another. polaris.sh has
+    one path instead: every start establishes the key, exports it, and brings the stack up, and
+    Docker Compose recreates the services whose configuration changed. A changed key recreates
+    `app` and leaves the database container as it is.
 
-    What the call MEANS was then reversed. v8.100 persists the secret to the state directory
-    and reuses it, because rotating on every double-click logged the operator out of tabs they
-    still had open. So this is not a guard on invalidation, which is now an explicit operator
-    action (remove the file, then relaunch), and restoring the old test as written would have
-    pinned a decision the tree has already made the other way.
-
-    What survived the reversal is that neither branch may SKIP the call. A container left up
-    from an earlier launch holds whatever key it started with, the state directory lives under
-    /tmp, which macOS reaps, and the compose file carries a literal fallback for anyone who
-    starts it directly: the launcher can hold one key while the container answers with another.
-    Force-recreating only `app` is what moves the established key into the process serving it.
-
-    The test this restores looked for `--force-recreate` anywhere in a 67KB script, true
-    whenever the string exists in any branch for any reason, and then required the literal
-    `v8.58` to appear at least twice: a check on the comments rather than on the code.
-
-    Scoping it to the two FUNCTIONS was not enough either, and the detection test is what said
-    so. launch_docker calls rotate_session_secret_if_unset twice, once in the short-circuit and
-    once on the fresh-start path below it, so deleting the call the fix added left the check
-    green on the strength of the other one. The branch is what has to carry the property: for
-    docker, the text from the already-running marker to the `return` it exits by; for native,
-    the `if native_running` branch, which passes by NOT returning, since falling through to the
-    start path is how that half of v8.58 was fixed.
+    So this reads three things. start() reaches session_secret and then bring_up with no return or
+    exit on the way. bring_up is a plain `compose up -d`: --no-recreate would leave the old key in
+    place, and --force-recreate or a `down` would restart the database with every start. And the
+    key is exported as the last thing session_secret does.
     """
     name = "launcher_secret_on_running"
-    raw = _read(root, _LAUNCHER_REL)
+    sh = _read(root, _LAUNCHER_REL)
+    start = _sh_function_body(sh, "start")
+    up = _sh_function_line(sh, "bring_up")
+    secret = _sh_function_body(sh, "session_secret")
+    if not start or not up or not secret:
+        return _fail(name, "%s must define start(), bring_up() and session_secret() at column 0; one of them "
+                           "could not be read" % _LAUNCHER_REL)
     problems = []
-    docker = _sh_function_body(raw, "launch_docker")
-    native = _sh_function_body(raw, "launch_native")
-    if not docker:
-        problems.append("launch_docker() is not defined at column 0, so its already-running "
-                        "branch could not be read")
-    else:
-        m = re.search(r"already running", docker, re.I)
-        if not m:
-            problems.append("launch_docker has no already-running branch to check, so either "
-                            "the short-circuit is gone or this check has lost track of it")
-        else:
-            # The branch is the short-circuit: from the marker to the `return` it exits by.
-            tail = docker[m.start():]
-            cut = tail.find("return 0")
-            branch = tail[:cut] if cut != -1 else tail
-            if "rotate_session_secret_if_unset" not in branch:
-                problems.append("launch_docker's already-running branch returns without calling "
-                                "rotate_session_secret_if_unset, which is the v8.58 early return")
-            if "--force-recreate" not in branch:
-                problems.append("launch_docker's already-running branch does not force-recreate "
-                                "the app container, so the established secret never reaches a "
-                                "container still holding the one it started with")
-            if "--no-deps app" not in branch:
-                problems.append("launch_docker's recreate is not scoped to `app` with --no-deps, "
-                                "so a relaunch bounces the database with it")
-    if not native:
-        problems.append("launch_native() is not defined at column 0, so its already-running "
-                        "branch could not be read")
-    else:
-        branch = _sh_if_branch(native, r"if\s+native_running;\s*then")
-        if not branch:
-            problems.append("launch_native has no `if native_running; then` branch, so the path "
-                            "v8.58 fixed could not be read")
-        else:
-            if re.search(r"^\s*return\b", branch, re.M):
-                problems.append("launch_native's already-running branch returns early, which is "
-                                "the v8.58 bug itself: the process keeps the key it started "
-                                "with and the start path below never runs")
-            if "kill" not in branch:
-                problems.append("launch_native's already-running branch does not kill the prior "
-                                "process, so it falls through to a start path that cannot bind "
-                                "and the old process keeps serving")
+    lines = [ln.strip() for ln in start.split("\n") if ln.strip()]
+    commands = [ln.split("||")[0].split() for ln in lines]
+    keyed = commands.index(["session_secret"]) if ["session_secret"] in commands else -1
+    raised = commands.index(["step", "Polaris", "bring_up"]) if ["step", "Polaris", "bring_up"] in commands else -1
+    if raised < 0:
+        problems.append("start() never runs bring_up")
+    if keyed < 0 or keyed > raised:
+        problems.append("start() brings the stack up without calling session_secret first")
+    if re.search(r"\b(?:return|exit)\b", "\n".join(lines[:max(keyed, raised) + 1])):
+        problems.append("start() can leave before the stack is brought up, so a running container keeps the "
+                        "key it started with")
+    if not re.search(r"\bcompose up -d\b", up) or re.search(r"--no-recreate|--no-deps|--scale", up):
+        problems.append("bring_up() must run `compose up -d` over the whole stack, so that a container with "
+                        "another key is recreated")
+    if re.search(r"--force-recreate|\bcompose (?:down|stop|restart)\b", start + up):
+        problems.append("a start restarts containers whose configuration did not change, the database with them")
+    if [ln.strip() for ln in secret.split("\n") if ln.strip()][-1] != "export POLARIS_SECRET_KEY":
+        problems.append("session_secret() does not end by exporting POLARIS_SECRET_KEY, so compose never reads it")
     if problems:
-        return _fail(name, "%s; the launcher then reports a session secret that the running "
-                           "container does not have" % "; ".join(problems))
-    return _ok(name, "both launch paths establish the session secret in the already-running "
-                     "branch and the docker path force-recreates only `app`, so a relaunch is "
-                     "not answered by a container holding a different key")
-
-
-def _sh_if_branch(body: str, cond: str) -> str:
-    """The body of a shell `if <cond>; then ... fi`, delimited by the `if`'s own indentation.
-
-    Matching the closing `fi` at a fixed column would make this a rule about formatting: a
-    refactor that moved the branch in or out a level would report the guarantee missing rather
-    than moved. The `fi` that closes an `if` is written at the `if`'s indentation, so that is
-    what ends the branch here.
-    """
-    m = re.search(cond, body)
-    if not m:
-        return ""
-    bol = body.rfind("\n", 0, m.start()) + 1
-    eol = body.find("\n", m.start())
-    line = body[bol:eol if eol != -1 else len(body)]
-    indent = len(line) - len(line.lstrip())
-    out = []
-    for ln in body[eol + 1:].split("\n"):
-        if ln.strip() == "fi" and (len(ln) - len(ln.lstrip())) == indent:
-            return "\n".join(out)
-        out.append(ln)
-    return ""
-
-
-def check_launcher_quit_beacon_defers_to_fresh_heartbeat(root: pathlib.Path) -> list[Finding]:
-    """A quit beacon does not tear the stack down while something is still beating.
-
-    The beacon means "a tab went away", not "the last tab went away", and every tab writes the
-    same file. On 2026-09-15 a beacon 46 seconds old sat beside a heartbeat 6 seconds old and
-    the launcher shut down three seconds after starting; the report was that it would not
-    launch. Closing the second of two tabs, a reload, or a stale tab from the previous session
-    firing as this one came up each did the same thing.
-
-    The fix reads the heartbeat before honouring the beacon. Its commit tested four branches by
-    hand, in isolation, and recorded none of them: the file that would have held the guard had
-    been deleted four months earlier and no replacement home was ever named. That is the
-    fourth bug in this family and the first with no test, which is what this is.
-    """
-    name = "launcher_beacon_vs_heartbeat"
-    raw = _read(root, _LAUNCHER_REL)
-    body = _sh_function_body(raw, "watch_browser_presence")
-    if not body:
-        return _fail(name, "%s defines no watch_browser_presence() at column 0, so the teardown "
-                           "decision could not be read" % _LAUNCHER_REL)
-    branch = _sh_if_branch(body, r"if\s*\[\[\s*-f\s*\"\$QUIT_FILE\"\s*\]\]\s*;\s*then")
-    if not branch:
-        return _fail(name, "the watch loop has no `if [[ -f \"$QUIT_FILE\" ]]` branch, so either "
-                           "the beacon is no longer consulted or this check has lost track of "
-                           "the shape it is reading")
-    if "HEARTBEAT_FILE" not in branch:
-        return _fail(name, "the quit-beacon branch tears down without reading HEARTBEAT_FILE, "
-                           "so one closed tab kills a session another tab is using. That is the "
-                           "2026-09-15 report: a beacon 46s old beside a heartbeat 6s old, and "
-                           "the stack down three seconds after it came up")
-    if not re.search(r"\bcontinue\b", branch):
-        return _fail(name, "the quit-beacon branch reads the heartbeat but never continues the "
-                           "loop, so a fresh beat is measured and then ignored. Reading a value "
-                           "the decision does not use is the shape of a guard that is not one")
-    return _ok(name, "the quit-beacon branch reads HEARTBEAT_FILE and continues the watch loop "
-                     "when a tab is still beating, so the beacon means a tab went away and "
-                     "staleness is what decides the last one is gone")
+        return _fail(name, "; ".join(problems))
+    return _ok(name, "every start establishes and exports the session key before one plain `compose up -d`, so a "
+                     "running container with another key is recreated and the database is left as it is")
 
 
 def check_launcher_persists_session_secret_securely(root: pathlib.Path) -> list[Finding]:
-    """The launcher's session secret is reused from disk, written owner-only, and reaches compose.
+    """The launcher's session key is reused from disk, readable by its owner only, and reaches compose.
 
-    v8.100 replaced rotate-every-launch with persist-and-reuse, because a double-click that
-    generated a fresh key logged the operator out of every tab they still had open: the report
-    was "sometimes I'm logged in, sometimes I'm at /login", with nothing on screen connecting
-    it to the launcher. Reuse is the behaviour now and the rotation it replaced is an operator
-    action: remove the file, then relaunch.
+    Reuse keeps a sign-in across starts; ending every session is an operator's action: delete the
+    file, then start again. Reuse also means the key is at rest in a file, and a readable session
+    key lets another account of the computer make a cookie the application accepts. So the mode is
+    part of the guarantee, and so is whose file it is: a link, or a file another account made, is
+    refused, and the file is created only where nothing exists.
 
-    Reuse means the key is at rest in a file, and the default state directory is under /tmp,
-    which is multi-user on macOS. So the mode is part of the guarantee and not a detail: a
-    world-readable Flask session key lets any local account mint a session cookie the
-    application will accept.
+    The file's folder is in the checkout, so git and the production image's build context leave it out.
 
-    The last clause is the one that is invisible from the launcher. docker-compose.yml carries
-    a literal fallback so the stack can be started directly, and if that literal were the value
-    the service actually read, every install would share one published signing key and none of
-    the work above would matter. It has to arrive through the environment.
+    The last clause is the one that is invisible from the launcher. docker-compose.yml carries a
+    development value so the stack can be started directly, and the key has to arrive through the
+    environment for the launcher's own to be the one in use.
     """
     name = "launcher_secret_persistence"
-    raw = _read(root, _LAUNCHER_REL)
-    body = _sh_function_body(raw, "rotate_session_secret_if_unset")
+    body = _sh_function_body(_read(root, _LAUNCHER_REL), "session_secret")
     if not body:
-        return _fail(name, "%s defines no rotate_session_secret_if_unset() at column 0, so the "
-                           "session key's handling could not be read" % _LAUNCHER_REL)
+        return _fail(name, "%s defines no session_secret() at column 0, so the session key's handling could "
+                           "not be read" % _LAUNCHER_REL)
     problems = []
-    if not re.search(r'-f\s+"\$secret_file"', body):
+    if not re.search(r'if \[ ! -s "\$secret_file" \]; then', body):
         problems.append("the helper never tests for an existing secret file, so it cannot be "
-                        "reusing one and every launch invalidates the operator's open tabs")
+                        "reusing one and every start ends the operator's sign-ins")
     if not re.search(r'POLARIS_SECRET_KEY="\$\(cat\s+"\$secret_file"\)"', body):
         problems.append("the helper does not read the persisted secret back, so the file is "
                         "written and never used")
-    if not re.search(r'>\s*"\$secret_file"', body):
+    write = re.search(r'\(([^\n]*)>\s*"\$secret_file"\s*\)', body)
+    if not write:
         problems.append("the helper never writes the generated secret, so there is nothing to "
                         "reuse on the next launch")
-    if "umask 077" not in body and "chmod 600" not in body:
-        problems.append("the secret file is created without umask 077 or chmod 600. The "
-                        "default state directory is under /tmp, which is multi-user on macOS, "
-                        "and a readable Flask session key is a forgeable session")
+    elif "umask 077" not in write.group(1) or "set -C" not in write.group(1):
+        problems.append("the secret file must be created under umask 077 and set -C: readable by its "
+                        "owner only, and only where nothing exists")
+    elif not re.match(r' && \[ -s "\$secret_file" \]\s*\\?\s*\|\| fail ', body[write.end():]):
+        problems.append("a key that comes out empty is not refused, and compose would then use the development value")
+    if 'chmod 600 "$secret_file"' not in body:
+        problems.append("a kept secret file is not put back to mode 600")
+    guard = body.split("then", 2)
+    if len(guard) < 3 or '-L "$secret_file"' not in guard[1] or '! -O "$secret_file"' not in guard[1] \
+            or not guard[2].lstrip().startswith("fail "):
+        problems.append("a link, or a file another account made, is not refused")
+    for ignore in (".gitignore", ".dockerignore"):
+        if "polaris-state/" not in _read(root, ignore).split("\n"):
+            problems.append("%s does not leave out polaris-state/, the folder the key is kept in" % ignore)
     compose = _read(root, "polaris_web/docker-compose.yml")
     if not compose:
         problems.append("polaris_web/docker-compose.yml is unreadable, so it could not be "
@@ -28946,10 +28762,9 @@ def check_launcher_persists_session_secret_securely(root: pathlib.Path) -> list[
                         "to the repository and the launcher's key never reaches it")
     if problems:
         return _fail(name, "; ".join(problems))
-    return _ok(name, "the launcher reuses a persisted session secret, creates it owner-only "
-                     "(umask 077 or chmod 600, since the state directory is under multi-user "
-                     "/tmp), and docker-compose.yml takes the value from the environment rather "
-                     "than the literal it falls back to")
+    return _ok(name, "the launcher reuses a session key it keeps, creates it for its owner only (umask 077, "
+                     "set -C, mode 600), refuses a link or another account's file, git and the image leave its "
+                     "folder out, and docker-compose.yml takes the value from the environment")
 
 
 #: Backticked `test_*` names in live documents that are NOT citations of a test.
@@ -29279,6 +29094,9 @@ _APP_PATH_READERS = {
     "check_correlation_id":
         "asserts the id core lives in observability.py and that app.py and security.py USE "
         "it; joined text cannot tell a definition from a call",
+    "check_laptop_stack_answers_this_computer":
+        "parses the start line of `python3 app.py`, the __main__ block of that one file, as a "
+        "syntax tree; the route modules have no start line",
 }
 
 
@@ -33184,6 +33002,7 @@ CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_table_count_matches_doc,
     check_launcher_current,
     check_launcher_refreshes_code,
+    check_laptop_stack_answers_this_computer,
     check_purge_binds_archive_to_database,
     check_archive_version_derived,
     check_no_grep_q_transaction_scrape,
@@ -33316,11 +33135,7 @@ CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_duress_is_indistinguishable,
     check_authority_creation_is_recorded,
     check_operator_accounts_are_recorded,
-    check_launcher_stale_threshold_survives_tab_throttling,
-    check_heartbeat_beats_on_foreground_return,
-    check_heartbeat_does_not_quit_on_navigation,
     check_launcher_applies_session_secret_when_already_running,
-    check_launcher_quit_beacon_defers_to_fresh_heartbeat,
     check_launcher_persists_session_secret_securely,
     check_documented_test_citations_resolve,
     check_source_path_citations_resolve,

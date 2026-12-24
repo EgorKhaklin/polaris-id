@@ -10,30 +10,35 @@ The backend choice is load-bearing in a way that is easy to miss: an in-process
 limiter multiplies the configured cap by the worker count, and nothing in the
 application's behaviour says so. The cap looks enforced until someone asks how.
 
-## Two backends, one contract
+## The backends, one contract
 
 | Backend | Defined in | Correct for | Failure mode |
 |---|---|---|---|
 | `InMemoryRateLimiter` | `security.py` | a single worker: development, tests, `flask run` | the bucket lives in process memory, so N workers enforce N times the cap |
 | `RedisRateLimiter` | `security.py` | multiple workers, or multiple hosts | fails closed on a Redis error, and logs to stderr |
+| `RedisOnceReachable` | `security.py` | a worker that starts before Redis answers | counts in memory until Redis first answers, asking again every 5 seconds; from then on it is the Redis backend |
 
-Both implement `_BaseRateLimiter`: `allow(key, max_events, window_seconds)`
+All three implement `_BaseRateLimiter`: `allow(key, max_events, window_seconds)`
 returning a boolean, `reset(key=None)`, and `healthy()`.
 
 ## Selection
 
-`_make_rate_limiter()` runs at module import and reads three variables:
+`_make_rate_limiter()` runs at module import and reads these variables:
 
 - `POLARIS_RATE_LIMIT_BACKEND`: `auto`, `memory` or `redis`, defaulting to `auto`.
 - `POLARIS_REDIS_URL`: required by the Redis backend.
+- `POLARIS_REDIS_PASSWORD_FILE`: the file holding the Redis password, which is
+  kept out of the URL.
 - `POLARIS_WORKERS`: used only to decide whether to warn. `gunicorn.conf.py`
   re-exports the resolved worker count into the environment so the warning
   fires under the default configuration.
 
-Under `auto`, Redis is chosen when `POLARIS_REDIS_URL` is set and reachable,
-and the in-process limiter otherwise. A misconfiguration falls back to the
-in-process limiter with a loud warning on stderr rather than refusing to start:
-a rate-limiter configuration error must not take the whole service offline.
+Under `auto` and `redis`, a set `POLARIS_REDIS_URL` gives `RedisRateLimiter`
+when Redis answers at start and `RedisOnceReachable` when it does not. With no
+URL the in-process limiter is used, with a warning under `redis`. The selector
+always returns a limiter. In production the configuration check that runs at
+boot, before the application serves, refuses a Redis URL that carries a password
+or has no password file beside it.
 
 ## Atomicity
 
@@ -55,13 +60,16 @@ non-atomic implementation lets extra winners through, and the test fails.
 
 ## Operating it
 
-- `/api/health` reports `{rate_limiter: {backend, ok}}`. A monitor should page
-  on `ok: false` sustained beyond a minute.
+- `/api/health` reports a `redis` check with `status` and `backend`. It is
+  `degraded` while the configured Redis does not answer, and while a worker
+  with `POLARIS_REDIS_URL` set is counting in memory. A monitor should page on
+  `degraded` sustained beyond a minute.
 - When the limiter's Redis is down the application reports `degraded` rather
   than `unhealthy`: the rest of it keeps serving, and `allow()` fails closed.
-- Sustained `degraded` therefore means new logins and writes are being refused
-  with 429. Setting `POLARIS_RATE_LIMIT_BACKEND=memory` is an emergency
-  stopgap, at the cost of multiplying the cap by the worker count.
+- While the backend is `redis`, sustained `degraded` therefore means new logins
+  and writes are being refused with 429. Setting
+  `POLARIS_RATE_LIMIT_BACKEND=memory` is an emergency stopgap, at the cost of
+  multiplying the cap by the worker count.
 
 ## Details that have caused trouble
 
@@ -87,6 +95,8 @@ In `test_app.py`:
   one Redis URL.
 - `RateLimiterSelectionTests` covers the environment-to-backend matrix,
   including the fallback paths.
+- `RedisAuthenticationTests` covers the password file and the move from memory
+  to Redis once it answers.
 - `HealthEndpointTests.test_health_reports_rate_limiter_backend`.
 
 The Redis tests skip when the test Redis is unreachable; it defaults to

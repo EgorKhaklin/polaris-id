@@ -7,12 +7,13 @@ reopened. **Job:** the historical record that used to live at the end of
 cognitive-apparatus arcs, and the production-deployment phase log. It was
 moved here on 2026-09-02 (v9.195) so the constitution carries only the
 constitution. The text is the record as written at the time, kept
-verbatim apart from two citations of files that no longer exist and the
-maintainer's name, now written as Egor Khaklin; ticket
+verbatim apart from two citations of files that no longer exist, the
+maintainer's name, now written as Egor Khaklin, and one working
+instruction about the medium and high risk items, now removed; ticket
 labels such as M2-1 or R11-3 are the labels the CHANGELOG and the
-per-ship notes in [ships/](../docs/design/) still use. Where this record and the
-running code disagree, the code and [CHANGELOG.md](../CHANGELOG.md) are
-authoritative.
+per-ship notes in [docs/design/](../docs/design/) still use. Where this
+record and the running code disagree, the code and
+[CHANGELOG.md](../CHANGELOG.md) are authoritative.
 
 ---
 
@@ -221,9 +222,7 @@ Items M2-1..M2-5 are the substrate arc (D); M2-6..M2-12 are the open-
 problems arc (A). Roadmap sequencing in `ROADMAP.md` (R10-* for D items,
 R11-* for A items). Risk classes range from LOW (M2-3, M2-5, M2-12) to
 HIGH (M2-1: cryptographic rabbit hole; M2-8: cross-jurisdiction trust
-model). The agent should treat MEDIUM/HIGH items as propose-and-wait
-unless the user has explicitly authorized autonomous execution for the
-specific item.
+model).
 
 ### Arcs D / E / F / G — the cognitive apparatus (RETIRED v9.55)
 

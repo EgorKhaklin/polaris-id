@@ -23,6 +23,11 @@ Event names are namespaced by subject, so an operator can select a family:
     db.error                the database refused a statement; the message is
                             truncated and never echoed to the caller
                             (fields: detail)
+    verify.witness_disagreement  the second ML-DSA witness disagreed with a
+                            sampled verification (fields: token_id, single_ok,
+                            both_ok, severity)
+    boot.pqc_profile        the signing profile this process started with
+                            (fields: profile, real_ml_dsa)
     boot.session_policy     the per-role session and WebAuthn policy this
                             process started with
     boot.tracing_enabled    OpenTelemetry tracing is on (fields: service, endpoint)

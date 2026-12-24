@@ -68,7 +68,7 @@ registration, retirement and a compromise whose instant predates its recording; 
 credential accepted before and rejected after; the re-issued key accepted; documents before
 and after the compromise instant; the fallback without a list; hostile input. The
 two-instance drill records a compromise on B and watches the decision flip over HTTP. The
-trust list is in the canonical-equivalence oracle, the wire spec (section 3.15), the
+trust list is in the canonical-equivalence oracle, the wire spec (section 3.19), the
 conformance suite (both SDKs apply the publisher rule; an impostor vector is published), and
 the metamorphic fuzzer; a DB test proves the register is append-only and one-way.
 `check_trust_lifecycle` pins all of it, with a detection test.

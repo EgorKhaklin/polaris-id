@@ -29,8 +29,8 @@ polaris/
 ├── LICENSE / NOTICE              ← Apache 2.0; provenance and third-party notices
 ├── TRADEMARKS.md                 ← the names and marks the license does not cover
 │
-├── Polaris.command               ← double-click launcher (macOS)
-├── polaris_mac_launch.sh         ← launcher logic
+├── polaris.sh                    ← starts, stops and resets Polaris on your own computer
+├── Polaris.command               ← the same start by double-click (macOS)
 │
 ├── polaris_web/        ← the Flask application
 │   ├── app.py / security.py / webauthn_auth.py / custody.py / pqc_signing.py

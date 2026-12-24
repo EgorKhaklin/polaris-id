@@ -107,9 +107,10 @@ they move as the tree does.
 | [check layer](../scripts/polaris-check-mutation-drill.py) | an invariant check's search strings, commented out | 134 | 134 | 0 | every push | [36661832758](https://github.com/EgorKhaklin/polaris-id/actions/runs/36661832758) |
 
 Across the nine rows measured in CI, 691 controls were broken one at a time: 659 turned a test
-red and 32 are declared survivors; none is undeclared. Beside the drills, three attack suites
-attempt 21 attacks that must fail (cryptography 9, access and audit controls 11, database 1), and
-all 21 held in [run 36661832758](https://github.com/EgorKhaklin/polaris-id/actions/runs/36661832758). The attack runner refuses a suite without a positive
+red and 32 are declared survivors; none is undeclared. Beside the drills, in
+[run 36661832758](https://github.com/EgorKhaklin/polaris-id/actions/runs/36661832758) three attack
+suites attempted 21 attacks that must fail (cryptography 9, access and audit controls 11,
+database 1), and all 21 held. The attack runner refuses a suite without a positive
 control, a defense defeated on purpose that must be reported broken, so a clean sweep is a result
 the harness could have failed to give.
 

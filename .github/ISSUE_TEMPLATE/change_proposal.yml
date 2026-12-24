@@ -1,7 +1,6 @@
 name: Change proposal
 description: A substantive change to behaviour, the schema, the security boundary or the constraints. Open this before building it.
 title: "[proposal] "
-labels: ["proposal"]
 body:
   - type: textarea
     id: need

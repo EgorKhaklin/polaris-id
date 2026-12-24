@@ -1,4 +1,4 @@
-# Polaris observability config (v9.175)
+# Polaris observability config
 
 Ready-to-deploy Prometheus + Alertmanager config for scraping Polaris,
 alerting on its health, and paging a human. Polaris ships the rules, the
@@ -10,23 +10,36 @@ reaches the pager webhook. What stays yours: the pager product and its URL.
 | File | What it is |
 |---|---|
 | [`prometheus.yml`](prometheus.yml) | Scrape config (the `polaris` job hitting `/metrics`), `rule_files` loading the alerts, and `alerting` pointing at the Alertmanager below. |
-| [`polaris-alerts.yml`](polaris-alerts.yml) | Ten alerting rules (v9.237), severity-labelled to the `docs/operator/DR.md` SEV ladder: the app down or its info series absent, the duress page, 5xx rate, request and database latency, the three velocity alerts, and quota refusals. |
+| [`polaris-alerts.yml`](polaris-alerts.yml) | The alerting rules, severity-labeled to the `docs/operator/DR.md` SEV ladder, each with a runbook in [`RUNBOOKS.md`](../../docs/operator/RUNBOOKS.md). |
 | [`polaris-slo.yml`](polaris-slo.yml) | The SLI and error-budget recording rules (v9.241): the 30-day availability ratio, the budget spent, the 1h and 6h burn rates, and the two 30-day p99s, evaluated every five minutes. Loaded by `prometheus.yml`, mounted by the overlay, unit-tested with the alerts, shown on the overview dashboard's SLO row. |
 | [`alertmanager.yml`](alertmanager.yml) | Routing (duress: no wait, re-page every 15m; other SEV-1: immediate; SEV-2/3: batched) and the `pager` webhook receiver, whose URL is read from a mounted secret file. |
+| [`blackbox.yml`](blackbox.yml) | The blackbox exporter's `edge_tls` module: reads the certificate the TLS edge serves, for `PolarisCertificateExpiring` and `PolarisEdgeProbeFailing`. |
 | [`tempo.yml`](tempo.yml) | Tempo trace backend (v9.187 / P1.6): OTLP in on 4318/4317, local storage, 7-day retention. The app's opt-in exporter (`POLARIS_OTEL=1`) points here by default. |
 | [`grafana/`](grafana/) | Dashboards-as-code (v9.187 / P1.6): datasource + dashboard provisioning and the committed dashboard JSONs (`polaris-overview`, `polaris-traces`). Edit the JSON, commit, redeploy: the UI copies are disposable. |
 
 ## Deploy
 
-1. Edit `prometheus.yml`: set `scrape_configs[0].static_configs.targets` to your
-   deployment's `host:port` (the app behind Caddy). If your Alertmanager is not
-   reachable as `alertmanager:9093`, change the `alerting` target too.
-2. Write the pager URL (one line) to a file that is NOT committed and mount it
-   into Alertmanager at `/etc/alertmanager/secrets/pager_webhook_url`. Any
-   webhook a pager accepts works: PagerDuty Events v2, Opsgenie, Splunk On-Call,
-   a Slack/Teams incoming webhook. Prefer a native integration? Uncomment one of
-   the `*_configs` blocks in `alertmanager.yml`; their keys are mounted files
-   too (`routing_key_file`, `api_key_file`, `api_url_file`), never inline.
+1. As shipped, `prometheus.yml` finds the app on the stack's network by its
+   service names (`app`, `app-green`, port 8000), so under the compose overlay
+   below there is nothing to edit. A Prometheus outside the stack replaces that
+   `dns_sd_configs` block with its own targets (see Access control). If your
+   Alertmanager is not reachable as `alertmanager:9093`, change the `alerting`
+   target.
+2. Choose how the page goes out.
+   - The shipped `pager` receiver is a generic webhook. It posts Alertmanager's
+     own JSON, so it is for a receiver that takes that JSON: a bridge of your
+     own, or a product's Alertmanager integration URL. Write that URL (one line)
+     to a file that is NOT committed and mount it into Alertmanager at
+     `/etc/alertmanager/secrets/pager_webhook_url`.
+   - For PagerDuty, Slack or Microsoft Teams, comment out `webhook_configs` in
+     `alertmanager.yml` and uncomment the native block (`pagerduty_configs`,
+     `slack_configs` or `msteamsv2_configs`; `opsgenie_configs` is sketched
+     too). Mount the key or URL file the block names, never inline; under the
+     overlay, its volume line replaces the `pager_webhook_url` line on the
+     `alertmanager` service.
+
+   The container runs as `nobody`, so that user must be able to read the file
+   (mode 0644 in a 0700 directory).
 3. Validate before (re)loading:
    ```
    promtool check config prometheus.yml
@@ -101,26 +114,20 @@ build if either edge stops refusing.
 
 ## The alerts
 
-| Alert | Severity | Fires when | Route |
-|---|---|---|---|
-| `PolarisAppDown` | SEV-1 | the scrape target is down, or no app target is found, for 2m | immediate, re-page hourly |
-| `PolarisAppInfoAbsent` | SEV-1 | `polaris_app_info` is absent for 5m | immediate (inhibited while AppDown fires) |
-| `PolarisDuressEvent` | SEV-1 | a duress-code match recorded a `DuressEvent` (fires immediately) | no wait, re-page every 15m |
-| `PolarisHigh5xx` | SEV-2 | the 5xx share of requests exceeds 1% for 10m | batched 30s, re-page 4h |
-| `PolarisIssuanceVelocity` / `PolarisRevocationVelocity` / `PolarisVerificationVelocity` | SEV-2 | one agency's last hour exceeds an absolute floor AND 4x its own trailing 7-day hourly mean (v9.190) | batched 30s, re-page 4h |
-| `PolarisQuotaRefusals` | SEV-3 | an `AgencyQuota` cap refused writes in the last 15m (v9.190) | batched 30s, re-page 4h |
-| `PolarisHighDBLatency` | SEV-2 | DB round-trip p99 exceeds 5s for 5m | batched 30s, re-page 4h |
-| `PolarisHighRequestLatency` | SEV-3 | request p99 exceeds 2s for 10m | batched 30s, re-page 4h |
+[`RUNBOOKS.md`](../../docs/operator/RUNBOOKS.md) has one section for each rule
+in `polaris-alerts.yml`: its severity, what it means and what to do. Routing:
+`PolarisDuressEvent` pages with no grouping wait and re-pages every 15 minutes;
+every other SEV-1 pages at once and re-pages hourly; SEV-2 and SEV-3 are
+batched for 30 seconds and re-page every 4 hours. `PolarisAppInfoAbsent` is
+held back while `PolarisAppDown` fires for the same job.
 
 ## Metric aggregation
 
-As of v9.120 the app's `/metrics` aggregates across all gunicorn workers
+The app's `/metrics` aggregates across all gunicorn workers
 (Prometheus multiprocess mode: `PROMETHEUS_MULTIPROC_DIR` is set in the prod
 compose, each worker file-backs its samples, and the scrape sums them via a
 `MultiProcessCollector`). So absolute counters reflect the whole app, and
-absolute-count thresholds are safe to add. The rules above remain **ratios**
-(`PolarisHigh5xx`) and **quantiles** (the latency alerts) because those are the
-right shapes for these conditions, not because of a per-worker limitation.
+absolute-count thresholds are safe to add.
 
 ## Distributed tracing + dashboards-as-code (v9.187 / roadmap P1.6)
 
@@ -130,12 +137,12 @@ The whole stack runs as a compose overlay on the production file:
 docker compose -f docker-compose.prod.yml -f docker-compose.observability.yml up -d
 ```
 
-Prometheus, Alertmanager, Tempo, and a PROVISIONED Grafana join the stack
-network. Before first up, write two more one-line secret files next to the
-pager URL: `grafana_admin_password`, and point `prometheus.yml`'s scrape
-target at `app:8000` (scheme `http`, inside the stack network the scrape
-does not cross the TLS edge). Grafana listens on `127.0.0.1:3000` only: its
-dashboards can display the duress signal, so the same access rule as
+Prometheus, Alertmanager, the blackbox exporter, Tempo, and a PROVISIONED
+Grafana join the stack network. Before first up, write one more one-line secret
+file next to the pager's: `grafana_admin_password`. `prometheus.yml` already
+scrapes the app at port 8000 over `http` inside the stack network, so the
+scrape does not cross the TLS edge. Grafana listens on `127.0.0.1:3000` only:
+its dashboards can display the duress signal, so the same access rule as
 `/metrics` applies.
 
 Tracing is the app's choice, not the stack's: set `POLARIS_OTEL=1` on the

@@ -13,17 +13,23 @@ worth something if someone other than Polaris can check them.
 
 ## Verify them yourself
 
+From a clone of this repository:
+
 ```bash
-pip install liboqs-python           # the primary witness (a standard ML-DSA-65 library)
-python3 scripts/polaris-verify.py --verify-dir vectors
+pip install "cryptography>=50.0.0"      # a standard ML-DSA-65 library
+python3 scripts/polaris-verify.py --pqc-provider auto --verify-dir vectors
 ```
 
 Every `ml-dsa-65-valid` pack must report `valid`; every tampered pack and the
-placeholder must report `invalid`. To check one pack and see the verdict:
+placeholder must report `invalid`. To check one pack against its issuer's published key
+and see the verdict:
 
 ```bash
-python3 scripts/polaris-verify.py --pack vectors/ml-dsa-65-valid.json --json
+python3 scripts/polaris-verify.py --pqc-provider auto --issuer-anchor vectors/anchors/ml-dsa-65-issuer.json --pack vectors/ml-dsa-65-valid.json --json
 ```
+
+It prints `"signature_valid": true` and `"issuer_trusted": true`, and exits 0.
+`--pqc-provider auto` uses whichever ML-DSA-65 library is installed, `cryptography` or liboqs.
 
 ## What each vector is
 
@@ -36,9 +42,10 @@ python3 scripts/polaris-verify.py --pack vectors/ml-dsa-65-valid.json --json
 | `placeholder.json` | invalid | the dev/CI SHA3 placeholder is never reported authentic — it is a binding, not a signature |
 
 `anchors/ml-dsa-65-issuer.json` is the sample issuer's published key, in the form
-`--issuer-anchor` reads, so the whole trust decision can be tried without a clone (README, "Try
-it"): the valid pack under it answers `issuer_trusted: True`, and under any other key `False`. It
-sits in a subdirectory because `--verify-dir` reads every top-level `*.json` here as a pack.
+`--issuer-anchor` reads, so the whole trust decision can be tried without a clone
+([the walk](../docs/STRANGER-PATH.md#or-one-credential-offline)): the valid pack under it
+answers `issuer_trusted: True`, and under any other key `False`. It sits in a subdirectory because
+`--verify-dir` reads every top-level `*.json` here as a pack.
 
 ## The pack format
 
@@ -71,8 +78,7 @@ therefore three independent implementations agreeing on the same bytes:
 cross-implementation interop, not one library agreeing with itself. If a vector
 ever stopped verifying, or a tampered one ever started, CI goes red.
 
-Regenerate them with `python3 scripts/polaris-make-vectors.py --out vectors`
-(prefers liboqs when present, falls back to `dilithium-py`).
+These packs and their anchor are published and fixed: do not regenerate them in place.
 
 ## Conformance against an independent authority (`kat/`)
 
@@ -81,9 +87,10 @@ The packs above prove three implementations agree with *each other*.
 production witnesses (liboqs and cryptography/OpenSSL) agree with **Project
 Wycheproof's** independent known-answer verdicts — valid signatures that must
 verify, and invalid ones (bit-flipped, boundary conditions, zero keys, wrong
-lengths) that must be rejected. It is a curated, empty-context subset of
-Wycheproof's ML-DSA-65 verify vectors, pinned to a source commit (see the file's
-`provenance`); Wycheproof is Apache-2.0.
+lengths) that must be rejected. It is a curated subset of Wycheproof's ML-DSA-65
+verify vectors (at most five empty-context tests per flag set, plus every
+context-string test), pinned to a source commit (see the file's `provenance`);
+Wycheproof is Apache-2.0.
 
 ```bash
 python3 scripts/polaris-kat-verify.py          # both witnesses vs Wycheproof's answers

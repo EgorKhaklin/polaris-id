@@ -1,186 +1,124 @@
-# docs/SEED_DATA.md: what's in the demo database after a clean load
+# The sample data
 
-This is the answer to "what data exists if I just ran `00_load_all.sql`
-or `Polaris.command` for the first time." The seed is intentionally
-small (8 individuals, 6 agencies, 5 algorithms) so that every UC and
-every Q (relational-algebra query) returns a non-empty, plausible
-result: and so the v2 substrate primitives are observable from
-clean load.
+What [`04_data.sql`](../polaris_sql/04_data.sql) and [`10_auth.sql`](../polaris_sql/10_auth.sql)
+put in a new database. Those two files are the source; this page is the map.
 
-If you're investigating "where does this number come from" or "why
-does Maria's T2 verify in BANKING but not HEALTHCARE", this file is
-your map.
+[`00_load_all.sql`](../polaris_sql/00_load_all.sql), which the Docker init runs, goes on
+to run [`08_tests.sql`](../polaris_sql/08_tests.sql). The tests write rows of their
+own and keep them, so a database built that way holds more than this page lists (12 individuals
+and 7 tokens), and Maria's T2 ends `LOST`.
 
----
+## Individuals (8)
 
-## Principals
+| ID | Legal name | Born | Jurisdiction | Enrollment | Token |
+|---|---|---|---|---|---|
+| 1 | Adrian Vasquez | 2005-03-12 | US-PA | ENROLLED | T1 |
+| 2 | Maria Santos | 1988-07-22 | US-CA | ENROLLED | T2 |
+| 3 | James Chen | 1972-11-04 | US-NY | ENROLLED | T3 |
+| 4 | Priya Patel | 1995-05-18 | US-TX | ENROLLED | T4 |
+| 5 | David Okafor | 1981-09-07 | US-FL | LAPSED | T5 |
+| 6 | Newborn Sample | 2026-04-15 | US-PA | NOT_ENROLLED | none |
+| 7 | Exempt Sample | 1955-03-20 | US-CA | EXEMPT | none |
+| 8 | Lapsed Sample | 1980-08-12 | US-NY | LAPSED | none |
 
-### Individuals (8: `polaris_sql/04_data.sql`)
+There are 9 enrollment status events. Newborn Sample has none and reads as `NOT_ENROLLED`.
 
-| ID | Legal name | DOB | Jurisdiction | Notes |
-|---|---|---|---|---|
-| 1 | Adrian Vasquez | 2005-03-12 | US-PA | Token T1 RESERVE. |
-| 2 | Maria Santos | 1988-03-21 | US-CA | Token T2 ACTIVE. **Has demo duress code enrolled** (`911911`, scrypt hash in `IdentityToken.duress_code_hash`). |
-| 3 | James Chen | 1979-11-04 | US-NY | Token T3 ACTIVE. Federal NY issued. |
-| 4 | Priya Patel | 1992-06-17 | US-TX | Token T4 ACTIVE. Filed under SLH-DSA-128s (registry row; no SLH-DSA signer is wired). |
-| 5 | David Okafor | 1985-01-28 | US-FL | Token T5 REVOKED. Demo recovery PENDING (UC-9). |
-| 6 | R11-6 Test under-bound | 1990-01-01 | US-PA | Token T6 REVOKED (R11-6 demo). |
-| 7 | Exempt Sample | 1950-04-10 | US-PA | Enrollment EXEMPT (R11-4 demo). |
-| 8 | Lapsed Sample | 1970-09-22 | US-CA | Enrollment LAPSED (R11-4 demo). |
+## Agencies (6)
 
-### Agencies (6)
+| ID | Name | Type | Jurisdiction | Level | Algorithm grants |
+|---|---|---|---|---|---|
+| 1 | US National Identity Service | FEDERAL | US | 5 | ML-DSA-65 and ML-DSA-87 BOTH, SLH-DSA-128s ISSUE |
+| 2 | Pennsylvania Identity Bureau | STATE | US-PA | 5 | ML-DSA-65 BOTH |
+| 3 | California Identity Office | STATE | US-CA | 5 | ML-DSA-65 BOTH, ML-DSA-87 ISSUE |
+| 4 | Transportation Security Admin | FEDERAL | US | 4 | ML-DSA-65 and ML-DSA-87 VERIFY |
+| 5 | First National Bank | PRIVATE | US | 2 | ML-DSA-65 VERIFY |
+| 6 | Allegheny County Health Auth. | COUNTY | US-PA | 3 | none |
 
-| ID | Name | Type | Jurisdiction |
+## Algorithms (6)
+
+| ID | Name | Standard | Note |
 |---|---|---|---|
-| 1 | US National Identity Service | FEDERAL | US |
-| 2 | Pennsylvania Identity Bureau | STATE | US-PA |
-| 3 | California Identity Office | STATE | US-CA |
-| 4 | Transportation Security Admin | FEDERAL | US |
-| 5 | First National Bank | PRIVATE | US |
-| 6 | Allegheny County Health Auth. | COUNTY | US-PA |
+| 1 | ML-DSA-65 | FIPS 204 | the default signer |
+| 2 | ML-DSA-87 | FIPS 204 | |
+| 3 | SLH-DSA-128s | FIPS 205 | registry row; no signer is wired |
+| 4 | SLH-DSA-256s | FIPS 205 | registry row; no signer is wired |
+| 5 | ECDSA-P256 | FIPS 186-4 (legacy) | deprecation date 2027-12-31 |
+| 6 | Falcon-padded-1024 | FIPS 206 (in development) | experimental |
 
-### CryptographicAlgorithm (5)
+## Verification contexts (7)
 
-| ID | Name | Family | PQ | Notes |
-|---|---|---|---|---|
-| 1 | ML-DSA-65 | ML-DSA | yes | Default operational |
-| 2 | ML-DSA-87 | ML-DSA | yes | High-assurance |
-| 3 | SLH-DSA-128s | SLH-DSA | yes | Registered hash-based rotation target; no signer wired |
-| 4 | SLH-DSA-256s | SLH-DSA | yes | Registered hash-based rotation target; no signer wired |
-| 5 | ECDSA-P256 | ECDSA | no | Migration semantics only (deprecation_date scheduled) |
+`BANKING` (1), `EMPLOYMENT` (2), `HEALTHCARE` (3), `TRAVEL` (4), `VOTING` (5),
+`MOTOR_VEHICLE` (6), `GOVERNMENT_BENEFITS` (7). `HEALTHCARE` and `TRAVEL` require a biometric.
 
-### VerificationContext (7)
+## Operator accounts (3)
 
-`BANKING`(1), `EMPLOYMENT`(2), `HEALTHCARE`(3), `TRAVEL`(4),
-`VOTING`(5), `MOTOR_VEHICLE`(6), `GOVERNMENT_BENEFITS`(7).
+| Username | Role | Password |
+|---|---|---|
+| `admin` | admin | `Admin@123!` |
+| `operator` | operator | `Operator@123!` |
+| `auditor` | auditor | `Auditor@123!` |
 
-### AppUser (3: `polaris_sql/10_auth.sql`)
-
-| ID | Username | Role | Password |
-|---|---|---|---|
-| 1 | admin | admin | `Admin@123!` |
-| 2 | operator | operator | `Operator@123!` |
-| 3 | auditor | auditor | `Auditor@123!` |
-
-Werkzeug scrypt hashes stored. Production deployments must rotate.
-
----
+These passwords are public. With `POLARIS_ENV=production`, the Docker init disables the three
+accounts, removes the duress code below and sets the minimum anonymity set of a zero-knowledge
+epoch to 20. The sample sets it to 1.
 
 ## Tokens (5)
 
-| Token | Holder | Status | Algorithm | Biometric | Issuer | Notes |
+| Token | Holder | Status | Algorithm | Biometric | Issuer |
+|---|---|---|---|---|---|
+| T1 | Adrian Vasquez | RESERVE | ML-DSA-65 | NONE | Pennsylvania (2) |
+| T2 | Maria Santos | ACTIVE | ML-DSA-65 | IRIS | California (3) |
+| T3 | James Chen | ACTIVE | ML-DSA-87 | FINGERPRINT | National (1) |
+| T4 | Priya Patel | ACTIVE | SLH-DSA-128s | FACE | National (1) |
+| T5 | David Okafor | REVOKED | ML-DSA-65 | NONE | National (1) |
+
+Each token has one signature row, which holds a placeholder in place of a signature. T2 has a
+duress code enrolled: `911911`.
+
+Permissions (11):
+
+- T2: BANKING, EMPLOYMENT, HEALTHCARE, GOVERNMENT_BENEFITS
+- T3: BANKING, EMPLOYMENT, TRAVEL (`FULL`), MOTOR_VEHICLE
+- T4: BANKING, EMPLOYMENT, GOVERNMENT_BENEFITS (`FULL`)
+
+Also seeded: 9 lifecycle events; 5 device bindings (two for T2, two for T3, one for T4); and one
+revocation entry, for T5.
+
+## Verification events (8)
+
+| # | Date | Token | Requesting agency | Context | Outcome | Disclosure |
 |---|---|---|---|---|---|---|
-| T1 | Egor (#1) | RESERVE | ML-DSA-65 | NONE | Agency 2 (PA) | Never activated; awaits biometric enrollment |
-| T2 | Maria (#2) | ACTIVE | ML-DSA-65 | IRIS | Agency 3 (CA) | **Has duress code `911911`.** Anchored on Algorand-PQ (anchor #1) |
-| T3 | James (#3) | ACTIVE | ML-DSA-87 | FINGERPRINT | Agency 1 (federal) | High-assurance |
-| T4 | Priya (#4) | ACTIVE | SLH-DSA-128s | FACE | Agency 1 (federal) | Anchored on Hyperledger Indy (anchor #2). Registry-diversity row; no SLH-DSA signer is wired |
-| T5 | David (#5) | REVOKED | ML-DSA-65 | NONE | Agency 1 (federal) | Administratively voided. Demo recovery request PENDING |
-| T6 | R11-6 Test | REVOKED | ML-DSA-65 | IRIS | Agency 2 (PA) | R11-6 boundary-bound demo (added by tests) |
+| 1 | 2026-03-02 | not stored | Bank (5) | BANKING | SUCCESS | ZERO_KNOWLEDGE |
+| 2 | 2026-03-05 | T2 | National (1) | EMPLOYMENT | SUCCESS | SELECTIVE |
+| 3 | 2026-03-08 | not stored | Bank (5) | BANKING | SUCCESS | ZERO_KNOWLEDGE |
+| 4 | 2026-03-12 | T3 | TSA (4) | TRAVEL | SUCCESS | FULL |
+| 5 | 2026-03-15 | T3 | Bank (5) | BANKING | SUCCESS | SELECTIVE |
+| 6 | 2026-03-18 | T4 | County Health (6) | GOVERNMENT_BENEFITS | SUCCESS | FULL |
+| 7 | 2026-03-20 | not stored | Bank (5) | BANKING | SUCCESS | ZERO_KNOWLEDGE |
+| 8 | 2026-03-22 | T4 | National (1) | EMPLOYMENT | FAILURE | SELECTIVE |
 
-### TokenPermission grants (per token × context)
+## Trust attestations (8)
 
-- T2 Maria: BANKING, EMPLOYMENT, HEALTHCARE, GOVERNMENT_BENEFITS
-- T3 James: BANKING, EMPLOYMENT, TRAVEL, MOTOR_VEHICLE
-- T4 Priya: BANKING, EMPLOYMENT, GOVERNMENT_BENEFITS
+Each is dated 2026-01-15, valid until 2027-01-15, and covers one context. Trust is not transitive.
 
----
+| Attesting agency | Trusts tokens from | Context |
+|---|---|---|
+| TSA (4) | agencies 1, 2, 3 | TRAVEL |
+| Bank (5) | agencies 1, 2, 3 | BANKING |
+| National (1) | California (3) | EMPLOYMENT |
+| County Health (6) | National (1) | GOVERNMENT_BENEFITS |
 
-## v2 substrate primitives (observable from clean load)
+## Anchors, epoch, recovery and policy
 
-### `AnchorBatch` (R10-2 / M2-2: v8.21)
-
-- **Batch 1** (algorithm 1 ML-DSA-65): root
-  `1944806a…0bc5c8`: single leaf for anchor #1 (T2 Maria's BANKING anchor)
-- **Batch 2** (algorithm 3 SLH-DSA): root `852266d0…d0c4c9`, single leaf
-  for anchor #2 (T4 Priya)
-
-Both batches `committed_to_chain = FALSE` (operator-discretion field).
-
-### `AgencyTrustAttestation` (R11-3 / M2-8: v8.22)
-
-Eight seed attestations explaining the 8 demo verifications:
-
-- TSA (4) → federal NY (1) for TRAVEL
-- TSA (4) → CA (3) for TRAVEL
-- TSA (4) → PA (2) for TRAVEL
-- Bank (5) → federal NY (1) for BANKING
-- Bank (5) → CA (3) for BANKING
-- Bank (5) → PA (2) for BANKING
-- federal NY (1) → CA (3) for EMPLOYMENT (verification 2)
-- Allegheny County Health (6) → federal NY (1) for GOVERNMENT_BENEFITS (verification 6)
-
-NO transitive trust. No HEALTHCARE attestations; the demo holds no
-HEALTHCARE verification. Until 2026-09-30 the last two rows were
-missing, and verifications 2 and 6 were successes the trust rule refuses.
-
-### `TokenStateEpoch` (R10-1 / M2-1: v8.23)
-
-- **Epoch 1** (BANKING context): merkle_root
-  `21117a44…a5bc72` (depth-14 commitment; re-closed at v9.354 for P9.3, when the leaf became a Poseidon commitment the circuit opens rather than a bare SHA3-256 seed). Commits 3 leaves (T2, T3, T4). `valid_until =
-  2027-02-10`. Closed by admin. Plonky2 verifier proves Merkle
-  inclusion bound to (epoch_id, context_id, nonce).
-
-`TokenStateEpochLeaf` has 3 rows (one per token) with pre-computed
-proof paths.
-
-### `DuressEvent` (R11-5 / M2-10: v8.24)
-
-Empty at clean load (no duress events triggered). T2 has a
-`duress_code_hash` enrolled with plaintext `911911`. A successful
-match writes a DuressEvent row silently. R6 anti-revealing:
-operator-visible `/verifications` doesn't surface duress; the
-`/duress` admin/auditor dashboard does.
-
----
-
-## Demo verification events (8 rows in `VerificationEvent`)
-
-- 4 BANKING (3 ✓ / 1 ✕)
-- 2 EMPLOYMENT (1 ✓ / 1 ✕)
-- 1 TRAVEL (1 ✓)
-- 1 GOVERNMENT_BENEFITS (1 ✓)
-- 0 HEALTHCARE/VOTING/MOTOR_VEHICLE seed events (the Atlas filter chip
-  will show empties for these contexts)
-
----
-
-## Recovery / Enrollment / Other audit-of-record state
-
-- **RecoveryRequest #1** (PENDING), David Okafor (#5); requested 50h
-  ago by operator; cool-down passed; three OOB channels populated;
-  awaiting admin decision. Demo for UC-9 queue.
-- **EnrollmentStatusEvent**: 17 rows: 8 trigger-seeded
-  (`NOT_ENROLLED` per Individual); 9 explicit (ENROLLED/LAPSED/EXEMPT
-  transitions per R11-4). See SQL test L for verification.
-- **TokenSignature**: backfilled, one per IdentityToken (R11-1
-  contract: every ACTIVE token has ≥ 1 active signature).
-- **IssuerDiscretionPolicy**: 2 rows: agency 2 (PA) and agency 3
-  (CA) overrides for R11-6 revocation-velocity-bound demo.
-
----
-
-## v2 mission status
-
-**12/12 ✅**: every PDF §9 open problem structurally addressed. See
-[`DEVNOTES/record.md`](../DEVNOTES/record.md) for the full done-list. Both PDF §9 triads complete:
-
-- Holder-protection: R11-4 entry + R11-6 exit + R11-2 recovery
-- Issuer-trust concentration: R11-1 crypto diversity + R11-6
-  constitutional limits + R11-3 federation
-
-Substrate-D arc closed 5/5: M2-1 + M2-2 + M2-3 + M2-4 + M2-5.
-
----
-
-## When to update this file
-
-- A new principal entity (individual, agency, algorithm, context, app
-  user) → update the relevant table.
-- A new demo token, signature, or verification event → update.
-- A new v2 substrate primitive seed (new AnchorBatch, attestation,
-  epoch, etc.) → update.
-- A new audit-of-record demo → update.
-
-This file is the *snapshot view* of a clean-load database.
-`polaris_sql/04_data.sql` and `polaris_sql/10_auth.sql` are the
-source of truth; this file is the navigable cheat-sheet.
+- **Anchors (2):** T2 on `ALGORAND_PQ` and T4 on `HYPERLEDGER_INDY`, each in a batch of one.
+  Neither batch is committed to a chain.
+- **Zero-knowledge epoch (1):** three leaves (T2, T3, T4), valid 2026-02-10 to 2027-02-10, closed
+  by `admin`.
+- **Recovery request (1):** `PENDING` for David Okafor, filed by `operator` 50 hours before the
+  load, with the 48-hour cool-down past. It records a biometric check, a sworn statement and a
+  witness (California, co-signed by `auditor`).
+- **Revocation limits (2):** 7.00% over 30 days for agency 1, and 3.00% for agency 6. Other
+  agencies take the default, 5.00% over 30 days.
+- **Retention (4):** 1825 days each for token lifecycle, enrollment, verification and
+  authentication audit records.
+- **Duress events:** none.

@@ -13,7 +13,7 @@ fails otherwise.
 | [`LINUX-SERVER.md`](LINUX-SERVER.md) | A fresh Linux server to a healthy production stack under systemd with one script; day-2 commands, upgrades, uninstall |
 | [`EVALUATE.md`](EVALUATE.md) | One command that judges an install and writes a report: what it ran, what a sound install does, what this one did, and how to read the report |
 | [`KUBERNETES.md`](KUBERNETES.md) | The Helm reference profile: the production topology on a cluster with enforced network policies and the restricted Pod Security Standard |
-| [`INSTALL.md`](INSTALL.md) | The laptop evaluation install (the macOS launcher) and its troubleshooting |
+| [`INSTALL.md`](INSTALL.md) | Polaris on your own computer: start, stop, start over |
 | [`HARDENING.md`](HARDENING.md) | The operating system around Polaris: SSH, updates, firewall and Docker, time, daemon, permissions, auditing |
 | [`PILOT.md`](PILOT.md) | Running a pilot and ending one: what you may truthfully tell a participant, why a wind-down needs a second authority to co-sign, and the schema-derived report of what remains afterwards |
 | [`OPERATIONS.md`](OPERATIONS.md) | Day 2: backup and restore, the running stack, scaling, monitoring, archive and purge, certificate transparency, incidents, common errors, upgrades, decommissioning |

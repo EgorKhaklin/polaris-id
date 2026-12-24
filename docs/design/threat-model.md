@@ -440,7 +440,7 @@ same-major restore into a try.sh stack changed 86 of `polaris_app`'s
 privileges, and reported success.
 
 **Affected:** `scripts/polaris-restore.sh` into an initialised database
-(`--target=docker-stack`, or a host database `setup.sh` set up), and the
+(`--target=docker-stack`, or a host database the schema is loaded in), and the
 single-table reload DR.md section 4.2 once documented.
 
 **Controls:**

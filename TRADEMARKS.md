@@ -13,7 +13,7 @@ means in practice.
 | Mark | Files |
 |---|---|
 | The Polaris and Polaris ID names, as the names of this project and its packages | throughout |
-| The Polaris logo and star mark | `site/polaris_logo_clean.png`, `site/polaris_logo.webp`, `site/favicon.ico`, `site/icon-*.png`, `site/mark.webp`, `site/hero/coin-*`, `polaris_web/static/favicon.svg` |
+| The Polaris logo and star mark | `site/polaris_logo_clean.png`, `site/polaris_logo.webp`, `site/favicon.ico`, `site/icon-*.png`, `site/mark.webp`, `site/wordmark.svg`, `polaris_web/static/favicon.svg` |
 | The owl emblem | `docs/assets/seal.svg` |
 | The Khaklin Technologies name and lockup | `site/khaklin.svg` |
 

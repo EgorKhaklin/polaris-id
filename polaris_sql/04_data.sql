@@ -151,7 +151,7 @@ VALUES
 -- ============================================================================
 -- IDENTITY TOKENS (5 rows)
 -- One token per individual.
---   T1: Egor — RESERVE (newly provisioned, awaits biometric enrollment)
+--   T1: Adrian, RESERVE (newly provisioned, awaits biometric enrollment)
 --   T2: Maria — ACTIVE, signed under ML-DSA-65
 --   T3: James — ACTIVE, signed under ML-DSA-87 (high assurance)
 --   T4: Priya — ACTIVE, filed under SLH-DSA-128s (registry diversity; no SLH-DSA signer is wired)
@@ -165,7 +165,7 @@ INSERT INTO IdentityToken
      individual_id, issuing_agency_id, algorithm_id, predecessor_token_id,
      activation_sequence, status, issued_date, activated_date, expiration_date)
 VALUES
-    -- T1: Egor (RESERVE, no biometric enrollment yet)
+    -- T1: Adrian (RESERVE, no biometric enrollment yet)
     ('TKN-PA-2026-000001', 'SN-PA-001', 'TitanQ-3',
      'NONE',    NULL,             NULL,    NULL,
      1, 2, 1, NULL,
@@ -436,13 +436,13 @@ INSERT INTO IssuerDiscretionPolicy
 -- explicitly does NOT auto-derive enrollment from token state — these
 -- have to be hand-recorded as the policy events they represent.
 --
--- Individuals 1-4 (Egor / Maria / James / Priya) have non-terminal
+-- Individuals 1-4 (Adrian / Maria / James / Priya) have non-terminal
 -- tokens → ENROLLED.
 -- Individual 5 (David Okafor) was ENROLLED, then his token was
 -- administratively revoked → LAPSED.
 INSERT INTO EnrollmentStatusEvent
     (individual_id, status, transition_reason, recorded_by_agency_id, notes) VALUES
-    (1, 'ENROLLED', 'TOKEN_ISSUED',       2, 'Egor enrolled at PA Identity Bureau (T1 RESERVE).'),
+    (1, 'ENROLLED', 'TOKEN_ISSUED',       2, 'Adrian enrolled at PA Identity Bureau (T1 RESERVE).'),
     (2, 'ENROLLED', 'TOKEN_ISSUED',       3, 'Maria enrolled at CA Identity Office (T2 ACTIVE).'),
     (3, 'ENROLLED', 'TOKEN_ISSUED',       1, 'James enrolled at Federal Identity Service (T3 ACTIVE).'),
     (4, 'ENROLLED', 'TOKEN_ISSUED',       1, 'Priya enrolled at Federal Identity Service (T4 ACTIVE).'),

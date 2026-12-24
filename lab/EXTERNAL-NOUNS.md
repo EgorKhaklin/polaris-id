@@ -11,7 +11,7 @@ Anything the author ran against the author's own code belongs in the last sectio
 | Wallets | 8 unmodified wallets presented to `polaris-oid4vp` and were accepted, and 8 more implementations (six libraries or services under a wallet or harness built here; an adapter and a testing tool whose test issuer was replaced); 2 received wallet copies from the product; the reference `sd-jwt` library checked a product wallet copy (run by the author, 2026-10-02); the AltID test app (iOS) presented an mdoc proof of age to the lab mdoc verifier, 2026-11-13; Multipaz Wallet (Android, its Dev flavor) presented a self-signed mDL to `polaris-oid4vp`'s experimental `mso_mdoc` mode, built from main, 2026-11-22; Google Wallet (Android, in its sandbox environment) presented its test ID pass over the Digital Credentials API to `polaris-oid4vp` 1.4.0's experimental mode, 2026-11-27 |
 | Conformance profile | `polaris-oid4vp 1.0.0rc7` OpenID Certified to OID4VP 1.0 + HAIP 1.0 Verifier, 2026-09-24 |
 | Outside test corpus | Wycheproof ML-DSA-65 verify vectors, 58 of 58, every push; the Token Status List draft's vectors and signed example, all decided (lab walk, 2026-10-04) |
-| Public distribution | all four packages on PyPI and npm since 2026-09-15 |
+| Public distribution | five packages on PyPI and npm: four since 2026-09-15, `polaris-id-cli` since 2026-09-30 |
 | External relying party / operator | Operator, in test: IDFoundry/OID4VCgo's CI has run polaris-oid4vp since 2026-10-11, now every day; five national wallet sandboxes, 2026-11-02 to 2026-12-02 (below). |
 | Use | 9 outside projects: OID4VCgo's CI runs polaris-oid4vp since 2026-10-11, and this repository's negative vectors against its own verifier since 2026-10-16; since 2026-10-28, 20 of this repository's SD-JWT VC negative vectors are externally exercised in vouchkit's CI, against its verifier; since 2026-11-13, 25 are in openwallet-foundation-labs/identity-common-ts's CI, against its `@sd-jwt/sd-jwt-vc` verifier; since 2026-11-15, 54 of this repository's negative vectors (SD-JWT VC and mdoc) are externally exercised in openeudi/openid4vp's CI, against its verifier, and 55 since 2026-11-24; since 2026-11-16, 15 test cases made from this repository's mdoc negative vectors run in openwallet-foundation/multipaz's CI, against the `verify` of its `DeviceResponse`; since 2026-11-17, Iya CyberSecurity Solutions' id-proto-debugger runs polaris-oid4vp v1.1.0's published image, copied into their own registry mirror, as the verifier in its scheduled test workflow; LimogiAI's VerySafe EUDI Verifier runs the negative vectors in its CI on every change, pinned to commit b690d210 (moved from bc00d68d on 2026-12-02; LimogiAI's written confirmation, 2026-12-02); on 2026-11-13, Neil Berkman (Xuku LLC) reported that Attesto 2.17.0 refuses all 66 negative vectors of 0.4.0, the seven status-list cases by its status-list check; since 2026-11-22, cre8/rp-conformance's relying-party test catalog carries 16 faults made from this repository's negative vectors; since 2026-11-30, 30 of this repository's SD-JWT VC negative vectors are externally exercised in credo-ts's CI, against its SD-JWT VC verifier |
 | Findings from outside | 3, all fixed |
@@ -274,21 +274,18 @@ All five packages are published by trusted publishing over OIDC (no long-lived t
 first 0.1.0 used a bootstrap token, revoked at once). npm publishes are staged and become
 installable only when a maintainer approves them with a second factor.
 
-| Package | First | Release candidate | Current |
+| Package | First | First release candidate | Current |
 |---|---|---|---|
 | `polaris-verify` (PyPI) | 0.1.0, 2026-09-15 | 1.0.0rc1, 2026-09-16 | 1.0.0rc10, 2026-10-28, with `--pre` |
-| `polaris-oid4vp` (PyPI) | 0.1.0, 2026-09-15 | 1.0.0rc1, 2026-09-16 | 1.1.0, 2026-10-30 (1.0.0rc7 is the certified one) |
+| `polaris-oid4vp` (PyPI) | 0.1.0, 2026-09-15 | 1.0.0rc1, 2026-09-16 | 1.5.0, 2026-12-17 (1.0.0rc7 is the certified one) |
 | `polaris-sdk-python` (PyPI) | 0.1.0, 2026-09-15 | 1.0.0rc1, 2026-09-16 | 1.0.0rc10, 2026-10-28, with `--pre` |
 | `polaris-id-cli` (PyPI) | 1.0.0rc1, 2026-09-30 | 1.0.0rc1, 2026-09-30 | 1.0.0rc1, 2026-09-30 |
 | `polaris-sdk-ts` (npm) | 0.1.0, 2026-09-15 | 1.0.0-rc.1, 2026-09-16, under `next` | 1.0.0-rc.11, 2026-10-28, under `next` |
 
-Every run is recorded in [docs/RELEASING.md](../docs/RELEASING.md). The Current column was
-measured on 2026-10-15 by installing each package into a fresh container. Since then,
-`polaris-verify` 1.0.0rc10, `polaris-sdk-python` 1.0.0rc10 and `polaris-oid4vp` 1.1.0 were
-installed from the live registry into a clean environment when they were published, and
-`polaris-sdk-ts` 1.0.0-rc.11 was read back from the live registry under `next`. Without `--pre`,
-pip installs 0.1.0 of `polaris-verify` and `polaris-sdk-python`. Being installable is not
-external use: a download count is not a person.
+Every run is recorded in [docs/RELEASING.md](../docs/RELEASING.md). The Current column is what
+PyPI's and npm's public indexes answered on 2026-12-24. Without `--pre`, pip installs 0.1.0 of
+`polaris-verify` and `polaris-sdk-python`, and without `@next` npm installs 0.1.0 of
+`polaris-sdk-ts`. Being installable is not external use: a download count is not a person.
 
 Listed by outside parties: eudi-dev's maintainer merged `polaris-oid4vp` into its README's
 comparison of EUDI developer tools (eudi-dev/eudi-dev#22, 2026-10-04), and the IETF OAuth
@@ -306,9 +303,8 @@ three curated lists and Multipaz's adopters list. A listing is not use either.
 Operator, in test: IDFoundry/OID4VCgo's CI has run polaris-oid4vp since 2026-10-11, now every day (see
 Use).
 
-National wallet sandboxes. Each row is the authority's own act toward Polaris, in its written
-message to the project, or a run in its sandbox that the authority agreed to have recorded, in
-the words it agreed to.
+National wallet sandboxes. Each row is the authority's own act toward Polaris, with the evidence
+for it.
 
 | Date | Authority | Act | Evidence |
 |---|---|---|---|
@@ -317,7 +313,6 @@ the words it agreed to.
 | 2026-11-06 | Taiwan's Ministry of Digital Affairs | opened issuer and verifier accounts for Polaris in its digital wallet sandbox | a written message to the project, not public |
 | 2026-11-12 | Denmark's Agency for Digital Government | opened AltID test environment access for Polaris | [the run on its test app, 2026-11-13](interop/altid/README.md) |
 | 2026-12-02 | Romania's Ministry of Internal Affairs | opened its RO Wallet Sandbox to Khaklin Technologies, to test Polaris's verifier | the sandbox's portal, access confirmed 2026-12-02, after its written invitation of 2026-11-25; not public |
-| | Germany's EUDI wallet sandbox | polaris-oid4vp completed a presentation with the closed beta of the National EUDI Wallet in the sandbox, with test data | |
 
 ### Use
 
@@ -473,9 +468,9 @@ Run by the author against the author's own code; none of it counts toward the 18
   audience, or with one disclosure rewritten.
 - **The conformance drill.** `scripts/polaris-oid4vp-conformance-drill.py` runs the Foundation's
   plan against a local suite with both negative controls.
-- **Refusals under mutation.** The SDK drill inverts 175 refusals across both SDKs and the
-  detached verifier and the OID4VP drill 106; each must be caught by a test, with declared
-  exceptions and a negative control.
+- **Refusals under mutation.** The SDK drill inverts the refusals of both SDKs and the detached
+  verifier, and the OID4VP drill those of the verifier package; each must be caught by a test,
+  with declared exceptions and a negative control.
 - **The lab's three questions have answers.** [lab/linkability](linkability/README.md): no adversary
   advantage beyond the anonymity set, which is the epoch's membership. [lab/duress](duress/README.md):
   the word the evidence supports is "duress-aware".

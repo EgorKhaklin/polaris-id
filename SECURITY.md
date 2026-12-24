@@ -75,7 +75,7 @@ it is not patched in place.
 **In scope:** the application (`polaris_web/`), the SQL schema, procedures and triggers
 (`polaris_sql/`), the ZK prover and its second witness (`polaris_zk/`), the invariant checks
 (`polaris_checks/`), every script under `scripts/`, the container images, compose files, Helm
-chart and Linux installer, the macOS launcher, the migration framework, the exchange fabric,
+chart and Linux installer, `polaris.sh`, the migration framework, the exchange fabric,
 the verify SDKs and conformance suite, the card profile and emulator (`polaris_card/`; a
 missing silicon property is a documentation finding only), and documentation errors that could
 lead to an insecure deployment.

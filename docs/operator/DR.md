@@ -935,7 +935,7 @@ The section 8.4 template is the structure. Reviewers check:
   [`polaris-rotate-secret.sh`](../../scripts/polaris-rotate-secret.sh).
   For a read-only health read of a running deployment, `GET /api/health`
   at the app's own address reports structured per-component status; on a development checkout,
-  `./polaris_mac_launch.sh doctor` inspects the local stack.
+  `./polaris.sh logs` shows what the local stack writes.
 - [`polaris_web/docker-compose.prod.yml`](../../polaris_web/docker-compose.prod.yml):
   the production stack, including the `pg_data` and `pgbackrest_repo` volumes.
 
