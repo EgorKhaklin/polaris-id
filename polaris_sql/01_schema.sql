@@ -278,8 +278,8 @@ COMMENT ON TABLE AppUser IS
 -- API-access auth ONLY: scope is constrained to 'verify' at the schema level, so
 -- the identity system never becomes a login RECORD (the vocation). A relying
 -- party can confirm a credential is authentic and currently authoritative, and
--- nothing else. No per-verification row is kept anywhere (who-verified-whom would
--- be a surveillance store); bounding is rate limit + aggregate metrics + a coarse
+-- nothing else. No who-verified-whom row is kept (such a log would be a
+-- surveillance store); bounding is rate limit + aggregate metrics + a coarse
 -- last_used_at.
 CREATE TABLE RelyingParty (
     rp_id              SERIAL       PRIMARY KEY,
@@ -1767,8 +1767,9 @@ CREATE TABLE IF NOT EXISTS EnrollmentProofing (
     derived_ial               VARCHAR(6)   NOT NULL
         CHECK (derived_ial IN ('IAL1', 'IAL2', 'IAL3')),
     recorded_at               TIMESTAMP    NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
-    -- A biometric is recorded whole or not at all: a modality with no liveness result would
-    -- let an enrollment count a photograph of a face, which scores excellently.
+    -- A named biometric carries its quality score and its liveness result: a modality with no
+    -- liveness result would let an enrollment count a photograph of a face, which scores
+    -- excellently.
     CONSTRAINT biometric_recorded_whole CHECK (
         biometric_modality IS NULL
         OR (biometric_quality IS NOT NULL AND biometric_liveness_passed IS NOT NULL)
@@ -1822,9 +1823,9 @@ CREATE INDEX IF NOT EXISTS idx_enrollment_evidence_proofing
 -- who can vouch without limit is a credential factory. So the limits are here,
 -- under the application, where a direct INSERT meets them too.
 --
--- NOTHING HERE REACHES IdentityToken. A credential asserts an assurance LEVEL and
--- never the circumstances its holder was in when they got it. The authority keeps
--- the record; the holder carries a credential that looks like everybody else's.
+-- NOTHING HERE REACHES IdentityToken. A credential carries neither the enrollment's
+-- assurance level nor the circumstances its holder was in when they got it. The authority
+-- keeps the record; the holder carries a credential that looks like everybody else's.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS RefereeVouching (
     vouching_id             BIGSERIAL    PRIMARY KEY,

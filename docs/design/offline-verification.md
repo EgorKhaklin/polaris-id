@@ -32,8 +32,8 @@ verifies both. `status` reflects the token's status **at signing time**: a revok
 token is signed `REVOKED`, never a fresh `ACTIVE`.
 
 A holder fetches it from `POST /api/v1/status-assertion` (possession-authenticated:
-it presents the genuine credential signature). No bearer, no personal data, no
-record of who fetched it.
+it presents the genuine credential signature). No bearer and no personal data; a
+served request leaves no row in the database.
 
 ## What a verifier MUST check (offline)
 

@@ -35,7 +35,7 @@ same shape as the mass-revocation bound, for the same reason -- the answer to an
 might be coercion is to make one person unable to do it alone.
 
 AND THE CREDENTIAL DOES NOT SAY ANY OF THIS. `IdentityToken` gains no column, no flag and no
-reference to a vouching. A credential asserts an assurance LEVEL; it does not assert the
+reference to a vouching. A credential carries neither the enrollment's assurance level nor the
 circumstances its holder was in when they got it. The authority keeps the whole record, because
 a referee found to have vouched falsely makes every credential they touched a question that has
 to be answerable. The holder carries something that looks like everybody else's, because a

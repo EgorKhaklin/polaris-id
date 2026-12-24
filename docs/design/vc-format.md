@@ -60,9 +60,9 @@ SHA3-256 itself, and the check pins that too.
 ## Read-only, and derived
 
 Possession-authenticated like the status assertion, so a holder gets a credential about their
-own verification without being a registered relying party. No new trust semantics, no new
-mutation path, no record of who asked, and `no-store` because the document is about one
-credential.
+own verification without being a registered relying party. No new trust semantics and no new
+mutation path; a served request leaves no row in the database, and the response is `no-store`
+because the document is about one credential.
 
 ## Proven by
 
