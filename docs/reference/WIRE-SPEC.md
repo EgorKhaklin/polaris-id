@@ -159,7 +159,8 @@ presented with the credential passes the checks above at any verifier that trust
 issuer. The signed window bounds that replay. `max_window_seconds` is not a signed field, so
 a verifier takes no bound from it; it MAY refuse a window longer than its own maximum (2.2).
 The reference issuer's window is at most 3600 seconds by default
-(`POLARIS_STATUS_ASSERTION_TTL`). The assertion attests the credential's status, not who
+(`POLARIS_STATUS_ASSERTION_TTL`), and an `ACTIVE` assertion ends no later than 00:00Z after the
+credential's last valid day. The assertion attests the credential's status, not who
 presents it; a verifier that needs the presenter to hold the holder key bound to the
 credential requires a holder proof (3.15) over a `verifier_nonce` it issued.
 
@@ -392,10 +393,13 @@ checks the chain offline: issuer anchor -> binding -> holder key -> proof.
 Signed fields: format, token_value, holder_public_key_hex, holder_algorithm, bound_at, status, issued_at, expires_at, algorithm
 
 It says which holder public key belongs to which credential, from which instant, and whether
-that binding is `active` or `revoked`. A revoked binding is published rather than withdrawn,
-so a verifier sees that the holder has no usable key instead of inferring it from an absence.
-It is short-lived and window-bounded like a status assertion. The holder's private key never
-reaches the issuer.
+that binding is `active` or `revoked`. The issuer signs `active` only while the key is live and
+the credential is ACTIVE and not past its expiry date, and `revoked` otherwise. A revoked
+binding is published rather than withdrawn, so a verifier sees that the holder has no usable
+key instead of inferring it from an absence.
+It is short-lived and window-bounded like a status assertion, and an `active` one ends no later
+than 00:00Z after the credential's last valid day. The holder's private key never reaches the
+issuer.
 
 The FIRST binding, and the first after a revocation, is obtained by POSSESSION of the
 credential: trust on first use. Possession is also what every relying party that took a
@@ -418,7 +422,7 @@ Signed fields: format, token_value, context_id, verifier_nonce, issued_at, algor
 
 It says that the party presenting this credential, in this context, right now, holds the key
 the issuer bound to it. `verifier_nonce` is the value the relying party issued for this
-presentation, so a captured proof cannot be replayed to another verifier.
+presentation; a verifier that issued another value refuses the proof.
 
 A verifier MUST verify the binding's signature under its issuer anchors, MUST require the
 binding to be about the credential presented and signed by the same issuer key, MUST require
@@ -457,9 +461,9 @@ proves there. The issuer is never told which index was used.
 
 ### 3.17 `polaris-agent-grant/1`, `polaris-grant-revocation/1` and `polaris-agent-proof/1` (delegation)
 
-Three artifacts that let a person authorise an agent to act for them WITHOUT handing over
-the credential (P9.8). None is signed by the issuer, which is not in this loop and never
-learns a grant exists.
+Three artifacts that let a person authorize an agent for named actions without handing over
+the holder key. None is signed by the issuer, which is not in this loop and never learns a
+grant exists.
 
 `polaris-agent-grant/1` is signed by the HOLDER key.
 Signed fields: format, grant_id, agent_public_key_hex, agent_algorithm, actions, limits, context_id, issued_at, expires_at, algorithm
@@ -475,7 +479,9 @@ MUST NOT honour a grant whose `context_id` does not name that context, compared 
 
 A verifier MUST refuse a limit key it does not understand rather than ignoring it: a grant
 that says `max_transfers: 3` to a service that has never heard of `max_transfers` must not be
-treated as unlimited. The defined keys are `max_uses` and `max_amount`.
+treated as unlimited. Two keys are defined. `max_uses` is how many times the grant may be
+used. `max_amount` is the largest number one action may carry, in that action's own unit.
+Neither is a currency or a payment, and the service that acts compares both.
 
 `polaris-grant-revocation/1` is signed by the HOLDER key.
 Signed fields: format, grant_id, revoked_at, algorithm
@@ -493,8 +499,8 @@ the authority that issued their identity.
 Signed fields: format, grant_id, action, service_nonce, issued_at, algorithm
 
 Without it a grant is a bearer token and whoever copies it in transit becomes the agent. The
-proof names the action and the service's own nonce, so a captured proof replays neither to a
-second service nor to a second action at the first. A verifier MUST refuse a proof whose
+proof names the action and the nonce the service issued, so a copy is refused wherever another
+nonce was issued or another action is asked. A verifier MUST refuse a proof whose
 `issued_at` is not an instant, falls outside the grant's `[issued_at, expires_at)`, or is more
 than 60 seconds ahead of the verifier's clock.
 
@@ -514,7 +520,10 @@ holder binding (section 3.15), the holder's signature on the grant, the holder's
 any revocation, and the agent's signature on its proof. The grant's signing key MUST equal
 the binding's `holder_public_key_hex`. A link that was not supplied has not passed: a verifier
 MUST NOT report a chain usable without all five, nor one whose credential's issuer is outside
-the trust anchors it was given.
+the trust anchors it was given. The binding must be `active` and inside its window: one signed
+while the credential was ACTIVE counts until its `expires_at` (24 hours after `issued_at` by
+default, and no later than 00:00Z after the credential's last valid day), and one fetched after
+the credential has ended says `revoked`.
 
 What a service learns is bounded but not nothing. Under a plain holder binding it also sees
 the credential's `token_value`, so a verifier reports the correlation as `exposed`, exactly

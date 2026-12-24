@@ -3,8 +3,8 @@
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 """Generate the delegated agent-grant conformance vectors (P9.8).
 
-A person authorising an agent should not have to hand over their credential, and an outside
-implementation must be able to check the alternative. These vectors carry the three signed
+A person authorizes an agent for named actions without handing over the holder key, and an
+outside implementation must be able to check that. These vectors carry the three signed
 artifacts of that chain, each in a genuine form and in the exact broken form a service has to
 catch:
 

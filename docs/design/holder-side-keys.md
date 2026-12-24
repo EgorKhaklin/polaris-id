@@ -25,11 +25,11 @@ copy.
 that took a full presentation has seen what binding needs, so whoever binds first holds the
 key. A revocation reopens that window, because after it no key is live. The answer to a lost
 or taken key is the issuer's recovery path, which issues a new credential, not a rebinding of
-the old one. The database cannot read an ML-DSA signature, so the live key's consent is
-checked by the application. `uc_record_holder_key_event`, the register's only writer, sets
-each event's instant and refuses one out of order or on a credential that is not live; a
-compromised application can still rotate a live key, as it can sign any binding with the
-authority's key.
+the old one; the issuer's binding for a credential that has ended says `revoked`. The database
+cannot read an ML-DSA signature, so the live key's consent is checked by the application.
+`uc_record_holder_key_event`, the register's only writer, sets each event's instant and refuses
+one out of order or on a credential that is not live; a compromised application can still
+rotate a live key, as it can sign any binding with the authority's key.
 
 **The bound, and the constitutional note.** A key the holder controls is also a key the
 holder can be compelled to use. The holder proof's signed statement therefore does *not*
@@ -121,8 +121,8 @@ person can end their agent's authority without asking permission from, or being 
 the authority that issued their identity.
 
 **A grant is not a bearer token.** Without the agent's proof, whoever copies a grant in
-transit becomes the agent. The proof names the action and the service's own nonce, so a
-captured proof replays neither to a second service nor to a second action at the first.
+transit becomes the agent. The proof names the action and the nonce the service issued, so a
+copy is refused wherever another nonce was issued or another action is asked.
 
 **No reason field, ever.** A place to record *why* a grant ended is a place a coercer can
 demand be filled in or left empty, and either way it turns a revocation into a signal about

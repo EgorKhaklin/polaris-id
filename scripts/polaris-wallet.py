@@ -188,7 +188,7 @@ def cmd_present(args):
         with open(args.zk_proof) as f:
             presentation["zk_proof"] = json.load(f)
     # P9.1: prove possession of the HOLDER KEY, not only of the file. The proof names the
-    # verifier's own nonce, so it cannot be replayed to anyone else.
+    # verifier's nonce: a verifier that issued another value refuses it.
     if getattr(args, "holder_nonce", None):
         binding_path = os.path.join(wallet, "holder_binding.json")
         proof = _holder_proof(wallet, pack["token_value"], getattr(args, "context", None), args.holder_nonce)
@@ -378,7 +378,7 @@ def _holder_proof(wallet, token_value, context_id, verifier_nonce):
     return proof
 
 
-# --- P9.8 (v9.354): delegating to an agent, without handing over the credential ----------
+# --- P9.8 (v9.354): delegating to an agent, without handing over the holder key ----------
 
 _AGENT_KEY_FILE = "agent_key.json"
 
@@ -702,7 +702,7 @@ def main(argv=None):
     p.add_argument("--out", help="write the proof to a file instead of stdout")
     p.set_defaults(fn=cmd_prove_membership)
 
-    p = sub.add_parser("grant", help="authorise an agent to act for you, WITHOUT handing over your credential (P9.8)")
+    p = sub.add_parser("grant", help="authorize an agent for named actions without handing over the holder key (P9.8)")
     p.add_argument("--agent-key", required=True, help="the agent's PUBLIC key hex; it proves possession of the private half to act")
     p.add_argument("--agent-algorithm", default="ML-DSA-65", help="the agent key's algorithm")
     p.add_argument("--action", action="append", required=True,

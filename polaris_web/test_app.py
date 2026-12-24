@@ -14253,6 +14253,63 @@ class MultiProcessRateLimiterTests(_rl_unittest.TestCase):
             worker_a.reset('multi-proc-shared')
 
 
+class RedisFailureNamesNoKeyTests(UnauthenticatedTestCase):
+    """A failing Redis call denies the request and prints which kind of counter failed, never its
+    key. The rest of a key names a credential-hash prefix, a client IP or a relying party
+    (docs/design/auth-broker.md)."""
+
+    def _limiter_whose_redis_is_gone(self):
+        """A RedisRateLimiter whose server answered the constructor's ping and nothing since:
+        port 1 refuses the connection, so every call fails the way an outage fails."""
+        try:
+            import redis
+        except ImportError:
+            self.skipTest('the redis client is not installed here')
+        with patch.object(redis.Redis, 'ping', return_value=True):
+            return flask_app.security.RedisRateLimiter('redis://127.0.0.1:1/0', socket_timeout=1.0)
+
+    def test_the_error_line_names_the_kind_of_counter_and_nothing_after_the_colon(self):
+        import contextlib
+        import io
+        limiter = self._limiter_whose_redis_is_gone()
+        for key in ('auth:0123456789abcdef', 'holderbind:fedcba9876543210', 'login:203.0.113.7',
+                    'rptoken:shop-client-id', 'vci:1:2001:db8::7'):
+            with self.subTest(key):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertFalse(limiter.allow(key, 10, 60), 'a failing call denies')
+                kind, rest = key.split(':', 1)
+                self.assertIn(repr(kind), err.getvalue())
+                self.assertIn('failing closed', err.getvalue())
+                self.assertNotIn(rest, err.getvalue())
+
+    def test_a_holder_route_leaves_no_trace_of_the_credential_when_redis_fails(self):
+        """Over the routes: the per-address counter passes, Redis then fails, and the second
+        counter, the one keyed by the credential, is the one that prints."""
+        import contextlib
+        import io
+        gone = self._limiter_whose_redis_is_gone()
+
+        class FailsAfterTheAddressCounter:
+            name = 'redis'
+
+            @staticmethod
+            def allow(key, max_events, window_seconds):
+                return key.startswith('write:') or gone.allow(key, max_events, window_seconds)
+
+        for path, _limit, extra in F03_RateLimitingTests.HOLDER_ROUTES:
+            with self.subTest(path):
+                tv = 'NO-TRACE-%s' % path.rsplit('/', 1)[-1]
+                err = io.StringIO()
+                with patch.object(flask_app.security, 'rate_limiter', FailsAfterTheAddressCounter()), \
+                        contextlib.redirect_stderr(err):
+                    r = self.client.post(path, json=dict(extra, token_value=tv, signature_hex='00' * 32))
+                self.assertEqual(r.status_code, 429, r.get_data(as_text=True))
+                self.assertIn('Redis rate limiter error', err.getvalue(), 'control: the call failed')
+                self.assertNotIn(tv, err.getvalue())
+                self.assertNotIn(hashlib.sha3_256(tv.encode('utf-8')).hexdigest()[:16], err.getvalue())
+
+
 class RateLimiterSelectionTests(_rl_unittest.TestCase):
     """The auto-selector must pick a backend deterministically given env
     config. Run with the Polaris env scrubbed so we don't pick up the
@@ -20229,6 +20286,273 @@ class HolderKeyBindingTests(PolarisTestCase):
         got = self.client.post('/api/v1/holder-binding', json=body)
         self.assertEqual(got.status_code, 200)
         self.assertEqual(got.get_json()['holder_public_key_hex'], self.KEY)
+
+    def _end_credential(self, tid, how):
+        """End a credential the way the authority does: a revocation through uc8_revoke_token, a
+        status change the state machine admits, or the expiry date alone, which nothing turns
+        into a status."""
+        with self._new_conn() as conn, conn.cursor() as cur:
+            if how == 'REVOKED':
+                set_discretion_bound(cur, 1, 100)
+                cur.execute("CALL uc8_revoke_token(%s, 1, 'COMPROMISED', "
+                            "'https://crl.idtoken.gov/test/holder-binding.crl', NULL)", (tid,))
+            elif how == 'past its date':
+                cur.execute("UPDATE IdentityToken SET issued_date = now() - interval '30 days', "
+                            "activated_date = now() - interval '30 days', "
+                            "expiration_date = polaris_utc_date() - 1 WHERE token_id = %s", (tid,))
+            else:
+                cur.execute("UPDATE IdentityToken SET status = %s WHERE token_id = %s", (how, tid))
+            conn.commit()
+
+    def test_a_binding_says_revoked_when_its_credential_has_ended(self):
+        """A binding is `active` only while the key is live and the credential is ACTIVE and not
+        past its date. The answer still names the key, so a verifier sees which one stopped."""
+        for n, how in enumerate(('REVOKED', 'LOST', 'EXPIRED', 'DORMANT', 'past its date')):
+            with self.subTest(how):
+                flask_app.security.rate_limiter.reset()
+                tid, pack = self._issue_pack('HOLDER-KEY-ENDED-%d' % n)
+                body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
+                self.assertEqual(self.client.post('/api/v1/holder-key', json=dict(
+                    body, holder_public_key_hex=self.KEY)).status_code, 200)
+                before = self.client.post('/api/v1/holder-binding', json=body).get_json()
+                self.assertEqual((before['status'], before['holder_public_key_hex']), ('active', self.KEY),
+                                 'control: the credential is in force')
+                self._end_credential(tid, how)
+                r = self.client.post('/api/v1/holder-binding', json=body)
+                self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+                after = r.get_json()
+                self.assertEqual((after['status'], after['holder_public_key_hex']), ('revoked', self.KEY))
+
+    def test_a_credential_that_is_not_active_yet_binds_a_key_once_it_is(self):
+        """Before activation there is no binding to fetch and none can be made: 404 and 409. From
+        activation on the same credential binds a key and its binding is `active`."""
+        import psycopg2 as _pg
+        tv = 'HOLDER-KEY-RESERVE-1'
+        signature, key_hex = _deployment_signature(tv)
+        with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO Individual (legal_name, date_of_birth, jurisdiction) "
+                        "VALUES ('Key Holder To Be', '1990-01-15', 'US-OH') RETURNING individual_id")
+            iid = cur.fetchone()['individual_id']
+            cur.execute("INSERT INTO IdentityToken (token_value, physical_serial, hardware_model, "
+                        "biometric_binding_type, individual_id, issuing_agency_id, algorithm_id, status, "
+                        "expiration_date) VALUES (%s, %s, 'TitanQ-3', 'IRIS', %s, 1, 1, 'RESERVE', "
+                        "polaris_utc_date() + 365) RETURNING token_id", (tv, 'SN-' + tv, iid))
+            tid = cur.fetchone()['token_id']
+            cur.execute("INSERT INTO TokenSignature (token_id, algorithm_id, signature_bytes, "
+                        "signing_public_key_hex) VALUES (%s, 1, %s, %s)",
+                        (tid, _pg.Binary(signature), key_hex))
+            conn.commit()
+        body = {'token_value': tv, 'signature_hex': signature.hex()}
+        bind = dict(body, holder_public_key_hex=self.KEY)
+        self.assertEqual(self.client.post('/api/v1/status-assertion', json=body).get_json()['status'],
+                         'RESERVE', 'control: a genuine credential that is not active yet')
+        r = self.client.post('/api/v1/holder-binding', json=body)
+        self.assertEqual((r.status_code, r.get_json()['error']), (404, 'no_holder_key'))
+        r = self.client.post('/api/v1/holder-key', json=bind)
+        self.assertEqual((r.status_code, r.get_json()['error']), (409, 'not_active'))
+        with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE IdentityToken SET status = 'ACTIVE', activated_date = CURRENT_TIMESTAMP "
+                        "WHERE token_id = %s", (tid,))
+            conn.commit()
+        r = self.client.post('/api/v1/holder-key', json=bind)
+        self.assertEqual((r.status_code, r.get_json().get('status')), (200, 'active'))
+        self.assertEqual(self.client.post('/api/v1/holder-binding', json=body).get_json()['status'], 'active')
+
+    def test_a_binding_is_never_cached(self):
+        """A binding names one credential, so both routes that hand one out answer no-store. Asked
+        as a holder asks, with no session: a signed-in operator's every page is no-store."""
+        _tid, pack = self._issue_pack('HOLDER-KEY-NO-STORE-1')
+        body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
+        holder = flask_app.app.test_client()
+        for path, extra in (('/api/v1/holder-key', {'holder_public_key_hex': self.KEY}),
+                            ('/api/v1/holder-binding', {})):
+            r = holder.post(path, json=dict(body, **extra))
+            self.assertEqual((r.status_code, r.get_json()['format']), (200, 'polaris-holder-binding/1'), path)
+            self.assertEqual(r.headers.get('Cache-Control'), 'no-store', path)
+
+    def test_the_packaged_verifier_refuses_an_agent_chain_when_the_credential_has_ended(self):
+        """The whole chain of WIRE-SPEC 3.17 with real ML-DSA-65, over the real route: usable
+        while the credential is in force, refused with the binding fetched after it has ended. A
+        binding handed out before the end counts until its window ends, and not after."""
+        import importlib.util
+        import oqs
+        import rp_api
+        if not pqc_signing.is_enabled():
+            self.skipTest('the issuer signs with the development placeholder here')
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            'packages', 'polaris-verify', 'polaris_verify_cli', 'verifier.py')
+        spec = importlib.util.spec_from_file_location('_holder_binding_verifier', path)
+        V = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(V)
+
+        def signed(canonical, artifact, key):
+            with oqs.Signature('ML-DSA-65', key[1]) as s:
+                signature = s.sign(hashlib.sha3_256(canonical(artifact)).digest())
+            return dict(artifact, signature_hex=signature.hex(), public_key_hex=key[0])
+
+        holder, agent = self._real_keypair(), self._real_keypair()
+        for n, how in enumerate(('REVOKED', 'LOST', 'past its date')):
+            with self.subTest(how):
+                flask_app.security.rate_limiter.reset()
+                tid, pack = self._issue_pack('HOLDER-KEY-CHAIN-%d' % n)
+                body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
+                self.assertEqual(self.client.post('/api/v1/holder-key', json=dict(
+                    body, holder_public_key_hex=holder[0])).status_code, 200)
+                before = self.client.post('/api/v1/holder-binding', json=body).get_json()
+                now = datetime.now(timezone.utc).replace(microsecond=0)
+                grant = signed(V._agent_grant_canonical, {
+                    'format': 'polaris-agent-grant/1', 'grant_id': 'grant-%d' % n,
+                    'agent_public_key_hex': agent[0], 'agent_algorithm': 'ML-DSA-65',
+                    'actions': ['read:status'], 'limits': {}, 'context_id': 1,
+                    'issued_at': (now - timedelta(seconds=1)).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                    'expires_at': (now + timedelta(days=30)).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                    'algorithm': 'ML-DSA-65'}, holder)
+                proof = signed(V._agent_proof_canonical, {
+                    'format': 'polaris-agent-proof/1', 'grant_id': 'grant-%d' % n,
+                    'action': 'read:status', 'service_nonce': 'nonce-%d' % n,
+                    'issued_at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'algorithm': 'ML-DSA-65'}, agent)
+
+                def decide(binding, at):
+                    return V.verify_agent_grant(
+                        grant, binding=binding, credential=pack, now=at, requested_action='read:status',
+                        agent_proof=proof, expected_nonce='nonce-%d' % n, expected_context=1,
+                        anchor_keys=[pack['public_key_hex']])
+
+                v = decide(before, now)
+                self.assertTrue(v['usable'], 'control: the chain is good: %s' % v['note'])
+                self._end_credential(tid, how)
+                after = self.client.post('/api/v1/holder-binding', json=body).get_json()
+                checked = V.verify_holder_binding(after, credential=pack, now=now)
+                self.assertEqual((checked['binding_authentic'], checked['status']), (True, 'revoked'),
+                                 'the issuer signed the word revoked')
+                v = decide(after, now)
+                self.assertEqual((v['usable'], v['principal_bound']), (False, False), v['note'])
+                self.assertTrue(v['grant_authentic'] and v['credential_authentic'] and v['agent_proved'],
+                                'the binding is the one link that fails')
+                self.assertTrue(decide(before, now)['usable'], 'inside its window')
+                late = now + timedelta(seconds=rp_api._HOLDER_BINDING_TTL + 60)
+                v = decide(before, late)
+                self.assertEqual((v['fresh'], v['usable']), (True, False),
+                                 'the grant is still in force and the binding is past its window')
+
+
+class FourSignedStatementsEndWithTheLastDayTests(PolarisTestCase):
+    """Four signed statements carry a credential's state: the status assertion, the holder
+    binding, the mdoc and the verifiable credential. Each ends by its own window, and while the
+    state is ACTIVE no later than 00:00Z after the credential's last valid day."""
+
+    KEY = 'ab' * 40
+    TTLS = {'assertion': '_STATUS_ASSERTION_TTL', 'binding': '_HOLDER_BINDING_TTL',
+            'mdoc': '_MDOC_TTL', 'vc': '_VC_TTL'}
+
+    _new_conn = HolderKeyBindingTests._new_conn
+    _issue_pack = HolderKeyBindingTests._issue_pack
+
+    def _credential(self, token_value, last_day):
+        """An ACTIVE credential with a bound holder key, whose last valid day is LAST_DAY."""
+        flask_app.security.rate_limiter.reset()
+        tid, pack = self._issue_pack(token_value)
+        body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
+        self.assertEqual(self.client.post('/api/v1/holder-key', json=dict(
+            body, holder_public_key_hex=self.KEY)).status_code, 200)
+        with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE IdentityToken SET issued_date = now() - interval '30 days', "
+                        "activated_date = now() - interval '30 days', expiration_date = %s "
+                        "WHERE token_id = %s", (last_day, tid))
+            conn.commit()
+        return pack, body
+
+    def _statements(self, body):
+        """{name: (state, from, until)}, each read out of the signed bytes, and the two
+        `expires_at` beside a document held to what the document says."""
+        import cbor2
+        post = lambda path: self.client.post(path, json=body).get_json()  # noqa: E731
+        assertion, binding = post('/api/v1/status-assertion'), post('/api/v1/holder-binding')
+        mdoc, vc = post('/api/v1/mdoc'), post('/api/v1/verifiable-credential')
+        issuer_signed = cbor2.loads(bytes.fromhex(mdoc['document_hex']))['issuerSigned']
+        validity = cbor2.loads(cbor2.loads(issuer_signed['issuerAuth'][2]).value)['validityInfo']
+        elements = [cbor2.loads(item.value) for items in issuer_signed['nameSpaces'].values() for item in items]
+        state = [e['elementValue'] for e in elements if e['elementIdentifier'] == 'credential_status']
+        document = vc['verifiable_credential']
+        self.assertEqual(mdoc['expires_at'], validity['validUntil'])
+        self.assertEqual(vc['expires_at'], document['validUntil'])
+        return {
+            'assertion': (assertion['status'], assertion['issued_at'], assertion['expires_at']),
+            'binding': (binding['status'], binding['issued_at'], binding['expires_at']),
+            'mdoc': (state[0], validity['validFrom'], validity['validUntil']),
+            'vc': (document['credentialSubject']['credentialStatus'], document['validFrom'],
+                   document['validUntil']),
+        }, binding
+
+    @staticmethod
+    def _after(instant, seconds):
+        start = datetime.fromisoformat(instant.replace('Z', '+00:00'))
+        return (start + timedelta(seconds=seconds)).isoformat().replace('+00:00', 'Z')
+
+    def test_on_the_last_valid_day_each_ends_at_its_end(self):
+        """The windows are ten days here, so the end of the day shows at any hour. Under the
+        real signer the packaged verifier takes the binding until 00:00Z and not from then on."""
+        import importlib.util
+        import rp_api
+        today = datetime.now(timezone.utc).date()
+        end_of_day = '%sT00:00:00Z' % (today + timedelta(days=1))
+        pack, body = self._credential('LAST-DAY-TODAY-1', today)
+        with patch.multiple(rp_api, **{ttl: 10 * 86400 for ttl in self.TTLS.values()}):
+            statements, binding = self._statements(body)
+        for name, (state, _start, until) in statements.items():
+            with self.subTest(name):
+                self.assertEqual(state, 'active' if name == 'binding' else 'ACTIVE',
+                                 'control: valid through its last day')
+                self.assertEqual(until, end_of_day)
+        if pqc_signing.is_enabled():
+            path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                'packages', 'polaris-verify', 'polaris_verify_cli', 'verifier.py')
+            spec = importlib.util.spec_from_file_location('_last_day_verifier', path)
+            V = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(V)
+            end = datetime.fromisoformat(end_of_day.replace('Z', '+00:00'))
+            for at, fresh in ((end - timedelta(seconds=1), True), (end, False)):
+                v = V.verify_holder_binding(binding, credential=pack, now=at)
+                self.assertEqual((v['binding_authentic'], v['fresh']), (True, fresh), v['note'])
+
+    def test_otherwise_each_runs_its_full_window(self):
+        """A last day far away, the last date there is, no last day at all, and a credential
+        already past its day, whose statements say so and are not cut short."""
+        import datetime as _dt
+        import rp_api
+        today = datetime.now(timezone.utc).date()
+        for n, (last_day, state) in enumerate(((today + timedelta(days=365), 'ACTIVE'),
+                                               (_dt.date.max, 'ACTIVE'), (None, 'ACTIVE'),
+                                               (today - timedelta(days=1), 'EXPIRED'))):
+            _pack, body = self._credential('LAST-DAY-FAR-%d' % n, last_day)
+            statements, _binding = self._statements(body)
+            for name, (said, start, until) in statements.items():
+                with self.subTest(name, last_day=str(last_day)):
+                    self.assertEqual(said, state if name != 'binding'
+                                     else 'active' if state == 'ACTIVE' else 'revoked')
+                    self.assertEqual(until, self._after(start, getattr(rp_api, self.TTLS[name])))
+
+    def test_each_reads_the_state_once_and_after_its_own_instant(self):
+        """A request that crosses 00:00Z signs one state, and an ACTIVE one has a window: the
+        state is read once, after the instant the statement is issued at. The read is slowed by
+        more than a second, so an instant taken after it would show."""
+        import time
+        import rp_api
+        _pack, body = self._credential('LAST-DAY-ORDER-1', datetime.now(timezone.utc).date() + timedelta(days=30))
+        ask, reads = rp_api._effective_status, []
+
+        def slowly(row):
+            reads.append(datetime.now(timezone.utc))
+            status = ask(row)
+            time.sleep(1.1)
+            return status
+
+        with patch.object(rp_api, '_effective_status', slowly):
+            statements, _binding = self._statements(body)
+        self.assertEqual(len(reads), len(statements), 'one read for each statement')
+        for read, (name, (_state, start, _until)) in zip(reads, statements.items()):
+            with self.subTest(name):
+                self.assertLessEqual(datetime.fromisoformat(start.replace('Z', '+00:00')), read)
 
 
 class OfflineStatusAssertionTests(PolarisTestCase):
