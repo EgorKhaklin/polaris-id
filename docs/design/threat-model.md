@@ -499,14 +499,15 @@ same-major restore into a try.sh stack changed 86 of `polaris_app`'s
 privileges, and reported success.
 
 **Affected:** `scripts/polaris-restore.sh` into an initialised database
-(`--target=docker-stack`, or a host database `setup.sh` set up), and the
+(`--target=docker-stack`, or a host database the schema is loaded in), and the
 single-table reload DR.md section 4.2 once documented.
 
 **Controls:**
 - The restore sets the target's schema default privileges aside before
   `pg_restore`, so the dump's grants and default privileges land as they
   were; database-wide default privileges are refused before anything is
-  restored
+  restored, except those `polaris_app` set for the objects it creates
+  itself, which are put back to PostgreSQL's built-in default
 - Afterwards every table, column, routine and sequence the dump holds,
   the public schema and the default privileges must carry the ACLs the
   same dump gives a new database, and every object the dump lists must

@@ -13,8 +13,10 @@
 #   2. Refuses to overwrite an existing account (idempotency)
 #   3. Reads the password from stdin or --password-file (never argv)
 #   4. Computes the werkzeug scrypt hash (matches security.py:hash_password)
+#      and refuses an answer that is not exactly one such hash
 #   5. INSERTs into AppUser with the hash + role + is_active=TRUE
 #   6. Writes an ACCOUNT_CREATED entry to AuthAuditLog
+#   7. Reads the account back (role, active, the hash it computed) before it says "created"
 #
 # Usage:
 #   ./scripts/polaris-create-operator.sh --username NAME --role ROLE [options]
@@ -75,7 +77,7 @@ while [[ $# -gt 0 ]]; do
         --target=docker-stack) USE_DOCKER_STACK=1 ;;
         --dry-run)          DRY_RUN=1 ;;
         --help|-h)
-            sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'
             exit "${EXIT_USAGE}"
             ;;
         *) echo "warn: unknown arg $1" >&2 ;;
@@ -215,25 +217,27 @@ if [[ -z "${HASH}" ]]; then
     echo "error: hash computation failed" >&2
     exit "${EXIT_DB}"
 fi
+# The hash comes from another program (the app container's, under --target=docker-stack), so it is
+# data: exactly one scrypt hash as werkzeug writes it, from its first character to its last, or
+# nothing is created; and never one that costs less to guess than werkzeug's own (N 32768, r 8).
+# LC_ALL=C: the ranges are ASCII's, whatever the operator's locale.
+SCRYPT_HASH_RE='^scrypt:([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):[1-9][0-9]{0,8}[$][A-Za-z0-9]{16,64}[$][0-9a-f]{128}$'
+is_scrypt_hash() { local LC_ALL=C; [[ "$1" =~ ${SCRYPT_HASH_RE} ]] && (( BASH_REMATCH[1] >= 32768 && BASH_REMATCH[2] >= 8 )); }
+if ! is_scrypt_hash "${HASH}"; then
+    echo "error: the hash step did not answer with one scrypt hash (${#HASH} characters came back); no account was created" >&2
+    exit "${EXIT_DB}"
+fi
 unset PASSWORD PASSWORD_CONFIRM POLARIS_PASSWORD
 
-# INSERT into AppUser + AuthAuditLog in one transaction.
-# Use a temp file to avoid shell-escaping the hash (it contains $).
-SQL_TMP=$(mktemp)
-trap 'rm -f "${SQL_TMP}"' EXIT
 # v8.97 / Position B: new admin accounts get a 30-day WebAuthn
 # enrollment deadline (architect's §IV.4 recommendation). Operator and
 # auditor roles get NULL (per §IV.1: operator optional, auditor exempt).
 # A deployment that wants to enforce MFA on operators too can flip this
 # below to apply to the operator role as well, or set
 # webauthn_required_after manually post-create.
-# WEBAUTHN_DEADLINE_SQL is a SQL *expression* and must only ever be spliced
-# where an expression is expected. It contains single quotes ('30 days'), so
-# interpolating it into the quoted audit-detail literal below terminated that
-# literal early and made the whole statement a syntax error. The effect was that
-# `--role admin` could never create an account: the AppUser INSERT succeeded,
-# the AuthAuditLog INSERT failed, and the transaction rolled back. Keep a
-# quote-free human description for the audit text.
+# WEBAUTHN_DEADLINE_SQL is a SQL *expression*, one of the two constants written here, and
+# the only variable the statement below takes unquoted (:deadline). The audit text has its
+# own description.
 if [[ "${ROLE}" == "admin" ]]; then
     WEBAUTHN_DEADLINE_SQL="now() + interval '30 days'"
     WEBAUTHN_DEADLINE_DESC="now+30days"
@@ -241,23 +245,6 @@ else
     WEBAUTHN_DEADLINE_SQL="NULL"
     WEBAUTHN_DEADLINE_DESC="none"
 fi
-
-cat > "${SQL_TMP}" <<SQL
-BEGIN;
--- v9.443: creating an account is refused without a stated reason. Declared in the
--- same transaction as the INSERT so it reaches trg_app_user_audited.
-SELECT set_config('polaris.actor', \$polaris\$${BY_USER}\$polaris\$, true),
-       set_config('polaris.justification', \$polaris\$${REASON}\$polaris\$, true);
-INSERT INTO AppUser (username, password_hash, role, is_active, webauthn_required_after)
-VALUES ('${USERNAME}', \$polaris\$${HASH}\$polaris\$, '${ROLE}', TRUE, ${WEBAUTHN_DEADLINE_SQL});
-INSERT INTO AuthAuditLog (event_type, username, detail)
-VALUES (
-    'ACCOUNT_CREATED',
-    '${USERNAME}',
-    'role=${ROLE} created_by=polaris-create-operator.sh webauthn_deadline=${WEBAUTHN_DEADLINE_DESC}'
-);
-COMMIT;
-SQL
 
 # Execute ONCE, capturing output; then judge by the OUTCOME, not by the exit
 # status or by scraping psql's chatter.
@@ -281,12 +268,41 @@ SQL
 # The SQL goes to psql on stdin, not as -f: under --target=docker-stack psql runs INSIDE the
 # postgres container, where the host's temp file does not exist ("No such file or
 # directory"), so that mode could never create an account (found 2026-09-30, strategy 006).
-INSERT_OUT=$(run_psql -v ON_ERROR_STOP=1 < "${SQL_TMP}" 2>&1) || true
+#
+# The values travel as psql variables and are quoted by psql (:'name'), never spliced into SQL.
+# v9.443: creating an account is refused without a stated reason; it is declared in the same
+# transaction as the INSERT so it reaches trg_app_user_audited.
+INSERT_OUT=$(run_psql -v ON_ERROR_STOP=1 -v username="${USERNAME}" -v role="${ROLE}" -v hash="${HASH}" \
+        -v actor="${BY_USER}" -v reason="${REASON}" -v deadline="${WEBAUTHN_DEADLINE_SQL}" \
+        -v detail="role=${ROLE} created_by=polaris-create-operator.sh webauthn_deadline=${WEBAUTHN_DEADLINE_DESC}" \
+        2>&1 <<'SQL'
+BEGIN;
+SELECT set_config('polaris.actor', :'actor', true),
+       set_config('polaris.justification', :'reason', true);
+INSERT INTO AppUser (username, password_hash, role, is_active, webauthn_required_after)
+VALUES (:'username', :'hash', :'role', TRUE, :deadline);
+INSERT INTO AuthAuditLog (event_type, username, detail)
+VALUES ('ACCOUNT_CREATED', :'username', :'detail');
+COMMIT;
+SQL
+) || true
 
-CREATED=$(run_psql -c "SELECT 1 FROM AppUser WHERE username='${USERNAME}'" 2>/dev/null | tr -d '[:space:]')
-if [[ "${CREATED}" != "1" ]]; then
+# What the database now holds, not what was sent: the account under this name, with the role that
+# was asked for, active, and the hash computed above.
+READ_BACK=$(run_psql -v ON_ERROR_STOP=1 -v username="${USERNAME}" -v role="${ROLE}" -v hash="${HASH}" 2>/dev/null <<'SQL'
+SELECT 'account=' || (role = :'role' AND is_active AND password_hash = :'hash')::text
+  FROM AppUser WHERE username = :'username';
+SQL
+) || READ_BACK=""
+if [[ -z "${READ_BACK}" ]]; then
     echo "error: database insert failed:" >&2
     echo "${INSERT_OUT}" >&2
+    exit "${EXIT_DB}"
+fi
+if [[ "${READ_BACK}" != "account=true" ]]; then
+    echo "error: an account '${USERNAME}' is in the database, but not the one asked for (role '${ROLE}'," >&2
+    echo "       active, with the password given here). Look at it before anyone signs in with it:" >&2
+    echo "       SELECT user_id, role, is_active, created_at FROM AppUser WHERE username = '${USERNAME}';" >&2
     exit "${EXIT_DB}"
 fi
 

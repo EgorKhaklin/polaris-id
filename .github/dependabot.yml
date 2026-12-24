@@ -379,6 +379,10 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "prom/blackbox-exporter"
         update-types: ["version-update:semver-major"]
+      # deploy/observability/tempo.yml is written for Tempo 2: version 3 has no `compactor`
+      # block, where the file sets trace retention. A move to 3 changes that file with the pin.
+      - dependency-name: "grafana/tempo"
+        update-types: ["version-update:semver-major"]
     groups:
       docker-compose-polaris_web-all:
         patterns:

@@ -41,9 +41,9 @@ references a metric the app does not emit.
 |---|---|---|---|
 | `polaris_requests_total` | counter | `route`, `method`, `status` | `polaris_web/app.py` (`_metrics_after_request`) |
 | `polaris_request_latency_seconds` | histogram | `route` | `polaris_web/app.py` (`_metrics_after_request`) |
-| `polaris_db_query_latency_seconds` | histogram | (none) | `polaris_web/app.py` (`/api/health` DB probe) |
+| `polaris_db_query_latency_seconds` | histogram | (none) | `polaris_web/status_routes.py` (`_health_check_database`, the probe behind `/api/health` and the operator dashboard) |
 | `polaris_app_info` | gauge (always 1) | `version` | `polaris_web/app.py` (refreshed at scrape) |
-| `polaris_agency_events_total` | counter | `kind`, `agency_id` | `polaris_web/app.py` (the issue, revoke, and verify routes; v9.190). Not an SLI: the velocity alerts compare each agency against its own baseline |
+| `polaris_agency_events_total` | counter | `kind`, `agency_id` | `polaris_web/use_case_routes.py` (issue, revoke) and `polaris_web/verification_routes.py` (verify). Not an SLI: the velocity alerts compare each agency against its own baseline |
 | `polaris_quota_refusals_total` | counter | `kind`, `agency_id` | `polaris_web/app.py` (a quota refusal answered as 429; v9.190). Not an SLI: a refusal is the control working |
 | `up{job="polaris"}` | gauge | Prometheus built-in | the scrape itself |
 
@@ -131,11 +131,16 @@ histogram_quantile(0.99,
   sum(rate(polaris_db_query_latency_seconds_bucket[30d])) by (le))
 ```
 
-`polaris_db_query_latency_seconds` is recorded only from the `/api/health` DB
-probe, so this SLO measures **database reachability and responsiveness as the
-health check sees it**, not the latency of every application query. It is a
-saturation signal: a p99 climbing toward 5s means the database is slow or
-saturated before most user-facing flows have failed outright.
+`polaris_db_query_latency_seconds` is recorded only by the health check's DB
+probe, one sample each time the database answers it, so this SLO measures
+**database reachability and responsiveness as the health check sees it**, not
+the latency of every application query. The probe runs on each request for
+`/api/health` or the operator dashboard: point an uptime monitor at
+`/api/health` (from the stack's network, or from an address in
+`POLARIS_METRICS_ALLOW`) to give the series, and `PolarisHighDBLatency` with it,
+steady data. It is a saturation signal: a p99 climbing toward 5s means the
+database is slow or saturated before most user-facing flows have failed
+outright.
 
 **Target:** p99 < 5s. This is the same boundary `PolarisHighDBLatency` alerts
 on (SEV-2, `for: 5m`) and the same threshold `docs/operator/DR.md` maps to
@@ -215,7 +220,7 @@ dashboard panel, not an action.
 ## 7. Cross-references
 
 - [`../../deploy/observability/README.md`](../../deploy/observability/README.md): the shipped Prometheus scrape config + alert rules these SLOs are observed through (operator wires the backend).
-- [`../../deploy/observability/polaris-alerts.yml`](../../deploy/observability/polaris-alerts.yml): the alert rules (ten as of v9.190: six service alerts plus the four per-agency velocity and quota alerts); the SLO thresholds match the service alert thresholds (long window vs. alert window).
+- [`../../deploy/observability/polaris-alerts.yml`](../../deploy/observability/polaris-alerts.yml): the alert rules; the SLO thresholds match the service alert thresholds (long window vs. alert window).
 - [`../../deploy/observability/polaris-slo.yml`](../../deploy/observability/polaris-slo.yml): the SLI and error-budget recording rules (v9.241), tested with the alerts.
 - [`RUNBOOKS.md`](RUNBOOKS.md): what to do when an alert fires (one section per alert).
 - [`DR.md`](DR.md): the SEV ladder the alert severities map to.

@@ -117,7 +117,7 @@ def _module_path_constants():
     worth resolving rather than annotating.
 
     2026-09-20: requiring a separator was the same limitation one level down. A file at the
-    repository root has none, so `_LAUNCHER_REL = "polaris_mac_launch.sh"` resolved to
+    repository root has none, so `_LAUNCHER_REL` (now "polaris.sh") resolved to
     nothing and the four checks reading through it were reported as having nothing to
     mutate while carrying a dozen needles between them. A name is taken now if it holds a
     separator OR names a file that exists, which is the question actually being asked.
@@ -127,6 +127,7 @@ def _module_path_constants():
         tree = ast.parse((ROOT / "polaris_checks" / "checks.py").read_text(errors="replace"))
     except Exception:
         return out
+    at_root = {p.name for p in ROOT.iterdir() if p.is_file()}   # looked up, not opened: a constant can be a sentence
     for node in tree.body:
         if not isinstance(node, ast.Assign) or len(node.targets) != 1:
             continue
@@ -134,12 +135,21 @@ def _module_path_constants():
         if isinstance(target, ast.Name) and isinstance(node.value, ast.Constant) \
                 and isinstance(node.value.value, str):
             value = node.value.value
-            if "/" in value or (value and (ROOT / value).is_file()):
+            if "/" in value or value in at_root:
                 out[target.id] = value
     return out
 
 
 _PATH_CONSTANTS = None
+
+
+def _names_a_file(text):
+    """Whether TEXT, a constant of the check layer, is the path of a file here. A constant can be a
+    sentence or a query, and for one longer than a file name the system answers with an error."""
+    try:
+        return (ROOT / text).is_file()
+    except (OSError, ValueError):
+        return False
 
 
 def _package_modules(rel_dir):
@@ -202,7 +212,7 @@ def _module_path_tuples():
             continue
         paths = [e.value for e in node.value.elts
                  if isinstance(e, ast.Constant) and isinstance(e.value, str)
-                 and (ROOT / e.value).is_file()]
+                 and _names_a_file(e.value)]
         if paths:
             out[target.id] = paths
     return out
@@ -226,7 +236,7 @@ def _loop_bound_paths(fn):
             if isinstance(n, ast.Name) and n.id in _PATH_TUPLES:
                 paths.extend(_PATH_TUPLES[n.id])
             elif isinstance(n, ast.Constant) and isinstance(n.value, str) \
-                    and (ROOT / n.value).is_file():
+                    and _names_a_file(n.value):
                 paths.append(n.value)
         if paths:
             out.setdefault(node.target.id, []).extend(paths)

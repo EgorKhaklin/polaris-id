@@ -256,7 +256,9 @@ docker run --rm -v "$PG_VOLUME":/data -v "$(pwd)":/snap busybox \
 #    drill runs the same command without --type=time, and
 #    scripts/polaris-pitr-drill.sh runs it with --type=time and checks that
 #    exactly what was committed by the target came back.
-TARGET_TIME="2026-05-14 03:14:00 UTC"
+#    Write the time with its offset, as here (+00 is UTC): step 6 reads the same
+#    text and refuses a zone's name.
+TARGET_TIME="2026-05-14 03:14:00+00"
 $COMPOSE stop postgres
 $COMPOSE run --rm --no-deps --user postgres postgres sh -c \
     "rm -rf /var/lib/postgresql/data/* && \
@@ -920,7 +922,7 @@ The section 8.4 template is the structure. Reviewers check:
   volume encryption.
 - [`KUBERNETES.md`](KUBERNETES.md): the same pgBackRest credential fragment
   delivered as a Secret.
-- [`ROADMAP.md`](../../ROADMAP.md): the deployment-scale work.
+- [`ROADMAP.md`](../../ROADMAP.md): what is built.
 - [`docs/design/threat-model.md`](../design/threat-model.md): the STRIDE
   threat model these procedures answer.
 - Scripts: [`polaris-dr-drill.sh`](../../scripts/polaris-dr-drill.sh),
@@ -935,7 +937,7 @@ The section 8.4 template is the structure. Reviewers check:
   [`polaris-rotate-secret.sh`](../../scripts/polaris-rotate-secret.sh).
   For a read-only health read of a running deployment, `GET /api/health`
   at the app's own address reports structured per-component status; on a development checkout,
-  `./polaris_mac_launch.sh doctor` inspects the local stack.
+  `./polaris.sh logs` shows what the local stack writes.
 - [`polaris_web/docker-compose.prod.yml`](../../polaris_web/docker-compose.prod.yml):
   the production stack, including the `pg_data` and `pgbackrest_repo` volumes.
 

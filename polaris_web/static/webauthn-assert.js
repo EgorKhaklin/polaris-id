@@ -45,11 +45,11 @@
     function beginCeremony() {
         clearError();
         if (!window.PublicKeyCredential) {
-            setError('WebAuthn is not supported in this browser.');
+            setError('This browser cannot use a security key.');
             return;
         }
         btn.disabled = true;
-        setStatus('Requesting challenge from server…');
+        setStatus('Getting ready…');
 
         fetch('/auth/webauthn/assert/begin', {
             method: 'POST',
@@ -59,10 +59,10 @@
             if (!r.ok) { throw new Error('server refused challenge (HTTP ' + r.status + ')'); }
             return r.json();
         }).then(function (options) {
-            setStatus('Touch your security key or use your platform authenticator…');
+            setStatus('Touch your key, or confirm on this device.');
             return runGet(options);
         }).then(function (assertion) {
-            setStatus('Verifying assertion…');
+            setStatus('Checking your key…');
             return fetch('/auth/webauthn/assert/finish', {
                 method: 'POST',
                 credentials: 'same-origin',
@@ -78,15 +78,15 @@
             if (!res.ok || !res.body || res.body.error) {
                 setError('Verification failed: ' + (res.body && res.body.error ? res.body.error : 'unknown error'));
                 btn.disabled = false;
-                setStatus('Press the button to retry.');
+                setStatus('Press the button to try again.');
                 return;
             }
-            setStatus('Verified. Redirecting…');
+            setStatus('Your key is right. Opening the console…');
             window.location.assign(res.body.redirect || '/dashboard');
         }).catch(function (e) {
             setError(String(e && e.message ? e.message : e));
             btn.disabled = false;
-            setStatus('Press the button to retry.');
+            setStatus('Press the button to try again.');
         });
     }
 

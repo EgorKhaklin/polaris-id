@@ -1,132 +1,107 @@
+{# The keys of the person signed in (docs/design/webauthn.md). Registering one is the browser's own
+   ceremony, run by webauthn-register.js. CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}WebAuthn Settings{% endblock %}
+{% block title %}Security keys{% endblock %}
 {% block content %}
+{% import "_ui.html" as ui with context %}
+{{ ui.page_head('Security keys',
+                lede='A small key you touch, or the lock of this computer, asked for after your password. With one registered, a stolen password alone does not open your account.') }}
 
-<section class="page-section">
-    <h1 class="page-title">WebAuthn / Hardware Security Keys</h1>
-
-    {% if deadline_days is not none %}
-        {% if deadline_days < 0 %}
-            <div class="callout callout-error">
-                <strong>Enrollment deadline passed.</strong>
-                Enroll a credential here before you log out.
-                {% if current_role == 'admin' %}
-                Without one, your next login needs a second admin or a
-                printed recovery code.
-                {% else %}
-                Without one, your next login needs a new deadline, which an
-                admin sets.
-                {% endif %}
-            </div>
-        {% elif deadline_days <= 7 %}
-            <div class="callout callout-warning">
-                <strong>{{ deadline_days }} day(s) remaining</strong>
-                to enroll a WebAuthn credential. After the deadline, login
-                requires an enrolled credential.
-                {% if current_role == 'admin' %}
-                Without one, a second admin or a printed recovery code is the
-                way back.
-                {% else %}
-                Without one, an admin has to set a new deadline.
-                {% endif %}
-            </div>
+{% if deadline_days is not none %}
+    {% if deadline_days < 0 %}
+    <div class="callout callout-danger" role="alert">{{ ui.icon('circle-x') }}<p><strong>The day to register a key has passed.</strong>
+        Register one here before you sign out.
+        {% if current_role == 'admin' %}
+        Without one, your next sign-in needs a second admin or a printed recovery code.
         {% else %}
-            <div class="callout callout-info">
-                Enrollment deadline:
-                <strong>{{ deadline_days }} day(s)</strong> from now.
-                Enroll a security key or platform authenticator below to
-                satisfy the requirement.
-            </div>
-        {% endif %}
-    {% endif %}
-
-    <h2 class="section-heading">Enrolled credentials</h2>
-
-    {% if credentials %}
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th>Label</th>
-                    <th>Algorithm</th>
-                    <th>Transports</th>
-                    <th>Credential</th>
-                    <th>Enrolled</th>
-                    <th>Last used</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for c in credentials %}
-                    <tr>
-                        <td>{{ c.device_label or '(unnamed)' }}</td>
-                        <td>{{ c.algorithm }}</td>
-                        <td>{{ c.transports or absent }}</td>
-                        <td><code>{{ (c.credential_id[:16]) }}…</code></td>
-                        <td>{{ c.enrolled_at.strftime('%Y-%m-%d %H:%M') if c.enrolled_at else absent }}</td>
-                        <td>{{ c.last_used_at.strftime('%Y-%m-%d %H:%M') if c.last_used_at else '(never)' }}</td>
-                        <td>
-                            {# data-confirm lives on the <form>: confirm-submit.js
-                               binds form[data-confirm], not buttons. #}
-                            <form method="post"
-                                  action="{{ url_for('webauthn_delete_credential', credential_id=c.credential_id) }}"
-                                  class="inline-form"
-                                  data-confirm="Remove this credential? You will need to re-enroll the device to use it again.">
-                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                <button type="submit" class="btn btn-danger btn-small">
-                                    Remove
-                                </button>
-                            </form>
-                        </td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+        Without one, your next sign-in needs a new deadline, which an admin sets.
+        {% endif %}</p></div>
+    {% elif deadline_days <= 7 %}
+    <div class="callout callout-warn" role="note">{{ ui.icon('triangle-alert') }}<p><strong>{% if deadline_days == 0 %}Less than a day{% elif deadline_days == 1 %}One day{% else %}{{ deadline_days }} days{% endif %} left to register a key.</strong>
+        After that, signing in takes a registered key.
+        {% if current_role == 'admin' %}
+        Without one, a second admin or a printed recovery code is the way back.
+        {% else %}
+        Without one, an admin has to set a new deadline.
+        {% endif %}</p></div>
     {% else %}
-        <p class="empty-state">
-            You have no enrolled WebAuthn credentials yet.
-        </p>
+    <div class="callout" role="note">{{ ui.icon('info') }}<p>From {{ deadline_days }} days from now, signing in to this account takes a registered key.</p></div>
     {% endif %}
+{% endif %}
 
-    <h2 class="section-heading">Enroll a new credential</h2>
-
-    <div class="webauthn-enroll">
-        <div class="form-group">
-            <label for="waLabel">Device label (optional)</label>
-            <input type="text" id="waLabel" maxlength="100"
-                   placeholder="e.g. YubiKey 5C work-laptop"
-                   class="form-control">
-            <small class="form-hint">
-                A human-readable name shown in the table above. Useful when
-                you have more than one key.
-            </small>
-        </div>
-
-        <div class="webauthn-status" id="waStatus" role="status" aria-live="polite">
-            Press the button to begin enrollment.
-        </div>
-
-        <div class="form-actions">
-            <button type="button" id="waEnrollBtn" class="btn btn-gold"
-                    data-csrf-token="{{ csrf_token() }}">
-                Enroll WebAuthn credential
-            </button>
-        </div>
-
-        <div class="webauthn-error" id="waError" role="alert" aria-live="assertive"></div>
+<div class="two">
+<div>
+<section class="sect" aria-labelledby="keys-h">
+    <div class="sect-head"><h2 id="keys-h">Your keys <span class="count">{{ credentials|length }}</span></h2></div>
+    {% if credentials %}
+    <div class="table-wrap">
+    <table class="data rows">
+        <thead>
+            <tr>
+                <th scope="col">Key</th><th scope="col">Kind</th><th scope="col">Registered (UTC)</th>
+                <th scope="col">Last used (UTC)</th><th scope="col" class="num"><span class="visually-hidden">Remove</span></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for c in credentials %}
+            <tr>
+                <td class="row-name">{{ c.device_label or 'Unnamed key' }}<span class="sub mono" title="{{ c.credential_id }}">{{ c.credential_id[:16] }}…</span></td>
+                <td data-label="Kind">{{ c.algorithm }}<span class="sub">{% if c.transports %}{{ c.transports|replace(',', ', ') }}{% else %}Connection not recorded{% endif %}</span></td>
+                <td data-label="Registered">{% if c.enrolled_at %}<span class="nowrap">{{ c.enrolled_at.strftime('%Y-%m-%d %H:%M') }}</span>{% else %}{{ absent }}{% endif %}</td>
+                <td data-label="Last used">{% if c.last_used_at %}<span class="nowrap">{{ c.last_used_at.strftime('%Y-%m-%d %H:%M') }}</span>{% else %}<span class="muted">Never</span>{% endif %}</td>
+                <td class="num row-act">
+                    {# data-confirm lives on the <form>: confirm-submit.js
+                       binds form[data-confirm], not buttons. #}
+                    <form method="post"
+                          action="{{ url_for('webauthn_delete_credential', credential_id=c.credential_id) }}"
+                          class="inline-form"
+                          data-confirm="Remove this key? To use it again, you have to register it again.">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-danger btn-sm">Remove<span class="visually-hidden"> {{ c.device_label or 'the unnamed key' }}</span></button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
     </div>
-
-    <h2 class="section-heading">Policy</h2>
-    <ul class="policy-list">
-        <li><strong>admin</strong> role: WebAuthn is <em>required</em>
-            (after the enrollment deadline).</li>
-        <li><strong>operator</strong> role: WebAuthn is <em>optional</em>
-            until a deadline is set for the account; after it, required. If
-            you enroll a credential, future logins will require it.</li>
-        <li><strong>auditor</strong> role: WebAuthn is <em>not required</em>
-            (read-only role; lower-blast-radius surface).</li>
-    </ul>
+    {% else %}
+    {{ ui.nothing('You have no key registered yet.') }}
+    {% endif %}
 </section>
 
+<section class="sect form" aria-labelledby="add-h">
+    <h2 id="add-h">Register a key</h2>
+    <noscript>{{ ui.notice('Registering a key needs JavaScript, which is off in this browser.', 'warn') }}</noscript>
+    <div class="form-group">
+        <label for="waLabel">A name for it <span class="optional">(optional)</span></label>
+        <input type="text" id="waLabel" maxlength="100" aria-describedby="waLabel-help">
+        <p class="help" id="waLabel-help">So you can tell your keys apart, such as "Blue key, front desk".</p>
+    </div>
+    <div class="form-actions">
+        <button type="button" id="waEnrollBtn" class="btn btn-primary"
+                data-csrf-token="{{ csrf_token() }}">Register a key</button>
+    </div>
+    <p class="webauthn-status" id="waStatus" role="status" aria-live="polite">Press the button and follow what your browser asks.</p>
+    <p class="webauthn-error" id="waError" role="alert" aria-live="assertive"></p>
+</section>
+</div>
+
+<aside class="two-side" aria-labelledby="who-h">
+<section class="sect">
+    <h2 id="who-h">Who needs a key</h2>
+    <dl class="rules">
+        <dt>Administrators</dt>
+        <dd>Required once the account's deadline has passed.</dd>
+        <dt>Operators</dt>
+        <dd>Optional until a deadline is set for the account; after it, required.</dd>
+        <dt>Auditors</dt>
+        <dd>Not required. They can read, not change.</dd>
+    </dl>
+    <p class="note">Whoever registers a key is asked for it at every sign-in from then on.</p>
+</section>
+</aside>
+</div>
 {% endblock %}
 
 {% block scripts %}

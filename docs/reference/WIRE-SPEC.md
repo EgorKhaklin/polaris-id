@@ -611,9 +611,9 @@ document gives the name its meaning here, so it is not a field section 6 has a v
 Its authenticity lives entirely in the signed objects inside it. A verifier deciding it
 offline MUST verify the credential, MUST, if it requires authorization offline, verify the
 stapled assertion and require it BOUND to the credential (same `token_value`, same signing
-key) and ACTIVE and fresh, and MUST NOT interpret `presented_code` (a duress presentation is
-indistinguishable at the verifier by design; the code is matched only by the issuer, out of
-sight). A ZK proof is decided against an epoch root (section 3.2) with the prover's verifier.
+key) and ACTIVE and fresh, and MUST NOT interpret `presented_code` (by design a verifier cannot
+tell a duress code from any other code). A ZK proof is decided against an epoch root (section
+3.2) with the prover's verifier.
 
 `polaris-qr/1` carries a presentation over QR or NFC as frames
 `PLRS1/<total>/<index>/<digest>/<chunk>`, where the payload is `base64url(zlib(canonical

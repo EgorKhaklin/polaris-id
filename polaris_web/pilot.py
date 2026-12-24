@@ -51,6 +51,30 @@ class WindDownRefused(Exception):
     """The wind-down stopped because completing it would misrepresent what happened."""
 
 
+class OwnerNeeded(Exception):
+    """The report would be short, and would not say so: this role cannot see all of the schema."""
+
+
+def require_owner(conn):
+    """Refuse a connection that cannot see every table and every row.
+
+    What is still in there is answered for a participant, a regulator or a successor, so a report
+    that is short must not exist. The schema views name to a role only what it owns or may use, and
+    row-level security hides rows from a role that does not own the table, each without a word. The
+    owner of the tables sees both whole."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT current_user AS who, count(*) AS n, count(*) FILTER "
+                    "(WHERE NOT pg_has_role(current_user, relowner, 'USAGE')) AS not_owned "
+                    "FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')")
+        r = cur.fetchone()
+    if r["not_owned"] or not r["n"]:
+        raise OwnerNeeded(
+            "the pilot report and the wind-down are run as the owner of the schema: %s does not own "
+            "%d of its %d tables, and what a role does not own is left out of the report without a "
+            "word. Set POLARIS_DB_USER to the owner's role (docs/operator/PILOT.md, section 5)"
+            % (r["who"], r["not_owned"], r["n"]))
+
+
 def participants(conn, agency_id=None):
     """Everyone the pilot enrolled: an individual with at least one credential.
 
@@ -83,6 +107,7 @@ def residue(conn):
     claim keeps reading correctly while becoming false. This walks the foreign keys to
     Individual and to IdentityToken and counts what is actually there, so a table added next
     year appears here without anyone remembering it should."""
+    require_owner(conn)
     with conn.cursor() as cur:
         cur.execute("""
             SELECT tc.table_name, kcu.column_name, ccu.table_name AS refs
@@ -132,6 +157,7 @@ def wind_down(conn, actor_user_id, *, agency_id=None, cosigner_agency_id=None,
 
     `cosigner_agency_id` is required for the same reason the revocation bound exists: this is
     a mass revocation, and one authority must not be able to perform one alone."""
+    require_owner(conn)         # before anything moves: the residue is reported after the commit
     people = participants(conn, agency_id)
     with conn.cursor() as cur:
         if agency_id is None:
@@ -277,6 +303,7 @@ def dpia_inputs(conn):
     wind-down. Those answers are derived here from the live schema and the effective retention
     policy rather than transcribed, because a DPIA written from a hand-maintained inventory is
     accurate on the day it is written and wrong from the next migration onward."""
+    require_owner(conn)
     pack = {"generated_from": "the live schema and the effective retention policy",
             "not_a_dpia": ("A DPIA names a controller, a lawful basis and a jurisdiction. "
                            "Those are counsel's and the deploying organisation's. This is the "

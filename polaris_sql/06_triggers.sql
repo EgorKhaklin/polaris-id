@@ -2899,7 +2899,7 @@ BEGIN
         BEGIN
             PERFORM uc_fold_enrollment_counts();
         EXCEPTION WHEN OTHERS THEN
-            RAISE WARNING 'enrolment counts not folded: %', SQLERRM;
+            RAISE WARNING 'enrollment counts not folded: %', SQLERRM;
         END;
     END IF;
     RETURN NULL;

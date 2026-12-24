@@ -118,7 +118,8 @@ def main():
                 "attesting_agency_id": attester["agency_id"], "attested_agency_id": attested["agency_id"],
                 "attested_public_key_hex": (over or attested["key_hex"]), "context_id": context_id,
                 "attested_date": _iso(datetime.now(timezone.utc) - timedelta(days=1)).replace("Z", ""),
-                "valid_until": "2027-01-01", "algorithm": "ML-DSA-65"}
+                "valid_until": (datetime.now(timezone.utc) + timedelta(days=365)).date().isoformat(),
+                "algorithm": "ML-DSA-65"}
         sig, pk = sign_with(attester["key_file"], V._attestation_canonical(edge))
         edge["signature_hex"], edge["public_key_hex"] = sig.hex(), pk
         edge["attested_public_key_hex"] = attested["key_hex"]   # published beside the credential key

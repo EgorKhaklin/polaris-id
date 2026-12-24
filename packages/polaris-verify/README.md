@@ -4,7 +4,6 @@
 [![Project site: polaris-id.org](https://img.shields.io/badge/site-polaris--id.org-c9a352?labelColor=0a1421&style=flat-square)](https://polaris-id.org/)
 [![CI](https://img.shields.io/github/actions/workflow/status/EgorKhaklin/polaris-id/ci.yml?branch=main&label=CI&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/EgorKhaklin/polaris-id?label=stars&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id)
-[![Discord](https://img.shields.io/badge/Discord-join_the_server-5865F2?logo=discord&logoColor=white&labelColor=0a1421&style=flat-square)](https://discord.gg/ragewuCKj)
 
 A detached verifier for Polaris credentials and signed artifacts. It decides authenticity
 on its own: no Polaris server, no database, no operator console, no network unless you ask
@@ -43,7 +42,7 @@ to judge against, so the run abstains (exit 2) instead of exiting 0 on a credent
 have been signed by anyone; `--signature-only` is how a caller says that is the question they
 meant to ask.
 
-This is release candidate 1.0.0rc10; `pip install --pre` installs the newest candidate on PyPI.
+This is release candidate 1.0.0rc11; `pip install --pre` installs the newest candidate on PyPI.
 
 ## It refuses to start until you say what cryptography it is doing
 

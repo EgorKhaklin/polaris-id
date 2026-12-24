@@ -397,7 +397,8 @@ end held; later than `target_time` by CHECK), `recorded_at`, `operator`, `outcom
 nothing its registry calls a withdrawal is looser than at the archive's end, apart from what was
 excluded; `incomplete`: something still is), `report` (JSONB: the identifiers retired, the withdrawals
 re-applied, excluded with the reason, or still open with their remedy, the grants not re-made, the
-records lost per table), `recorded_by` (the database login that wrote the row). Written by the schema owner from
+records lost per table, and the rows dated later than the database's clock, already there at the
+target, or written since the restore, per table), `recorded_by` (the database login that wrote the row). Written by the schema owner from
 `scripts/polaris-reconcile-restore.py`; the application role reads it and cannot write it. The report
 names people and credentials by id and operator accounts by username. Migration 2026-10-07-002.
 

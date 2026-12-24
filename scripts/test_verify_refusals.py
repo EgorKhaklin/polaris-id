@@ -3851,7 +3851,8 @@ class TheWrapperAroundACredential(unittest.TestCase):
                     self.assertIn(self.TOKEN, v["note"].split("; "))
 
     def test_a_forged_credential_is_refused_for_both(self):
-        forged = dict(self.x["pack"], signature_hex="00" + self.x["pack"]["signature_hex"][2:])
+        sig = self.x["pack"]["signature_hex"]  # its first byte is 00 once in 256
+        forged = dict(self.x["pack"], signature_hex=("00" if sig[:2] != "00" else "01") + sig[2:])
         for tok, said in (("SOMEBODY-ELSE", True), (forged["token_value"], False)):
             with self.subTest(outside=tok):
                 v = V.verify_presentation(self.presented({"format": V._PRESENTATION_FORMAT, "token_value": tok},

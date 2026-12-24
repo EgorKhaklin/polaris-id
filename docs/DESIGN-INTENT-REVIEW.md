@@ -1,5 +1,7 @@
 # Design-intent review, 2026-09-17
 
+**A dated record that describes the tree on 2026-09-17; for today's, read the [architecture overview](ARCHITECTURE-OVERVIEW.md), the [API](reference/API.md) and the [assurance case](ASSURANCE-CASE.md).**
+
 An outside reviewer put five observations about this system and asked, for each, whether the
 behaviour is intentional, what assumption justifies it, and whether the implementation matches
 the stated intent. Not a bug report: the question was what kind of confidence each part
@@ -202,8 +204,8 @@ have failed had the mechanism been commented out, had its input file been delete
 surface grown by a member lacking the property.
 
 **What it does not establish:** anything external. It is the tree agreeing with itself, which
-is why the scoreboard ([lab/EXTERNAL-NOUNS.md](../lab/EXTERNAL-NOUNS.md)) is kept separately
-and why zero is a valid entry there. It is also 96% structural assertion over source text, not
+is why the record of [what Polaris works with](../lab/EXTERNAL-NOUNS.md) is kept separately. It is
+also 96% structural assertion over source text, not
 behavioural evidence, and a green structural check says the source still looks like the thing,
 not that the thing still happens.
 

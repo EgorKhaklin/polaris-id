@@ -16,6 +16,7 @@ Run:
 
 import collections
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -1415,6 +1416,107 @@ class RetentionCommandTests(CLIBaseTestCase):
                     expect_success=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('do not combine', r.stderr)
+
+
+class ShownNotActedOnTests(CLIBaseTestCase):
+    """What the database holds is printed as text: no command passes on a character a terminal acts
+    on, no value adds a line of its own, and one row's date cannot stop a command."""
+
+    BAD = "N\x1b[2K\x1b[1A\x07\x9b\u202eX\n  #1   admin  forged\r\tend"
+    SHOWN = "N\\x1b[2K\\x1b[1A\\x07\\x9b\\u202eX\\n  #1   admin  forged\\r\\tend"
+
+    def setUp(self):
+        super().setUp()
+        conn = psycopg2.connect(**DB_CONFIG)
+        with conn, conn.cursor() as cur:
+            cur.execute("SELECT set_config('polaris.actor', %s, true), set_config('polaris.justification', %s, true)",
+                        (self.BAD, self.BAD))
+            cur.execute("UPDATE Agency SET name = %s, authorization_level = 4 WHERE agency_id = 1", (self.BAD,))
+            cur.execute("UPDATE AppUser SET is_active = FALSE WHERE username = 'auditor'")
+            cur.execute("INSERT INTO AuthAuditLog (event_type, username, detail) VALUES ('LOGIN_FAILED', %s, %s)",
+                        (self.BAD, self.BAD))
+            for _ in range(2):
+                cur.execute("UPDATE AgencyQuota SET superseded_at = now() WHERE agency_id = 1 AND superseded_at IS NULL")
+                cur.execute("INSERT INTO AgencyQuota (agency_id, issue_per_day, set_by_admin, justification) "
+                            "VALUES (1, 5, %s, %s)", (self.BAD, self.BAD))
+                cur.execute("UPDATE IssuerDiscretionPolicy SET superseded_at = now() WHERE agency_id = 1 AND superseded_at IS NULL")
+                cur.execute("INSERT INTO IssuerDiscretionPolicy (agency_id, max_revoke_percent, window_days, set_by_admin, "
+                            "justification) VALUES (1, 4, 30, %s, %s)", (self.BAD, self.BAD))
+        conn.close()
+
+    def assertPlain(self, r):
+        for c in r.stdout + r.stderr:
+            self.assertFalse(c != "\n" and (ord(c) < 32 or 127 <= ord(c) < 160 or c in "\u200e\u200f\u061c\u202a\u202b\u202c\u202d\u202e"),
+                             "raw %r in %r" % (c, r.args))
+        self.assertFalse([ln for ln in r.stdout.split("\n") if ln.startswith("  #1   admin  forged")], r.stdout)
+
+    def test_every_command_that_prints_such_a_value_shows_it(self):
+        for args, says in ((("list", "agencies"), 1), (("list", "tokens"), 1), (("list", "verifications"), 1), (("inspect", "3"), 1),
+                           (("query", "SELECT name AS \"a\nb\" FROM Agency ORDER BY agency_id"), 1), (("audit-log",), 2),
+                           (("agency-history",), 3), (("user-history",), 2), (("quota-show", "--history"), 6),
+                           (("discretion-show", "--history"), 5)):
+            with self.subTest(args):
+                r = run_cli(*args)
+                self.assertPlain(r)
+                self.assertGreaterEqual(r.stdout.count(self.SHOWN), says, r.stdout)
+
+    def test_an_error_text_is_shown(self):
+        r = run_cli("query", "SELECT CAST(name AS integer) FROM Agency WHERE agency_id = 1", expect_success=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertPlain(r)
+        self.assertIn("\\x1b[2K", r.stderr)
+
+    def test_a_date_beyond_pythons_does_not_stop_a_command(self):
+        conn = psycopg2.connect(**DB_CONFIG)
+        with conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO AuthAuditLog (event_type, username, event_timestamp) VALUES "
+                        "('LOGOUT', 'a', '20000-01-01'), ('LOGOUT', 'b', 'infinity'), ('LOGOUT', 'c', '0044-03-15 BC'), "
+                        "('LOGOUT', 'd', '-infinity')")
+            cur.execute("UPDATE AppUser SET locked_until = '20000-01-01' WHERE username = 'operator'")
+        conn.close()
+        r = run_cli("audit-log")
+        far = datetime.datetime.min.strftime("%Y-%m-%d")
+        self.assertEqual(sorted(ln.split()[0] for ln in r.stdout.splitlines() if " LOGOUT " in ln),
+                         sorted(["9999-12-31", "9999-12-31", far, far]))
+        self.assertIn("LOCKED", run_cli("user-list").stdout)
+        self.assertIn("9999-12-31", run_cli("query", "SELECT locked_until FROM AppUser WHERE locked_until IS NOT NULL").stdout)
+
+
+class TransparencyReportCommandTests(CLIBaseTestCase):
+    """polaris-id transparency-report against rows whose dates no quarter can hold."""
+
+    ARGS = ("transparency-report", "--period", "2026-Q3", "--since", "2026-04-01")
+
+    def setUp(self):
+        super().setUp()
+        self.conn = psycopg2.connect(**DB_CONFIG)
+        self.addCleanup(self.conn.close)
+        self.audits("2026-08-01", 12)
+
+    def audits(self, at, n=1):
+        with self.conn, self.conn.cursor() as cur:
+            cur.execute("INSERT INTO AuditAccessLog (accessed_at, accessed_table, filter_criteria_jsonb, result_row_count) "
+                        "SELECT %s, 'VerificationEvent', jsonb_build_object('route', '/uc7/warrant-audit', 'individual_id', g), 1 "
+                        "FROM generate_series(1, %s) g", (at, n))
+
+    def report(self):
+        r = run_cli(*self.ARGS, "--json")
+        return json.loads(r.stdout), r.stderr
+
+    def test_dates_no_quarter_holds_are_left_out_and_counted(self):
+        before, quiet = self.report()
+        for at in ("infinity", "-infinity", "20000-01-01", "2099-01-01"):
+            self.audits(at)
+        after, err = self.report()
+        self.assertEqual(after["figures"], before["figures"])
+        self.assertEqual(before["rows_left_out_for_their_date"], {"warrant_audits": 0, "anchors": 0})
+        self.assertNotIn("in no figure", quiet)
+        self.assertEqual(after["figures"]["warrant_audits"]["by_period"]["2026-Q3"]["total"], 12)
+        self.assertEqual(after["rows_left_out_for_their_date"], {"warrant_audits": "fewer than 5", "anchors": 0})
+        self.assertIn("4 warrant-audit row(s) and 0 anchor row(s) are in no figure", err)
+        self.audits("0044-03-15 BC", 20)
+        self.assertEqual(self.report()[0]["rows_left_out_for_their_date"]["warrant_audits"], 24)
+        self.assertIn("Warrant audits: 24.", run_cli(*self.ARGS).stdout)
 
 
 class AuditLogCommandTests(CLIBaseTestCase):

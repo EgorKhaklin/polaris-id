@@ -2450,7 +2450,7 @@ def api_v1_sign_holder(agency_id):
 # AGENCY's ML-DSA-65 key. The vocation's guards stay: the subject is made under a key of that one
 # relying party (_login_subjects), stable for one credential there and computable by no other; it
 # is not a person identifier. There is no claim beyond the context's disclosure vocabulary, no
-# server-side record of who authenticated where (the only write is the consumed code's hash),
+# server-side record of who authenticated where (the consumed-code register holds a hash and an instant),
 # and a duress presentation is served identically. Identity never becomes a login RECORD.
 _ID_TOKEN_FORMAT = 'polaris-id-token/1'
 _ID_TOKEN_TTL = 300

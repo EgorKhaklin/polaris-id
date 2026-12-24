@@ -413,6 +413,31 @@ def verifications_new():
             context_id = int(request.form['context_id'])
             outcome = request.form['outcome']
 
+            # R11-5 / M2-10 duress-code check (compulsion resistance, PDF §9.5).
+            # If a duress_code is supplied AND the token has an enrolled
+            # duress_code_hash AND check_password_hash returns true (constant-
+            # time comparison), record a silent DuressEvent. The coercer-visible
+            # verification flow proceeds normally: the outcome below is recorded
+            # as whatever was requested.
+            #
+            # Duress is inherently TOKEN-BOUND: the silent alarm has to identify
+            # the token to look up its enrolled duress_code_hash. A pure
+            # ZERO_KNOWLEDGE verification deliberately does NOT reveal the token to
+            # the verifier (token_id_val is None here), so a duress code cannot be
+            # tied to a token without breaking the ZK property: the duress field
+            # therefore has no effect on ZK flows (and the form labels it as
+            # requiring a token reference, so a holder is not given false
+            # assurance). This is a deliberate limitation, not a silent drop.
+            #
+            # It stands above every refusal of a SUCCESS below. The holder types the code once, in
+            # front of whoever compels them; a form refused for the trust, the date or the use of
+            # the credential is still a form on which they typed it. The comparison is paid there
+            # too, and the answer is the same whether or not the code matched.
+            duress_input = request.form.get('duress_code') or ''
+            if token_id_val is not None and duress_input:
+                _check_and_record_duress(token_id_val, context_id, verifier_id,
+                                         duress_input)
+
             # 2026-09-30 (review): a SELECTIVE success names the credential it verified. The schema
             # lets SELECTIVE go without a token (a disclosure need not identify its credential), but
             # every SUCCESS rule below reads the token, so a SELECTIVE SUCCESS with none passed trust,
@@ -470,26 +495,6 @@ def verifications_new():
                 flash('Token %s is not permitted in this context, so a verification of it there '
                       'cannot have succeeded. Record the outcome as UNAUTHORIZED.' % token_id_val, 'error')
                 return redirect(_back_to_the_form(token_id_val))
-
-            # R11-5 / M2-10 duress-code check (compulsion resistance, PDF §9.5).
-            # If a duress_code is supplied AND the token has an enrolled
-            # duress_code_hash AND check_password_hash returns true (constant-
-            # time comparison), record a silent DuressEvent. The coercer-visible
-            # verification flow proceeds normally — the outcome below is recorded
-            # as whatever was requested.
-            #
-            # Duress is inherently TOKEN-BOUND: the silent alarm has to identify
-            # the token to look up its enrolled duress_code_hash. A pure
-            # ZERO_KNOWLEDGE verification deliberately does NOT reveal the token to
-            # the verifier (token_id_val is None here), so a duress code cannot be
-            # tied to a token without breaking the ZK property — the duress field
-            # therefore has no effect on ZK flows (and the form labels it as
-            # requiring a token reference, so a holder is not given false
-            # assurance). This is a deliberate limitation, not a silent drop.
-            duress_input = request.form.get('duress_code') or ''
-            if token_id_val is not None and duress_input:
-                _check_and_record_duress(token_id_val, context_id, verifier_id,
-                                         duress_input)
 
             # v9.20 verification-purpose lineage (decision:
             # a recorded decision

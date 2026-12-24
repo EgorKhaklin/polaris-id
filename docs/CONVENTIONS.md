@@ -1,7 +1,7 @@
 # docs/CONVENTIONS.md: naming + structural conventions
 
 The implicit conventions that make Polaris's structure coherent,
-named explicitly so future contributors (and future agents) can
+named explicitly so future contributors can
 follow them without re-deriving.
 
 If the convention isn't named here, it isn't a convention: it's
@@ -19,7 +19,7 @@ unprefixed nouns for everything else.
 | `polaris_<domain>/` | `polaris_web/`, `polaris_sql/`, `polaris_checks/`, `polaris_zk/`, `polaris_cli/`, `polaris_card/`, `polaris_sim/` | Python package convention; namespaced; unambiguous when `pip install`'d |
 | Unprefixed singular | `site/` | One thing: the published project page and the images it shares with the README |
 | Unprefixed plural | `docs/`, `scripts/`, `meta/`, `deploy/`, `packages/`, `vectors/`, `attacks/` | Container of similar items |
-| Unprefixed singular, one arm | `lab/`, `sdk/`, `conformance/` | One arm of the project that holds its own sub-directories: the lab and its scoreboard, the two verify SDKs, the conformance contract |
+| Unprefixed singular, one arm | `lab/`, `sdk/`, `conformance/` | One arm of the project that holds its own sub-directories: the lab and its record of what Polaris works with, the two verify SDKs, the conformance contract |
 | ALL_CAPS | `DEVNOTES/` | The one exception, kept because renaming it moves hundreds of references for no reader's benefit |
 
 **Rule:** a top-level rename moves every cross-reference to it, so it needs a
@@ -38,7 +38,7 @@ conventional + agent-runbook docs; `lowercase.<ext>` for everything else.
 |---|---|---|
 | `ALL_CAPS.md` | `MISSION.md`, `ROADMAP.md`, `CHANGELOG.md`, `LICENSE`, `NOTICE` | Constitutional / legal: the load-bearing docs |
 | `Title.md` | `README.md` | Conventional |
-| `lowercase.ext` | `polaris_mac_launch.sh`, `Polaris.command` | Executables (note: `Polaris.command` is the macOS double-click convention) |
+| `lowercase.ext` | `polaris.sh`, `Polaris.command` | Executables (note: `Polaris.command` is the macOS double-click convention) |
 | Hidden | `.gitignore`, `.pre-commit-config.yaml`, `.github/`, `.git/` | Tooling config |
 
 ---
@@ -106,46 +106,18 @@ polaris_<domain>/
 
 ## 5. SQL files
 
-`polaris_sql/` follows the `NN_<purpose>.sql` numeric prefix
-convention so `00_load_all.sql` can `\i` them in order:
-
-```
-00_migrations_table.sql       # FIRST: the schema_version registry (v8.95)
-00_load_all.sql               # entry point: \i each file in order
-01_schema.sql                 # DDL (tables + constraints)
-02_indexes.sql                # indexes (incl. R10-2/R11-* indexes)
-03_view.sql                   # views
-04_data.sql                   # sample data
-05_procedures.sql             # UC-1..UC-12 + helpers
-06_triggers.sql               # append-only + state-machine triggers
-07_queries.sql                # analytical queries
-08_tests.sql                  # SQL self-tests (sections A-R)
-09_grants.sql                 # role + grants
-10_auth.sql                   # AppUser + auth seed
-11_atlas.sql                  # v6 atlas + filter functions
-12_v7_constraints.sql         # v7 schema-hardening
-13_postgis.sql                # the withdrawn PostGIS path (reports only)
-13_substrate.sql              # SystemDependency view (M2-3)
-
-migrations/                   # paired up/down per v8.95 framework
-├── README.md
-└── <YYYY-MM-DD-NNN-slug>.{up,down}.sql
-```
+The files that build the database are named `NN_<purpose>.sql`. The number identifies the file; the
+order of the `\i` lines in [`00_load_all.sql`](../polaris_sql/00_load_all.sql) is the load order, and
+that file says where it departs from the numbers. Schema migrations are paired files,
+`migrations/<YYYY-MM-DD-NNN-slug>.{up,down}.sql` ([the framework](../polaris_sql/migrations/README.md)).
 
 ---
 
 ## 6. Test files
 
-| Path | Scope |
-|---|---|
-| `polaris_web/test_app.py` | App-level + route tests |
-| `polaris_web/test_check_constraints.py` | SQL CHECK constraint regression |
-| `polaris_web/test_invariants_property.py` | Hypothesis property tests (C1/C2/C3) |
-| `polaris_web/test_redaction_property.py` | M2-12 redaction-proof property tests |
-| `polaris_web/test_e2e_atlas.py` | End-to-end atlas route tests |
-| `polaris_web/test_zk_second_witness.py` | ZK second-witness parity tests |
-| `polaris_cli/test_cli.py` | CLI tests |
-| `polaris_checks/test_checks.py` | C1-C10 check detection-correctness tests |
+Tests sit beside the code they test, in files named `test_*.py`: the application, route,
+constraint and property suites in `polaris_web/`, the CLI tests in `polaris_cli/`, and a detection
+test for every invariant check in `polaris_checks/test_checks.py`.
 
 **Test class naming:** `TestPascalCaseDescriptor`. For per-ship
 invariants: `Test<ShipID><ShipFeatureName>`.
@@ -187,22 +159,18 @@ as new entries cross-referencing the prior.
 `POLARIS_VERSION` lives in [`polaris_web/__version__.py`](../polaris_web/__version__.py)
 (canonical source as of v9.06 / C5). Format: a semantic version with an optional pre-release
 tag (`1.0.0-rc.1`). The v9 series counted ships (`9.466`); since 1.0.0-rc.1 the version moves
-only for an externally observable change, under the
-[operating contract](OPERATING-CONTRACT.md). The four standalone packages carry their own
+only for something that can be seen from outside
+([how work is chosen](OPERATING-CONTRACT.md)). The five published packages carry their own
 semantic versions in their manifests and go out through `publish.yml`
 ([RELEASING.md](RELEASING.md)).
 
-**A git tag marks a RELEASE, never a ship.** There are two tags in this repository,
-`v1.0.0-rc.1` and `v1.0.0-rc.2`, and that is the intended density: the v9 series counted more
-than four hundred ships and tagged none of them, because a tag per ship makes the tag list
-useless for the one thing it is for, which is finding the versions a stranger can install. A
+**A git tag marks a release, never a ship.** A
 release also gets a GitHub Release object, which is a separate thing from the tag and does not
 appear by pushing one: render its body with `scripts/polaris-release-notes.sh <version>`, push
 the tag, create the Release as a draft on it (`gh release create v<version> --draft
 --verify-tag`), and dispatch `sbom.yml` with the tag, which attaches the SBOMs and their
 provenance and then publishes the draft. A published release is immutable, so nothing can be
-attached afterwards. A tag with no Release leaves the Releases page showing the
-previous version as Latest, which is how rc.2 sat unannounced for an hour on 2026-09-17.
+attached afterwards.
 
 **Bump procedure** (the version discipline in [`RELEASING.md`](RELEASING.md)), all in one ship:
 1. Edit the `__version__` literal, `appVersion` in `deploy/helm/polaris/Chart.yaml`, and
@@ -244,9 +212,8 @@ standard (see [`../DEVNOTES/style.md`](../DEVNOTES/style.md)); the
 
 **Allowed exceptions:**
 - CHANGELOG entries (the audit of record is never edited retroactively)
-- Verbatim records: `DEVNOTES/record.md`, `DEVNOTES/ships/`, the
-  machine-written `docs/operator/DR-DRILLS.md`, and the frozen section of
-  MISSION.md
+- Verbatim records: `DEVNOTES/record.md`, the machine-written
+  `docs/operator/DR-DRILLS.md`, and the frozen section of MISSION.md
 - Direct quotes from external sources
 
 **Substitutes:** `:` (colon), `,` (comma), `(` `)` (parens),

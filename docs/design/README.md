@@ -14,13 +14,13 @@ and the posture documents see [reference/](../reference/README.md).
 
 | Document | What it answers |
 |---|---|
-| [console-design.md](console-design.md) | How the operator console is organised and why: the information architecture rethought from the system Polaris is now, the design system, and the rules every page keeps |
+| [console-design.md](console-design.md) | How the operator console is organized and why, how it looks (the Night Office, the sun as the logo), and the rules every page keeps |
 | [threat-model.md](threat-model.md) | Which adversaries, reaching which surfaces, and what is deliberately out of scope |
 | [audit-of-record.md](audit-of-record.md) | Why the audit tables are append-only at the database, and what that costs |
 | [transparency-program.md](transparency-program.md) | What the authority publishes about its own most invasive power: why every figure names its source, and why withholding a small count is not the same as protecting it |
 | [capacity-model.md](capacity-model.md) | Validating the stated national targets: every throughput target clears by an order of magnitude, and the system could not have run for a week at the sustained one because an id column was 32-bit |
 | [coexistence.md](coexistence.md) | Living beside the credential being replaced: the phases, and why the sunset is the moment an identity system becomes compulsory rather than a milestone a migration reaches |
-| [concurrency.md](concurrency.md) | Every race-prone path, the lock that serialises it, and the test that proves it |
+| [concurrency.md](concurrency.md) | The race-prone paths, the locks that serialize them, and the tests that exercise them |
 | [substrate.md](substrate.md) | Every primitive Polaris depends on, across its cryptographic, storage, network, runtime, hardware and human layers |
 | [two-witness-principle.md](two-witness-principle.md) | Why no cryptographic verdict is trusted from a single implementation |
 | [verifier-fuzz.md](verifier-fuzz.md) | How the detached verifier is held total against hostile input: the metamorphic fuzzer, what it found, and the fail-closed hardening it drove |
@@ -82,7 +82,7 @@ and the posture documents see [reference/](../reference/README.md).
 | [transparency-log.md](transparency-log.md) | The public, append-only, RFC-6962-style log over the anchor roots (P3.3): the signed tree head and consistency proofs, what an independent monitor proves, and the tampering drill |
 | [tiered-enrollment.md](tiered-enrollment.md) | The evidence tiers behind an issued token |
 | [webauthn.md](webauthn.md) | Operator credentials, enforcement, and the grace period |
-| [accessibility.md](accessibility.md) | Every operator surface audited in a real browser against a pinned current axe-core, what the first audit found and fixed, and the plain statement that a green run is a floor rather than conformance |
+| [accessibility.md](accessibility.md) | The signed-out pages and the console's listed pages audited in a real browser, in the dark and the light theme, against a pinned current axe-core, with every GET route listed or named as not audited; what the first audit found and fixed, and the plain statement that a green run is a floor rather than conformance |
 | [abuse-controls.md](abuse-controls.md) | The per-agency quotas and what a refusal looks like |
 
 The proof that the zero-knowledge redaction holds against an explicit

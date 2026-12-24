@@ -1,4 +1,5 @@
 # Older commit identities shown under the project's commit identity in local git tools
 # (shortlog, blame, log --use-mailmap). History itself is unchanged.
-Khaklin Technologies <PolarisID@protonmail.com> t <t@example.invalid>
-Khaklin Technologies <PolarisID@protonmail.com> VANTA <e.khaklin@setonhill.edu>
+Khaklin Technologies <egor@polaris-id.org> t <t@example.invalid>
+Khaklin Technologies <egor@polaris-id.org> VANTA <e.khaklin@setonhill.edu>
+Khaklin Technologies <egor@polaris-id.org> <PolarisID@protonmail.com>

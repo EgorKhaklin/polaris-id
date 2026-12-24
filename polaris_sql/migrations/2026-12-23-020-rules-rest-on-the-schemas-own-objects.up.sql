@@ -55,6 +55,7 @@ DECLARE
     v_moves  TEXT;
     v_rules  TEXT;
     v_aside  BOOLEAN;
+    v_to     TEXT;
     v_held   TEXT;
 BEGIN
     v_path := pg_catalog.current_setting('search_path');
@@ -68,6 +69,9 @@ BEGIN
     END IF;
     v_owner := coalesce((SELECT relowner FROM pg_class WHERE oid = to_regclass('public.identitytoken')),
                         (SELECT oid FROM pg_roles WHERE rolname = current_user));
+    v_to := (SELECT s.free FROM (SELECT n, 'polaris_set_aside' || CASE WHEN n > 1 THEN '_' || n ELSE '' END AS free
+                                   FROM generate_series(1, (SELECT count(*) + 1 FROM pg_namespace)) n) s
+              WHERE NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = s.free) ORDER BY s.n LIMIT 1);
     WITH made(classid, objid, schema, owner, kind) AS (
         SELECT 'pg_class'::regclass::oid, oid, relnamespace, relowner,
                CASE relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE'
@@ -75,6 +79,11 @@ BEGIN
           FROM pg_class WHERE relkind NOT IN ('i', 'I', 't', 'c')
         UNION ALL
         SELECT 'pg_proc'::regclass, oid, pronamespace, proowner, 'ROUTINE' FROM pg_proc
+        UNION ALL
+        SELECT 'pg_proc'::regclass, p.oid, p.pronamespace, t.typowner, 'ROUTINE'
+          FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner AND r.rolsuper
+          JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'i'
+          JOIN pg_type t ON d.refclassid = 'pg_type'::regclass AND t.oid = d.refobjid
         UNION ALL
         SELECT 'pg_operator'::regclass, oid, oprnamespace, oprowner, 'OPERATOR' FROM pg_operator
         UNION ALL
@@ -116,9 +125,11 @@ BEGIN
                 OR (m.kind = 'ROUTINE' AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = m.objid AND p.prosecdef)))
            AND NOT EXISTS (SELECT 1 FROM pg_depend d
                             WHERE d.classid = m.classid AND d.objid = m.objid AND d.objsubid = 0
-                              AND (d.deptype IN ('e', 'i') OR (d.deptype = 'a' AND m.kind = 'SEQUENCE')))
+                              AND (d.deptype = 'e' OR (d.deptype IN ('a', 'i') AND m.kind = 'SEQUENCE')
+                                   OR (d.deptype = 'i' AND m.kind = 'TYPE'
+                                       AND NOT EXISTS (SELECT 1 FROM pg_range g WHERE g.rngmultitypid = m.objid))))
            AND NOT (m.kind = 'ROUTINE' AND r.rolname = 'polaris_console_reader'
-                    AND m.objid = to_regprocedure('public.console_read(text, integer, boolean)'))
+                    AND m.objid IS NOT DISTINCT FROM to_regprocedure('public.console_read(text, integer, boolean)'))
         UNION ALL
         SELECT 'pg_trigger'::regclass, t.objid, 'TRIGGER', p.proowner, 'dropped'
           FROM rules t JOIN pg_proc p ON p.oid = t.fn
@@ -127,7 +138,7 @@ BEGIN
         SELECT o.*, i.identity, i.identity !~ '[^A-Za-z0-9_.,()\[\] ]' AS plain, pg_get_userbyid(o.owner) AS role,
                CASE o.how WHEN 'given' THEN format('ALTER %s %%s OWNER TO %s', o.kind,
                                                    replace(quote_ident(pg_get_userbyid(v_owner)), '%', '%%'))
-                          WHEN 'aside' THEN format('ALTER %s %%s SET SCHEMA polaris_set_aside', o.kind)
+                          WHEN 'aside' THEN format('ALTER %s %%s SET SCHEMA %s', o.kind, v_to)
                           WHEN 'dropped' THEN 'DROP TRIGGER %s' END AS settled
           FROM others o CROSS JOIN LATERAL pg_identify_object(o.classid, o.objid, 0) i
          WHERE NOT (o.how = 'dropped' AND EXISTS (SELECT 1 FROM others f JOIN rules t ON t.fn = f.objid
@@ -138,7 +149,7 @@ BEGIN
            string_agg(CASE WHEN plain THEN format(settled, identity) || ';'
                            ELSE format('DO $do$ BEGIN EXECUTE (SELECT pg_catalog.format(%L, o.identity) FROM '
                                        'pg_catalog.pg_identify_object(%s, %s, 0) o); END $do$;', settled, classid, objid) END,
-                      ' ' ORDER BY kind, identity) FILTER (WHERE how <> 'written'),
+                      ' ' ORDER BY kind NOT IN ('OPERATOR', 'ROUTINE'), kind, identity) FILTER (WHERE how <> 'written'),
            string_agg(quote_literal(CASE WHEN plain THEN identity ELSE objid::text END), ', ' ORDER BY identity)
                       FILTER (WHERE how = 'written'),
            bool_or(how = 'aside')
@@ -169,14 +180,24 @@ BEGIN
                         'their triggers call; these do not: %', pg_get_userbyid(v_owner), v_others
             USING ERRCODE = 'object_not_in_prerequisite_state',
                   HINT = format('As a superuser, in this database: %s%s Then run this again.',
-                                CASE WHEN v_aside THEN 'CREATE SCHEMA IF NOT EXISTS polaris_set_aside; ' END, trim(v_moves));
+                                CASE WHEN v_aside THEN 'CREATE SCHEMA ' || v_to || '; ' END, trim(v_moves));
     END IF;
-    WITH fns(oid) AS (
+    WITH types(oid) AS (
+        SELECT t.oid FROM pg_type t JOIN pg_roles r ON r.oid = t.typowner LEFT JOIN pg_type e ON e.typarray = t.oid
+         WHERE t.typowner <> v_owner AND NOT r.rolsuper
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                            WHERE d.classid = 'pg_type'::regclass AND d.objid = coalesce(e.oid, t.oid) AND d.deptype = 'e')
+    ), fns(oid) AS (
         SELECT p.oid FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
          WHERE p.proowner <> v_owner AND NOT r.rolsuper
            AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+        UNION
+        SELECT d.objid FROM pg_depend d JOIN types t ON d.refclassid = 'pg_type'::regclass AND t.oid = d.refobjid
+         WHERE d.classid = 'pg_proc'::regclass AND d.deptype = 'i'
     ), made(classid, objid) AS (
-        SELECT 'pg_proc'::regclass::oid, oid FROM fns
+        SELECT 'pg_type'::regclass::oid, oid FROM types
+        UNION ALL
+        SELECT 'pg_proc'::regclass, oid FROM fns
         UNION ALL
         SELECT 'pg_operator'::regclass, o.oid FROM pg_operator o WHERE o.oprcode IN (SELECT oid FROM fns)
     ), held AS MATERIALIZED (
@@ -198,7 +219,7 @@ BEGIN
       INTO v_held
       FROM held CROSS JOIN LATERAL pg_identify_object(classid, objid, 0) i;
     IF v_held IS NOT NULL THEN
-        RAISE EXCEPTION 'nothing of the owner''s calls a function or an operator another role made; these do: %', v_held
+        RAISE EXCEPTION 'nothing of the owner''s uses a function, an operator or a type another role made; these do: %', v_held
             USING ERRCODE = 'object_not_in_prerequisite_state',
                   HINT = 'As its owner, make each again from its text in the release this database was last deployed from, as '
                          'docs/operator/OPERATIONS.md says under "One owner". Then run this again.';
@@ -1742,7 +1763,7 @@ BEGIN
         BEGIN
             PERFORM uc_fold_enrollment_counts();
         EXCEPTION WHEN OTHERS THEN
-            RAISE WARNING 'enrolment counts not folded: %', SQLERRM;
+            RAISE WARNING 'enrollment counts not folded: %', SQLERRM;
         END;
     END IF;
     RETURN NULL;

@@ -61,9 +61,21 @@ scratch instance (DR.md 4.3, steps 5 and 6).
   it does not name, and `check_restore_reconciled` fails when the schema gains one: a table added
   later cannot be lost by a restore without that being decided.
 - **One history, not yet used.** It refuses two databases with different system identifiers, a
-  migration applied after the target, and a restored database something has already written to
-  (rows after the target in tables only traffic writes). Restore again, and reconcile before the
-  application runs.
+  migration applied after the target, a second copy that is not the restore of the archive's end, and
+  a restored database something has already written to: a row dated between the target and now, in a
+  table only traffic writes, that the archive's end does not hold under the same key and date. Restore
+  again, and reconcile before the application runs.
+- **One target.** The target is read once, on the restored database, as an instant, and that instant is
+  used in every comparison, in the record and in what is printed. It is written in one form, a date, a
+  time and an offset (`2026-05-14 03:14:00+00`); without an offset it is UTC. Every other form is
+  refused before the database sees it: a zone's name, a date in another order, a date without a time.
+- **A date the application wrote is data.** The application names the date of most rows it writes, so
+  a date alone stops nothing and steers nothing. A row dated later than the database's own clock is
+  counted, per table, and used for nothing; one dated after the target that the archive's end holds
+  too was already there at the target. A row dated ahead that the archive's end does not hold was
+  written since the restore: the withdrawals are re-applied all the same, its table and the count are
+  printed, and the run ends incomplete, with exit 1. A date Python cannot hold (after the year 9999, or before the
+  common era) reads as the nearest one it can.
 - **The damage can be excluded.** A restore that undoes a compromised operator should not re-apply
   that operator's withdrawals. The dry run prints a key per withdrawal, and
   `--exclude KEY --exclusion-reason` skips one and records why.

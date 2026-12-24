@@ -1,44 +1,38 @@
+{# Authorities (docs/design/console-design.md). Adding or changing one is for administrators, so the
+   other roles see no control that would refuse them. CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}Agencies{% endblock %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Authorities{% endblock %}
 {% block content %}
-<h1>Agencies</h1>
-<p class="subtitle">Federal, state, county, or private authorities. The same agency may act as issuer, verifier, witness, revoker, or lifecycle-event actor.</p>
+{% set admin = current_user.role == 'admin' %}
+{% call ui.page_head('Authorities', lede='The offices this system knows. One authority may issue credentials, verify them, revoke them or witness.') %}
+    {% if admin %}<a href="{{ url_for('agencies_new') }}" class="btn btn-primary">Add an authority</a>{% endif %}
+{% endcall %}
 
-<div class="actions-bar">
-    {# agencies_new is admin-only; hide it from roles that would 403 #}
-    {% if current_user.role == 'admin' %}
-    <a href="{{ url_for('agencies_new') }}" class="btn btn-gold">+ New Agency</a>
-    {% endif %}
-    <span class="record-count">{{ rows|length }} agencies</span>
-</div>
-
+{% if rows %}
 <div class="table-wrap">
-<table class="data">
+<table class="data rows tight in-line">
     <thead>
-        <tr><th>ID</th><th>Name</th><th>Type</th><th>Jurisdiction</th><th>Auth Level</th><th>Actions</th></tr>
+        <tr><th scope="col">Authority</th><th scope="col">Type</th><th scope="col">Jurisdiction</th><th scope="col">Level</th>
+            {% if admin %}<th scope="col"><span class="visually-hidden">Change</span></th>{% endif %}</tr>
     </thead>
     <tbody>
         {% for r in rows %}
         <tr>
-            <td>#{{ r.agency_id }}</td>
-            <td><strong>{{ r.name }}</strong></td>
-            <td><span class="pill agency-type-{{ r.agency_type|lower|replace('_', '-') }}">{{ r.agency_type }}</span></td>
-            <td class="mono">{{ r.jurisdiction }}</td>
-            <td>{{ r.authorization_level }} / 5</td>
-            <td class="actions">
-                {% if current_user.role == 'admin' %}
-                <a href="{{ url_for('agencies_edit', ag_id=r.agency_id) }}" class="btn btn-sm btn-secondary">Edit</a>
-                {% else %}
-                <span class="muted">admin only</span>
-                {% endif %}
-            </td>
+            <td class="row-name"><strong>{{ r.name }}</strong><span class="sub">#{{ r.agency_id }}</span></td>
+            <td data-label="Type" title="{{ r.agency_type }}">{{ r.agency_type|replace('_', ' ')|capitalize }}</td>
+            <td data-label="Jurisdiction">{{ r.jurisdiction }}</td>
+            <td data-label="Level">{{ r.authorization_level }} of 5</td>
+            {% if admin %}<td class="row-links"><a href="{{ url_for('agencies_edit', ag_id=r.agency_id) }}">Edit<span class="visually-hidden"> {{ r.name }}</span></a></td>{% endif %}
         </tr>
-        {% else %}
-        <tr><td colspan="6" class="empty">No agencies.</td></tr>
         {% endfor %}
     </tbody>
 </table>
 </div>
-<p class="footnote">An authority is never deleted: one that existed stays part of the record, and the
-   database refuses the delete.</p>
+{% else %}
+{{ ui.nothing('No authority is recorded.') }}
+{% endif %}
+<p class="footnote">The level is how far an authority may go: 1 is a limited verifier, 5 a federal issuer.
+   An authority is never deleted: one that existed stays part of the record, and the database refuses the delete.
+   {% if not admin %}Only an administrator adds or edits one.{% endif %}</p>
 {% endblock %}

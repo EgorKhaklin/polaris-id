@@ -12,10 +12,9 @@ operator UI, listed in [ARCHITECTURE-OVERVIEW.md §XII](../ARCHITECTURE-OVERVIEW
 and the JSON API under `/api/`. The relying-party, holder and federation
 routes are under `/api/v1/`, and each one's section names its own
 authentication. Every other `/api/*` endpoint requires the session
-cookie established by `POST /login` except the launcher's two routes
-(`/api/heartbeat`, `/api/quit`), the health probes (`/api/health`,
-`/api/health/live`, `/api/health/ready`) and the two metrics surfaces
-(`/api/metrics`, `/metrics`). The probes and the metrics surfaces are
+cookie established by `POST /login` except the health probes
+(`/api/health`, `/api/health/live`, `/api/health/ready`) and the two
+metrics surfaces (`/api/metrics`, `/metrics`). The probes and the metrics surfaces are
 for an operator-internal network. The shipped TLS edges (the Caddyfile
 and the Helm chart's) answer these five with 404
 unless the client address is in `POLARIS_METRICS_ALLOW`
@@ -1642,7 +1641,7 @@ Request body:
   "attesting_agency_id": 4,
   "attested_agency_id":  1,
   "context_id":          4,
-  "valid_until":         "2027-01-15"
+  "valid_until":         "2035-01-15"
 }
 ```
 
@@ -1713,7 +1712,9 @@ The main interaction is implicit: when the holder types a duress
 code into `POST /verifications/new`'s optional `duress_code` field,
 the system silently records a DuressEvent if the code matches the
 token's enrolled `duress_code_hash` (Werkzeug constant-time
-comparison). The coercer-visible response is identical to a normal
+comparison), also when it refuses the verification for the trust, the
+credential's state or date, or the use. The
+coercer-visible response is identical to a normal
 verification (R2 audit refinement: identical observable behavior).
 
 ### `GET /api/duress/events` (admin/auditor)
@@ -1742,7 +1743,7 @@ Response:
 }
 ```
 
-### `POST /api/duress/record` (admin/operator)
+### `POST /api/duress/record` (admin)
 
 Direct-call recording endpoint, used by tests and automation.
 The normal flow is for `verifications_new` to call this silently on
@@ -1766,21 +1767,22 @@ Response:
 
 Errors:
 - `400`: required fields missing or token has no enrolled duress code
-- `403`: auditor role lacks write privilege
+- `403`: any role but admin
 
 ### Duress flow at the verification path
 
 When `POST /verifications/new` is called with an optional `duress_code`
 field set:
 
-1. The verification path runs normally (federation check, SUCCESS
-   gating, etc.): completely identical to a non-duress call.
-2. If `token_id` is set AND the token has a non-NULL
+1. If `token_id` is set AND the token has a non-NULL
    `duress_code_hash` AND `werkzeug.security.check_password_hash`
    matches: `uc12_record_duress` is invoked, writing a row to
    `DuressEvent`.
-3. The user-visible response is identical to step 1: same flash,
-   same redirect, same `VerificationEvent` row.
+2. The verification path runs normally (federation check, SUCCESS
+   gating, etc.): completely identical to a non-duress call, and it
+   accepts or refuses the verification as it would without the code.
+3. The user-visible response is that of step 2: same flash,
+   same redirect, same `VerificationEvent` row, or the same refusal.
 
 The duress mechanism is purely additive: the coercer cannot
 distinguish a duress signal from a normal verification.
@@ -1907,7 +1909,7 @@ it answers any malformed body.
 | Route pattern | Limit (defaults) | Override |
 |---|---|---|
 | `POST /login` | 10 per 60 s per client IP | `POLARIS_RATE_LIMIT_LOGIN_MAX` |
-| Every `POST`, `PUT`, `PATCH`, `DELETE` (one shared bucket per client IP), except `/api/heartbeat` and `/api/quit` | 60 per 60 s | `POLARIS_RATE_LIMIT_WRITE_MAX`, `POLARIS_RATE_LIMIT_WRITE_WINDOW` |
+| Every `POST`, `PUT`, `PATCH`, `DELETE` (one shared bucket per client IP) | 60 per 60 s | `POLARIS_RATE_LIMIT_WRITE_MAX`, `POLARIS_RATE_LIMIT_WRITE_WINDOW` |
 | `POST /api/v1/oid4vci/<agency_id>/token`, `/nonce`, `/credential` | 30 per 60 s per agency and client IP, inside the write bucket above | none |
 | `GET` routes, including `/api/health` and `/api/atlas/*` | not rate-limited by the application; the Caddy edge carries its own `rate_limit` directive | the Caddyfile |
 
@@ -1923,8 +1925,8 @@ unless `POLARIS_TRUST_PROXY` is set, in which case the edge's
 ## Versioning
 
 The relying-party, holder and federation routes are versioned under
-`/api/v1/`. The other `/api/*` routes serve the operator UI, the
-launcher, probes and scrapers, and carry no version.
+`/api/v1/`. The other `/api/*` routes serve the operator UI,
+probes and scrapers, and carry no version.
 
 ---
 
@@ -1934,25 +1936,3 @@ When a `/api/*` route is added, removed, or changes shape, update this
 file in the same change. `check_api_routes_documented` in
 `polaris_checks` compares the `@app.route('/api/...')` decorators in
 `app.py` with the route headings here and fails CI in both directions.
-
----
-
-## Launcher endpoints
-
-These two routes exist only when `POLARIS_LAUNCHER_WATCH` is on, which the
-macOS launcher and the dev compose set and no server deployment does; anywhere
-else they answer 404, and no page carries the beacon script. Both are
-unauthenticated by design (the browser tab may hold no session) and refuse
-cross-site requests (`Sec-Fetch-Site: cross-site` is 403), so a page the
-operator merely visits cannot shut the local instance down.
-
-### `POST /api/heartbeat`
-
-Touches the heartbeat file the launcher's watch loop reads. Returns `204`
-with no body. The page's beacon script posts it every ten seconds while a
-tab is open.
-
-### `POST /api/quit`
-
-Touches the quit file; the launcher tears the stack down. Returns `204` with
-no body.

@@ -100,3 +100,4 @@ with published cases, was not found among the rows above. That gap is what this 
 2. The two witnesses disagree on any case. That algorithm leaves the allowlist until the cause is named.
 3. By the kill line, 2027-03-12, no outside party has run the post-quantum cases or asked in writing for
    post-quantum verification. The set then freezes where it stands, and no algorithm is added until one does.
+   *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*

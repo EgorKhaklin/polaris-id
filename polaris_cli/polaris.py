@@ -68,10 +68,11 @@ import os
 import re
 import secrets
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 try:
     import psycopg2
+    import psycopg2.extensions
     from psycopg2.extras import RealDictCursor
 except ImportError:
     sys.stderr.write("ERROR: psycopg2 is required. Install with:\n")
@@ -118,6 +119,36 @@ def bold(s):  return _c('1', s)
 
 
 # ----------------------------------------------------------------------------
+# Text from the database is shown, never acted on by the terminal. scripts/polaris_shown.py has the
+# same function for the operator scripts and the reasons; scripts/test_operator_data.py holds the two
+# equal. JSON output does not pass through it: JSON has its own escapes.
+# ----------------------------------------------------------------------------
+
+HIDDEN = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ud800-\\udfff]")
+NAMED = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+def _escape(match):
+    c = match.group(0)
+    return NAMED.get(c) or ("\\x%02x" if ord(c) < 0x100 else "\\u%04x") % ord(c)
+
+
+def shown(value):
+    """VALUE as text with nothing in it that a terminal acts on."""
+    return HIDDEN.sub(_escape, str(value))
+
+
+def shown_rows(rows):
+    """Rows fetched to be printed: every text in them shown."""
+    return [{k: shown(v) if isinstance(v, str) else v for k, v in r.items()} for r in rows]
+
+
+def shown_lines(text):
+    """An error's own text, which may run over several lines, each of them shown."""
+    return '\n'.join(shown(line) for line in str(text).split('\n'))
+
+
+# ----------------------------------------------------------------------------
 # Database connection (matches the Flask app's defaults)
 # ----------------------------------------------------------------------------
 
@@ -135,11 +166,33 @@ def get_db_config():
     }
 
 
+def _in_range(base):
+    """BASE's parser, except that a date Python cannot hold reads as the nearest one it can."""
+    def cast(value, cur):
+        try:
+            return base(value, cur)
+        except (ValueError, OverflowError):
+            edge = datetime.min if value.endswith('BC') or value.startswith('-') else datetime.max
+            if base is psycopg2.extensions.PYDATETIMETZ:
+                return edge.replace(tzinfo=timezone.utc)
+            return edge.date() if base is psycopg2.extensions.PYDATE else edge
+    return cast
+
+
+def hold_every_date(conn):
+    """PostgreSQL's dates run to the year 294276 and Python's end at 9999: on CONN, one row's date
+    cannot stop a command from showing the others. scripts/polaris-reconcile-restore.py does the same."""
+    for base in (psycopg2.extensions.PYDATETIME, psycopg2.extensions.PYDATETIMETZ, psycopg2.extensions.PYDATE):
+        psycopg2.extensions.register_type(
+            psycopg2.extensions.new_type(base.values, base.name + '_IN_RANGE', _in_range(base)), conn)
+    return conn
+
+
 def connect():
     try:
-        return psycopg2.connect(cursor_factory=RealDictCursor, **get_db_config())
+        return hold_every_date(psycopg2.connect(cursor_factory=RealDictCursor, **get_db_config()))
     except psycopg2.Error as e:
-        sys.stderr.write(red(f"Database connection failed: {e}\n"))
+        sys.stderr.write(red(f"Database connection failed: {shown_lines(e)}\n"))
         cfg = get_db_config()
         sys.stderr.write(dim(f"  host={cfg['host']} db={cfg['database']} user={cfg['user']}\n"))
         sys.exit(2)
@@ -155,12 +208,12 @@ def db_error_message(e):
     if 'Illegal token state transition' in msg:
         for line in msg.split('\n'):
             if 'Illegal token state transition' in line:
-                return line.replace('ERROR:', '').strip()
+                return shown(line.replace('ERROR:', '').strip())
     if 'is forbidden' in msg and 'append-only' in msg:
         return "This table is append-only (audit invariant). UPDATE/DELETE rejected."
     if 'violates foreign key constraint' in msg:
         return "Referential integrity violation."
-    return msg.split('\n')[0].replace('ERROR:', '').strip() or msg
+    return shown(msg.split('\n')[0].replace('ERROR:', '').strip() or msg)
 
 
 # ----------------------------------------------------------------------------
@@ -179,7 +232,7 @@ def print_table(rows, columns=None, title=None):
         columns = list(rows[0].keys())
 
     # Compute widths
-    widths = {c: max(len(str(c)), max(len(_fmt(r.get(c))) for r in rows)) for c in columns}
+    widths = {c: max(len(shown(c)), max(len(_fmt(r.get(c))) for r in rows)) for c in columns}
 
     if title:
         print(bold(title))
@@ -187,7 +240,7 @@ def print_table(rows, columns=None, title=None):
     # Header
     sep = '─' * (sum(widths.values()) + 3 * len(columns) - 1)
     print(navy(sep))
-    print(navy('  ' + '   '.join(c.ljust(widths[c]) for c in columns)))
+    print(navy('  ' + '   '.join(shown(c).ljust(widths[c]) for c in columns)))
     print(navy(sep))
 
     # Rows
@@ -213,7 +266,7 @@ def print_table(rows, columns=None, title=None):
 def _fmt(v):
     if v is None: return '—'
     if isinstance(v, datetime): return v.strftime('%Y-%m-%d %H:%M')
-    return str(v)
+    return shown(v)
 
 
 def _color_status(s):
@@ -424,7 +477,7 @@ def cmd_inspect(args):
             sys.exit(1)
 
         print()
-        print(bold(f"  Token #{tok_id}  ") + _color_status(token['status']))
+        print(bold(f"  Token #{tok_id}  ") + _color_status(shown(token['status'])))
         print(navy('  ' + '─' * 50))
         print_kv([
             ('Token Value',       token['token_value']),
@@ -495,7 +548,7 @@ def cmd_query(args):
         sys.exit(1)
 
     try:
-        conn = psycopg2.connect(**get_db_config())  # plain cursor for tuples
+        conn = hold_every_date(psycopg2.connect(**get_db_config()))  # plain cursor for tuples
     except psycopg2.Error as e:
         sys.stderr.write(red(f"Database connection failed: {db_error_message(e)}\n"))
         cfg = get_db_config()
@@ -550,7 +603,7 @@ def cmd_issue(args):
                 sig, pubkey = _issuance_signature(signer, cur, args.token_value, args.agency, algorithm)
             except (signer.PQCUnavailableError, signer.SigningError, AlgorithmRefused) as e:
                 conn.rollback()
-                sys.stderr.write(red(f"UC-1 rejected: {e}\n"))
+                sys.stderr.write(red(f"UC-1 rejected: {shown_lines(e)}\n"))
                 sys.exit(3)
             cur.execute("""
                 SELECT uc1_issue_and_activate(
@@ -665,6 +718,7 @@ def cmd_transparency_report(args):
         warrant = transparency.query_warrant_audits(q)
         distinct = transparency.query_distinct_subjects(q)
         anchors = transparency.query_anchor_cadence(q)
+        left_out = transparency.query_left_out(q)
 
         checks = {"total": 0, "passed": 0, "failed": 0}
         if args.checks_passed is not None and args.checks_total is not None:
@@ -676,10 +730,10 @@ def cmd_transparency_report(args):
             report = transparency.build_report(
                 args.period, warrant, distinct, anchors, checks, start,
                 published_periods=args.published or (),
-                anchor_cadence_target_hours=args.anchor_target_hours)
+                anchor_cadence_target_hours=args.anchor_target_hours, left_out=left_out)
         except transparency.InvertibleReport as exc:
             sys.stderr.write(red(
-                f"REFUSED: {exc}\n"
+                f"REFUSED: {shown_lines(exc)}\n"
                 "A withheld figure the reader can already compute is not withheld. The report "
                 "was not generated rather than carry a marker that claims otherwise.\n"))
             sys.exit(1)
@@ -692,6 +746,11 @@ def cmd_transparency_report(args):
             f"digest {report['digest']}\n"
             "Anchor this digest in the transparency log: a report the authority can revise "
             "after publication is not evidence of anything.\n")
+        if any(left_out.values()):
+            sys.stderr.write(yellow(
+                f"{left_out['warrant_audits']} warrant-audit row(s) and {left_out['anchors']} anchor "
+                "row(s) are in no figure: their date is not a date, or has not come yet. Read them in "
+                "AuditAccessLog and AnchorBatch before publishing.\n"))
     finally:
         conn.close()
 
@@ -720,7 +779,7 @@ def cmd_migrate_population(args):
         try:
             target_id, target_name = migration.resolve_target(conn, args.to)
         except migration.MigrationRefused as exc:
-            sys.stderr.write(red(f"{exc}\n"))
+            sys.stderr.write(red(f"{shown_lines(exc)}\n"))
             sys.exit(1)
 
         before = migration.verifiability_report(conn)
@@ -742,7 +801,7 @@ def cmd_migrate_population(args):
             try:
                 n = migration.deprecate_superseded(conn, target_id, args.grace_seconds)
             except migration.MigrationRefused as exc:
-                sys.stderr.write(red(f"\nRefused: {exc}\n"))
+                sys.stderr.write(red(f"\nRefused: {shown_lines(exc)}\n"))
                 sys.exit(1)
             after = migration.verifiability_report(conn)
             print(green(f"\nDeprecated {n} superseded signature(s); the window is closed."))
@@ -832,7 +891,7 @@ def cmd_migrate_algorithm(args):
                     migration=True)
             except (signer.PQCUnavailableError, signer.SigningError, AlgorithmRefused) as e:
                 conn.rollback()
-                sys.stderr.write(red(f"UC-6 rejected: {e}\n"))
+                sys.stderr.write(red(f"UC-6 rejected: {shown_lines(e)}\n"))
                 sys.exit(3)
             cur.execute("CALL uc6_migrate_algorithm(%s, %s, %s, %s, %s)",
                         (args.token, algorithm_id, psycopg2.Binary(sig), args.deprecate_old, pubkey))
@@ -909,7 +968,7 @@ def cmd_recovery_initiate(args):
             conn.commit()
             # Surface NOTICE messages so the recovery_id is visible
             for n in (conn.notices or []):
-                notices.append(n.strip())
+                notices.append(shown_lines(n.strip()))
         print(green(f"✓ Recovery initiated for individual #{args.individual}"))
         for n in notices:
             print(dim(f"  {n}"))
@@ -950,7 +1009,7 @@ def cmd_recovery_complete(args):
                             algorithm)
                     except (signer.PQCUnavailableError, signer.SigningError, AlgorithmRefused) as e:
                         conn.rollback()
-                        sys.stderr.write(red(f"UC-9 complete rejected: {e}\n"))
+                        sys.stderr.write(red(f"UC-9 complete rejected: {shown_lines(e)}\n"))
                         sys.exit(3)
             cur.execute("""
                 CALL uc9_complete_recovery(
@@ -1041,7 +1100,7 @@ def cmd_user_list(args):
               FROM AppUser
              ORDER BY user_id
         """)
-        rows = cur.fetchall()
+        rows = shown_rows(cur.fetchall())
     conn.close()
 
     print()
@@ -1228,7 +1287,7 @@ def cmd_user_create(args):
                 "Role must be one of: admin, operator, auditor.\n"
             ))
         else:
-            sys.stderr.write(red(f"Constraint violation: {msg.split(chr(10))[0]}\n"))
+            sys.stderr.write(red(f"Constraint violation: {shown(msg.split(chr(10))[0])}\n"))
         sys.exit(3)
     except psycopg2.Error as e:
         conn.rollback()
@@ -1332,7 +1391,7 @@ def cmd_user_deactivate(args):
                                    row['user_id'],
                                    "role=%s sessions_revoked=%d" % (row['role'], revoked))
             conn.commit()
-        print(green(f"✓ Deactivated {args.username} (#{row['user_id']}, role={row['role']})"))
+        print(green(f"✓ Deactivated {args.username} (#{row['user_id']}, role={shown(row['role'])})"))
         print(dim(f"  Revoked {revoked} live web session(s)."))
         print(dim("  Recorded in AppUserEvent. To reactivate, which gives this person "
                   "access again and so needs a reason:"))
@@ -1405,7 +1464,7 @@ def cmd_agency_create(args):
         return 0
     except psycopg2.errors.CheckViolation as e:
         conn.rollback()
-        sys.stderr.write(red(f"Constraint violation: {str(e).split(chr(10))[0]}\n"))
+        sys.stderr.write(red(f"Constraint violation: {shown(str(e).split(chr(10))[0])}\n"))
         sys.exit(3)
     except psycopg2.Error as e:
         conn.rollback()
@@ -1442,7 +1501,7 @@ def cmd_user_history(args):
                  WHERE """ + " AND ".join(where) + """
                  ORDER BY e.user_id, e.event_id
             """, tuple(params))
-            rows = cur.fetchall()
+            rows = shown_rows(cur.fetchall())
     finally:
         conn.close()
     if not rows:
@@ -1499,7 +1558,7 @@ def cmd_agency_history(args):
                  WHERE """ + " AND ".join(where) + """
                  ORDER BY e.agency_id, e.event_id
             """, tuple(params))
-            rows = cur.fetchall()
+            rows = shown_rows(cur.fetchall())
     finally:
         conn.close()
     if not rows:
@@ -1613,7 +1672,7 @@ def cmd_quota_set(args):
         def show(v):
             return 'unlimited' if v is None else str(v)
         print(green(f"✓ Quota #{quota_id} in force for agency "
-                    f"#{agency['agency_id']} ({agency['name']})"))
+                    f"#{agency['agency_id']} ({shown(agency['name'])})"))
         print(f"  issue/day: {show(new_values['issue_per_day'])}   "
               f"revoke/day: {show(new_values['revoke_per_day'])}   "
               f"verify/hour: {show(new_values['verify_per_hour'])}")
@@ -1630,7 +1689,7 @@ def cmd_quota_set(args):
         sys.exit(3)
     except psycopg2.errors.CheckViolation as e:
         conn.rollback()
-        sys.stderr.write(red(f"Constraint violation: {str(e).split(chr(10))[0]}\n"))
+        sys.stderr.write(red(f"Constraint violation: {shown(str(e).split(chr(10))[0])}\n"))
         sys.exit(3)
     except psycopg2.Error as e:
         conn.rollback()
@@ -1659,7 +1718,7 @@ def cmd_quota_show(args):
                  WHERE {where} AND q.superseded_at IS NULL
                  ORDER BY q.agency_id
             """, params)
-            rows = cur.fetchall()
+            rows = shown_rows(cur.fetchall())
             history = []
             if args.history:
                 cur.execute(f"""
@@ -1667,7 +1726,7 @@ def cmd_quota_show(args):
                      WHERE {where} AND q.superseded_at IS NOT NULL
                      ORDER BY q.agency_id, q.set_at DESC
                 """, params)
-                history = cur.fetchall()
+                history = shown_rows(cur.fetchall())
     finally:
         conn.close()
     if not rows and not history:
@@ -1759,7 +1818,7 @@ def cmd_discretion_set(args):
             policy_id = cur.fetchone()['policy_id']
             conn.commit()
         print(green(f"✓ Bound #{policy_id} in force for agency "
-                    f"#{agency['agency_id']} ({agency['name']})"))
+                    f"#{agency['agency_id']} ({shown(agency['name'])})"))
         print(f"  at most {args.max_revoke_percent}% of its own tokens revoked "
               f"per {args.window_days} rolling day(s)")
         if current is not None:
@@ -1780,7 +1839,7 @@ def cmd_discretion_set(args):
         sys.exit(3)
     except psycopg2.errors.CheckViolation as e:
         conn.rollback()
-        sys.stderr.write(red(f"Constraint violation: {str(e).split(chr(10))[0]}\n"))
+        sys.stderr.write(red(f"Constraint violation: {shown(str(e).split(chr(10))[0])}\n"))
         sys.exit(3)
     except psycopg2.Error as e:
         conn.rollback()
@@ -1809,7 +1868,7 @@ def cmd_discretion_show(args):
                 SELECT p.*, a.name FROM IssuerDiscretionPolicy p JOIN Agency a USING (agency_id)
                  WHERE {where} AND p.superseded_at IS NULL ORDER BY p.agency_id
             """, params)
-            rows = cur.fetchall()
+            rows = shown_rows(cur.fetchall())
             history = []
             if args.history:
                 cur.execute(f"""
@@ -1817,7 +1876,7 @@ def cmd_discretion_show(args):
                      WHERE {where} AND p.superseded_at IS NOT NULL
                      ORDER BY p.agency_id, p.set_at DESC
                 """, params)
-                history = cur.fetchall()
+                history = shown_rows(cur.fetchall())
     finally:
         conn.close()
 
@@ -1875,7 +1934,7 @@ def cmd_retention_show(args):
                   FROM unnest(ARRAY['TOKEN_LIFECYCLE','VERIFICATION',
                                     'ENROLLMENT','AUTH_AUDIT']::varchar(24)[]) AS c
             """, (args.jurisdiction, args.jurisdiction))
-            effective = cur.fetchall()
+            effective = shown_rows(cur.fetchall())
             cur.execute("""
                 SELECT policy_id, table_class, jurisdiction, retention_days, justification,
                        set_by_user_id, effective_from, superseded_at
@@ -1883,7 +1942,7 @@ def cmd_retention_show(args):
                  WHERE (%s IS NULL OR jurisdiction IS NOT DISTINCT FROM %s)
                  ORDER BY table_class, effective_from DESC
             """, (args.jurisdiction, args.jurisdiction))
-            rows = cur.fetchall()
+            rows = shown_rows(cur.fetchall())
     finally:
         conn.close()
 
@@ -1948,7 +2007,7 @@ def cmd_retention_set(args):
                 sys.stderr.write(red(f"No such user: {args.actor_user_id}\n"))
                 sys.exit(1)
             if actor['role'] != 'admin':
-                sys.stderr.write(red(f"user {args.actor_user_id} has role {actor['role']}; "
+                sys.stderr.write(red(f"user {args.actor_user_id} has role {shown(actor['role'])}; "
                                      f"recording a retention decision is admin-only.\n"))
                 sys.exit(1)
 
@@ -1977,7 +2036,7 @@ def cmd_retention_set(args):
                   "See docs/design/retention.md."))
     except psycopg2.errors.CheckViolation as e:
         conn.rollback()
-        sys.stderr.write(red(f"Refused: {str(e).split(chr(10))[0]}\n"))
+        sys.stderr.write(red(f"Refused: {shown(str(e).split(chr(10))[0])}\n"))
         sys.exit(3)
     except psycopg2.errors.InsufficientPrivilege:
         conn.rollback()
@@ -2027,7 +2086,7 @@ def cmd_audit_log(args):
         sql += " ORDER BY audit_id DESC LIMIT %s"
         params.append(args.limit)
         cur.execute(sql, params)
-        rows = cur.fetchall()
+        rows = shown_rows(cur.fetchall())
     conn.close()
 
     if not rows:
@@ -2128,7 +2187,7 @@ def _needs_the_application(command, module, exc):
     web = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "polaris_web")
     if os.path.isdir(web):
         sys.stderr.write(red(f"`{command}` needs polaris_web/{module}.py, which is not importable "
-                             f"here: {exc}\n"))
+                             f"here: {shown_lines(exc)}\n"))
     else:
         sys.stderr.write(red(
             f"`{command}` runs through the Polaris application's {module} module, which ships in a "
@@ -2240,7 +2299,7 @@ def cmd_bulk_enroll(args):
                 algorithm_id, algorithm = _signer_algorithm(signer, cur, args.agency, args.algorithm)
             except AlgorithmRefused as e:
                 conn.rollback()
-                sys.stderr.write(red(f"Bulk enrollment rejected: {e}\n"))
+                sys.stderr.write(red(f"Bulk enrollment rejected: {shown_lines(e)}\n"))
                 sys.exit(3)
             cur.execute(
                 "INSERT INTO BulkEnrollmentBatch (issuing_agency_id, algorithm_id, note) "
@@ -2293,7 +2352,7 @@ def cmd_bulk_enroll(args):
                     conn.rollback()
                     sys.stderr.write(red(
                         f"Bulk enrollment rejected (whole batch rolled back): the row for "
-                        f"physical serial {r['physical_serial']!r} could not be signed: {e}\n"))
+                        f"physical serial {r['physical_serial']!r} could not be signed: {shown_lines(e)}\n"))
                     sys.exit(3)
                 values.append((
                     batch_id, r["legal_name"], r["date_of_birth"], r["jurisdiction"],
@@ -2845,7 +2904,7 @@ def _cmd_key_event(args, event):
         return 3
     except Exception as e:
         conn.rollback()
-        print(red(f"key event failed: {e}"))
+        print(red(f"key event failed: {shown_lines(e)}"))
         return 1
     finally:
         conn.close()
@@ -2901,11 +2960,11 @@ def cmd_anchor_record(args):
         anchor, headers = doc['anchor'], doc['headers']
         min_sources = doc.get('min_sources', 2)
     except (OSError, ValueError, KeyError, TypeError) as e:
-        sys.stderr.write(red(f"{args.anchor_file} is not an anchor file from polaris-chain-anchor.py verify: {e}\n"))
+        sys.stderr.write(red(f"{args.anchor_file} is not an anchor file from polaris-chain-anchor.py verify: {shown_lines(e)}\n"))
         return 1
     v = V.verify_chain_anchor(anchor, headers, min_sources=min_sources)
     if not v['anchored']:
-        sys.stderr.write(red(f"Not recorded: {v['note']}\n"))
+        sys.stderr.write(red(f"Not recorded: {shown(v['note'])}\n"))
         return 1
     # The sources agreed on this header, or the verdict above would not hold; any one of them is it.
     header = next(h.get(v['block_height'], h.get(str(v['block_height'])))
@@ -2927,7 +2986,7 @@ def cmd_anchor_record(args):
         print(green(f"\u2713 Recorded chain anchor #{anchor_id}: Bitcoin block {v['block_height']} "
                     f"({v['block_hash']})"))
         for h in v['heads']:
-            print(f"  {h['log_id']}: size {h['tree_size']}, root {h['root_hash_hex'][:16]}...")
+            print(f"  {shown(h['log_id'])}: size {h['tree_size']}, root {h['root_hash_hex'][:16]}...")
         print(dim("  Published at /api/v1/transparency/anchors; anyone checks it with "
                   "polaris-chain-anchor.py check."))
         return 0
@@ -2956,7 +3015,7 @@ def cmd_anchor_list(args):
         with conn.cursor() as cur:
             cur.execute("SELECT anchor_id, chain, block_height, checkpoint_sha256, recorded_at, recorded_by "
                         "FROM ChainAnchor ORDER BY anchor_id DESC LIMIT %s", (args.limit,))
-            rows = cur.fetchall()
+            rows = shown_rows(cur.fetchall())
         if not rows:
             print(dim("No chain anchors are recorded."))
             return 0
@@ -3031,7 +3090,7 @@ def cmd_rp_policy(args):
     except psycopg2.errors.InsufficientPrivilege:
         conn.rollback(); sys.stderr.write(red(_RP_OWNER_ONLY)); return 3
     except Exception as e:
-        conn.rollback(); print(red(f"rp-policy failed: {e}")); return 1
+        conn.rollback(); print(red(f"rp-policy failed: {shown_lines(e)}")); return 1
     finally:
         conn.close()
 
@@ -3103,7 +3162,7 @@ def cmd_rp_history(args):
                  WHERE """ + " AND ".join(where) + """
                  ORDER BY e.rp_id, e.event_id
             """, tuple(params))
-            rows = cur.fetchall()
+            rows = shown_rows(cur.fetchall())
     finally:
         conn.close()
     if not rows:
@@ -3183,7 +3242,7 @@ def cmd_rp_register(args):
         print("  Scope: verify -- this credential may call POST /api/v1/verify and nothing else.")
     except psycopg2.errors.CheckViolation as e:
         conn.rollback()
-        sys.stderr.write(red(f"Constraint violation: {str(e).split(chr(10))[0]}\n"))
+        sys.stderr.write(red(f"Constraint violation: {shown(str(e).split(chr(10))[0])}\n"))
         sys.exit(3)
     except psycopg2.errors.InsufficientPrivilege:
         conn.rollback()

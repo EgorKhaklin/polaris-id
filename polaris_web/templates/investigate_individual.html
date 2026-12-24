@@ -1,137 +1,148 @@
+{# One person: the twin of the page of one credential (tokens_detail.html), in the same grid and the
+   same places. On the left who they are, then what they hold and where it was shown; on the right
+   the credential in force and the work a person admits. One person at a time, by design: Polaris has
+   no view across people (docs/design/console-design.md). The duress enrollment appears only for the
+   roles that may learn it, label included. CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}Investigate Individual #{{ individual.individual_id }}{% endblock %}
-{% block content %}
 {% import "_ui.html" as ui with context %}
-<h1>Investigate · Individual #{{ individual.individual_id }}</h1>
+{% block title %}Person #{{ individual.individual_id }}{% endblock %}
+{% block body_class %}body-record{% endblock %}
+{% block head %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='night.css') }}?v={{ polaris_version }}">
+{% endblock %}
+{% block topbar_tools %}
+<form method="post" action="{{ url_for('find_person') }}" class="search search-short" role="search" aria-label="Find another person">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="next" value="investigate_individual">
+    {{ ui.icon('search') }}
+    <input type="search" name="person" required maxlength="200" autocomplete="off" spellcheck="false"
+           aria-label="Person number" placeholder="Person number">
+    <button type="submit" class="btn">Find</button>
+</form>
+{% endblock %}
+{% block content %}
+{% macro day(t) %}{{ t.strftime('%Y-%m-%d') }}{% endmacro %}
+{% macro stamp(t) %}{{ t.strftime('%Y-%m-%d %H:%M') }}{% endmacro %}
+{# In force is active and not past its date: the database leaves an expired one reading ACTIVE. #}
+{% set held = namespace(force=None, lapsed=None, reserve=None) %}
+{% for t in tokens %}
+{%- set over = t.expiration_date and t.expiration_date < utc_today -%}
+{%- if t.status == 'ACTIVE' and over %}{% set held.lapsed = t %}{% elif t.status == 'ACTIVE' %}{% set held.force = t %}
+{%- elif t.status == 'RESERVE' and not over and not held.reserve %}{% set held.reserve = t %}{% endif -%}
+{% endfor %}
+{% set in_force = held.force %}
+{% set can_operate = current_user.role in ('admin', 'operator') %}
 
-{# The operations that start from a person open on this one (lab/strategy/008). #}
-{% if current_user.role in ('admin', 'operator', 'auditor') %}
-<nav class="record-actions" aria-label="Act on this person">
-    {% if current_user.role in ('admin', 'operator') %}
-    <a class="btn btn-sm" href="{{ url_for('uc9_initiate', individual_id=individual.individual_id) }}">{{ ui.icon('life-buoy') }}Open a recovery</a>
+<div class="two exhibit{% if in_force %} exhibit-ACTIVE{% endif %}">
+<div class="exhibit-top">
+    <header>
+        <div class="record-title">
+            <h1>Person #{{ individual.individual_id }}</h1>
+            {% if in_force %}{{ ui.pill('ACTIVE', 'Holds an active credential') }}{% elif held.lapsed %}{{ ui.pill('EXPIRED', 'Credential past its expiry') }}{% else %}{{ ui.pill('NONE', 'No active credential') }}{% endif %}
+        </div>
+        <p class="exhibit-name">{{ individual.legal_name }}</p>
+    </header>
+
+    <section class="key" aria-labelledby="key-h">
+        <h2 id="key-h">Make sure it is the right person</h2>
+        <dl>
+            <div><dt>Date of birth</dt><dd>{{ ui.birth(individual.date_of_birth) }}</dd></div>
+            <div><dt>Jurisdiction</dt><dd>{{ individual.jurisdiction }}</dd></div>
+            <div><dt>On record since</dt><dd>{{ stamp(individual.enrollment_date) }}</dd></div>
+        </dl>
+    </section>
+</div>
+
+<div class="two-side exhibit-side">
+{% if in_force %}
+<figure class="exhibit-card">
+    <img src="{{ url_for('static', filename='night/card.webp') }}" width="1400" height="780" loading="lazy" alt="The Polaris card, reference design: matte black, with a gold contact chip, a gold sun and the word Polaris.">
+</figure>
+<section class="in-force" aria-labelledby="force-h">
+    <h2 id="force-h" class="aside-head">In force</h2>
+    <p><a href="{{ url_for('tokens_detail', tok_id=in_force.token_id) }}">Credential #{{ in_force.token_id }}</a>{% if in_force.expiration_date %}, expires {{ day(in_force.expiration_date) }}{% endif %}</p>
+</section>
+{% endif %}
+<nav class="acts" aria-label="Act on this person">
+    {% if can_operate %}
+    {% if in_force or held.lapsed %}
+    {% set now = in_force or held.lapsed %}
+    {{ ui.act(url_for('uc4_activate_reserve', token_id=now.token_id), 'Report #%d lost, activate a reserve'|format(now.token_id)) }}
+    {{ ui.act(url_for('uc8_revoke', token_id=now.token_id), 'Revoke credential #%d'|format(now.token_id)) }}
+    {% elif held.reserve %}
+    {{ ui.act(url_for('tokens_detail', tok_id=held.reserve.token_id), 'Put reserve #%d in force'|format(held.reserve.token_id)) }}
+    {% endif %}
+    {{ ui.act(url_for('uc9_initiate', individual_id=individual.individual_id), 'Open a recovery') }}
+    {% endif %}
+    {% if current_user.role == 'admin' %}
+    {{ ui.act(url_for('individuals_edit', ind_id=individual.individual_id), 'Correct this record') }}
     {% endif %}
     {% if current_user.role in ('admin', 'auditor') %}
-    <a class="btn btn-sm" href="{{ url_for('uc7_warrant_audit', individual_id=individual.individual_id) }}">{{ ui.icon('gavel') }}Warrant audit</a>
+    {{ ui.act(url_for('uc7_warrant_audit', individual_id=individual.individual_id), 'Warrant audit') }}
     {% endif %}
+    {{ ui.act(url_for('individuals_list'), 'Everyone on record') }}
 </nav>
-{% endif %}
+</div>
 
-<p class="help" style="max-width: 720px;">
-    Investigation surface: single-individual view of holding history +
-    recent verifications. Distinct from the operational record at
-    {% if current_user.role == 'admin' %}
-    <a href="{{ url_for('individuals_edit', ind_id=individual.individual_id) }}">/individuals/{{ individual.individual_id }}/edit</a>.
+<div class="exhibit-record">
+<section class="sect" aria-labelledby="cred-h">
+    <div class="sect-head">
+        <h2 id="cred-h">Credentials <span class="count">{{ individual.lifetime_token_count|num }}</span></h2>
+        {% if tokens %}<span class="note">{{ individual.active_token_count|num }} active{% if held.lapsed %}, past its expiry{% endif %}{% if individual.most_recent_token_issued_at %}, last issued {{ stamp(individual.most_recent_token_issued_at) }}{% endif %}</span>{% endif %}
+    </div>
+    {% if tokens %}
+    <div class="table-wrap">
+    <table class="data rows tight">
+        <thead><tr><th scope="col">Credential</th><th scope="col">Status</th><th scope="col">Issued by</th><th scope="col">Expires</th>
+            <th scope="col" title="Activation sequence: which one of this person’s credentials it is">Sequence</th>
+            {% if duress_visible %}<th scope="col">Duress code</th>{% endif %}</tr></thead>
+        <tbody>
+            {% for t in tokens %}
+            <tr>
+                <td class="row-name"><a href="{{ url_for('tokens_detail', tok_id=t.token_id) }}">#{{ t.token_id }}</a><span class="sub mono" title="{{ t.token_value }}">{{ t.token_value|truncate(24, True, '…', 0) }}</span></td>
+                <td class="row-state">{{ ui.credential_state(t.status, t.expiration_date, stacked=True) }}</td>
+                <td data-label="Issued by">{{ t.issuing_agency_name }}</td>
+                <td data-label="Expires" class="nowrap">{{ day(t.expiration_date) if t.expiration_date else no_expiry }}<span class="sub">Issued {{ day(t.issued_date) }}</span></td>
+                <td data-label="Sequence"><span>{{ t.activation_sequence }}{% if t.predecessor_token_id %}, after <a href="{{ url_for('investigate_token', tok_id=t.predecessor_token_id) }}">#{{ t.predecessor_token_id }}</a>{% endif %}</span><span class="sub"><a href="{{ url_for('investigate_token', tok_id=t.token_id) }}">Timeline<span class="visually-hidden"> of credential #{{ t.token_id }}</span></a></span></td>
+                {% if duress_visible %}<td data-label="Duress code">{% if t.has_duress_code %}Enrolled{% else %}<span class="muted">Not enrolled</span>{% endif %}</td>{% endif %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% if duress_visible %}<p class="note">Only administrators and auditors see whether a duress code is enrolled. The code is never shown.</p>{% endif %}
     {% else %}
-    <a href="{{ url_for('individuals_list') }}">/individuals</a>.
+    {{ ui.nothing('No credential has been issued to this person.') }}
+    {% if can_operate %}<p class="note">“Issue a credential” would make a second record of them. A person already on record gets one
+        through a recovery: <a href="{{ url_for('uc9_initiate', individual_id=individual.individual_id) }}">open a recovery</a>.</p>{% endif %}
     {% endif %}
-    One individual at a time, by design: Polaris has no cross-individual
-    aggregation view.
-</p>
+</section>
 
-<h2>Semantic record</h2>
-<dl class="detail-grid">
-    <div><dt>Legal Name</dt><dd>{{ individual.legal_name }}</dd></div>
-    <div><dt>Date of Birth</dt><dd>{{ individual.date_of_birth.strftime('%Y-%m-%d') }}</dd></div>
-    <div><dt>Jurisdiction</dt><dd>{{ individual.jurisdiction }}</dd></div>
-    <div><dt>Enrolled</dt><dd>{{ individual.enrollment_date.strftime('%Y-%m-%d %H:%M') }}</dd></div>
-    <div><dt>Tokens (lifetime)</dt><dd>{{ individual.lifetime_token_count }}</dd></div>
-    <div><dt>Tokens (active)</dt><dd>{{ individual.active_token_count }}</dd></div>
-    <div><dt>Verifications (lifetime)</dt><dd>{{ ui.figure(individual.lifetime_verification_count) }}</dd></div>
-    <div><dt>Most recent token issued</dt><dd>
-        {% if individual.most_recent_token_issued_at %}
-            {{ individual.most_recent_token_issued_at.strftime('%Y-%m-%d %H:%M') }}
-        {% else %}
-            <span class="muted">None issued</span>
-        {% endif %}
-    </dd></div>
-</dl>
-
-<h2>Token holdings ({{ tokens|length }} token{{ '' if tokens|length == 1 else 's' }})</h2>
-{% if tokens %}
-<div class="table-wrap">
-<table class="data">
-    <thead>
-        <tr>
-            <th>Token</th>
-            <th>Status</th>
-            <th>Activation Seq</th>
-            <th>Issued</th>
-            <th>Expires</th>
-            <th>Predecessor</th>
-            {% if duress_visible %}<th>Duress</th>{% endif %}
-            <th>Issuer</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for t in tokens %}
-        <tr>
-            <td><a href="{{ url_for('investigate_token', tok_id=t.token_id) }}">
-                #{{ t.token_id }}
-                <span class="mono muted">{{ t.token_value|truncate(20) }}</span>
-            </a></td>
-            <td><span class="pill pill-{{ t.status|lower }}">{{ t.status }}</span></td>
-            <td>{{ t.activation_sequence }}</td>
-            <td class="mono" style="white-space: nowrap;">{{ t.issued_date.strftime('%Y-%m-%d') }}</td>
-            <td class="mono" style="white-space: nowrap;">{{ t.expiration_date.strftime('%Y-%m-%d') if t.expiration_date else no_expiry }}</td>
-            <td>
-                {% if t.predecessor_token_id %}
-                    <a href="{{ url_for('investigate_token', tok_id=t.predecessor_token_id) }}">#{{ t.predecessor_token_id }}</a>
-                {% else %}
-                    <span class="muted">none</span>
-                {% endif %}
-            </td>
-            {% if duress_visible %}<td>{% if t.has_duress_code %}<span class="pill pill-active">YES</span>{% else %}<span class="muted">no</span>{% endif %}</td>{% endif %}
-            <td>{{ t.issuing_agency_name }}</td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
+<section class="sect" aria-labelledby="ver-h">
+    <div class="sect-head">
+        <h2 id="ver-h">Verifications <span class="count">{{ ui.figure(individual.lifetime_verification_count) }}</span></h2>
+        {% if verifications|length >= 100 %}<span class="note">The latest {{ verifications|length }} are shown</span>{% endif %}
+    </div>
+    {% if verifications %}
+    <div class="table-wrap">
+    <table class="data rows tight">
+        <thead><tr><th scope="col">For</th><th scope="col">Result</th><th scope="col">Shown</th><th scope="col">When (UTC)</th><th scope="col">Credential</th></tr></thead>
+        <tbody>
+            {% for v in verifications %}
+            <tr>
+                <td class="row-name">{{ v.context_type|replace('_', ' ')|capitalize if v.context_type else absent }}<span class="sub"><span class="visually-hidden">Verifier: </span>{{ v.requesting_agency_name or absent }}</span></td>
+                <td class="row-state">{{ ui.pill(v.outcome) }}</td>
+                <td data-label="Shown" title="Disclosure level: {{ v.disclosure_level }}">{{ v.disclosure_level|replace('_', '-')|capitalize }}</td>
+                <td data-label="When (UTC)" class="nowrap">{{ v.event_timestamp.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+                <td data-label="Credential">{% if v.token_id %}<a href="{{ url_for('investigate_token', tok_id=v.token_id) }}">#{{ v.token_id }}</a>{% else %}<span class="muted" title="A zero-knowledge verification stores no credential">Not named</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% endif %}
+    <p class="note">{% if not verifications %}No verification names a credential of this person. {% endif %}A zero-knowledge verification never names its credential, so none is listed here.</p>
+</section>
 </div>
-{% else %}
-<p class="muted">No tokens have been issued for this individual.</p>
-{% endif %}
-
-<h2>Recent verifications ({{ verifications|length }}{% if verifications|length >= 100 %} · capped at 100{% endif %})</h2>
-{% if verifications %}
-<div class="table-wrap">
-<table class="data">
-    <thead>
-        <tr>
-            <th>Timestamp</th>
-            <th>Token</th>
-            <th>Outcome</th>
-            <th>Disclosure</th>
-            <th>Context</th>
-            <th>Requesting Agency</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for v in verifications %}
-        <tr>
-            <td class="mono" style="white-space: nowrap;">{{ v.event_timestamp.strftime('%Y-%m-%d %H:%M:%S') }}</td>
-            <td>
-                {% if v.token_id %}
-                    <a href="{{ url_for('investigate_token', tok_id=v.token_id) }}">#{{ v.token_id }}</a>
-                {% else %}
-                    <span class="muted" title="ZERO_KNOWLEDGE verification, token_id is NULL by C2 constitutional invariant">None (ZK)</span>
-                {% endif %}
-            </td>
-            <td><span class="pill pill-{{ v.outcome|lower }}">{{ v.outcome }}</span></td>
-            <td>
-                {% if v.is_zero_knowledge %}
-                    {{ ui.pill('ZERO_KNOWLEDGE', 'ZK') }}
-                {% else %}
-                    {{ ui.pill(v.disclosure_level) }}
-                {% endif %}
-            </td>
-            <td>{{ v.context_type or absent }}</td>
-            <td>{{ v.requesting_agency_name or absent }}</td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
 </div>
-{% else %}
-<p class="muted">No verifications recorded for this individual's tokens.</p>
-{% endif %}
 {% endblock %}

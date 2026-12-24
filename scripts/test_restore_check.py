@@ -34,8 +34,8 @@ WORD = "BASH_VERSINFO[$(id>\"$MARK\")0]"
 
 HARNESS = """set -euo pipefail
 {options}
-live() {{ psql -X -qtA -v ON_ERROR_STOP=1 -d "$LIVE" -c "$1"; }}
-copy() {{ psql -X -qtA -v ON_ERROR_STOP=1 -d "$COPY" -c "$1"; }}
+live() {{ local sql="$1"; shift; psql -X -qtA -v ON_ERROR_STOP=1 -d "$LIVE" "$@" <<< "$sql"; }}
+copy() {{ local sql="$1"; shift; psql -X -qtA -v ON_ERROR_STOP=1 -d "$COPY" "$@" <<< "$sql"; }}
 say() {{ printf 'restore-check: %s\\n' "$*"; }}
 fail() {{ printf 'restore-check: FAILED: %s\\n' "$*"; exit 1; }}
 FULL=0; WINDOW_DAYS=8; MARGIN_MIN=0; ARCHIVE_TIMEOUT=1
@@ -68,7 +68,7 @@ def _env():
 
 
 class TheCopyIsComparedWithTheSchemasOwnTables(unittest.TestCase):
-    STEPS = "\n".join([_between('APPEND_ONLY="', '\n              ORDER BY 1"\n'), _function("compare_rows"),
+    STEPS = "\n".join([_between('APPEND_ONLY="', '\n              ORDER BY 1"\n'), _between('ROWS_OF="', "'hi'::timestamptz\"\n"), _function("compare_rows"),
                        _function("same_rows"), _function("fix_window")])
     SAME = re.compile(r"(\d+) append-only tables hold the same (\d+) rows in the copy and the live database, (\S+) to (\S+)")
 
@@ -199,7 +199,7 @@ class TheCopyIsComparedWithTheSchemasOwnTables(unittest.TestCase):
 
     def test_a_name_may_hold_any_character(self):
         without, _ = self.tables()
-        name = 'a|b c\n$(id>"$MARK")\x1b[1m;--\'q'
+        name = 'a|b c\n$(id>"$MARK")\x1b[1m;--\'q :\'hi\' :"rel"/\n\n'
         quoted = '"%s"' % name.replace('"', '""')
         for db in (self.live, self.copy):
             self.sql(db, "CREATE TABLE public.%s (%s timestamptz DEFAULT now(), x int)" % (quoted, quoted),
@@ -234,7 +234,7 @@ class TheCopyIsComparedWithTheSchemasOwnTables(unittest.TestCase):
                 with self.subTest(what):
                     listed, live, copy = (a.replace("%s", WORD) for a in (listed, live, copy))
                     stub = ("live() { case \"$1\" in \"$APPEND_ONLY\") printf '%s\\n' \"$LISTED\" ;; "
-                            "*\"format('%I.%I'\"*|*quote_ident*) echo name ;; *) printf '%s\\n' \"$SAYS\" ;; esac; }\n"
+                            "*relname*|*attname*) echo name/ ;; *) printf '%s\\n' \"$SAYS\" ;; esac; }\n"
                             "copy() { printf '%s\\n' \"$COPYSAYS\"; }\n")
                     code, said = self.step(stub + "LISTED='%s'; SAYS='%s'; COPYSAYS='%s'\n%s" % (listed, live, copy, steps), mark=str(mark))
                     self.assertFalse(mark.exists(), "a command in the answer ran")
@@ -311,6 +311,14 @@ class TheCopyIsComparedWithTheSchemasOwnTables(unittest.TestCase):
         self.assertLess(code.index("\nfix_window\n"), code.index("SELECT pg_switch_wal()"), "the window is settled before the switch")
         self.assertLess(code.index("SELECT pg_switch_wal()"), code.index("\nprove_copy\n\n"))
         self.assertRegex(_function("prove_copy"), r"\n    same_rows\n\}$")
+
+    def test_the_scripts_own_two_calls_are_those_of_this_harness(self):
+        """Beside where they connect and as whom."""
+        calls = re.findall(r"^(live|copy)\(\) \{ (.*); \}$", TEXT, re.M)
+        self.assertEqual([name for name, _ in calls], ["live", "copy"])
+        for name, call in calls:
+            call = re.sub(r'"\$\{AS_PG\[@\]\}" | -h "\$\w+" -p \S+ -U postgres', "", call).replace('"$DB"', '"$%s"' % name.upper())
+            self.assertIn("%s() {{ %s; }}" % (name, call), HARNESS)
 
     def test_an_empty_window_is_refused_as_an_argument(self):
         for args in (["--window-days", "0"], ["--window-days", "1", "--margin-minutes", "1440"], ["--window-days", "08"]):

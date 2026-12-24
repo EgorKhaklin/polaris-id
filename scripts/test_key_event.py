@@ -58,7 +58,7 @@ if "custody.py public-key" in line:
         print("liboqs-python faulthandler is disabled")
     print(os.environ["STUB_PK"]); sys.exit(0)
 if "generate_password_hash" in line:
-    print("scrypt:32768:8:1$salt$" + "0" * 16); sys.exit(0)
+    print(os.environ.get("STUB_HASH", "scrypt:32768:8:1$" + "s" * 16 + "$" + "0" * 128)); sys.exit(0)
 if "psql" in line and "uc_create_registration_code" in stdin:
     if os.environ.get("STUB_REFUSE"):
         sys.stderr.write("ERROR:  no live credential has this value\n"); sys.exit(3)
@@ -238,6 +238,14 @@ class RelyingPartyTests(_Base):
                 r = self.run_script(RP_REGISTER, *args)
                 self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
                 self.assertEqual(self.calls(), [])
+
+    def test_an_answer_whose_last_line_is_not_one_hash_registers_nothing(self):
+        good = "scrypt:32768:8:1$" + "s" * 16 + "$" + "0" * 128
+        for answer in ("scrypt:32768:8:1$salt$" + "0" * 16, good.replace("32768:8", "2:1"), good + "\nSELECT 1;", good + "'); --", "x" + good, ""):
+            with self.subTest(answer):
+                r = self.run_script(RP_REGISTER, "First Bank", "--justification", self.WHY, STUB_HASH=answer)
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertFalse([c for c in self.calls() if "INSERT INTO RelyingParty" in c["stdin"]])
 
     def test_a_refusal_by_the_database_is_an_error(self):
         r = self.run_script(RP_REGISTER, "First Bank", "--justification", self.WHY, STUB_REFUSE="1")

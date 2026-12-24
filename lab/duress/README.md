@@ -189,7 +189,8 @@ Every surface that touches `DuressEvent`, with its guard:
 
 | Surface | Guard | Covered by |
 |---|---|---|
-| `/duress`, `/api/duress/events`, `/api/duress/record` | `require_role('admin')` | `test_duress_dashboard_blocked_for_operator`, `test_api_duress_events_operator_rejected` |
+| `/duress`, `/api/duress/events` | `require_role('admin', 'auditor')` | `test_duress_dashboard_blocked_for_operator`, `test_api_duress_events_operator_rejected` |
+| `/api/duress/record`, which writes an event and returns its id | `require_role('admin')` | `test_every_role_gated_route_refuses_a_role_it_excludes`, `test_the_recording_route_tells_an_operator_nothing_about_a_holder` |
 | `/dashboard` duress panel and 24-hour count | `privileged_view = role in (admin, auditor)`, in the template | `test_duress_is_visible_to_admin_and_auditor_only` |
 | `/verifications` | operator-reachable, and shows nothing | a test asserting the operator view does not reveal duress |
 | `/metrics`, `/api/metrics` | unauthenticated BY DESIGN, restricted at the edge | `check_metrics_edge_acl`, plus a CI job that scrapes from outside |

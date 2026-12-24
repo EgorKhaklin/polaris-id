@@ -1,7 +1,7 @@
 # Assurance case
 
-The case that Polaris, pre-pilot software, meets its security requirements: a map to the evidence
-in this repository, not a substitute for it.
+The case that Polaris meets its security requirements: a map to the evidence in this repository, not a
+substitute for it. Version 1.1.0 is out, and today it runs on test data.
 
 ## 1. Security requirements
 

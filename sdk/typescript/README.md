@@ -4,7 +4,6 @@
 [![Project site: polaris-id.org](https://img.shields.io/badge/site-polaris--id.org-c9a352?labelColor=0a1421&style=flat-square)](https://polaris-id.org/)
 [![CI](https://img.shields.io/github/actions/workflow/status/EgorKhaklin/polaris-id/ci.yml?branch=main&label=CI&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/EgorKhaklin/polaris-id?label=stars&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id)
-[![Discord](https://img.shields.io/badge/Discord-join_the_server-5865F2?logo=discord&logoColor=white&labelColor=0a1421&style=flat-square)](https://discord.gg/ragewuCKj)
 
 The TypeScript counterpart of the Python reference SDK: a server-side library for a
 relying party to verify Polaris identity credentials. It answers one narrow question
@@ -77,7 +76,8 @@ integer, read as text. Anything else matches nothing, so the same bytes get one 
 language.
 
 - `verifyAuthenticity(pack, anchors?)`: the authenticity pack.
-- `verifyStatusAssertion(assertion, now?)`: the short-lived signed status assertion.
+- `verifyStatusAssertion(assertion, now?)`: the short-lived signed status assertion. Compare its `token_value`
+  and its `public_key_hex` with the credential's own before you act on it.
 - `verifyPresentation(presentation, ...)`: a wallet presentation, or a bare pack.
 - `verifySignedArtifact(obj, now?)`: every other signed artifact of the wire spec: the epoch
   checkpoint, revocation feed, federation manifest, status bundle, transparency STH,
@@ -154,7 +154,7 @@ python3 ../../conformance/run_conformance.py --verifier "node src/conformance.ts
 npm install polaris-sdk-ts@next
 ```
 
-This is release candidate 1.0.0-rc.11. Candidates are published under the `next` dist-tag; an install
+This is release candidate 1.0.0-rc.12. Candidates are published under the `next` dist-tag; an install
 without the tag resolves npm's `latest`, 0.1.0, until 1.0.0.
 
 It needs Node >= 20.19.0: the post-quantum crypto dependencies (`@noble/post-quantum` and the

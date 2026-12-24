@@ -1428,25 +1428,30 @@ class AtlasTests(PolarisTestCase):
     def test_atlas_renders(self):
         r = self.client.get('/atlas')
         self.assertEqual(r.status_code, 200)
-        # v9.248: the provenance label rides the console tab bar. Outside
-        # production it says the data is notional (v9.206); production renders
-        # the operator's deployment label, or nothing.
-        self.assertHTML(r, '<span class="atlas-tabbar-prov">NOTIONAL DATA</span>')
+        # v9.248: the provenance label rides the console tab bar in production
+        # only. Outside it the page's own mark says what this system is.
+        self.assertHTML(r, '<span class="test-mark">Test system</span>')
+        self.assertNotHTML(r, 'atlas-tabbar-prov', 'NOTIONAL DATA')
+        # Full screen shows the shell alone, so the mark stands inside it as well.
+        shell = r.get_data(as_text=True).split('class="atlas-shell', 1)[1].split('</section>', 1)[0]
+        self.assertIn('<span class="test-mark">Test system</span>', shell)
 
     def test_atlas_provenance_follows_deployment_state(self):
         """Production renders the operator-configured label on the provenance
-        surface, and never the notional-data label; without a label it renders
+        surface, and never the test-system mark; without a label it renders
         no provenance strip at all."""
         with patch.object(flask_app, '_PRODUCTION', True), \
              patch.object(flask_app, 'DEPLOYMENT_LABEL', 'COUNTY OF EXAMPLE'):
             body = self.client.get('/atlas').get_data(as_text=True)
         self.assertIn('<span class="atlas-tabbar-prov">COUNTY OF EXAMPLE</span>', body)
         self.assertNotIn('NOTIONAL DATA', body)
+        self.assertNotIn('Test system', body)
         with patch.object(flask_app, '_PRODUCTION', True), \
              patch.object(flask_app, 'DEPLOYMENT_LABEL', ''):
             body = self.client.get('/atlas').get_data(as_text=True)
         self.assertNotIn('atlas-tabbar-prov', body)
         self.assertNotIn('NOTIONAL DATA', body)
+        self.assertNotIn('Test system', body)
 
     def test_atlas_has_console_chrome(self):
         """v9.248: the console uses fullbleed layout, the Overview/Map view
@@ -1459,8 +1464,8 @@ class AtlasTests(PolarisTestCase):
         """The map's corners: active credentials, the window's anomalies, the post-quantum share
         of live signatures and the zero-knowledge share of the window's verifications."""
         body = self.client.get('/atlas').get_data(as_text=True)
-        for label in ('Active Credentials', 'Anomalies (window)', 'not successful',
-                      'Post-Quantum', 'of live signatures', 'Zero-Knowledge',
+        for label in ('>Active credentials<', 'Anomalies (window)', 'not successful',
+                      '>Post-quantum<', 'of live signatures', '>Zero-knowledge<',
                       "of the window's verifications"):
             self.assertIn(label, body)
 
@@ -1558,7 +1563,7 @@ class DashboardAnalyticsTests(PolarisTestCase):
 
     def test_audit_of_record_panel(self):
         r = self.client.get('/dashboard')
-        self.assertHTML(r, 'ZK epochs', 'Anchor batches', 'Retention in force',
+        self.assertHTML(r, 'Zero-knowledge epochs', 'Anchor batches', 'Retention in force',
                         'token lifecycle 1825 d', 'Last archive purge',
                         'Recent lifecycle events', 'ISSUED')
 
@@ -2550,35 +2555,6 @@ class ListsAndRecordsAtScaleTests(PolarisTestCase):
         _assert_bounded_plans(self, statements, budget=6_000, sample_rows=0)
 
 
-class HeartbeatTests(PolarisTestCase):
-    """Browser-presence beacons used by the launcher's watch mode. They
-    exist only under POLARIS_LAUNCHER_WATCH (v9.206); when on, they work
-    without authentication and without CSRF, and the beacon script is on
-    every page; when off, the routes are 404 and no page carries the script."""
-
-    def test_heartbeat_post_returns_204_in_launcher_mode(self):
-        with patch.object(flask_app, 'LAUNCHER_WATCH', True):
-            r = self.client.post('/api/heartbeat')
-        self.assertEqual(r.status_code, 204)
-
-    def test_quit_post_returns_204_in_launcher_mode(self):
-        with patch.object(flask_app, 'LAUNCHER_WATCH', True):
-            r = self.client.post('/api/quit')
-        self.assertEqual(r.status_code, 204)
-
-    def test_beacon_script_only_in_launcher_mode(self):
-        with patch.object(flask_app, 'LAUNCHER_WATCH', True):
-            self.assertIn('heartbeat.js', self.client.get('/dashboard').get_data(as_text=True))
-        with patch.object(flask_app, 'LAUNCHER_WATCH', False):
-            self.assertNotIn('heartbeat.js', self.client.get('/dashboard').get_data(as_text=True))
-
-    def test_launcher_routes_absent_outside_launcher_mode(self):
-        with patch.object(flask_app, 'LAUNCHER_WATCH', False):
-            self.assertEqual(self.client.post('/api/heartbeat').status_code, 404)
-            self.assertEqual(self.client.post('/api/quit').status_code, 404)
-            self.assertEqual(self.client.get('/api/since-heartbeat').status_code, 404)
-
-
 class DemoGateTests(PolarisTestCase):
     """The synthetic walkthrough and its landing call to action exist only
     under DEMO_MODE, which is never on in production (v9.206)."""
@@ -2632,7 +2608,7 @@ class IndividualCRUDTests(PolarisTestCase):
     def test_create_individual_form_renders(self):
         r = self.client.get('/individuals/new')
         self.assertEqual(r.status_code, 200)
-        self.assertHTML(r, 'Create Individual', 'legal_name', 'date_of_birth')
+        self.assertHTML(r, '<h1>Add a person</h1>', 'name="legal_name"', 'name="date_of_birth"')
 
     def test_edit_individual(self):
         r = self._post('/individuals/1/edit', data={
@@ -3019,12 +2995,157 @@ def _assert_signed_by_the_signing_module(test, token_value, stored, public_key_h
         test.assertEqual(stored, hashlib.sha3_256(token_value.encode('utf-8')).digest(), msg)
 
 
+class ConsoleStatesTests(PolarisTestCase):
+    """What a page may not say: that a credential past its date is in force, or that nothing was
+    ever recorded where the reader has only gone past the end or may see a part."""
+
+    def test_a_credential_past_its_date_is_not_shown_in_force(self):
+        """An expiry is not written back to the status, so the row still reads ACTIVE."""
+        with psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG) as conn, conn.cursor() as cur:
+            cur.execute("SELECT token_id, individual_id FROM IdentityToken "
+                        "WHERE status = 'ACTIVE' ORDER BY token_id LIMIT 1")
+            row = cur.fetchone()
+        person = '/investigate/individual/%d' % row['individual_id']
+        pages = ('/tokens/%d' % row['token_id'], '/investigate/token/%d' % row['token_id'],
+                 '/tokens?individual_id=%d' % row['individual_id'], person)
+        for expires, past in (('polaris_utc_date()', False), ('polaris_utc_date() - 1', True)):
+            with psycopg2.connect(**DB_CONFIG) as conn, conn.cursor() as cur:
+                cur.execute("UPDATE IdentityToken SET expiration_date = " + expires +
+                            " WHERE token_id = %s", (row['token_id'],))
+            for page in pages:
+                with self.subTest(page=page, past=past):
+                    body = self.client.get(page).get_data(as_text=True)
+                    self.assertEqual('Past its expiry' in body, past)
+                    # Up to the record itself: a device or an anchor has a state of its own.
+                    said = body.split('class="exhibit-record"', 1)[0]
+                    self.assertEqual('<span class="pill pill-ACTIVE">Active</span>' in said,
+                                     not past and page != person)
+            body = self.client.get(person).get_data(as_text=True)
+            self.assertEqual('Holds an active credential' in body, not past)
+            self.assertEqual('exhibit-ACTIVE' in body, not past)
+            self.assertEqual('exhibit-ACTIVE' in self.client.get(pages[0]).get_data(as_text=True), not past)
+
+    def test_nor_where_it_stands_beside_another_record(self):
+        """The epoch's list, a search with several matches, and the credential before and after this one."""
+        with psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG) as conn, conn.cursor() as cur:
+            cur.execute("SELECT t.token_id, t.individual_id FROM IdentityToken t "
+                        "JOIN TokenStateEpochLeaf l ON l.token_id = t.token_id AND l.epoch_id = 1 "
+                        "WHERE t.status = 'ACTIVE' ORDER BY t.token_id LIMIT 1")
+            row = cur.fetchone()
+            cur.execute("SELECT token_id FROM IdentityToken WHERE status = 'RESERVE' ORDER BY token_id LIMIT 1")
+            other = cur.fetchone()['token_id']
+            # The other one's serial is this one's number, and it came after this one.
+            cur.execute("UPDATE IdentityToken SET physical_serial = %s, individual_id = %s, "
+                        "predecessor_token_id = %s WHERE token_id = %s",
+                        (str(row['token_id']), row['individual_id'], row['token_id'], other))
+        number = row['token_id']
+
+        def part(body, tag, needle):
+            found = [p for p in re.findall('<%s[ >].*?</%s>' % (tag, tag), body, re.S) if needle in p]
+            self.assertEqual(len(found), 1, needle)
+            return found[0]
+
+        for expires, past in (('polaris_utc_date()', False), ('polaris_utc_date() - 1', True)):
+            with psycopg2.connect(**DB_CONFIG) as conn, conn.cursor() as cur:
+                cur.execute("UPDATE IdentityToken SET expiration_date = " + expires +
+                            " WHERE token_id IN (%s, %s)", (number, other))
+            home = self.client.get('/tokens').get_data(as_text=True)
+            csrf = re.search(r'name="csrf_token" value="([^"]+)"', home).group(1)
+            places = {
+                'the epoch': part(self.client.get('/epochs?epoch_id=1').get_data(as_text=True),
+                                  'tr', '/tokens/%d"' % number),
+                'the search': part(self.client.post('/find/credential', data={
+                    'credential': str(number), 'next': 'tokens_detail', 'csrf_token': csrf,
+                }).get_data(as_text=True), 'li', 'class="match-id">#%d<' % number),
+                'the one before': part(self.client.get('/investigate/token/%d' % other).get_data(as_text=True),
+                                       'dd', '/investigate/token/%d"' % number),
+                'the one after': part(self.client.get('/investigate/token/%d' % number).get_data(as_text=True),
+                                      'dd', '/investigate/token/%d"' % other),
+            }
+            for place, said in places.items():
+                lit = 'pill-RESERVE' if place == 'the one after' else 'pill-ACTIVE'
+                with self.subTest(place=place, past=past):
+                    self.assertEqual('Past its expiry' in said, past)
+                    self.assertEqual(lit in said, not past)
+
+    def test_a_page_past_the_end_does_not_say_that_nothing_exists(self):
+        for page in ('/tokens?page=90', '/verifications?page=90', '/tokens?cursor=2000000000'):
+            with self.subTest(page=page):
+                body = self.client.get(page).get_data(as_text=True)
+                self.assertIn('This page is past the end of the l', body)
+                self.assertNotIn('yet.', body.split('id="main"', 1)[1])
+
+    def test_a_credential_names_its_permitted_uses_or_says_there_are_none(self):
+        with psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG) as conn, conn.cursor() as cur:
+            cur.execute("SELECT t.token_id FROM IdentityToken t WHERE t.status = 'RESERVE' "
+                        "ORDER BY t.token_id LIMIT 1")
+            token_id = cur.fetchone()['token_id']
+            cur.execute("DELETE FROM TokenPermission WHERE token_id = %s", (token_id,))
+            cur.execute("SELECT context_id FROM VerificationContext WHERE context_type = 'BANKING'")
+            banking = cur.fetchone()['context_id']
+        page = '/tokens/%d' % token_id
+        body = self.client.get(page).get_data(as_text=True)
+        self.assertIn('No permitted use', body)
+        self.assertIn('once active, no check of it can be recorded as a success', body)
+        with psycopg2.connect(**DB_CONFIG) as conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO TokenPermission (token_id, context_id, permission_level) "
+                        "VALUES (%s, %s, 'VERIFY')", (token_id, banking))
+        body = self.client.get(page).get_data(as_text=True)
+        self.assertNotIn('No permitted use', body)
+        self.assertRegex(body, r'May be checked for</span> <span title="BANKING">Banking<')
+
+
 class UC1Tests(PolarisTestCase):
+
+    def test_nothing_is_chosen_for_the_clerk(self):
+        """A biometric nobody took, or a use nobody asked for, is not recorded by leaving the form
+        alone: each of these starts empty, and the browser asks for it before it sends the form."""
+        body = self.client.get('/uc1/issue').get_data(as_text=True)
+        form = body.split('id="main"', 1)[1]
+        self.assertNotIn(' selected', form)
+        self.assertNotRegex(form, r'<input[^>]* checked')
+        for name in ('issuing_agency_id', 'biometric_binding_type', 'liveness_check_type'):
+            with self.subTest(field=name):
+                self.assertRegex(form, r'<select id="%s" name="%s" required[^>]*>\s*(?:{#.*?#}\s*)?'
+                                       r'<option value="">Choose' % (name, name))
+        self.assertRegex(form, r'<select id="contexts" name="contexts" multiple required')
+
+    def test_a_new_device_and_a_new_authority_start_at_choose(self):
+        """What a device is, and what an authority is and may do, is said by the person who records it."""
+        token = _sql("SELECT token_id FROM IdentityToken WHERE status = 'ACTIVE' ORDER BY token_id LIMIT 1")[0]['token_id']
+        for path, names in (('/uc5/bind-device?token_id=%d' % token, ('device_type', 'binding_method')),
+                            ('/agencies/new', ('agency_type', 'authorization_level'))):
+            form = self.client.get(path).get_data(as_text=True).split('id="main"', 1)[1]
+            self.assertNotIn(' selected', form, path)
+            for name in names:
+                with self.subTest(field=name):
+                    self.assertRegex(form, r'<select id="%s" name="%s" required[^>]*>\s*'
+                                           r'<option value="">Choose' % (name, name))
+        edit = self.client.get('/agencies/1/edit').get_data(as_text=True).split('id="main"', 1)[1]
+        self.assertEqual(edit.count(' selected'), 2, "an authority on record shows its own type and level")
+        self.assertNotIn('Choose&hellip;', edit)
+
+    def test_a_refused_form_comes_back_with_what_was_typed(self):
+        r = self._post('/uc1/issue', data={
+            'legal_name': 'Test Typed Once', 'date_of_birth': '1985-06-20', 'jurisdiction': 'US-OH',
+            'issuing_agency_id': '1', 'biometric_binding_type': 'FACE', 'liveness_check_type': '',
+            'token_value': 'TKN-PA-2026-000001',   # taken
+            'physical_serial': 'SN-TYPED-ONCE', 'contexts': ['1', '3'],
+        })
+        body = r.get_data(as_text=True)
+        self.assertIn('<h1>Issue a credential</h1>', body, 'fixture: a taken token value is refused')
+        for kept in ('value="Test Typed Once"', 'value="1985-06-20"', 'value="US-OH"',
+                     'value="SN-TYPED-ONCE"', '<option value="FACE" selected>',
+                     '<option value="" selected>None</option>'):
+            self.assertIn(kept, body)
+        uses = body.split('id="contexts"', 1)[1].split('</select>', 1)[0]
+        self.assertEqual(re.findall(r'value="(\d+)"[^>]* selected', uses), ['1', '3'])
 
     def test_form_renders(self):
         r = self.client.get('/uc1/issue')
         self.assertEqual(r.status_code, 200)
-        self.assertHTML(r, 'UC-1', 'New Token Issuance', 'Issuing Agency')
+        self.assertHTML(r, '<h1>Issue a credential</h1>', '>Issue the credential</button>',
+                        'Issued by', 'name="issuing_agency_id"')
 
     def test_issue_new_token_atomic(self):
         r = self._post('/uc1/issue', data={
@@ -3113,13 +3234,15 @@ class UC1Tests(PolarisTestCase):
         if pqc_signing.is_enabled():
             # 2026-09-25: under real ML-DSA-65 the stored signature carries its key and the
             # page must show it authenticated, not a placeholder.
-            self.assertIn('&#10003; verified', body, "a real signature must verify at use")
-            self.assertNotIn('placeholder', body.split('id="sig-h"')[1].split('</table>')[0])
+            signatures = body.split('id="sig-h"')[1].split('</table>')[0]
+            self.assertIn('>Verified</span>', signatures, "a real signature must verify at use")
+            self.assertNotIn('placeholder', signatures.lower())
         else:
-            self.assertIn('placeholder', body, "a freshly-issued placeholder signature must verify as 'placeholder'")
+            self.assertIn('>Placeholder</span>', body.split('id="sig-h"')[1].split('</table>')[0],
+                          "a freshly-issued placeholder signature must verify as a placeholder")
         # The stored signature must not equal a value that would render as INVALID
         # for a correctly-issued token.
-        self.assertNotIn('&#10007; INVALID', body, "a correctly-issued signature must not show INVALID")
+        self.assertNotIn('Does not verify', body, "a correctly-issued signature must not show as failing")
 
     def test_unauthorized_algorithm_rejected(self):
         """Agency 2 (PA) does not hold a grant on algorithm 4 (SLH-DSA-256s), and nothing here
@@ -3838,7 +3961,7 @@ class TieredEnrollmentTests(PolarisTestCase):
     def test_summary_page_renders(self):
         r = self.client.get('/individuals/enrollment')
         self.assertEqual(r.status_code, 200)
-        self.assertHTML(r, 'Civic Enrollment Summary', 'NOT_ENROLLED', 'EXEMPT', 'LAPSED')
+        self.assertHTML(r, '<h1>Enrollment summary</h1>', 'NOT_ENROLLED', 'EXEMPT', 'LAPSED')
 
     def test_seed_trigger_emits_not_enrolled(self):
         """Every new Individual row gets exactly one NOT_ENROLLED event
@@ -4518,7 +4641,11 @@ class CatastrophicLossRecoveryTests(PolarisTestCase):
     def test_queue_page_renders(self):
         r = self.client.get('/uc9/queue')
         self.assertEqual(r.status_code, 200)
-        self.assertHTML(r, 'Recovery Queue', 'OOB Channels')
+        self.assertHTML(r, '<h1>Recovery</h1>', 'Open requests', 'What an approval needs')
+        # From the heading on: an open request prints the same three terms above it.
+        needs = r.get_data(as_text=True).split('What an approval needs', 1)[1]
+        for term in ('Biometric', 'Sworn statement', 'Second authority'):
+            self.assertIn('<dt>%s</dt>' % term, needs)
 
     def test_initiate_page_renders(self):
         r = self.client.get('/uc9/initiate-recovery')
@@ -5430,6 +5557,97 @@ class AnchorBatchTests(PolarisTestCase):
         self.client.post('/login', data={'username': 'admin', 'password': 'Admin@123!'})
         r = self.client.get('/api/anchor/99999')
         self.assertEqual(r.status_code, 404)
+
+
+# ============================================================================
+# THE SAMPLE DATA'S END DATES
+# ============================================================================
+
+class SampleDataEndsTests(PolarisTestCase):
+    """The sample data does not run out while somebody uses it: on the day it is loaded, every end
+    date in it is at least a year ahead. Read from every table the two seed files write, so an end
+    in a new table counts without being named here."""
+
+    DEFAULT_ROLE = None     # no sign-in, so the tables hold what the seed wrote and nothing else
+
+    #: What the schema calls an end. In any other date column, a value still to come is one too.
+    END = re.compile(r'until|expir|deprecat|_end$')
+
+    #: Not the sample's to choose, or past on purpose.
+    LEFT_OUT = {
+        ('cryptographicalgorithm', 'deprecation_date'),     # ECDSA-P256's own date
+        ('recoveryrequest', 'cooldown_expires_at'),         # past, so the request can be completed
+    }
+
+    @staticmethod
+    def _seeded():
+        """The tables the seed writes. A reload empties them; it leaves some others alone."""
+        tables = set()
+        for name in ('04_data.sql', '10_auth.sql'):
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'polaris_sql', name)
+            with open(path, encoding='utf-8') as fh:
+                tables |= {t.lower() for t in re.findall(r'(?m)^ *INSERT INTO (\w+)', fh.read())}
+        return sorted(tables)
+
+    def _ends(self, cur):
+        """(the end columns that hold a value, [(table, column, earliest value too near)])."""
+        cur.execute("""
+            SELECT t.relname, a.attname
+              FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid
+             WHERE t.relnamespace = 'public'::regnamespace AND t.relname = ANY(%s)
+               AND a.attnum > 0 AND NOT a.attisdropped
+               AND a.atttypid IN ('date'::regtype, 'timestamp'::regtype, 'timestamptz'::regtype)
+             ORDER BY 1, 2""", (self._seeded(),))
+        held, near = set(), []
+        for table, column in cur.fetchall():
+            if (table, column) in self.LEFT_OUT:
+                continue
+            named = bool(self.END.search(column))
+            cur.execute('SELECT count("{0}"), min("{0}") FILTER (WHERE "{0}" < now() + INTERVAL \'1 year\' '
+                        'AND (%s OR "{0}" > now()))::text FROM "{1}"'.format(column, table), (named,))
+            rows, earliest = cur.fetchone()
+            if named and rows:
+                held.add((table, column))
+            if earliest:
+                near.append((table, column, earliest))
+        return held, near
+
+    def test_every_end_date_in_the_sample_is_a_year_ahead_or_more(self):
+        with closing(psycopg2.connect(**_OWNER_DB_CONFIG)) as conn, conn.cursor() as cur:
+            held, near = self._ends(cur)
+        self.assertLessEqual({('agencytrustattestation', 'valid_until'), ('devicebinding', 'expires_date'),
+                              ('identitytoken', 'expiration_date'), ('tokenstateepoch', 'valid_until')},
+                             held, 'control: the ends the sample holds were read')
+        self.assertEqual(near, [], 'the sample would run out within a year of being loaded: move '
+                         'these dates in polaris_sql/04_data.sql or 10_auth.sql further ahead')
+
+    def test_an_end_date_less_than_a_year_ahead_is_found(self):
+        """The rule above, on dates that break it and one that does not."""
+        cases = (
+            ('agencytrustattestation', 'valid_until',
+             "INSERT INTO AgencyTrustAttestation (attesting_agency_id, attested_agency_id, context_id, "
+             "attested_date, valid_until, signed_by) SELECT 6, 2, 3, '2020-01-01', {}, min(user_id) FROM AppUser"),
+            ('devicebinding', 'expires_date', "UPDATE DeviceBinding SET expires_date = {} WHERE binding_id = 1"),
+            ('identitytoken', 'expiration_date',
+             "UPDATE IdentityToken SET expiration_date = {} WHERE token_id = 1"),
+            ('tokenstateepoch', 'valid_until',
+             "INSERT INTO TokenStateEpoch (merkle_root, valid_from, valid_until, committed_count, closed_by_user_id) "
+             "SELECT 'ab', '2020-01-01', {}, 1, min(user_id) FROM AppUser"),
+        )
+        with closing(psycopg2.connect(**_OWNER_DB_CONFIG)) as conn, conn.cursor() as cur:
+            self.assertEqual(self._ends(cur)[1], [], 'control: the sample as loaded breaks no rule')
+            for table, column, change in cases:
+                for days, found in ((-1, True), (364, True), (367, False)):
+                    with self.subTest(table=table, days=days):
+                        cur.execute(change.format("now() + INTERVAL '%d days'" % days))
+                        self.assertEqual(cur.rowcount, 1, 'control: the date was written')
+                        self.assertEqual([(t, c) for t, c, _ in self._ends(cur)[1]],
+                                         [(table, column)] if found else [])
+                    conn.rollback()
+            # A date still to come in a column whose name does not say an end.
+            cur.execute("UPDATE DeviceBinding SET authorized_date = now() + INTERVAL '20 days' WHERE binding_id = 1")
+            self.assertEqual([(t, c) for t, c, _ in self._ends(cur)[1]], [('devicebinding', 'authorized_date')])
+            conn.rollback()
 
 
 # ============================================================================
@@ -6384,9 +6602,9 @@ class IssuerFederationTests(PolarisTestCase):
         import re as _re
         def read():
             page = self.client.get('/federation').get_data(as_text=True)
-            return (int(_re.search(r'(\d+) ACTIVE</span>', page).group(1)),
-                    int(_re.search(r'(\d+) EXPIRED</span>', page).group(1)),
-                    page.count('<span class="pill pill-warn">EXPIRED</span>'))
+            said = _re.search(r'(\d+) active, (\d+) expired, (\d+) revoked', page)
+            return (int(said.group(1)), int(said.group(2)),
+                    page.count('<span class="pill pill-EXPIRED">Expired</span>'))
         active, expired, pills = read()
         admin = _sql("SELECT user_id FROM AppUser WHERE role = 'admin' ORDER BY user_id LIMIT 1",
                      fetch='one')['user_id']
@@ -6405,7 +6623,7 @@ class IssuerFederationTests(PolarisTestCase):
         r = self.client.post(
             '/api/federation/attest',
             json={'attesting_agency_id': 4, 'attested_agency_id': 1,
-                  'context_id': 4, 'valid_until': '2027-01-15'},
+                  'context_id': 4, 'valid_until': '2035-01-15'},
             headers={'X-CSRFToken': csrf})
         self.assertIn(r.status_code, (302, 403))
 
@@ -6441,7 +6659,7 @@ class IssuerFederationTests(PolarisTestCase):
         csrf = self._csrf_token_from('/verifications/new')
         for literal in ('Infinity', '-Infinity', 'NaN', '1e400'):
             body = ('{"attesting_agency_id": %s, "attested_agency_id": 1, '
-                    '"context_id": 4, "valid_until": "2027-01-15"}' % literal)
+                    '"context_id": 4, "valid_until": "2035-01-15"}' % literal)
             r = self.client.post('/api/federation/attest', data=body,
                                  content_type='application/json',
                                  headers={'X-CSRFToken': csrf})
@@ -7479,8 +7697,8 @@ class DuressCodeTests(PolarisTestCase):
 
         POLARIS_DURESS_SYNC=1 forces the recording onto the request thread so
         this assertion is deterministic; by default it runs on a background
-        thread to keep the response latency independent of the match outcome
-        (anti-timing-side-channel, covered by the async test below)."""
+        thread, so the answer does not wait for the write (covered by the async
+        test below)."""
         import os as _os
         prev = _os.environ.get('POLARIS_DURESS_SYNC')
         _os.environ['POLARIS_DURESS_SYNC'] = '1'
@@ -7521,30 +7739,49 @@ class DuressCodeTests(PolarisTestCase):
         means a change that makes them differ fails here rather than in a room where
         somebody is being coerced.
 
-        Ids and nonces are masked before comparison: they differ between any two
-        requests and carry nothing about the duress path.
+        Two verifications that are made, one with a wrong code and one with the right one: the
+        answer to the form, and the log it leads to, cut to its newest row so that the two pages
+        can be compared line by line. Numbers and nonces are masked, since they differ between
+        any two requests.
         """
-        import re as _re
+        import os as _os
+        prev = _os.environ.get('POLARIS_DURESS_SYNC')
+        _os.environ['POLARIS_DURESS_SYNC'] = '1'
+        self.addCleanup(lambda: (_os.environ.__setitem__('POLARIS_DURESS_SYNC', prev)
+                                 if prev is not None
+                                 else _os.environ.pop('POLARIS_DURESS_SYNC', None)))
+
+        def signals():
+            return _sql("SELECT count(*) AS n FROM DuressEvent")[0]['n']
+
+        def lines(response):
+            page = re.sub(r'nonce="[^"]*"|[0-9a-f]{8,}|[0-9]+', '#', response.get_data(as_text=True))
+            return [line.strip() for line in page.splitlines()]
 
         def post(code):
-            return self._post('/verifications/new', data={
+            before = signals()
+            answer = self._post('/verifications/new', data={
                 'token_id': '2', 'requesting_agency_id': '5', 'context_id': '1',
-                'disclosure_level': 'ZERO_KNOWLEDGE', 'outcome': 'AUTHORIZED',
-                'duress_code': code})
+                'disclosure_level': 'SELECTIVE', 'outcome': 'SUCCESS', 'duress_code': code})
+            page = self.client.get(answer.headers['Location'] + '?page_size=1')
+            self.assertHTML(page, 'Verification event', 'is recorded')
+            return answer, page, signals() - before
 
-        plain = post('0000')            # not the duress code
-        duress = post('911911')         # the seeded duress code
-        self.assertEqual(plain.status_code, duress.status_code)
-        self.assertEqual(len(plain.get_data()), len(duress.get_data()),
-                         "a length difference is readable through TLS and over a shoulder")
-        mask = lambda r: _re.sub(r'[0-9a-f]{8,}', 'X', r.get_data(as_text=True))
-        self.assertEqual(mask(plain), mask(duress),
-                         "the page differs between a duress entry and an ordinary one")
+        plain, plain_page, plain_signals = post('000000')                   # not the duress code
+        duress, duress_page, duress_signals = post(self.DEMO_DURESS_CODE)   # the seeded one
+        self.assertEqual((plain_signals, duress_signals), (0, 1),
+                         'control: only the second one carried the code')
+        self.assertEqual((plain.status_code, plain.headers['Location'], plain.get_data()),
+                         (duress.status_code, duress.headers['Location'], duress.get_data()),
+                         "the answer differs between a duress entry and an ordinary one")
         self.assertEqual(sorted(plain.headers.keys()), sorted(duress.headers.keys()))
+        self.assertEqual(plain_page.status_code, duress_page.status_code)
+        self.assertEqual(lines(plain_page), lines(duress_page),
+                         "the page differs between a duress entry and an ordinary one")
 
     def test_duress_recording_is_async_by_default_and_durable(self):
         """By default (no POLARIS_DURESS_SYNC) the DuressEvent is written on a
-        background thread so the response time does not reveal a duress match.
+        background thread, so the answer does not wait for the write.
         The write must still land (durability): poll briefly for it."""
         import os as _os, time as _time
         _os.environ.pop('POLARIS_DURESS_SYNC', None)  # ensure async default
@@ -7621,6 +7858,100 @@ class DuressCodeTests(PolarisTestCase):
             self.assertEqual(cur.fetchone()['n'], duress_before,
                 'Wrong duress code must NOT write a DuressEvent row')
 
+    def test_a_code_on_a_form_the_server_refuses_is_recorded(self):
+        """The holder types the code once. A SUCCESS refused for the trust, the use or the date of
+        the credential still records the signal, once, and answers as it does for a wrong code."""
+        import os as _os
+        prev = _os.environ.get('POLARIS_DURESS_SYNC')
+        _os.environ['POLARIS_DURESS_SYNC'] = '1'
+        self.addCleanup(lambda: (_os.environ.__setitem__('POLARIS_DURESS_SYNC', prev)
+                                 if prev is not None
+                                 else _os.environ.pop('POLARIS_DURESS_SYNC', None)))
+
+        def counts():
+            with self._db() as conn, conn.cursor() as cur:
+                cur.execute("SELECT (SELECT count(*) FROM DuressEvent) AS signals, "
+                            "(SELECT count(*) FROM VerificationEvent) AS verifications")
+                row = cur.fetchone()
+            return row['signals'], row['verifications']
+
+        def post(verifier, context, code):
+            before = counts()
+            r = self._post('/verifications/new', data={
+                'token_id': '2', 'requesting_agency_id': verifier, 'context_id': context,
+                'outcome': 'SUCCESS', 'disclosure_level': 'SELECTIVE', 'duress_code': code})
+            with self.client.session_transaction() as sess:
+                said = sess.pop('_flashes', [])
+            after = counts()
+            seen = (r.status_code, r.headers.get('Location'), said, r.get_data(), sorted(r.headers.keys()))
+            return seen, (after[0] - before[0], after[1] - before[1])
+
+        with self._db() as conn, conn.cursor() as cur:
+            cur.execute("SELECT expiration_date FROM IdentityToken WHERE token_id = 2")
+            ends = cur.fetchone()['expiration_date']
+        self.addCleanup(_owner_write, "UPDATE IdentityToken SET expiration_date = %s "
+                                      "WHERE token_id = 2", (ends,))
+
+        # The credential was issued by authority 3 and is permitted in 1, 2, 3 and 7. Authority 5
+        # trusts its issuer in 1 and not in 2; authority 3 is the issuer, and 4 is no permitted use.
+        for refused_for, verifier, context, words in (
+                ('the trust', '5', '2', 'holds no active attestation'),
+                ('the use', '3', '4', 'is not permitted in this context'),
+                ('the date', '5', '1', 'is past its expiration date')):
+            with self.subTest(refused_for=refused_for):
+                if refused_for == 'the date':
+                    _owner_write("UPDATE IdentityToken SET expiration_date = polaris_utc_date() - 1 "
+                                 "WHERE token_id = 2")
+                wrong, wrote_for_wrong = post(verifier, context, '000000')
+                right, wrote_for_right = post(verifier, context, self.DEMO_DURESS_CODE)
+                self.assertIn(words, ' '.join(text for _kind, text in right[2]))
+                self.assertEqual(wrote_for_wrong, (0, 0), 'a wrong code records nothing')
+                self.assertEqual(wrote_for_right, (1, 0),
+                                 'the code records one signal, and the refused form no verification')
+                self.assertEqual(right, wrong, 'the answer says which code was typed')
+
+    def test_a_code_typed_as_an_authority_that_is_not_the_operators_is_not_read(self):
+        """An operator bound to one authority cannot raise a signal in the name of another."""
+        import os as _os
+        prev = _os.environ.get('POLARIS_DURESS_SYNC')
+        _os.environ['POLARIS_DURESS_SYNC'] = '1'
+        self.addCleanup(lambda: (_os.environ.__setitem__('POLARIS_DURESS_SYNC', prev)
+                                 if prev is not None
+                                 else _os.environ.pop('POLARIS_DURESS_SYNC', None)))
+        wrote = []
+        for bound_to in (1, 5):
+            with self.client.session_transaction() as sess:
+                sess['operator_agency_id'] = bound_to
+                _bind_account(sess, bound_to)
+            before = _sql("SELECT count(*) AS n FROM DuressEvent")[0]['n']
+            r = self._post('/verifications/new', data={
+                'token_id': '2', 'requesting_agency_id': '5', 'context_id': '1', 'outcome': 'SUCCESS',
+                'disclosure_level': 'SELECTIVE', 'duress_code': self.DEMO_DURESS_CODE})
+            wrote.append((r.status_code, _sql("SELECT count(*) AS n FROM DuressEvent")[0]['n'] - before))
+        with self.client.session_transaction() as sess:
+            sess.pop('operator_agency_id', None)
+            _bind_account(sess, None)
+        self.assertEqual(wrote, [(403, 0), (302, 1)], 'refused and unread; control: its own authority')
+
+    def test_the_recording_route_tells_an_operator_nothing_about_a_holder(self):
+        """POST /api/duress/record answers differently for a holder who enrolled a code and one who
+        did not, so it is the admin's. An operator gets one answer for both, and for a use that
+        does not exist."""
+        def ask(token_id, context_id=1):
+            csrf = self._csrf_token_from('/verifications/new')
+            r = self.client.post('/api/duress/record', headers={'X-CSRFToken': csrf}, json={
+                'token_id': token_id, 'context_id': context_id, 'requesting_agency_id': 5})
+            # Each refusal carries its own reference number.
+            return r.status_code, re.sub(rb'[0-9a-f]{8,}', b'#', r.get_data())
+
+        self.assertEqual((ask(2)[0], ask(3)[0]), (200, 400),
+                         'control: the admin is told which holder enrolled')
+        self._logout()
+        self._login('operator')
+        answers = {ask(token_id, context_id) for token_id in (2, 3, 1) for context_id in (1, 999999)}
+        self.assertEqual({status for status, _body in answers}, {403})
+        self.assertEqual(len(answers), 1, 'the answers differ between two holders')
+
     def test_no_duress_input_no_event(self):
         """Omitting the duress_code field entirely is the normal flow —
         no DuressEvent written."""
@@ -7686,7 +8017,7 @@ class DuressCodeTests(PolarisTestCase):
         '/athena': "the mechanism inventory, which lists duress as one of the mechanisms the "
                    "constitution names. Same reason as /demo: a mechanism, not a holder.",
         '/verifications/new': "the input ships as name/id `duress_code` behind a visible "
-                              "label reading 'Holder verification code (optional)'. A "
+                              "label reading 'Holder verification code'. A "
                               "coercer glancing at the screen sees the neutral label, which "
                               "is the standard the template states; one who opens View "
                               "Source sees the attribute. RECORDED, NOT FIXED: the field "
@@ -7913,7 +8244,7 @@ class DuressCodeTests(PolarisTestCase):
         r = self.client.get('/duress')
         self.assertEqual(r.status_code, 200)
         body = r.get_data(as_text=True)
-        self.assertIn('Duress Signals', body)
+        self.assertIn('<h1>Duress signals</h1>', body)
         self.assertIn('carry a duress code', body,
             'Dashboard should show the enrolled-count summary')
         # lab/strategy/008, step 4: the summary counts ACTIVE credentials with a code, out of the
@@ -7924,7 +8255,8 @@ class DuressCodeTests(PolarisTestCase):
                                    fetch='one')['n']
         active = flask_app.query("SELECT count(*) AS n FROM IdentityToken WHERE status = 'ACTIVE'",
                                  fetch='one')['n']
-        self.assertIn('%d of %d active credential(s) carry a duress code' % (enrolled, active), body)
+        self.assertNotEqual(active, 1, 'fixture: the plural is what the page prints')
+        self.assertIn('%d of %d active credentials carry a duress code' % (enrolled, active), body)
 
     def test_duress_dashboard_renders_for_auditor(self):
         """Auditor (read-only) role also has access (R6 — responders
@@ -7933,7 +8265,7 @@ class DuressCodeTests(PolarisTestCase):
         self._login('auditor')
         r = self.client.get('/duress')
         self.assertEqual(r.status_code, 200)
-        self.assertIn('Duress Signals', r.get_data(as_text=True))
+        self.assertIn('<h1>Duress signals</h1>', r.get_data(as_text=True))
 
     def test_duress_dashboard_blocked_for_operator(self):
         """Operator role cannot reach /duress — R6 anti-revealing."""
@@ -8332,7 +8664,7 @@ class SQLConsoleTests(PolarisTestCase):
     def test_console_renders(self):
         r = self.client.get('/sql')
         self.assertEqual(r.status_code, 200)
-        self.assertHTML(r, 'SQL Console', 'Example Queries')
+        self.assertHTML(r, '<h1>SQL console</h1>', 'Example queries')
 
     def test_simple_select_works(self):
         r = self._post('/sql', data={'sql': 'SELECT agency_id, name FROM Agency ORDER BY agency_id'})
@@ -9042,37 +9374,6 @@ class GunicornConfigTests(unittest.TestCase):
         self.assertEqual(self._resolve_workers({'WEB_CONCURRENCY': 'garbage'}), 4)
 
 
-class StateDirPermsTests(unittest.TestCase):
-    """v9.112: _ensure_state_dir must lock the state dir to its owner (0o700) in
-    production: the dir can hold sensitive state (in dev, the persisted
-    secret_key), and a world-writable mode would let any local account replace
-    those files. Outside production it never widens the mode; the watch-mode
-    launcher sets the cross-uid mode its docker dev path needs."""
-
-    def _resulting_mode(self, production, start):
-        import tempfile, shutil, stat
-        from unittest import mock
-        import app as polaris_app
-        d = tempfile.mkdtemp()
-        try:
-            os.chmod(d, start)
-            with mock.patch.object(polaris_app, 'POLARIS_STATE_DIR', d), \
-                 mock.patch.object(polaris_app, '_PRODUCTION', production):
-                polaris_app._ensure_state_dir()
-            return stat.S_IMODE(os.stat(d).st_mode)
-        finally:
-            shutil.rmtree(d, ignore_errors=True)
-
-    def test_production_state_dir_is_owner_only(self):
-        # From 0o755, so the assertion sees the tightening (mkdtemp alone makes 0o700).
-        self.assertEqual(self._resulting_mode(True, 0o755), 0o700,
-            "production state dir must be 0o700 (not world-writable)")
-
-    def test_dev_never_widens_the_state_dir(self):
-        self.assertEqual(self._resulting_mode(False, 0o750), 0o750,
-            "outside production the mode is the launcher's, never widened by the app")
-
-
 class Uc5BindDeviceExpiryTests(PolarisTestCase):
     """uc5_bind_device (1.0.0-rc.36): no device is bound to an expired credential. The status
     check read ACTIVE, and an expired credential still does."""
@@ -9411,6 +9712,28 @@ class BoundOperatorRouteIsolationTests(PolarisTestCase):
                 own = self.client.get(path + '?token_id=3')
                 self.assertEqual(own.status_code, 200, 'control: its own credential opens')
                 self.assertIn(self.own_value, own.get_data(as_text=True))
+
+    def test_an_empty_list_says_whose_view_it_is(self):
+        """Other authorities' rows are hidden, so an empty list is not "nothing was ever issued"."""
+        conn = psycopg2.connect(**_OWNER_DB_CONFIG)
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("SELECT set_config('polaris.justification', "
+                            "'an authority that issued nothing, for a test', true)")
+                cur.execute("INSERT INTO Agency (name, agency_type, jurisdiction) "
+                            "VALUES ('Test Idle Office', 'STATE', 'US-ME') RETURNING agency_id")
+                idle = cur.fetchone()[0]
+        finally:
+            conn.close()
+        with self.client.session_transaction() as sess:
+            sess['operator_agency_id'] = idle
+            _bind_account(sess, idle)
+        for page, said in (('/tokens', 'No credential your authority may see is on record'),
+                           ('/verifications', 'No verification your authority may see is on record')):
+            with self.subTest(page=page):
+                body = self.client.get(page).get_data(as_text=True)
+                self.assertIn(said, body)
+                self.assertNotRegex(body, r'(has been issued|is recorded) yet')
 
     def test_no_wallet_offer_for_a_credential_the_operator_cannot_see(self):
         # Row-level security hides token 2 from an operator bound to authority 1, and hidden is
@@ -10673,8 +10996,8 @@ class ConfigSchemaTests(unittest.TestCase):
 
 class DuressDurabilityTests(unittest.TestCase):
     """Lab record 017, phase 2b: a duress record still being written when the worker exits is
-    finished, not abandoned. The recording runs off the request thread so the response time
-    says nothing about a match; it must still land if the worker stops right after."""
+    finished, not abandoned. The recording runs off the request thread, so the answer
+    does not wait for it; it must still land if the worker stops right after."""
 
     def test_a_duress_record_survives_a_worker_exit(self):
         import subprocess, tempfile, time as _t
@@ -13886,6 +14209,27 @@ class HealthEndpointTests(PolarisTestCase):
         self.assertIn('database', data['checks'])
         self.assertIn('atlas_cache', data['checks'])
 
+    def test_the_health_probe_records_its_database_round_trip(self):
+        """polaris_db_query_latency_seconds, which PolarisHighDBLatency and the database SLO
+        read, takes one sample from each /api/health request."""
+        from app import app as polaris_app
+
+        def samples(client):
+            r = client.get('/metrics')
+            if r.status_code == 503:
+                self.skipTest('prometheus_client is not installed')
+            self.assertEqual(r.status_code, 200)
+            m = re.search(r'^polaris_db_query_latency_seconds_count(?:\{[^}]*\})? (\S+)$',
+                          r.data.decode(), re.M)
+            self.assertIsNotNone(m, 'polaris_db_query_latency_seconds is not exposed')
+            return float(m.group(1))
+
+        with polaris_app.test_client() as c:
+            before = samples(c)
+            c.get('/api/health')
+            self.assertEqual(samples(c), before + 1,
+                             'the /api/health database probe must record its round trip')
+
     def test_liveness_probe_is_cheap_and_alive(self):
         """v9.108: /api/health/live is the liveness probe — it must answer 200
         with status 'alive' and must NOT run the dependency roll-up (no 'checks'
@@ -14793,7 +15137,7 @@ class V2SubstrateUITests(PolarisTestCase):
         self.assertEqual(r.status_code, 200)
         body = r.data.decode()
         self.assertIn('Audit of record', body)
-        self.assertIn('ZK epochs', body)
+        self.assertIn('Zero-knowledge epochs', body)
         self.assertIn('Anchor batches', body)
         self.assertIn('href="/epochs"', body)
         self.assertIn('href="/anchors"', body)
@@ -14817,7 +15161,7 @@ class V2SubstrateUITests(PolarisTestCase):
         r = self.client.get('/anchors')
         self.assertEqual(r.status_code, 200)
         body = r.data.decode()
-        self.assertIn('Anchor Batches', body)
+        self.assertIn('<h1>Anchor batches</h1>', body)
         # Two seed batches expected (ML-DSA-65 + SLH-DSA-128s)
         self.assertIn('ML-DSA-65', body)
         self.assertIn('SLH-DSA-128s', body)
@@ -14834,7 +15178,7 @@ class V2SubstrateUITests(PolarisTestCase):
         r = self.client.get('/epochs')
         self.assertEqual(r.status_code, 200)
         body = r.data.decode()
-        self.assertIn('ZK Epochs', body)
+        self.assertIn('<h1>Zero-knowledge epochs</h1>', body)
         # Seed has 1 closed epoch. Its root changed at v9.354 (P9.3): a leaf is now a Poseidon
         # commitment the circuit opens, not the bare SHA3-256 seed, so the epoch was RE-CLOSED.
         # (depth-14 root; regenerated in v9.65 when the demo epoch moved
@@ -14862,7 +15206,7 @@ class V2SubstrateUITests(PolarisTestCase):
         r = self.client.get('/federation')
         self.assertEqual(r.status_code, 200)
         body = r.data.decode()
-        self.assertIn('Issuer Federation', body)
+        self.assertIn('<h1>Federation</h1>', body)
         # Seed has 8 attestations: TSA→{federal,CA,PA} for TRAVEL,
         # Bank→{federal,CA,PA} for BANKING, federal→CA for EMPLOYMENT and
         # county health→federal for GOVERNMENT_BENEFITS
@@ -14911,7 +15255,7 @@ class V2SubstrateUITests(PolarisTestCase):
         body = r.data.decode()
         self.assertIn('Transparency', body)
         self.assertIn('Anchor batches', body)
-        self.assertIn('ZK epochs', body)
+        self.assertIn('Zero-knowledge epochs', body)
         self.assertIn('Federation', body)
 
     def test_substrate_menu_visible_for_operator(self):
@@ -14961,41 +15305,6 @@ class NextUrlSafetyTests(unittest.TestCase):
     def test_control_chars_rejected(self):
         for url in ('/foo\r\nSet-Cookie: x=y', '/foo\x00bar', '/bar\n'):
             self.assertFalse(self.is_safe(url), f'{url!r} should be rejected')
-
-
-class CrossSiteGuardTests(unittest.TestCase):
-    """/api/quit and /api/heartbeat are unauthenticated launcher-control
-    endpoints (no session, no CSRF token). security.reject_cross_site blocks a
-    cross-site drive-by — a page the user merely visits POSTing to the local
-    instance to shut it down — while allowing same-origin browser calls and
-    header-less native/operator callers (the launcher, curl)."""
-
-    def setUp(self):
-        self.client = flask_app.app.test_client()
-        # The launcher routes exist only in launcher mode; the guard is
-        # exercised there (v9.206).
-        self._mode = patch.object(flask_app, 'LAUNCHER_WATCH', True)
-        self._mode.start()
-
-    def tearDown(self):
-        self._mode.stop()
-
-    def test_cross_site_quit_rejected(self):
-        r = self.client.post('/api/quit', headers={'Sec-Fetch-Site': 'cross-site'})
-        self.assertEqual(r.status_code, 403)
-
-    def test_cross_site_heartbeat_rejected(self):
-        r = self.client.post('/api/heartbeat', headers={'Sec-Fetch-Site': 'cross-site'})
-        self.assertEqual(r.status_code, 403)
-
-    def test_same_origin_quit_allowed(self):
-        r = self.client.post('/api/quit', headers={'Sec-Fetch-Site': 'same-origin'})
-        self.assertEqual(r.status_code, 204)
-
-    def test_header_absent_is_allowed(self):
-        # Native launcher / curl / operator send no Sec-Fetch-Site -> allowed.
-        r = self.client.post('/api/heartbeat')
-        self.assertEqual(r.status_code, 204)
 
 
 class WebAuthnCredentialLookupTests(unittest.TestCase):
@@ -17119,32 +17428,33 @@ class UiLinkIntegrityTests(PolarisTestCase):
         self.assertNotIn('class="btn btn-primary" href="/uc1/issue"', r.get_data(as_text=True))
         r = self.client.get('/tokens/2')
         body = r.get_data(as_text=True)
-        self.assertNotIn('Change status', body)
+        self.assertNotIn('action="/tokens/2/transition"', body)
+        self.assertNotIn('name="new_status"', body)
         self.assertNotIn('Delete Token', body)
 
         self._login('operator')
         r = self.client.get('/agencies')
         body = r.get_data(as_text=True)
-        self.assertNotIn('+ New Agency', body)
+        self.assertNotIn('Add an authority', body)
         self.assertNotIn('/agencies/1/edit', body)
         r = self.client.get('/individuals')
         body = r.get_data(as_text=True)
-        self.assertNotIn('Enrol a person', body)
+        self.assertNotIn('Add a person', body)
         self.assertNotIn('/individuals/1/edit', body)
 
         # Admin keeps every control, which is what keeps the absences above from passing because
         # a label was renamed.
         self._login('admin')
         r = self.client.get('/agencies')
-        self.assertIn('+ New Agency', r.get_data(as_text=True))
+        self.assertIn('Add an authority', r.get_data(as_text=True))
         self.assertIn('class="btn btn-primary" href="/verifications/new"',
                       self.client.get('/verifications').get_data(as_text=True))
         self.assertIn('class="btn btn-primary" href="/uc1/issue"', self.client.get('/tokens').get_data(as_text=True))
         body = self.client.get('/individuals').get_data(as_text=True)
-        self.assertIn('Enrol a person', body)
+        self.assertIn('Add a person', body)
         self.assertIn('/individuals/1/edit', body)
         r = self.client.get('/tokens/2')
-        self.assertIn('Change status', r.get_data(as_text=True))
+        self.assertHTML(r, 'action="/tokens/2/transition"', 'name="new_status"')
 
 
 
@@ -17381,7 +17691,7 @@ class RouteGuardMatrixTests(PolarisTestCase):
         '/agencies/new': ('admin',),
         '/api/anchor/batch': ('admin',),
         '/api/duress/events': ('admin', 'auditor'),
-        '/api/duress/record': ('admin', 'operator'),
+        '/api/duress/record': ('admin',),
         '/api/federation/attest': ('admin',),
         '/api/federation/revoke': ('admin',),
         '/api/v1/exchange-receipt/<int:agency_id>': ('admin', 'operator'),
@@ -17524,10 +17834,9 @@ class CrossSiteDefenceMatrixTests(PolarisTestCase):
     """Every state-changing route, classified by which cross-site defence applies (v9.418).
 
     CSRF protection only bites where a browser will attach ambient authority. The
-    route table has 56 state-changing routes: 35 carry @csrf_protect, 2 are the
-    launcher's anonymous local-control endpoints and carry @reject_cross_site, and
-    19 are the machine API and the pre-session auth endpoints, where there is no
-    cookie authority to abuse.
+    route table has 55 state-changing routes: 36 carry @csrf_protect, and 19 are the
+    machine API and the pre-session auth endpoints, where there is no cookie
+    authority to abuse.
 
     That last group is the interesting one, because "CSRF does not apply here" is a
     claim, and it stops being true the moment one of those routes starts trusting a
@@ -17538,12 +17847,9 @@ class CrossSiteDefenceMatrixTests(PolarisTestCase):
 
     STATE_METHODS = {'POST', 'PUT', 'DELETE', 'PATCH'}
 
-    #: Routes that change state, take no CSRF token, reject no cross-site request,
-    #: and are right not to. Each entry carries the reason, because an undocumented
-    #: exemption is indistinguishable from an oversight. The launcher's two
-    #: endpoints are NOT here: they carry @reject_cross_site, which is a defence
-    #: rather than an exemption, and listing them here was the first thing this
-    #: test caught.
+    #: Routes that change state, take no CSRF token, and are right not to. Each entry
+    #: carries the reason, because an undocumented exemption is indistinguishable from
+    #: an oversight.
     CSRF_EXEMPT = {
         '/login': 'establishes the session; there is none to protect yet',
         '/auth/webauthn/assert/begin': 'pre-session WebAuthn challenge',
@@ -17581,12 +17887,10 @@ class CrossSiteDefenceMatrixTests(PolarisTestCase):
     def test_every_state_changing_route_is_classified(self):
         """The anti-vacuity anchor: a new POST that is neither protected nor
         declared exempt lands in no class and fails here."""
-        csrf, cross_site, exempt, unclassified = [], [], [], []
+        csrf, exempt, unclassified = [], [], []
         for rule, view in self._state_changing():
             if getattr(view, '__polaris_csrf_protected__', False):
                 csrf.append(rule.rule)
-            elif getattr(view, '__polaris_rejects_cross_site__', False):
-                cross_site.append(rule.rule)
             elif rule.rule in self.CSRF_EXEMPT:
                 exempt.append(rule.rule)
             else:
@@ -17601,8 +17905,6 @@ class CrossSiteDefenceMatrixTests(PolarisTestCase):
             f"{len(csrf)} routes carry @csrf_protect and 36 are recorded. A guard that was "
             "removed shows up here, because a route without one simply stops appearing in the "
             "protected set.")
-        self.assertEqual(len(cross_site), 2, f"{len(cross_site)} routes reject cross-site "
-                                             "requests; 2 are recorded")
         self.assertEqual(
             sorted(exempt), sorted(self.CSRF_EXEMPT),
             "the declared CSRF exemptions no longer match the routes that actually take no "
@@ -17632,21 +17934,6 @@ class CrossSiteDefenceMatrixTests(PolarisTestCase):
         self.assertEqual(checked, 36,
                          f"only {checked} CSRF-protected routes were exercised; the route table "
                          "is no longer being read and this test is passing by finding nothing")
-
-    def test_the_launcher_endpoints_refuse_a_cross_site_request(self):
-        self._logout()
-        checked = 0
-        for rule, view in self._state_changing():
-            if not getattr(view, '__polaris_rejects_cross_site__', False):
-                continue
-            with self.subTest(route=rule.rule):
-                r = self.client.post(rule.rule, headers={'Sec-Fetch-Site': 'cross-site'})
-                self.assertEqual(
-                    r.status_code, 403,
-                    f"POST {rule.rule} from a cross-site context returned {r.status_code}; a page "
-                    "the operator merely visits could drive this endpoint")
-            checked += 1
-        self.assertEqual(checked, 2, f"only {checked} cross-site-guarded routes were exercised")
 
 
 
@@ -19379,6 +19666,7 @@ class AthenaSelfTestTests(PolarisTestCase):
         self.assertIn('refused as expected', body)
         self.assertIn('Clamped by the application', body)
         self.assertIn('polaris-athena-selftest', body)
+        self.assertRegex(body, r'href="/athena" aria-current="page"', 'the menu still says where you are')
 
     @staticmethod
     def _card(body, rule):
@@ -20956,13 +21244,14 @@ class FourSignedStatementsEndWithTheLastDayTests(_HolderKeys, PolarisTestCase):
                 self.assertEqual((v['binding_authentic'], v['fresh']), (True, fresh), v['note'])
 
     def test_otherwise_each_runs_its_full_window(self):
-        """A last day far away, the last date there is, no last day at all, and a credential
-        already past its day, whose statements say so and are not cut short."""
+        """A last day far away, the last date there is, no last day at all, one a 24-hour window ends
+        on, and a credential already past its day, whose statements say so and are not cut short."""
         import datetime as _dt
         import rp_api
         today = datetime.now(timezone.utc).date()
         for n, (last_day, state) in enumerate(((today + timedelta(days=365), 'ACTIVE'),
                                                (_dt.date.max, 'ACTIVE'), (None, 'ACTIVE'),
+                                               (today + timedelta(days=1), 'ACTIVE'),
                                                (today - timedelta(days=1), 'EXPIRED'))):
             _pack, body = self._credential('LAST-DAY-FAR-%d' % n, last_day)
             statements, _binding = self._statements(body)
@@ -23781,7 +24070,7 @@ class BoundOperatorActsOnlyAsItsAuthorityTests(PolarisTestCase):
                                  'published_location': 'https://crl.test/y'}),
         ('/uc9/initiate-recovery', 'form', {'individual_id': '5', 'requesting_agency_id': '{A}'}),
         ('/api/federation/attest', 'json', {'attesting_agency_id': '{A}', 'attested_agency_id': 5,
-                                            'context_id': 1, 'valid_until': '2027-01-15'}),
+                                            'context_id': 1, 'valid_until': '2035-01-15'}),
         ('/verifications/new', 'form', {'disclosure_level': 'FULL', 'token_id': '3',
                                         'requesting_agency_id': '{A}', 'context_id': '1',
                                         'outcome': 'FAILURE'}),
@@ -25734,7 +26023,6 @@ class MigrationChainPropertyTests(PolarisTestCase):
         self.assertIn('ML-DSA-87', signable, 'control: there is somewhere to migrate to')
         self.assertTrue(set(algos) - signable, 'control: there are targets that must be refused')
         cid = self._register_rp('chain-secret-1', suffix='0301')
-        auth = self._bearer(cid, 'chain-secret-1')
         tag = os.urandom(3).hex()
         sequences = int(os.environ.get('POLARIS_MIGRATION_SEQUENCES', '6'))
         steps = int(os.environ.get('POLARIS_MIGRATION_STEPS', '8'))
@@ -25788,6 +26076,8 @@ class MigrationChainPropertyTests(PolarisTestCase):
                                             % (r['name'], where, answer))
 
         for seed in range(sequences):
+            # A token of its own for each sequence: one lives 300 seconds, and check() reads it.
+            auth = self._bearer(cid, 'chain-secret-1')
             rnd = random.Random(seed)
             creds, trace = [], []
             for k in range(2):

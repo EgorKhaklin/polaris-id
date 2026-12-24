@@ -191,7 +191,7 @@ happened in should not be able to publish a tidy series afterwards that hides th
 | `check_audited_reads_are_logged` | A route reading a history of audited rows through a function in any SQL source, or naming a tracked table or a view over one in its own SQL, writes an `AuditAccessLog` row; no function reading `AuditAccessLog` writes one; the SQL console reads as `polaris_console_reader`, which no SQL source grants a tracked table, a view, a routine or a role. Fails if the parse finds nothing. |
 | `check_transparency_program` | Every figure carries its source; the invertibility re-check runs BEFORE the digest; complementary suppression is tried before the total is withheld; the two kinds of withheld cell keep different a-priori ranges; periods are suppressed independently; no running total; the report states its own limit. |
 | `scripts/polaris-transparency-report-drill.py` | Attacks the report AS PUBLISHED over thousands of random tables and a growing multi-quarter series, with an adversary that enumerates reachable sums rather than recomputing the module's own bounds. Two different algorithms agreeing is evidence; one agreeing with itself is not. |
-| `polaris_web/test_transparency.py` | 36 measured tests: the worked example above, two cells pinned at the ceiling (which a "at least two withheld cells" rule passes and discloses), the refusal, per-period independence, the digest's domain separation. |
+| `polaris_web/test_transparency.py` | 41 measured tests: the worked example above, two cells pinned at the ceiling (which a "at least two withheld cells" rule passes and discloses), the refusal, per-period independence, the digest's domain separation. |
 
 ---
 
@@ -206,6 +206,11 @@ polaris-id transparency-report --period 2026-Q3 --since 2026-04-01 \
 Prints the report as markdown (`--json` for the canonical bytes the digest is taken over) and
 the digest on stderr. Anchor that digest in the transparency log: a report the authority can
 revise after publication is not evidence of anything.
+
+A row whose recorded date no quarter can hold (not a date, before the common era, or later than the
+database's clock) is in no figure. The report says how many warrant-audit rows and anchors that is,
+`fewer than` the threshold when the warrant-audit number is below it, and the command prints both
+numbers exactly on stderr for the operator.
 
 If suppression cannot protect a withheld cell, the command exits non-zero and prints nothing. A
 report that cannot be published safely is not published.

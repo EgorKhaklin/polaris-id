@@ -13,7 +13,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "polaris-id-cli"
-version = "1.0.0rc1"
+version = "1.0.0rc2"
 description = "Operator command line for a Polaris ID database: lifecycle procedures, governance, audit and read-only SQL against a running Polaris PostgreSQL. Pre-pilot."
 readme = "README.md"
 requires-python = ">=3.10"

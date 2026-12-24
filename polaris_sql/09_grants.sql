@@ -106,7 +106,9 @@ END$$;
 -- that belongs neither to the owner of the tables nor to an extension, each partition of the tables that belongs to
 -- another role, and each trigger on the tables that calls a function which is not the owner's or not in public (a
 -- trigger holds its function by number, wherever that function is moved); the console reader's own console_read
--- (below) is left out. A superuser that deploys to another owner's schema owns the views and routines the files make
+-- (below) is left out. A range type's functions, which the server gives to its superuser, count as the type's owner's;
+-- what hangs on another object is left out where it moves with it (an array type, a row type, a table's sequence).
+-- A superuser that deploys to another owner's schema owns the views and routines the files make
 -- anew, so an object of a superuser is listed only where a rule compares its owner: a partition, a trigger function
 -- that fires on the tables, a routine that runs as its owner. Where the list is not empty the file stops, and names
 -- the statement a superuser runs. A partition and an object of a superuser are given to the owner. A trigger
@@ -115,12 +117,15 @@ END$$;
 -- holds a few lines that refuse the application's writes to the table until a deploy has written the rule (every
 -- trigger function is written by 05_procedures.sql or 06_triggers.sql, and by migration 2026-12-23-020). A trigger
 -- whose function stands elsewhere is dropped, and 06_triggers.sql makes those of Polaris again. Any other object is
--- moved, as it is and with the owner it has, to the schema polaris_set_aside, which nothing searches. A name is shown,
--- and put in the statement, only as far as it consists of letters, digits, blanks and `_ . , ( ) [ ]`: any other
--- character is shown as `?`, and the statement finds that object by its number. The block refuses as well where the
+-- moved, as it is and with the owner it has, to a new schema, which nothing searches: polaris_set_aside, or where that
+-- exists polaris_set_aside_2, and so on. So the statement runs also where an object of the same name was moved before.
+-- A name is shown, and put in the statement, only as far as it consists of letters, digits, blanks and
+-- `_ . , ( ) [ ]`: any other character is shown as `?`, and the statement finds that object by its number. Operators and
+-- routines are moved first: they are named by types that move after them. The block refuses as well where the
 -- session would make its own objects in a schema other than public, and, once the list is empty, where a constraint,
--- an index, a default, a policy, a view or a trigger of the tables calls a function or an operator another role
--- made: each holds it by number, wherever it was moved. (What a partition has from its table goes with the table's.)
+-- an index, a default, a policy, a view or a trigger of the tables uses a function, an operator or a type another role
+-- made (a cast to a domain runs the domain's check): each holds it by number, wherever it was moved. (What a partition
+-- has from its table goes with the table's.)
 -- LOOK: begin
 DO $$
 DECLARE
@@ -131,6 +136,7 @@ DECLARE
     v_moves  TEXT;
     v_rules  TEXT;
     v_aside  BOOLEAN;
+    v_to     TEXT;
     v_held   TEXT;
 BEGIN
     v_path := pg_catalog.current_setting('search_path');
@@ -144,6 +150,9 @@ BEGIN
     END IF;
     v_owner := coalesce((SELECT relowner FROM pg_class WHERE oid = to_regclass('public.identitytoken')),
                         (SELECT oid FROM pg_roles WHERE rolname = current_user));
+    v_to := (SELECT s.free FROM (SELECT n, 'polaris_set_aside' || CASE WHEN n > 1 THEN '_' || n ELSE '' END AS free
+                                   FROM generate_series(1, (SELECT count(*) + 1 FROM pg_namespace)) n) s
+              WHERE NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = s.free) ORDER BY s.n LIMIT 1);
     WITH made(classid, objid, schema, owner, kind) AS (
         SELECT 'pg_class'::regclass::oid, oid, relnamespace, relowner,
                CASE relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE'
@@ -151,6 +160,11 @@ BEGIN
           FROM pg_class WHERE relkind NOT IN ('i', 'I', 't', 'c')
         UNION ALL
         SELECT 'pg_proc'::regclass, oid, pronamespace, proowner, 'ROUTINE' FROM pg_proc
+        UNION ALL
+        SELECT 'pg_proc'::regclass, p.oid, p.pronamespace, t.typowner, 'ROUTINE'
+          FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner AND r.rolsuper
+          JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'i'
+          JOIN pg_type t ON d.refclassid = 'pg_type'::regclass AND t.oid = d.refobjid
         UNION ALL
         SELECT 'pg_operator'::regclass, oid, oprnamespace, oprowner, 'OPERATOR' FROM pg_operator
         UNION ALL
@@ -192,9 +206,11 @@ BEGIN
                 OR (m.kind = 'ROUTINE' AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = m.objid AND p.prosecdef)))
            AND NOT EXISTS (SELECT 1 FROM pg_depend d
                             WHERE d.classid = m.classid AND d.objid = m.objid AND d.objsubid = 0
-                              AND (d.deptype IN ('e', 'i') OR (d.deptype = 'a' AND m.kind = 'SEQUENCE')))
+                              AND (d.deptype = 'e' OR (d.deptype IN ('a', 'i') AND m.kind = 'SEQUENCE')
+                                   OR (d.deptype = 'i' AND m.kind = 'TYPE'
+                                       AND NOT EXISTS (SELECT 1 FROM pg_range g WHERE g.rngmultitypid = m.objid))))
            AND NOT (m.kind = 'ROUTINE' AND r.rolname = 'polaris_console_reader'
-                    AND m.objid = to_regprocedure('public.console_read(text, integer, boolean)'))
+                    AND m.objid IS NOT DISTINCT FROM to_regprocedure('public.console_read(text, integer, boolean)'))
         UNION ALL
         SELECT 'pg_trigger'::regclass, t.objid, 'TRIGGER', p.proowner, 'dropped'
           FROM rules t JOIN pg_proc p ON p.oid = t.fn
@@ -203,7 +219,7 @@ BEGIN
         SELECT o.*, i.identity, i.identity !~ '[^A-Za-z0-9_.,()\[\] ]' AS plain, pg_get_userbyid(o.owner) AS role,
                CASE o.how WHEN 'given' THEN format('ALTER %s %%s OWNER TO %s', o.kind,
                                                    replace(quote_ident(pg_get_userbyid(v_owner)), '%', '%%'))
-                          WHEN 'aside' THEN format('ALTER %s %%s SET SCHEMA polaris_set_aside', o.kind)
+                          WHEN 'aside' THEN format('ALTER %s %%s SET SCHEMA %s', o.kind, v_to)
                           WHEN 'dropped' THEN 'DROP TRIGGER %s' END AS settled
           FROM others o CROSS JOIN LATERAL pg_identify_object(o.classid, o.objid, 0) i
          WHERE NOT (o.how = 'dropped' AND EXISTS (SELECT 1 FROM others f JOIN rules t ON t.fn = f.objid
@@ -214,7 +230,7 @@ BEGIN
            string_agg(CASE WHEN plain THEN format(settled, identity) || ';'
                            ELSE format('DO $do$ BEGIN EXECUTE (SELECT pg_catalog.format(%L, o.identity) FROM '
                                        'pg_catalog.pg_identify_object(%s, %s, 0) o); END $do$;', settled, classid, objid) END,
-                      ' ' ORDER BY kind, identity) FILTER (WHERE how <> 'written'),
+                      ' ' ORDER BY kind NOT IN ('OPERATOR', 'ROUTINE'), kind, identity) FILTER (WHERE how <> 'written'),
            string_agg(quote_literal(CASE WHEN plain THEN identity ELSE objid::text END), ', ' ORDER BY identity)
                       FILTER (WHERE how = 'written'),
            bool_or(how = 'aside')
@@ -245,14 +261,24 @@ BEGIN
                         'their triggers call; these do not: %', pg_get_userbyid(v_owner), v_others
             USING ERRCODE = 'object_not_in_prerequisite_state',
                   HINT = format('As a superuser, in this database: %s%s Then run this again.',
-                                CASE WHEN v_aside THEN 'CREATE SCHEMA IF NOT EXISTS polaris_set_aside; ' END, trim(v_moves));
+                                CASE WHEN v_aside THEN 'CREATE SCHEMA ' || v_to || '; ' END, trim(v_moves));
     END IF;
-    WITH fns(oid) AS (
+    WITH types(oid) AS (
+        SELECT t.oid FROM pg_type t JOIN pg_roles r ON r.oid = t.typowner LEFT JOIN pg_type e ON e.typarray = t.oid
+         WHERE t.typowner <> v_owner AND NOT r.rolsuper
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                            WHERE d.classid = 'pg_type'::regclass AND d.objid = coalesce(e.oid, t.oid) AND d.deptype = 'e')
+    ), fns(oid) AS (
         SELECT p.oid FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
          WHERE p.proowner <> v_owner AND NOT r.rolsuper
            AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+        UNION
+        SELECT d.objid FROM pg_depend d JOIN types t ON d.refclassid = 'pg_type'::regclass AND t.oid = d.refobjid
+         WHERE d.classid = 'pg_proc'::regclass AND d.deptype = 'i'
     ), made(classid, objid) AS (
-        SELECT 'pg_proc'::regclass::oid, oid FROM fns
+        SELECT 'pg_type'::regclass::oid, oid FROM types
+        UNION ALL
+        SELECT 'pg_proc'::regclass, oid FROM fns
         UNION ALL
         SELECT 'pg_operator'::regclass, o.oid FROM pg_operator o WHERE o.oprcode IN (SELECT oid FROM fns)
     ), held AS MATERIALIZED (
@@ -274,7 +300,7 @@ BEGIN
       INTO v_held
       FROM held CROSS JOIN LATERAL pg_identify_object(classid, objid, 0) i;
     IF v_held IS NOT NULL THEN
-        RAISE EXCEPTION 'nothing of the owner''s calls a function or an operator another role made; these do: %', v_held
+        RAISE EXCEPTION 'nothing of the owner''s uses a function, an operator or a type another role made; these do: %', v_held
             USING ERRCODE = 'object_not_in_prerequisite_state',
                   HINT = 'As its owner, make each again from its text in the release this database was last deployed from, as '
                          'docs/operator/OPERATIONS.md says under "One owner". Then run this again.';
@@ -310,9 +336,10 @@ BEGIN
     END IF;
 END$$;
 
--- 2026-12-24. The role's rights change in one transaction. The grants on all tables and all functions are wider than
--- what the role keeps, and a deploy runs this file on a database in use: until the COMMIT below, which stands after
--- the last right taken back, every other session sees the rights as they were. Where a statement fails, they stay so.
+-- 2026-12-24. From here to its last line the file is one transaction. The grants on all tables and all functions are
+-- wider than what polaris_app keeps, polaris_console_reader is lent CREATE on the schema, and a deploy runs this file on
+-- a database in use: until the COMMIT every other session sees the rights as they were. Where a statement fails, they
+-- stay so.
 BEGIN;
 
 -- Grant CONNECT on the CURRENT database, not a hardcoded name. This file loads
@@ -898,9 +925,6 @@ BEGIN
     END IF;
 END$$;
 
--- The last right taken back from polaris_app stands above this line; a new one goes above it too.
-COMMIT;
-
 -- 2026-09-25: the minimum anonymity set for a zero-knowledge epoch, 20 unless something already
 -- set it (the notional sample data sets 1, and says why). uc11_close_epoch refuses to close an
 -- epoch below it and the verifier refuses a proof against one.
@@ -949,7 +973,7 @@ BEGIN
 END$$;
 
 -- The new owner of a routine needs CREATE on its schema unless a superuser moves it; the reader
--- holds it for this statement only.
+-- is lent it for this statement, and the loan never commits.
 GRANT CREATE ON SCHEMA public TO polaris_console_reader;
 ALTER FUNCTION console_read(TEXT, INTEGER, BOOLEAN) OWNER TO polaris_console_reader;
 REVOKE CREATE ON SCHEMA public FROM polaris_console_reader;
@@ -966,3 +990,6 @@ GRANT EXECUTE ON FUNCTION console_read(TEXT, INTEGER, BOOLEAN) TO polaris_app;
 GRANT USAGE ON SCHEMA public TO polaris_console_reader;
 GRANT SELECT ON Agency, AgencyAlgorithmAuth, CryptographicAlgorithm, VerificationContext
     TO polaris_console_reader;
+
+-- Nothing stands after this line: a right given or taken there would be a step of its own.
+COMMIT;

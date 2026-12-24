@@ -11,9 +11,17 @@ polish item.
 ## 1. What runs, on every push
 
 [`scripts/polaris-accessibility-drill.sh`](../../scripts/polaris-accessibility-drill.sh) boots
-the app, logs in as an operator, and drives **sixteen surfaces** in a real headless Chromium,
-running **axe-core** against the rendered DOM of each with the WCAG 2.0, 2.1 and 2.2 A and AA
-rule tags.
+the app and drives a real headless Chromium, running **axe-core** against the rendered DOM with
+the WCAG 2.0, 2.1 and 2.2 A and AA rule tags. It audits the pages a signed-out visitor meets (the
+landing page, the sign-in page and the public walkthrough) before signing in, then signs in as an administrator and
+audits the pages in its list, record pages with a record the sample data holds. Each page is
+audited in the dark and in the light theme (the sign-in page is always dark).
+
+The list is compared with the routes Flask serves: every GET route is either audited or named in
+the drill as not audited, with the reason (an API answer, a file, a page shown only halfway through
+a sign-in with a security key). A route in neither list fails the build. A page counts as audited only when it
+answers 200 at the address asked for, and the build fails unless every listed page was audited
+in both themes.
 
 **Serious and critical violations fail the build.** Moderate and minor ones are counted against
 a ceiling that is currently **zero**, so a change that adds twenty small issues fails even
@@ -53,9 +61,10 @@ what the picture says and cannot go stale the way a static string would.
 
 ## 4. Adding a surface
 
-A page missing from the drill's list is a page nobody audits. When you add an operator route,
-add it to `SURFACES` in
-[`scripts/polaris-accessibility-drill.py`](../../scripts/polaris-accessibility-drill.py).
+When you add a GET route, add its page to `SURFACES` in
+[`scripts/polaris-accessibility-drill.py`](../../scripts/polaris-accessibility-drill.py), or add
+the route to `NOT_AUDITED` there with the reason. The drill fails, and names the route, when it
+is in neither.
 
 ## 5. Scope
 
@@ -67,5 +76,6 @@ add it to `SURFACES` in
 ## Proven by
 
 `scripts/polaris-accessibility-drill.sh` in CI on every push, and `check_accessibility`, which
-pins the pinned-and-current engine, the rule tags, the zero ceilings, the surface list, and this
-document's statement of what automation cannot establish.
+pins the pinned-and-current engine, the rule tags, the zero ceilings, the surface list, the audit
+of the sign-in page before signing in, the judging of each answer's status and address, the
+comparison with the routes, and this document's statement of what automation cannot establish.

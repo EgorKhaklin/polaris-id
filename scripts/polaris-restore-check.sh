@@ -99,8 +99,10 @@ PGPASSWORD="$(cat "$PWFILE")"; export PGPASSWORD
 # catalog's unless it says otherwise: a query of the superuser's calls nothing the schema public holds.
 export PGOPTIONS="-c search_path=pg_catalog -c TimeZone=UTC -c DateStyle=ISO,YMD -c IntervalStyle=postgres -c extra_float_digits=1 -c bytea_output=hex"
 
-live() { psql -X -qtA -v ON_ERROR_STOP=1 -h "$LIVE_HOST" -p "$LIVE_PORT" -U postgres -d "$DB" -c "$1"; }
-copy() { "${AS_PG[@]}" psql -X -qtA -v ON_ERROR_STOP=1 -h "$SOCKDIR" -p 5432 -U postgres -d "$DB" -c "$1"; }
+# live SQL [-v NAME=VALUE...], and the copy the same. psql writes the value, quoted, where the SQL has :'NAME', or a
+# name of the catalog where it has :"NAME"; it does so in what it reads, not in a -c.
+live() { local sql="$1"; shift; psql -X -qtA -v ON_ERROR_STOP=1 -h "$LIVE_HOST" -p "$LIVE_PORT" -U postgres -d "$DB" "$@" <<< "$sql"; }
+copy() { local sql="$1"; shift; "${AS_PG[@]}" psql -X -qtA -v ON_ERROR_STOP=1 -h "$SOCKDIR" -p 5432 -U postgres -d "$DB" "$@" <<< "$sql"; }
 copy_up() { "${AS_PG[@]}" pg_ctl -D "$DIR" status >/dev/null 2>&1; }
 
 # --- 4 and 5: what the copy must be ----------------------------------------------------------
@@ -136,7 +138,7 @@ prove_copy() {
 # The tables are the schema's own: in public, and of the role that owns IdentityToken. A table another
 # role made, a session's temporary one among them, may carry a trigger of the same name and code that
 # runs when its rows are read, so none is read here. The list is numbers alone, an object id and a
-# column number (0: no such column), and a name is asked for by number when its query is built.
+# column number (0: no such column), and a name is asked for by number when its rows are.
 APPEND_ONLY="SELECT DISTINCT c.oid || ' ' || coalesce(d.attnum, 0)
                FROM pg_trigger tg
                JOIN pg_proc p ON p.oid = tg.tgfoid AND p.proname ~ '^reject_.*_modification$'
@@ -152,26 +154,31 @@ APPEND_ONLY="SELECT DISTINCT c.oid || ' ' || coalesce(d.attnum, 0)
                     ORDER BY a.attnum LIMIT 1) d ON true
               ORDER BY 1"
 
+# One table's rows made from one time to another: how many, and a hash of them.
+ROWS_OF="SELECT count(*) || ' ' || coalesce(sum(('x' || substr(md5(t::text), 1, 15))::bit(60)::bigint::numeric), 0)
+           FROM public.:\"rel\" t WHERE t.:\"made\" >= :'from'::timestamptz AND t.:\"made\" <= :'hi'::timestamptz"
+
 compare_rows() {  # compare_rows FROM -> COMPARED, ROWS, SKIPPED, DIFFER: the rows from FROM to HI, both sides
-    local tables line oid col tbl q a b
+    local tables line oid col rel at tbl a b
     COMPARED=0; ROWS=0; SKIPPED=(); DIFFER=()
     tables="$(live "$APPEND_ONLY")" || fail "the append-only tables could not be listed"
     [[ -n "$tables" ]] || fail "the live database has no append-only table; this is not a Polaris schema"
     while IFS= read -r line; do
         [[ "$line" =~ ^([0-9]+)\ ([0-9]+)$ ]] || fail "the list of append-only tables is not two numbers a line"
         oid="${BASH_REMATCH[1]}"; col="${BASH_REMATCH[2]}"
-        tbl="$(live "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = $oid")" \
-            || fail "the append-only table $oid could not be named"
-        if [[ "$col" == 0 ]]; then SKIPPED+=("${tbl//[^[:print:]]/?}"); continue; fi
-        q="$(live "SELECT quote_ident(attname) FROM pg_attribute WHERE attrelid = $oid AND attnum = $col")" \
+        # Each name with a / after it, taken off again: $( ) drops the line breaks a name may end with.
+        rel="$(live "SELECT relname || '/' FROM pg_class WHERE oid = $oid")" || fail "the append-only table $oid could not be named"
+        rel="${rel%/}"; tbl="public.${rel//[^[:print:]]/?}"
+        if [[ "$col" == 0 ]]; then SKIPPED+=("$tbl"); continue; fi
+        at="$(live "SELECT attname || '/' FROM pg_attribute WHERE attrelid = $oid AND attnum = $col")" \
             || fail "column $col of the append-only table $oid could not be named"
-        q="SELECT count(*) || ' ' || coalesce(sum(('x' || substr(md5(t::text), 1, 15))::bit(60)::bigint::numeric), 0)
-             FROM $tbl t WHERE t.$q >= '$1'::timestamptz AND t.$q <= '$HI'::timestamptz"
-        a="$(live "$q")" && b="$(copy "$q")" || fail "$tbl could not be read on both sides"
+        a="$(live "$ROWS_OF" -v rel="$rel" -v made="${at%/}" -v from="$1" -v hi="$HI")" \
+            && b="$(copy "$ROWS_OF" -v rel="$rel" -v made="${at%/}" -v from="$1" -v hi="$HI")" \
+            || fail "$tbl could not be read on both sides"
         # Two whole numbers, a count and a hash, or nothing is made of them.
         [[ "$a" =~ ^[0-9]+\ [0-9]+$ && "$b" =~ ^[0-9]+\ [0-9]+$ ]] || fail "$tbl was not answered with a count and a hash"
         if [[ "$a" != "$b" ]]; then
-            DIFFER+=("${tbl//[^[:print:]]/?} (live ${a%% *} rows, copy ${b%% *})")
+            DIFFER+=("$tbl (live ${a%% *} rows, copy ${b%% *})")
         fi
         COMPARED=$((COMPARED + 1)); ROWS=$((ROWS + ${a%% *}))
     done <<< "$tables"
@@ -282,8 +289,8 @@ fix_window() {  # -> LO, HI
         open="$(live "SELECT pid || ', open since ' || to_char(xact_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
                         FROM pg_stat_activity
                        WHERE backend_type = 'client backend' AND datname = current_database()
-                         AND xact_start <= '$HI'::timestamptz AND pid <> pg_backend_pid()
-                       ORDER BY xact_start LIMIT 1")" || fail "the open transactions could not be read"
+                         AND xact_start <= :'hi'::timestamptz AND pid <> pg_backend_pid()
+                       ORDER BY xact_start LIMIT 1" -v hi="$HI")" || fail "the open transactions could not be read"
         [[ -n "$open" ]] || return 0
         if (( $(date +%s) > deadline )); then
             fail "the window asked for, $LO to $HI, cannot be compared: a transaction (process $open) may still commit rows of it, and did not end within ${ARCHIVE_TIMEOUT}s. Let it finish or end it, then run this again"
@@ -294,10 +301,10 @@ fix_window() {  # -> LO, HI
 fix_window
 probe="$(live "SELECT pg_switch_wal()")"
 [[ "$probe" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] || fail "the live database did not switch WAL"
-target="$(live "SELECT pg_walfile_name('$probe'::pg_lsn - 1)")"
+target="$(live "SELECT pg_walfile_name(:'probe'::pg_lsn - 1)" -v probe="$probe")"
 [[ "$target" =~ ^[0-9A-F]{24}$ ]] || fail "the live database did not name the WAL file it completed"
 deadline=$(( $(date +%s) + ARCHIVE_TIMEOUT ))
-until [[ "$(live "SELECT coalesce(last_archived_wal, '') COLLATE \"C\" >= '$target' COLLATE \"C\" FROM pg_stat_archiver")" == t ]]; do
+until [[ "$(live "SELECT coalesce(last_archived_wal, '') COLLATE \"C\" >= :'target' COLLATE \"C\" FROM pg_stat_archiver" -v target="$target")" == t ]]; do
     if (( $(date +%s) > deadline )); then
         fail "the archive is not current: $target was not archived within ${ARCHIVE_TIMEOUT}s ($(live "SELECT 'last archived ' || coalesce(last_archived_wal, 'none') || ', last failed ' || coalesce(last_failed_wal, 'none') FROM pg_stat_archiver"))"
     fi

@@ -4,7 +4,6 @@
 [![Project site: polaris-id.org](https://img.shields.io/badge/site-polaris--id.org-c9a352?labelColor=0a1421&style=flat-square)](https://polaris-id.org/)
 [![CI](https://img.shields.io/github/actions/workflow/status/EgorKhaklin/polaris-id/ci.yml?branch=main&label=CI&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/EgorKhaklin/polaris-id?label=stars&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id)
-[![Discord](https://img.shields.io/badge/Discord-join_the_server-5865F2?logo=discord&logoColor=white&labelColor=0a1421&style=flat-square)](https://discord.gg/ragewuCKj)
 
 A server-side SDK for a relying party to verify Polaris identity credentials. It
 answers one narrow question about a credential a holder presented: is it authentic,
@@ -76,7 +75,8 @@ integer, read as text. Anything else matches nothing, so the same bytes get one 
 language.
 
 - `verify_authenticity(pack, anchors)`: the authenticity pack.
-- `verify_status_assertion(assertion, now)`: the short-lived signed status assertion.
+- `verify_status_assertion(assertion, now)`: the short-lived signed status assertion. Compare its `token_value`
+  and its `public_key_hex` with the credential's own before you act on it.
 - `verify_presentation(presentation, ...)`: a wallet presentation, or a bare pack.
 - `verify_signed_artifact(obj, now)`: every other signed artifact of the wire spec: the epoch
   checkpoint, revocation feed, federation manifest, status bundle, transparency STH,

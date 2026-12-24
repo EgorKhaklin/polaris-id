@@ -6,7 +6,6 @@
 [![OpenID Certified: polaris-oid4vp 1.0.0rc7](https://img.shields.io/badge/OpenID_Certified-polaris--oid4vp_1.0.0rc7-c9a352?labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/reference/SPEC-COMPLIANCE.md#openid-certified)
 [![CI](https://img.shields.io/github/actions/workflow/status/EgorKhaklin/polaris-id/ci.yml?branch=main&label=CI&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/EgorKhaklin/polaris-id?label=stars&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id)
-[![Discord](https://img.shields.io/badge/Discord-join_the_server-5865F2?logo=discord&logoColor=white&labelColor=0a1421&style=flat-square)](https://discord.gg/ragewuCKj)
 
 **An OpenID4VP 1.0 verifier under the High Assurance Interoperability Profile.** It checks a
 presentation from a wallet that has never heard of Polaris: an SD-JWT VC signed with ES256, with

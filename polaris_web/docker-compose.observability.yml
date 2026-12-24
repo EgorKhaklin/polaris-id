@@ -21,6 +21,8 @@
 # Before first up:
 #   echo -n '<a strong password>' > "${POLARIS_SECRETS_DIR:-./secrets}/grafana_admin_password"
 #   echo -n '<your pager webhook url>' > "${POLARIS_SECRETS_DIR:-./secrets}/pager_webhook_url"
+#   (that URL is for a receiver that takes Alertmanager's own JSON; for PagerDuty, Slack or
+#   Microsoft Teams see deploy/observability/README.md, Deploy, step 2)
 # Prometheus finds the app on polaris-net by its service name (app, and
 # app-green under the blue-green overlay) and scrapes it there; nothing to edit.
 #
@@ -34,7 +36,7 @@
 
 services:
   prometheus:
-    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     container_name: polaris-prometheus
     restart: unless-stopped
     command:

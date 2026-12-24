@@ -9,7 +9,7 @@ expendable database (roadmap P2.14).
 
 **S1, the substrate:**
 - `reference.py` - the real United States as data: all 50 states + DC with 2020
-  Census populations, state centroids, plus deterministic name pools.
+  Census populations, plus deterministic name pools.
 - `nation.py` - a pure, seeded generator: `plan_nation(scale_divisor, seed)`
   builds every ID bureau in the country (count per state scaled by population)
   and streams the people each bureau enrolls. Same inputs, identical plan.
@@ -24,10 +24,23 @@ expendable database (roadmap P2.14).
   over a time window, written through the **real** paths. Verifications use the
   same direct `INSERT INTO VerificationEvent` the application's verification
   route uses; a zero-knowledge event carries no token and no location (C6), a
-  disclosing event is placed near its holder's state. Revocations go through the
-  real `uc8_revoke_token` procedure (which enforces its rate bound, co-signer,
-  and algorithm authorization). It never writes a token or lifecycle row
-  directly. The events populate the existing Atlas with a live national picture.
+  disclosing event names its holder's state and carries no coordinate.
+  Revocations go through the real `uc8_revoke_token` procedure (which enforces
+  its rate bound, co-signer, and algorithm authorization). It never writes a
+  token or lifecycle row directly. The events populate the existing Atlas with a live national picture.
+
+**S3, the benchmark:**
+- `benchmark.py` - builds a nation, streams events over it, and measures
+  enrollment, event ingestion, signature verification, single-write latency and
+  the Atlas aggregates, then checks that the invariants still hold under the
+  load. The method and the recorded numbers are in
+  [BENCHMARK.md](../docs/reference/BENCHMARK.md).
+
+**S4, the live Atlas:**
+- With `POLARIS_SIM_MODE=1` the Atlas page of the web application shows a
+  Simulate control. While it is on, the page asks `POST /api/sim/tick` for one
+  bounded batch at a time (at most 200 verifications and one revocation),
+  written by `events.py`. The setting is ignored under `POLARIS_ENV=production`.
 
 ## Use
 
@@ -42,6 +55,9 @@ python3 -m polaris_sim build --scale 1000 --seed 42
 
 # Drive a day of national life-events over the enrolled nation:
 python3 -m polaris_sim run --events 500000 --lifecycle 200 --window 24
+
+# Build, stream and measure in one run, and write the report as JSON:
+python3 -m polaris_sim benchmark --scale 10000 --events 200000 --report report.json
 ```
 
 `--scale` is a downscale divisor: synthetic people are approximately the US

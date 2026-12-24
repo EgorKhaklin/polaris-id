@@ -367,7 +367,7 @@ def epochs_list():
         leaves = query("""
             SELECT l.leaf_id, l.epoch_id, l.token_id, l.leaf_hash,
                    i.legal_name AS holder_name,
-                   t.status AS token_status
+                   t.status AS token_status, t.expiration_date
               FROM TokenStateEpochLeaf l
               JOIN IdentityToken t ON l.token_id = t.token_id
               JOIN Individual i ON t.individual_id = i.individual_id
