@@ -20,7 +20,7 @@
 # The pin moves by hand to each v3.6 patch release etcd publishes; the weekly
 # image scan fails on a fixable critical CVE in the pinned release.
 # ============================================================================
-FROM golang:1.27.5-alpine3.24@sha256:b06f2e2c1335c73a9a528db388690cf5190e2d93d1352bfe962ddd2cfc21b968 AS compile
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS compile
 ARG ETCD_VERSION=v3.6.18
 ARG ETCD_COMMIT=b75920eaf0766ba8c1cb373a6b426a1004986002
 RUN apk add --no-cache bash git jq
@@ -126,7 +126,7 @@ RUN for b in bin/etcd bin/etcdctl; do \
         printf '%s\n' "$info" | grep 'go\.etcd\.io/etcd/'; \
     done
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 LABEL org.opencontainers.image.title="Polaris (etcd)"
 LABEL org.opencontainers.image.description="etcd for the Polaris HA profile: Patroni's leader lease and cluster state"
 LABEL org.opencontainers.image.source="https://github.com/EgorKhaklin/polaris-id"
