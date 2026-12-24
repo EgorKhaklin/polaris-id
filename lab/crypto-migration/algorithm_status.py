@@ -3,8 +3,8 @@
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 """algorithm_status.py -- does any signed artifact carry an algorithm's deprecation?
 
-THE CLAIM UNDER TEST is the front door's: *algorithm agility under an audited migration
-path*. README.md in this directory records the result: true issuer-side. This is the
+THE CLAIM UNDER TEST is docs/PRODUCTION-READINESS.md's: *algorithm agility under an audited
+migration path*. README.md in this directory records the result: true issuer-side. This is the
 instrument, so that the day somebody publishes an algorithm status the result is re-read on
 evidence, and the day somebody removes one it fails rather than going quiet.
 

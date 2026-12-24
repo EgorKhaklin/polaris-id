@@ -1,7 +1,7 @@
 # INSTALL.md: the laptop evaluation install
 
 **Reader:** someone evaluating Polaris on a Mac with the double-click
-launcher. **Job:** the long-form companion to the README's quickstart:
+launcher. **Job:** the laptop stack, step by step:
 what the launcher does, what it needs, and what to do when a step fails.
 A server deployment is [DEPLOYMENT.md](DEPLOYMENT.md), not this page.
 

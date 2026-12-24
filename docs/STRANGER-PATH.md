@@ -27,7 +27,8 @@ against a SHA-256 pinned in this repository before running it.
     curl -fsSLO https://raw.githubusercontent.com/EgorKhaklin/polaris-id/main/lab/interop/requirements.txt
     bash run.sh
 
-When all is well, it prints:
+It works in a temporary directory it creates. To run the wallet's own binary though Docker is running,
+make the last line `EUDI_NATIVE=1 bash run.sh`. When all is well, it prints:
 
     RESULT: accepted, and all three controls refused
 
@@ -40,6 +41,24 @@ step is. Walked 2026-12-17 as written, from an empty directory outside the repos
 system Python 3.9.6 on macOS: it installed 1.5.0, and the wallet presented and the verifier
 accepted with all three controls refused, in 12 seconds with Docker running; without Docker
 (`EUDI_NATIVE=1`), the same in 13 seconds.
+
+## Or one credential, offline
+
+No wallet and no server: the standalone verifier checks a published credential against a published key.
+
+```bash
+mkdir -p ~/polaris-offline && cd ~/polaris-offline
+python3 -m venv .venv && . .venv/bin/activate
+pip install --pre "polaris-verify[cryptography]"
+r=https://raw.githubusercontent.com/EgorKhaklin/polaris-id/main
+curl -fsSLO $r/vectors/ml-dsa-65-valid.json
+curl -fsSLO $r/vectors/anchors/ml-dsa-65-issuer.json
+polaris-verify --pqc-provider auto --issuer-anchor ml-dsa-65-issuer.json --pack ml-dsa-65-valid.json
+```
+
+It prints `signature_valid:  True` and `issuer_trusted:   True`, and exits 0. Walked 2026-12-23 as written,
+with `polaris-verify` 1.0.0rc10 in a clean Debian container with Python 3.12; the tampered vector beside it,
+`ml-dsa-65-tampered-signature.json`, exited 2.
 
 ## 0. Prerequisites
 

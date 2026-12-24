@@ -26,6 +26,11 @@ is checkable offline against published keys with no Polaris code.
 - **Self-test.** The conformance runner drives YOUR verifier in any language:
   `python conformance/run_conformance.py --verifier "<your command>"`. The contract and the frozen
   version-1 protocol are in [../conformance/SPEC.md](../conformance/SPEC.md).
+- **From your own server, in Python or TypeScript.** `pip install --pre polaris-sdk-python`
+  ([sdk/python](../sdk/python)) or `npm install polaris-sdk-ts@next` ([sdk/typescript](../sdk/typescript)): each checks
+  the signature offline and asks the issuer whether the credential is authoritative now.
+- **Test a verifier of your own.** The negative vectors: presentations with their expected verdicts
+  ([where they are and who runs them](reference/INTEROP.md#outside-projects-that-run-polaris-or-its-negative-vectors)).
 
 ## 2. A wallet presents to, or is issued by, Polaris
 
