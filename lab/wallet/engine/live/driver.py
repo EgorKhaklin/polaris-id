@@ -5,6 +5,7 @@
 usage: driver.py rig [ROW ...]        the rows that show the run itself can be trusted (rows.py)
        driver.py rehearsal [ROW ...]  the rows a verifier has to refuse, with polaris-oid4vp as the verifier
        driver.py walt.id | eudi [ROW ...]  the second table with that verifier (verifiers.py), after the first if no row is named
+       driver.py suite W1|W2 [MODULE ...]  the OpenID Foundation's conformance suite and its plan for a wallet (suite.py)
 
 The network is made for one run. It is internal and isolated: Docker gives it no way out, and gives
 the machine it runs on no address there. Its addresses are in 3000::/64, which IANA has reserved and
@@ -52,7 +53,7 @@ import verifiers  # noqa: E402
 
 PYTHON = "python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
 PREFIX = "wallet-live"
-NETWORK, PRIVATE, FRONT, ENGINE, BEHIND = (f"{PREFIX}-{part}" for part in ("net", "private", "front", "engine", "verifier"))
+NETWORK, PRIVATE, FRONT, ENGINE, BEHIND, BESIDE = (f"{PREFIX}-{part}" for part in ("net", "private", "front", "engine", "verifier", "beside"))
 SUBNET = "3000::/64"
 # The machine Docker runs on would take the subnet's first address. The two containers have theirs from here, so it stays free.
 MACHINE, FRONT_AT, ENGINE_AT = "3000::1", "3000::f", "3000::e"
@@ -101,11 +102,14 @@ def roots(directory):
 
 class Rig:
     """The network, the front and the engines of one run, and `verifier` behind the front, a class of
-    verifiers.py. Without one, `answer(method, path, body)` is the verifier and gives (status, headers, body)."""
+    verifiers.py or suite.py. Without one, `answer(method, path, body)` is the verifier and gives
+    (status, headers, body). It also answers under the names in a verifier's ANSWERS. A verifier's BESIDE
+    is a container it needs next to it: the name it looks up, the image and what Docker is told."""
 
     def __init__(self, verifier=None, front_mark=None):
         self.answer, self.verifier = None, verifier
         self.hosts = {VERIFIER: verifier and "http://%s:%d" % (BEHIND, verifier.PORT), OTHER_NAME: None}
+        self.hosts |= dict.fromkeys(getattr(verifier, "ANSWERS", ()))
         self.mark = secrets.token_hex(16)
         self.front_mark = front_mark or self.mark
         self.install = os.environ["ENGINE_INSTALL"]
@@ -120,7 +124,7 @@ class Rig:
 
     def __enter__(self):
         there = docker("ps", "-a", "--format", "{{.Names}}").stdout.split() + docker("network", "ls", "--format", "{{.Name}}").stdout.split()
-        if taken := {NETWORK, PRIVATE, FRONT, ENGINE, BEHIND} & set(there):
+        if taken := {NETWORK, PRIVATE, FRONT, ENGINE, BEHIND, BESIDE} & set(there):
             raise Stopped("already there: %s" % ", ".join(sorted(taken)))
         self.directory = tempfile.TemporaryDirectory(prefix="wallet-live-")
         self.front = None
@@ -132,7 +136,7 @@ class Rig:
         return self
 
     def __exit__(self, *_):
-        docker("rm", "-f", ENGINE, FRONT, BEHIND, check=False)
+        docker("rm", "-f", ENGINE, FRONT, BEHIND, BESIDE, check=False)
         if self.front:
             self.front.wait(30)
         docker("network", "rm", NETWORK, PRIVATE, check=False)
@@ -165,8 +169,12 @@ class Rig:
 
     def start_verifier(self, directory):
         """The verifier's own image on the private network, which has no way out, until it answers."""
-        docker("run", "-d", "--rm", "--name", BEHIND, "--network", PRIVATE, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-               "--log-driver", "none", "--pull", "never", *self.verifier.options(directory), self.verifier.IMAGE)
+        closed = ["-d", "--rm", "--network", PRIVATE, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                  "--read-only", "--tmpfs", "/tmp", "--log-driver", "none", "--pull", "never"]
+        if beside := getattr(self.verifier, "BESIDE", None):
+            name, image, options = beside
+            docker("run", "--name", BESIDE, "--network-alias", name, *closed, *options, image)
+        docker("run", "--name", BEHIND, *closed, *self.verifier.options(directory), self.verifier.IMAGE)
         until = time.monotonic() + self.verifier.SECONDS
         while self.call("GET", self.verifier.UP, refused=range(200, 500), or_none=True) is None:
             if time.monotonic() > until:
@@ -176,20 +184,29 @@ class Rig:
     def call(self, method, path, body=None, refused=(), or_none=False):
         """The verifier's own interface, asked from beside the front: the JSON it gives back. A status other than
         200 ends the run unless `refused` holds it; with `or_none` a verifier that is not there gives None."""
-        ask = ("import http.client, json, sys; q = json.load(sys.stdin); c = http.client.HTTPConnection(q['host'], q['port'], timeout=60); "
-               "c.request(q['method'], q['path'], q['body'], {'Content-Type': 'application/json', 'Accept': 'application/json'}); "
-               "r = c.getresponse(); print(json.dumps([r.status, r.read().decode()]))")
-        said = docker("exec", "-i", FRONT, "python", "-c", ask, check=not or_none, input=json.dumps({
-            "host": BEHIND, "port": self.verifier.PORT, "method": method, "path": path, "body": body and json.dumps(body)}))
-        if said.returncode:
+        said = self.http(method, path, body and json.dumps(body).encode(), or_none=or_none)
+        if said is None:
             return None
-        status, text = json.loads(said.stdout)
+        status, text = said
         if status not in (200, 201) and status not in ([refused] if isinstance(refused, int) else refused):
             raise Stopped("the verifier answered %d to %s %s" % (status, method, self.verifier.place(path)))
         try:
             return json.loads(text)
         except ValueError:
             return {}
+
+    def http(self, method, path, body=None, kind="application/json", or_none=False):
+        """One request to the verifier from beside the front, and the status and bytes that come back."""
+        ask = ("import base64, http.client, json, sys; q = json.load(sys.stdin); c = http.client.HTTPConnection(q['host'], q['port'], timeout=60); "
+               "c.request(q['method'], q['path'], q['body'] and base64.b64decode(q['body']), q['headers']); "
+               "r = c.getresponse(); print(json.dumps([r.status, base64.b64encode(r.read()).decode()]))")
+        headers = {"Content-Type": kind, "Accept": "application/json", **getattr(self.verifier, "HEADERS", {})}
+        said = docker("exec", "-i", FRONT, "python", "-c", ask, check=not or_none, input=json.dumps({
+            "host": BEHIND, "port": self.verifier.PORT, "method": method, "path": path, "body": body and base64.b64encode(body).decode(), "headers": headers}))
+        if said.returncode:
+            return None
+        status, came = json.loads(said.stdout)
+        return status, base64.b64decode(came)
 
     # ------------------------------------------------------------------- the front
 
@@ -282,11 +299,24 @@ class Rig:
             process.stdout.close()
 
 
+# What a view may name without its value: what every credential of the format says about itself.
+TECHNICAL = {"dc+sd-jwt": {"iss", "vct", "iat", "exp", "cnf", "alg", "typ", "x5c"},
+             "mso_mdoc": {"version", "digestAlgorithm", "valueDigests", "deviceKeyInfo", "docType", "validityInfo", "alg", "x5chain"}}
+
+
+def agreed(view, values, expected):
+    """Whether `values`, the claims read from the view of one credential, are those in `expected`, each with the same JSON
+    there (1 is not true), and whether the view names nothing without its value but what TECHNICAL has."""
+    credential, = view["credentials"]
+    texts = [{json.dumps([list(path), value], sort_keys=True) for path, value in claims.items()} for claims in (values, expected)]
+    return texts[0] == texts[1] and set(credential["technical"]) <= TECHNICAL[credential["format"]]
+
+
 def answer_view(op, view, expected):
     """The holder's yes, only where the one credential's view shows the claims in `expected`, each with its value there,
     and no other. Says whether it was given."""
     values, _ = round_trip.shown(view["view"])
-    if values != expected:
+    if not agreed(view["view"], values, expected):
         return False
     op("grant", digest=view["digest"])
     return True
@@ -300,6 +330,9 @@ def main(args):
     import rows
     if args[:1] == ["rig"] or args[:1] == ["rehearsal"]:
         return rows.run(getattr(rows, args[0].upper()), args[1:])
+    if args[:1] == ["suite"]:
+        import suite
+        return suite.run(args[1:])
     if args and args[0] in verifiers.OUTSIDE:
         return (0 if args[1:] else rows.run(rows.RIG)) or rows.run(rows.live(verifiers.OUTSIDE[args[0]]), args[1:], verifiers.OUTSIDE[args[0]])
     print(__doc__.split("\n\n")[1], file=sys.stderr)
