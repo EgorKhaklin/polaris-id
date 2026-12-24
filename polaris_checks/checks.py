@@ -32646,14 +32646,21 @@ _GRANTS_POSTGRESQL_GIVES_ITSELF = (
 
 
 def check_the_grants_have_one_source(root: pathlib.Path) -> list[Finding]:
-    """No shell script gives the application role general grants of its own: 09_grants.sql is the one place.
+    """No shell script gives the application role general grants of its own: 09_grants.sql is the one place, and holds them.
 
     Every one a script holds is judged. What _GRANTS_POSTGRESQL_GIVES_ITSELF names passes where it stands in its script
     once, word for word."""
     name = "the_grants_have_one_source"
     scripts = [f for d in ("scripts", "polaris_web", "polaris_sql", "deploy") for f in _tree_rglob(root / d, "*.sh")]
-    if not scripts or not _read(root, "polaris_sql/09_grants.sql"):
+    grants = _strip_sql_comments(_read(root, "polaris_sql/09_grants.sql"))
+    if not scripts or not grants.strip():
         return _fail(name, "no shell script or no polaris_sql/09_grants.sql was found to read")
+    for general in ("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO polaris_app;",
+                    "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO polaris_app;",
+                    "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;"):
+        if general not in grants:
+            return _fail(name, "polaris_sql/09_grants.sql, the one place for the application role's general grants, does not hold: "
+                         + general)
     offenders, named = [], 0
     for f in sorted(scripts):
         text, rel = _read_path(f), f.relative_to(root).as_posix()

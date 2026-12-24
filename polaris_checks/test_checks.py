@@ -27695,10 +27695,22 @@ def test_the_grants_have_one_source_check_discriminates(tmp_path):
     other = tmp_path / "scripts" / "polaris-other.sh"
     grants.parent.mkdir()
     other.parent.mkdir()
-    grants.write_text("GRANT SELECT ON ALL TABLES IN SCHEMA public TO polaris_app;\n")
+    held = [line for line in (REPO / "polaris_sql" / "09_grants.sql").read_text(encoding="utf-8").splitlines()
+            if " ON ALL " in line and line.endswith("IN SCHEMA public TO polaris_app;")]
+    assert len(held) == 3, held
+    grants.write_text("\n".join(held) + "\n")
     assert level() == "FAIL", "no shell script must FAIL"
     other.write_text('psql -c "GRANT INSERT ON drill TO polaris_app"\n')
     assert level() == "OK", checks.check_the_grants_have_one_source(tmp_path)[0].message
+    # The one place has to hold them: found by the check mutation drill, 2026-12-24, which commented every such
+    # line out and saw the check pass.
+    for line in held:
+        for what, text in (("commented out", "-- " + line), ("in a block comment", "/* " + line + " */"), ("gone", "")):
+            grants.write_text("\n".join(text if one == line else one for one in held) + "\n")
+            assert level() == "FAIL", "a general grant %s must FAIL: %s" % (what, line)
+            assert line.strip() in checks.check_the_grants_have_one_source(tmp_path)[0].message
+    grants.write_text("\n".join(held) + "\n")
+    assert level() == "OK"
     for text in ("GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO polaris_app;",
                  "GRANT EXECUTE\n  ON ALL FUNCTIONS IN SCHEMA public TO PUBLIC;",
                  "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO polaris_app;"):

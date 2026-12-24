@@ -482,15 +482,17 @@ who=${COMPOSE_PROJECT_NAME:-}
 case "${line}" in
     "docker - network create "*|"docker - network ls "*) echo lockid ;;
     "docker - ps "*)                echo "${LEFT:-}" ;;
-    *" generate_password_hash"*)    echo "scrypt:32768:8:1\$salt\$0000" ;;
+    *" generate_password_hash"*)    echo "scrypt:32768:8:1\$saltsaltsaltsalt\$$(printf '%0128d' 0)" ;;
     *" FROM AppUser "*)             [[ -e "${CALLS}.account" ]] && echo 1 ;;
     *" cat /data/caddy/pki/authorities/local/root.crt "*) echo certificate ;;
     *" custody.py public-key "*)    cat "${KEYS}/${who}" ;;
     *" custody.py describe "*)      echo "  \"public_key_fingerprint\": \"$(cat "${KEYS}/${who}.read-out")\"," ;;
     *" --name two-auth-install "*)  mkdir -p "${INSTALLED}/polaris_verify_cli" ;;
     *" --name two-auth-checker "*)  echo "  the checker's answers"; exit "${CHECKER_EXIT:-0}" ;;
-    *" psql "*)                     grep "INSERT INTO AppUser" > /dev/null && touch "${CALLS}.account"
-                                    echo "active|1|$(cat "${KEYS}/${who}")|false" ;;
+    *" psql "*)                     sql=$(cat)
+                                    [[ "${sql}" != *"INSERT INTO AppUser"* ]] || touch "${CALLS}.account"
+                                    if [[ "${sql}" != *"FROM AppUser"* ]]; then echo "active|1|$(cat "${KEYS}/${who}")|false"
+                                    elif [[ -e "${CALLS}.account" ]]; then echo "account=true"; fi ;;
 esac
 exit 0
 """
