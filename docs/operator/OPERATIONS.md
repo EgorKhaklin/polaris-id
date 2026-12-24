@@ -418,27 +418,72 @@ problem; do not edit history.
 | 2    | usage error |
 | 3    | migrations directory missing/empty (only an issue for `--up`/`--down`) |
 | 4    | filename validation error (must match `YYYY-MM-DD-NNN-slug`) |
-| 5    | database call failed (migration content or psql error), or the schema `public` holds an object that is not its owner's |
+| 5    | database call failed (migration content or psql error), the schema `public` holds an object that is not its owner's, or a transaction from before stayed open ("One owner", below) |
 | 6    | SHA-256 mismatch on revert: file edited post-apply, refusing |
 | 7    | invalid argument (e.g., `--down 0`) |
 
 **One owner.** The database's routines and rules look their tables, functions,
 operators and types up in the schema `public`, so everything in it belongs to
-the role that owns the tables, or to an extension. `--up`, `--down` and
-`--sync-objects` (every deploy) list what does not before they run anything
-else, and stop with exit code 5; `polaris-db-init.sh` refuses such a database
-the same way. (A superuser that deploys to another owner's schema makes some
-views and plain routines of its own there; those stop nothing.) The message
-names each object with its owner, and after `HINT:` the statement a superuser
-runs in that database: a partition, a trigger function of the tables that runs
-as its caller, or an object of a superuser's is given to the owner of the
-tables; any other is moved, as it is and with the owner it has, to the schema
-`polaris_set_aside`, which nothing searches. Read the list before you run the
-statement: a routine of Polaris's own that another role loaded belongs in
-`public`, so compare it with `polaris_sql/` and give it to the owner of the
-tables instead (`ALTER ROUTINE <routine> OWNER TO <table_owner>`). Look at what
-was moved, and drop it once nobody needs it. Create no objects of your own in
-`public`: give them a schema of their own.
+the role that owns the tables, or to an extension, and every trigger on the
+tables calls a function of that role's in `public`. `--up`, `--down` and
+`--sync-objects` (every deploy) take three steps before they run anything else,
+and stop with exit code 5 at the first that does not pass:
+
+1. They take the right to create in `public` from PUBLIC and from `polaris_app`,
+   and commit that.
+2. They wait until each transaction that was open in the database then has
+   ended, 60 seconds at most, and name the process of one that has not.
+   `POLARIS_MIGRATE_OPEN_TRANSACTIONS_TIMEOUT` sets another limit (`5min`). A
+   dump holds a transaction open for as long as it runs, so deploy when it is
+   done, or set the limit above its duration.
+3. They list what in `public` is not its owner's. (A superuser that deploys to
+   another owner's schema makes some views and plain routines of its own there;
+   those stop nothing.)
+
+A dry run takes the third step alone. `polaris-db-init.sh` refuses, before it
+writes, a database that does not pass them. The third step's message names each
+object with its owner, and after `HINT:` the statement a superuser runs in that
+database:
+
+- A partition, or an object of a superuser's, is given to the owner of the
+  tables.
+- A trigger function of the tables is given to the owner without the other
+  role's text, which the server's log keeps. Until a deploy has written the rule
+  again, its tables take no write from the application: run `--up` and
+  `--sync-objects` right after the statement. Where `--sync-objects` then names
+  a trigger function that nothing has written, it is no rule of Polaris, and the
+  message has the statement that drops it.
+- A trigger whose function stands outside `public` is dropped; `--sync-objects`
+  makes the triggers of Polaris again.
+- Any other object is moved, as it is and with the owner it has, to the schema
+  `polaris_set_aside`, which nothing searches.
+
+A constraint, an index, a default, a policy, a view or a trigger holds the
+functions and operators it calls by number, so one that was made beside another
+role's goes on calling it after the move. The third step stops at such a one too,
+and names it. As its owner, drop it and make it again in one transaction, with the
+search path `public` and its text from the release the database was last deployed
+from: the file in `polaris_sql/` that makes it, or the migration that did. Then
+look into how the other role's object came there.
+
+A name is shown only as far as it consists of letters, digits, blanks and
+`_ . , ( ) [ ]`. Any other character appears as `?`, and the statement then finds
+the object by its number. Read the list before you run the statement: a routine
+of Polaris's own that another role loaded belongs in `public`, so compare it with
+`polaris_sql/` and give it to the owner of the tables instead (`ALTER ROUTINE
+<routine> OWNER TO <table_owner>`). Look at what was moved, and drop it once
+nobody needs it. Create no objects of your own in `public`: give them a schema of
+their own.
+
+The runner sets the search path `public` for every file. If you run one by hand,
+start `psql` with `PGOPTIONS=-csearch_path=public`, and run `09_grants.sql`
+outside a transaction block, because its first step commits.
+
+**An authority without a first line.** `AgencyEvent` holds a `CREATED` line for
+each authority. Where one is missing, `--sync-objects` writes it from the row as
+it stands, with the actor `backfill`, and prints a `WARNING` with the numbers of
+those authorities. It cannot say when the authority was created or who created
+it: look for that in a backup.
 
 **Backups + migrations.** Take a backup BEFORE applying a migration on
 production. Polaris does not pause writes during the migration's transaction;

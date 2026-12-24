@@ -711,8 +711,8 @@ def check_token_core_triggers_are_bound(root: pathlib.Path) -> list[Finding]:
 
 
 def check_aor_append_only_triggers(root: pathlib.Path) -> list[Finding]:
-    # Every SQL source, not 06_triggers.sql alone. schema_version's append-only guard is
-    # defined in 00_migrations_table.sql, so reading one file made a real, live trigger
+    # Every SQL source, not 06_triggers.sql alone. schema_version's append-only guard was
+    # defined in 00_migrations_table.sql then, so reading one file made a real, live trigger
     # invisible and the table would have looked unguarded the moment it was listed here
     # (2026-09-17). A check whose SOURCE SET is narrower than the surface it claims is the
     # same defect as a list narrower than the surface, one layer down.
@@ -10647,6 +10647,16 @@ def _fk_targets(root: pathlib.Path) -> set:
 def _strip_sql_comments(sql: str) -> str:
     sql = re.sub(r"/\*.*?\*/", " ", sql, flags=re.S)
     return "\n".join(l.split("--", 1)[0] for l in sql.splitlines())
+
+
+def _without_the_named_statement(sql: str) -> str:
+    """SQL with the literal $settle$...$settle$ of the look at the schema blanked: the statement the look names
+    for a superuser. The block puts it in a HINT and runs none of it, which
+    check_the_schema_holds_its_owners_objects holds; anywhere else in a file the same quotes are left as they are."""
+    begin, end = sql.find("-- LOOK: begin\n"), sql.find("-- LOOK: end\n")
+    if not -1 < begin < end:
+        return sql
+    return sql[:begin] + re.sub(r"\$settle\$.*?\$settle\$", "''", sql[begin:end], flags=re.S) + sql[end:]
 
 
 def _trigger_created(sql: str, name: str) -> bool:
@@ -31597,7 +31607,7 @@ def check_database_instants_read_the_utc_clock(root: pathlib.Path) -> list[Findi
 
     for f, judged in replay:
         fname = f.name
-        for s in _sql_lex(_read_path(f)):
+        for s in _sql_lex(_without_the_named_statement(_cached_text(f, f.name, strip=False))):
             r = routine.match(s)
             if r:
                 if judged:
@@ -31922,7 +31932,7 @@ def check_trigger_functions_name_their_path(root: pathlib.Path) -> list[Finding]
     base, state, offenders, unread = {}, {}, [], []
 
     def created(path: pathlib.Path) -> tuple[str, list]:
-        code = _strip_sql_comments(path.read_text(encoding="utf-8", errors="replace"))
+        code = _strip_sql_comments(_without_the_named_statement(path.read_text(encoding="utf-8", errors="replace")))
         found = list(_TRIGGER_FN.finditer(code))
         if len(found) != len(re.findall(r"\bRETURNS\s+TRIGGER\b", code, re.I)):
             unread.append(path.name)
@@ -32110,21 +32120,22 @@ def check_trigger_functions_are_the_owners_alone(root: pathlib.Path) -> list[Fin
     # that takes the right reads it back and stops. It catches nothing, and nothing leaves it early.
     settled = [body for body in (re.sub(r"\s+", " ", m.group(1)) for m in
                                  re.finditer(r"\bDO\s+\$\$(.*?)\bEND\s*\$\$\s*;", code, re.I | re.S))
-               if re.search(r"BEGIN v_path := pg_catalog\.current_setting\('search_path'\); "
-                             r"SET LOCAL search_path TO pg_catalog, pg_temp; "
-                             r"v_owner := \(SELECT pg_get_userbyid\(relowner\) FROM pg_class "
-                             r"WHERE oid = 'public\.identitytoken'::regclass\); "
-                             r"REVOKE CREATE ON SCHEMA public FROM PUBLIC, ?polaris_app ?; "
+               if re.search(r"BEGIN SET LOCAL search_path TO pg_catalog, pg_temp; .*"
+                            r"v_owner := coalesce\(\(SELECT pg_get_userbyid\(relowner\) FROM pg_class "
+                            r"WHERE oid = to_regclass\('public\.identitytoken'\)\), current_user\); "
+                            r"v_app := to_regrole\('polaris_app'\) IS NOT NULL; "
+                            r"REVOKE CREATE ON SCHEMA public FROM PUBLIC; "
+                            r"IF v_app THEN REVOKE CREATE ON SCHEMA public FROM polaris_app; END IF; "
                             r"IF has_schema_privilege\('public', 'public', 'CREATE'\) "
-                            r"OR has_schema_privilege\('polaris_app', 'public', 'CREATE'\) "
+                            r"OR \(CASE WHEN v_app THEN has_schema_privilege\('polaris_app', 'public', 'CREATE'\) ELSE FALSE END\) "
                             r"OR NOT has_schema_privilege\(v_owner, 'public', 'CREATE'\) THEN RAISE EXCEPTION '", body, re.I)
                and not re.search(r"\bEXCEPTION WHEN\b|\bRETURN\b", body, re.I)]
     if (not settled
             or re.search(r"\bGRANT\b[^;]*\b(?:CREATE|ALL)\b[^;]*\bON\s+SCHEMA\s+public\s+TO\s+[^;]*\b(?:PUBLIC|polaris_app)\b",
                          code, re.I)):
-        return _fail(name, "09_grants.sql must REVOKE CREATE ON SCHEMA public FROM PUBLIC, polaris_app in a DO "
-                           "block that names pg_catalog as its path first and then reads the right back and raises where one of them keeps it or the tables' "
-                           "owner lacks it (PostgreSQL answers a REVOKE by a role that does not own the schema with a "
+        return _fail(name, "09_grants.sql must REVOKE CREATE ON SCHEMA public FROM PUBLIC and polaris_app in a "
+                           "DO block that names pg_catalog as its path first and then reads the right back and raises "
+                           "where one of them keeps it or the tables' owner lacks it (PostgreSQL answers a REVOKE by a role that does not own the schema with a "
                            "warning), and give it back to neither: a role that creates in the schema puts its own "
                            "objects where the rules look")
     return _ok(name, "09_grants.sql grants EXECUTE on the functions and takes it back from PUBLIC and polaris_app "
@@ -32133,11 +32144,13 @@ def check_trigger_functions_are_the_owners_alone(root: pathlib.Path) -> list[Fin
                      "stops unless only the owner creates in the schema" % len(made))
 
 
-#: The two marks around the look at the schema in 09_grants.sql, and what reads each kind of object from the
-#: catalog: PostgreSQL gives an owner to these eleven kinds of object that stand in a schema.
-_LOOK_MARKS = ("-- LOOK: begin\n", "-- LOOK: end\n")
-_LOOK_OPENS = ("BEGIN v_path := pg_catalog.current_setting('search_path'); "
-               "SET LOCAL search_path TO pg_catalog, pg_temp; ")
+#: The three steps 09_grants.sql begins with, each between two marks, and what reads each kind of object from
+#: the catalog: PostgreSQL gives an owner to these eleven kinds of object that stand in a schema.
+_STEPS = ("CLOSE", "WAIT", "LOOK")
+_STEP_OPENS = "BEGIN SET LOCAL search_path TO pg_catalog, pg_temp; "
+_LOOK_OPENS = ("BEGIN v_path := pg_catalog.current_setting('search_path'); v_schema := pg_catalog.current_schema(); "
+               "SET LOCAL search_path TO pg_catalog, pg_temp; "
+               "IF v_schema IS DISTINCT FROM 'public' THEN RAISE EXCEPTION '")
 _LOOK_KINDS = {"pg_class": ("relnamespace", "relowner"), "pg_proc": ("pronamespace", "proowner"),
                "pg_operator": ("oprnamespace", "oprowner"), "pg_type": ("typnamespace", "typowner"),
                "pg_opclass": ("opcnamespace", "opcowner"), "pg_opfamily": ("opfnamespace", "opfowner"),
@@ -32146,9 +32159,9 @@ _LOOK_KINDS = {"pg_class": ("relnamespace", "relowner"), "pg_proc": ("pronamespa
                "pg_ts_dict": ("dictnamespace", "dictowner")}
 
 
-def _the_look(text: str) -> str:
-    """What stands between the two marks in TEXT, "" unless each stands there once and in order."""
-    begin, end = _LOOK_MARKS
+def _step(text: str, step: str) -> str:
+    """What stands between the two marks of STEP in TEXT, "" unless each stands there once and in order."""
+    begin, end = "-- %s: begin\n" % step, "-- %s: end\n" % step
     if text.count(begin) != 1 or text.count(end) != 1 or text.index(begin) > text.index(end):
         return ""
     return text[text.index(begin) + len(begin):text.index(end)]
@@ -32161,63 +32174,115 @@ def _shell_function(text: str, fn: str) -> str:
 
 
 def check_the_schema_holds_its_owners_objects(root: pathlib.Path) -> list[Finding]:
-    """Every deploy, upgrade and initialization lists what another role owns in the schema public before it
-    runs anything else as the owner, from the catalog alone, and stops where the list is not empty."""
+    """Every deploy and upgrade, before it runs anything else as the owner, takes the right to create in the
+    schema public from PUBLIC and polaris_app, waits for the transactions open then, and stops where the catalog
+    holds an object there, or a trigger's function, that is not the owner's; an initialization asks for the same."""
     name = "the_schema_holds_its_owners_objects"
     grants = _read_raw(root, "polaris_sql/09_grants.sql")   # the marks are comments; the code between them is judged
-    look = _the_look(grants)
-    code = re.sub(r"\s+", " ", _strip_sql_comments(look)).strip()
-    if not re.fullmatch(r"DO \$\$ DECLARE (?:(?!BEGIN).)*BEGIN .* END ?\$\$;", code):
-        return _fail(name, "polaris_sql/09_grants.sql must hold one DO block between the marks `-- LOOK: begin` and "
-                           "`-- LOOK: end`")
-    if _LOOK_OPENS not in code.replace(code[:code.index("BEGIN ")], "", 1)[:len(_LOOK_OPENS)]:
-        return _fail(name, "the look at the schema must set its search path to pg_catalog before anything else: a "
-                           "comparison under the path public, pg_temp may be an operator that stands in public")
+    code = {}
+    for step in _STEPS:
+        code[step] = re.sub(r"\s+", " ", _strip_sql_comments(_step(grants, step))).strip()
+        if not re.fullmatch(r"DO \$\$ DECLARE (?:(?!BEGIN).)*BEGIN .* END ?\$\$;", code[step]):
+            return _fail(name, "polaris_sql/09_grants.sql must hold one DO block between the marks `-- %s: begin` and "
+                               "`-- %s: end`" % (step, step))
+        opens = _LOOK_OPENS if step == "LOOK" else _STEP_OPENS
+        if not code[step][code[step].index("BEGIN "):].startswith(opens):
+            return _fail(name, "%s in 09_grants.sql must set its search path to pg_catalog before anything else%s: a "
+                               "comparison under the path public, pg_temp may be an operator that stands in public"
+                               % (step, ", and refuse a session whose own path does not begin with public"
+                                  if step == "LOOK" else ""))
+        if not re.search(r"\bRAISE EXCEPTION '", code[step]) or re.search(r"\bEXCEPTION WHEN\b|\bRETURN;", code[step], re.I):
+            return _fail(name, "%s in 09_grants.sql must raise where it does not pass, and catch nothing" % step)
+    close, wait, look = (code[step] for step in _STEPS)
+    rest = grants
+    for step in _STEPS:
+        rest = rest.replace(_step(grants, step), "", 1)
+    if (_strip_sql_comments(rest[:rest.index("-- LOOK: end\n")]).strip()
+            or [m.group(1) for m in re.finditer(r"^-- (CLOSE|WAIT|LOOK): begin$", grants, re.M)] != list(_STEPS)):
+        return _fail(name, "09_grants.sql must begin with CLOSE, WAIT and LOOK in that order, and hold no other statement "
+                           "before the end of the third")
+    if not re.search(r"END IF; COMMIT; END ?\$\$;$", close):
+        return _fail(name, "CLOSE in 09_grants.sql must commit as its last statement: until then another role may still "
+                           "create in the schema")
+    if (not re.search(r"v_open := ARRAY\(SELECT l\.virtualtransaction FROM pg_locks l JOIN pg_stat_activity a ON a\.pid = l\.pid "
+                      r"WHERE l\.locktype = 'virtualxid' AND l\.virtualxid = l\.virtualtransaction AND "
+                      r"a\.datname = current_database\(\) AND a\.usesysid IS NOT NULL AND l\.pid <> pg_backend_pid\(\)\);", wait)
+            or not re.search(r" LOOP v_left := .*= ANY \(v_open\)\); IF v_left IS NULL THEN v_left := .*FROM pg_prepared_xacts "
+                             r"WHERE database = current_database\(\)\); END IF; EXIT WHEN v_left IS NULL; "
+                             r"IF clock_timestamp\(\) >= v_until THEN RAISE EXCEPTION '", wait)):
+        return _fail(name, "WAIT in 09_grants.sql must list the transactions open in this database, leave its loop only when "
+                           "each has ended and none is prepared, and raise at its limit")
     unread = [cat for cat, (schema, owner) in _LOOK_KINDS.items()
               if not re.search(r"SELECT '%s'::regclass(?:::oid)?, oid, %s, %s, (?:(?!SELECT|UNION).)*\bFROM %s\b"
-                               % (cat, schema, owner, cat), code)]
+                               % (cat, schema, owner, cat), look)]
     if unread:
         return _fail(name, "the look at the schema does not read who owns the objects in " + ", ".join(unread))
-    if (not re.search(r"\bRAISE EXCEPTION '", code) or re.search(r"\bEXCEPTION WHEN\b|\bRETURN\b", code, re.I)
-            or not re.search(r"IF v_others IS NOT NULL THEN RAISE EXCEPTION '", code)):
-        return _fail(name, "the look at the schema must raise where its list is not empty, and catch nothing")
-    before = _strip_sql_comments(grants[:grants.index(_LOOK_MARKS[0])])
-    if re.search(r"\bGRANT\b|\bCREATE\s+OR\s+REPLACE\b", re.sub(r"'[^']*'", "", before), re.I):
-        return _fail(name, "09_grants.sql grants or makes something before it has looked at the schema")
+    runs = re.sub(r"'(?:[^']|'')*'", "''", re.sub(r"\$settle\$.*?\$settle\$", "''", look))
+    if look.count("$settle$") != 2 or re.search(r"\b(?:EXECUTE|CALL|ALTER|DROP|CREATE)\b", runs, re.I):
+        return _fail(name, "the look at the schema must change nothing: it names the statement a superuser runs, and runs "
+                           "none itself")
+    if not re.search(r"IF v_others IS NOT NULL THEN RAISE EXCEPTION '", look):
+        return _fail(name, "the look at the schema must raise where its list is not empty")
+    if (not re.search(r"IF v_held IS NOT NULL THEN RAISE EXCEPTION '", look)
+            or not all("WHEN '%s'::regclass THEN (SELECT %s FROM %s WHERE oid = d.objid%s)" % (cat, rel, cat, but) in look
+                       for cat, rel, but in (("pg_class", "oid", " AND NOT (relkind = 'i' AND relispartition)"),
+                                             ("pg_constraint", "conrelid", " AND conislocal"), ("pg_attrdef", "adrelid", ""),
+                                             ("pg_policy", "polrelid", ""), ("pg_trigger", "tgrelid", " AND tgparentid = 0"),
+                                             ("pg_rewrite", "ev_class", "")))):
+        return _fail(name, "the look at the schema must raise where a constraint, an index, a default, a policy, a view or a "
+                           "trigger of the tables calls a function or an operator another role made")
+    if "WHERE NOT t.cloned AND (p.pronamespace <> 'public'::regnamespace OR p.proowner <> v_owner)" not in look:
+        return _fail(name, "the look at the schema does not list a trigger on the tables whose function is not the owner's in public")
+    if ("i.identity !~ '[^A-Za-z0-9_.,()\\[\\] ]' AS plain" not in look
+            or "regexp_replace(identity, '[^A-Za-z0-9_.,()\\[\\] ]', '?', 'g')" not in look):
+        return _fail(name, "the look at the schema must show and pass on a name only as far as it consists of letters, "
+                           "digits, blanks and `_ . , ( ) [ ]`, and find every other object by its number")
     texts = {f.name: f.read_text(errors="replace")
              for f in sorted((root / "polaris_sql" / "migrations").glob("*.up.sql"))}
-    ups = [n for n, text in texts.items() if _LOOK_MARKS[0] in text]
+    ups = [n for n, text in texts.items() if "-- LOOK: begin\n" in text]
     if not ups:
         return _fail(name, "no migration looks at the schema before it changes the rules")
     for f in ups:
         text = texts[f]
-        if _the_look(text) != look:
+        if _step(text, "LOOK") != _step(grants, "LOOK"):
             return _fail(name, f + " does not carry the look of 09_grants.sql word for word")
-        if _strip_sql_comments(text[:text.index(_LOOK_MARKS[0])]).strip():
+        if _strip_sql_comments(text[:text.index("-- LOOK: begin\n")]).strip():
             return _fail(name, f + " runs a statement before it has looked at the schema")
     migrate = _read(root, "scripts/polaris-migrate.sh")
     run = _shell_function(migrate, "require_the_owners_schema")
-    if ("-- LOOK: begin" not in run or "09_grants.sql" not in run or run.count('exit "${EXIT_DB}"') < 2
+    if ('first="CLOSE"' not in run or '[[ "${DRY_RUN}" -eq 0 ]] || first="LOOK"' not in run
+            or 'sed -n "/^-- ${first}: begin\\$/,/^-- LOOK: end\\$/p" "${grants}"' not in run
+            or "09_grants.sql" not in run or run.count('exit "${EXIT_DB}"') < 2
             or not re.search(r"if ! out=\$\(run_psql_file ", run)):
-        return _fail(name, "scripts/polaris-migrate.sh must take the look from 09_grants.sql, run it, and stop where it "
-                           "is missing or raises")
+        return _fail(name, "scripts/polaris-migrate.sh must take the three steps from 09_grants.sql, run them, and stop where "
+                           "one is missing or raises; a dry run takes the look alone")
     for fn in ("do_up", "do_down", "do_sync_objects"):
         body = _shell_function(migrate, fn)
         at = re.search(r"^ *(?:\[\[ \"\$\{DRY_RUN\}\" -eq 1 \]\] \|\| )?require_the_owners_schema$", body, re.M)
-        runs = re.search(r"\brun_psql(?:_file)?\b|\bapply_\w+\b", body)
+        runs = re.search(r"\brun_psql(?:_file)?\b|\bapply_\w+\b|\brequire_readable_registry\b|\braise_production_floor\b", body)
         if not at or (runs and runs.start() < at.start()):
-            return _fail(name, "scripts/polaris-migrate.sh: %s must look at the schema before it runs any other SQL that "
-                               "changes the database" % fn)
+            return _fail(name, "scripts/polaris-migrate.sh: %s must take the three steps before it runs any other SQL" % fn)
+    files = _shell_function(migrate, "run_psql_file")
+    if ('\nPATH_IS_PUBLIC="SET search_path TO public"\n' not in migrate or files.count("psql ") != 3
+            or len(re.findall(r'-v ON_ERROR_STOP=1 -c "\$\{PATH_IS_PUBLIC\}" -f ', files)) != 3):
+        return _fail(name, "scripts/polaris-migrate.sh must run every file with the search path public, whatever path the role "
+                           "or the database has set")
     init = re.sub(r"^\s*#[^\n]*", "", _read(root, "scripts/polaris-db-init.sh"), flags=re.M)
-    took = re.search(r'if ! left="\$\(q "\$\{look\}" 2>&1\)"; then\n\s*refusals\+=', init)
+    path = init.find('\nexport PGOPTIONS="${PGOPTIONS:-} -c search_path=public"\n')
+    waits = init.find('! left="$(psql -X -v ON_ERROR_STOP=1 -qtA -c "${waited}" 2>&1)"; then\n    refusals+=')
+    looks = init.find('\nif ! left="$(psql -X -v ON_ERROR_STOP=1 -qtA -c "${look}" 2>&1)"; then\n    refusals+=')
     judged = init.find("if (( ${#refusals[@]} )); then")
-    if (not took or "-- LOOK: begin" not in init or judged < took.start()
+    if (not -1 < init.find("datdba") < path < waits < looks < judged < init.find("polaris_web/docker-init.sh")
+            or "-- WAIT: begin" not in init or "-- LOOK: begin" not in init
             or not re.search(r"^q\(\) \{ PGOPTIONS=\"[^\"\n]*-c search_path=pg_catalog\" psql ", init, re.M)):
-        return _fail(name, "scripts/polaris-db-init.sh must run the look of 09_grants.sql, with pg_catalog as the path of "
-                           "its queries, and refuse with what it says before it writes")
-    return _ok(name, "09_grants.sql, before it grants, lists what another role owns in the schema public in %d kinds of "
-                     "object, from the catalog alone, and stops where there is any; %s opens with the same block, and "
-                     "polaris-migrate.sh (--up, --down, --sync-objects) and polaris-db-init.sh run it first"
+        return _fail(name, "scripts/polaris-db-init.sh must ask who may create in the schema with pg_catalog as its path, then "
+                           "set the path public, run WAIT and LOOK of 09_grants.sql, and refuse with what they say before it "
+                           "writes")
+    return _ok(name, "09_grants.sql, before it grants, takes the right to create in the schema public from PUBLIC and polaris_app, "
+                     "waits for the transactions open then, and stops where the catalog holds what another role owns in %d kinds of "
+                     "object, a trigger's function that is not the owner's, or a constraint, index, default, policy, view or trigger that calls "
+                     "another role's; %s opens with the same look, and "
+                     "polaris-migrate.sh (--up, --down, --sync-objects) and polaris-db-init.sh take the steps first"
                      % (len(_LOOK_KINDS), ", ".join(ups)))
 
 

@@ -379,6 +379,35 @@ COMMENT ON FUNCTION reject_checkpoint_modification IS
     'set, because the checkpoint chain IS the audit-of-record for the '
     'carve-out itself.';
 
+-- schema_version, the registry of migrations (00_migrations_table.sql), is append-only at full strictness
+-- too: it takes no part in the archive-purge cycle, so its rule is one of its own, with no carve-out.
+CREATE OR REPLACE FUNCTION reject_schema_version_modification()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    -- No carve-out. Migration audit trail must be complete.
+    RAISE EXCEPTION
+        '% on schema_version is forbidden: '
+        'this table is the audit-of-record for schema migrations '
+        '(v8.95); rows accumulate forever, revert events '
+        'append rather than mutate.',
+        TG_OP
+        USING ERRCODE = 'insufficient_privilege';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_schema_version_append_only ON schema_version;
+CREATE TRIGGER trg_schema_version_append_only
+    BEFORE UPDATE OR DELETE ON schema_version
+    FOR EACH ROW
+    EXECUTE FUNCTION reject_schema_version_modification();
+
+COMMENT ON FUNCTION reject_schema_version_modification IS
+    'Strict append-only enforcement for schema_version. G32 (v8.95): '
+    'the migration audit-of-record cannot lose entries. No carve-out.';
+
 -- P8.2c (v9.322): the exchange-receipt transparency log is strictly append-only.
 -- No GUC carve-out: a transparency log that can be rewritten is not a
 -- transparency log. The monitor and witnesses would detect a rewrite; the
@@ -772,6 +801,107 @@ COMMENT ON FUNCTION enforce_token_has_active_signature IS
   'R11-1 / M2-6. Re-checks after every TokenSignature mutation: every '
   'token must have ≥ 1 non-deprecated signature. Mirrors the partial '
   'unique index pattern used for one-ACTIVE-per-individual (C3).';
+
+-- ----------------------------------------------------------------------------
+-- C-NEW-1: predecessor must reference a token of the same individual.
+-- A foreign key alone only guarantees the predecessor exists; this trigger
+-- guarantees succession is per-holder, not cross-individual.
+-- ----------------------------------------------------------------------------
+
+-- 1.0.0-rc.42: SECURITY DEFINER. This routine enforces a rule by READING a table that row-level
+-- security filters for an operator bound to one authority, and under that binding the rows
+-- it had to see were invisible to it: the rule held only for unbound operators. As the owner
+-- it sees every row; the routes that reach it ask the operator's binding themselves.
+CREATE OR REPLACE FUNCTION enforce_predecessor_same_individual()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_predecessor_individual INTEGER;
+BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF NEW.predecessor_token_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    SELECT individual_id INTO v_predecessor_individual
+    FROM IdentityToken WHERE token_id = NEW.predecessor_token_id;
+    IF v_predecessor_individual IS NULL THEN
+        RAISE EXCEPTION 'predecessor_token_id % does not exist', NEW.predecessor_token_id
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    IF v_predecessor_individual != NEW.individual_id THEN
+        RAISE EXCEPTION
+            'predecessor_token_id % belongs to individual % but new token is for individual %; '
+            'succession must be per-holder',
+            NEW.predecessor_token_id, v_predecessor_individual, NEW.individual_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_predecessor_same_individual ON IdentityToken;
+CREATE TRIGGER trg_predecessor_same_individual
+    BEFORE INSERT OR UPDATE OF predecessor_token_id ON IdentityToken
+    FOR EACH ROW
+    EXECUTE FUNCTION enforce_predecessor_same_individual();
+
+COMMENT ON FUNCTION enforce_predecessor_same_individual IS
+  'Enforces that predecessor_token_id references a token belonging to the '
+  'same individual_id. Closes a loophole in the FK-only constraint.';
+
+-- ----------------------------------------------------------------------------
+-- C-NEW-2: A token cannot be added to RevocationList unless its status is
+-- REVOKED, LOST, or EXPIRED. Prevents an active token from appearing on
+-- the public revocation registry.
+-- ----------------------------------------------------------------------------
+
+-- 1.0.0-rc.42: SECURITY DEFINER. This routine enforces a rule by READING a table that row-level
+-- security filters for an operator bound to one authority, and under that binding the rows
+-- it had to see were invisible to it: the rule held only for unbound operators. As the owner
+-- it sees every row; the routes that reach it ask the operator's binding themselves.
+CREATE OR REPLACE FUNCTION enforce_revocation_status()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_status VARCHAR(20);
+BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    SELECT status INTO v_status FROM IdentityToken WHERE token_id = NEW.token_id;
+    -- NULL (no such token) is refused too: `NULL NOT IN (...)` is NULL, which an IF reads as
+    -- false, and that is how a hidden row passed this check.
+    IF v_status IS NULL OR v_status NOT IN ('REVOKED', 'LOST', 'EXPIRED') THEN
+        RAISE EXCEPTION
+            'Cannot add token % to RevocationList: status is % (must be REVOKED, LOST, or EXPIRED)',
+            NEW.token_id, COALESCE(v_status, 'NULL')
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_revocation_status ON RevocationList;
+CREATE TRIGGER trg_revocation_status
+    BEFORE INSERT OR UPDATE OF token_id ON RevocationList
+    FOR EACH ROW
+    EXECUTE FUNCTION enforce_revocation_status();
+
+COMMENT ON FUNCTION enforce_revocation_status IS
+  'Prevents an ACTIVE/RESERVE/DORMANT token from appearing in the public '
+  'revocation registry. Verifiers consuming the CRL trust this invariant.';
 
 -- DELETE is forbidden outright: it would erase the migration record. On UPDATE only deprecation_date
 -- may change, and only one way; signing_public_key_hex (v9.117) is nullable, so it is compared with IS
@@ -1673,21 +1803,42 @@ CREATE TRIGGER trg_agency_audited
     BEFORE INSERT OR UPDATE OR DELETE ON Agency
     FOR EACH ROW EXECUTE FUNCTION record_agency_change();
 
--- The load order installs this trigger AFTER 04_data.sql, so the sample authorities
--- are inserted before the recorder exists and would leave a database showing six
--- authorities and no record of any. Backfill exactly what the trigger would have
--- written, saying plainly that it was the sample load and not an operator: an empty
--- record next to six agencies reads as a broken recorder, and a fabricated operator
--- would be worse than either.
-INSERT INTO AgencyEvent (agency_id, name, event_type, widened, actor, justification,
-                         new_value)
-SELECT a.agency_id, a.name, 'CREATED', TRUE, 'sample-data',
-       'notional sample authority, shipped with the demonstration data',
-       format('type=%s jurisdiction=%s authorization_level=%s',
-              a.agency_type, a.jurisdiction, a.authorization_level)
-  FROM Agency a
- WHERE NOT EXISTS (SELECT 1 FROM AgencyEvent e
-                    WHERE e.agency_id = a.agency_id AND e.event_type = 'CREATED');
+-- Every authority has a first line in AgencyEvent, and where one has none this writes it. On a first load
+-- 04_data.sql inserts the sample authorities before the recorder above exists, so the lines are what it
+-- would have written, saying plainly that it was the sample load and not an operator: an empty record next
+-- to six agencies reads as a broken recorder, and a fabricated operator would be worse than either. On a
+-- database that has been running the line says that a deploy wrote it, from the authority's row as it
+-- stands, and the run says so. The rules on who writes AgencyEvent (below) then stand already, and are set
+-- aside for this one statement, in its own transaction.
+DO $$
+DECLARE
+    v_without TEXT := (SELECT string_agg(a.agency_id::text, ', ' ORDER BY a.agency_id) FROM Agency a
+                        WHERE NOT EXISTS (SELECT 1 FROM AgencyEvent e
+                                           WHERE e.agency_id = a.agency_id AND e.event_type = 'CREATED'));
+    v_running BOOLEAN := EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'AgencyEvent'::regclass
+                                                            AND tgname = 'trg_agency_event_by_recorder');
+BEGIN
+    IF v_without IS NULL THEN
+        RETURN;
+    END IF;
+    ALTER TABLE AgencyEvent DISABLE TRIGGER USER;
+    INSERT INTO AgencyEvent (agency_id, name, event_type, widened, actor, justification,
+                             new_value)
+    SELECT a.agency_id, a.name, 'CREATED', TRUE,
+           CASE WHEN v_running THEN 'backfill' ELSE 'sample-data' END,
+           CASE WHEN v_running THEN 'the record held no first line for this authority; a deploy wrote this one '
+                                    'from the row as it stands'
+                ELSE 'notional sample authority, shipped with the demonstration data' END,
+           format('type=%s jurisdiction=%s authorization_level=%s',
+                  a.agency_type, a.jurisdiction, a.authorization_level)
+      FROM Agency a
+     WHERE NOT EXISTS (SELECT 1 FROM AgencyEvent e
+                        WHERE e.agency_id = a.agency_id AND e.event_type = 'CREATED');
+    ALTER TABLE AgencyEvent ENABLE TRIGGER USER;
+    IF v_running THEN
+        RAISE WARNING 'AgencyEvent held no first line for agency %; each has one now, marked backfill', v_without;
+    END IF;
+END$$;
 
 DROP TRIGGER IF EXISTS trg_agency_event_append_only ON AgencyEvent;
 CREATE TRIGGER trg_agency_event_append_only
@@ -2287,9 +2438,10 @@ CREATE TRIGGER trg_app_user_event_append_only
 -- owner (TG_RELID), which is what a recorder runs as (SECURITY DEFINER). It must arrive from
 -- inside a trigger (pg_trigger_depth() >= 2: this guard is one level, the recorder that fired
 -- it the other), so a direct INSERT is refused to the owner too. And db_role is the session's
--- own, whatever the INSERT said, so attribution cannot be chosen by the writer. The sample-data
--- and migration backfills write only where an event is missing (NOT EXISTS) and run before
--- this guard is installed, so a load or re-load inserts nothing here directly.
+-- own, whatever the INSERT said, so attribution cannot be chosen by the writer. A backfill writes
+-- only where a first event is missing (NOT EXISTS): the migrations' before this guard is installed,
+-- and AgencyEvent's above, on a database that holds it, with the table's triggers disabled for that
+-- one statement, which only the table's owner can do.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_event_written_by_its_recorder()
 RETURNS TRIGGER
@@ -2790,3 +2942,17 @@ CREATE TRIGGER trg_activity_rollup_lifecycle_truncate
 
 -- As with the counts above: the seed is loaded before these triggers exist.
 SELECT uc_rebuild_activity_rollups();
+
+-- ----------------------------------------------------------------------------
+-- AuditAccessLog, who read which audit surface, is append-only like the other records. Migration
+-- 2026-05-15-003 makes the table and this trigger, so on a first load there is no table yet.
+-- ----------------------------------------------------------------------------
+DO $$
+BEGIN
+    IF to_regclass('public.auditaccesslog') IS NOT NULL THEN
+        DROP TRIGGER IF EXISTS trg_audit_access_append_only ON AuditAccessLog;
+        CREATE TRIGGER trg_audit_access_append_only
+            BEFORE UPDATE OR DELETE ON AuditAccessLog
+            FOR EACH ROW EXECUTE FUNCTION reject_audit_modification();
+    END IF;
+END$$;

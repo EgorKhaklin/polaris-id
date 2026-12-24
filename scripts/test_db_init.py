@@ -28,7 +28,8 @@ GRANT = ("GRANT SET ON PARAMETER polaris.min_epoch_anonymity_set, polaris.defaul
 
 # psql: the version query answers STUB_VERSION; the facts query answers STUB_FACTS, in the
 # script's column order: super|owns|createrole|app_exists|app_admin|tables|can_set|reader_exists|reader_ok|others_create.
-# The look at the schema (09_grants.sql, between its marks) finds nothing, or says STUB_LEFT and fails.
+# The wait for open transactions and the look at the schema (09_grants.sql, between their marks) pass, or say
+# STUB_OPEN or STUB_LEFT and fail.
 PSQL = r'''#!%(python)s
 import os, sys
 sql = " ".join(sys.argv[1:])
@@ -36,8 +37,12 @@ if "server_version_num" in sql:
     if os.environ.get("STUB_DOWN"):
         sys.stderr.write("psql: error: connection refused\n"); sys.exit(2)
     print(os.environ.get("STUB_VERSION", "160014")); sys.exit(0)
+if "-- WAIT: begin" in sql:
+    if os.environ.get("STUB_OPEN"):
+        sys.stderr.write(os.environ["STUB_OPEN"] + "\n"); sys.exit(3)
+    sys.exit(0)
 if "-- LOOK: begin" in sql:
-    if "search_path=pg_catalog" not in os.environ.get("PGOPTIONS", ""):
+    if not os.environ.get("PGOPTIONS", "").endswith("search_path=public"):
         sys.stderr.write("stand-in psql: the look ran with another path\n"); sys.exit(98)
     if os.environ.get("STUB_LEFT"):
         sys.stderr.write(os.environ["STUB_LEFT"] + "\n"); sys.exit(3)
@@ -144,13 +149,33 @@ class DbInitTests(unittest.TestCase):
         self.assertIn("nothing was written", r.stderr)
         self.assertIsNone(self.init_env(), "docker-init.sh ran after a refusal")
 
-    def test_without_the_look_nothing_runs(self):
+    def test_a_transaction_that_stays_open_is_refused(self):
+        """What such a transaction made is in no catalog the look reads yet."""
+        said = "ERROR:  a transaction is still open from before the right to create in the schema public was taken: process 7"
+        r = self.run_script(STUB_OPEN=said)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn(said, r.stderr)
+        self.assertIn("nothing was written", r.stderr)
+        self.assertIsNone(self.init_env(), "docker-init.sh ran after a refusal")
+
+    def test_without_the_wait_or_the_look_nothing_runs(self):
         path = self.tmp / "polaris_sql" / "09_grants.sql"
-        path.write_text(path.read_text().replace("-- LOOK: end\n", ""))
-        r = self.run_script()
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("does not hold the look", r.stderr)
-        self.assertIsNone(self.init_env())
+        whole = path.read_text()
+        for mark in ("-- WAIT: begin\n", "-- WAIT: end\n", "-- LOOK: begin\n", "-- LOOK: end\n"):
+            with self.subTest(mark=mark):
+                self.assertEqual(whole.count(mark), 1)
+                path.write_text(whole.replace(mark, ""))
+                r = self.run_script()
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("does not hold the wait for open transactions and the look", r.stderr)
+                self.assertIsNone(self.init_env())
+
+    def test_the_objects_are_made_in_public_whatever_the_owners_path(self):
+        r = self.run_script(PGOPTIONS="-c search_path=elsewhere")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        env = self.init_env()
+        assert env is not None, "docker-init.sh never ran"
+        self.assertEqual(env["PGOPTIONS"], "-c search_path=elsewhere -c search_path=public", "the last one holds")
 
     def test_every_missing_precondition_is_named_at_once(self):
         r = self.run_script(STUB_FACTS="f|f|f|f|f|3|f|f|f")

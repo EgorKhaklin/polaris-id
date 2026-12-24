@@ -21,8 +21,9 @@
 #   - CREATEROLE, to create the application role polaris_app; or polaris_app exists and the owner
 #     holds ADMIN on it, so it may set its password;
 #   - an empty database: an initialised one is upgraded with scripts/polaris-migrate.sh --up;
-#   - a schema public in which no other role may create, and which holds nothing another role made (the
-#     look every deploy takes, from polaris_sql/09_grants.sql);
+#   - a schema public in which no other role may create, no transaction still open that began before this was
+#     asked (60 seconds are given it to end), and nothing in the schema that another role made: the steps every
+#     deploy takes, from polaris_sql/09_grants.sql;
 #   - no polaris_app on the server yet. A role is the server's, not the database's: when another
 #     database's stack already presents polaris_app, setting its password here locks that stack out,
 #     so an existing one is used only with POLARIS_DB_INIT_REUSE_APP_ROLE=1, after the operator has
@@ -144,12 +145,20 @@ if [[ "${others_create}" == t ]]; then
          REVOKE CREATE ON SCHEMA public FROM ${from};")
 fi
 grants="${POLARIS_ROOT}/polaris_sql/09_grants.sql"
+waited="$(sed -n '/^-- WAIT: begin$/,/^-- WAIT: end$/p' "${grants}")"
 look="$(sed -n '/^-- LOOK: begin$/,/^-- LOOK: end$/p' "${grants}")"
-if [[ "${look}" != *"RAISE EXCEPTION"*"-- LOOK: end" ]]; then
-    echo "error: ${grants} does not hold the look at the schema between its two marks" >&2
+if [[ "${waited}" != *"RAISE EXCEPTION"*"-- WAIT: end" || "${look}" != *"RAISE EXCEPTION"*"-- LOOK: end" ]]; then
+    echo "error: ${grants} does not hold the wait for open transactions and the look at the schema between their marks" >&2
     exit 1
 fi
-if ! left="$(q "${look}" 2>&1)"; then
+# Everything below makes its objects in public, whatever path the role or the database has set. The wait is for
+# what began before the query above answered that nobody else may create there; then the look.
+export PGOPTIONS="${PGOPTIONS:-} -c search_path=public"
+if [[ "${others_create}" != t ]] && ! left="$(psql -X -v ON_ERROR_STOP=1 -qtA -c "${waited}" 2>&1)"; then
+    refusals+=("what stands in the schema public is not settled while a transaction from before is open:
+${left}")
+fi
+if ! left="$(psql -X -v ON_ERROR_STOP=1 -qtA -c "${look}" 2>&1)"; then
     refusals+=("the schema public holds what another role made:
 ${left}")
 fi

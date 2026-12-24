@@ -257,7 +257,8 @@ three `polaris.*` settings the schema keeps on the database, which a superuser g
 polaris.default_window_days TO <owner>;`. The script refuses, before writing anything, when one
 is missing, when the application password is empty, when `polaris_console_reader` exists and the
 owner holds neither ADMIN on it nor its privileges, when another role may create in the schema
-`public` or has made something there, or when `polaris_app` already exists on the server: a role
+`public` or has made something there, when a transaction another session has open does not end
+within 60 seconds, or when `polaris_app` already exists on the server: a role
 belongs to the server, not to one database, so setting its password could lock out another
 database's stack, and an existing one is used only with `POLARIS_DB_INIT_REUSE_APP_ROLE=1`.
 `polaris_app` gets its password before the schema loads, so the public development password is

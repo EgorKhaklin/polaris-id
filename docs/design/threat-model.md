@@ -429,13 +429,22 @@ function-owner's privileges.
   every event it is used for, to a temporary and to a permanent table of
   `polaris_app`'s, and requires the refusal and no write)
 - What stands in the schema `public` belongs to the owner of its tables
-  or to an extension, `console_read` apart, and only that owner creates
-  there. The migration runner lists the rest from the catalog, with
-  `pg_catalog` as its search path, before it runs a migration or an
-  object file, and stops with the statement that settles it; so do the
-  migration before it changes anything, `09_grants.sql` before it grants
-  anything and `polaris-db-init.sh` before it writes. A superuser's
-  objects are listed only where a rule compares their owner
+  or to an extension, `console_read` apart, neither PUBLIC nor
+  `polaris_app` creates there, and each trigger on the tables calls a
+  function of that owner's in `public`. Before it runs a migration or an
+  object file, the migration runner takes the right to create there from
+  the two and commits, waits until the transactions open then have ended,
+  and lists the rest from the catalog, with `pg_catalog` as its search
+  path. It stops with the statement that settles what it found; so does
+  `09_grants.sql` before it grants anything. The migration lists the same
+  before it changes anything, and `polaris-db-init.sh` waits and lists
+  before it writes. A superuser's objects are listed only where a rule
+  compares their owner. A trigger function another role owned is given to
+  the owner without that role's text, and the application writes nothing
+  to its table until a deploy has written the rule. A constraint, an
+  index, a default, a policy, a view or a trigger that calls another
+  role's function or operator, which it holds by number, stops the runner
+  until its owner has made it again
   (`check_the_schema_holds_its_owners_objects`,
   `scripts/test_sync_objects_parity.py`)
 - No role but the owner may execute a trigger function, definer or not.

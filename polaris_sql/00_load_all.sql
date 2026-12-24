@@ -13,12 +13,12 @@
 -- can be re-run any number of times against an existing database.
 --
 -- PREREQUISITE: run as a superuser.
--- This file sources 12_v7_constraints.sql, which creates triggers, an index
--- and a view in the public schema. The polaris_app role has no DDL privileges
--- by design (see the comment block in 09_grants.sql), so loading as that role
--- leaves a database that looks loaded and is missing the cross-individual
--- succession trigger, the revocation-status trigger, the composite index and
--- the TokensWithLifecycleSummary view, with no error to say so.
+-- This file sources 06_triggers.sql, which creates the triggers, and
+-- 12_v7_constraints.sql, which creates an index and a view, in the public
+-- schema. The polaris_app role has no DDL privileges by design (see the comment
+-- block in 09_grants.sql), so loading as that role leaves a database that looks
+-- loaded and is missing the triggers, the composite index and the
+-- TokensWithLifecycleSummary view, with no error to say so.
 --
 -- Always load as the macOS default superuser (the login user on dev) or the
 -- Postgres superuser (`postgres` on Linux/Docker):
@@ -82,7 +82,7 @@
 \echo Running 08_tests.sql...
 \i 08_tests.sql
 
-\echo Loading 12_v7_constraints.sql (the v7 hardening triggers, index and view)...
+\echo Loading 12_v7_constraints.sql (the v7 hardening index and view, and tests)...
 \i 12_v7_constraints.sql
 
 \echo Loading 13_substrate.sql (the substrate-dependency manifest)...

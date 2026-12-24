@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 """The migration runner refuses a database whose registry it cannot read, and raises a production
-database's anonymity floor from the notional sample's one. It looks at what stands in the schema first.
+database's anonymity floor from the notional sample's one. It settles what may stand in the schema first.
 
 Until 2026-10-07 polaris-migrate.sh answered "not applied" when its query of schema_version failed,
 so an unreachable database, a wrong password or an unreadable registry put every migration on disk
@@ -13,9 +13,10 @@ A production database initialised before 2026-10-08 kept the sample's polaris.mi
 of 1 through every upgrade, so uc11_close_epoch could close epochs smaller than 20; --sync-objects raises
 exactly that 1 under POLARIS_ENV=production. Those tests run the runner with a stand-in psql.
 
-Before a migration or an object file runs, the block 09_grants.sql keeps between its two marks lists what
-another role owns in the schema public, and the run stops at one; test_sync_objects_parity.py holds that
-against PostgreSQL, and the order is held here.
+Before anything else, the runner takes the three steps 09_grants.sql keeps between their marks: neither PUBLIC
+nor polaris_app creates in the schema public, the transactions open then have ended, and nothing stands there
+that is another role's. The run stops at one that does not pass; test_sync_objects_parity.py holds that against PostgreSQL, and
+the order, and the search path public of every file, are held here.
 
 A file runs once: what the runner reports, its exit code and its message, is that run's. That test needs
 PostgreSQL (POLARIS_DB_HOST, POLARIS_DB_USER, POLARIS_DB_PASSWORD, POLARIS_DB_PORT) and a role that may
@@ -54,7 +55,8 @@ class RunnerRefusesAnUnreadableRegistry(unittest.TestCase):
         r = self.run_runner("--up")
         self.assertEqual(r.returncode, EXIT_DB, r.stdout + r.stderr)
         self.assertNotIn("Pending:", r.stdout, "an unreadable registry must not read as nothing applied")
-        self.assertIn("cannot read schema_version", r.stderr)
+        self.assertIn("could not be read (below); no migration and no object file was run", r.stderr)
+        self.assertIn("connection to server", r.stderr, "psql's own words are not shown")
 
     def test_dry_run_stops_without_planning(self):
         r = self.run_runner("--dry-run", "--up")
@@ -68,23 +70,29 @@ class RunnerRefusesAnUnreadableRegistry(unittest.TestCase):
 
 # A stand-in psql: an object file (-f) applies; the floor is read from $STUB/floor; the raise sets a
 # floor that reads 1 to 20, as its SQL does, unless STUB_STUCK is set; STUB_READ=fail fails the reads.
-# The look at the schema finds nothing, or says STUB_LEFT and fails; no migration is recorded as applied.
+# The steps before the first statement pass, or say STUB_LEFT and fail; no migration is recorded as applied, and
+# STUB_REGISTRY=fail fails the read of the registry. The log names the steps, and the path each file runs under.
 FLOOR_PSQL = r"""#!/bin/sh
-sql=""; file=""
+sql=""; file=""; first=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        -c) sql="$2"; shift ;;
+        -c) sql="$2"; first="${first:-$2}"; shift ;;
         -f) file="$2"; shift ;;
     esac
     shift
 done
 if [ -n "$file" ]; then
-    if [ "$(sed -n 1p "$file")" = "-- LOOK: begin" ]; then
-        echo "the look" >> "$STUB/psql.log"
+    if [ "$(sed -n 's/ = .*//;1p' "$file")" = "SET polaris.open_transactions_timeout" ]; then
+        echo "steps" $(sed -n 's/^-- \([A-Z]*\): begin$/\1/p' "$file") "in $(sed -n "1s/.* = //p" "$file")" >> "$STUB/psql.log"
         if [ -n "${STUB_LEFT:-}" ]; then echo "$STUB_LEFT" >&2; exit 3; fi
         exit 0
     fi
-    echo "file $(basename "$file")" >> "$STUB/psql.log"; exit 0
+    echo "file $(basename "$file") | $first" >> "$STUB/psql.log"
+    if [ "$(basename "$file")" = 06_triggers.sql ] && [ -n "${STUB_WARNS:-}" ]; then echo "$STUB_WARNS" >&2; fi
+    exit 0
+fi
+if [ "${STUB_REGISTRY:-}" = fail ]; then
+    case "$sql" in *schema_version*) echo 'ERROR:  permission denied for table schema_version' >&2; exit 3 ;; esac
 fi
 echo "sql $(printf '%s' "$sql" | tr '\n' ' ')" >> "$STUB/psql.log"
 case "$sql" in
@@ -172,16 +180,28 @@ class AProductionDatabaseLosesTheSamplesFloor(unittest.TestCase):
         self.assertIn("would raise a production anonymity floor of 1 to 20", r.stdout)
         self.assertEqual(log, "")
 
-    def test_the_look_at_the_schema_comes_first_and_stops_the_run(self):
-        """Nothing runs as the owner before the look, and nothing after one that found something."""
+    def test_the_steps_come_first_and_stop_the_run(self):
+        """Nothing runs as the owner before the three steps, and nothing after one that does not pass. A dry run
+        takes the look alone. Every file after them runs with the search path public."""
         for args, runs in ((("--up", "1"), "file tmp."), (("--sync-objects",), "file 03_view.sql")):
             with self.subTest(args=args):
                 (self.tmp / "psql.log").unlink(missing_ok=True)
                 r, _, log = self.sync("20", *args)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                did = [ln for ln in log.splitlines() if not ln.startswith("sql ") or "schema_version" not in ln]
-                self.assertEqual(did[0], "the look", log)
-                self.assertTrue(did[1].startswith(runs), log)
+                did = log.splitlines()
+                self.assertEqual(did[0], "steps CLOSE WAIT LOOK in '60s';", log)
+                files = [ln for ln in did[1:] if ln.startswith("file ")]
+                self.assertTrue(files[0].startswith(runs), log)
+                self.assertEqual({ln.split(" | ")[1] for ln in files}, {"SET search_path TO public"}, log)
+        (self.tmp / "psql.log").unlink()
+        r, _, log = self.sync("20", "--dry-run", "--up", "1")
+        self.assertEqual((r.returncode, log.splitlines()[0]), (0, "steps LOOK in '60s';"), r.stdout + r.stderr)
+        (self.tmp / "psql.log").unlink()
+        _, _, log = self.sync("20", "--sync-objects", POLARIS_MIGRATE_OPEN_TRANSACTIONS_TIMEOUT="5min")
+        self.assertEqual(log.splitlines()[0], "steps CLOSE WAIT LOOK in '5min';")
+        (self.tmp / "psql.log").unlink()
+        r, _, log = self.sync("20", "--sync-objects", POLARIS_MIGRATE_OPEN_TRANSACTIONS_TIMEOUT="1s'; SELECT 1 --")
+        self.assertEqual((r.returncode, log), (2, ""), r.stdout + r.stderr)
         said = "ERROR:  every object in the schema public belongs to the owner of its tables, a; these do not: b"
         for args in (("--up",), ("--up", "1"), ("--down", "1"), ("--sync-objects",)):
             with self.subTest(args=args, found=True):
@@ -189,23 +209,41 @@ class AProductionDatabaseLosesTheSamplesFloor(unittest.TestCase):
                 r, _, log = self.sync("20", *args, STUB_LEFT=said)
                 self.assertEqual(r.returncode, EXIT_DB, r.stdout + r.stderr)
                 self.assertIn(said, r.stderr)
-                self.assertNotIn("file ", log, "something ran after a look that found an object")
+                self.assertEqual(log.splitlines(), ["steps CLOSE WAIT LOOK in '60s';"], "something ran after a step that stopped")
 
-    def test_a_grants_file_without_the_look_stops_the_run(self):
+    def test_a_registry_that_cannot_be_read_plans_nothing(self):
+        for args in (("--up",), ("--dry-run", "--up"), ("--down", "1")):
+            with self.subTest(args=args):
+                r, _, log = self.sync("20", *args, STUB_REGISTRY="fail")
+                self.assertEqual(r.returncode, EXIT_DB, r.stdout + r.stderr)
+                self.assertNotIn("Pending:", r.stdout)
+                self.assertIn("cannot read schema_version", r.stderr)
+                self.assertNotIn("file ", log)
+
+    def test_a_warning_of_an_object_file_reaches_the_operator(self):
+        said = "psql:06_triggers.sql:9: WARNING:  AgencyEvent held no first line for agency 7; each has one now"
+        r, _, _ = self.sync("20", "--sync-objects", STUB_WARNS=said)
+        self.assertEqual((r.returncode, r.stderr.count(said)), (0, 1), r.stdout + r.stderr)
+        self.assertNotIn("WARNING", self.sync("20", "--sync-objects")[0].stderr)
+
+    def test_a_grants_file_without_a_step_stops_the_run(self):
         tree = self.tmp / "tree"
         (tree / "scripts").mkdir(parents=True)
         shutil.copytree(ROOT / "polaris_sql", tree / "polaris_sql")
         for f in ("polaris-migrate.sh", "polaris-env.sh"):
             shutil.copy2(ROOT / "scripts" / f, tree / "scripts" / f)
         grants = tree / "polaris_sql" / "09_grants.sql"
-        self.assertEqual(grants.read_text().count("-- LOOK: end\n"), 1)
-        grants.write_text(grants.read_text().replace("-- LOOK: end\n", ""))
         env = {"PATH": "%s:/usr/bin:/bin" % self.tmp, "HOME": str(self.tmp), "STUB": str(self.tmp), "POLARIS_ENV_FILE": ""}
-        r = subprocess.run(["bash", str(tree / "scripts" / "polaris-migrate.sh"), "--sync-objects"], env=env,
-                           capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, EXIT_DB, r.stdout + r.stderr)
-        self.assertIn("does not hold the look", r.stderr)
-        self.assertFalse((self.tmp / "psql.log").exists(), "something ran without the look")
+        whole = grants.read_text()
+        for mark in ("-- CLOSE: begin\n", "-- WAIT: begin\n", "-- WAIT: end\n", "-- LOOK: end\n"):
+            with self.subTest(mark=mark):
+                self.assertEqual(whole.count(mark), 1)
+                grants.write_text(whole.replace(mark, ""))
+                r = subprocess.run(["bash", str(tree / "scripts" / "polaris-migrate.sh"), "--sync-objects"], env=env,
+                                   capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, EXIT_DB, r.stdout + r.stderr)
+                self.assertIn("does not hold the three steps", r.stderr)
+                self.assertFalse((self.tmp / "psql.log").exists(), "something ran without the steps")
 
     def test_the_registry_is_read_with_nothing_of_the_schema_on_the_path(self):
         r, _, log = self.sync("20", "--up")

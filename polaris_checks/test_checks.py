@@ -5055,7 +5055,7 @@ def test_helm_upgrade_migrates_check_discriminates(tmp_path):
            "scripts/polaris-migrate.sh /usr/local/bin/polaris-migrate.sh", "must FAIL when the runner is not beside "
            "the migrations in the image")
     broken(".dockerignore", "!scripts/polaris-migrate.sh", "", "must FAIL when the build context leaves the runner out")
-    broken("scripts/polaris-migrate.sh", "    validate_filenames\n    require_readable_registry\n    require_the_owners_schema\n",
+    broken("scripts/polaris-migrate.sh", "    validate_filenames\n    require_the_owners_schema\n    require_readable_registry\n",
            "    validate_filenames\n    require_the_owners_schema\n", "must FAIL when --up plans without reading the registry")
     drill = "scripts/polaris-helm-upgrade-drill.sh"
     broken(drill, 'helm upgrade "${REL}" "${ROOT}/deploy/helm/polaris"', 'helm install "${REL}" "${ROOT}/deploy/helm/polaris"',
@@ -27023,6 +27023,12 @@ def test_trigger_functions_name_their_path_check_discriminates(tmp_path):
 
     f.write_text(good + "CREATE FUNCTION h() RETURNS TRIGGER LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;';\n")
     assert level().level == "FAIL" and "cannot read" in level().message, "a form it cannot read must FAIL"
+    # The statement the look at the schema names for a superuser is text of a HINT; the same text elsewhere is judged.
+    named = "$settle$ CREATE OR REPLACE FUNCTION %s RETURNS trigger AS %L $settle$"
+    f.write_text(good + "-- LOOK: begin\nDO $$ BEGIN v := " + named + "; END$$;\n-- LOOK: end\n")
+    assert level().level == "OK", level().message
+    f.write_text(good + "-- LOOK: begin\n-- LOOK: end\nDO $$ BEGIN EXECUTE " + named + "; END$$;\n")
+    assert level().level == "FAIL" and "cannot read" in level().message, "outside the look it must FAIL"
     f.write_text(plain)
     assert level().level == "FAIL", "no trigger function is vacuous"
 
@@ -27105,15 +27111,20 @@ def test_trigger_functions_are_the_owners_alone_check_discriminates(tmp_path):
     def fn(name):
         return ("CREATE OR REPLACE FUNCTION %s()\nRETURNS TRIGGER\nLANGUAGE plpgsql\nSET search_path = public, pg_temp\n"
                 "AS $$\nBEGIN\n  RETURN NEW;\nEND;\n$$;\n" % name)
-    revoke = "    REVOKE CREATE ON SCHEMA public FROM PUBLIC, polaris_app;\n"
-    stays = ("    IF has_schema_privilege('public', 'public', 'CREATE')\n"
-             "       OR has_schema_privilege('polaris_app', 'public', 'CREATE')\n"
-             "       OR NOT has_schema_privilege(v_owner, 'public', 'CREATE') THEN\n"
+    everyone = "    REVOKE CREATE ON SCHEMA public FROM PUBLIC;\n"
+    the_app = "    IF v_app THEN\n        REVOKE CREATE ON SCHEMA public FROM polaris_app;\n    END IF;\n"
+    revoke = everyone + the_app
+    app_reads = ("       OR (CASE WHEN v_app THEN has_schema_privilege('polaris_app', 'public', 'CREATE') "
+                 "ELSE FALSE END)\n")
+    stays = ("    IF has_schema_privilege('public', 'public', 'CREATE')\n" + app_reads
+             + "       OR NOT has_schema_privilege(v_owner, 'public', 'CREATE') THEN\n"
              "        RAISE EXCEPTION 'only % may create in the schema public', v_owner;\n    END IF;\n")
-    path = "    v_path := pg_catalog.current_setting('search_path');\n    SET LOCAL search_path TO pg_catalog, pg_temp;\n"
-    owner = "    v_owner := (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.identitytoken'::regclass);\n"
-    schema = ("DO $$\nDECLARE\n    v_path TEXT;\n    v_owner NAME;\nBEGIN\n" + path + owner + revoke + stays
-              + "    PERFORM set_config('search_path', v_path, true);\nEND$$;\n")
+    path = "    SET LOCAL search_path TO pg_catalog, pg_temp;\n"
+    owner = ("    v_owner := coalesce((SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = "
+             "to_regclass('public.identitytoken')),\n                        current_user);\n")
+    there = "    v_app := to_regrole('polaris_app') IS NOT NULL;\n"
+    schema = ("DO $$\nDECLARE\n    v_owner NAME;\n    v_app   BOOLEAN;\nBEGIN\n" + path + owner + there + revoke + stays
+              + "    COMMIT;\nEND$$;\n")
     defaults = "ALTER DEFAULT PRIVILEGES IN SCHEMA public\n    GRANT EXECUTE ON FUNCTIONS TO polaris_app;\n"
     general = "    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;\n"
     where = "         WHERE p.pronamespace = 'public'::regnamespace AND p.prorettype = 'trigger'::regtype\n"
@@ -27152,12 +27163,13 @@ def test_trigger_functions_are_the_owners_alone_check_discriminates(tmp_path):
             ("a condition on the REVOKE", good.replace(take, "        IF FALSE THEN\n" + take + "        END IF;\n")),
             ("one given back by name", good + "GRANT EXECUTE ON FUNCTION a() TO polaris_app;\n"),
             ("no REVOKE CREATE", good.replace(schema, "")),
-            ("PUBLIC still creates", good.replace("public FROM PUBLIC, polaris_app;", "public FROM polaris_app;")),
+            ("PUBLIC still creates", good.replace(everyone, "")),
+            ("polaris_app still creates", good.replace(the_app, "")),
             ("the REVOKE alone", good.replace(schema, revoke)),
             ("the right not read back", good.replace(stays, "")),
             ("read back before the REVOKE", good.replace(revoke + stays, stays + revoke)),
-            ("PUBLIC's right not read back", good.replace("has_schema_privilege('public', 'public', 'CREATE')\n       OR ", "")),
-            ("polaris_app's right not read back", good.replace("       OR has_schema_privilege('polaris_app', 'public', 'CREATE')\n", "")),
+            ("PUBLIC's right not read back", good.replace("has_schema_privilege('public', 'public', 'CREATE')\n       OR (CASE", "(CASE")),
+            ("polaris_app's right not read back", good.replace(app_reads, "")),
             ("the owner's right not read back", good.replace("\n       OR NOT has_schema_privilege(v_owner, 'public', 'CREATE')", "")),
             ("read back under the schema's path", good.replace(path, "")),
             ("the path set after the owner is read", good.replace(path + owner, owner + path)),
@@ -27216,12 +27228,34 @@ def test_the_schema_holds_its_owners_objects_check_discriminates(tmp_path):
     assert level().level == "OK", level().message
     grants, migration, migrate, init = files
     both = (grants, migration)
-    first = "    SET LOCAL search_path TO pg_catalog, pg_temp;\n    v_owner := coalesce("
+    first = "    SET LOCAL search_path TO pg_catalog, pg_temp;\n    IF v_schema IS DISTINCT FROM"
     kinds = ["FROM " + cat for cat in checks._LOOK_KINDS]
+    text = (root / grants).read_text()
+    close = text[text.index("-- CLOSE: begin\n"):text.index("-- CLOSE: end\n") + len("-- CLOSE: end\n")]
+    wait = text[text.index("-- WAIT: begin\n"):text.index("-- WAIT: end\n") + len("-- WAIT: end\n")]
+    runner_takes = "    [[ \"${DRY_RUN}\" -eq 0 ]] || first=\"LOOK\"\n"
     cases = [("no marks", both, "-- LOOK: begin\n", ""),
-             ("no path", both, first, "    v_owner := coalesce("),
+             ("nobody's right taken first", (grants,), close, ""),
+             ("no wait", (grants,), wait, ""),
+             ("the wait before the right is taken", (grants,), text[text.index(close):text.index(wait) + len(wait)], wait + close),
+             ("the right taken and not committed", (grants,), "    COMMIT;\nEND$$;\n-- CLOSE: end", "END$$;\n-- CLOSE: end"),
+             ("a wait that does not raise", (grants,), "RAISE EXCEPTION 'a transaction is still open", "RAISE WARNING 'a transaction is still open"),
+             ("a wait that ends early", (grants,), "        EXIT WHEN v_left IS NULL;\n", "        EXIT;\n"),
+             ("prepared transactions left out", (grants,), "FROM pg_prepared_xacts", "FROM (SELECT 1 WHERE FALSE) n"),
+             ("a wait for the current role's alone", (grants,), "AND a.usesysid IS NOT NULL", "AND a.usename = current_user"),
+             ("a wait under the schema's path", (grants,), "    SET LOCAL search_path TO pg_catalog, pg_temp;\n    v_open", "    v_open"),
+             ("no path", both, first, first[first.index("    IF v_schema"):]),
              ("the schema's path", both, first, first.replace("pg_catalog,", "public,")),
-             ("the path after the list", both, first, "    v_owner := coalesce("),
+             ("a session that makes its objects elsewhere", both, "IF v_schema IS DISTINCT FROM 'public' THEN", "IF v_schema IS NULL THEN"),
+             ("a look that runs what it names", both, "    IF v_others IS NOT NULL THEN\n", "    EXECUTE v_moves;\n    IF v_others IS NOT NULL THEN\n"),
+             ("a trigger's function anywhere", both, "         WHERE NOT t.cloned AND (p.pronamespace <> 'public'::regnamespace OR p.proowner <> v_owner)\n",
+              "         WHERE FALSE\n"),
+             ("a constraint that calls another role's", both, "    IF v_held IS NOT NULL THEN\n", "    IF FALSE THEN\n"),
+             ("constraints left out", both, "WHEN 'pg_constraint'::regclass THEN", "WHEN 'pg_opclass'::regclass THEN"),
+             ("views left out", both, "THEN (SELECT ev_class FROM pg_rewrite WHERE oid = d.objid)", "THEN NULL"),
+             ("conditions of triggers left out", both, "WHEN 'pg_trigger'::regclass THEN (", "WHEN 'pg_opclass'::regclass THEN ("),
+             ("a name passed on as it is", both, "i.identity !~ '[^A-Za-z0-9_.,()\\[\\] ]' AS plain", "TRUE AS plain"),
+             ("a name shown as it is", both, "regexp_replace(identity, '[^A-Za-z0-9_.,()\\[\\] ]', '?', 'g')", "identity"),
              ("a warning", both, "RAISE EXCEPTION 'every object", "RAISE WARNING 'every object"),
              ("the error caught", both, "    PERFORM set_config('search_path', v_path, true);\nEND$$;\n-- LOOK: end",
               "EXCEPTION WHEN OTHERS THEN NULL;\nEND$$;\n-- LOOK: end"),
@@ -27229,17 +27263,22 @@ def test_the_schema_holds_its_owners_objects_check_discriminates(tmp_path):
              ("a grant before it", (grants,), "-- LOOK: begin\n", "GRANT USAGE ON SCHEMA public TO polaris_app;\n-- LOOK: begin\n"),
              ("the migration's own words", (migration,), "'every object in the schema", "'each object in the schema"),
              ("a statement before it in the migration", (migration,), "-- LOOK: begin\n", "SELECT 1;\n-- LOOK: begin\n"),
+             ("a runner that takes the look alone", (migrate,), "first=\"CLOSE\"", "first=\"LOOK\""),
+             ("a dry run that writes", (migrate,), runner_takes, ""),
+             ("files under the role's own path", (migrate,), " -c \"${PATH_IS_PUBLIC}\" -f \"$1\"", " -f \"$1\""),
              ("a runner that goes on", (migrate,), "    if ! out=$(run_psql_file \"${sql_tmp}\" 2>&1); then",
               "    if out=$(run_psql_file \"${sql_tmp}\" 2>&1); then"),
              ("a sync that does not look", (migrate,), "    [[ \"${DRY_RUN}\" -eq 1 ]] || require_the_owners_schema\n", ""),
-             ("an initialization that does not", (init,), "if ! left=\"$(q \"${look}\" 2>&1)\"; then", "if false; then"),
+             ("an initialization that does not look", (init,), "if ! left=\"$(psql -X -v ON_ERROR_STOP=1 -qtA -c \"${look}\" 2>&1)\"; then", "if false; then"),
+             ("an initialization that does not wait", (init,), "! left=\"$(psql -X -v ON_ERROR_STOP=1 -qtA -c \"${waited}\" 2>&1)\"; then", "false; then"),
+             ("an initialization under the role's own path", (init,), "export PGOPTIONS=\"${PGOPTIONS:-} -c search_path=public\"\n", ""),
              ("an initialization's queries under the schema's path", (init,), " -c search_path=pg_catalog", "")]
     cases += [("no " + k, both, k, k.replace("FROM ", "FROM other_")) for k in kinds]
     for label, where, old, new in cases:
         for rel in where:
             text = (root / rel).read_text()
             assert old in text, label + ": the fixture is stale"
-            at = text.index("-- LOOK: begin\n") if old.startswith("FROM ") else 0
+            at = text.index("-- LOOK: begin\n") if old in kinds else 0
             (tmp_path / rel).write_text(text[:at] + text[at:].replace(old, new))
         assert level().level == "FAIL", label + " must FAIL"
         for rel in where:

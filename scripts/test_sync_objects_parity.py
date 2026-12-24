@@ -16,11 +16,13 @@ search path and is its owner's alone to execute, the records are their recorders
 owner creates in the schema: in the fresh database, in an upgraded one, and after a sync of either. A database
 whose owner is no superuser is upgraded and synced too: at what that role cannot settle, the migration and
 the sync stop and name the statement a superuser runs. So they do at an object in the schema that belongs
-to another role, and polaris-db-init.sh with them. Needs PostgreSQL (POLARIS_DB_HOST, POLARIS_DB_USER,
+to another role and at a trigger whose function is not the owner's, and polaris-db-init.sh with them; and
+before they look they wait for the transactions open when they took the right to create there. Needs PostgreSQL (POLARIS_DB_HOST, POLARIS_DB_USER,
 POLARIS_DB_PASSWORD, POLARIS_DB_PORT) and a role that may create databases.
 
     python3 -m unittest test_sync_objects_parity      (from scripts/)
 """
+import contextlib
 import os
 import pathlib
 import re
@@ -297,6 +299,41 @@ class OneSyncChangesNothing(unittest.TestCase):
         finally:
             self.psql(db, "DROP FUNCTION a_later_rule(), a_later_function()")
 
+    def test_a_deploy_makes_every_rule_again(self):
+        """Every trigger function and every trigger stands in a file --sync-objects runs: with all of them gone,
+        one deploy leaves the database as it was."""
+        db = self.view_db
+        self.migrate(db, "--sync-objects")
+        before = self.facts(db)
+        self.psql(db, "DO $$ DECLARE f regprocedure; BEGIN FOR f IN SELECT oid FROM pg_proc WHERE prorettype = 'trigger'::regtype "
+                      "AND pronamespace = 'public'::regnamespace LOOP EXECUTE format('DROP FUNCTION %s CASCADE', f); END LOOP; END $$")
+        self.assertEqual(self.psql(db, TRIGGER_FUNCTIONS), ["0"], "fixture")
+        self.migrate(db, "--sync-objects")
+        after = self.facts(db)
+        self.assertEqual(sorted(before - after)[:6] + sorted(after - before)[:6], [])
+
+    def test_a_deploy_writes_the_first_line_an_authority_lacks_and_says_so(self):
+        """The backfill in 06_triggers.sql, on a running database: the guard on AgencyEvent refuses every hand,
+        the owner's too, so the backfill sets it aside for its own statement and puts it back."""
+        db = self.view_db
+        gone = self.psql(db, "SELECT string_agg(agency_id::text, ',') FROM (SELECT agency_id FROM Agency ORDER BY 1 LIMIT 2) a")[0]
+        self.psql(db, "BEGIN; ALTER TABLE AgencyEvent DISABLE TRIGGER USER; DELETE FROM AgencyEvent WHERE agency_id IN (%s); "
+                      "ALTER TABLE AgencyEvent ENABLE TRIGGER USER; COMMIT" % gone)
+        lines = "SELECT agency_id || ':' || event_type || ':' || actor FROM AgencyEvent WHERE agency_id IN (%s) ORDER BY 1" % gone
+        guards = "SELECT string_agg(tgenabled::text, '') FROM pg_trigger WHERE tgrelid = 'agencyevent'::regclass AND NOT tgisinternal"
+        self.assertEqual(self.psql(db, lines), [], "fixture")
+        r = _run(["bash", str(SCRIPTS / "polaris-migrate.sh"), "--sync-objects"], dict(self.env, POLARIS_DB_NAME=db))
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-1500:])
+        self.assertEqual(self.psql(db, lines), ["%s:CREATED:backfill" % a for a in sorted(gone.split(","))])
+        said = re.findall(r"AgencyEvent held no first line for agency ([\d, ]+);", r.stderr)
+        self.assertEqual([s.replace(" ", "") for s in said], [gone], r.stderr[-800:])
+        self.assertRegex(self.psql(db, guards)[0], r"\AO+\Z", "a rule of the table was left off")
+        refused = _run(["psql", "-X", "-v", "ON_ERROR_STOP=1", "-d", db, "-c",
+                        "INSERT INTO AgencyEvent (agency_id, event_type, actor) SELECT agency_id, 'CREATED', 'x' FROM Agency LIMIT 1"], self.env)
+        self.assertNotEqual(refused.returncode, 0, "the guard no longer refuses a line written by hand")
+        r = _run(["bash", str(SCRIPTS / "polaris-migrate.sh"), "--sync-objects"], dict(self.env, POLARIS_DB_NAME=db))
+        self.assertEqual((r.returncode, "held no first line" in r.stderr), (0, False), "the next deploy writes none")
+
     def test_a_deploy_from_a_file_without_the_line_is_seen(self):
         """CREATE OR REPLACE keeps no setting its text does not name, so a sync from a file whose
         function lost the line leaves that function, and no other, without its path."""
@@ -427,7 +464,8 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
         said, remedy = self.stops(db, "--up")
         for name in made + ["reject_checkpoint_modification()"]:
             self.assertIn(name, said)
-        self.assertEqual(remedy.count("OWNER TO " + self.OWNER + ";"), 6, remedy)
+        self.assertEqual(remedy.count("OWNER TO " + self.OWNER + ";"), 5, remedy)
+        self.assertIn("ARRAY['public.reject_checkpoint_modification()']::regprocedure[]", remedy)
         self.assertEqual(self.admin(db, PATHLESS), PATHLESS_REVERTED, "the upgrade that stopped changed a rule")
         self.assertEqual(self.add_a_person(db).returncode, 0, "the upgrade that stopped left the writes as they were")
         self.assertEqual(self.other_owners(db), made)
@@ -447,19 +485,20 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
 
     # What another role can make in a schema it may create in, one of each kind PostgreSQL gives an owner:
     # how the look names it, and the statement that makes it. %(note)s records a call by anyone but the
-    # application role; a name with a character a terminal or a shell would act on is shown with a `?`.
+    # application role. A character other than a letter, a digit, a blank or one of `_ . , ( ) [ ]` is shown as `?`.
     LEFT = {
         "table public.left_table": "CREATE TABLE public.left_table (x int, s serial, g int GENERATED ALWAYS AS IDENTITY, "
                                    "PRIMARY KEY (s))",
-        'table public."left ""name"': 'CREATE TABLE public."left ""name" (x int)',
-        'table public."left ?[1m"': 'CREATE TABLE public."left \x1b[1m" (x int)',
-        'table public."left $(name)"': 'CREATE TABLE public."left $(name)" (x int)',
+        "table public.?left ??name?": 'CREATE TABLE public."left ""name" (x int)',
+        "table public.?left ?[1m?": 'CREATE TABLE public."left \x1b[1m" (x int)',
+        "table public.?left ?(name)?": 'CREATE TABLE public."left $(name)" (x int)',
+        "table public.?left? name? ??": 'CREATE TABLE public."left; name| `" (x int)',
         "view public.left_view": "CREATE VIEW public.left_view AS SELECT 1 AS x",
         "materialized view public.left_rows": "CREATE MATERIALIZED VIEW public.left_rows AS SELECT 1 AS x",
         "routine public.same(character varying,character varying)":
             "CREATE FUNCTION public.same(varchar, varchar) RETURNS boolean LANGUAGE plpgsql AS "
             "$f$BEGIN %(note)s RETURN $1::text = $2::text; END$f$",
-        "operator public.=(character varying,character varying)":
+        "operator public.?(character varying,character varying)":
             "CREATE OPERATOR public.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = public.same)",
         "routine public.format(pg_catalog.text,pg_catalog.name)":
             "CREATE FUNCTION public.format(text, name) RETURNS text LANGUAGE plpgsql AS "
@@ -522,8 +561,37 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
         self.assertIsNotNone(line, said[-1500:])
         return sorted(re.findall(r"(?:^|, )(.+?) \((\w+)\)(?=, |$)", line.group(1)))
 
-    def run_file(self, db, path):
-        return _run(["psql", "-X", "-q", "-1", "-v", "ON_ERROR_STOP=1", "-d", db, "-f", str(path)], self.env)
+    def run_file(self, db, path, *options, env=None, **settings):
+        """PATH as somebody runs it by hand. A migration takes `-1`, as the runner gives it one transaction."""
+        settings = " ".join("-c %s=%s" % (k.replace("__", "."), v) for k, v in settings.items())
+        return _run(["psql", "-X", "-q", *options, "-v", "ON_ERROR_STOP=1", "-d", db, "-f", str(path)],
+                    dict(env or self.env, PGOPTIONS=settings))
+
+    @contextlib.contextmanager
+    def held(self, db, *statements):
+        """A transaction of polaris_app that has run STATEMENTS and stays open: its process, and what commits it."""
+        s = subprocess.Popen(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", db], env=self.env, text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert s.stdin and s.stdout and s.stderr
+        try:
+            s.stdin.write("SET SESSION AUTHORIZATION polaris_app;\nBEGIN;\n" + "".join(q + ";\n" for q in statements)
+                          + "SELECT pg_backend_pid();\n")
+            s.stdin.flush()
+            pid = s.stdout.readline().strip()
+            self.assertRegex(pid, r"\A\d+\Z", "fixture: the transaction did not get as far as this")
+
+            def commit():
+                assert s.stdin and s.stderr
+                s.stdin.write("COMMIT;\n")
+                s.stdin.close()
+                self.assertEqual(s.wait(timeout=60), 0, s.stderr.read())
+            yield pid, commit
+        finally:
+            if s.poll() is None:
+                s.kill()
+                s.wait(timeout=60)
+            for pipe in (s.stdin, s.stdout, s.stderr):
+                pipe.close()
 
     def test_what_another_role_left_in_the_schema_stops_an_upgrade_and_a_deploy(self):
         """A server that let another role create in the schema: what the role made there is still there. The
@@ -541,7 +609,7 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
         expected = sorted([(name, "polaris_app") for name in left] + [("routine public.a_superusers_routine()", me)])
         sql = ROOT / "polaris_sql"
         remedies = set()
-        for label, run in (("the migration", lambda: self.run_file(db, sql / "migrations" / (RULES_MIGRATION + ".up.sql"))),
+        for label, run in (("the migration", lambda: self.run_file(db, sql / "migrations" / (RULES_MIGRATION + ".up.sql"), "-1")),
                            ("the grants file", lambda: self.run_file(db, sql / "09_grants.sql")),
                            ("--up", lambda: self.migrate(db, "--up", env=self.env)),
                            ("--down", lambda: self.migrate(db, "--down", "1", env=self.env)),
@@ -560,11 +628,20 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
         self.assertEqual(len(remedies), 1, remedies)
         remedy = remedies.pop()
         self.assertRegex(remedy, r"\A[ -~]+\Z")
-        self.assertNotIn("$(", remedy)
+        for part in ("$(", "`", "; name", '"'):
+            self.assertNotIn(part, remedy, "the statement carries a name with a character a shell or psql acts on")
         self.assertEqual(remedy.count(" OWNER TO %s;" % self.OWNER), 1, "a superuser's own routine goes to the owner")
         self.admin(db, remedy)
         self.assertEqual(ran(), 4, "the statement called an object another role made")
         self.passes(db, "--up", env=self.env)
+        # A trigger function that is no rule of Polaris: no file writes it, so the deploy says that it stands there
+        # without a text, and names the statement of the owner that drops it.
+        r = self.migrate(db, "--sync-objects", env=self.env)
+        self.assertNotEqual(r.returncode, 0, r.stdout[-600:])
+        self.assertIn("nothing has written these trigger functions since they were given to their owner: left_rule()", r.stderr)
+        drop = re.search(r"Where it leaves one, as its owner: (DO .*;) Then run this again\.", r.stderr)
+        self.assertIsNotNone(drop, r.stderr[-1500:])
+        self.query(self.owner_env, db, drop.group(1))
         for _ in range(2):   # a superuser's deploy to this owner's schema, and the next one after it
             self.passes(db, "--sync-objects", env=self.env)
         self.assertEqual(ran(), 4, "an object another role made was called")
@@ -574,7 +651,150 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
                               "current_database()) AND NOT EXISTS (SELECT 1 FROM pg_depend p WHERE p.classid = d.classid AND "
                               "p.objid = d.objid AND p.deptype IN ('a', 'i') AND p.refclassid = 'pg_class'::regclass AND "
                               "o.type = 'sequence')")
-        self.assertEqual(int(kept[0]), len(left), "an object is gone, or has another owner")
+        self.assertEqual(int(kept[0]), len(left) - 1, "an object is gone, or has another owner")
+
+    def test_a_transaction_open_from_before_is_waited_for(self):
+        """What a role makes in a transaction of its own is in no catalog the look reads until it commits. So the
+        right to create is taken first, and committed, and the transactions open then end before the look: each
+        command names the process and stops at its limit, or meets the object once it is there."""
+        db = self.reverted("open")
+        grants = ROOT / "polaris_sql" / "09_grants.sql"
+        made = "CREATE OPERATOR public.= (LEFTARG = text, RIGHTARG = text, FUNCTION = pg_catalog.texteq)"
+        found = [("operator public.?(pg_catalog.text,pg_catalog.text)", "polaris_app")]
+        short = dict(self.owner_env, POLARIS_MIGRATE_OPEN_TRANSACTIONS_TIMEOUT="300ms")
+        runs = [(" ".join(args), lambda args=args: self.migrate(db, *args, env=short))
+                for args in (("--up",), ("--down", "1"), ("--sync-objects",))]
+        runs += [("the grants file", lambda: self.run_file(db, grants, env=self.owner_env, polaris__open_transactions_timeout="300ms"))]
+        for label, run in runs:
+            self.admin(db, "GRANT CREATE ON SCHEMA public TO PUBLIC")
+            with self.subTest(label), self.held(db, made) as (pid, commit):
+                before = self.admin(db, "SELECT count(*) FROM public.schema_version")
+                r = run()
+                self.assertNotEqual(r.returncode, 0, "it went on beside an open transaction: " + r.stdout[-600:])
+                self.assertIn("a transaction is still open from before the right to create in the schema public was taken: "
+                              "process %s\n" % pid, r.stderr)
+                self.assertEqual(self.admin(db, CREATORS), [], "the right was not taken before the wait")
+                self.assertEqual(self.admin(db, "SELECT count(*) FROM public.schema_version"), before)
+                self.assertEqual(self.admin(db, PATHLESS), PATHLESS_REVERTED, "a rule changed beside an open transaction")
+                commit()
+                _, remedy = self.stops(db, "--up")
+                self.admin(db, remedy)
+                self.admin(db, "DROP OPERATOR polaris_set_aside.= (text, text)")
+        self.admin(db, "GRANT CREATE ON SCHEMA public TO PUBLIC")
+        with self.subTest("it commits while --up waits"), self.held(db, made) as (_, commit):
+            up = subprocess.Popen(["bash", str(SCRIPTS / "polaris-migrate.sh"), "--up"], text=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, env=dict(self.owner_env, POLARIS_DB_NAME=db))
+            waits = ("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep' "
+                     "AND usename = '%s'" % self.OWNER)
+            for _ in range(600):
+                if self.admin(db, waits) != ["0"] or up.poll() is not None:
+                    break
+            self.assertIsNone(up.poll(), "--up did not wait")
+            commit()
+            _, err = up.communicate(timeout=300)
+            self.assertNotEqual(up.returncode, 0, "--up passed over an object committed while it waited")
+            self.assertEqual(self.named(err), found)
+            self.assertEqual(self.admin(db, PATHLESS), PATHLESS_REVERTED)
+
+    def test_a_rule_another_role_owns_comes_back_without_that_roles_text(self):
+        """All the trigger functions in polaris_app's hands, each with a body that records who runs it, and one made to
+        run as its owner after the look has named it. The superuser's statement leaves none of those bodies: until
+        --up has written the rules the application writes nothing, and after a deploy the database holds what a
+        fresh one does."""
+        db = self.reverted("hands")
+        names = self.admin(db, "SELECT proname FROM pg_proc WHERE prorettype = 'trigger'::regtype AND pronamespace = 'public'::regnamespace ORDER BY 1")
+        self.assertGreaterEqual(len(names), 44, "fixture")
+        self.admin(db, "GRANT CREATE ON SCHEMA public TO PUBLIC", "SET SESSION AUTHORIZATION polaris_app", "CREATE SEQUENCE public.ran")
+        ran = self.admin(db, "SELECT 'public.ran'::regclass::oid")[0]
+        self.admin(db, *["ALTER FUNCTION public.%s() OWNER TO polaris_app" % n for n in names])
+        self.admin(db, "SET SESSION AUTHORIZATION polaris_app", *[
+            "CREATE OR REPLACE FUNCTION public.%s() RETURNS trigger LANGUAGE plpgsql %s AS $f$ BEGIN PERFORM "
+            "pg_catalog.nextval(%s::pg_catalog.oid::pg_catalog.regclass); IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; RETURN NEW; END $f$"
+            % (n, "SECURITY DEFINER" if i % 2 else "", ran) for i, n in enumerate(names)])
+        calls = "SELECT coalesce(pg_sequence_last_value(%s::oid), 0)" % ran
+        said, remedy = self.stops(db, "--up")
+        self.assertEqual([n for n, _ in self.named(said)], sorted(["routine public.%s()" % n for n in names] + ["sequence public.ran"]))
+        self.admin(db, "SET SESSION AUTHORIZATION polaris_app", "ALTER FUNCTION public.%s() SECURITY DEFINER" % names[0])
+        self.admin(db, remedy)
+        self.assertEqual(self.admin(db, TRIGGER_FUNCTIONS + " AND (prosecdef OR proowner <> '%s'::regrole OR prosrc LIKE '%%nextval%%')" % self.OWNER), ["0"])
+        self.assertEqual(self.admin(db, EXECUTABLE), ["0"])
+        r = self.add_a_person(db)
+        self.assertNotEqual(r.returncode, 0, "the application wrote to a table whose rules are not written yet")
+        self.passes(db, "--up")
+        self.passes(db, "--sync-objects")
+        self.assertEqual(self.admin(db, calls), ["0"], "a body another role wrote was run")
+        self.assertEqual(self.add_a_person(db).returncode, 0)
+        fresh = self._db("fresh", self.base)   # a copy too: a copy has none of its template's own settings
+        self.passes(fresh, "--sync-objects")
+        self.assertEqual(sorted(set(self.admin(db, FACTS)) ^ set(self.admin(fresh, FACTS))), [])
+
+    def test_a_trigger_calls_a_function_of_the_owners_in_public(self):
+        """A trigger holds its function by number: moved to another schema, or given to another role there, the
+        function goes on being the rule. The look names the trigger, and a deploy makes ours again."""
+        db = self._db("moved", self.base)
+        moved = "reject_checkpoint_modification()"
+        table = self.admin(db, "SELECT tgrelid::regclass FROM pg_trigger WHERE tgfoid = '%s'::regprocedure" % moved)[0]
+        calls = "SELECT tgfoid::regprocedure FROM pg_trigger WHERE tgrelid = '%s'::regclass AND NOT tgisinternal" % table
+        self.admin(db, "CREATE SCHEMA polaris_set_aside")
+        for owner in ("polaris_app", self.OWNER):
+            with self.subTest(owner):
+                self.admin(db, "ALTER FUNCTION public.%s SET SCHEMA polaris_set_aside" % moved,
+                           "ALTER FUNCTION polaris_set_aside.%s OWNER TO %s" % (moved, owner))
+                said, remedy = self.stops(db, "--sync-objects")
+                self.assertRegex(self.named(said)[0][0], r"\Atrigger \w+ on public\.%s\Z" % table)
+                self.assertRegex(remedy, r"\ADROP TRIGGER \w+ on public\.%s;\Z" % table)
+                self.admin(db, remedy)
+                self.passes(db, "--sync-objects")
+                self.assertEqual(self.admin(db, calls), [moved])
+                self.admin(db, "DROP FUNCTION polaris_set_aside." + moved)
+
+    def test_a_constraint_that_calls_another_roles_operator_is_named(self):
+        """A constraint, an index, a trigger and a view made while another role's operator stood in public hold it by
+        number. The statement moves the operator; the look then names the four until the owner has made them again."""
+        db = self._db("held", self.base)
+        self.admin(db, "GRANT CREATE ON SCHEMA public TO PUBLIC", "SET SESSION AUTHORIZATION polaris_app",
+                   "CREATE FUNCTION public.same(varchar, varchar) RETURNS boolean LANGUAGE sql IMMUTABLE AS "
+                   "'SELECT $1::pg_catalog.text OPERATOR(pg_catalog.=) $2::pg_catalog.text'",
+                   "CREATE OPERATOR public.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = public.same)")
+        make = ("ALTER TABLE Agency ADD CONSTRAINT held_rule CHECK (jurisdiction = 'X' OR agency_id > 0)",
+                "CREATE INDEX held_index ON Agency (agency_id) WHERE jurisdiction = 'X'",
+                "CREATE TRIGGER held_trigger BEFORE UPDATE ON Agency FOR EACH ROW WHEN (OLD.jurisdiction = 'X') "
+                "EXECUTE FUNCTION reject_checkpoint_modification()",
+                "CREATE VIEW held_view AS SELECT agency_id FROM Agency WHERE jurisdiction = 'X'")
+        self.query(self.owner_env, db, *make)
+        _, remedy = self.stops(db, "--sync-objects")
+        self.admin(db, remedy)
+        for args in (("--up",), ("--sync-objects",)):
+            r = self.migrate(db, *args)
+            self.assertNotEqual(r.returncode, 0, r.stdout[-600:])
+            self.assertIn("calls a function or an operator another role made; these do: index public.held_index, "
+                          "table constraint held_rule on public.agency, trigger held_trigger on public.agency, "
+                          "view public.held_view\n", r.stderr)
+        self.query(self.owner_env, db, "ALTER TABLE Agency DROP CONSTRAINT held_rule", "DROP INDEX held_index",
+                   "DROP TRIGGER held_trigger ON Agency", "DROP VIEW held_view", *make)
+        self.passes(db, "--sync-objects")
+
+    def test_a_schema_named_like_the_role_takes_none_of_the_objects(self):
+        """PostgreSQL's default path begins with the schema named like the role. The runner sets the path; a file
+        run by hand refuses the session that would make its objects there."""
+        db = self.reverted("user")
+        self.admin(db, "CREATE SCHEMA %s AUTHORIZATION %s" % (self.OWNER, self.OWNER))
+        inside = "SELECT count(*) FROM pg_proc WHERE pronamespace = '%s'::regnamespace" % self.OWNER
+        up = ROOT / "polaris_sql" / "migrations" / (RULES_MIGRATION + ".up.sql")
+        for label, path, options in (("the migration", up, ("-1",)), ("the grants file", ROOT / "polaris_sql" / "09_grants.sql", ())):
+            with self.subTest(label):
+                r = self.run_file(db, path, *options, env=self.owner_env)
+                self.assertNotEqual(r.returncode, 0, r.stdout[-600:])
+                self.assertIn("go to the schema %s, not to public" % self.OWNER, r.stderr)
+                self.assertIn("PGOPTIONS=-csearch_path=public", r.stderr)
+                self.assertEqual(self.admin(db, PATHLESS), PATHLESS_REVERTED)
+        self.passes(db, "--up")
+        self.passes(db, "--sync-objects")
+        self.assertEqual(self.admin(db, inside), ["0"], "an object of the files stands outside public")
+        self.assertEqual(self.admin(db, PATHLESS), [], "a rule in public kept its former text")
+        for path, options in ((up, ("-1",)), (ROOT / "polaris_sql" / "09_grants.sql", ())):
+            r = self.run_file(db, path, *options, env=self.owner_env, search_path="public")
+            self.assertEqual(r.returncode, 0, r.stderr[-1500:])
 
     def test_an_extension_and_the_readers_own_function_stop_nothing(self):
         """What the look leaves out: the members of an extension, whoever installed it, and console_read,
@@ -622,12 +842,17 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
                 return r.stderr
             said = init()
             self.assertNotIn("the database is not empty", said, "fixture: the count of tables sees it")
-            self.assertEqual(self.named(said), [("operator public.=(pg_catalog.text,pg_catalog.name)", "polaris_app")])
+            self.assertEqual(self.named(said), [("operator public.?(pg_catalog.text,pg_catalog.name)", "polaris_app")])
             self.assertIn("REVOKE CREATE ON SCHEMA public FROM PUBLIC, polaris_app;", said)
             self.admin(db, self.REMEDY.search(said).group(1), "REVOKE CREATE ON SCHEMA public FROM PUBLIC, polaris_app")
             said = init()
             self.assertNotIn("these do not", said)
             self.assertNotIn("create in the schema public", said)
+            env["PGOPTIONS"] = "-c polaris.open_transactions_timeout=300ms"
+            self.admin(db, "GRANT CREATE ON SCHEMA public TO PUBLIC")
+            with self.held(db, "CREATE TABLE public.not_yet (x int)") as (pid, _):
+                self.admin(db, "REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+                self.assertRegex(init(), r"a transaction is still open .*: process %s\n" % pid)
 
     def test_a_right_to_create_in_the_schema_that_stays_is_named(self):
         """The schema belongs to the server's superuser and PUBLIC may create in it, as on a server initialized
@@ -650,7 +875,7 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
         self.admin(db, *kept)
         with self.subTest("a deploy's sync"):
             said, remedy = self.stops(db, "--sync-objects")
-            self.assertIn("09_grants.sql", said)
+            self.assertIn("create in the schema public", said)
             self.assertEqual(self.admin(db, CREATORS), everyone)
         self.admin(db, remedy)
         self.passes(db, "--sync-objects")

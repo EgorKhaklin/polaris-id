@@ -18,22 +18,21 @@
 --   - the routines that lock and detach the event partitions act on the schema's own four tables;
 --   - once a recovery request is decided, who recorded its biometric check and its sworn statement stays
 --     as it is, like the channels themselves (enforce_recovery_request_immutability);
---   - only the owner creates in the schema public, and an object another role made there stops the
---     migration (a superuser's only where a rule compares its owner).
+--   - neither PUBLIC nor polaris_app creates in the schema public, and an object another role made there
+--     stops the migration (a superuser's only where a rule compares its owner).
 --
--- How: 0. nothing, where an object in the schema or a partition of its tables has another owner: the
--- migration stops and names the statement that settles it; 1. forty trigger functions and the six
--- routines they call are re-created with the canonical text of 05_procedures.sql, 06_triggers.sql and
--- 12_v7_constraints.sql (check_migrations_do_not_revert_canonical_objects and test_sync_objects_parity.py
--- hold this copy to it); 2. the four trigger functions whose body stays as it was take ALTER; 3. the two
--- partition routines are re-created with the text of 01_schema.sql; 4. the privileges. The migration stops
--- there too, where the right to create in the schema is not the migrating role's to take away.
+-- How: 0. nothing, where an object in the schema or a partition of its tables has another owner, or a
+-- trigger on them calls a function that is not the owner's in the schema, or a constraint, an index, a default, a
+-- policy, a view or a trigger of theirs calls what another role made: the migration stops and says what settles it; 1. all forty-four trigger functions and the six
+-- routines they call are written with the canonical text of 05_procedures.sql and 06_triggers.sql
+-- (check_migrations_do_not_revert_canonical_objects and test_sync_objects_parity.py hold this copy to it);
+-- 2. the two partition routines are re-created with the text of 01_schema.sql; 3. the privileges. The
+-- migration stops there too, where the right to create in the schema is not the migrating role's to take away.
 --
 -- phase: expand. No table or column changes, and no code of the previous release uses a privilege
 -- this takes away: the recorders write the four records, and they now do it as the owner. A write in
 -- flight while this commits may be refused once; it is rolled back whole. The canonical copies live
--- in 00_migrations_table.sql, 01_schema.sql, 05_procedures.sql, 06_triggers.sql, 09_grants.sql and
--- 12_v7_constraints.sql.
+-- in 01_schema.sql, 05_procedures.sql, 06_triggers.sql and 09_grants.sql.
 -- REVERSIBLE: the .down.sql says what it puts back. Idempotent.
 
 -- ---------------------------------------------------------------------------------------------
@@ -41,21 +40,32 @@
 -- what a name in them may resolve to. A row meets the rules of the partition it lands in, and they
 -- compare the current role with that partition's owner; and only a trigger function's owner attaches it
 -- to the next partition. So what stands in the schema belongs to the owner of the tables or to an
--- extension, and so does every partition of the tables. The block lists what does not (a superuser's
--- views and plain routines apart), as 09_grants.sql does on every deploy, and stops before anything has
--- changed.
+-- extension, and so does every partition of the tables, and every trigger on them calls a function of the
+-- owner's in the schema. The block lists what does not (a superuser's views and plain routines apart), as
+-- 09_grants.sql does on every deploy, and stops before anything has changed. scripts/polaris-migrate.sh has
+-- run it before, and has waited for the transactions that were open (09_grants.sql, CLOSE and WAIT).
 -- ---------------------------------------------------------------------------------------------
 -- LOOK: begin
 DO $$
 DECLARE
     v_path   TEXT;
+    v_schema NAME;
     v_owner  OID;
     v_others TEXT;
     v_moves  TEXT;
+    v_rules  TEXT;
     v_aside  BOOLEAN;
+    v_held   TEXT;
 BEGIN
     v_path := pg_catalog.current_setting('search_path');
+    v_schema := pg_catalog.current_schema();
     SET LOCAL search_path TO pg_catalog, pg_temp;
+    IF v_schema IS DISTINCT FROM 'public' THEN
+        RAISE EXCEPTION 'the names this session leaves unqualified go to the schema %, not to public',
+            coalesce(regexp_replace(v_schema, '[^A-Za-z0-9_]', '?', 'g'), '(none)')
+            USING ERRCODE = 'invalid_schema_name',
+                  HINT = 'Run it with PGOPTIONS=-csearch_path=public in the environment of psql.';
+    END IF;
     v_owner := coalesce((SELECT relowner FROM pg_class WHERE oid = to_regclass('public.identitytoken')),
                         (SELECT oid FROM pg_roles WHERE rolname = current_user));
     WITH made(classid, objid, schema, owner, kind) AS (
@@ -83,58 +93,122 @@ BEGIN
         SELECT 'pg_ts_config'::regclass, oid, cfgnamespace, cfgowner, 'TEXT SEARCH CONFIGURATION' FROM pg_ts_config
         UNION ALL
         SELECT 'pg_ts_dict'::regclass, oid, dictnamespace, dictowner, 'TEXT SEARCH DICTIONARY' FROM pg_ts_dict
-    ), ours(classid, objid) AS (
-        SELECT 'pg_class'::regclass::oid, i.inhrelid
-          FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent
+    ), parts(objid) AS (
+        SELECT i.inhrelid FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent
          WHERE p.relkind = 'p' AND p.relnamespace = 'public'::regnamespace AND p.relowner = v_owner
-        UNION
-        SELECT 'pg_proc'::regclass, t.tgfoid
+    ), rules(objid, fn, cloned) AS (
+        SELECT t.oid, t.tgfoid, t.tgparentid <> 0
           FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-         WHERE NOT t.tgisinternal AND c.relnamespace = 'public'::regnamespace AND c.relowner = v_owner
+         WHERE NOT t.tgisinternal AND (c.oid IN (SELECT objid FROM parts)
+                                       OR (c.relnamespace = 'public'::regnamespace AND c.relowner = v_owner))
     ), others AS (
-        SELECT m.classid, m.objid, m.kind, i.identity, pg_get_userbyid(m.owner) AS owner,
-               r.rolsuper OR (o.objid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pg_proc p
-                   WHERE m.classid = 'pg_proc'::regclass AND p.oid = m.objid AND p.prosecdef)) AS given,
-               i.identity ~ '^[ -~]+$' AND i.identity !~ '[$`\\!'']' AS plain
+        SELECT m.classid, m.objid, m.kind, m.owner,
+               CASE WHEN r.rolsuper OR (m.classid = 'pg_class'::regclass AND m.objid IN (SELECT objid FROM parts)) THEN 'given'
+                    WHEN m.classid = 'pg_proc'::regclass AND m.objid IN (SELECT fn FROM rules) THEN 'written'
+                    ELSE 'aside' END AS how
           FROM made m
           JOIN pg_roles r ON r.oid = m.owner
-          LEFT JOIN ours o ON o.classid = m.classid AND o.objid = m.objid
-         CROSS JOIN LATERAL pg_identify_object(m.classid, m.objid, 0) i
+         CROSS JOIN LATERAL (SELECT (m.classid = 'pg_class'::regclass AND m.objid IN (SELECT objid FROM parts))
+                                 OR (m.classid = 'pg_proc'::regclass AND m.objid IN (SELECT fn FROM rules)) AS compared) o
          WHERE m.owner <> v_owner
-           AND (m.schema = 'public'::regnamespace OR (m.classid = 'pg_class'::regclass AND o.objid IS NOT NULL))
-           AND (NOT r.rolsuper OR o.objid IS NOT NULL
+           AND (m.schema = 'public'::regnamespace OR (m.classid = 'pg_class'::regclass AND o.compared))
+           AND (NOT r.rolsuper OR o.compared
                 OR (m.kind = 'ROUTINE' AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = m.objid AND p.prosecdef)))
            AND NOT EXISTS (SELECT 1 FROM pg_depend d
                             WHERE d.classid = m.classid AND d.objid = m.objid AND d.objsubid = 0
                               AND (d.deptype IN ('e', 'i') OR (d.deptype = 'a' AND m.kind = 'SEQUENCE')))
            AND NOT (m.kind = 'ROUTINE' AND r.rolname = 'polaris_console_reader'
                     AND m.objid = to_regprocedure('public.console_read(text, integer, boolean)'))
+        UNION ALL
+        SELECT 'pg_trigger'::regclass, t.objid, 'TRIGGER', p.proowner, 'dropped'
+          FROM rules t JOIN pg_proc p ON p.oid = t.fn
+         WHERE NOT t.cloned AND (p.pronamespace <> 'public'::regnamespace OR p.proowner <> v_owner)
+    ), listed AS (
+        SELECT o.*, i.identity, i.identity !~ '[^A-Za-z0-9_.,()\[\] ]' AS plain, pg_get_userbyid(o.owner) AS role,
+               CASE o.how WHEN 'given' THEN format('ALTER %s %%s OWNER TO %s', o.kind,
+                                                   replace(quote_ident(pg_get_userbyid(v_owner)), '%', '%%'))
+                          WHEN 'aside' THEN format('ALTER %s %%s SET SCHEMA polaris_set_aside', o.kind)
+                          WHEN 'dropped' THEN 'DROP TRIGGER %s' END AS settled
+          FROM others o CROSS JOIN LATERAL pg_identify_object(o.classid, o.objid, 0) i
+         WHERE NOT (o.how = 'dropped' AND EXISTS (SELECT 1 FROM others f JOIN rules t ON t.fn = f.objid
+                                                   WHERE f.classid = 'pg_proc'::regclass AND t.objid = o.objid))
     )
-    SELECT string_agg(regexp_replace(format('%s %s (%s)', lower(kind), identity, owner), '[^ -~]', '?', 'g'), ', '
-                      ORDER BY kind, identity),
-           string_agg(CASE WHEN plain THEN format('ALTER %s %s %s;', kind, identity, settled)
+    SELECT string_agg(format('%s %s (%s)', lower(kind), regexp_replace(identity, '[^A-Za-z0-9_.,()\[\] ]', '?', 'g'),
+                             regexp_replace(role, '[^ -~]', '?', 'g')), ', ' ORDER BY kind, identity),
+           string_agg(CASE WHEN plain THEN format(settled, identity) || ';'
                            ELSE format('DO $do$ BEGIN EXECUTE (SELECT pg_catalog.format(%L, o.identity) FROM '
-                                       'pg_catalog.pg_identify_object(%s, %s, 0) o); END $do$;',
-                                       format('ALTER %s %%s %s', kind, replace(settled, '%', '%%')), classid, objid) END, ' '
-                      ORDER BY kind, identity),
-           bool_or(NOT given)
-      INTO v_others, v_moves, v_aside
-      FROM (SELECT *, CASE WHEN given THEN format('OWNER TO %I', pg_get_userbyid(v_owner))
-                           ELSE 'SET SCHEMA polaris_set_aside' END AS settled FROM others) o;
+                                       'pg_catalog.pg_identify_object(%s, %s, 0) o); END $do$;', settled, classid, objid) END,
+                      ' ' ORDER BY kind, identity) FILTER (WHERE how <> 'written'),
+           string_agg(quote_literal(CASE WHEN plain THEN identity ELSE objid::text END), ', ' ORDER BY identity)
+                      FILTER (WHERE how = 'written'),
+           bool_or(how = 'aside')
+      INTO v_others, v_moves, v_rules, v_aside
+      FROM listed;
+    IF v_rules IS NOT NULL THEN
+        v_moves := concat_ws(' ', v_moves, replace(replace(regexp_replace($settle$
+            DO $do$ DECLARE f regprocedure; BEGIN
+              SET LOCAL search_path TO pg_catalog, pg_temp;
+              FOREACH f IN ARRAY ARRAY[<rules>]::regprocedure[] LOOP
+                RAISE LOG 'the text of % until it was given to its owner: %', f, pg_get_functiondef(f);
+                EXECUTE format('ALTER FUNCTION %s OWNER TO %I', f, <owner>);
+                EXECUTE format('CREATE OR REPLACE FUNCTION %s RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER
+                                SET search_path = pg_catalog, pg_temp SET polaris.rule_unwritten = yes AS %L', f,
+                  'BEGIN IF NOT pg_has_role(session_user, (SELECT relowner FROM pg_class WHERE oid = TG_RELID), ''MEMBER'')
+                    THEN RAISE EXCEPTION ''a rule of % waits for scripts/polaris-migrate.sh --up and --sync-objects'',
+                    TG_TABLE_NAME; END IF;
+                    IF TG_OP = ''DELETE'' THEN RETURN OLD; END IF; RETURN NEW; END');
+                EXECUTE (SELECT format('REVOKE ALL ON FUNCTION %s FROM PUBLIC%s CASCADE', f, string_agg(', ' || g.role, ''))
+                           FROM (SELECT DISTINCT a.grantee::regrole AS role FROM pg_proc p, aclexplode(p.proacl) a
+                                  WHERE p.oid = f AND a.grantee NOT IN (0, p.proowner)) g);
+              END LOOP;
+            END $do$;$settle$, '\s+', ' ', 'g'),
+            '<rules>', v_rules), '<owner>', quote_literal(pg_get_userbyid(v_owner))));
+    END IF;
     IF v_others IS NOT NULL THEN
-        RAISE EXCEPTION 'every object in the schema public belongs to the owner of its tables, %; these do not: %',
-            pg_get_userbyid(v_owner), v_others
+        RAISE EXCEPTION 'every object in the schema public belongs to the owner of its tables, %, and so does every function '
+                        'their triggers call; these do not: %', pg_get_userbyid(v_owner), v_others
             USING ERRCODE = 'object_not_in_prerequisite_state',
                   HINT = format('As a superuser, in this database: %s%s Then run this again.',
-                                CASE WHEN v_aside THEN 'CREATE SCHEMA IF NOT EXISTS polaris_set_aside; ' END, v_moves);
+                                CASE WHEN v_aside THEN 'CREATE SCHEMA IF NOT EXISTS polaris_set_aside; ' END, trim(v_moves));
+    END IF;
+    WITH fns(oid) AS (
+        SELECT p.oid FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+         WHERE p.proowner <> v_owner AND NOT r.rolsuper
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+    ), made(classid, objid) AS (
+        SELECT 'pg_proc'::regclass::oid, oid FROM fns
+        UNION ALL
+        SELECT 'pg_operator'::regclass, o.oid FROM pg_operator o WHERE o.oprcode IN (SELECT oid FROM fns)
+    ), held AS MATERIALIZED (
+        SELECT DISTINCT CASE d.classid WHEN 'pg_rewrite'::regclass THEN 'pg_class'::regclass::oid ELSE d.classid END AS classid,
+                        CASE d.classid WHEN 'pg_rewrite'::regclass THEN c.oid ELSE d.objid END AS objid
+          FROM pg_depend d JOIN made m ON m.classid = d.refclassid AND m.objid = d.refobjid
+          JOIN pg_class c ON (c.relowner = v_owner OR (c.relnamespace = 'public'::regnamespace
+                                                       AND c.relowner IN (SELECT oid FROM pg_roles WHERE rolsuper)))
+                         AND c.oid = CASE d.classid
+               WHEN 'pg_class'::regclass THEN (SELECT oid FROM pg_class WHERE oid = d.objid AND NOT (relkind = 'i' AND relispartition))
+               WHEN 'pg_constraint'::regclass THEN (SELECT conrelid FROM pg_constraint WHERE oid = d.objid AND conislocal)
+               WHEN 'pg_attrdef'::regclass THEN (SELECT adrelid FROM pg_attrdef WHERE oid = d.objid)
+               WHEN 'pg_policy'::regclass THEN (SELECT polrelid FROM pg_policy WHERE oid = d.objid)
+               WHEN 'pg_trigger'::regclass THEN (SELECT tgrelid FROM pg_trigger WHERE oid = d.objid AND tgparentid = 0)
+               WHEN 'pg_rewrite'::regclass THEN (SELECT ev_class FROM pg_rewrite WHERE oid = d.objid) END
+    )
+    SELECT string_agg(format('%s %s', i.type, regexp_replace(i.identity, '[^A-Za-z0-9_.,()\[\] ]', '?', 'g')), ', '
+                      ORDER BY i.type, i.identity)
+      INTO v_held
+      FROM held CROSS JOIN LATERAL pg_identify_object(classid, objid, 0) i;
+    IF v_held IS NOT NULL THEN
+        RAISE EXCEPTION 'nothing of the owner''s calls a function or an operator another role made; these do: %', v_held
+            USING ERRCODE = 'object_not_in_prerequisite_state',
+                  HINT = 'As its owner, make each again from its text in the release this database was last deployed from, as '
+                         'docs/operator/OPERATIONS.md says under "One owner". Then run this again.';
     END IF;
     PERFORM set_config('search_path', v_path, true);
 END$$;
 -- LOOK: end
 
 -- ---------------------------------------------------------------------------------------------
--- 1. The trigger functions, and the routine a recorder calls, as 06_triggers.sql and 12_v7_constraints.sql
--- define them.
+-- 1. The trigger functions, and the routines they call, as 05_procedures.sql and 06_triggers.sql define them.
 -- ---------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_token_state_machine()
 RETURNS TRIGGER
@@ -1912,16 +1986,81 @@ AS $$
     SELECT now() - make_interval(days => retention_days_for(p_table_class, p_jurisdiction));
 $$;
 
--- ---------------------------------------------------------------------------------------------
--- 2. The trigger functions whose body stays as it was.
--- ---------------------------------------------------------------------------------------------
-ALTER FUNCTION enforce_epoch_immutability() SET search_path = public, pg_temp;
-ALTER FUNCTION enforce_token_has_active_signature() SET search_path = public, pg_temp;
-ALTER FUNCTION reject_checkpoint_modification() SET search_path = public, pg_temp;
-ALTER FUNCTION reject_schema_version_modification() SET search_path = public, pg_temp;
+CREATE OR REPLACE FUNCTION enforce_epoch_immutability()
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION
+            'DELETE on TokenStateEpoch is forbidden (audit-of-record for ZK epoch)'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    -- All fields immutable after closure.
+    RAISE EXCEPTION
+        'TokenStateEpoch is fully append-only after closure (audit-of-record for SNARK)'
+        USING ERRCODE = 'insufficient_privilege';
+END$$;
+
+CREATE OR REPLACE FUNCTION enforce_token_has_active_signature()
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_token_id INTEGER;
+    n_active   INTEGER;
+BEGIN
+    v_token_id := COALESCE(NEW.token_id, OLD.token_id);
+
+    SELECT count(*) INTO n_active
+    FROM TokenSignature
+    WHERE token_id = v_token_id
+      AND deprecation_date IS NULL;
+
+    IF n_active = 0 THEN
+        RAISE EXCEPTION 'Token % has zero active signatures', v_token_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN COALESCE(NEW, OLD);
+END$$;
+
+CREATE OR REPLACE FUNCTION reject_checkpoint_modification()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    -- No carve-out. Checkpoints are the audit-of-record for the carve-out
+    -- itself; if checkpoints could be deleted, the chain would not be
+    -- self-consistent. G30 (v8.87) enforces this structurally.
+    RAISE EXCEPTION
+        '% on LifecycleArchiveCheckpoint is forbidden: '
+        'the checkpoint chain is the audit-of-record for archive purges and must remain whole.',
+        TG_OP
+        USING ERRCODE = 'insufficient_privilege';
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION reject_schema_version_modification()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    -- No carve-out. Migration audit trail must be complete.
+    RAISE EXCEPTION
+        '% on schema_version is forbidden: '
+        'this table is the audit-of-record for schema migrations '
+        '(v8.95); rows accumulate forever, revert events '
+        'append rather than mutate.',
+        TG_OP
+        USING ERRCODE = 'insufficient_privilege';
+END;
+$$;
 
 -- ---------------------------------------------------------------------------------------------
--- 3. The partition routines, as 01_schema.sql defines them.
+-- 2. The partition routines, as 01_schema.sql defines them.
 -- ---------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION polaris_lock_event_partitions()
 RETURNS INTEGER
@@ -1991,7 +2130,7 @@ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------------------------------------
--- 4. The privileges, as 09_grants.sql leaves them.
+-- 3. The privileges, as 09_grants.sql leaves them.
 -- ---------------------------------------------------------------------------------------------
 DO $$
 DECLARE

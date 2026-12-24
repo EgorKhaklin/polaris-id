@@ -73,39 +73,5 @@ COMMENT ON TABLE schema_version IS
     'Append-only. Each row records a single event (applied or reverted) '
     'with SHA-256 of the file that ran. An audit-of-record instance.';
 
--- Append-only trigger.
--- Uses the same `reject_audit_modification()` function declared in
--- 06_triggers.sql — that function gained the GUC-keyed DELETE
--- carve-out in v8.87, but schema_version does NOT participate in
--- the archive-purge cycle, so the carve-out is operationally
--- irrelevant here.
---
--- We use a dedicated function to be explicit that schema_version is
--- strictly append-only at full strictness (no carve-out at all),
--- same shape as v8.87's reject_checkpoint_modification.
-CREATE OR REPLACE FUNCTION reject_schema_version_modification()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SET search_path = public, pg_temp
-AS $$
-BEGIN
-    -- No carve-out. Migration audit trail must be complete.
-    RAISE EXCEPTION
-        '% on schema_version is forbidden: '
-        'this table is the audit-of-record for schema migrations '
-        '(v8.95); rows accumulate forever, revert events '
-        'append rather than mutate.',
-        TG_OP
-        USING ERRCODE = 'insufficient_privilege';
-END;
-$$;
-
-DROP TRIGGER IF EXISTS trg_schema_version_append_only ON schema_version;
-CREATE TRIGGER trg_schema_version_append_only
-    BEFORE UPDATE OR DELETE ON schema_version
-    FOR EACH ROW
-    EXECUTE FUNCTION reject_schema_version_modification();
-
-COMMENT ON FUNCTION reject_schema_version_modification IS
-    'Strict append-only enforcement for schema_version. G32 (v8.95): '
-    'the migration audit-of-record cannot lose entries. No carve-out.';
+-- Append-only: trg_schema_version_append_only and its function are in 06_triggers.sql with the other
+-- rules, where every deploy writes them again.
