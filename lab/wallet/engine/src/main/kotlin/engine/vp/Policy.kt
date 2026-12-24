@@ -16,8 +16,6 @@ data class Policy(
     val strictVerifierRules: Boolean = false,
     /** On, response_uri's host must be a DNS name in the verifier's certificate. */
     val responseHostRule: Boolean = false,
-    /** Hosts the address rule admits, by exact name. Empty outside a lab run. */
-    val labLocalHosts: Set<String> = emptySet(),
 )
 
 /** Every limit on what a verifier can make the engine read, in one place. */

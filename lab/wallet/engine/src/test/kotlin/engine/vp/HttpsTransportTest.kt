@@ -84,12 +84,10 @@ class HttpsTransportTest {
         SSLContext.getInstance("TLS").apply { init(null, managers, null) }.socketFactory
     }
 
-    private val lab = Policy(labLocalHosts = setOf(host))
-
     private fun transport(
-        policy: Policy = lab, sockets: SSLSocketFactory = trusting, limit: Long = 8_000,
+        limit: Long = 8_000,
         resolve: (String) -> List<InetAddress> = { listOf(loopback) },
-    ) = HttpsTransport(policy, sockets, limit, resolve)
+    ) = HttpsTransport(trusting, limit, { it == loopback }, resolve)
 
     private fun get(url: String) = HttpRequest("GET", url, listOf("Host" to host, "Connection" to "close"), ByteArray(0))
     private fun fetch(server: Server, transport: Transport = transport()) = transport.fetch(get(server.url))
@@ -114,26 +112,24 @@ class HttpsTransportTest {
         )
     }
 
-    // Twin theNamedHostIsAdmitted. M-addr-off, and M-address-first: only the first address is judged.
+    // Twin anAdmittedAddressIsReached. M-addr-off, and M-address-first: only the first address is judged.
     @Test
     fun loopbackIsRefused() {
         val server = answering(ok)
         val public = InetAddress.getByName("9.9.9.9")
         for (addresses in listOf(listOf(loopback), listOf(public, loopback))) {
-            val transport = transport(Policy()) { addresses }
+            val transport = HttpsTransport(trusting) { addresses }
             assertEquals("fetch_address", code { fetch(server, transport) })
             // ru-resolves-private: response_uri names a host that resolves to a private address.
             assertEquals("send_address", code { transport.post(get(server.url), "") })
         }
-        assertEquals("fetch_address", code { fetch(server, transport(Policy(labLocalHosts = setOf("other.test.example")))) })
-        assertEquals("fetch_address", code { fetch(server, transport(Policy(labLocalHosts = setOf("test.example")))) })
         assertEquals(emptyList<String>(), server.requests)
     }
 
     @Test
-    fun theNamedHostIsAdmitted() = assertEquals(200, fetch(answering(ok)).status)
+    fun anAdmittedAddressIsReached() = assertEquals(200, fetch(answering(ok)).status)
 
-    // Twin theNamedHostIsAdmitted. M-hostname-off: the certificate's name is not compared.
+    // Twin anAdmittedAddressIsReached. M-hostname-off: the certificate's name is not compared.
     @Test
     fun aCertificateForAnotherName() {
         val server = Server("other.test.example") { it.write(ok.encodeToByteArray()) }
@@ -142,11 +138,11 @@ class HttpsTransportTest {
         assertEquals(emptyList<String>(), server.requests)
     }
 
-    // Twin theNamedHostIsAdmitted. Mutant: a trust manager that accepts every chain.
+    // Twin anAdmittedAddressIsReached. Mutant: a trust manager that accepts every chain.
     @Test
     fun aCertificateUnderAnUnknownRoot() {
         val server = answering(ok)
-        val byDefault = HttpsTransport(lab) { listOf(loopback) }
+        val byDefault = HttpsTransport(admits = { it == loopback }) { listOf(loopback) }
         assertEquals("fetch_tls", code { fetch(server, byDefault) })
         assertEquals(emptyList<String>(), server.requests)
     }

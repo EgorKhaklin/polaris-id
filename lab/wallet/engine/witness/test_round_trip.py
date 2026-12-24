@@ -72,6 +72,8 @@ def certificate(cn, key, issuer_cn, issuer_key, *extensions):
                .add_extension(x509.KeyUsage(digital_signature=not ca, key_cert_sign=ca, crl_sign=ca, **usage), critical=True))
     if ca:
         builder = builder.add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+    else:
+        builder = builder.add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), critical=False)
     for extension, critical in extensions:
         builder = builder.add_extension(extension, critical=critical)
     return builder.sign(issuer_key, hashes.SHA256())
@@ -99,8 +101,12 @@ REQUEST_LEAF = certificate("Verifier", REQUEST_KEY, "Request CA", REQUEST_CA)
 ISSUER_ANCHOR = certificate("Issuer CA", ISSUER_CA, "Issuer CA", ISSUER_CA)
 PID_SIGNER = certificate("PID Signer", ISSUER_KEY, "Issuer CA", ISSUER_CA, (
     x509.SubjectAlternativeName([x509.UniformResourceIdentifier(ISSUER)]), False))
-MDL_SIGNER = certificate("Document Signer", ISSUER_KEY, "Issuer CA", ISSUER_CA, (
-    x509.ExtendedKeyUsage([x509.ObjectIdentifier("1.0.18013.5.1.2")]), True))
+# The extensions ISO/IEC 18013-5 asks of a document signer. Nothing answers at the CRL's address.
+MDL_SIGNER = certificate(
+    "Document Signer", ISSUER_KEY, "Issuer CA", ISSUER_CA,
+    (x509.ExtendedKeyUsage([x509.ObjectIdentifier("1.0.18013.5.1.2")]), True),
+    (x509.IssuerAlternativeName([x509.UniformResourceIdentifier(ISSUER)]), False),
+    (x509.CRLDistributionPoints([x509.DistributionPoint([x509.UniformResourceIdentifier(ISSUER + "/crl")], None, None, None)]), False))
 
 
 def der(cert):
@@ -109,22 +115,22 @@ def der(cert):
 
 # ----------------------------------------------------------------------- the two credentials
 
-def issue_sd_jwt(holder):
+def issue_sd_jwt(holder, key=ISSUER_KEY, signer=PID_SIGNER):
     """Three disclosures, one of an object, and one claim the credential always shows."""
     disclosures = [b64(json.dumps(["salt%d" % i, *claim]).encode()) for i, claim in enumerate((
         ("given_name", "Erika"), ("family_name", "Mustermann"), ("address", {"locality": "K\u00f6ln", "country": "DE"})))]
-    header = {"alg": "ES256", "typ": "dc+sd-jwt", "x5c": [base64.b64encode(der(PID_SIGNER)).decode()]}
+    header = {"alg": "ES256", "typ": "dc+sd-jwt", "x5c": [base64.b64encode(der(signer)).decode()]}
     payload = {"iss": ISSUER, "vct": PID, "iat": int(NOW.timestamp()), "issuing_country": "DE", "_sd_alg": "sha-256",
                "_sd": [b64(hashlib.sha256(d.encode()).digest()) for d in disclosures], "cnf": {"jwk": holder}}
     signed = b64(json.dumps(header).encode()) + "." + b64(json.dumps(payload).encode())
-    return "~".join([signed + "." + b64(es256(ISSUER_KEY, signed.encode())), *disclosures, ""])
+    return "~".join([signed + "." + b64(es256(key, signed.encode())), *disclosures, ""])
 
 
 ELEMENTS = {"family_name": "Mustermann", "birth_date": cbor.Tagged(1004, "1971-09-01"), "age_over_21": True,
             "portrait": bytes(range(250, 256)), "age_in_years": 55}
 
 
-def issue_mdoc(holder):
+def issue_mdoc(holder, key=ISSUER_KEY, signer=MDL_SIGNER):
     """An mDL with ELEMENTS, base64url."""
     items = [cbor.tag24(cbor.encode({"digestID": i, "random": os.urandom(32), "elementIdentifier": element, "elementValue": value}))
              for i, (element, value) in enumerate(ELEMENTS.items())]
@@ -137,8 +143,8 @@ def issue_mdoc(holder):
         "deviceKeyInfo": {"deviceKey": {1: 2, -1: 1, -2: unb64(holder["x"]), -3: unb64(holder["y"])}},
         "validityInfo": {"signed": moment(-1), "validFrom": moment(-1), "validUntil": moment(20)}})
     protected, payload = cbor.encode({1: -7}), cbor.tag24(mso).raw
-    signature = es256(ISSUER_KEY, cbor.encode(["Signature1", protected, b"", payload]))
-    return b64(cbor.encode({"nameSpaces": {MDL_NS: items}, "issuerAuth": [protected, {33: der(MDL_SIGNER)}, payload, signature]}))
+    signature = es256(key, cbor.encode(["Signature1", protected, b"", payload]))
+    return b64(cbor.encode({"nameSpaces": {MDL_NS: items}, "issuerAuth": [protected, {33: der(signer)}, payload, signature]}))
 
 
 # ----------------------------------------------------------------------- the witness

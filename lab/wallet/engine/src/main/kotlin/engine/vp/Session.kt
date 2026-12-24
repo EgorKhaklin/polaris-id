@@ -169,7 +169,7 @@ class Session(
             val emit = { event: JsonObject -> print(event.toString()) }
             val nextOp = { readLine(input)?.let(::parseOp) }
             val transport = when (options["--transport"] ?: "https") {
-                "https" -> HttpsTransport(policy)
+                "https" -> HttpsTransport()
                 "stdio" -> StdioTransport(nextOp, emit)
                 else -> return usage()
             }
