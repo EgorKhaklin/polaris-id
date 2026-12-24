@@ -224,7 +224,9 @@ jobs:
         run: |
           mkdir -p $POLARIS_STATE_DIR
           cd polaris_sql
-          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql
+          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql > /tmp/load.log 2>&1 \
+            || { echo "::error::the schema loader failed"; tail -30 /tmp/load.log; exit 1; }
+          python3 ../scripts/polaris_sql_self_tests.py /tmp/load.log
 
       - name: Apply migrations
         run: |
@@ -823,7 +825,9 @@ jobs:
         run: |
           mkdir -p $POLARIS_STATE_DIR
           cd polaris_sql
-          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql
+          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql > /tmp/load.log 2>&1 \
+            || { echo "::error::the schema loader failed"; tail -30 /tmp/load.log; exit 1; }
+          python3 ../scripts/polaris_sql_self_tests.py /tmp/load.log
 
       - name: Apply migrations
         run: |
@@ -1041,7 +1045,9 @@ jobs:
         run: |
           mkdir -p $POLARIS_STATE_DIR
           cd polaris_sql
-          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql
+          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql > /tmp/load.log 2>&1 \
+            || { echo "::error::the schema loader failed"; tail -30 /tmp/load.log; exit 1; }
+          python3 ../scripts/polaris_sql_self_tests.py /tmp/load.log
 
       - name: Apply migrations
         run: |
@@ -1225,7 +1231,9 @@ jobs:
         run: |
           mkdir -p $POLARIS_STATE_DIR
           cd polaris_sql
-          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql
+          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql > /tmp/load.log 2>&1 \
+            || { echo "::error::the schema loader failed"; tail -30 /tmp/load.log; exit 1; }
+          python3 ../scripts/polaris_sql_self_tests.py /tmp/load.log
 
       - name: Apply migrations
         run: |
@@ -1373,7 +1381,9 @@ jobs:
         run: |
           mkdir -p $POLARIS_STATE_DIR
           cd polaris_sql
-          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql
+          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql > /tmp/load.log 2>&1 \
+            || { echo "::error::the schema loader failed"; tail -30 /tmp/load.log; exit 1; }
+          python3 ../scripts/polaris_sql_self_tests.py /tmp/load.log
 
       - name: Apply migrations
         run: |
@@ -1562,7 +1572,9 @@ jobs:
         run: |
           mkdir -p $POLARIS_STATE_DIR
           cd polaris_sql
-          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql
+          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql > /tmp/load.log 2>&1 \
+            || { echo "::error::the schema loader failed"; tail -30 /tmp/load.log; exit 1; }
+          python3 ../scripts/polaris_sql_self_tests.py /tmp/load.log
 
       - name: Apply migrations
         run: |
@@ -1690,7 +1702,9 @@ jobs:
         run: |
           mkdir -p $POLARIS_STATE_DIR
           cd polaris_sql
-          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql
+          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql > /tmp/load.log 2>&1 \
+            || { echo "::error::the schema loader failed"; tail -30 /tmp/load.log; exit 1; }
+          python3 ../scripts/polaris_sql_self_tests.py /tmp/load.log
 
       - name: Apply migrations
         run: |
@@ -1856,7 +1870,9 @@ jobs:
         run: |
           mkdir -p $POLARIS_STATE_DIR
           cd polaris_sql
-          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql
+          psql -h localhost -U postgres -d polaris_test -v ON_ERROR_STOP=1 -f 00_load_all.sql > /tmp/load.log 2>&1 \
+            || { echo "::error::the schema loader failed"; tail -30 /tmp/load.log; exit 1; }
+          python3 ../scripts/polaris_sql_self_tests.py /tmp/load.log
 
       - name: Apply migrations
         run: |

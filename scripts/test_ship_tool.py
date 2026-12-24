@@ -10,10 +10,15 @@ expensive failure is the third one it used to give by accident, which is a confi
 These are unit tests over the pure classifier, so a new signature is verified against the log
 line it was written for rather than by pushing and waiting twenty minutes to find out.
 """
+import contextlib
 import importlib.util
 import io
 import os
+import re
+import sys
+import tempfile
 import unittest
+from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -31,6 +36,10 @@ def setUpModule():
 
 def tearDownModule():
     os.environ.update(_HOOK_GIT_ENV)
+
+
+sys.path.insert(0, _HERE)
+import polaris_sql_self_tests  # noqa: E402  (after the path line)
 
 
 def _load():
@@ -2200,6 +2209,89 @@ class AHookIndexIsLeftAlone(unittest.TestCase):
             after = f.read()
         self.assertEqual(after, before, "a scratch repository wrote into the index of the commit being made")
         self.assertEqual(r.returncode, 0, "the suites failed under a hook's environment:\n" + r.stderr[-3000:])
+
+
+class SqlSelfTestsAreRead(unittest.TestCase):
+    """The load goes on after a failed SQL self-test, so what the tests said has to be read
+    (scripts/polaris_sql_self_tests.py). Until 2026-12-23 nothing did: a fresh load printed two
+    failures and the job was green."""
+
+    reader = polaris_sql_self_tests
+
+    #: The end of 08_tests.sql in the load that prompted this, verbatim: psql echoes the statement too.
+    LOAD = """Failures (if any):
+SELECT test_id, description, detail
+FROM _test_results
+WHERE outcome = 'FAIL';
+ test_id |                    description                     |    detail     
+---------+----------------------------------------------------+---------------
+       2 | A.2: 76 rows total                                 | found 77 rows
+      64 | P.1: seed produced six AgencyTrustAttestation rows | count=8
+(2 rows)
+
+SELECT format(
+    'Total: %s tests, %s passed, %s failed',
+               summary                
+--------------------------------------
+ Total: 91 tests, 89 passed, 2 failed
+(1 row)
+        RAISE NOTICE 'TEST V7-1 FAIL: cross-individual succession was accepted (C-NEW-1 broken)';
+psql:12_v7_constraints.sql:233: NOTICE:  TEST V7-1 PASS: cross-individual succession rejected (C-NEW-1)
+"""
+    GOOD = LOAD.replace("89 passed, 2 failed", "91 passed, 0 failed")
+
+    def test_a_load_without_a_failure_passes_with_its_number(self):
+        self.assertEqual(self.reader.sql_self_tests(self.GOOD), (True, "91 tests, 91 passed, 0 failed"))
+
+    def test_a_failure_is_red_and_named(self):
+        passed, said = self.reader.sql_self_tests(self.LOAD)
+        self.assertFalse(passed)
+        self.assertIn("89 passed, 2 failed", said)
+        self.assertIn("found 77 rows", said)
+        self.assertIn("P.1: seed produced six", said)
+
+    def test_a_missing_or_second_or_empty_summary_is_red(self):
+        line = " Total: 91 tests, 91 passed, 0 failed\n"
+        self.assertIn(line, self.GOOD)
+        for text in (self.GOOD.replace(line, ""), self.GOOD + line, "",
+                     self.GOOD.replace(line, " Total: 0 tests, 0 passed, 0 failed\n"),
+                     self.GOOD.replace(line, " Total: 91 tests, 90 passed, 0 failed\n")):
+            self.assertFalse(self.reader.sql_self_tests(text)[0])
+
+    def test_a_later_file_that_says_fail_is_red(self):
+        passed, said = self.reader.sql_self_tests(self.GOOD.replace("NOTICE:  TEST V7-1 PASS", "NOTICE:  TEST V7-1 FAIL"))
+        self.assertFalse(passed)
+        self.assertIn("TEST V7-1 FAIL", said)
+
+    def test_the_local_gate_refuses_such_a_database(self):
+        done = ship.subprocess.CompletedProcess
+        with mock.patch.object(ship.subprocess, "run", return_value=done([], 0, "", "")), \
+                mock.patch.object(ship.glob, "glob", return_value=[]):
+            with mock.patch.object(ship, "_psql", return_value=done([], 0, self.GOOD, "")):
+                ship.make_db("polaris_x", {})
+            with mock.patch.object(ship, "_psql", return_value=done([], 0, self.LOAD, "")):
+                with self.assertRaises(SystemExit) as refused:
+                    ship.make_db("polaris_x", {})
+        self.assertIn("found 77 rows", str(refused.exception))
+
+    def test_every_job_that_loads_the_schema_for_a_suite_reads_them(self):
+        with open(os.path.join(ship.ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
+            steps = re.split(r"\n      - name: ", fh.read())
+        loads = [step for step in steps if step.startswith("Load Polaris schema\n")]
+        self.assertGreater(len(loads), 1)
+        for load in loads:
+            self.assertIn("-f 00_load_all.sql > /tmp/load.log 2>&1", load)
+            self.assertIn("python3 ../scripts/polaris_sql_self_tests.py /tmp/load.log", load.rstrip().splitlines()[-1])
+
+    def test_the_command_exits_by_what_it_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            for text, code, word in ((self.GOOD, 0, "PASS: 91 tests"), (self.LOAD, 1, "FAILED: 91 tests"), ("", 1, "FAILED")):
+                path = os.path.join(d, "load.log")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(self.reader.main([path]), code)
+                self.assertIn(word, out.getvalue())
 
 
 if __name__ == "__main__":

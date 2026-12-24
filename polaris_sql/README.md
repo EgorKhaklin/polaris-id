@@ -8,7 +8,7 @@ Ubuntu 24.04 and macOS 15; compatible with PostgreSQL 14 or later.
 |------|-------|
 | Tables | **60 tables** (the 47th and 48th, PopulationCount and PopulationCountDelta, 2026-10-01; the 49th to 51st, EnrollmentCurrent, EnrollmentCount and EnrollmentCountDelta, 2026-10-02; the 52nd to 57th, the six activity rollups the Atlas reads, 2026-10-02; the 58th, ChainAnchor, 2026-10-04; the 59th, BackupEvent, 2026-10-07; the 60th, RestoreRecord, 2026-10-07; a migrated deployment holds 67, with the `schema_version` registry, the three migration-added tables, and the three Athena curated tables) |
 | Stored procedures and functions | **34 stored procedures and functions** (with the two wallet-copy functions, 2026-09-28, the holder key register's writer, 2026-10-01, the population counts' fold and recount, 2026-10-01, the enrolment counts' fold and rebuild, 2026-10-02, the activity rollups' fold and recount, 2026-10-02, the replica's caught-up probe, 2026-10-08, and the SQL console's reader, 2026-10-21) in `05_procedures.sql` |
-| Self-tests | `08_tests.sql` reports 91 checks, all PASS on a fresh load (v1.0.0-rc.62) |
+| Self-tests | `08_tests.sql` reports 91 checks, all PASS on a fresh load (2026-12-23); CI fails on any other result |
 | Substrate manifest | 27 rows in `SystemDependency` |
 
 The schema is in BCNF (§6.5 of the report), with foreign keys and `CHECK`
@@ -181,7 +181,7 @@ functions return non-trivial clusters.
 
 ## Tests
 
-`08_tests.sql` prints PASS or FAIL per check (91 checks at v1.0.0-rc.62): schema integrity, CHECK
+`08_tests.sql` runs once, inside the load, and prints PASS or FAIL per check (91 checks, 2026-12-23): schema integrity, CHECK
 constraints, disclosure consistency, foreign keys, the one-ACTIVE index, the state machine,
 append-only audit, the use-case procedures, the relational-algebra queries and the ActiveTokens view.
 
