@@ -231,6 +231,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - README.md, ROADMAP.md, docs/RELEASING.md, the scoreboard, the package README and site/llms.txt said OID4VCgo's CI has run `polaris-oid4vp` daily since 2026-10-11; they now say since 2026-10-11, now every day, the sentence its run history supports.
 - docs/reference/WIRE-SPEC.md (3.13) and docs/reference/API.md give the formula of the ID token's `sub`: `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`, stable for one credential at one relying party and a different value at another.
 - docs/operator/OPERATIONS.md's trigger check reads `pg_trigger` and shows whether each trigger is on; docs/operator/SECRETS.md reads Caddy's logs from the container's output; docs/reference/API.md says which routes need a session and which are versioned; docs/reference/PQC-POSTURE.md names NIST IR 8547 as final; docs/reference/NIST-800-63-MAPPING.md reads the IAL3 session against SP 800-63A-4.
+- The accessibility drill (`scripts/polaris-accessibility-drill.sh`) audits the signed-out pages before signing in and the console's pages after, each in the dark and the light theme, counts a page only when it answers 200 at its own address, and fails when a GET route is neither audited nor named as not audited.
 
 ### Added
 

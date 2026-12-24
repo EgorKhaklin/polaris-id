@@ -18916,7 +18916,32 @@ def test_accessibility_check_discriminates(tmp_path):
              + "".join('    ("/p%d", "page %d"),\n' % (i, i) for i in range(10))
              + '    ("/login", "login"),\n    ("/atlas", "atlas"),\n]\n'
              '\ntotals = {"critical": 0, "serious": 0}\n'
-             '_row("the engine is new enough to HAVE the WCAG 2.2 rules", True, True)\n')
+             '_row("the engine is new enough to HAVE the WCAG 2.2 rules", True, True)\n'
+             'SIGNED_OUT = ("/", "/login")\n'
+             'THEMES = ("dark", "light")\n'
+             'NOT_AUDITED = {"/metrics": "not a page"}\n'
+             'ROUTES_HELPER = "rules = app.url_map.iter_rules()"\n'
+             'def _routes(paths):\n    return {}\n'
+             'def _sign_in(page):\n    page.fill("input", "x")\n'
+             'def _audit_pages(page, surfaces, axe, findings, failed):\n'
+             '    for path, label in surfaces:\n'
+             '      for theme in THEMES:\n'
+             '        if response is None or response.status != 200 or final != expected:\n'
+             '            failed.append(path)\n'
+             '            continue\n'
+             '        findings[(path, theme)] = []\n'
+             'def main():\n'
+             '    served = _routes([p for p, _ in SURFACES])\n'
+             '    unlisted = sorted(set(rules) - set(matched.values()) - set(NOT_AUDITED))\n'
+             '    _row("routes", unlisted, [])\n'
+             '    signed_out = [s for s in SURFACES if s[0] in SIGNED_OUT]\n'
+             '    _audit_pages(page, signed_out, axe, findings, failed)\n'
+             '    _sign_in(page)\n'
+             '    signed_in = [s for s in SURFACES if s[0] not in SIGNED_OUT]\n'
+             '    _audit_pages(page, signed_in, axe, findings, failed)\n'
+             '    wanted = len(SURFACES) * len(THEMES)\n'
+             '    _row("all audited", wanted > 0 and len(findings) == wanted, True)\n'
+             '    _row("answered", failed, [])\n')
     RUNNER = ('AXE_VERSION="${POLARIS_AXE_VERSION:-4.13.0}"\n'
               'npm install --no-save --silent "axe-core@${AXE_VERSION}"\n')
     DOC = ("A green run is a floor, not conformance.\n"
@@ -18981,6 +19006,40 @@ def test_accessibility_check_discriminates(tmp_path):
         write({'scripts/polaris-accessibility-drill.py': DRILL.replace(page, '("/other"')})
         assert checks.check_accessibility(tmp_path)[0].level == "FAIL", \
             f"the list must include {page}"
+
+    # WHAT THE DRILL SAYS IT AUDITS. Each of these printed a clean run for pages nobody saw.
+    before = "    _audit_pages(page, signed_out, axe, findings, failed)\n"
+    signing = "    _sign_in(page)\n"
+    for old, new, expected, how in (
+            (before + signing, signing + before, "BEFORE", "the sign-in audited after signing in"),
+            (before, "", "BEFORE", "the signed-out pages never audited"),
+            ('("/", "/login")', '("/",)', "BEFORE", "/login not among the signed-out pages"),
+            (signing, '    page.fill("u", "x")\n' + signing, "BEFORE", "signed in by hand first"),
+            (" or response.status != 200", "", "answers 200", "the status never looked at"),
+            (" or final != expected", "", "answers 200", "the final address never looked at"),
+            ("            continue\n", "", "answers 200", "a wrong page audited all the same"),
+            ('    _row("answered", failed, [])\n', "", "answers 200", "a wrong answer only noted"),
+            ("app.url_map.iter_rules()", "[]", "url_map", "the routes never read"),
+            (" - set(NOT_AUDITED)", " - set(rules)", "url_map", "no route can be unlisted"),
+            ('    _row("routes", unlisted, [])\n', "", "url_map", "an unlisted route only noted"),
+            ("if response is None or response.status != 200",
+             "# response.status != 200\n        if response is None", "answers 200",
+             "the judgment left in a comment"),
+            ("    _audit_pages(page, signed_in, axe, findings, failed)\n", "", "both themes",
+             "the console never audited"),
+            ("if s[0] not in SIGNED_OUT]\n", "if s[0] not in SIGNED_OUT][:1]\n", "both themes",
+             "the signed-in list cut to its first page"),
+            ('("dark", "light")', '("dark",)', "both themes", "one theme"),
+            ('("dark", "light")', '()', "both themes", "no theme"),
+            ("for theme in THEMES:", "for theme in THEMES[:1]:", "both themes", "one theme used"),
+            ("        findings[(path, theme)] = []\n", "        pass\n", "both themes",
+             "findings never kept"),
+            ('    _row("all audited", wanted > 0 and len(findings) == wanted, True)\n', "",
+             "both themes", "the number of audits only noted")):
+        assert DRILL.count(old) == 1, how
+        write({'scripts/polaris-accessibility-drill.py': DRILL.replace(old, new)})
+        finding = checks.check_accessibility(tmp_path)[0]
+        assert finding.level == "FAIL" and expected in finding.message, (how, finding.message)
 
     # THE DOCUMENT that lets a green run be quoted as conformance.
     for phrase in ("A green run is a floor, not conformance.",

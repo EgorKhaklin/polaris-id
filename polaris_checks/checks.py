@@ -25853,8 +25853,84 @@ def check_formal_specs(root: pathlib.Path) -> list[Finding]:
                "the model, whose MODELS bindings name the objects it models, in bounded explorations")
 
 
+def _a11y_drill_gap(source: str) -> str | None:
+    """What the accessibility drill no longer does of: the sign-in page before signing in, the
+    answer judged, the list compared with the routes, every listed page audited in both themes.
+    None when it does all four."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return "the drill does not parse, so it audits nothing"
+    top = {t.id: n.value for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign))
+           for t in (n.targets if isinstance(n, ast.Assign) else [n.target])
+           if isinstance(t, ast.Name) and n.value is not None}
+    funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    if not {"main", "_sign_in", "_audit_pages", "_routes"} <= set(funcs):
+        return "the drill must keep main, _sign_in, _audit_pages and _routes"
+    main = list(ast.walk(funcs["main"]))
+    assigned = {n.targets[0].id: ast.unparse(n.value) for n in main
+                if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
+    calls = [(n.lineno, ast.unparse(n)) for n in main if isinstance(n, ast.Call)]
+
+    sign_in = [line for line, code in calls if code.startswith("_sign_in(")]
+    signed_out = [line for line, code in calls
+                  if code.startswith("_audit_pages(page, signed_out,")]
+    fills = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute) and n.func.attr == "fill"]
+    inside = [n for n in ast.walk(funcs["_sign_in"]) if n in fills]
+    if ("'/login'" not in ast.unparse(top.get("SIGNED_OUT", ast.Constant(None)))
+            or assigned.get("signed_out") != "[s for s in SURFACES if s[0] in SIGNED_OUT]"
+            or len(sign_in) != 1 or not signed_out or min(signed_out) >= sign_in[0]
+            or len(inside) != len(fills)):
+        return ("/login must be audited BEFORE the drill signs in: after it, /login leads to the "
+                "Overview and the sign-in page is never seen")
+
+    judged = False
+    for node in ast.walk(funcs["_audit_pages"]):
+        if isinstance(node, ast.If) and isinstance(node.test, ast.BoolOp) \
+                and isinstance(node.test.op, ast.Or) and isinstance(node.body[-1], ast.Continue):
+            parts = {ast.unparse(v) for v in node.test.values}
+            judged = judged or {"response is None", "response.status != 200",
+                                "final != expected"} <= parts
+    if not judged or not any(c.startswith("_row(") and c.endswith(", failed, [])")
+                             for _, c in calls):
+        return ("a page must count only when it answers 200 at the address asked for, and any "
+                "other answer must fail the drill; a 404 page audits clean")
+
+    helper = top.get("ROUTES_HELPER")
+    reasons = top.get("NOT_AUDITED")
+    if (not isinstance(helper, ast.Constant) or "app.url_map.iter_rules()" not in str(helper.value)
+            or not isinstance(reasons, ast.Dict)
+            or assigned.get("unlisted")
+            != "sorted(set(rules) - set(matched.values()) - set(NOT_AUDITED))"
+            or not any(c.startswith("_row(") and c.endswith(", unlisted, [])") for _, c in calls)
+            or not any(c.startswith("_routes(") for _, c in calls)):
+        return ("the list must be compared with the routes the app serves (Flask's url_map), and "
+                "a route in neither SURFACES nor NOT_AUDITED must fail the drill")
+
+    themes = top.get("THEMES")
+    loops = {ast.unparse(n.iter) for n in ast.walk(funcs["_audit_pages"])
+             if isinstance(n, ast.For)}
+    kept = any(isinstance(t, ast.Subscript) and ast.unparse(t.value) == "findings"
+               for n in ast.walk(funcs["_audit_pages"]) if isinstance(n, ast.Assign)
+               for t in n.targets)
+    if (themes is None or ast.unparse(themes) != "('dark', 'light')"
+            or not {"surfaces", "THEMES"} <= loops or not kept
+            or assigned.get("signed_in") != "[s for s in SURFACES if s[0] not in SIGNED_OUT]"
+            or not any(line > sign_in[0] and code.startswith("_audit_pages(page, signed_in,")
+                       for line, code in calls)
+            or assigned.get("wanted") != "len(SURFACES) * len(THEMES)"
+            or not any(c.startswith("_row(")
+                       and c.endswith(", wanted > 0 and len(findings) == wanted, True)")
+                       for _, c in calls)):
+        return ("every listed page must be audited in both themes, and the drill must fail when "
+                "the audits it kept are fewer: a page nobody saw reports no violation")
+    return None
+
+
 def check_accessibility(root: pathlib.Path) -> list[Finding]:
-    """Every operator surface is audited, with an engine that has the rules it claims (P6.5).
+    """The signed-out pages and the console's listed pages are audited, in the dark and the light
+    theme, with an engine that has the rules it claims (P6.5).
 
     An identity system a person cannot operate is one that excludes them from identity. That
     is the exclusion a trusted referee exists to prevent at enrollment, at a different layer,
@@ -25871,7 +25947,13 @@ def check_accessibility(root: pathlib.Path) -> list[Finding]:
 
     AND A GREEN RUN IS NOT CONFORMANCE. A green run is a floor and not conformance, and the
     document has to say so in those words, with what conformance needs beyond it, because
-    "accessibility checks pass" is exactly the sentence that gets quoted as conformance."""
+    "accessibility checks pass" is exactly the sentence that gets quoted as conformance.
+
+    AND THE DRILL AUDITS WHAT IT SAYS. The sign-in page is audited before the drill signs in (after
+    it, /login leads to the Overview); a page counts only when it answers 200 at the address asked
+    for; the list is compared with the routes Flask serves; and the run fails unless every listed
+    page was audited in both themes. These four are read from the drill's syntax tree, so a comment
+    that names them does not satisfy them."""
     name = "accessibility"
     drill = _read(root, "scripts/polaris-accessibility-drill.py")
     if not drill:
@@ -25927,6 +26009,10 @@ def check_accessibility(root: pathlib.Path) -> list[Finding]:
         if needed not in surfaces:
             return _fail(name, why)
 
+    missing = _a11y_drill_gap(drill)
+    if missing:
+        return _fail(name, missing)
+
     doc = _read(root, "docs/design/accessibility.md")
     if not doc:
         return _fail(name, "the audit must be published (docs/design/accessibility.md)")
@@ -25955,11 +26041,15 @@ def check_accessibility(root: pathlib.Path) -> list[Finding]:
                          "%s claims %s. Automated checks passing is a floor; the claim would turn "
                          "a third of the criteria into an assertion about all of them" % (rel, claim))
     return _ok(name,
-               "every operator surface is audited in a real browser against a pinned, current "
+               "the signed-out pages and the console's listed pages are audited in a real "
+               "browser, in the dark and the light theme, against a pinned, current "
                "axe-core at the WCAG 2.0, 2.1 and 2.2 A and AA tags, with the drill asserting "
                "its own engine has the rules it claims; serious and critical violations fail "
                "and the moderate and minor ones are held to a ceiling rather than printed; the "
-               "surface list is explicit so a page cannot go unaudited; and the record says a "
+               "surface list is explicit and compared with the routes the app serves; the sign-in "
+               "page is audited before signing in, a page counts only when it answers 200 at "
+               "its own address, and the run fails unless every listed page was audited in both "
+               "themes; and the record says a "
                "green run is a floor rather than conformance, names how little automation "
                "covers, and leaves the outward claim unchanged")
 
