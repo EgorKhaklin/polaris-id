@@ -92,6 +92,11 @@ def free_port():
         return s.getsockname()[1]
 
 
+#: An ordinary account's file mode. Another suite of the same process may have left a stricter one,
+#: and a script that forgets its own would then pass.
+UMASK = 0o022
+
+
 class Computer:
     """A computer to start Polaris on: `has` names what is true of it (the stand-ins' files)."""
 
@@ -147,7 +152,7 @@ class Computer:
     def run(self, *words, stdin="", script="polaris.sh", **env):
         try:
             p = subprocess.run([BASH, str(self.tree / script), *words], input=stdin, env={**self.env, **env}, text=True,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, start_new_session=True)
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, start_new_session=True, umask=UMASK)
         except subprocess.TimeoutExpired:
             raise AssertionError("%s %s did not end" % (script, " ".join(words)))
         return p.returncode, p.stdout
@@ -156,7 +161,7 @@ class Computer:
         """What the script writes to a terminal, as it is written."""
         ours, theirs = pty.openpty()
         p = subprocess.Popen([BASH, str(self.tree / "polaris.sh"), *words], env={**self.env, **env}, stdout=theirs,
-                             stderr=theirs, stdin=subprocess.DEVNULL, start_new_session=True)
+                             stderr=theirs, stdin=subprocess.DEVNULL, start_new_session=True, umask=UMASK)
         os.close(theirs)
         out = b""
         while True:
@@ -427,7 +432,7 @@ def interrupted(script=SCRIPT):
     """An interrupted start ends the work it began."""
     with Computer(script, has=("running", "hang")) as c:
         p = subprocess.Popen([BASH, str(c.tree / "polaris.sh")], env=c.env, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True, start_new_session=True)
+                             stderr=subprocess.STDOUT, text=True, start_new_session=True, umask=UMASK)
         pid = None
         try:
             for _ in range(200):
