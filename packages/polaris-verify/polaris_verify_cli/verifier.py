@@ -988,9 +988,8 @@ def verify_stapled(pack, assertion, now=None, max_window_seconds=None, anchor_ke
         reasons.append("status is %s, not ACTIVE" % s["status"])
     if s.get("issuer_trusted") is False:
         reasons.append("status assertion issuer is not trusted")
-    # Trusted means both issuers' keys are among the anchors. `in (None, True)` read "no anchors
-    # given" as trusted before this change, so a pack and an ACTIVE assertion a stranger signed were
-    # accepted; the command line abstained on that verdict, the library did not.
+    # Trusted means both issuers' keys are among the anchors. None is "no anchors given", which is
+    # not trusted: the library abstains there, as the command line does.
     unevaluated = a.get("issuer_trusted") is None or s.get("issuer_trusted") is None
     if unevaluated and not signature_only:
         reasons.append(_NO_ISSUER_ANCHOR)
@@ -2227,8 +2226,7 @@ def verify_cross_authority_zk(proof_bundle, epoch_checkpoint, context_id, truste
     if misplaced is not None:
         return {**base, "reasons": [misplaced]}
     if trusted_anchors is None and not signature_only:
-        # Before this change the trust check below was skipped with no anchor given, so any authentic,
-        # fresh manifest named here attested the checkpoint's issuer.
+        # Without an anchor nothing here says whose manifest may attest the checkpoint's issuer.
         return {**base, "reasons": [_NO_TRUST_ANCHORS]}
     cp_key = _hex_text((epoch_checkpoint or {}).get("public_key_hex")) if isinstance(epoch_checkpoint, dict) else None
     if not isinstance(trusted_manifests, (list, tuple)):
@@ -3324,14 +3322,11 @@ def verify_signed_document(doc, now=None, trusted_anchors=None, document_bytes=N
     listed_by_trusted_publisher = trusted_anchors is not None and L["signer_key_status_per_trust_list"] == "active"
     # A trust anchor set names who may sign. The signer's own manifest says only that the key
     # was active in ITS OWN view, so the signer must be one of the anchors, or be listed active
-    # at the instant by a trust list one of them publishes. With no anchors that held by default
-    # before this change, so a stranger's signature with a trusted authority's timestamp was
-    # valid long-term.
+    # at the instant by a trust list one of them publishes. With no anchors neither holds.
     signer_trust_ok = v["signer_trusted"] is True or listed_by_trusted_publisher
     v["valid_long_term"] = decided is not None and signer_trust_ok
     if not v["valid_long_term"]:
-        # One list, joined once: the note read "failed: , signer not trusted" when only the trust
-        # gates failed, each clause carrying its own leading separator (before this change).
+        # One list, joined once, so that a clause carries no separator of its own.
         why = sorted({e["note"] for e in L["timestamps"]} - {None, _LATER_TIMESTAMP})
         if not L["timestamps"]:
             why.append("no timestamp in the evidence")
@@ -4807,8 +4802,8 @@ def verify_epoch_leaves(bundle, now=None, max_window_seconds=None, anchor_keys=N
         v["issuer_trusted"] = _hex_in(pk_hex, anchors)
     if isinstance(epoch_checkpoint, dict):
         # A checkpoint is the authority's published word only once it verifies, under the key that
-        # signed the bundle or a key the caller trusts. Before this change any dict's root was compared
-        # here, so a dict of another format with a signature of 00, or a bare {merkle_root}, matched.
+        # signed the bundle or a key the caller trusts. A root that no such signature covers is not
+        # compared.
         cv = verify_epoch_checkpoint(epoch_checkpoint)
         epoch = epoch_checkpoint.get("epoch")
         if not cv["checkpoint_authentic"]:
@@ -6177,8 +6172,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
         H["key_matches_binding"] = pv2["key_matches_binding"]
         H["nonce_matches"] = pv2["nonce_matches"]
         # A proof checked against no nonce is not proved: one made for another verifier replays here
-        # (WIRE-SPEC: a verifier MUST require `verifier_nonce` to equal the one it issued). `is not
-        # False` read the unchecked None as a pass before this change, as neither SDK does.
+        # (WIRE-SPEC: a verifier MUST require `verifier_nonce` to equal the one it issued). None is
+        # "not checked", which is no pass.
         chained = bool(bv["binding_authentic"] and bv["fresh"] and bv["bound_to_credential"] is not False
                        and pv2["proof_authentic"] and pv2["fresh"]
                        and pv2["key_matches_binding"] and pv2["context_matches"] is not False)
@@ -6191,13 +6186,10 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
     if verifier_scope is not None:
         zk_pi = presentation["zk_proof"].get("public_inputs") if v["zk_present"] else None
         zk_nullifier = str((zk_pi.get("nullifier_hex") if isinstance(zk_pi, dict) else None) or "").lower() or None
-        # "bounded" is a claim ABOUT THIS TRANSCRIPT, not about the mechanism that produced
-        # it. Until now it was set whenever a nullifier was present, and never checked the
-        # premise its own comment stated. Measured: a presentation carrying a nullifier AND
-        # the full credential pack reported "bounded" while handing the verifier a stable
-        # token value, issuer key and signature. Two colluding verifiers link on any of the
-        # three in one comparison, and both of their verifiers had told them the correlation
-        # was bounded. Mechanism existence is not the property.
+        # "bounded" is a claim ABOUT THIS TRANSCRIPT, not about the mechanism that produced it. A
+        # presentation that carries a nullifier AND the credential shows the verifier a stable token
+        # value, issuer key and signature; two colluding verifiers link on any of the three in one
+        # comparison, so a nullifier beside them bounds nothing.
         exposed_by = _stable_cross_verifier_material(presentation, cred) or names_another
         # The strong form, and now it is earned: the verifier holds a value derived under its own
         # scope from a secret it never sees, and the presentation showed it no stable credential.
@@ -6215,9 +6207,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
             v["pairwise_handle"] = pairwise_handle(H_proved_key or v["token_value"], verifier_scope)
             if v["zk_present"]:
                 v["note"] = _HANDLE_BESIDE_A_PROOF
-    # Trusted means the issuer's key is among the anchors. `is not False` read "no anchors given" as
-    # trusted before this change, so a credential and status assertion a stranger signed were usable;
-    # a caller who wants a genuine signature alone now says so.
+    # Trusted means the issuer's key is among the anchors. None is "no anchors given", which is not
+    # trusted; a caller who wants a genuine signature alone says so.
     trusted = v["issuer_trusted"] is True or (signature_only and v["issuer_trusted"] is None)
     v["usable_offline"] = bool(v["credential_authentic"] and trusted and not names_another
                                and S["present"] and S["authentic"] and S["fresh"] and S["active"] and S["bound"]
@@ -6591,8 +6582,8 @@ def main(argv=None):
                                      anchor_keys=anchor, verifier_scope=args.verifier_scope,
                                      expected_context=args.context, signature_only=args.signature_only)
         # The same rule as a pack (_pack_exit): a chain can be whole and still signed by an
-        # issuer nobody here trusts, so without a trust root the run abstains. Before this change the
-        # --json verdict said usable true beside that exit 2; it now says what the exit code says.
+        # issuer nobody here trusts, so without a trust root the run abstains, and the --json verdict
+        # says what the exit code says.
         held = None
         if (verdict["usable"] or verdict["note"] == _NO_ISSUER_ANCHOR) \
                 and verdict["issuer_trusted"] is None and not args.signature_only:

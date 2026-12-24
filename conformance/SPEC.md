@@ -48,9 +48,9 @@ the only check not in these offline vectors, because it depends on live issuer s
 
 It certifies the **timestamp anchor** (`artifact: timestamp-anchor`, P9.6). A timestamp on
 its own does not settle long-term validation: whoever holds the timestamp authority's key
-can mint a backdated one. An anchored timestamp is an entry in an append-only log whose head
-is published and cosigned by independent witnesses, so a forgery has to be absent from every
-witnessed head of its claimed era. A conformant verifier decides, offline, that the
+can mint a backdated one. An anchored timestamp is an entry in the authority's append-only log,
+and a witness cosigns only a head that extends the last one it accepted, so for a verifier that
+names witnesses a stolen key alone cannot anchor a timestamp. A conformant verifier decides, offline, that the
 inclusion proof is for this timestamp's own hash, that it reconstructs a head the expected
 log key signed, and (when the case names trusted witnesses) that enough distinct trusted
 witnesses cosigned that exact head. Which timestamps then count for a signed document is decided by

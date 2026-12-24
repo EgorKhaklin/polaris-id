@@ -20956,13 +20956,14 @@ class FourSignedStatementsEndWithTheLastDayTests(PolarisTestCase):
                 self.assertEqual((v['binding_authentic'], v['fresh']), (True, fresh), v['note'])
 
     def test_otherwise_each_runs_its_full_window(self):
-        """A last day far away, the last date there is, no last day at all, and a credential
-        already past its day, whose statements say so and are not cut short."""
+        """A last day far away, the last date there is, no last day at all, one a 24-hour window ends
+        on, and a credential already past its day, whose statements say so and are not cut short."""
         import datetime as _dt
         import rp_api
         today = datetime.now(timezone.utc).date()
         for n, (last_day, state) in enumerate(((today + timedelta(days=365), 'ACTIVE'),
                                                (_dt.date.max, 'ACTIVE'), (None, 'ACTIVE'),
+                                               (today + timedelta(days=1), 'ACTIVE'),
                                                (today - timedelta(days=1), 'EXPIRED'))):
             _pack, body = self._credential('LAST-DAY-FAR-%d' % n, last_day)
             statements, _binding = self._statements(body)

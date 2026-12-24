@@ -76,7 +76,8 @@ integer, read as text. Anything else matches nothing, so the same bytes get one 
 language.
 
 - `verifyAuthenticity(pack, anchors?)`: the authenticity pack.
-- `verifyStatusAssertion(assertion, now?)`: the short-lived signed status assertion.
+- `verifyStatusAssertion(assertion, now?)`: the short-lived signed status assertion. Compare its `token_value`
+  and its `public_key_hex` with the credential's own before you act on it.
 - `verifyPresentation(presentation, ...)`: a wallet presentation, or a bare pack.
 - `verifySignedArtifact(obj, now?)`: every other signed artifact of the wire spec: the epoch
   checkpoint, revocation feed, federation manifest, status bundle, transparency STH,
@@ -153,7 +154,7 @@ python3 ../../conformance/run_conformance.py --verifier "node src/conformance.ts
 npm install polaris-sdk-ts@next
 ```
 
-This is release candidate 1.0.0-rc.11. Candidates are published under the `next` dist-tag; an install
+This is release candidate 1.0.0-rc.12. Candidates are published under the `next` dist-tag; an install
 without the tag resolves npm's `latest`, 0.1.0, until 1.0.0.
 
 It needs Node >= 20.19.0: the post-quantum crypto dependencies (`@noble/post-quantum` and the

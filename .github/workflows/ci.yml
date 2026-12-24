@@ -3883,8 +3883,8 @@ jobs:
 
       # The agreement drill compares the three verifiers on the published cases; this compares
       # them on what a presenter could send instead: every presenter-supplied node of every case
-      # replaced by a value of the wrong type, or deleted. Every third variant here (about 43,000
-      # inputs); the plan names the full run.
+      # replaced by a value of the wrong type, or deleted. Every third variant here; the plan
+      # names the full run.
       - name: The three verifiers agree on hostile input (sampled)
         run: |
           python scripts/polaris-hostile-agreement-drill.py --sample 3

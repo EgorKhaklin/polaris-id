@@ -1307,6 +1307,40 @@ def check_changelog_matches_version(root: pathlib.Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# The pages that say which version is out say the one that is.
+# ---------------------------------------------------------------------------
+#: Each says "Version X is out". The sentence is folded over two lines in some, so a page is read as one line.
+_PAGES_THAT_SAY_WHAT_IS_OUT = ("CITATION.cff", "NOTICE", "SECURITY.md", "codemeta.json", "docs/ARCHITECTURE-OVERVIEW.md",
+                               "docs/ASSURANCE-CASE.md", "docs/INTEGRATION.md", "site/index.html", "site/llms.txt")
+
+
+def check_pages_name_the_version_that_is_out(root: pathlib.Path) -> list[Finding]:
+    """The newest release in CHANGELOG.md, a pre-release left out, is the one the pages, the metadata and its dates name."""
+    name = "pages_name_the_version_that_is_out"
+    top = re.search(r"^##\s+v(\d+\.\d+\.\d+)\s+\u2014\s+(\d{4}-\d{2}-\d{2})\b", _read(root, "CHANGELOG.md"), re.M)
+    if not top:
+        return _fail(name, "CHANGELOG.md has no release header with a version and a date")
+    version, date = top.groups()
+    wrong = []
+    for page in _PAGES_THAT_SAY_WHAT_IS_OUT:
+        said = re.findall(r"\bVersion (\S+) is out\b", " ".join(_read(root, page).split()))
+        if not said:
+            wrong.append(f"{page} does not say which version is out")
+        wrong += [f"{page} says version {v} is out" for v in said if v != version]
+    for page, field, want in (("CITATION.cff", r'^version:\s*"?([^"\n]+?)"?\s*$', version),
+                              ("CITATION.cff", r'^date-released:\s*"?([^"\n]+?)"?\s*$', date),
+                              ("codemeta.json", r'"version"\s*:\s*"([^"]*)"', version),
+                              ("codemeta.json", r'"datePublished"\s*:\s*"([^"]*)"', date),
+                              ("site/index.html", r'"version"\s*:\s*"([^"]*)"', version)):
+        found = re.findall(field, _read(root, page), re.M)
+        if found != [want]:
+            wrong.append(f"{page} has {found} where the release has {want}")
+    if wrong:
+        return _fail(name, f"the newest release is {version} of {date}, and " + "; ".join(wrong))
+    return _ok(name, f"{len(_PAGES_THAT_SAY_WHAT_IS_OUT)} pages and the metadata name {version} of {date}")
+
+
+# ---------------------------------------------------------------------------
 # Secrets hygiene — operator-secrets file is gitignored (no trailing-comment trap).
 # ---------------------------------------------------------------------------
 def check_secrets_file_ignored(root: pathlib.Path) -> list[Finding]:
@@ -19905,9 +19939,9 @@ def check_auth_broker(root: pathlib.Path) -> list[Finding]:
     """P8.4: the auth broker's protocol core -- authorization code + PKCE, a holder-side
     possession-authenticated authorize, an RP-side client-credentials exchange for an
     issuing-agency-signed polaris-id-token/1, step-up by ZK proof, duress served identically --
-    with the vocation's guards pinned: the subject is derived PER RELYING PARTY (P9.4), the only
-    write is the consumed code's hash (no record of who authenticated where), and a verify bearer
-    cannot reach the broker (a running AC-6 adversary)."""
+    with the vocation's guards pinned: the subject is derived PER RELYING PARTY (P9.4), the
+    consumed-code register holds a hash and an instant (no record of who authenticated where), and a
+    verify bearer cannot reach the broker (a running AC-6 adversary)."""
     app = _read_app(root)
     for sym, why in (("/api/v1/auth/authorize", "the holder-side authorize route"),
                      ("/api/v1/auth/token", "the RP-side token route"),
@@ -34206,6 +34240,7 @@ CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_no_fk_cascade,
     check_version_is_canonical,
     check_changelog_matches_version,
+    check_pages_name_the_version_that_is_out,
     check_secrets_file_ignored,
     check_gitignore_no_trailing_comments,
     check_zk_two_witness_present,

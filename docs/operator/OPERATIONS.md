@@ -424,8 +424,9 @@ problem; do not edit history.
 
 **One owner.** The database's routines and rules look their tables, functions,
 operators and types up in the schema `public`, so everything in it belongs to
-the role that owns the tables, or to an extension, and every trigger on the
-tables calls a function of that role's in `public`. `--up`, `--down` and
+the role that owns the tables, or to an extension (`console_read` alone belongs
+to `polaris_console_reader`), and every trigger on the tables calls a function of
+the owner's in `public`. `--up`, `--down` and
 `--sync-objects` (every deploy) take three steps before they run anything else,
 and stop with exit code 5 at the first that does not pass:
 
@@ -459,6 +460,12 @@ database:
 - Any other object is moved, as it is and with the owner it has, to a new schema,
   which nothing searches: `polaris_set_aside`, or where that exists
   `polaris_set_aside_2`, and so on.
+
+A table of Polaris's own that another role made is moved like any other object.
+The next deploy stops where it needs that table, except for `OperatorSession` and
+`ZkVerificationNonce`: without them it passes, and sign-in or zero-knowledge
+verification answers with an error. So make the table again before you start the
+application.
 
 A constraint, an index, a default, a policy, a view or a trigger holds the
 functions, operators and types it uses by number, so one that was made beside
@@ -1842,6 +1849,71 @@ recreated.
 Always read [CHANGELOG.md](../../CHANGELOG.md) for the version you are
 upgrading to; an entry with "breaking change" in the notes requires extra
 steps.
+
+**Upgrading from 1.0.0 or a release candidate of it.** Once the upgraded stack serves, do these five steps
+once, in this order. The commands are for the Docker stack: run them in `/opt/polaris`, in one shell, and stop at
+the first one that reports an error. The words in capitals are yours to fill in.
+
+1. If the signing key lies in a file, [replace it](KEY-CEREMONY.md#replacing-a-key-that-lies-in-a-file) and declare the
+   old one compromised with `SINCE='2000-01-01T00:00:00'`, as
+   [The old key may be known to somebody else](KEY-CEREMONY.md#the-old-key-may-be-known-to-somebody-else) describes, for
+   each authority that issues under it. Every credential the old key signed is then refused, and its holder needs a new
+   one, so read that section to its end before you begin. A key in a PKCS#11 token or a KMS stays.
+   If step 3 of that section refuses, it names the numbers of the authorities still on the old key. For each one you do
+   not know, do step 2 of that section too, with its number, and run step 3 again. Step 4 below ends the trust in it.
+2. List the authorities' keys, the trust in force, the accounts, the relying parties and the ended credentials, and compare each list with your own records:
+
+   ```bash
+   sql() { sudo docker exec polaris-postgres psql -X -U postgres -d polaris -c "$1"; }
+   sql "SELECT a.agency_id, a.name, left(encode(sha256(convert_to(x.key, 'UTF8')), 'hex'), 16) AS key_sum, x.key = lower(a.signing_public_key_hex) AS current, COALESCE(k.status, 'not registered') AS status, (SELECT min(e.recorded_at)::date FROM AuthorityKeyEvent e WHERE e.agency_id = a.agency_id AND e.public_key_hex = x.key) AS recorded FROM Agency a LEFT JOIN LATERAL (SELECT lower(a.signing_public_key_hex) AS key WHERE a.signing_public_key_hex IS NOT NULL UNION SELECT e.public_key_hex FROM AuthorityKeyEvent e WHERE e.agency_id = a.agency_id) x ON true LEFT JOIN AuthorityKeyCurrent k ON k.agency_id = a.agency_id AND k.public_key_hex = x.key ORDER BY 1, 4 DESC"
+   sql "SELECT t.attestation_id, x.name AS vouches, y.name AS vouched_for, c.context_type, t.attested_date::date, u.username AS signed_by FROM AgencyTrustAttestation t JOIN Agency x ON x.agency_id = t.attesting_agency_id JOIN Agency y ON y.agency_id = t.attested_agency_id JOIN VerificationContext c ON c.context_id = t.context_id JOIN AppUser u ON u.user_id = t.signed_by WHERE t.revocation_date IS NULL ORDER BY 1"
+   sql "SELECT user_id, username, role, is_active, created_at::date FROM AppUser ORDER BY 1"
+   sql "SELECT rp_id, client_id, org_name, enabled, created_at::date FROM RelyingParty ORDER BY 1"
+   sql "SELECT token_id, status, issued_date::date, expiration_date FROM IdentityToken WHERE status IN ('REVOKED', 'LOST', 'EXPIRED') ORDER BY 1"
+   ```
+   `key_sum` is computed from the whole key. Compute it for the key you expect, and compare all 16 characters. For an
+   authority that signs here:
+
+   ```bash
+   sudo docker exec polaris-app python custody.py public-key --agency NUMBER | tail -n 1 | tr -d '\n' | sha256sum | cut -c1-16
+   ```
+
+   For any other authority, from the public key it sent you:
+
+   ```bash
+   printf %s PUBLIC_KEY_HEX | tr A-F a-f | sha256sum | cut -c1-16
+   ```
+
+   Compare these sums, not the beginnings of the keys.
+3. Where the first list shows a key that is not that authority's own, compute the sum of the key you expect once more. If
+   the listed one still differs, declare the listed key compromised. An earlier key of that authority that your records
+   name is not strange: leave it. One they do not name is strange, also when it is marked `current`, `retired` or
+   `compromised`. Declaring a key cannot be taken back, so copy the authority's number and the 16 characters of `key_sum`
+   from the list into the first line:
+
+   ```bash
+   AUTHORITY=NUMBER SUM=KEY_SUM
+   OWN=$(sudo docker exec polaris-app python custody.py public-key --agency "$AUTHORITY" | tail -n 1)
+   OTHER=$(sudo docker exec polaris-postgres psql -X -U postgres -d polaris -qtAc "SELECT key FROM (SELECT lower(signing_public_key_hex) AS key FROM Agency WHERE agency_id = $AUTHORITY UNION SELECT public_key_hex FROM AuthorityKeyEvent WHERE agency_id = $AUTHORITY) k WHERE left(encode(sha256(convert_to(key, 'UTF8')), 'hex'), 16) = '$SUM' AND key <> '${OWN:?this install could not read its own key}'")
+   sudo scripts/polaris-key-event.sh compromise "$AUTHORITY" "$OTHER" --effective-at 2000-01-01T00:00:00
+   ```
+
+   If it answers `PUBLIC_KEY_HEX must be hex` or `no accepted public key`, nothing was recorded. First check the number and
+   the 16 characters you copied: with a wrong one it finds no key and answers the same. If both are right, the text there
+   is no key, or it is the key this install signs with: go on with the next one.
+
+   Leave a key alone that the list also shows under the authority it belongs to: a compromised key
+   counts as compromised for every authority. If the strange key was the current one of an authority you know, register that
+   authority's own key again, from the day it was first used, in UTC; without the date it counts only from now:
+
+   ```bash
+   sudo scripts/polaris-key-event.sh register "$AUTHORITY" OWN_KEY --effective-at YYYY-MM-DDT00:00:00
+   ```
+
+   For an authority that signs here, `sudo docker exec polaris-app python custody.py public-key --agency "$AUTHORITY"` prints
+   that key. For any other authority it prints this install's key, so take the one the authority sends you.
+4. End each trust you did not give, and each trust in an authority you do not know: `sql "CALL uc10_revoke_attestation(TRUST, 'not given by us', YOUR_USER_ID)"`, with the `attestation_id` from the second list and the `user_id` of your own admin account. A trust ended by mistake is given again by signing a new one. A trust list or manifest fetched earlier stays valid until it expires.
+5. End what else is not yours: `sql "UPDATE AppUser SET is_active = false WHERE user_id = ACCOUNT RETURNING username"` for an account, `sql "UPDATE RelyingParty SET enabled = false WHERE rp_id = PARTY RETURNING org_name"` for a relying party. The holder of a credential in the last list that you did not end needs a new one, through the [recovery ceremony](../design/recovery-ceremony.md).
 
 **The anonymity floor.** A production database initialised before 2026-10-08
 (every release up to 1.0.0-rc.70) kept the notional sample's

@@ -982,11 +982,10 @@ def verify_signed_artifact(obj: dict, now=None, anchors=None) -> ArtifactVerdict
 # --- P9.6: timestamp anchor verification (was P8.5c) --------------------------------
 # Long-term validation asks whether a signature was valid at the instant it was made.
 # A timestamp alone does not settle it: whoever holds the timestamp authority's key can
-# mint a backdated one. An ANCHORED timestamp is different. Its digest is an entry in an
-# append-only log whose head is published and cosigned by witnesses, so a forgery has to
-# be absent from every witnessed head of its claimed era. Until now only the detached
-# verifier could check that, which put the strongest form of long-term validation behind
-# Polaris's own tooling. These four functions put it in the SDK an outsider installs.
+# mint a backdated one. An ANCHORED timestamp is an entry in the authority's append-only log,
+# and a witness cosigns only a head that extends the last one it accepted, so for a verifier
+# that names witnesses a stolen key alone cannot anchor a timestamp. These four functions
+# check that.
 _TIMESTAMP_LOG_ID = "polaris-timestamp-log"
 _STH_FORMAT = "polaris-transparency-sth/1"
 _COSIGNATURE_FORMAT = "polaris-transparency-cosignature/1"
@@ -1079,8 +1078,8 @@ def verify_timestamp_anchor(ts: dict, log_key=None, trusted_witnesses=None, thre
     timestamp's own hash, the head is an authentic head of that log signed by `log_key` (the
     log key the caller names; with none, nothing is anchored), and the proof reconstructs the
     head. With `trusted_witnesses`, the head must also be cosigned by `threshold` DISTINCT
-    trusted witnesses: a stolen authority key can sign a fresh head over a fabricated log, but
-    it cannot make a witness have cosigned that head at the claimed time. No network, no
+    trusted witnesses: a stolen authority key can sign a head over a fabricated log, and a
+    witness cosigns only a head that extends the last one it accepted. No network, no
     Polaris code. Total on hostile input."""
     v = AnchorVerdict(False, False, None, 0, None, None, None, None)
     if not isinstance(ts, dict):

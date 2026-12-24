@@ -75,7 +75,8 @@ integer, read as text. Anything else matches nothing, so the same bytes get one 
 language.
 
 - `verify_authenticity(pack, anchors)`: the authenticity pack.
-- `verify_status_assertion(assertion, now)`: the short-lived signed status assertion.
+- `verify_status_assertion(assertion, now)`: the short-lived signed status assertion. Compare its `token_value`
+  and its `public_key_hex` with the credential's own before you act on it.
 - `verify_presentation(presentation, ...)`: a wallet presentation, or a bare pack.
 - `verify_signed_artifact(obj, now)`: every other signed artifact of the wire spec: the epoch
   checkpoint, revocation feed, federation manifest, status bundle, transparency STH,

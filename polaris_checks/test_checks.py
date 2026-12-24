@@ -378,6 +378,42 @@ def test_changelog_version_mismatch_fails(tmp_path):
         "1.0.0 is not 1.0.0-rc.1; the whole string is the version"
 
 
+def test_pages_name_the_version_that_is_out_check_discriminates(tmp_path):
+    head = "## v2.1.0 \u2014 2030-01-02 (a subtitle)\n\n- A line.\n\n## v2.0.0 \u2014 2029-01-01\n"
+    good = {page: "It is an ID. Version 2.1.0 is\nout. It runs.\n" for page in checks._PAGES_THAT_SAY_WHAT_IS_OUT}
+    good["CHANGELOG.md"] = "## Unreleased\n\n- A line.\n\n" + head
+    good["CITATION.cff"] += 'version: "2.1.0"\ndate-released: "2030-01-02"\n'
+    good["codemeta.json"] += '"version": "2.1.0",\n"datePublished": "2030-01-02",\n'
+    good["site/index.html"] += '{"version":"2.1.0"}\n'
+
+    def finding(**changed):
+        for page, text in {**good, **{k.replace("__", "/"): v for k, v in changed.items()}}.items():
+            (tmp_path / page).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / page).write_text(text)
+        return checks.check_pages_name_the_version_that_is_out(tmp_path)[0]
+
+    def broken(page, old, new):
+        assert good[page].count(old) == 1, (page, old)
+        out = finding(**{page: good[page].replace(old, new)})
+        assert out.level == "FAIL" and page in out.message, "%s with %r must FAIL: %s" % (page, new, out.message)
+
+    assert finding().level == "OK", finding().message
+    for page in checks._PAGES_THAT_SAY_WHAT_IS_OUT:
+        broken(page, "Version 2.1.0 is\nout", "Version 2.0.0 is\nout")
+        broken(page, "Version 2.1.0 is\nout", "It is\nout")
+        assert finding(**{page: good[page] + "Version 1.0.0 is out.\n"}).level == "FAIL", page + ": a second, older sentence"
+    broken("CITATION.cff", '"2.1.0"', '"2.0.0"')
+    broken("CITATION.cff", "2030-01-02", "2029-01-01")
+    broken("codemeta.json", '"2.1.0"', '"2.0.0"')
+    broken("codemeta.json", "2030-01-02", "2029-01-01")
+    broken("site/index.html", '"2.1.0"', '"2.0.0"')
+    broken("site/index.html", '"version":"2.1.0"', '"name":"2.1.0"')
+    broken("CHANGELOG.md", "## v2.1.0 \u2014 2030-01-02 (a subtitle)\n\n- A line.\n\n## v2.0.0 \u2014 2029-01-01\n", "")
+    # What is being prepared is not out yet; what was released is.
+    assert finding(**{"CHANGELOG.md": "## v2.2.0-rc.1 \u2014 2030-02-02\n\n" + head}).level == "OK", "a pre-release is not out"
+    assert finding(**{"CHANGELOG.md": "## v2.2.0 \u2014 2030-02-02\n\n" + head}).level == "FAIL", "the pages lag a release"
+
+
 def test_debug_artifact_check_fails(tmp_path):
     (tmp_path / "polaris_web").mkdir()
     mod = tmp_path / "polaris_web" / "x.py"

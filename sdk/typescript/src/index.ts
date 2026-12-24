@@ -799,10 +799,10 @@ export function verifySignedArtifact(obj: any, now?: string | null,
 
 // --- P9.6: timestamp anchor verification (was P8.5c) --------------------------------
 // A timestamp alone does not settle long-term validation: whoever holds the timestamp
-// authority's key can mint a backdated one. An ANCHORED timestamp is an entry in an
-// append-only log whose head is published and cosigned by witnesses, so a forgery has to
-// be absent from every witnessed head of its claimed era. Until now only Polaris's own
-// detached verifier could check that. Here it is in the SDK an outsider installs.
+// authority's key can mint a backdated one. An ANCHORED timestamp is an entry in the
+// authority's append-only log, and a witness cosigns only a head that extends the last one
+// it accepted, so for a verifier that names witnesses a stolen key alone cannot anchor a
+// timestamp.
 const TIMESTAMP_LOG_ID = "polaris-timestamp-log";
 const STH_FORMAT = "polaris-transparency-sth/1";
 const COSIGNATURE_FORMAT = "polaris-transparency-cosignature/1";
@@ -929,8 +929,8 @@ export type AnchorVerdict = {
  * own hash, the head is an authentic head of that log signed by `logKey` (the log key the caller
  * names; with none, nothing is anchored), and the proof reconstructs the head. With
  * `trustedWitnesses`, the head must also be cosigned by `threshold` DISTINCT trusted witnesses:
- * a stolen authority key can sign a fresh head over a fabricated log, but it cannot make a
- * witness have cosigned that head at the claimed time. No network. Total on hostile input. */
+ * a stolen authority key can sign a head over a fabricated log, and a witness cosigns only a
+ * head that extends the last one it accepted. No network. Total on hostile input. */
 export function verifyTimestampAnchor(ts: any, logKey?: string | null, trustedWitnesses?: string[] | null,
                                       threshold: number = 1): AnchorVerdict {
   const v: AnchorVerdict = { anchored: false, sthAuthentic: false, witnessed: null, cosignerCount: 0,

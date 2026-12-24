@@ -2358,7 +2358,7 @@ def api_v1_sign_holder(agency_id):
 # SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id), stable for one credential
 # at one relying party and a different value at another; it is not a person identifier. There is
 # no claim beyond the context's disclosure vocabulary, no server-side record of who
-# authenticated where (the only write is the consumed code's hash),
+# authenticated where (the consumed-code register holds a hash and an instant),
 # and a duress presentation is served identically. Identity never becomes a login RECORD.
 _ID_TOKEN_FORMAT = 'polaris-id-token/1'
 _ID_TOKEN_TTL = 300
