@@ -54,6 +54,11 @@
 # and to stop the application. An object of the backup that pg_restore did not replace, rows it did not
 # load, or a constraint, index or trigger it did not restore is EXIT_DB_RESTORE_FAIL=7.
 #
+# The last check is the look polaris-migrate.sh takes: everything in the schema public belongs to the owner of
+# its tables. pg_restore replaces what the backup holds and leaves the rest of the target as it was, so what
+# another role had made in public is still there. It is named, with the statement a superuser runs, and the
+# restore is not complete: EXIT_NOT_THE_OWNERS=14. What the owner made and the backup does not hold stops nothing.
+#
 # Examples:
 #   ./scripts/polaris-restore.sh /var/backups/polaris-20260514T030000Z.tar.gz
 #   ./scripts/polaris-restore.sh polaris-backup.tar.gz --target=polaris_restored
@@ -80,6 +85,7 @@ EXIT_SCHEMA_MISMATCH=10   # v9.23 — schema_version table vs migrations/ diverg
 EXIT_PRIVILEGE_MISMATCH=11   # the restored privileges are not the backup's, or cannot be read or made so
 EXIT_SETTINGS_MISMATCH=12    # the restored database settings are not the backup's, or cannot be read or applied
 EXIT_CONNECTIONS=13          # the application, or another run, could not be kept out (nothing was restored), or CONNECT was not given back
+EXIT_NOT_THE_OWNERS=14       # something in the restored schema public is not its owner's, or that could not be looked for
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 POLARIS_ROOT="$(cd -- "${SCRIPT_DIR}/.." &> /dev/null && pwd)"
@@ -760,6 +766,14 @@ fi
 # Step 5: Restore PostgreSQL
 # ---------------------------------------------------------------------------
 if [[ "${SKIP_DB}" -eq 0 ]]; then
+    # The last check of this script, read before anything changes: the step between the LOOK marks of 09_grants.sql,
+    # from that file, as polaris-migrate.sh takes it.
+    THE_LOOK="$(sed -n '/^-- LOOK: begin$/,/^-- LOOK: end$/p' "${POLARIS_ROOT}/polaris_sql/09_grants.sql" 2>/dev/null)" || THE_LOOK=""
+    if [[ "$(grep -cE '^-- LOOK: (begin|end)$' <<< "${THE_LOOK}")" != 2 || "${THE_LOOK}" != *"RAISE EXCEPTION"* ]]; then
+        echo "  ✗ ${POLARIS_ROOT}/polaris_sql/09_grants.sql does not hold the look at the schema public between its marks; nothing was restored" >&2
+        exit "${EXIT_NOT_THE_OWNERS}"
+    fi
+
     step "3.5/6" "connections: the application is kept out of '${TARGET_DB}'…"
     keep_the_application_out
 
@@ -896,7 +910,7 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
     }
     privileges_fail() { stop_with "${EXIT_PRIVILEGE_MISMATCH}"; }
     # A scratch database a killed run left behind (only SIGKILL skips the trap). A run beside this one
-    # keeps its own: its DROP fails while that run is connected, and at worst that run exits 11.
+    # keeps its own: its DROP fails while that run is connected, and at worst that run ends unverified (exit 7 or 11).
     for stale in $(db_sql postgres "SELECT datname FROM pg_database WHERE datname LIKE 'polaris\\_restore\\_privileges\\_%'" 2>/dev/null); do
         db_sql postgres "DROP DATABASE IF EXISTS \"${stale}\"" > /dev/null 2>&1 || true
     done
@@ -1047,6 +1061,15 @@ fi
 # Step 7: Final summary
 # ---------------------------------------------------------------------------
 if [[ "${SKIP_DB}" -eq 0 ]]; then
+    # What another role had made in the target's public schema is not the backup's, and pg_restore left it there.
+    step "4.7/6" "owners: everything in the schema public against the owner of its tables…"
+    if ! looked=$(db_sql "${TARGET_DB}" "${POLARIS_LOOK_PATH} ${THE_LOOK}" 2>&1); then
+        echo "  ✗ the restore is not complete: the schema public of '${TARGET_DB}' is not its owner's alone, or could not be read:" >&2
+        printf '%s\n' "${looked}" | said 20 >&2
+        echo "    Every other check has passed. (docs/operator/OPERATIONS.md, \"When the schema is not its owner's alone\")" >&2
+        exit "${EXIT_NOT_THE_OWNERS}"
+    fi
+    echo "  ✓ everything in the schema public belongs to the owner of its tables"
     EVERY_CHECK_PASSED=1
     step "5/6" "connections: every check has passed…"
     if ! may_connect_again; then

@@ -32347,6 +32347,13 @@ _LOOK_KINDS = {"pg_class": ("relnamespace", "relowner"), "pg_proc": ("pronamespa
                "pg_ts_dict": ("dictnamespace", "dictowner")}
 
 
+#: How the restore takes the LOOK step from its file, refuses to begin without it, and runs it.
+_RESTORE_LOOKS = (
+    r'''THE_LOOK="$(sed -n '/^-- LOOK: begin$/,/^-- LOOK: end$/p' "${POLARIS_ROOT}/polaris_sql/09_grants.sql" 2>/dev/null)" || THE_LOOK=""''',
+    """if [[ "$(grep -cE '^-- LOOK: (begin|end)$' <<< "${THE_LOOK}")" != 2 || "${THE_LOOK}" != *"RAISE EXCEPTION"* ]]; then""",
+    """if ! looked=$(db_sql "${TARGET_DB}" "${POLARIS_LOOK_PATH} ${THE_LOOK}" 2>&1); then""")
+
+
 def _step(text: str, step: str) -> str:
     """What stands between the two marks of STEP in TEXT, "" unless each stands there once and in order."""
     begin, end = "-- %s: begin\n" % step, "-- %s: end\n" % step
@@ -32364,7 +32371,8 @@ def _shell_function(text: str, fn: str) -> str:
 def check_the_schema_holds_its_owners_objects(root: pathlib.Path) -> list[Finding]:
     """Every deploy and upgrade, before it runs anything else as the owner, takes the right to create in the
     schema public from PUBLIC and polaris_app, waits for the transactions open then, and stops where the catalog
-    holds an object there, or a trigger's function, that is not the owner's; an initialization asks for the same."""
+    holds an object there, or a trigger's function, that is not the owner's; an initialization asks for the same.
+    A restore ends with that look, before it lets the application in."""
     name = "the_schema_holds_its_owners_objects"
     grants = _read_raw(root, "polaris_sql/09_grants.sql")   # the marks are comments; the code between them is judged
     code = {}
@@ -32466,11 +32474,21 @@ def check_the_schema_holds_its_owners_objects(root: pathlib.Path) -> list[Findin
         return _fail(name, "scripts/polaris-db-init.sh must ask who may create in the schema with pg_catalog as its path, then "
                            "set the path public, run WAIT and LOOK of 09_grants.sql, and refuse with what they say before it "
                            "writes")
+    lines = [ln.strip() for ln in _code_lines(_read(root, "scripts/polaris-restore.sh")) if ln.strip()]
+    takes, refuses, out, run = (lines.index(ln) if lines.count(ln) == 1 else -1
+                                for ln in (*_RESTORE_LOOKS[:2], "keep_the_application_out", _RESTORE_LOOKS[2]))
+    passed = [i for i, ln in enumerate(lines) if re.search(r"\bEVERY_CHECK_PASSED=1\b", ln)]
+    stops = 'exit "${EXIT_NOT_THE_OWNERS}"'
+    if (not -1 < takes < refuses < out < run or lines[refuses + 2:refuses + 4] != [stops, "fi"] or len(passed) != 1
+            or [ln for ln in lines[run + 1:passed[0]] if not re.match(r"(?:echo|printf) ", ln)] != [stops, "fi"]):
+        return _fail(name, "scripts/polaris-restore.sh must take the LOOK step from 09_grants.sql before it keeps the application "
+                           "out, and end with it: nothing stands between it and the line that says every check has passed")
     return _ok(name, "09_grants.sql, before it grants, takes the right to create in the schema public from PUBLIC and polaris_app, "
                      "waits for the transactions open then, and stops where the catalog holds what another role owns in %d kinds of "
                      "object, a trigger's function that is not the owner's, or a constraint, index, default, policy, view or trigger that calls "
                      "another role's; %s opens with the same look, and "
-                     "polaris-migrate.sh (--up, --down, --sync-objects) and polaris-db-init.sh take the steps first"
+                     "polaris-migrate.sh (--up, --down, --sync-objects) and polaris-db-init.sh take the steps first; "
+                     "polaris-restore.sh ends with the look"
                      % (len(_LOOK_KINDS), ", ".join(ups)))
 
 
@@ -32511,7 +32529,7 @@ _GRANTS_POSTGRESQL_GIVES_ITSELF = (
         END LOOP;
 """, """acldefault((CASE d.defaclobjtype WHEN 'S' THEN 's' ELSE d.defaclobjtype END)::"char", d.defaclrole) AS builtin,\n""",
      "a role's database-wide default privileges are put back to what acldefault() says PostgreSQL gives by itself: an entry "
-     "that says the same goes away, and there is no other statement that removes one"),
+     "that says the same goes away, and ALTER DEFAULT PRIVILEGES has no other way to remove one"),
 )
 
 
@@ -33840,7 +33858,8 @@ def check_restore_queries_fix_their_path(root: pathlib.Path) -> list[Finding]:
     else in the restore's commands; the lines of the session that stays are held whole, and beside them only the
     line that makes its pipe and the two that open descriptor 4 name either; POLARIS_SQL_PATH stands in db_sql's
     two calls and in the backup's two readings alone, so neither script sets, unsets or shadows it; and the
-    restore names no search_path. Not seen: a psql started, or the pipe written to, through a variable or by a
+    restore names no search_path. One text goes in with POLARIS_LOOK_PATH, the path public, behind that: the LOOK
+    step, on the one line that runs it, as it was taken from 09_grants.sql. Not seen: a psql started, or the pipe written to, through a variable or by a
     program the script runs, and a query that names an object of public itself, or a table without its schema."""
     name = "restore_query_path"
     env, restore, backup = (_read(root, "scripts/polaris-%s.sh" % n) for n in ("env", "restore", "backup"))
@@ -33849,6 +33868,13 @@ def check_restore_queries_fix_their_path(root: pathlib.Path) -> list[Finding]:
     if re.findall(r"(?m)^\s*(?:export\s+)?POLARIS_SQL_PATH=(.*)$", env + restore + backup) != ['"SET search_path = pg_catalog, pg_temp;"']:
         return _fail(name, 'POLARIS_SQL_PATH must be set once, in scripts/polaris-env.sh, to "SET search_path = pg_catalog, '
                            'pg_temp;": on any other path an object in public can be taken before the server\'s own')
+
+    if re.findall(r"(?m)^\s*(?:export\s+)?POLARIS_LOOK_PATH=(.*)$", env + restore + backup) != ['"SET search_path TO public;"']:
+        return _fail(name, 'POLARIS_LOOK_PATH must be set once, in scripts/polaris-env.sh, to "SET search_path TO public;"')
+    look = [ln.strip() for ln in _code_lines(restore) if re.search(r"POLARIS_LOOK_PATH|THE_LOOK", ln)]
+    if look != list(_RESTORE_LOOKS):
+        return _fail(name, "polaris-restore.sh must give the path public to the LOOK step of 09_grants.sql and to nothing else: "
+                           "its lines with POLARIS_LOOK_PATH or THE_LOOK must be %s; they are %s" % (list(_RESTORE_LOOKS), look))
 
     def commands(text: str, word: str) -> list[str]:
         """The lines of the script that hold WORD, but for those that only print, comments and heredocs' texts."""
@@ -33879,8 +33905,8 @@ def check_restore_queries_fix_their_path(root: pathlib.Path) -> list[Finding]:
         return _fail(name, "polaris-backup.sh must read the settings, from the stack and from the host, with "
                            '-c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}", and name POLARIS_SQL_PATH nowhere else')
     return _ok(name, "polaris-restore.sh asks through psql in one function alone, which puts search_path = pg_catalog, pg_temp before every "
-                     "query it is given; the session that stays in the target is given no query; and polaris-backup.sh reads the "
-                     "database's settings with the same path")
+                     "query it is given, and the path public behind it for the LOOK step of 09_grants.sql alone; the session that stays in the "
+                     "target is given no query; and polaris-backup.sh reads the database's settings with the same path")
 
 
 CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [

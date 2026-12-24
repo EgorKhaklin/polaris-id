@@ -27437,7 +27437,7 @@ def test_the_schema_holds_its_owners_objects_check_discriminates(tmp_path):
     import shutil
     root = checks.pathlib.Path(checks.__file__).resolve().parents[1]
     up = "polaris_sql/migrations/2026-12-23-020-rules-rest-on-the-schemas-own-objects.up.sql"
-    files = ("polaris_sql/09_grants.sql", up, "scripts/polaris-migrate.sh", "scripts/polaris-db-init.sh")
+    files = ("polaris_sql/09_grants.sql", up, "scripts/polaris-migrate.sh", "scripts/polaris-db-init.sh", "scripts/polaris-restore.sh")
     for rel in files:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(root / rel, tmp_path / rel)
@@ -27445,7 +27445,7 @@ def test_the_schema_holds_its_owners_objects_check_discriminates(tmp_path):
     def level():
         return checks.check_the_schema_holds_its_owners_objects(tmp_path)[0]
     assert level().level == "OK", level().message
-    grants, migration, migrate, init = files
+    grants, migration, migrate, init, restore = files
     both = (grants, migration)
     first = "    SET LOCAL search_path TO pg_catalog, pg_temp;\n    IF v_schema IS DISTINCT FROM"
     kinds = ["FROM " + cat for cat in checks._LOOK_KINDS]
@@ -27492,6 +27492,13 @@ def test_the_schema_holds_its_owners_objects_check_discriminates(tmp_path):
              ("an initialization that does not wait", (init,), "! left=\"$(psql -X -v ON_ERROR_STOP=1 -qtA -c \"${waited}\" 2>&1)\"; then", "false; then"),
              ("an initialization under the role's own path", (init,), "export PGOPTIONS=\"${PGOPTIONS:-} -c search_path=public\"\n", ""),
              ("an initialization's queries under the schema's path", (init,), " -c search_path=pg_catalog", "")]
+    looks, stop = checks._RESTORE_LOOKS[2], '        exit "${EXIT_NOT_THE_OWNERS}"\n'
+    cases += [("a restore that does not look", (restore,), looks, "if false; then"),
+              ("one that looks and goes on", (restore,), stop + "    fi\n    echo", "    fi\n    echo"),
+              ("one that passes first", (restore,), '    step "4.7/6"', '    EVERY_CHECK_PASSED=1\n    step "4.7/6"'),
+              ("one with a query after the look", (restore,), "    EVERY_CHECK_PASSED=1\n", '    db_sql "${TARGET_DB}" "SELECT 1"\n    EVERY_CHECK_PASSED=1\n'),
+              ("one that begins without the look", (restore,), stop + '    fi\n\n    step "3.5/6"', '    fi\n\n    step "3.5/6"'),
+              ("one that reads it when the data is in", (restore,), "    keep_the_application_out\n\n", "\n")]
     cases += [("no " + k, both, k, k.replace("FROM ", "FROM other_")) for k in kinds]
     for label, where, old, new in cases:
         for rel in where:
@@ -28941,6 +28948,13 @@ def test_restore_queries_fix_their_path_check_discriminates(tmp_path):
             ("env", "= pg_catalog, pg_temp;", "= public, pg_temp;"),
             ("env", "= pg_catalog, pg_temp;", "= pg_catalog, public;"),
             ("env", "POLARIS_SQL_PATH=", "POLARIS_SQL_WAY="),
+            ("env", "SET search_path TO public;", "SET search_path TO public, pg_catalog;"),                             # the look's
+            ("env", "POLARIS_LOOK_PATH=", "POLARIS_LOOK_WAY="),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\ndb_sql polaris "${POLARIS_LOOK_PATH} SELECT 1"\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nPOLARIS_LOOK_PATH="SET search_path TO other;"\n'),
+            ("restore", '    step "4.7/6"', '    THE_LOOK="SELECT 1"\n    step "4.7/6"'),
+            ("restore", '"${POLARIS_LOOK_PATH} ${THE_LOOK}"', '"${POLARIS_LOOK_PATH} ${THE_LOOK} SELECT 1"'),
+            ("restore", '"${POLARIS_LOOK_PATH} ${THE_LOOK}"', '"${POLARIS_LOOK_PATH} SELECT 1"'),
             ("backup", real["backup"][first - 60:first + len(given)], real["backup"][first - 60:first] + ' -c "${SETTINGS_QUERY}"'),
             ("backup", real["backup"][second - 60:second + len(given)], real["backup"][second - 60:second] + ' -c "${SETTINGS_QUERY}"')):
         got = result(name, old, new)

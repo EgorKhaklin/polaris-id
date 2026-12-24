@@ -54,6 +54,14 @@ def _run(cmd, env, cwd=None, timeout=900):
     return subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout)
 
 
+def _tree(folder):
+    """FOLDER with what polaris-restore.sh reads of the repository, but for itself and the migrations; its scripts folder."""
+    for f in ("scripts/polaris-env.sh", "scripts/polaris_db_settings.py", "scripts/polaris_shown.py", "polaris_sql/09_grants.sql"):
+        os.makedirs(os.path.dirname(os.path.join(folder, f)), exist_ok=True)
+        shutil.copy2(ROOT / f, os.path.join(folder, f))
+    return os.path.join(folder, "scripts")
+
+
 class _RestoreHarness(unittest.TestCase):
     """Databases, backups and psql for the cases below, against the PostgreSQL the environment names."""
 
@@ -169,9 +177,7 @@ class VerifySchemaVersionAfterRestore(_RestoreHarness):
     def test_a_backup_from_a_newer_tree_is_refused(self):
         """Restored by a checkout that lacks the newest migration: the database has one more."""
         tree = os.path.join(self.tmp, "older-tree")
-        os.makedirs(os.path.join(tree, "scripts"))
-        for f in ("polaris-restore.sh", "polaris-env.sh", "polaris_db_settings.py", "polaris_shown.py"):
-            shutil.copy2(SCRIPTS / f, os.path.join(tree, "scripts", f))
+        shutil.copy2(SCRIPTS / "polaris-restore.sh", _tree(tree))
         shutil.copytree(ROOT / "polaris_sql" / "migrations", os.path.join(tree, "polaris_sql", "migrations"))
         os.remove(os.path.join(tree, "polaris_sql", "migrations", self.newest + ".up.sql"))
         r = self.restore(self.good, "newer", scripts=pathlib.Path(tree, "scripts"))
@@ -311,11 +317,7 @@ class RestoreKeepsTheBackupsPrivileges(_RestoreHarness):
 
     def restore_with(self, case, old, new):
         """The restore run by a copy of the script with OLD replaced by NEW: the check's own controls."""
-        tree = os.path.join(self.tmp, "tree-" + case, "scripts")
-        os.makedirs(tree)
-        shutil.copy2(SCRIPTS / "polaris-env.sh", tree)
-        shutil.copy2(SCRIPTS / "polaris_db_settings.py", tree)
-        shutil.copy2(SCRIPTS / "polaris_shown.py", tree)
+        tree = _tree(os.path.join(self.tmp, "tree-" + case))
         text = (SCRIPTS / "polaris-restore.sh").read_text()
         self.assertEqual(text.count(old), 1, "the control's anchor drifted: %r" % old)
         pathlib.Path(tree, "polaris-restore.sh").write_text(text.replace(old, new))
@@ -652,10 +654,7 @@ class RestoreKeepsTheDatabaseSettings(_RestoreHarness):
 
     def test_settings_that_read_back_otherwise_are_refused(self):
         """The comparison's own control: the replay, then one setting the backup does not hold."""
-        tree = os.path.join(self.tmp, "tree-extra", "scripts")
-        os.makedirs(tree)
-        for f in ("polaris-env.sh", "polaris_db_settings.py", "polaris_shown.py"):
-            shutil.copy2(SCRIPTS / f, tree)
+        tree = _tree(os.path.join(self.tmp, "tree-extra"))
         text = (SCRIPTS / "polaris-restore.sh").read_text()
         old = 'settings_err=$(db_sql "${TARGET_DB}" "${settings_sql}" 2>&1)'
         self.assertEqual(text.count(old), 1, "the control's anchor drifted")
@@ -667,7 +666,8 @@ class RestoreKeepsTheDatabaseSettings(_RestoreHarness):
         self.assertIn("the database's work_mem: restored 3MB, the backup none", r.stderr)
 
 
-EXIT_DB_RESTORE_FAIL, EXIT_CONNECTIONS = 7, 13
+EXIT_DB_RESTORE_FAIL, EXIT_CONNECTIONS, EXIT_NOT_THE_OWNERS = 7, 13, 14
+WHOLE_RESTORE = 600         # seconds a whole restore may take on a slow machine
 VIEW = "CREATE TEMP VIEW held_%d AS SELECT * FROM public.%s;"
 
 
@@ -783,10 +783,7 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
 
     def script(self, case, stand_in):
         """The restore with STAND_IN, bash that redefines one of its parts, read after they are defined."""
-        tree = os.path.join(self.tmp, "tree-" + case, "scripts")
-        os.makedirs(tree)
-        for f in ("polaris-env.sh", "polaris_db_settings.py", "polaris_shown.py"):
-            shutil.copy2(SCRIPTS / f, tree)
+        tree = _tree(os.path.join(self.tmp, "tree-" + case))
         text, anchor = (SCRIPTS / "polaris-restore.sh").read_text(), '\nSCRATCH_DB=""\n'
         self.assertEqual(text.count(anchor), 1, "the control's anchor drifted")
         path = pathlib.Path(tree, "polaris-restore.sh")
@@ -812,9 +809,13 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
         self.addCleanup(close)
         return p
 
-    def until(self, true, what, seconds=120):
-        end = time.monotonic() + seconds
+    def until(self, true, what, run=None):
+        """Wait, as long as a whole restore may take on a slow machine. When RUN, the restore that is to show it, has ended without: how it ended."""
+        end = time.monotonic() + WHOLE_RESTORE
         while not true():
+            if run is not None and run.poll() is not None and not true():
+                out, err = run.communicate(timeout=60)
+                self.fail("never seen: %s; the restore ended %d:\n%s\n%s" % (what, run.returncode, (out or "")[-700:], (err or "")[-1500:]))
             self.assertLess(time.monotonic(), end, "never seen: " + what)
             time.sleep(0.05)
 
@@ -828,7 +829,7 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
     def pause(self, case):
         """Bash that waits, and the two files of that wait: it is there, and go on."""
         there, go = (pathlib.Path(self.tmp, "%s.%s" % (case, x)) for x in ("there", "go"))
-        return ": > '%s'; for (( i = 0; i < 6000; i++ )); do if [[ -e '%s' ]]; then break; fi; sleep 0.05; done;" % (there, go), there, go
+        return ": > '%s'; for (( i = 0; i < %d; i++ )); do if [[ -e '%s' ]]; then break; fi; sleep 0.05; done;" % (there, WHOLE_RESTORE * 20, go), there, go
 
     def paused(self, case, part, when=":"):
         """The restore with a pause before PART, one of its functions, WHEN that is so: no query of its own is in the target then."""
@@ -836,7 +837,7 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
         return self.script(case, 'eval "real_$(declare -f %s)"; %s() { if %s; then %s fi; real_%s "$@"; }' % (part, part, when, pause, part)), there, go
 
     def ended(self, p):
-        out, err = p.communicate(timeout=600)
+        out, err = p.communicate(timeout=WHOLE_RESTORE)
         return subprocess.CompletedProcess(p.args, p.returncode, out, err)
 
     def on_path(self, case, **programs):
@@ -870,7 +871,7 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
 
     def assertNotComplete(self, r, code, *says):
         self.assertEqual(r.returncode, code, (r.stdout + r.stderr)[-2500:])
-        self.assertNotIn("complete", r.stdout + r.stderr)
+        self.assertNotIn("complete", (r.stdout + r.stderr).replace("the restore is not complete", ""))
         for text in says:
             self.assertIn(text, r.stderr)
 
@@ -977,9 +978,41 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
         self.session(target, self.app_env, VIEW % (0, "OperatorWebauthnCredential"))
         r = _run(["bash", str(SCRIPTS / "polaris-restore.sh"), self.backup, "--target=%s" % target, "--force", "--verify-schema-version"], self.env)
         self.assertEqual(self.planted_that_ran(target), set(), "the restore ran, as a superuser, what the application had put into public")
-        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-2500:])
         self.assertIn("sessions of the application ended: 1", r.stdout)
         self.assertIn("schema_version table matches", r.stdout)
+        # Each of them is still there, the application's: the restore names it, is not complete, and lets nobody in.
+        self.assertNotComplete(r, EXIT_NOT_THE_OWNERS, "the restore is not complete: the schema public of '%s' is not its owner's alone" % target)
+        named = re.search("these do not: (.*)", r.stderr).group(1)
+        self.assertEqual((named.count("(polaris_app)"), len(names)), (13, 13), named)
+        self.assertKeptOut(r.stderr, target, "PUBLIC")
+        # The statement it prints settles it: the same command is then complete, and still nothing of them has run.
+        self._psql(target, re.search("HINT:  As a superuser, in this database: (.*) Then run this again\\.", r.stderr).group(1))
+        r = self.restore(target)
+        self.assertEqual((r.returncode, self.as_app(target, "SELECT 1").returncode), (0, 0), (r.stdout + r.stderr)[-2500:])
+        self.assertEqual(self._psql(target, "SELECT count(*), count(last_value) FROM pg_sequences WHERE schemaname = 'planted'"), "13|0")
+
+    def test_what_the_owner_made_since_the_backup_stops_nothing(self):
+        target = self.used("newer", "CREATE TABLE newer (n int); INSERT INTO newer VALUES (7); CREATE FUNCTION newest() RETURNS int "
+                                    "LANGUAGE sql AS 'SELECT max(n) FROM newer'; CREATE VIEW newer_still AS SELECT newest()")
+        r = self.restore(target)
+        self.assertEqual((r.returncode, self.as_app(target, "SELECT 1").returncode), (0, 0), (r.stdout + r.stderr)[-2500:])
+        self.assertIn("everything in the schema public belongs to the owner of its tables", r.stdout)
+        self.assertEqual(self._psql(target, "SELECT * FROM newer_still"), "7")
+
+    def test_a_restore_that_cannot_look_changes_nothing(self):
+        """Without the step in 09_grants.sql, whole and once, it does not begin."""
+        target = self.used("unlooked")
+        before = (self.state(target), self._psql(target, self.ACL), self._psql(target, self.OIDS))
+        for case, change in (("gone", lambda text: None), ("open", lambda text: text.replace("-- LOOK: end\n", "")),
+                             ("twice", lambda text: text * 2), ("silent", lambda text: text.replace("RAISE EXCEPTION", "RAISE WARNING"))):
+            with self.subTest(case):
+                script = self.script("unlooked_" + case, "")
+                grants = script.parents[1] / "polaris_sql" / "09_grants.sql"
+                text = change(grants.read_text())
+                grants.unlink() if text is None else grants.write_text(text)
+                r = self.restore(target, script)
+                self.assertNotComplete(r, EXIT_NOT_THE_OWNERS, "does not hold the look at the schema public", "nothing was restored")
+                self.assertEqual((self.state(target), self._psql(target, self.ACL), self._psql(target, self.OIDS)), before)
 
     def test_a_session_that_cannot_be_ended_stops_it_with_nothing_changed(self):
         target = self.used("unended")
@@ -1032,7 +1065,7 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
                 target = self.used("given_" + case)
                 pause, there, go = self.pause(case)
                 p = self.start(target, self.script(case, self.HALF + 'run_pg_restore() { half "$1"; %s return 137; }' % pause))
-                self.until(there.exists, "pg_restore, half way")
+                self.until(there.exists, "pg_restore, half way", p)
                 self._psql(target, "GRANT CONNECT ON DATABASE %s TO polaris_app WITH GRANT OPTION" % target)
                 self.session(target, self.app_env)
                 if case == "granted_on":    # what it has granted itself cannot be taken from it alone
@@ -1097,7 +1130,7 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
                 env = self.on_path(case, psql="echo >> '%s'\nsleep 0.6\nexec \"$REAL\" \"$@\"\n" % calls)
                 p = self.start(target, self.script(case, 'TAKE_CONNECT="${TAKE_CONNECT} SELECT pg_sleep(100);"'), env=env)
                 self.until(lambda: self._psql(target, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
-                                                      "AND query = 'SELECT pg_sleep(100);'") == "1", "the restore, with CONNECT taken")
+                                                      "AND query = 'SELECT pg_sleep(100);'") == "1", "the restore, with CONNECT taken", p)
                 self.assertNotEqual(self.as_app(target, "SELECT 1").returncode, 0)
                 before = os.path.getsize(calls)
                 os.killpg(p.pid, signal.SIGINT)
@@ -1152,7 +1185,7 @@ wait
                 held = self.session(target, dict(self.env, PGAPPNAME="pg_restore"), "BEGIN; SELECT count(*) AS n FROM Agency \\gset\n")
                 other = self.session(target, dict(self.env, PGUSER=name, PGPASSWORD="rko"))
                 p = self.start(target, env=env)
-                self.until(lambda: self.own(target) == "1|1|1", "pg_restore, waiting for the lock")
+                self.until(lambda: self.own(target) == "1|1|1", "pg_restore, waiting for the lock", p)
                 (os.kill if case == "term" else os.killpg)(p.pid, signal.SIGTERM if case == "term" else signal.SIGINT)
                 out, err = p.communicate(timeout=120)
                 self.assertEqual(p.returncode, code, out + err)
@@ -1182,7 +1215,7 @@ wait
     def test_the_same_command_after_a_stop_lets_the_application_in(self):
         target, marker = self.used("again"), os.path.join(self.tmp, "again")
         p = self.start(target, self.script("again", "run_pg_restore() { : > '%s'; sleep 4; }" % marker))
-        self.until(lambda: os.path.exists(marker), "pg_restore")
+        self.until(lambda: os.path.exists(marker), "pg_restore", p)
         p.terminate()
         out, err = p.communicate(timeout=120)
         self.assertEqual(p.returncode, 143, out + err)
@@ -1195,7 +1228,7 @@ wait
         held = self.session(target, self.env, "BEGIN; SELECT count(*) AS n FROM Agency \\gset\n")
         with open(log, "w") as f:
             p = self.start(target, stdout=f, stderr=f)
-        self.until(lambda: self.own(target) == "1|1|1", "pg_restore, waiting for the lock")
+        self.until(lambda: self.own(target) == "1|1|1", "pg_restore, waiting for the lock", p)
         p.kill()
         p.wait()
         self.assertIn('      GRANT CONNECT ON DATABASE "%s" TO PUBLIC;\n' % target, pathlib.Path(log).read_text())
@@ -1256,7 +1289,7 @@ wait
         target = self.used("namesake")
         pause, there, go = self.pause("namesake")
         p = self.start(target, self.script("namesake", 'eval "real_$(declare -f stay_in_the_target)"; stay_in_the_target() { real_stay_in_the_target; %s }' % pause))
-        self.until(there.exists, "the session that stays")
+        self.until(there.exists, "the session that stays", p)
         namesake = self.session(target, self.app_env)
         namesake.stdin.write("""DO $$ DECLARE its text; BEGIN
             FOR i IN 1..3000 LOOP
@@ -1283,7 +1316,7 @@ wait
         acl = self._psql(target, self.ACL)
         script, there, go = self.paused("first", "step", '[[ "$1" == 5/6 ]]')
         first = self.start(target, script)
-        self.until(there.exists, "the first, its checks passed")
+        self.until(there.exists, "the first, its checks passed", first)
         script, there, replace = self.paused("second", "run_pg_restore")
         second = self.start(target, script)
         self.until(lambda: second.poll() is not None or there.exists(), "the end of the second, or its pg_restore")

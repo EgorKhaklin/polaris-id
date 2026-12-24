@@ -88,6 +88,9 @@ polaris_secrets_dir() {
 # public; a table of Polaris is written public.NAME.
 # shellcheck disable=SC2034  # read by the scripts that source this file
 POLARIS_SQL_PATH="SET search_path = pg_catalog, pg_temp;"
+# For the LOOK step of polaris_sql/09_grants.sql alone, which asks that the path be public and then sets its own.
+# shellcheck disable=SC2034  # read by the scripts that source this file
+POLARIS_LOOK_PATH="SET search_path TO public;"
 
 # polaris_shown TEXT: TEXT as it may be printed to a terminal, on one line. A value that came from the
 # database or from a container is somebody else's text: its control characters (C0, DEL, C1) and the

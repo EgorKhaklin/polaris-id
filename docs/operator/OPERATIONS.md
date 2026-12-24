@@ -725,6 +725,7 @@ Exit codes (greppable for incident response):
 | 11 | The restored privileges are not the backup's, or cannot be checked: every table, column, routine and sequence the dump holds, the public schema and the default privileges must carry the ACLs the same dump gives a new database. Also refused before anything is restored: a target with database-wide default privileges, other than those `polaris_app` set for the objects it creates itself, which are put back to PostgreSQL's built-in default and printed |
 | 12 | The restored database settings are not the backup's (`database-settings.json`), or cannot be read or applied, or the backup records none (every Polaris database carries `09_grants.sql`'s). The target's own settings are replaced by the backup's and read back. A setting a role carries in the database that cannot be set again is left out and named, and the database's own are restored all the same; `polaris-backup.sh` names such a setting when the backup is made. A backup taken before 2026-10-10 records none and leaves the target's as they are. Decided after 11: when the privileges fail too, the restore prints both failures and exits 11 |
 | 13 | The application could not be kept out of the target, or another run of the script is at work in it, so nothing was restored; or the restore is done and CONNECT was not given back (why, and the statements that give it back, are printed) |
+| 14 | Something in the restored schema `public` is not its owner's, or the look for it failed; each object is named with its owner and the statement a superuser runs. Or the script's checkout has no such look in `polaris_sql/09_grants.sql`, and nothing was restored |
 
 **When the application stays out.** A restore that was stopped, or that failed,
 after `pg_restore` had begun leaves a database that may be part old and part
@@ -737,6 +738,17 @@ role carries is missing (exit 12), run the printed `GRANT` statements as the
 database's owner. A restore that was stopped may have taken CONNECT from PUBLIC
 too; the next one cannot know, so its last lines print the statement for the
 roles of yours that connect through PUBLIC.
+
+**When the schema is not its owner's alone.** `pg_restore` replaces what the
+backup holds and leaves the rest of the target as it was, so what another role
+had made in `public` is still there. The restore ends with the look
+`polaris-migrate.sh` takes (its third step, "One owner" above): it stops with exit
+code 14 at such an object, and the application stays out. What the owner made and
+the backup does not hold stops nothing. Run the statement after `HINT:`, then the
+same command again, with `--force`. If the object is in the backup itself, a
+restore brings it back: run the statement after the restore, let the application
+in with the printed `GRANT` statements, and take a new backup. Then look into how
+the object came there.
 
 After restore:
 
