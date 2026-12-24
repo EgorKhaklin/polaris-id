@@ -2,7 +2,7 @@
 
 How to report a vulnerability, what is in scope, what to expect, and how to verify a release.
 Polaris ID is an open-core identity system: an authority signs an ID, a person holds it, and anyone can
-check the signature offline. Version 1.0.0 is out. It runs end to end, every code change is tested, and
+check the signature offline. Version 1.1.0 is out. It runs end to end, every code change is tested, and
 today it runs on test data.
 Related: [security controls](docs/operator/SECURITY-CONTROLS.md) · [threat model](docs/design/threat-model.md) · [red-team scope](docs/RED-TEAM-SCOPE.md) · [review packet](docs/REVIEW-PACKET.md).
 
@@ -221,5 +221,5 @@ bounty.
 ---
 
 *Maintainer: Egor Khaklin*
-*Last updated: 2026-10-11 (v1.0.0)*
+*Last updated: 2026-12-26 (v1.1.0)*
 *Machine-readable: the live `/.well-known/security.txt` route (RFC 9116)*

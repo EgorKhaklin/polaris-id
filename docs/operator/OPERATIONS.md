@@ -1846,9 +1846,20 @@ image rebuilt, and a credential issued before the upgrade still verifies. With t
 requests; without it, service pauses while the single `app` container is
 recreated.
 
-Always read [CHANGELOG.md](../../CHANGELOG.md) for the version you are
-upgrading to; an entry with "breaking change" in the notes requires extra
-steps.
+**Under the HA profile, make `postgres` the leader first.** The deploy and
+`polaris-migrate.sh` write to the database through the `postgres` member only,
+and a replica refuses their writes. `$P list` shows the leader and
+`$P switchover --primary postgres2 --candidate postgres` moves the lease to it
+([The HA profile](#the-ha-profile-living-with-patroni) defines `$P`). The deploy
+recreates `postgres` when its image changed, which can hand the lease to
+`postgres2`; if the deploy then stops at its migrations (step 5b), it has not
+replaced the app yet: switch back to `postgres` and run it again. Of this
+profile's own services the deploy recreates `postgres` alone: `postgres2`,
+`pg-router` and the three etcd members run the images they have until you
+recreate them, one at a time.
+
+Read [CHANGELOG.md](../../CHANGELOG.md) for the version you are upgrading to
+before you upgrade: a line marked **Breaking** can ask for a step of yours.
 
 **Upgrading from 1.0.0 or a release candidate of it.** Once the upgraded stack serves, do these five steps
 once, in this order. The commands are for the Docker stack: run them in `/opt/polaris`, in one shell, and stop at
@@ -1899,8 +1910,14 @@ the first one that reports an error. The words in capitals are yours to fill in.
    ```
 
    If it answers `PUBLIC_KEY_HEX must be hex` or `no accepted public key`, nothing was recorded. First check the number and
-   the 16 characters you copied: with a wrong one it finds no key and answers the same. If both are right, the text there
-   is no key, or it is the key this install signs with: go on with the next one.
+   the 16 characters you copied: with a wrong one it finds no key and answers the same. If both are right, it is the key
+   this install signs with, or the text there is no key. Run the line below before you go on with the next one. It takes
+   out a text that is not hex, because a checker refuses the whole trust list while one stands there. `UPDATE 0` means
+   there was none:
+
+   ```bash
+   sql "UPDATE Agency SET signing_public_key_hex = NULL WHERE agency_id = $AUTHORITY AND signing_public_key_hex ~ '[^0-9A-Fa-f]' RETURNING name"
+   ```
 
    Leave a key alone that the list also shows under the authority it belongs to: a compromised key
    counts as compromised for every authority. If the strange key was the current one of an authority you know, register that
@@ -1914,6 +1931,9 @@ the first one that reports an error. The words in capitals are yours to fill in.
    that key. For any other authority it prints this install's key, so take the one the authority sends you.
 4. End each trust you did not give, and each trust in an authority you do not know: `sql "CALL uc10_revoke_attestation(TRUST, 'not given by us', YOUR_USER_ID)"`, with the `attestation_id` from the second list and the `user_id` of your own admin account. A trust ended by mistake is given again by signing a new one. A trust list or manifest fetched earlier stays valid until it expires.
 5. End what else is not yours: `sql "UPDATE AppUser SET is_active = false WHERE user_id = ACCOUNT RETURNING username"` for an account, `sql "UPDATE RelyingParty SET enabled = false WHERE rp_id = PARTY RETURNING org_name"` for a relying party. The holder of a credential in the last list that you did not end needs a new one, through the [recovery ceremony](../design/recovery-ceremony.md).
+
+When all five are done, take a new backup (`sudo scripts/polaris-backup.sh`). One made earlier holds the state
+before these steps, and restoring it brings back what they ended.
 
 **The anonymity floor.** A production database initialised before 2026-10-08
 (every release up to 1.0.0-rc.70) kept the notional sample's

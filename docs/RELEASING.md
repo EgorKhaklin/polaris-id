@@ -132,7 +132,7 @@ pip install --pre polaris-sdk-python
 npm install polaris-sdk-ts@next
 ```
 
-`polaris-oid4vp` is at 1.0.0. The others take `--pre` because their current version is a release
+`polaris-oid4vp` has full releases, so pip installs the newest. The others take `--pre` because their current version is a release
 candidate and pip skips pre-releases unless told; without it pip installs 0.1.0, the previous release, which also works. npm refuses to
 publish a prerelease without a dist-tag, so a candidate goes out under `next`: `latest` stays
 on the last full release, and the candidate is `polaris-sdk-ts@next`.

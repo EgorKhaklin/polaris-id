@@ -1,6 +1,6 @@
 # Polaris ID
 
-> Polaris ID is an open-core identity system: an authority signs an ID, a person holds it, and anyone can check the signature offline. Version 1.0.0 is out. It runs end to end, every code change is tested, and today it runs on test data.
+> Polaris ID is an open-core identity system: an authority signs an ID, a person holds it, and anyone can check the signature offline. Version 1.1.0 is out. It runs end to end, every code change is tested, and today it runs on test data.
 
 ## In plain words
 

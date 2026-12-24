@@ -2120,7 +2120,7 @@ class ReleaseNotesTests(unittest.TestCase):
              "### Security\n\n- A fix; [its record](docs/x.md#part) and [a site](https://example.org).\n\n"
              "### Fixed\n\n- **Breaking**: a second fix.\n\n## v9.9.8 — 2026-01-01 (older)\n\n- old\n")
 
-    def render(self, intro):
+    def render(self, intro, code=0):
         import shutil
         import subprocess
         import tempfile
@@ -2134,8 +2134,8 @@ class ReleaseNotesTests(unittest.TestCase):
                                  capture_output=True, text=True, timeout=60)
         finally:
             shutil.rmtree(d)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return out.stdout
+        self.assertEqual(out.returncode, code, out.stderr)
+        return out.stderr if code else out.stdout
 
     def test_links_point_at_the_tag_and_the_list_keeps_its_groups_folded(self):
         page = self.render("One sentence about the release.\n\n")
@@ -2148,6 +2148,32 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("**Security**", details)
         self.assertIn("**Fixed**", details)
         self.assertIn("- **Breaking**: a second fix.", page.split("### Upgrade")[0])
+
+    def test_highlights_stand_above_the_breaking_changes_and_not_in_the_list(self):
+        # v1.1.0's block has some 250 lines, all folded: a reader of the page met none of them.
+        page = self.render("One sentence.\n\n### Highlights\n\n- A first [fact](docs/y.md).\n- A second one.\n\n")
+        head, rest = page.split("### Breaking changes")
+        self.assertIn("One sentence.\n\n### Highlights\n\n- A first [fact](https://github.com/"
+                      "EgorKhaklin/polaris-id/blob/v9.9.9/docs/y.md).\n- A second one.\n", head)
+        for text in ("Highlights", "A first", "A second one"):
+            self.assertNotIn(text, rest)
+        self.assertIn("**Security**\n\n- A fix;", rest)
+        self.assertNotIn("Highlights", self.render("One sentence.\n\n"))
+
+    def test_a_list_too_long_for_github_is_left_to_the_changelog(self):
+        # v1.1.0's page came out at 129,674 characters in rehearsal; GitHub refuses a body over 125,000.
+        short = self.render("One sentence.\n\n### Fixed\n\n" + "- A line of the list.\n" * 5000 + "\n")
+        self.assertIn("<details>", short)
+        page = self.render("One sentence.\n\n### Fixed\n\n" + "- A line of the list.\n" * 6000 + "\n")
+        self.assertLess(len(page), 10_000)
+        self.assertNotIn("<details>", page)
+        self.assertNotIn("- A line of the list.", page)
+        self.assertIn("- **Breaking**: a second fix.", page)
+        self.assertIn("The full entry is in [CHANGELOG.md]", page.split("### Details")[1])
+
+    def test_a_page_too_long_without_its_list_is_an_error(self):
+        said = self.render("One sentence.\n\n### Fixed\n\n" + "- **Breaking**: a line.\n" * 6000 + "\n", code=1)
+        self.assertIn("GitHub takes 125,000", said)
 
     def test_the_upgrade_is_the_documented_procedure(self):
         # rc.70's notes told a Linux host to restart polaris.service after `git pull`: the unit only

@@ -62,7 +62,9 @@ credential is issued under it:
 On the Docker stack the database answers only on the stack's network, so run the same statements
 as the schema owner through the postgres container with
 `scripts/polaris-key-event.sh register AGENCY_ID PUBLIC_KEY_HEX --effective-at <instant>` (it also
-takes `retire` and `compromise`). When the key is the one the running app signs with, as on a fresh
+takes `retire` and `compromise`). Under the HA profile it writes through the `postgres` member, which has to be
+the leader ([OPERATIONS.md](OPERATIONS.md#the-ha-profile-living-with-patroni) shows the leader and moves it).
+When the key is the one the running app signs with, as on a fresh
 install, `scripts/polaris-key-event.sh register AGENCY_ID --current` reads it from the app's own key
 store and registers it as the authority's first key, effective from its first signature for the
 authority (now, if it has signed nothing), so what it signed before the registration is authorized
