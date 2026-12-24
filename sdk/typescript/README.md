@@ -118,7 +118,7 @@ has an entry whose key cannot be read, refuses too. The two fields say what the 
 issuer's key and of the voucher's, on an accept as well; a key it does not carry reads `unlisted` and
 is not refused. With no list both are `null`.
 
-The SDK passes every case of the conformance suite (341 cases, measured against the repository on 2026-12-23) and every case of the frozen
+The SDK passes every case of the conformance suite (343 cases, measured against the repository on 2026-12-23) and every case of the frozen
 version-1 set under `scripts/polaris-compat-suite.py --typescript-only`, which runs on every CI push.
 
 ## Running and building

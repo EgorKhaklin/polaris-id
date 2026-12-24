@@ -182,6 +182,11 @@ signature over `SHA3-256(token_value)` under `public_key_hex`; with a set of tru
 issuer keys it MAY additionally report whether the issuer is trusted, but authenticity
 and issuer-trust are distinct results and MUST be reported separately.
 
+The signature does not cover `format`. A verifier MUST refuse a pack that states a `format`
+other than the string `polaris-authenticity-pack/1` as not authentic, whatever its signature
+says (section 6), and MUST read a pack that states none as this format (1.1.0; conformance
+cases `pack-format-other-major` and `pack-format-absent`).
+
 `token_value` is a credential serial: a non-empty string of at most 128 bytes of UTF-8
 whose first character is not `{` and which contains no control character (U+0000 to
 U+001F, U+007F to U+009F). A verifier MUST refuse a pack whose `token_value` is not a

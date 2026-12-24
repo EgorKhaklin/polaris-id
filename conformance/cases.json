@@ -4825,6 +4825,26 @@
       },
       "since": "1.1.0",
       "note": "Instants as an instance writes them. One with no offset is UTC: B's key is registered from the instant of the decision and retires a quarter of a second later. Null is no instant: A's key has no recorded registration and is active."
+    },
+    {
+      "name": "pack-format-other-major",
+      "artifact": "authenticity-pack",
+      "pack_file": "conformance/vectors/pack-format-other-major.json",
+      "expect": {
+        "authentic": false
+      },
+      "since": "1.1.0",
+      "note": "The published genuine pack with `format` naming major 2 and nothing else changed. A verifier refuses a major it does not implement, whatever the signature says."
+    },
+    {
+      "name": "pack-format-absent",
+      "artifact": "authenticity-pack",
+      "pack_file": "conformance/vectors/pack-format-absent.json",
+      "expect": {
+        "authentic": true
+      },
+      "since": "1.1.0",
+      "note": "The published genuine pack without its `format`. A pack that states none is read as polaris-authenticity-pack/1."
     }
   ]
 }

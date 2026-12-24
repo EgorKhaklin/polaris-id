@@ -1464,6 +1464,53 @@ test("a transplanted artifact signature is not a credential", () => {
   assert.match(v.note ?? "", /not a credential serial/);
 });
 
+// WIRE-SPEC section 6: a consumer MUST reject an artifact whose major it does not implement. Before
+// this change nothing here read a pack's `format`, so a pack naming major 2 was authentic, alone and
+// inside every decision that reads a pack. The signature covers token_value alone, so every pack here
+// is genuine and only its `format` differs. A pack that states none is read as version 1 (3.7).
+const PACK_FORMAT = "polaris-authenticity-pack/1";
+const OTHER_PACK_FORMATS: unknown[] = [
+  "polaris-authenticity-pack/2", "polaris-trust-list/1", PACK_FORMAT + " ", PACK_FORMAT.toUpperCase(), "", null,
+  1, 1.5, true, false, [], [PACK_FORMAT], {}, { format: PACK_FORMAT }];
+
+test("every path that reads a pack accepts this format or none and refuses any other", async () => {
+  const decisions = async (stated: { format?: unknown }) => {
+    const restated = (p: any) => { const { format, ...rest } = p; return { ...rest, ...stated }; };
+    const pack = restated(vec("ml-dsa-65-valid.json"));
+    const verifier = new PolarisVerifier({ anchors: [pack.public_key_hex] });
+    return {
+      "alone": verifyAuthenticity(pack).authentic,
+      "in a presentation": (await verifier.verifyPresentation({ credential: pack })).decision === "provisional",
+      "as the presentation": (await verifier.verifyPresentation(pack)).decision === "provisional",
+      "as a foreign credential": verifyCrossAuthority(restated(FED.pack), FED._fixture.context_id, [FED.manifests.base],
+        [FED.trusted_anchor], null, FED._fixture.now).decision === "accept",
+      "in a holder chain": verifyHolder(restated(EARLY.credential), EARLY.binding, EARLY.proof, "held-out-nonce", 1,
+        "2026-05-01T00:00:10Z").proved,
+      "under an agent grant": grantPrincipalBound(conf("grant-principal-grant.json"),
+        conf("grant-principal-binding-active.json"), restated(conf("grant-principal-credential.json")), "2026-05-01T00:00:30Z"),
+    };
+  };
+  const all = (d: Record<string, boolean>, want: boolean) => Object.fromEntries(Object.keys(d).map((k) => [k, want]));
+  for (const stated of [{ format: PACK_FORMAT }, {}]) {
+    const got = await decisions(stated);
+    assert.deepEqual(got, all(got, true), JSON.stringify(stated));
+  }
+  for (const format of OTHER_PACK_FORMATS) {
+    const got = await decisions({ format });
+    assert.deepEqual(got, all(got, false), JSON.stringify(format));
+  }
+});
+
+test("a pack that names another format is refused with that reason", async () => {
+  const note = "not a polaris-authenticity-pack/1";
+  for (const format of OTHER_PACK_FORMATS) {
+    const pack = { ...vec("ml-dsa-65-valid.json"), format };
+    assert.deepEqual(verifyAuthenticity(pack, [pack.public_key_hex]),
+                     { authentic: false, issuerTrusted: null, algorithm: "ML-DSA-65", note }, JSON.stringify(format));
+    assert.deepEqual((await new PolarisVerifier().verifyPresentation({ credential: pack })).reasons, [note]);
+  }
+});
+
 test("an artifact whose format is not a string, or names a prototype member, is unknown", () => {
   const conf = (n: string) => JSON.parse(readFileSync(join(ROOT, "conformance", "vectors", n), "utf8"));
   const ck = conf("epoch-checkpoint-valid.json");

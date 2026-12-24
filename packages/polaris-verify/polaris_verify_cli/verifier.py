@@ -463,6 +463,9 @@ _NOTE_NO_WITNESS = ("no ML-DSA-65 verifier available: install liboqs-python with
 _NOTE_DEV_PLACEHOLDER = ("this run declared --dev-placeholder, so no real backend was "
                          "consulted: NOTHING here is authenticated")
 
+#: The one pack format this verifier implements (WIRE-SPEC 3.7).
+_PACK_FORMAT = "polaris-authenticity-pack/1"
+
 #: The fields an authenticity pack is made of. --verify-dir reads an object with none of them as
 #: no pack at all, rather than as a pack refused for being empty.
 _PACK_FIELDS = ("format", "token_value", "algorithm", "signature_hex", "public_key_hex")
@@ -487,11 +490,18 @@ def verify_pack(pack: dict, anchor_keys=None) -> dict:
     # out of the shipped command as a traceback on stderr, an EMPTY stdout and exit 1, a code
     # this module's own docstring does not define. A relying party parsing stdout gets
     # nothing; one branching on the exit code sees a state that is not in the table.
-    if not isinstance(tok, str):
-        verdict_note = ("token_value must be a string, got %s" % type(tok).__name__)
+    refusal = None
+    if pack.get("format", _PACK_FORMAT) != _PACK_FORMAT:
+        # WIRE-SPEC section 6: a format this verifier does not implement is refused, whatever the
+        # signature says, for the signature covers token_value alone. A pack that states no format
+        # is read as this one (3.7); a null is stated, and is not it.
+        refusal = "not a %s" % _PACK_FORMAT
+    elif not isinstance(tok, str):
+        refusal = "token_value must be a string, got %s" % type(tok).__name__
+    if refusal is not None:
         return {"algorithm": alg, "token_value": None, "signature_valid": False,
                 "witnesses": [], "authenticity": None, "issuer_trusted": None,
-                "trust_evaluated": anchor_keys is not None, "note": verdict_note}
+                "trust_evaluated": anchor_keys is not None, "note": refusal}
     verdict = {
         "algorithm": alg,
         "token_value": tok,
@@ -623,7 +633,7 @@ def verify_dir(dir_path) -> int:
         # being one, and a vector of it expecting "invalid" would pass for that reason. The row
         # names the flag that does check it, for whoever pointed this at the wrong directory.
         fmt = pack.get("format")
-        if isinstance(fmt, str) and fmt != "polaris-authenticity-pack/1":
+        if isinstance(fmt, str) and fmt != _PACK_FORMAT:
             flag = _FLAG_FOR_FORMAT.get(fmt)
             print("%-34s SKIPPED (a %s, not an authenticity pack: %s)"
                   % (_echo(name), _echo(fmt), "check it with " + flag if flag else "no flag checks it, see the README"))
@@ -6593,7 +6603,7 @@ def main(argv=None):
     # is not a pack, which the README's exit 2 names; the library verifies it (2026-10-01). The
     # --json verdict carries the refusal in the keys a pack verdict and a stapled one are read by.
     fmt = pack.get("format") if isinstance(pack, dict) else None
-    if isinstance(fmt, str) and fmt != "polaris-authenticity-pack/1":
+    if isinstance(fmt, str) and fmt != _PACK_FORMAT:
         note = ("not an authenticity pack: this is a %s. From the command line polaris-verify decides "
                 "packs, presentations and QR frames, agent grants and zero-knowledge proofs; the "
                 "library verifies every artifact (see the README)." % fmt)

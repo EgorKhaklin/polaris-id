@@ -179,6 +179,10 @@ def token_value_serial_problem(token_value):
     return None
 
 
+#: The one pack format this SDK implements (WIRE-SPEC 3.7).
+_PACK_FORMAT = "polaris-authenticity-pack/1"
+
+
 def _verify_cryptography(digest, sig, pk, alg=ALGORITHM):
     # A key or signature of the wrong length is False, not None: refused, not unwitnessable.
     if _accepted(alg) and _size_problem(alg, pk, sig) is not None:
@@ -377,6 +381,11 @@ def verify_authenticity(pack: dict, anchors=None) -> AuthenticityVerdict:
                                         % type(pack).__name__)
     tok = pack.get("token_value")
     alg = pack.get("algorithm")
+    # WIRE-SPEC section 6: a format this SDK does not implement is refused, whatever the signature
+    # says, for the signature covers token_value alone. A pack that states no format is read as this
+    # one (3.7); a null is stated, and is not it.
+    if pack.get("format", _PACK_FORMAT) != _PACK_FORMAT:
+        return AuthenticityVerdict(False, None, alg, note="not a %s" % _PACK_FORMAT)
     if alg != PLACEHOLDER_LABEL and not _accepted(alg):
         return AuthenticityVerdict(False, None, alg, note="unknown or unaccepted signature algorithm: %r" % (alg,))
     sig_hex = pack.get("signature_hex")

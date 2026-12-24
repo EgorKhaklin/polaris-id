@@ -131,6 +131,9 @@ PINNED_KNOWN_DEFECTS = {
     "revocation-feed-count-one-point-zero":
         "2026-10-21: a signed count is an integer, and 1.0 is not one; the pinned verifier compares "
         "with Python's ==, which reads 1.0 as 1, and accepts the feed",
+    "pack-format-other-major":
+        "2026-12-23: a consumer refuses an artifact whose major it does not implement (WIRE-SPEC "
+        "section 6); the pinned verifier does not read a pack's format and accepts major 2",
 }
 
 

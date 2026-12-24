@@ -98,6 +98,7 @@ export type Verdict = {
 };
 
 export type Pack = {
+  format?: string;
   token_value?: string;
   algorithm?: string;
   signature_hex?: string;
@@ -159,6 +160,9 @@ export function tokenValueSerialProblem(tokenValue: unknown): string | null {
   return null;
 }
 
+/** The one pack format this SDK implements (WIRE-SPEC 3.7). */
+const PACK_FORMAT = "polaris-authenticity-pack/1";
+
 /** Verify a Polaris authenticity pack OFFLINE. `anchors` (optional) are trusted
  * issuer public keys as hex; issuerTrusted says whether the pack's key is one. */
 export function verifyAuthenticity(pack: Pack, anchors?: string[] | null): AuthenticityVerdict {
@@ -169,6 +173,12 @@ export function verifyAuthenticity(pack: Pack, anchors?: string[] | null): Authe
   }
   const tok = pack.token_value;
   const alg = pack.algorithm ?? null;
+  // WIRE-SPEC section 6: a format this SDK does not implement is refused, whatever the signature
+  // says, for the signature covers token_value alone. A pack that states no format is read as this
+  // one (3.7); a null is stated, and is not it.
+  if (pack.format !== undefined && pack.format !== PACK_FORMAT) {
+    return { authentic: false, issuerTrusted: null, algorithm: alg, note: "not a " + PACK_FORMAT };
+  }
   const sigHex = pack.signature_hex;
   const pkHex = pack.public_key_hex;
   if (alg === PLACEHOLDER_LABEL || !pkHex) {

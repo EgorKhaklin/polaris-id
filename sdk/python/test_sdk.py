@@ -2887,6 +2887,57 @@ class TokenValueIsASerialTests(unittest.TestCase):
         self.assertIn("not a credential serial", v.note or "")
 
 
+@unittest.skipUnless(_mldsa_available(), "cryptography lacks ML-DSA-65")
+class APackThatNamesAnotherFormatTests(unittest.TestCase):
+    """WIRE-SPEC section 6: a consumer MUST reject an artifact whose major it does not implement.
+    Before this change nothing here read a pack's `format`, so a pack naming major 2 was authentic,
+    alone and inside every decision that reads a pack. The signature covers token_value alone, so
+    every pack here is genuine and only its `format` differs. A pack that states none is read as
+    version 1 (3.7)."""
+
+    FORMAT = "polaris-authenticity-pack/1"
+    OTHERS = ("polaris-authenticity-pack/2", "polaris-trust-list/1", FORMAT + " ", FORMAT.upper(), "", None,
+              1, 1.5, True, False, [], [FORMAT], {}, {"format": FORMAT})
+
+    def decisions(self, **stated):
+        """Whether each path that reads a pack accepts a genuine one stating this `format`, or none."""
+        def restated(pack):
+            return dict({k: v for k, v in pack.items() if k != "format"}, **stated)
+        pack = restated(_vector("ml-dsa-65-valid.json"))
+        fed, chain = _testdata("federation-variants.json"), _testdata("holder-chain-early-binding.json")
+        grant, binding, held = (_conformance_vector("grant-principal-%s.json" % n)
+                                for n in ("grant", "binding-active", "credential"))
+        verifier = pv.PolarisVerifier(anchors=[pack["public_key_hex"]])
+        return {
+            "alone": pv.verify_authenticity(pack).authentic,
+            "in a presentation": verifier.verify_presentation({"credential": pack}).decision == "provisional",
+            "as the presentation": verifier.verify_presentation(pack).decision == "provisional",
+            "as a foreign credential": pv.verify_cross_authority(
+                restated(fed["pack"]), fed["_fixture"]["context_id"], [fed["manifests"]["base"]],
+                [fed["trusted_anchor"]], now=fed["_fixture"]["now"]).decision == "accept",
+            "in a holder chain": pv.verify_holder(
+                restated(chain["credential"]), chain["binding"], chain["proof"], expected_nonce="held-out-nonce",
+                expected_context=1, now="2026-05-01T00:00:10Z").proved,
+            "under an agent grant": pv.grant_principal_bound(grant, binding, restated(held), "2026-05-01T00:00:30Z")}
+
+    def test_every_path_accepts_this_format_or_none_and_refuses_any_other(self):
+        for label, stated in (("this format", {"format": self.FORMAT}), ("none", {})):
+            with self.subTest(label):
+                self.assertEqual(set(self.decisions(**stated).values()), {True}, self.decisions(**stated))
+        for other in self.OTHERS:
+            with self.subTest(format=other):
+                self.assertEqual(set(self.decisions(format=other).values()), {False}, self.decisions(format=other))
+
+    def test_the_refusal_names_the_format(self):
+        why = "not a polaris-authenticity-pack/1"
+        for other in self.OTHERS:
+            with self.subTest(format=other):
+                pack = dict(_vector("ml-dsa-65-valid.json"), format=other)
+                self.assertEqual(pv.verify_authenticity(pack, [pack["public_key_hex"]]),
+                                 pv.AuthenticityVerdict(False, None, "ML-DSA-65", note=why))
+                self.assertEqual(pv.PolarisVerifier().verify_presentation({"credential": pack}).reasons, [why])
+
+
 
 def _have_mldsa_backend():
     """True when cryptography carries ML-DSA, which is what makes a verification RUN."""

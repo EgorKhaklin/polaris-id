@@ -1992,7 +1992,8 @@ class VerifyDirHoldsEveryPackToItsExpectation(unittest.TestCase):
         negatives = {"b-key-of-the-wrong-length.json": self.wrong_length("invalid"),
                      "c-signature-not-hex.json": self.pack("invalid", signature_hex="zz" + self.GENUINE["signature_hex"][2:]),
                      "d-statement-not-a-serial.json": self.pack("invalid", token_value='{"format":"polaris-x/1"}'),
-                     "e-set-below-the-floor.json": self.pack("invalid", algorithm="ML-DSA-44")}
+                     "e-set-below-the-floor.json": self.pack("invalid", algorithm="ML-DSA-44"),
+                     "f-format-null.json": self.pack("invalid", format=None)}
         files = {"a-genuine.json": self.GENUINE}
         files.update(negatives)
         code, out = self.run_dir(files)
@@ -3128,6 +3129,72 @@ def _holder_chain(issued):
 
 
 @unittest.skipUnless(_cryptography_mldsa(), "cryptography without ML-DSA")
+class APackThatNamesAnotherFormat(unittest.TestCase):
+    """WIRE-SPEC section 6: a consumer MUST reject an artifact whose major it does not implement.
+    Before this change the command line alone read a pack's `format`, and only when it was text:
+    verify_pack did not, so a pack naming major 2 verified alone and inside every decision that
+    reads a pack. The signature covers token_value alone, so every pack here is genuine and only
+    its `format` differs. A pack that states none is read as version 1 (3.7)."""
+
+    FORMAT = "polaris-authenticity-pack/1"
+    OTHERS = ("polaris-authenticity-pack/2", "polaris-trust-list/1", FORMAT + " ", FORMAT.upper(), "", None,
+              1, 1.5, True, False, [], [FORMAT], {}, {"format": FORMAT})
+
+    @classmethod
+    def setUpClass(cls):
+        vec = lambda n: json.loads((ROOT / "conformance" / "vectors" / n).read_text())  # noqa: E731
+        cls.x = _issued("PACK-FORMAT-0001")
+        cls.foreign, cls.manifest = vec("cross-authority-pack.json"), vec("cross-authority-manifest.json")
+        cls.grant, cls.binding, cls.held = (vec("grant-principal-grant.json"), vec("grant-principal-binding-active.json"),
+                                            vec("grant-principal-credential.json"))
+
+    def decisions(self, **stated):
+        """Whether each path that reads a pack accepts a genuine one stating this `format`, or none."""
+        def restated(pack):
+            return dict({k: v for k, v in pack.items() if k != "format"}, **stated)
+        pack, key = restated(self.x["pack"]), [self.x["key"]]
+        return {
+            "alone": V.verify_pack(pack, key)["signature_valid"],
+            "in a presentation": V.verify_presentation(dict(self.x["presentation"], credential=pack),
+                                                       anchor_keys=key)["usable_offline"],
+            "with a stapled status": V.verify_stapled(pack, self.x["assertion"], anchor_keys=key)["decision"] == "accept",
+            "as a foreign credential": V.verify_cross_authority(
+                restated(self.foreign), 1, [self.manifest], now="2026-06-01T00:00:00Z",
+                trusted_anchors=[self.manifest["public_key_hex"]])["decision"] == "accept",
+            "under an agent grant": V.verify_agent_grant(
+                self.grant, binding=self.binding, credential=restated(self.held), now="2026-05-01T00:00:30Z",
+                anchor_keys=[self.held["public_key_hex"]])["principal_bound"]}
+
+    def test_every_path_accepts_this_format_or_none_and_refuses_any_other(self):
+        for label, stated in (("this format", {"format": self.FORMAT}), ("none", {})):
+            with self.subTest(label):
+                self.assertEqual(set(self.decisions(**stated).values()), {True}, self.decisions(**stated))
+        for other in self.OTHERS:
+            with self.subTest(format=other):
+                self.assertEqual(set(self.decisions(format=other).values()), {False}, self.decisions(format=other))
+
+    def test_the_refusal_names_the_format_and_reports_nothing_else(self):
+        for other in self.OTHERS:
+            for anchors in (None, [self.x["key"]]):
+                with self.subTest(format=other, anchors=anchors is not None):
+                    self.assertEqual(V.verify_pack(dict(self.x["pack"], format=other), anchors), {
+                        "algorithm": "ML-DSA-65", "token_value": None, "signature_valid": False, "witnesses": [],
+                        "authenticity": None, "issuer_trusted": None, "trust_evaluated": anchors is not None,
+                        "note": "not a polaris-authenticity-pack/1"})
+
+    def test_the_command_line_refuses_a_format_that_is_not_text(self):
+        """It took a null for no format, and exited 0 on the signature."""
+        import contextlib
+        import io
+        for stated, code in ((self.FORMAT, 0), (None, 2), (2, 2)):
+            with self.subTest(format=stated), tempfile.TemporaryDirectory() as d:
+                path = pathlib.Path(d) / "pack.json"
+                path.write_text(json.dumps(dict(self.x["pack"], format=stated)))
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(V.main(["--pqc-provider", "auto", "--signature-only", "--pack", str(path)]), code)
+
+
+@unittest.skipUnless(_cryptography_mldsa(), "cryptography without ML-DSA")
 class NoTrustAnchorIsNoTrustedIssuer(unittest.TestCase):
     """2026-10-21: with no anchor given, a credential and an ACTIVE status assertion a stranger
     signed were usable offline (`issuer_trusted is not False`) and accepted stapled
@@ -3456,6 +3523,9 @@ class CrossAuthorityNeedsATrustAnchor(unittest.TestCase):
                          "control: the trusted authority's manifest")
         self.assertEqual(self.bundled(self.forged, self.m_r, trusted_anchors=[self.pk["R"]])["decision"], "reject",
                          "a forged credential signature, all else trusted")
+        self.assertEqual(self.bundled(dict(self.pack, format="polaris-authenticity-pack/2"), self.m_r,
+                                      trusted_anchors=[self.pk["R"]])["decision"], "reject",
+                         "a genuine credential that names another major, all else trusted")
 
     def test_the_published_case_with_its_anchors_left_out(self):
         """`cross-authority-untrusted` rejects under its anchors; with them omitted the detached
