@@ -116,10 +116,11 @@ Provenance and attribution are in [NOTICE](NOTICE).
    are not issued for new tokens.
 
 3. **Append-only at the audit layer.** Every state transition writes a
-   `TokenLifecycleEvent`; every verification writes a
-   `VerificationEvent`. Both tables carry triggers that reject `UPDATE`
-   and `DELETE`. This is non-negotiable: the audit invariant is the
-   load-bearing security claim.
+   `TokenLifecycleEvent`; a verification that an operator records writes
+   a `VerificationEvent`. A check through the API or offline writes none.
+   Both tables carry triggers that reject `UPDATE` and `DELETE`. This is
+   non-negotiable: the audit invariant is the load-bearing security
+   claim.
 
 4. **Context-scoped.** A token used for HEALTHCARE verification cannot
    be replayed against BANKING verification. Each

@@ -273,7 +273,7 @@ Written only by `uc1_issue_and_activate`, `uc5_bind_device`, `uc_bulk_issue` and
 
 ### `VerificationEvent`
 
-Every verification attempt.
+Every verification an operator records with the verification form. A check through the API or offline writes no row.
 
 | column | type | notes |
 |---|---|---|
