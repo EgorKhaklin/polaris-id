@@ -641,8 +641,8 @@ cat <<DONE
   Recommended next steps:
     1. Smoke the restored stack:
          curl -fsS http://localhost:8000/api/health | jq .
-    2. Re-run the integrity tests:
-         psql -d ${TARGET_DB} -f polaris_sql/08_tests.sql
+    2. Count what the restored database holds (this only reads):
+         psql -d ${TARGET_DB} -c "SELECT count(*) FROM IdentityToken;"
     3. If this was a real recovery, rotate every secret next (--drop-old ends
        every session the old session key signed):
          ./scripts/polaris-rotate-secret.sh polaris_secret_key --drop-old
