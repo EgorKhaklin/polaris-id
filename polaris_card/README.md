@@ -11,6 +11,7 @@ published test vectors.
 | [`make_vectors.py`](make_vectors.py) | Regenerates both vector files from the code, so they cannot drift from it. |
 | [`test_card_profile.py`](test_card_profile.py) | The profile's own suite (27 tests). |
 | [`test_emulator.py`](test_emulator.py) | The card's behaviour (33 tests), including a walk of the published APDU session against a real token. |
+| [`test_personalization.py`](test_personalization.py) | `personalize`, given a check, records a card only when every issuer signature on it was checked and verified. Needs no database. |
 
 The specification and the reasoning are [docs/design/card-profile.md](../docs/design/card-profile.md).
 

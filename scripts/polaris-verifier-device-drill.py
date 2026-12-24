@@ -77,12 +77,12 @@ def main():
     try:
         import hashlib
         from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.asymmetric import ec, utils as asym_utils
+        from cryptography.hazmat.primitives.asymmetric import ec, mldsa, utils as asym_utils
         from polaris_card import card_profile as cp, emulator as em, verifier_device as vd
         import pqc_signing
     except ImportError as e:  # noqa: BLE001
-        print("verifier-device drill needs cryptography, polaris_card and polaris_web: %s" % e,
-              file=sys.stderr)
+        print("verifier-device drill needs a cryptography with ML-DSA, polaris_card and "
+              "polaris_web: %s" % e, file=sys.stderr)
         return 3
 
     alg = ec.ECDSA(asym_utils.Prehashed(hashes.SHA256()))
@@ -97,6 +97,19 @@ def main():
             return True
         except Exception:      # noqa: BLE001
             return False
+
+    # A card object can carry a second issuer signature, real ML-DSA-65 here in either signing mode.
+    issuer_pq = mldsa.MLDSA65PrivateKey.generate()
+
+    def issuer_verify_pq(digest, signature):
+        try:
+            issuer_pq.public_key().verify(signature, digest)
+            return True
+        except Exception:      # noqa: BLE001
+            return False
+
+    card_checks = {"verify_card_signature": issuer_verify,
+                   "verify_card_signature_pq": issuer_verify_pq}
 
     print("the thing at the counter")
     print()
@@ -162,7 +175,7 @@ def main():
 
     # --- NFC, offline, the accepting case --------------------------------
     presented = device.read_nfc(card, "1234")
-    verdict = device.decide(presented, verify_card_signature=issuer_verify,
+    verdict = device.decide(presented, **card_checks,
                             verify_response=verify_response, status_assertion=assertion(),
                             verify_status_assertion=verify_status)
     if real_pqc:
@@ -180,13 +193,13 @@ def main():
              [verdict["possession_proven"], verdict["card_authentic"]], [True, True])
 
     # --- what a signature cannot refuse ----------------------------------
-    replay = device.decide(presented, verify_card_signature=issuer_verify,
+    replay = device.decide(presented, **card_checks,
                            verify_response=verify_response, status_assertion=assertion(),
                            verify_status_assertion=verify_status)
     _row("the SAME response replayed to the SAME device is refused",
          replay["accepted"] is False and "already been answered" in (replay["note"] or ""), True)
     relayed = dict(presented, scope=other.scope)
-    relayed_verdict = other.decide(relayed, verify_card_signature=issuer_verify,
+    relayed_verdict = other.decide(relayed, **card_checks,
                                    verify_response=verify_response,
                                    status_assertion=assertion(),
                                    verify_status_assertion=verify_status)
@@ -196,7 +209,7 @@ def main():
     # --- the authorization matrix ----------------------------------------
     def decide_fresh(**kw):
         p = device.read_nfc(card, "1234")
-        return device.decide(p, verify_card_signature=issuer_verify,
+        return device.decide(p, **card_checks,
                              verify_response=verify_response,
                              verify_status_assertion=verify_status, **kw)
 
@@ -218,7 +231,7 @@ def main():
         _row("an ACTIVE status for this card, signed by a stranger, is refused",
              (forged["accepted"], "not signed by a key" in (forged["note"] or "")), (False, True))
         gate = vd.VerifierDevice("gate-9", status_keys={7: [keys["a stranger"]], 8: [keys["the issuer"]]})
-        crossed = gate.decide(gate.read_nfc(card, "1234"), verify_card_signature=issuer_verify,
+        crossed = gate.decide(gate.read_nfc(card, "1234"), **card_checks,
                               verify_response=verify_response, status_assertion=assertion(),
                               verify_status_assertion=verify_status)
         _row("...and so is one signed by another authority the device knows",
@@ -237,7 +250,7 @@ def main():
     p = device.read_nfc(card, "1234")
     p["card_object"] = bytes(tampered)
     _row("a tampered card object is refused",
-         device.decide(p, verify_card_signature=issuer_verify,
+         device.decide(p, **card_checks,
                        verify_response=verify_response, status_assertion=assertion(),
                        verify_status_assertion=verify_status)["card_authentic"], False)
 
@@ -260,6 +273,34 @@ def main():
     b = other.read_nfc(card, "1234", want_card_object=False)["handle"]
     _row("two devices get different handles from the same card", a == b, False)
 
+    # --- a card with two issuer signatures: each one is checked, whatever the policy ---------
+    def with_two(sign_p256=issuer_sign, sign_ml_dsa=issuer_pq.sign, checks=card_checks):
+        """What a device says about this card with these two signatures: by policy without, then with."""
+        two = cp.build_card(token_value=token_value, issuing_authority=7, activation_sequence=1,
+                            issued_at=1_757_000_000, expires_at=1_914_766_400,
+                            card_key_classical=normal_pub, sign_classical=sign_p256,
+                            sign_pq=sign_ml_dsa)
+        said = []
+        for require_pq in (False, True):
+            desk = vd.VerifierDevice("desk-4", require_pq=require_pq)
+            shown = dict(desk.read_nfc(card, "1234"), card_object=two)
+            said.append(desk.decide(shown, verify_response=verify_response,
+                                    online_status=dict(yes, token_value=token_value), **checks))
+        return said
+
+    _row("a card with a good P-256 and a good ML-DSA-65 signature is accepted",
+         [v["accepted"] for v in with_two()], [True, True])
+    _row("...with a junk ML-DSA-65 signature beside the good P-256 one it is not",
+         [v["accepted"] for v in with_two(sign_ml_dsa=lambda d: bytes(3309))], [False, False])
+    _row("...nor with a junk P-256 signature beside the good ML-DSA-65 one",
+         [v["accepted"] for v in with_two(sign_p256=lambda d: bytes(71))], [False, False])
+    for unchecked, given in (("ML-DSA-65", "verify_card_signature"),
+                             ("P-256", "verify_card_signature_pq")):
+        said = with_two(checks={given: card_checks[given]})
+        _row("...nor by a device with no check for the %s one" % unchecked,
+             [(v["accepted"], "%s issuer signature and" % unchecked in (v["note"] or ""))
+              for v in said], [(False, True), (False, True)])
+
     # --- QR ---------------------------------------------------------------
     qr_device = vd.VerifierDevice("kiosk-2", max_window_seconds=300, status_keys=known)
     request, challenge = qr_device.qr_request()
@@ -271,7 +312,7 @@ def main():
     handle, signature = em.parse_signed_response(signed)
     payload = vd.qr_response(challenge, handle, signature, card_object)
     qr_presented = qr_device.read_qr(payload)
-    qr_verdict = qr_device.decide(qr_presented, verify_card_signature=issuer_verify,
+    qr_verdict = qr_device.decide(qr_presented, **card_checks,
                                   verify_response=verify_response,
                                   status_assertion=assertion(),
                                   verify_status_assertion=verify_status)

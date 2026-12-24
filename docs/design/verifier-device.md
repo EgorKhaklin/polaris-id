@@ -36,6 +36,10 @@ authority the card object names, and by no other key. Online, the answer has to 
 that says `reject`, or leaves its decision out, is refused, also when it shows the stored status
 `ACTIVE`. A device given both an assertion and an online answer accepts when both hold.
 
+**Every signature on the card is checked.** A card object can carry a P-256 and an ML-DSA-65
+issuer signature ([card-profile.md](card-profile.md) §3); the device is given a check for each
+signature a card can carry, and refuses a card with one it was given no check for.
+
 ## 2. Replay to the same device
 
 The reader's challenge and scope are both inside the card's signature, so a captured response
@@ -121,11 +125,12 @@ classical-only card. That is a hard constraint with a number behind it, not a pr
 
 ## Proven by
 
-`polaris_card/test_verifier_device.py` (51 tests) and
+`polaris_card/test_verifier_device.py` (56 tests) and
 `scripts/polaris-verifier-device-drill.py` on every push: the accepting case under a real
 ML-DSA status assertion, a replay to the same device, a relay to another, a revoked credential,
-an expired window, an over-wide window, a tampered card object, possession without
-authorization, a status about another credential, a status signed with a key the device was not
-given for the card's authority, an online `reject`, the reported linkability of every mode, two
-devices with different scopes getting different handles from one card, the QR round trip, and the
-capacity numbers above. `check_verifier_device` pins them.
+an expired window, an over-wide window, a tampered card object, a card with two issuer
+signatures and one of them bad or unchecked, possession without authorization, a status about
+another credential, a status signed with a key the device was not given for the card's
+authority, an online `reject`, the reported linkability of every mode, two devices with different
+scopes getting different handles from one card, the QR round trip, and the capacity numbers
+above. `check_verifier_device` pins them.

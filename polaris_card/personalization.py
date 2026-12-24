@@ -72,13 +72,16 @@ def already_personalized(conn, token_id) -> bool:
 
 
 def personalize(conn, token_id, card, *, issuer_sign, issuer_verify=None, operator_user_id=None,
-                expires_at=None, issued_at=None, sign_pq=None, card_key_pq=None):
+                expires_at=None, issued_at=None, sign_pq=None, card_key_pq=None,
+                issuer_verify_pq=None):
     """Personalize `card` for credential `token_id`. Returns the recorded row.
 
     `issuer_sign(digest) -> bytes` is the authority's signing key, which lives in custody
     (P1.2) and is NOT handled here. `issuer_verify(digest, signature) -> bool` is used to check
     the object before it is recorded; skipping it is allowed but leaves the last chance to
-    catch a broken signing path unused."""
+    catch a broken signing path unused. `issuer_verify_pq` is the same for the ML-DSA-65
+    signature a card made with `sign_pq` carries: given either check, a card is recorded when
+    every signature on it was checked."""
     row = credential_for(conn, token_id)
     if row is None:
         raise PersonalizationRefused(f"no such credential: {token_id}")
@@ -140,8 +143,9 @@ def personalize(conn, token_id, card, *, issuer_sign, issuer_verify=None, operat
 
     # Verified BEFORE it is recorded. A row in the audit-of-record saying a card was fine, for
     # a card whose signature does not check, is worse than no row.
-    if issuer_verify is not None:
-        verdict = cp.verify_card(card_object, verify_classical=issuer_verify)
+    if issuer_verify is not None or issuer_verify_pq is not None:
+        verdict = cp.verify_card(card_object, verify_classical=issuer_verify,
+                                 verify_pq=issuer_verify_pq)
         if not verdict["authentic"]:
             raise PersonalizationRefused(
                 "the card object did not verify under the key that just signed it: %s"
