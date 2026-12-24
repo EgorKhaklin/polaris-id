@@ -1654,7 +1654,7 @@ class RelyingPartyDecisionTests(CLIBaseTestCase):
                         '    for name in ("-U", "-d"):\n'
                         '        del given[given.index(name):given.index(name) + 2]\n'
                         '    os.execv(psql, [psql, "-X"] + given)\n'
-                        'print("scrypt:32768:8:1$salt$" + "0" * 16)\n' % sys.executable)
+                        'print("scrypt:32768:8:1$" + "s" * 16 + "$" + "0" * 128)\n' % sys.executable)
             with open(os.path.join(tmp, 'systemctl'), 'w') as f:
                 f.write('#!/bin/sh\nexit 0\n')
             for name in os.listdir(tmp):
