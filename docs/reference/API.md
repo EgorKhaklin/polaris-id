@@ -592,7 +592,7 @@ issuer holds is not one.
 
 Public and unauthenticated by design. A set a holder had to authenticate to fetch would tell
 the issuer who was about to prove; every requester receives identical bytes, each entry is an
-opaque SHA3-256 that only the holder of the matching credential can recognise, and nothing is
+opaque SHA3-256 that only the holder of the matching credential can recognize, and nothing is
 recorded about who asked.
 
 `all_leaves_hex` rides outside the signed statement, committed to by `leaves_root_hex`

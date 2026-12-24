@@ -466,7 +466,7 @@ def api_v1_epoch_leaves(epoch_id):
 
     Public by construction: the set IS the anonymity set, and a set only its issuer holds is
     not an anonymity set at all. Each entry is an opaque SHA3-256 that only the holder of the
-    matching credential can recognise as their own. Every requester receives identical bytes,
+    matching credential can recognize as their own. Every requester receives identical bytes,
     so fetching reveals nothing about which member is asking, and nothing is recorded about
     who asked."""
     epoch = query("""

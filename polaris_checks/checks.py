@@ -4493,12 +4493,12 @@ def check_c10_no_money_tables(root: pathlib.Path) -> list[Finding]:
 # ethnicity) are held by structural absence, as C10 is.
 # ---------------------------------------------------------------------------
 #: Matched anywhere in a name: no other word contains them.
-_PERSON_STEMS = ("biometr", "fingerprint", "faceprint", "voiceprint", "minutia", "religio", "ethnic")
+_PERSON_STEMS = ("biometr", "finger", "thumb", "faceprint", "voiceprint", "minutia", "religio", "ethnic")
 #: Matched only as a whole word of a name, because harmless words contain them: `trace_id`,
 #: `grace_until`, `interface`, `surface` and `invoice` are not hits.
 _PERSON_WORDS = frozenset({
     "face", "faces", "facial", "iris", "retina", "palm", "voice", "gait", "dna", "template", "templates",
-    "photo", "photos", "photograph", "portrait", "portraits", "selfie",
+    "photo", "photos", "photograph", "picture", "pictures", "portrait", "portraits", "selfie", "headshot", "mugshot",
     "faith", "creed", "race", "races", "racial", "caste", "tribe", "tribal",
 })
 #: The columns that carry such a word and hold no body data: a kind, a date, a yes or no, a score, an
@@ -4513,16 +4513,24 @@ _PERSON_WORD_COLUMNS = {
 }
 _SQL_NAME = r'(?:"?\w+"?\s*\.\s*)?"?(\w+)"?'
 _SQL_TYPE = r"(\w+(?:\s*\([^)]*\))?(?:\s*\[\s*\])?)"
+#: Two ways to make a stored table without naming its columns where _sql_fields reads them. A temporary
+#: table is not stored and may be made so.
+_SQL_UNREAD_COLUMNS = (r"\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?" + _SQL_NAME + r"(?:\s*\([^)]*\))?\s+AS\b",
+                       r"\bCREATE\s+TYPE\s+" + _SQL_NAME + r"\s+AS\s*\(")
+
+
+def _sql_plain(sql: str) -> str:
+    """The SQL without its comments, and without the marks inside a string that would end a table's body
+    early; a string's words stay, because a migration may run its DDL from a string."""
+    return re.sub(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/",
+                  lambda m: re.sub(r"[(),;]", " ", m.group(0)) if m.group(0)[0] == "'" else " ", sql, flags=re.S)
 
 
 def _sql_fields(sql: str) -> list[tuple[str, str, str]]:
     """(table, column, type) for each table and column the SQL creates, adds, renames or retypes. A
     table's own name comes with an empty column; a new name given by RENAME comes with an empty type.
     Every ADD of one ALTER TABLE is read, not the first."""
-    # Comments go, and so do the marks inside a string that would end a table's body early; its
-    # words stay, because a migration may run its DDL from a string.
-    sql = re.sub(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/",
-                 lambda m: re.sub(r"[(),;]", " ", m.group(0)) if m.group(0)[0] == "'" else " ", sql, flags=re.S)
+    sql = _sql_plain(sql)
     out = []
     for m in re.finditer(r"\bCREATE\s+(?:(?:GLOBAL|LOCAL|TEMP|TEMPORARY|UNLOGGED)\s+)*TABLE\s+"
                          r"(?:IF\s+NOT\s+EXISTS\s+)?" + _SQL_NAME + r"\s*(\()?", sql, re.I):
@@ -4565,8 +4573,14 @@ def check_no_biometric_religion_race_fields(root: pathlib.Path) -> list[Finding]
     authority's duty, which is how MISSION.md states it.
     """
     files = sorted((root / "polaris_sql").glob("*.sql")) + sorted((root / "polaris_sql" / "migrations").glob("*.up.sql"))
-    # Raw, not `_read_path`: _sql_fields strips the comments itself, telling them from strings.
-    fields = [f for p in files for f in _sql_fields(p.read_text(encoding="utf-8", errors="replace"))]
+    # Raw, not `_read_path`: _sql_plain strips the comments itself, telling them from strings.
+    texts = [(p, p.read_text(encoding="utf-8", errors="replace")) for p in files]
+    unread = sorted({"%s in %s" % (m.group(1), p.name) for p, text in texts for shape in _SQL_UNREAD_COLUMNS
+                     for m in re.finditer(shape, _sql_plain(text), re.I)})
+    if unread:
+        return _fail("no_person_fields", "made AS a query or as a composite type, whose columns this check does not read: "
+                     + ", ".join(unread[:8]) + ". Name the columns in a CREATE TABLE")
+    fields = [f for _, text in texts for f in _sql_fields(text)]
     columns = {(t.lower(), c.lower()) for t, c, _ in fields if c}
     if not columns:
         return _fail("no_person_fields", "polaris_sql/ defines no columns at all; rules 4 and 5 have nothing to be true of")

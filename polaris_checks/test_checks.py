@@ -1323,7 +1323,8 @@ def test_no_biometric_religion_race_fields_check(tmp_path):
 
     # Rule 4: a template, a picture, or a body part; by column, by table, in any case or quoting.
     for col in ("biometric_template BYTEA", "face_embedding BYTEA", "irisCode TEXT", "fingerprints JSONB", "portrait BYTEA",
-                "minutiae BYTEA", '"voiceprint" BYTEA', "template BYTEA", "selfie_uri TEXT"):
+                "minutiae BYTEA", '"voiceprint" BYTEA', "template BYTEA", "selfie_uri TEXT", "picture BYTEA", "person_picture BYTEA",
+                "headshot BYTEA", "mugshot BYTEA", "finger_image BYTEA", "thumbprint BYTEA"):
         refused(col.split()[0].strip('"'), good + "CREATE TABLE Extra (extra_id SERIAL, %s);\n" % col)
     refused("FaceGallery", good + "CREATE UNLOGGED TABLE IF NOT EXISTS public.FaceGallery (gallery_id SERIAL, body BYTEA);\n")
     # Rule 5.
@@ -1339,6 +1340,10 @@ def test_no_biometric_religion_race_fields_check(tmp_path):
     refused("ethnicity", good, "ALTER TABLE Individual RENAME COLUMN note TO ethnicity;\n")
     refused("RaceRegister", good, "ALTER TABLE Harmless RENAME TO RaceRegister;\n")
     refused("religion", good, "DO $$ BEGIN EXECUTE 'ALTER TABLE Individual ADD COLUMN religion TEXT'; END $$;\n")
+    # Two shapes whose columns the check does not read are refused as shapes; a temporary table is not stored.
+    refused("Copied", good, "CREATE TABLE Copied AS SELECT * FROM Individual;\n")
+    refused("Pair", good, "CREATE TYPE public.Pair AS (a TEXT, b BYTEA);\n")
+    assert run(good, "CREATE TEMP TABLE passing AS SELECT * FROM Individual;\nCREATE TYPE mood AS ENUM ('a');\n").level == "OK"
     # A string that closes a parenthesis or holds a comment mark does not hide what follows it.
     refused("race", good + "CREATE TABLE Extra (label TEXT DEFAULT 'a) -- b', race TEXT);\n")
 
