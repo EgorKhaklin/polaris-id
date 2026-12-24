@@ -201,7 +201,7 @@ def cmd_present(args):
                 presentation["holder_binding"] = json.load(f)
     # P9.4: the handle this relying party should key its records by. Emitted only when the
     # holder names the verifier, because a handle without a scope is a global identifier
-    # again, which is the thing being removed. The verifier RECOMPUTES it from the binding
+    # again, which is the thing being removed. The verifier RECOMPUTES it from what
     # it verified, so putting it here is a convenience, never something it has to trust.
     if getattr(args, "verifier_scope", None):
         binding_path = os.path.join(wallet, "holder_binding.json")

@@ -13,6 +13,7 @@ import { verifyAuthenticity, PolarisVerifier, pairwiseHandle, handlesLink,
          verifySignedArtifact, verifyCosignature,
          verifyAttestation, verifyCrossAuthority, keyStatusAt,
          __canonicalJsonForTest, __isoToEpochForTest, __hexInForTest, expiresIn, tokenValueSerialProblem } from "../src/index.ts";
+import { decide } from "../src/conformance.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const vec = (n: string) => JSON.parse(readFileSync(join(ROOT, "vectors", n), "utf8"));
@@ -309,6 +310,33 @@ test("a grant speaks for a principal only under an active binding", () => {
 });
 
 // The exchange in use (1.0.0-rc.64): the same questions the detached verifier answers.
+test("the conformance adapter gives a grant's handle only for a bound key", () => {
+  // conformance/SPEC.md: the handle is "of the bound holder key", so it is null when
+  // `principal_bound` is false.
+  const conf = (n: string) => JSON.parse(readFileSync(join(ROOT, "conformance", "vectors", n), "utf8"));
+  const own = conf("grant-principal-binding-active.json");
+  const other = conf("trust-root-binding-windowed.json");
+  const base = { artifact: "agent-grant-use", grant: conf("grant-principal-grant.json"),
+    credential: conf("grant-principal-credential.json"), binding: own,
+    verifier_scope: "https://rp.example", now: "2026-05-01T00:00:30Z" };
+  const said = (change: object) => {
+    const v: any = decide({ ...base, ...change });
+    return [v.principal_bound, v.pairwise_handle, v.correlation];
+  };
+  assert.deepEqual(said({}), [true, pairwiseHandle(own.holder_public_key_hex, "https://rp.example"), "exposed"]);
+  for (const [label, change] of [
+    ["another holder's genuine binding", { binding: other }],
+    ["a grant by a key no issuer bound", { grant: conf("grant-principal-grant-stranger.json") }],
+    ["a binding its issuer did not sign", { binding: { ...own, signature_hex: other.signature_hex } }],
+    ["an object with a format and a key, unsigned",
+      { binding: { format: own.format, holder_public_key_hex: own.holder_public_key_hex } }],
+    ["not an object", { binding: "binding" }],
+  ] as [string, object][]) {
+    assert.deepEqual(said(change), [false, null, "exposed"], label);
+  }
+  assert.equal(said({ verifier_scope: null })[1], null);
+});
+
 const xch = (n: string) => JSON.parse(readFileSync(join(ROOT, "conformance", "vectors", `exchange-use-${n}.json`), "utf8"));
 const XNOW = "2026-05-01T00:00:30Z";
 

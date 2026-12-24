@@ -154,7 +154,8 @@ case did not supply what the question needs:
   neither does a genuine issuer-signed object of another type carrying a binding's fields.
 - `pairwise_handle`, `correlation`: with `verifier_scope`, the handle this relying party keys
   the principal by (`pairwise_handle` of the bound holder key) and `"exposed"`, because a
-  grant's handle is a stable value the relying party can store.
+  grant's handle is a stable value the relying party can store. When `principal_bound` is false
+  the handle is `null` (1.1.0; case `agent-grant-use-principal-binding-of-another`).
 - `context_matches` (since 1.1.0): with `expected_context`, the grant's signed `context_id`
   names this service's context. Ids compare as ids, so the text `"1"` is not context 1. A
   grant its holder scoped to another context grants nothing here.
@@ -444,7 +445,7 @@ Status-assertion cases (`artifact: status-assertion`, verdict `{authentic, fresh
 ## Outside the contract
 
 Measured by `scripts/polaris-contract-reach-drill.py`, which runs every case and records which
-of the reference SDK's public functions execute: **the 343 cases enter 22 of the SDK's 25
+of the reference SDK's public functions execute: **the 344 cases enter 22 of the SDK's 25
 public functions.** Outside the contract: these three functions; an implementation provides
 them as it chooses.
 
@@ -461,7 +462,7 @@ runs it with collection disabled and requires that refusal.
 
 **The same gap, between the implementations.** Three verifiers here check these artifacts:
 the detached verifier a relying party installs, and the two reference SDKs. All three pass all
-343 cases, and a case constrains only the keys it names, so on every other key they could
+344 cases, and a case constrains only the keys it names, so on every other key they could
 differ and the suite would stay green. `scripts/polaris-sdk-agreement-drill.py` compares them
 to EACH OTHER, key for key, on every case, and CI runs it.
 
@@ -491,7 +492,7 @@ them**. The known ones stay visible rather than being buried in a count.
 **The same question on hostile input.** A presenter does not send published cases.
 `scripts/polaris-hostile-agreement-drill.py` takes every case, replaces each node of what a
 presenter supplies, and of a trust list the relying party fetched, with a value of the wrong JSON
-type or deletes it (282,243 inputs from the 343 cases, measured 2026-12-23), and has all three
+type or deletes it (283,069 inputs from the 344 cases, measured 2026-12-24), and has all three
 verifiers decide each one. It fails on a verifier that raises, on any disagreement
 about the primary decision, and on any other disagreement that is not between two refusals or
 one of the conventions it names with its reason; `--prove-control` requires an inverted verdict

@@ -4464,10 +4464,12 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
 
     `SHA3-256("polaris-pairwise/1|" || holder_public_key_hex || "|" || verifier_scope)`.
 
-    The holder computes it and the verifier RECOMPUTES it from the holder binding it has
-    already verified, so it is not something the holder can choose. The same holder at the
-    same verifier gets the same handle, which is what makes an account work; at a different
-    verifier the value is unrecognisable.
+    The holder computes it and the verifier RECOMPUTES it from what it has already verified,
+    so it is not something the holder can choose. In a presentation that is the holder key when
+    the holder proof is `proved` (the issuer bound that key to the credential shown, and it signed
+    this verifier's nonce), else the credential's own `token_value`; in an agent grant it is the
+    bound holder key that signed the grant. The same value at the same verifier gives the same handle, which is what
+    makes an account work; at a different verifier the handle is unrecognizable.
 
     What this does and does not buy, stated exactly, because the difference matters:
 
@@ -4478,8 +4480,9 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
     It does NOT hide the raw credential from a verifier that is looking at it. A plain
     presentation carries the token value, the issuer's signature and the holder's public
     key, each stable across verifiers, so two verifiers who deliberately keep the raw
-    material can still correlate. Withholding the raw material needs the ZK path, where the
-    scoped nullifier (P9.3) is the handle and the verifier sees no stable value at all.
+    material can still correlate. Withholding the raw material needs the ZK path without the
+    credential, where the scoped nullifier (P9.3) is the handle, once verify_zk_against_root has
+    verified its proof, and the verifier sees no stable value at all.
     verify_presentation reports which of the two a given presentation gives, under
     `correlation`, rather than letting a caller assume the stronger one.
 
@@ -5562,6 +5565,10 @@ def verify_agent_grant(grant, binding=None, credential=None, now=None, requested
     The grant's `context_id` is signed by the holder; with `expected_context` (this service's
     context) it must name that context, reported as `context_matches`, or the grant is not
     usable here.
+
+    With `verifier_scope`, `pairwise_handle` is derived from the holder key that signed the grant,
+    and only when `principal_bound` is true. Use the handle, like every other name in a verdict,
+    only when `usable` is true.
     """
     v = {"grant_authentic": False, "fresh": None, "principal_bound": None,
          "credential_authentic": None, "issuer_trusted": None,
@@ -5639,7 +5646,9 @@ def verify_agent_grant(grant, binding=None, credential=None, now=None, requested
                 why = bv["note"] or "binding did not verify"
             v["note"] = "the grant's signing key is not one an issuer bound to a credential (%s)" % why
         if verifier_scope is not None:
-            v["pairwise_handle"] = pairwise_handle(bv["holder_public_key_hex"], verifier_scope)
+            # "Of the bound holder key" (conformance/SPEC.md): an unbound key names no principal here.
+            if v["principal_bound"]:
+                v["pairwise_handle"] = pairwise_handle(bv["holder_public_key_hex"], verifier_scope)
             v["correlation"] = "exposed"
 
     # Scope. An absent or empty action list grants NOTHING: a grant that named no actions
@@ -5965,6 +5974,13 @@ def _stable_cross_verifier_material(presentation, cred):
 #: when the presentation failed a check. The command line abstains on it and says what to pass.
 _NO_HOLDER_NONCE = "no expected_nonce was given, so the holder proof was not checked against a nonce this verifier issued"
 
+#: What verify_presentation says of the handle when a zero-knowledge proof, which it does not check,
+#: stands beside a credential, and when the proof's nullifier is all the presentation gives.
+_HANDLE_BESIDE_A_PROOF = ("the handle comes from the credential, or the holder key its issuer bound to it, and not from "
+                          "the zero-knowledge proof beside it, which is not checked here (verify_zk_against_root decides it)")
+_HANDLE_OF_A_PROOF_ALONE = ("the handle is the nullifier the zero-knowledge proof states, and the proof is not checked "
+                            "here (verify_zk_against_root decides it)")
+
 
 def wrapper_refusal(presentation):
     """Why a presentation (a dict) is refused whatever its credential says, or None (WIRE-SPEC 3.18):
@@ -5989,10 +6005,14 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
     holder proof, when present, held to the nonce this verifier issued (`expected_nonce`: with
     none, it is not proved). usable_offline is the conjunction. With no `anchor_keys` issuer
     trust is not evaluated and nothing is usable, unless the caller asks for a genuine signature
-    alone (`signature_only=True`). The presentation code is reported present
-    or absent and never interpreted: a duress presentation is indistinguishable here by
-    design. A ZK proof is reported present; deciding it needs the epoch root and the polaris-zk
-    binary (verify_zk_against_root). Total on hostile input."""
+    alone (`signature_only=True`). With `verifier_scope`, `pairwise_handle` is derived from the holder
+    key when the holder proof is proved, so when the issuer's binding of that key is authentic and
+    about this credential, else from the credential's token_value; a presentation with no credential
+    has its proof's nullifier there, unchecked. Use the handle, like every other name in a verdict,
+    only when `usable_offline` is true. The presentation code is reported present or absent and
+    never interpreted: a duress presentation is indistinguishable here by design. A ZK proof is
+    reported present; deciding it needs the epoch root and the polaris-zk binary
+    (verify_zk_against_root). Total on hostile input."""
     v = {"credential_authentic": False, "issuer_trusted": None, "token_value": None,
          "status": {"present": False, "authentic": None, "fresh": None, "active": None, "bound": None},
          # P9.1: the holder key chain, issuer anchor -> binding -> holder key -> proof.
@@ -6017,8 +6037,9 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
     v["zk_present"] = isinstance(presentation.get("zk_proof"), dict)
     if expected_context is not None:
         v["context_matches"] = _same_id(presentation.get("context_id"), expected_context)
-    H_binding_key = None
+    H_proved_key = None
     H_no_nonce = False
+    nullifier_alone = False
     sa = presentation.get("status_assertion")
     S = v["status"]
     if isinstance(sa, dict):
@@ -6041,7 +6062,6 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
         H["binding_authentic"] = bv["binding_authentic"]
         H["bound_to_credential"] = bv["bound_to_credential"]
         H["binding_fresh"] = bv["fresh"]
-        H_binding_key = bv["holder_public_key_hex"] if bv["binding_authentic"] else None
         pv2 = verify_holder_proof(proof, binding=binding if bv["binding_authentic"] else None,
                                   expected_nonce=expected_nonce, expected_context=expected_context, now=now)
         H["proof_authentic"] = pv2["proof_authentic"]
@@ -6054,6 +6074,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
                        and pv2["proof_authentic"] and pv2["fresh"]
                        and pv2["key_matches_binding"] and pv2["context_matches"] is not False)
         H["proved"] = chained and pv2["nonce_matches"] is True
+        if H["proved"]:   # so the binding is authentic and about this credential
+            H_proved_key = bv["holder_public_key_hex"]
         H_no_nonce = chained and pv2["nonce_matches"] is None
     # P9.4: the handle this verifier should key its records by, and an honest word for the
     # correlation the presentation actually permits.
@@ -6068,34 +6090,23 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
         # token value, issuer key and signature. Two colluding verifiers link on any of the
         # three in one comparison, and both of their verifiers had told them the correlation
         # was bounded. Mechanism existence is not the property.
-        exposed_by = _stable_cross_verifier_material(presentation, cred) or (
-            "a token_value that is not its credential's" if names_another else None)
-        if zk_nullifier and not exposed_by:
-            # The strong form, and now it is earned: the verifier holds a value derived under
-            # its own scope from a secret it never sees, and the presentation showed it no
-            # stable credential.
+        exposed_by = _stable_cross_verifier_material(presentation, cred) or names_another
+        # The strong form, and now it is earned: the verifier holds a value derived under its own
+        # scope from a secret it never sees, and the presentation showed it no stable credential.
+        v["correlation"] = "bounded" if zk_nullifier and not exposed_by else "exposed"
+        nullifier_alone = bool(zk_nullifier) and not isinstance(presentation.get("credential"), dict)
+        if nullifier_alone:
+            # All there is to key by. The proof is not checked here, and the note says so.
             v["pairwise_handle"] = zk_nullifier
-            v["correlation"] = "bounded"
-        elif zk_nullifier:
-            # A nullifier that arrived alongside the material it exists to withhold. The
-            # handle is still the right thing to key records by; the correlation is not
-            # bounded, and saying so is the whole job of this field.
-            v["pairwise_handle"] = zk_nullifier
-            v["correlation"] = "exposed"
-            if not v["note"]:
-                v["note"] = ("this presentation carries a scoped nullifier AND %s, so a "
-                             "second verifier holding the same transcript can correlate on "
-                             "it: the nullifier bounds what is STORED, not what was SHOWN"
-                             % exposed_by)
         else:
-            # The weaker, honest form. Keying records on this handle still stops two verifiers
-            # matching people by comparing STORED records, which is the realistic threat. It
-            # does not stop two verifiers who keep the raw presentation from correlating on
-            # the token value, the issuer signature or the holder key, each of which this
-            # presentation showed them.
-            v["pairwise_handle"] = pairwise_handle(
-                (H_binding_key if H["present"] else None) or v["token_value"], verifier_scope)
-            v["correlation"] = "exposed"
+            # From what was checked here, never from a proof that was not. Keying records on this
+            # handle stops two verifiers matching people by comparing STORED records, which is the
+            # realistic threat. It does not stop two verifiers who keep the raw presentation from
+            # correlating on the token value, the issuer signature or the holder key, each of which
+            # this presentation showed them.
+            v["pairwise_handle"] = pairwise_handle(H_proved_key or v["token_value"], verifier_scope)
+            if v["zk_present"]:
+                v["note"] = _HANDLE_BESIDE_A_PROOF
     # Trusted means the issuer's key is among the anchors. `is not False` read "no anchors given" as
     # trusted before this change, so a credential and status assertion a stranger signed were usable;
     # a caller who wants a genuine signature alone now says so.
@@ -6125,6 +6136,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
             why.append(_NO_HOLDER_NONCE if H_no_nonce else "the holder proof does not chain to an issuer-signed binding")
         elif require_holder_proof and not H["present"]:
             why.append("no holder proof (this verifier requires possession of the holder key, not only the file)")
+        if nullifier_alone:
+            why.append(_HANDLE_OF_A_PROOF_ALONE)
         v["note"] = "; ".join(why)
     return v
 

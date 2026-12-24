@@ -11,6 +11,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Security
 
+- polaris-verify derives a presentation's `pairwise_handle` from its credential: from the holder key when the holder proof is `proved`, else from the `token_value`, with or without a zero-knowledge proof beside it. An agent grant has a handle only when `principal_bound` is true, there and in both SDKs' conformance adapters (conformance case `agent-grant-use-principal-binding-of-another`).
 - polaris-verify reads a relying party's trust list in every form of the foreign-credential decision (the credential, the credential with a status bundle, the zero-knowledge proof), and both SDKs in the one form they have, the credential: a credential whose issuer key the list gives as compromised is refused (WIRE-SPEC section 4, rule 4).
 - In those decisions a key the list gives as compromised vouches for nobody, whether it signed the manifest or the attestation in it; another authority the relying party trusts may vouch in its place.
 - Those decisions refuse on a trust list that is not authentic, fresh and signed by a trusted anchor, on one with an entry whose key cannot be read, and on a key whose status word is outside the vocabulary.

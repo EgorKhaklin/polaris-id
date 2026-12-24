@@ -12,9 +12,10 @@ never asked them conformed:
     does this agent proof bind this grant, this action and this service's nonce?
 
 and, from 1.1.0, one the holder's signature already carried: is the grant scoped to this
-service's context?
+service's context? And one on the handle: it is the bound holder's, so a binding of another
+holder's key gives none.
 
-No new vectors: every case reuses the frozen 9.354 files, and the answers each case expects
+No new vectors: every case reuses published files, and the answers each case expects
 are first checked against the detached verifier, so a case that ships is one this
 implementation already agrees with.
 
@@ -30,7 +31,7 @@ CASES = ROOT / "conformance" / "cases.json"
 VEC = "conformance/vectors/"
 NOW = "2026-05-01T00:00:30Z"
 SINCE = "1.0.0-rc.63"
-SINCE_CONTEXT = "1.1.0"
+SINCE_CONTEXT = SINCE_HANDLE = "1.1.0"
 
 
 def main():
@@ -83,6 +84,15 @@ def main():
         ("agent-grant-use-context-as-text", {"expected_context": "1"},
          {"authentic": True, "context_matches": False},
          "A context is an id, so the text \"1\" is not context 1.", SINCE_CONTEXT),
+        ("agent-grant-use-principal-binding-of-another",
+         {"grant_file": VEC + "grant-principal-grant.json",
+          "credential_file": VEC + "grant-principal-credential.json",
+          "binding_file": VEC + "trust-root-binding-windowed.json",
+          "verifier_scope": "https://rp.example"},
+         {"authentic": True, "principal_bound": False, "pairwise_handle": None},
+         "A genuine, active binding of another holder's key beside this holder's grant and "
+         "credential. It does not bind the key that signed the grant, so the grant has no handle.",
+         SINCE_HANDLE),
     ]
     new = []
     for name, extra, expect, note, *since in cases:
@@ -95,10 +105,14 @@ def main():
             requested_action=c.get("requested_action"),
             revocation=load(c["revocation_file"][len(VEC):]) if "revocation_file" in c else None,
             agent_proof=load(c["proof_file"][len(VEC):]) if "proof_file" in c else None,
+            binding=load(c["binding_file"][len(VEC):]) if "binding_file" in c else None,
+            credential=load(c["credential_file"][len(VEC):]) if "credential_file" in c else None,
+            verifier_scope=c.get("verifier_scope"),
             expected_nonce=c.get("expected_nonce"), expected_context=c.get("expected_context"))
         got = {"authentic": v["grant_authentic"], "action_in_scope": v["action_in_scope"],
                "revoked": v["revoked"], "agent_proved": v["agent_proved"],
-               "context_matches": v["context_matches"]}
+               "context_matches": v["context_matches"], "principal_bound": v["principal_bound"],
+               "pairwise_handle": v["pairwise_handle"]}
         wrong = {k: (got[k], e) for k, e in expect.items() if got[k] != e}
         if wrong:
             print("the detached verifier disagrees with %s: %s" % (name, wrong), file=sys.stderr)

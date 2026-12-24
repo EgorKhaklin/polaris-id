@@ -521,6 +521,36 @@ class RefusalsAreTestedTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.assertFalse(pv.grant_principal_bound(g, b, c, now), "%s must not bind" % label)
 
+    @unittest.skipUnless(_mldsa_available(), "needs ML-DSA-65")
+    def test_the_adapter_gives_a_grants_handle_only_for_a_bound_key(self):
+        """conformance/SPEC.md: the handle is "of the bound holder key", so it is None when
+        `principal_bound` is false."""
+        from polaris_verify.conformance import decide
+
+        def conf(name):
+            with open(os.path.join(_ROOT, "conformance", "vectors", name)) as f:
+                return json.load(f)
+        case = {"artifact": "agent-grant-use", "grant": conf("grant-principal-grant.json"),
+                "credential": conf("grant-principal-credential.json"),
+                "binding": conf("grant-principal-binding-active.json"),
+                "verifier_scope": "https://rp.example", "now": "2026-05-01T00:00:30Z"}
+        own, other = case["binding"], conf("trust-root-binding-windowed.json")
+        v = decide(case)
+        self.assertEqual((v["principal_bound"], v["pairwise_handle"], v["correlation"]),
+                         (True, pv.pairwise_handle(own["holder_public_key_hex"], "https://rp.example"), "exposed"))
+        for label, change in (
+                ("another holder's genuine binding", {"binding": other}),
+                ("a grant by a key no issuer bound", {"grant": conf("grant-principal-grant-stranger.json")}),
+                ("a binding its issuer did not sign", {"binding": dict(own, signature_hex=other["signature_hex"])}),
+                ("an object with a format and a key, unsigned",
+                 {"binding": {k: own[k] for k in ("format", "holder_public_key_hex")}}),
+                ("not an object", {"binding": "binding"})):
+            with self.subTest(case=label):
+                v = decide(dict(case, **change))
+                self.assertEqual((v["principal_bound"], v["pairwise_handle"], v["correlation"]),
+                                 (False, None, "exposed"))
+        self.assertIsNone(decide(dict(case, verifier_scope=None))["pairwise_handle"])
+
     # -- the exchange in use (1.0.0-rc.64) --------------------------------
 
     @staticmethod

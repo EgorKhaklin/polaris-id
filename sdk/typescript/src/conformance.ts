@@ -71,11 +71,11 @@ export function decide(caseObj: any): Record<string, unknown> {
     if (authentic && binding !== null) {
       verdict.principal_bound = grantPrincipalBound(grant, binding, caseObj.credential ?? {}, now);
       if (caseObj.verifier_scope !== undefined && caseObj.verifier_scope !== null) {
-        // The handle is "of the bound holder key" (SPEC.md): an object whose format says it is not
-        // a holder binding names no holder key, as the detached verifier reports it (2026-09-30).
-        const holderKey = binding && typeof binding === "object" && binding.format === "polaris-holder-binding/1"
-          ? binding.holder_public_key_hex : null;
-        verdict.pairwise_handle = pairwiseHandle(holderKey, caseObj.verifier_scope);
+        // The handle is "of the bound holder key" (SPEC.md), as the detached verifier reports it: a
+        // binding that does not bind the grant's key gives none.
+        if (verdict.principal_bound) {
+          verdict.pairwise_handle = pairwiseHandle(binding.holder_public_key_hex, caseObj.verifier_scope);
+        }
         verdict.correlation = "exposed";
       }
     }

@@ -102,15 +102,11 @@ def decide(case):
         if binding is not None:
             verdict["principal_bound"] = grant_principal_bound(grant, binding, case.get("credential") or {}, now)
             if case.get("verifier_scope") is not None:
-                # A binding is the holder's to send; one that is not an object has no key,
-                # so no handle, as in the TypeScript adapter (it raised AttributeError here).
-                # Nor has an object whose format says it is not a holder binding: the handle is
-                # "of the bound holder key" (SPEC.md), as the detached verifier reports it
-                # (2026-09-30, the hostile-agreement drill).
-                key = (binding.get("holder_public_key_hex")
-                       if isinstance(binding, dict) and binding.get("format") == "polaris-holder-binding/1"
-                       else None)
-                verdict["pairwise_handle"] = pairwise_handle(key, case["verifier_scope"])
+                # The handle is "of the bound holder key" (SPEC.md), as the detached verifier
+                # reports it: a binding that does not bind the grant's key gives none.
+                if verdict["principal_bound"]:
+                    verdict["pairwise_handle"] = pairwise_handle(binding["holder_public_key_hex"],
+                                                                 case["verifier_scope"])
                 verdict["correlation"] = "exposed"
         rev = case.get("revocation")
         if rev is not None:

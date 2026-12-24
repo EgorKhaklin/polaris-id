@@ -1565,7 +1565,8 @@ export class PolarisVerifier {
  *    epoch quietly turns the privacy feature into a lifelong one.
  *
  * So: key your ledger by (your scope, epoch), keep only the nullifiers, and
- * compare with this.
+ * compare with this. Keep a nullifier only from a proof that verified: this function
+ * compares two strings, and `verify_zk_against_root` in polaris-verify decides the proof.
  */
 export function nullifiersLink(a: unknown, b: unknown): boolean {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -1595,8 +1596,11 @@ const PAIRWISE_TAG = "polaris-pairwise/1";
  * The per-verifier handle to key your records by, instead of the token value.
  *
  * `SHA3-256("polaris-pairwise/1|" || holderPublicKeyHex || "|" || verifierScope)`.
- * Recompute it yourself from the holder binding you verified; never take the
- * holder's word for it.
+ * Compute it yourself from what you verified, under an issuer you trust; never take the
+ * holder's word for it. For a presentation you accepted that is the binding's holder key when
+ * `verifyHolder` says `proved`, else the credential's `token_value`; for a grant, the holder
+ * key once `grantPrincipalBound` is true. This function hashes what it is given and checks
+ * nothing.
  *
  * What it buys: your stored records cannot be matched against another verifier's.
  * That is the realistic threat, because stored values are what get pooled, sold,
@@ -1604,9 +1608,10 @@ const PAIRWISE_TAG = "polaris-pairwise/1";
  *
  * What it does not buy: a plain presentation still SHOWS you a stable token value,
  * issuer signature and holder key. Two verifiers who deliberately keep the raw
- * material can still correlate. Withholding it needs the zero-knowledge path, where
- * the scoped nullifier is the handle. The detached verifier's `verify_presentation`
- * reports which of the two applies, under `correlation`; do not assume the stronger.
+ * material can still correlate. Withholding it needs the zero-knowledge path without the
+ * credential, where the verified proof's scoped nullifier is the handle. The detached
+ * verifier's `verify_presentation` reports which of the two applies, under `correlation`; do
+ * not assume the stronger.
  *
  * Returns null on unusable input rather than the hash of an empty string, which
  * would collide every holder into one record.

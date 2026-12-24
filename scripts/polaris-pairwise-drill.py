@@ -22,9 +22,10 @@ This drill proves what changed and, just as carefully, what did not.
                  9 asserts exactly that, so nobody reads this drill as a proof of something
                  stronger. `verify_presentation` reports it as `correlation: "exposed"`.
 
-  THE STRONG     With a zero-knowledge proof stapled, the handle is P9.3's scoped
-  FORM           nullifier and the verifier is shown no stable credential at all:
-                 `correlation: "bounded"`. Case 10 shows the verdict says which it got.
+  THE STRONG     With a zero-knowledge proof in place of the credential, the handle is P9.3's
+  FORM           scoped nullifier and the verifier is shown no stable credential at all:
+                 `correlation: "bounded"`. Case 10 shows the verdict says which it got. Beside
+                 a credential the handle stays the credential's own (case 10b).
 
 Bounded rather than permanent. That is the honest claim and this drill holds it to it.
 
@@ -151,13 +152,14 @@ def main():
 
     # 10b. And the case the old fixture actually built: a nullifier arriving beside the
     # material it exists to withhold. Two verifiers holding this transcript correlate on the
-    # token value in one comparison, whatever handle they were told to key on.
+    # token value in one comparison, whatever handle they were told to key on. The handle comes
+    # from the credential, which this verifier reads, and not from the proof, which it does not check.
     mixed = dict(presentation, zk_proof=ZK)
     mixed_verdict = V.verify_presentation(mixed, verifier_scope=CLINIC)
     ok &= _row("a nullifier beside a stable token value is EXPOSED, not bounded",
                mixed_verdict["correlation"], "exposed")
-    ok &= _row("...and the handle it should store is still the nullifier",
-               mixed_verdict["pairwise_handle"], nullifier)
+    ok &= _row("...and the handle it should store is the credential's own",
+               mixed_verdict["pairwise_handle"], V.pairwise_handle(TOKEN_A, CLINIC))
 
     # 11. Without a scope the verifier is given no handle at all, rather than a global one.
     plain = V.verify_presentation(presentation)
