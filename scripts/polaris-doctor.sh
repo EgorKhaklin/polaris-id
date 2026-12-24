@@ -52,9 +52,11 @@ CURL_TLS=()
 
 FAILING=()
 WARNINGS=0
-ok()   { printf '  ok    %-18s %s\n' "$1" "$2"; }
-warn() { printf '  WARN  %-18s %s\n' "$1" "$2"; WARNINGS=$((WARNINGS + 1)); }
-bad()  { printf '  FAIL  %-18s %s\n' "$1" "$2"; FAILING+=("$1"); }
+# Every line goes through these three, and shows what a container answered without acting on it.
+line() { printf '  %-5s %-18s %s\n' "$1" "$(polaris_shown "$2")" "$(polaris_shown "$3")"; }
+ok()   { line ok "$1" "$2"; }
+warn() { line WARN "$1" "$2"; WARNINGS=$((WARNINGS + 1)); }
+bad()  { line FAIL "$1" "$2"; FAILING+=("$(polaris_shown "$1")"); }
 
 command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1 \
     || { echo "polaris-doctor: Docker is not running here; nothing to examine" >&2; exit 2; }
@@ -157,6 +159,20 @@ try:
 except urllib.error.HTTPError as e:
     r = e
 print(r.read().decode())' 2> /dev/null); then
+    # The answer is the app's own text: one line for each component whatever a name or a note holds,
+    # and an answer that names no component is a failure, not silence.
+    ROLLUP=$(printf '%s' "${HEALTH}" | python3 -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from polaris_shown import shown
+checks = json.load(sys.stdin)["checks"]
+if not checks:
+    sys.exit(1)
+for name, c in sorted(checks.items()):
+    c = c if isinstance(c, dict) else {"status": c}
+    note = c.get("note") or c.get("error") or ""
+    print("|".join(shown(v).replace("|", "/")[:160] for v in (name, c.get("status", "?"), note)))
+' "${SCRIPT_DIR}" 2> /dev/null) || { ROLLUP=""; bad health "the app answered, but not with a health roll-up that can be read"; }
     while IFS='|' read -r comp status note; do
         [[ -z "${comp}" ]] && continue
         case "${status}" in
@@ -164,14 +180,7 @@ print(r.read().decode())' 2> /dev/null); then
             degraded) warn "health:${comp}" "degraded${note:+: ${note}}" ;;
             *) bad "health:${comp}" "${status}${note:+: ${note}}" ;;
         esac
-    done < <(printf '%s' "${HEALTH}" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-for name, c in sorted((d.get("checks") or {}).items()):
-    c = c if isinstance(c, dict) else {"status": str(c)}
-    note = c.get("note") or c.get("error") or ""
-    print("%s|%s|%s" % (name, c.get("status", "?"), str(note).replace("|", "/")[:160]))
-' 2> /dev/null)
+    done <<< "${ROLLUP}"
 else
     warn health "not reached: the app container is not running (see its stack line above)"
 fi

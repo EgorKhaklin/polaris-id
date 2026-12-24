@@ -83,4 +83,16 @@ polaris_secrets_dir() {
     printf '%s\n' "${POLARIS_SECRETS_DIR}"
 }
 
+# polaris_shown TEXT: TEXT as it may be printed to a terminal, on one line. A value that came from the
+# database or from a container is somebody else's text: its control characters (C0, DEL, C1) and the
+# marks that reorder a line are printed escaped, by polaris_shown.py, which plain ASCII never needs.
+polaris_shown() (
+    LC_ALL=C
+    if [[ "$1" != *[![:print:]]* ]]; then
+        printf '%s' "$1"
+    elif ! printf '%s' "$1" | python3 "${BASH_SOURCE[0]%/*}/polaris_shown.py" 2> /dev/null; then
+        printf '%s' "${1//[![:print:]]/?}"
+    fi
+)
+
 polaris_load_env

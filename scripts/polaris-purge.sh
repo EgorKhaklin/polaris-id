@@ -13,8 +13,10 @@
 #   1. Requires a previously-produced polaris-archive.sh tarball
 #   2. Computes the tarball's SHA-256
 #   3. Reads the manifest to confirm the cutoff_iso the archive covers
-#   4. Calls uc_archive_purge() with the verified SHA-256
-#   5. Prints the resulting LifecycleArchiveCheckpoint row
+#   4. Compares, row by row, what would be deleted with what the archive holds
+#   5. Calls uc_archive_purge() with the verified SHA-256, in the same transaction,
+#      and commits only when it deleted exactly the archive's rows
+#   6. Prints the resulting LifecycleArchiveCheckpoint row
 #
 # Outside this script, direct DELETE against audit tables fails with
 # insufficient_privilege (per reject_audit_modification trigger). The
@@ -47,7 +49,7 @@
 # Exit codes:
 #   0  purge complete
 #   2  usage error
-#   3  archive missing or malformed
+#   3  archive missing or malformed, or not holding every row to be deleted
 #   4  archive SHA-256 mismatch with declared manifest
 #   5  procedure call failed
 # ============================================================================
@@ -80,7 +82,7 @@ while [[ $# -gt 0 ]]; do
         --target=docker-stack) USE_DOCKER_STACK=1 ;;
         --dry-run)         DRY_RUN=1 ;;
         --help|-h)
-            sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'
             exit "${EXIT_USAGE}"
             ;;
         *) echo "warn: unknown arg $1" >&2 ;;
@@ -92,8 +94,7 @@ if [[ -z "${ARCHIVE}" || -z "${ACTOR_USER_ID}" ]]; then
     echo "error: --archive and --actor-user-id are required" >&2
     exit "${EXIT_USAGE}"
 fi
-# --actor-user-id is interpolated bare into the destructive CALL against the
-# superuser connection; require it to be numeric so it cannot inject SQL.
+# --actor-user-id is recorded as the account that ordered the deletion: a number, or nothing runs.
 if ! [[ "${ACTOR_USER_ID}" =~ ^[0-9]+$ ]]; then
     echo "error: --actor-user-id must be a numeric AppUser.user_id" >&2
     exit "${EXIT_USAGE}"
@@ -218,8 +219,8 @@ echo
 #
 # Limit worth stating: the manifest is not signed, so an edit to both the CSVs
 # and their recorded hashes passes here. What still catches that is the
-# coverage pre-check below, which compares the manifest's row counts against
-# the live database, and the checkpoint, which records the tarball hash in an
+# coverage check below, which compares the archive's rows with the live
+# database's, and the checkpoint, which records the tarball hash in an
 # append-only row.
 # ---------------------------------------------------------------------------
 COMPONENT_BAD=$(python3 - "${EXTRACTED}" <<'PY'
@@ -304,44 +305,148 @@ fi
 echo "  Archive/target binding: ${TGT_DB} (system_identifier ${TGT_SYSID:-unavailable})  ✓"
 
 # ---------------------------------------------------------------------------
-# Coverage pre-check. Count exactly what uc_archive_purge would delete and
-# require it to equal what the archive actually captured, BEFORE deleting.
-# uc_archive_purge deletes these four tables only; the manifest file names are
-# fixed by polaris-archive.sh.
+# Coverage. The rows uc_archive_purge would delete (it deletes from these four
+# tables only) must be the rows the archive holds: the same ids with the same
+# timestamps, never only as many of them. The application writes these tables
+# and names the date of what it writes, so a row dated before the cutoff can
+# arrive after the archive was taken; it stops the purge, and its id is printed. The
+# comparison and the deletion are one transaction, committed only when the
+# procedure deleted exactly as many rows from each table as were compared: rows
+# leave these tables no other way, so as many is the same ones.
 # ---------------------------------------------------------------------------
-COVERAGE_MISMATCH=0
+KEYS="${TMP}/archived-keys"
+: > "${KEYS}"
 for pair in \
-    "TokenLifecycleEvent|lifecycle.csv|TOKEN_LIFECYCLE" \
-    "VerificationEvent|verifications.csv|VERIFICATION" \
-    "EnrollmentStatusEvent|enrollment_events.csv|ENROLLMENT" \
-    "AuthAuditLog|auth_audit.csv|AUTH_AUDIT"; do
-    IFS='|' read -r ptable pfile pclass <<< "${pair}"
-    pclass_var="CUT_${pclass}"
-    pcut="${!pclass_var}"
-    would_delete=$(run_psql -c \
-        "SELECT count(*) FROM ${ptable} WHERE event_timestamp < '${pcut}'::timestamptz" \
-        2>/dev/null | tr -d '[:space:]')
-    archived=$(python3 -c "
-import json
-with open('${EXTRACTED}/MANIFEST.json') as f:
-    m = json.load(f)
-print(m.get('row_counts', {}).get('${pfile}', -1))
-")
-    if [[ "${would_delete}" != "${archived}" ]]; then
-        echo "  ✗ coverage mismatch on ${ptable} at ${pcut}: would delete ${would_delete}, archive holds ${archived}" >&2
-        COVERAGE_MISMATCH=1
+    "TokenLifecycleEvent|lifecycle.csv|event_id" \
+    "VerificationEvent|verifications.csv|event_id" \
+    "EnrollmentStatusEvent|enrollment_events.csv|event_id" \
+    "AuthAuditLog|auth_audit.csv|audit_id"; do
+    IFS='|' read -r ptable pfile pid <<< "${pair}"
+    if ! python3 "${SCRIPT_DIR}/polaris_archive_rows.py" keys "${EXTRACTED}/${pfile}" "${pid}" "${ptable}" >> "${KEYS}"; then
+        echo "  ✗ the archive's ${pfile} cannot be read row by row; refusing to purge" >&2
+        exit "${EXIT_ARCHIVE}"
     fi
 done
-if [[ "${COVERAGE_MISMATCH}" -eq 1 ]]; then
-    echo "  ✗ refusing to purge: the archive does not cover every row that would be" >&2
-    echo "    deleted, so the deleted rows could not be reconstituted. Re-archive at" >&2
+
+purge_session() {  # the whole transaction, on psql's stdin: the archive's rows travel inside it
+    cat <<'SQL'
+BEGIN;
+\if :purge
+LOCK TABLE public.LifecycleArchiveCheckpoint IN SHARE ROW EXCLUSIVE MODE;   -- one purge at a time
+\endif
+CREATE TEMPORARY TABLE archived (source text NOT NULL, id bigint NOT NULL, at timestamp NOT NULL) ON COMMIT DROP;
+COPY archived FROM STDIN;
+SQL
+    cat "${KEYS}"
+    printf '%s\n' '\.'
+    cat <<'SQL'
+CREATE TEMPORARY TABLE hot ON COMMIT DROP AS
+SELECT 'TokenLifecycleEvent'::text AS source, event_id::bigint AS id, event_timestamp AS at
+  FROM public.TokenLifecycleEvent WHERE event_timestamp < :'cut_lifecycle'::timestamptz
+UNION ALL
+SELECT 'VerificationEvent', event_id, event_timestamp
+  FROM public.VerificationEvent WHERE event_timestamp < :'cut_verification'::timestamptz
+UNION ALL
+SELECT 'EnrollmentStatusEvent', event_id, event_timestamp
+  FROM public.EnrollmentStatusEvent WHERE event_timestamp < :'cut_enrollment'::timestamptz
+UNION ALL
+SELECT 'AuthAuditLog', audit_id, event_timestamp
+  FROM public.AuthAuditLog WHERE event_timestamp < :'cut_authaudit'::timestamptz;
+CREATE TEMPORARY TABLE coverage ON COMMIT DROP AS
+SELECT s.source, s.cutoff,
+       (SELECT count(*) FROM hot h WHERE h.source = s.source) AS hot_rows,
+       (SELECT count(*) FROM archived a WHERE a.source = s.source) AS archived_rows,
+       u.unarchived, u.ids,
+       (SELECT count(*) FROM (SELECT id, at FROM archived WHERE source = s.source
+                              EXCEPT SELECT id, at FROM hot WHERE source = s.source) g) AS gone
+  FROM (VALUES ('TokenLifecycleEvent', :'cut_lifecycle'), ('VerificationEvent', :'cut_verification'),
+               ('EnrollmentStatusEvent', :'cut_enrollment'), ('AuthAuditLog', :'cut_authaudit')) s(source, cutoff)
+ CROSS JOIN LATERAL (
+       SELECT count(*) AS unarchived, string_agg(x.id::text, ', ' ORDER BY x.id) FILTER (WHERE x.n <= 10) AS ids
+         FROM (SELECT e.id, row_number() OVER (ORDER BY e.id) AS n
+                 FROM (SELECT id, at FROM hot WHERE source = s.source
+                       EXCEPT SELECT id, at FROM archived WHERE source = s.source) e) x) u;
+SELECT 'mismatch|' || format('coverage mismatch on %s at %s: would delete %s, archive holds %s', source, cutoff, hot_rows, archived_rows)
+       || CASE WHEN unarchived > 0 THEN format('; %s not in the archive (id %s%s)', unarchived, ids,
+                                               CASE WHEN unarchived > 10 THEN ', ...' ELSE '' END) ELSE '' END
+       || CASE WHEN gone > 0 THEN format('; %s of the archive''s no longer in the table', gone) ELSE '' END
+  FROM coverage WHERE unarchived > 0 OR gone > 0 OR hot_rows <> archived_rows ORDER BY source;
+SELECT count(*) > 0 AS uncovered FROM coverage WHERE unarchived > 0 OR gone > 0 OR hot_rows <> archived_rows \gset
+\if :uncovered
+ROLLBACK;
+\elif :purge
+\if :policy
+CALL public.uc_archive_purge(
+    p_cutoff_timestamp := :'cutoff'::timestamptz,
+    p_archive_uri      := :'uri',
+    p_archive_sha256   := :'sha',
+    p_actor_user_id    := :'actor'::integer,
+    p_jurisdiction     := NULLIF(:'jurisdiction', ''),
+    p_class_cutoffs    := ARRAY[:'cut_lifecycle', :'cut_verification', :'cut_enrollment', :'cut_authaudit']::timestamptz[]
+) \gset
+\else
+CALL public.uc_archive_purge(
+    p_cutoff_timestamp := :'cutoff'::timestamptz,
+    p_archive_uri      := :'uri',
+    p_archive_sha256   := :'sha',
+    p_actor_user_id    := :'actor'::integer
+) \gset
+\endif
+SELECT c.source, c.hot_rows, d.deleted, d.deleted <> c.hot_rows AS other
+  INTO TEMPORARY TABLE outcome
+  FROM coverage c JOIN (SELECT v.source, v.deleted FROM public.LifecycleArchiveCheckpoint k
+                         CROSS JOIN LATERAL (VALUES ('TokenLifecycleEvent', k.rows_purged_lifecycle),
+                                                    ('VerificationEvent', k.rows_purged_verification),
+                                                    ('EnrollmentStatusEvent', k.rows_purged_enrollment),
+                                                    ('AuthAuditLog', k.rows_purged_authaudit)) v(source, deleted)
+                         WHERE k.checkpoint_id = :'checkpoint_id_out'::bigint) d USING (source);
+SELECT 'mismatch|' || format('coverage mismatch on %s: the deletion met %s rows and the archive holds %s, so nothing was deleted', source, deleted, hot_rows)
+  FROM outcome WHERE other ORDER BY source;
+SELECT count(*) = 4 AND NOT bool_or(other) AS same FROM outcome \gset
+\if :same
+COMMIT;
+\echo purged|:checkpoint_id_out
+\else
+ROLLBACK;
+\echo mismatch|
+\endif
+\else
+ROLLBACK;
+\echo covered|
+\endif
+SQL
+}
+
+run_session() {  # run_session true|false: compare and purge, or compare only
+    local policy=false
+    [[ "${CUTOFF_SOURCE}" == "policy" ]] && policy=true
+    # Every value travels as a psql variable and is quoted by psql (:'name'), never spliced into SQL.
+    purge_session | run_psql -X -q -v ON_ERROR_STOP=1 -v purge="$1" -v policy="${policy}" \
+        -v cutoff="${CUTOFF_ISO}" -v uri="file://${ARCHIVE}" -v sha="${ARCHIVE_SHA}" -v actor="${ACTOR_USER_ID}" \
+        -v jurisdiction="${MF_JURISDICTION}" \
+        -v cut_lifecycle="${CUT_TOKEN_LIFECYCLE}" -v cut_verification="${CUT_VERIFICATION}" \
+        -v cut_enrollment="${CUT_ENROLLMENT}" -v cut_authaudit="${CUT_AUTH_AUDIT}" 2> "${TMP}/session.err"
+}
+
+refuse_uncovered() {  # refuse_uncovered SESSION-OUTPUT: exits when the session found the two apart
+    grep '^mismatch|' > /dev/null <<< "$1" || return 0
+    sed -n 's/^mismatch|\(..*\)$/  ✗ \1/p' <<< "$1" >&2
+    echo "  ✗ refusing to purge: what would be deleted is not what the archive holds, so the" >&2
+    echo "    deleted rows could not be reconstituted, and nothing was deleted. Re-archive at" >&2
     echo "    this cutoff against this database, then purge with the new archive." >&2
     exit "${EXIT_ARCHIVE}"
-fi
-echo "  Coverage pre-check: archive covers every row to be deleted  ✓"
-echo
+}
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
+    COMPARED=$(run_session false) || {
+        echo "  ✗ the archive's rows could not be compared with the database's:" >&2
+        cat "${TMP}/session.err" >&2
+        exit "${EXIT_PROC}"
+    }
+    refuse_uncovered "${COMPARED}"
+    [[ "${COMPARED}" == "covered|" ]] || { echo "  ✗ the comparison gave no answer; refusing" >&2; exit "${EXIT_PROC}"; }
+    echo "  Coverage pre-check: archive covers every row to be deleted  ✓"
+    echo
     echo "  [dry-run] would call uc_archive_purge with:"
     echo "    cutoff_timestamp = ${CUTOFF_ISO}"
     echo "    archive_uri      = file://${ARCHIVE}"
@@ -364,49 +469,30 @@ fi
 # procedure still checks each supplied cutoff against its class's retention
 # window, so a manifest from a longer-lived policy is refused rather than
 # honored.
-echo "  → calling uc_archive_purge()…"
-if [[ "${CUTOFF_SOURCE}" == "policy" ]]; then
-    juris_sql="NULL"
-    [[ -n "${MF_JURISDICTION}" ]] && juris_sql="'${MF_JURISDICTION}'"
-    PURGE_CALL="
-CALL uc_archive_purge(
-    p_cutoff_timestamp := '${CUTOFF_ISO}'::timestamptz,
-    p_archive_uri      := 'file://${ARCHIVE}',
-    p_archive_sha256   := '${ARCHIVE_SHA}',
-    p_actor_user_id    := ${ACTOR_USER_ID},
-    p_jurisdiction     := ${juris_sql},
-    p_class_cutoffs    := ARRAY[
-        '${CUT_TOKEN_LIFECYCLE}',
-        '${CUT_VERIFICATION}',
-        '${CUT_ENROLLMENT}',
-        '${CUT_AUTH_AUDIT}'
-    ]::timestamptz[]
-);
-"
-else
-    PURGE_CALL="
-CALL uc_archive_purge(
-    p_cutoff_timestamp := '${CUTOFF_ISO}'::timestamptz,
-    p_archive_uri      := 'file://${ARCHIVE}',
-    p_archive_sha256   := '${ARCHIVE_SHA}',
-    p_actor_user_id    := ${ACTOR_USER_ID}
-);
-"
-fi
-PURGE_OUT=$(run_psql -c "${PURGE_CALL}" 2>&1) || {
-    echo "  ✗ procedure call failed:" >&2
-    echo "${PURGE_OUT}" >&2
+echo "  → comparing every row, then calling uc_archive_purge()…"
+PURGE_OUT=$(run_session true) || {
+    echo "  ✗ procedure call failed; nothing was deleted:" >&2
+    cat "${TMP}/session.err" >&2
     exit "${EXIT_PROC}"
 }
+refuse_uncovered "${PURGE_OUT}"
+CHECKPOINT_ID=$(sed -n 's/^purged|\([0-9][0-9]*\)$/\1/p' <<< "${PURGE_OUT}")
+if [[ -z "${CHECKPOINT_ID}" ]]; then
+    echo "  ✗ the purge gave no answer that says it committed; read LifecycleArchiveCheckpoint before running it again:" >&2
+    cat "${TMP}/session.err" >&2
+    exit "${EXIT_PROC}"
+fi
+echo "  Coverage pre-check: archive covers every row to be deleted  ✓"
 
 # Read back the checkpoint we just wrote.
-CHECKPOINT=$(run_psql -c "
+CHECKPOINT=$(run_psql -v id="${CHECKPOINT_ID}" <<'SQL'
 SELECT checkpoint_id || ' | rows=' || rows_purged_total
        || ' | cutoff=' || cutoff_timestamp::text
        || ' | sha=' || left(archive_sha256, 16) || '…'
 FROM LifecycleArchiveCheckpoint
-ORDER BY checkpoint_id DESC LIMIT 1
-")
+WHERE checkpoint_id = :'id'::bigint;
+SQL
+)
 
 cat <<DONE
   ✓ purge complete.

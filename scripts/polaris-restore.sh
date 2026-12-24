@@ -36,10 +36,11 @@
 #
 # And the backup's database settings (database-settings.json: ALTER DATABASE ... SET and ALTER ROLE
 # ... IN DATABASE ... SET, which pg_restore applies only with --create): the target's are replaced by
-# them and read back. A file that cannot be read or applied, that records none, or settings that read
-# back otherwise, exit EXIT_SETTINGS_MISMATCH=12. A backup taken before they were recorded leaves the
-# target's as they are. The privileges are decided first: when both fail, the restore prints both and
-# exits 11.
+# them and read back. A role's setting that cannot be set again is left out by itself and named; the
+# database's own are restored all the same. A file that cannot be read or applied, that records none,
+# or settings that read back otherwise, one left out included, exit EXIT_SETTINGS_MISMATCH=12. A
+# backup taken before they were recorded leaves the target's as they are. The privileges are decided
+# first: when both fail, the restore prints both and exits 11.
 #
 # Examples:
 #   ./scripts/polaris-restore.sh /var/backups/polaris-20260514T030000Z.tar.gz
@@ -84,7 +85,7 @@ VERIFY_SCHEMA=0   # v9.23 — opt-in schema_version cross-check after restore
 BACKUP_FILE=""
 
 usage() {
-    sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
     exit "${EXIT_USAGE}"
 }
 
@@ -184,16 +185,43 @@ dump_contents() {  # dump_contents DUMP
 # initialised database (the stack's, after its first start) gave it back write access to the
 # append-only tables, the counts and the owner-only routines, and UPDATE on every column of AppUser.
 # The dump restores its own default privileges, with its grants, at the end. Database-wide ones
-# (ALTER DEFAULT PRIVILEGES without IN SCHEMA) change what every new object starts with in a way
-# this cannot undo, so they are refused.
+# (ALTER DEFAULT PRIVILEGES without IN SCHEMA) change what every new object starts with, and they are
+# an administrator's to remove, so they are refused. The application's role is the exception: any role
+# may set them for the objects it creates itself, so polaris_app's own are data, and data does not
+# decide whether a restore runs. They are put back to PostgreSQL's built-in default, and said.
 CLEAR_DEFAULT_PRIVILEGES=$(cat <<'SQL'
 DO $clear$
-DECLARE r record;
+DECLARE
+    r record;
+    entry record;
+    app CONSTANT oid := (SELECT oid FROM pg_roles WHERE rolname = 'polaris_app');
 BEGIN
-    IF EXISTS (SELECT 1 FROM pg_default_acl WHERE defaclnamespace = 0) THEN
+    IF EXISTS (SELECT 1 FROM pg_default_acl WHERE defaclnamespace = 0 AND defaclrole IS DISTINCT FROM app) THEN
         RAISE EXCEPTION 'database-wide default privileges are set for %: remove them, or restore into a new database (--target=NAME)',
-            (SELECT string_agg(DISTINCT defaclrole::regrole::text, ', ') FROM pg_default_acl WHERE defaclnamespace = 0);
+            (SELECT string_agg(DISTINCT defaclrole::regrole::text, ', ') FROM pg_default_acl
+              WHERE defaclnamespace = 0 AND defaclrole IS DISTINCT FROM app);
     END IF;
+    -- An entry goes away when it equals the built-in default: everyone out, then that default granted.
+    FOR r IN
+        SELECT d.defaclrole::regrole::text AS owner, d.defaclacl AS acl,
+               acldefault((CASE d.defaclobjtype WHEN 'S' THEN 's' ELSE d.defaclobjtype END)::"char", d.defaclrole) AS builtin,
+               CASE d.defaclobjtype WHEN 'r' THEN 'TABLES' WHEN 'S' THEN 'SEQUENCES' WHEN 'f' THEN 'FUNCTIONS'
+                                    WHEN 'T' THEN 'TYPES' WHEN 'n' THEN 'SCHEMAS' WHEN 'L' THEN 'LARGE OBJECTS' END AS kind
+          FROM pg_default_acl d WHERE d.defaclnamespace = 0
+    LOOP
+        FOR entry IN SELECT DISTINCT CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE x.grantee::regrole::text END AS grantee
+                   FROM aclexplode(r.acl) x
+        LOOP
+            EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %s REVOKE ALL ON %s FROM %s', r.owner, r.kind, entry.grantee);
+        END LOOP;
+        FOR entry IN SELECT CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE x.grantee::regrole::text END AS grantee,
+                        string_agg(x.privilege_type, ', ') AS privileges
+                   FROM aclexplode(r.builtin) x GROUP BY 1
+        LOOP
+            EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %s GRANT %s ON %s TO %s', r.owner, entry.privileges, r.kind, entry.grantee);
+        END LOOP;
+        RAISE NOTICE 'cleared the default privileges % had set for the % it creates', r.owner, lower(r.kind);
+    END LOOP;
     FOR r IN
         SELECT DISTINCT d.defaclrole::regrole::text AS owner, n.nspname AS nsp,
                CASE d.defaclobjtype WHEN 'r' THEN 'TABLES' WHEN 'S' THEN 'SEQUENCES'
@@ -411,11 +439,13 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
     # restore report "✗ pg_restore failed — DB state may be partial" and abort —
     # exactly the false alarm a DR tool must not raise. So we capture the code
     # but judge success by VERIFYING THE OUTCOME: the core schema must be present.
+    clear_err=""
     if ! clear_err=$(db_sql "${TARGET_DB}" "${CLEAR_DEFAULT_PRIVILEGES}" 2>&1); then
         echo "  ✗ cannot set aside ${TARGET_DB}'s default privileges, so the restore would not keep the backup's; nothing was restored:" >&2
         printf '%s\n' "${clear_err}" | sed -n '1,5p' | sed 's/^/      /' >&2
         exit "${EXIT_PRIVILEGE_MISMATCH}"
     fi
+    printf '%s\n' "${clear_err}" | sed -n 's/^NOTICE:  \(cleared the default privileges .*\)$/  • \1/p'
     pg_restore_rc=0
     run_pg_restore "${EXTRACTED}/polaris.dump" || pg_restore_rc=$?
 
@@ -439,8 +469,9 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
     # The backup's database settings. pg_restore applies them only with --create, so until 2026-10-10
     # a restore into a new database lost them, and one into an initialised database kept that
     # database's own. The target's are reset and the backup's set in one transaction, then read back
-    # and compared both ways. A file that cannot be read or applied, or settings that read back
-    # otherwise, stop the restore here: nothing was changed by a replay that failed.
+    # and compared both ways. A file that cannot be read, or a setting of the database's own that cannot
+    # be applied, changes nothing. A role sets its own settings, so each role's is applied by itself: one
+    # that cannot be is named and left out, the database's own stand, and the restore still exits 12.
     step "4.2/6" "database settings: the backup's, on '${TARGET_DB}'…"
     settings_file="${EXTRACTED}/database-settings.json"
     # A failure here is reported now and decided after the privileges: when both fail the restore exits 11,
@@ -469,6 +500,11 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
                 printf '%s\n' "${settings_err}" | sed -n '1,5p' | sed 's/^/      /' >&2
                 return 1
             fi
+            if [[ "${settings_err}" == *WARNING:* ]]; then
+                echo "  ✗ settings of a role that were left out:" >&2
+                printf '%s\n' "${settings_err}" | sed -n 's/^WARNING:  *//p' \
+                    | while IFS= read -r left_out; do printf '      %s\n' "$(polaris_shown "${left_out}")"; done >&2
+            fi
             if ! restored_settings=$(db_sql "${TARGET_DB}" "${settings_query}" 2>"${WORK}/settings.err"); then
                 echo "  ✗ cannot read '${TARGET_DB}'s database settings, so the restore is unverified:" >&2
                 sed -n '1,5p' "${WORK}/settings.err" | sed 's/^/      /' >&2
@@ -477,6 +513,9 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
             if ! settings_mismatch=$(printf '%s\n' "${restored_settings}" | python3 "${SETTINGS_HELPER}" compare "${settings_file}" 2>&1); then
                 echo "  ✗ the restored database settings are not the backup's:" >&2
                 printf '%s\n' "${settings_mismatch}" | sed -n '1,40p' | sed 's/^/      /' >&2
+                if [[ $'\n'"${settings_mismatch}" != *$'\n'"the database's "* ]]; then
+                    echo "    the database's own settings are the backup's; only the role settings named here are not" >&2
+                fi
                 return 1
             fi
             echo "  ✓ the backup's database settings, restored: ${settings_count}"

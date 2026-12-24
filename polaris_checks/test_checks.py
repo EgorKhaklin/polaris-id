@@ -27964,3 +27964,55 @@ def test_negative_vectors_readme_counts_discriminates(tmp_path):
         write()
         (tmp_path / rel).unlink()
         assert result().level == "FAIL", "must FAIL with %s deleted" % rel
+
+
+def test_answers_never_become_sql_check_discriminates(tmp_path):
+    """An answer of the stack expanded inside an SQL text fails, in each way a script can hold one and
+    write one; the same value given to psql as a variable, or printed, does not."""
+    from polaris_checks import checks
+    script = tmp_path / "scripts" / "polaris-x.sh"
+    script.parent.mkdir(parents=True)
+
+    def result(body, name="polaris-x.sh"):
+        for old in script.parent.iterdir():
+            old.unlink()
+        (script.parent / name).write_text("#!/usr/bin/env bash\n" + body)
+        return checks.check_answers_never_become_sql(tmp_path)[0]
+
+    run = 'run_psql() {\n    docker compose exec -T postgres psql -U postgres "$@"\n}\n'
+    app = 'HASH=$(printf \'%s\' "$PW" | docker compose -f "$F" exec -T app python -c "x")\n'
+    into = "INSERT INTO AppUser (password_hash) VALUES "
+    good = {
+        "a psql variable": run + app + "run_psql -v h=\"${HASH}\" <<'SQL'\n" + into + "(:'h');\nSQL\n",
+        "a printed answer": run + 'N=$(run_psql -c "SELECT count(*) FROM Agency")\necho "updated: ${N}, see UPDATE in the manual"\n'
+                                  'cat <<DONE\nThe table takes no\nUPDATE; it holds ${N} rows.\nDONE\n',
+        "the script's own value": run + 'DAYS="$1"\nrun_psql -c "SELECT now() - interval \'${DAYS} days\'"\n',
+        "a question whose answer is printed": run + app + 'echo "$(run_psql -c "SELECT 1") ${HASH}"\n',
+        "a commented line": run + app + '# run_psql -c "SELECT \'${HASH}\'"\n',
+    }
+    for why, body in good.items():
+        assert result(body).level == "OK", (why, result(body).message)
+    bad = {
+        "a heredoc": app + "psql <<SQL\n" + into + "('${HASH}');\nSQL\n",
+        "a heredoc into a file": app + 'cat > "$TMP" <<EOF\n' + into + "('$HASH');\nEOF\npsql -f \"$TMP\"\n",
+        "a -c string": app + 'psql -c "' + into + "('${HASH}')\"\n",
+        "a text built first": app + 'sql="UPDATE AppUser SET password_hash = \'${HASH}\'"\npsql -c "$sql"\n',
+        "a here-string": app + 'psql <<< "' + into + "('${HASH}')\"\n",
+        "a function that asks": run + 'ID=$(run_psql -c "SELECT user_id FROM AppUser LIMIT 1")\nrun_psql -c "DELETE FROM t WHERE id = ${ID}"\n',
+        "a copy of an answer": run + 'row=$(run_psql -c "SELECT 1")\nID="${row}"\nrun_psql -c "SELECT * FROM t WHERE id = ${ID}"\n',
+        "a quoted command": 'ID="$(psql -tAc "SELECT 1")"\npsql -c "CALL uc_x(${ID})"\n',
+        "read from a command": run + 'read -r a b < <(run_psql -c "SELECT 1, 2")\npsql -c "DROP TABLE t_${b}"\n',
+        "read in a loop": run + 'while IFS= read -r t; do\n    psql -c "DROP TABLE ${t}"\ndone < <(run_psql -c "SELECT tablename FROM pg_tables")\n',
+        "nested in a string": app + 'echo "got $(psql -c "SELECT \'${HASH}\'")"\n',
+    }
+    for why, body in bad.items():
+        got = result(body)
+        assert got.level == "FAIL" and "polaris-x.sh:" in got.message, (why, got.message)
+    # a drill runs on a stack it makes; a tree whose scripts ask nothing measures nothing
+    assert "nothing measures nothing" in result(bad["a heredoc"], "polaris-x-drill.sh").message
+    assert result("echo hello\n").level == "FAIL"
+    # the exemptions are two variables of one script, not the script
+    probe = 'probe="$(psql -c "SELECT pg_switch_wal()")"\npsql -c "SELECT pg_walfile_name(\'$probe\')"\n'
+    assert result(probe, "polaris-restore-check.sh").level == "OK"
+    assert result(probe).level == "FAIL"
+    assert result(probe.replace("probe", "other"), "polaris-restore-check.sh").level == "FAIL"

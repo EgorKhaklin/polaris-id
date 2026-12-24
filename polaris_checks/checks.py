@@ -32773,6 +32773,115 @@ def check_negative_vectors_readme_counts(root: pathlib.Path) -> list[Finding]:
                      f"mdoc-vectors.json {len(md_accepts)} controls and {len(md_rejects)} refusals")
 
 
+# What an operator's script asks of the stack comes back as text the application may have written: an
+# answer of the app's container, or a column the application's role may write. Written into an SQL text,
+# it is SQL, run with the rights of the script. psql quotes a value itself when it is given as a variable.
+# The WAL position and segment name polaris-restore-check.sh asks for are the server's own words.
+_SERVERS_OWN_WORDS = {("scripts/polaris-restore-check.sh", "probe"), ("scripts/polaris-restore-check.sh", "target")}
+_ASKS_THE_STACK = r"(?<![\w-])(?:psql|exec[ \t]+(?:-\w+[ \t]+)*(?:app|postgres)%s)(?![\w-])"
+_SQL_STATEMENT = re.compile(
+    r"\bSELECT\s|\bINSERT\s+INTO\s|\bUPDATE\s+\S+\s+SET\s|\bDELETE\s+FROM\s|\bCALL\s+\w+\(|\bCOPY\s*\(|"
+    r"\b(?:CREATE|ALTER|DROP|TRUNCATE)\s+(?:TABLE|ROLE|USER|DATABASE|SCHEMA|FUNCTION|TRIGGER|VIEW|INDEX)\s")
+_SHELL_ASSIGNS_AN_ANSWER = re.compile(r"(?:(?<=[\s;(!&|])|^)([A-Za-z_]\w*)=\"?\$\(", re.M)
+_SHELL_READS_INTO = re.compile(r"\bread\b(?:[ \t]+-[a-z]+(?:[ \t]+'')?)*((?:[ \t]+[A-Za-z_]\w*)+)")
+_SHELL_READS_FROM = r"[ \t]*(?:<[ \t]*<\(|<<<[ \t]*\"?\$\()"
+_SHELL_COPIES = re.compile(r"^[ \t]*([A-Za-z_]\w*)=\"?\$\{?([A-Za-z_]\w*)\}?\"?[ \t]*$", re.M)
+_SHELL_EXPANDS = re.compile(r"(?<!\\)\$(?:\{!?([A-Za-z_]\w*)[^}]*\}|([A-Za-z_]\w*))")
+
+
+def _shell_quoted_texts(text: str) -> list[tuple[int, str]]:
+    """(offset, text) of each double-quoted string and each heredoc the shell expands. A `$(...)`
+    inside a string is a command of its own and is blanked in the string's text."""
+    mask, code = _shell_code_mask(text), _shell_code_mask(text, keep_literals=True)
+    texts = []
+    for m in re.finditer(r"(?<!<)<<(-?)[ \t]*([A-Za-z_]\w*)", mask):
+        at = text.find("\n", m.end()) + 1
+        end = re.compile(r"^%s%s$" % (r"\t*" if m.group(1) else "", re.escape(m.group(2))), re.M).search(text, at)
+        texts.append((at, text[at:end.start() if end else len(text)]))
+    stack: list = []                # an open string is [its offset, its text so far], a parenthesis None
+    for i, c in enumerate(mask):
+        if c == '"' and stack and stack[-1] is not None:
+            at, chars = stack.pop()
+            texts.append((at, "".join(chars)))
+        elif c == '"':
+            stack.append([i + 1, []])
+        elif c == "(":
+            stack.append(None)
+        elif c == ")" and stack and stack[-1] is None:
+            stack.pop()
+        elif stack and stack[-1] is not None:
+            stack[-1][1].append(code[i])
+    return texts
+
+
+def _shell_answers_in_sql(text: str) -> list[tuple[int, str]]:
+    """(line, variable) for each SQL text of the script `text` that expands a variable holding what
+    psql, or a command run in the app's or the database's container, answered."""
+    mask, code = _shell_code_mask(text), _shell_code_mask(text, keep_literals=True)
+
+    def command(at: int) -> str:
+        """The code from the `(` at `at` to the `)` that closes it."""
+        depth = 0
+        for i in range(at, len(mask)):
+            depth += {"(": 1, ")": -1}.get(mask[i], 0)
+            if depth == 0:
+                return code[at:i]
+        return code[at:]
+
+    # A function of the script that asks is a way of asking: run_psql and its like.
+    askers = [f for f in re.findall(r"^([A-Za-z_]\w*)[ \t]*\(\)[ \t]*\{", mask, re.M)
+              if re.search(_ASKS_THE_STACK % "", _sh_function_body(code, f))]
+    asks = re.compile(_ASKS_THE_STACK % "".join("|" + f for f in askers))
+    answers = {m.group(1) for m in _SHELL_ASSIGNS_AN_ANSWER.finditer(mask) if asks.search(command(m.end() - 1))}
+    for m in _SHELL_READS_INTO.finditer(mask):      # read A B < <(...), and while read A B; do ... done < <(...)
+        source = re.compile(_SHELL_READS_FROM).match(mask, m.end()) or \
+            re.compile(r"^[ \t]*done" + _SHELL_READS_FROM, re.M).search(mask, m.end())
+        if source and asks.search(command(source.end() - 1)):
+            answers.update(m.group(1).split())
+    copies = _SHELL_COPIES.findall(code)
+    while new := {to for to, of in copies if of in answers} - answers:
+        answers |= new
+    return sorted({(text.count("\n", 0, at) + 1, a or b) for at, body in _shell_quoted_texts(text)
+                   if _SQL_STATEMENT.search(body) for a, b in _SHELL_EXPANDS.findall(body) if (a or b) in answers})
+
+
+def check_answers_never_become_sql(root: pathlib.Path) -> list[Finding]:
+    """No script writes what the stack answered into an SQL text (the operator's scripts, 2026-12-23).
+
+    A script an operator runs has more rights than the application. What it reads from the app's
+    container, or from a column the application's role may write, is the application's text; expanded by
+    the shell inside an SQL text, it is run with the script's rights. In every shell script under
+    scripts/, polaris_web/ and deploy/ but the drills, which run on stacks they make themselves, a
+    variable assigned from psql, from a command run in the app's or the database's container, or from a
+    function of the script that does either, and a plain copy of one, may not be expanded in a
+    double-quoted string or an unquoted heredoc that holds an SQL statement. The value travels as a psql
+    variable (-v name=... and :'name'), which psql quotes.
+
+    Read by name: a variable built from such a one with other text around it, and a script that builds
+    SQL in another language, are outside it."""
+    name = "answers_never_become_sql"
+    scripts = [p for d in ("scripts", "polaris_web", "deploy") for p in _tree_rglob(root / d, "*.sh")
+               if "node_modules" not in p.parts and not p.name.endswith("-drill.sh")]
+    asking, found = 0, []
+    for path in sorted(scripts):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if not re.search(_ASKS_THE_STACK % "", text):
+            continue
+        asking += 1
+        rel = path.relative_to(root).as_posix()
+        found += ["%s:%d (%s)" % (rel, line, var) for line, var in _shell_answers_in_sql(text)
+                  if (rel, var) not in _SERVERS_OWN_WORDS]
+    if not asking:
+        return _fail(name, "no shell script in the tree asks the database or the app anything; a search "
+                           "that finds nothing measures nothing")
+    if found:
+        return _fail(name, "an answer of a container or a database is written into an SQL text at %s: give it to "
+                           "psql as a variable (-v name=\"${VALUE}\") and write :'name' in the statement"
+                           % ", ".join(found))
+    return _ok(name, "in the %d shell scripts (drills aside) that ask the database or a container, no variable holding an "
+                     "answer is expanded inside an SQL text; values travel as psql variables" % asking)
+
+
 CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_pooler_keeps_the_operator_scope,
     check_publishable_packages_keep_their_dependency_budget,
@@ -33171,6 +33280,7 @@ CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_ci_changes_allowlist_measured,
     check_interop_page_matches_the_count,
     check_negative_vectors_readme_counts,
+    check_answers_never_become_sql,
 ]
 
 

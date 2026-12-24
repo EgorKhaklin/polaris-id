@@ -231,6 +231,7 @@ prepare() {  # an operator, one credential, a relying party allowed to ask witho
     local hash
     hash=$(printf '%s' "${CLIENT_SECRET}" | compose exec -T app python -c \
         'import sys; from werkzeug.security import generate_password_hash as h; print(h(sys.stdin.read(), method="scrypt"))')
+    [[ "${hash}" =~ ^scrypt:[0-9:]+[$][A-Za-z0-9]+[$][0-9a-f]{128}$ ]] || fail "the app container did not return a scrypt hash"
     compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1 -q -v cid="${CLIENT_ID}" -v h="${hash}" > /dev/null <<'SQL' \
         || fail "registering the relying party"
 BEGIN;

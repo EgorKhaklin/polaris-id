@@ -55,7 +55,8 @@ class _RestoreHarness(unittest.TestCase):
 
     @classmethod
     def _connect(cls, prefix):
-        cls.env = _env()
+        # macOS tar stores extended attributes as extra "._" files, which retar()'s manifest would name.
+        cls.env = dict(_env(), COPYFILE_DISABLE="1")
         if _run(["psql", "-X", "-At", "-d", "postgres", "-c", "SELECT 1"], cls.env).returncode != 0:
             if os.environ.get("CI"):
                 raise RuntimeError("CI runs this suite against PostgreSQL, and none is reachable")
@@ -165,7 +166,7 @@ class VerifySchemaVersionAfterRestore(_RestoreHarness):
         """Restored by a checkout that lacks the newest migration: the database has one more."""
         tree = os.path.join(self.tmp, "older-tree")
         os.makedirs(os.path.join(tree, "scripts"))
-        for f in ("polaris-restore.sh", "polaris-env.sh", "polaris_db_settings.py"):
+        for f in ("polaris-restore.sh", "polaris-env.sh", "polaris_db_settings.py", "polaris_shown.py"):
             shutil.copy2(SCRIPTS / f, os.path.join(tree, "scripts", f))
         shutil.copytree(ROOT / "polaris_sql" / "migrations", os.path.join(tree, "polaris_sql", "migrations"))
         os.remove(os.path.join(tree, "polaris_sql", "migrations", self.newest + ".up.sql"))
@@ -220,23 +221,23 @@ class RestoreKeepsTheBackupsPrivileges(_RestoreHarness):
     AppUser to its four lockout columns, the owner-only routines. pg_restore --clean recreates every
     object, a new object takes the database's default privileges, and pg_dump writes grants as a
     difference from PostgreSQL's built-in default, so the narrowing was never replayed: restored into
-    an initialised database (the stack's, after its first start; a host's after setup.sh), polaris_app
+    an initialized database (the stack's, after its first start; a host's after setup.sh), polaris_app
     could write all of them again and run the retention purge. Each case restores into a database
-    initialised the way the stack is; the expectations are the source's own privileges, read when its
+    initialized the way the stack is; the expectations are the source's own privileges, read when its
     backup was taken."""
 
     @classmethod
     def setUpClass(cls):
         cls._connect("rkp")
-        src = cls._initialised("src")
+        src = cls._initialized("src")
         up = _run(["bash", str(SCRIPTS / "polaris-migrate.sh"), "--up"], dict(cls.env, POLARIS_DB_NAME=src))
         assert up.returncode == 0, (up.stdout + up.stderr)[-1500:]
         cls.source = cls._facts(src)
         cls.backup = cls._backup(src, "backup")
 
     @classmethod
-    def _initialised(cls, suffix):
-        """A database initialised as docker-init.sh initialises the stack's, its default privileges set."""
+    def _initialized(cls, suffix):
+        """A database initialized as docker-init.sh initializes the stack's, its default privileges set."""
         db = cls._createdb(suffix)
         load = _run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", db, "-f", "00_load_all.sql"],
                     cls.env, cwd=ROOT / "polaris_sql")
@@ -265,8 +266,8 @@ class RestoreKeepsTheBackupsPrivileges(_RestoreHarness):
         self.assertFalse([f for f in self.source if f.startswith("routine uc_archive_purge(")], "the purge is lent")
         self.assertNotIn("table schema_version INSERT", self.source)
 
-    def test_a_restore_into_an_initialised_database_keeps_the_app_roles_privileges(self):
-        target = self._initialised("restored")
+    def test_a_restore_into_an_initialized_database_keeps_the_app_roles_privileges(self):
+        target = self._initialized("restored")
         r = self.restore_into(target)
         self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-2500:])
         self.assertIn("the backup's privileges, restored", r.stdout)
@@ -277,7 +278,7 @@ class RestoreKeepsTheBackupsPrivileges(_RestoreHarness):
 
     def test_a_privilege_the_backup_does_not_hold_is_refused(self):
         """The public schema is not recreated by the restore, so a grant the target holds on it remains."""
-        target = self._initialised("widened")
+        target = self._initialized("widened")
         self._psql(target, "GRANT CREATE ON SCHEMA public TO polaris_app")
         r = self.restore_into(target)
         self.assertEqual(r.returncode, EXIT_PRIVILEGE_MISMATCH, (r.stdout + r.stderr)[-2500:])
@@ -290,11 +291,12 @@ class RestoreKeepsTheBackupsPrivileges(_RestoreHarness):
         os.makedirs(tree)
         shutil.copy2(SCRIPTS / "polaris-env.sh", tree)
         shutil.copy2(SCRIPTS / "polaris_db_settings.py", tree)
+        shutil.copy2(SCRIPTS / "polaris_shown.py", tree)
         text = (SCRIPTS / "polaris-restore.sh").read_text()
         self.assertEqual(text.count(old), 1, "the control's anchor drifted: %r" % old)
         pathlib.Path(tree, "polaris-restore.sh").write_text(text.replace(old, new))
         return _run(["bash", os.path.join(tree, "polaris-restore.sh"), self.backup,
-                     "--target=%s" % self._initialised(case), "--force"], self.env)
+                     "--target=%s" % self._initialized(case), "--force"], self.env)
 
     def test_without_the_clearing_the_check_names_what_the_restore_widened(self):
         r = self.restore_with("unclear", '    if ! clear_err=$(db_sql "${TARGET_DB}" "${CLEAR_DEFAULT_PRIVILEGES}" 2>&1); then',
@@ -333,7 +335,7 @@ class RestoreKeepsTheBackupsPrivileges(_RestoreHarness):
                 self.assertIn(says, r.stderr)
 
     def test_database_wide_default_privileges_are_refused_before_anything_is_restored(self):
-        target = self._initialised("database_wide")
+        target = self._initialized("database_wide")
         self._psql(target, "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO polaris_app")
         self._psql(target, "CREATE TABLE restore_marker (x int)")
         r = self.restore_into(target)
@@ -341,6 +343,33 @@ class RestoreKeepsTheBackupsPrivileges(_RestoreHarness):
         self.assertIn("database-wide default privileges", r.stderr)
         self.assertIn("nothing was restored", r.stderr)
         self.assertEqual(self._psql(target, "SELECT to_regclass('public.restore_marker') IS NOT NULL"), "t")
+
+    def test_what_the_application_set_for_itself_is_put_back_and_said(self):
+        """Any role may set database-wide default privileges for the objects it creates; the
+        application's do not decide whether a restore runs."""
+        target = self._initialized("its_own")
+        for sql in ("REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC", "GRANT ALL ON TABLES TO PUBLIC",
+                    "REVOKE ALL ON SEQUENCES FROM polaris_app", "REVOKE USAGE ON TYPES FROM PUBLIC",
+                    "GRANT USAGE ON SCHEMAS TO PUBLIC"):
+            self._psql(target, "SET SESSION AUTHORIZATION polaris_app; ALTER DEFAULT PRIVILEGES " + sql)
+        r = self.restore_into(target)
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-2500:])
+        for kind in ("functions", "tables", "sequences", "types", "schemas"):
+            self.assertIn("cleared the default privileges polaris_app had set for the %s it creates" % kind, r.stdout)
+        self.assertEqual(self._psql(target, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 0"), "0")
+        self.assertSameFacts(self._facts(target), "polaris_app's privileges after the restore are not the source's")
+
+    def test_another_roles_are_refused_beside_the_applications(self):
+        target = self._initialized("both_roles")
+        self._psql(target, "SET SESSION AUTHORIZATION polaris_app; ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC")
+        self._psql(target, "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO polaris_app")
+        r = self.restore_into(target)
+        self.assertEqual(r.returncode, EXIT_PRIVILEGE_MISMATCH, (r.stdout + r.stderr)[-2500:])
+        self.assertIn("nothing was restored", r.stderr)
+        said = [ln for ln in r.stderr.splitlines() if "database-wide default privileges are set for" in ln]
+        self.assertEqual(len(said), 1, r.stderr)
+        self.assertNotIn("polaris_app", said[0])
+        self.assertEqual(self._psql(target, "SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = 0"), "2")
 
 
 EXIT_SETTINGS_MISMATCH = 12
@@ -355,7 +384,7 @@ class RestoreKeepsTheDatabaseSettings(_RestoreHarness):
     09_grants.sql binds the revocation bound and window, the UTC clock and the anonymity floor to the
     database (ALTER DATABASE ... SET); an operator may change them, and a role may carry settings of
     its own in the database. pg_restore applies none of them without --create, which the restore does
-    not use, so until 2026-10-10 a restore into a new database had none, and one into an initialised
+    not use, so until 2026-10-10 a restore into a new database had none, and one into an initialized
     database kept that database's own (the notional sample's floor of one among them). The source holds
     an operator's values, a role's setting, a list setting and a value that needs quoting; each case's
     expectation is the source's settings, read when its backup was taken (scripts/test_database_settings.py
@@ -382,7 +411,7 @@ class RestoreKeepsTheDatabaseSettings(_RestoreHarness):
         return db_settings.load(cls._psql(db, db_settings.QUERY))
 
     @classmethod
-    def _initialised(cls, suffix):
+    def _initialized(cls, suffix):
         db = cls._createdb(suffix)
         load = _run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", db, "-f", "00_load_all.sql"],
                     cls.env, cwd=ROOT / "polaris_sql")
@@ -438,8 +467,8 @@ class RestoreKeepsTheDatabaseSettings(_RestoreHarness):
         self.assertEqual(db_settings.compare(self.source, self._settings(target)), [])
         self.assertEqual(self.floor(target), "25", "uc11_close_epoch reads another floor")
 
-    def test_a_restore_into_an_initialised_database_replaces_its_settings(self):
-        target = self._initialised("initialised")
+    def test_a_restore_into_an_initialized_database_replaces_its_settings(self):
+        target = self._initialized("initialized")
         self._psql(target, "ALTER DATABASE %s SET work_mem = '1MB'" % target)
         self.assertEqual(self.floor(target), "1", "the target does not hold the sample's floor")
         r = self.restore(target)
@@ -466,19 +495,69 @@ class RestoreKeepsTheDatabaseSettings(_RestoreHarness):
         with open(path, "w") as f:
             json.dump(doc, f)
 
-    def test_settings_that_cannot_be_applied_are_refused_and_change_nothing(self):
-        target = self._initialised("unappliable")
+    @staticmethod
+    def unknown_parameter(stage):
+        """A setting of the database's own that no server knows."""
+        path = os.path.join(stage, "database-settings.json")
+        with open(path) as f:
+            doc = json.load(f)
+        doc["settings"].append({"role": None, "name": "no_such_parameter", "value": "1"})
+        with open(path, "w") as f:
+            json.dump(doc, f)
+
+    def test_a_setting_of_the_databases_own_that_cannot_be_applied_is_refused_and_changes_nothing(self):
+        target = self._initialized("unappliable")
         before = self._settings(target)
-        r = self.restore(target, self.retar("unappliable", self.unknown_role))
+        r = self.restore(target, self.retar("unappliable", self.unknown_parameter))
         self.assertEqual(r.returncode, EXIT_SETTINGS_MISMATCH, (r.stdout + r.stderr)[-2500:])
         self.assertIn("could not be applied", r.stderr)
         self.assertIn("the privileges are the backup's, but its database settings are not", r.stderr)
         self.assertEqual(self._settings(target), before, "a replay that failed changed the target's settings")
 
+    def assertOnlyRoleSettingsMissing(self, r, target, *named):
+        """Exit 12, each of NAMED (role, setting) in the output, and everything else the backup's."""
+        self.assertEqual(r.returncode, EXIT_SETTINGS_MISMATCH, (r.stdout + r.stderr)[-2500:])
+        self.assertIn("the database's own settings are the backup's", r.stderr)
+        got = self._settings(target)
+        self.assertEqual(db_settings.compare([s for s in self.source if s[0] is None], [s for s in got if s[0] is None]), [],
+                         "the database's own settings are not the backup's")
+        self.assertEqual(self.floor(target), "25")
+        for role, name in named:
+            self.assertIn("role %s's %s" % (role, name), r.stderr)
+            self.assertNotIn((role, name), {(a, b) for a, b, _ in got})
+
+    def test_a_role_that_is_not_there_costs_its_own_setting_and_no_other(self):
+        target = self._createdb("norole")
+        r = self.restore(target, self.retar("norole", self.unknown_role))
+        self.assertOnlyRoleSettingsMissing(r, target, ("polaris_no_such_role_%d" % os.getpid(), "work_mem"))
+        self.assertIn(("polaris_app", "statement_timeout", "7s"), self._settings(target))
+
+    def test_what_the_application_set_for_itself_costs_no_other_setting(self):
+        """The application's role may store any value for itself. One SET cannot write again is named when
+        the backup is made and when it is restored; the database's own settings come back all the same."""
+        for case, value in (("empty", ""), ("raw", "a,B")):
+            with self.subTest(case):
+                src = "%s_src" % self.prefix
+                self._psql(src, "SET SESSION AUTHORIZATION polaris_app; SELECT set_config('search_path', '%s', false); "
+                                "ALTER ROLE polaris_app IN DATABASE %s SET search_path FROM CURRENT" % (value, src))
+                try:
+                    dest = os.path.join(self.tmp, "own-" + case)
+                    os.makedirs(dest)
+                    b = _run(["bash", str(SCRIPTS / "polaris-backup.sh"), "--dest=%s" % dest], dict(self.env, POLARIS_DB_NAME=src))
+                finally:
+                    self._psql(src, "ALTER ROLE polaris_app IN DATABASE %s RESET search_path" % src)
+                self.assertEqual(b.returncode, 0, (b.stdout + b.stderr)[-1500:])
+                self.assertIn("a restore of this backup cannot set these again", b.stderr)
+                self.assertIn("role polaris_app's search_path", b.stderr)
+                target = self._createdb("own_" + case)
+                r = self.restore(target, glob.glob(os.path.join(dest, "polaris-*.tar.gz"))[0])
+                self.assertOnlyRoleSettingsMissing(r, target, ("polaris_app", "search_path"))
+                self.assertIn(("polaris_app", "statement_timeout", "7s"), self._settings(target))
+
     def test_a_privilege_breach_is_reported_first_when_the_settings_fail_too(self):
         """Both fail: the restore exits 11, the privilege it did not restore, and prints the settings too.
         It exited 12 at the settings and never checked the privileges."""
-        target = self._initialised("bothfail")
+        target = self._initialized("bothfail")
         self._psql(target, "GRANT CREATE ON SCHEMA public TO polaris_app")
         r = self.restore(target, self.retar("bothfail", self.unknown_role))
         self.assertEqual(r.returncode, EXIT_PRIVILEGE_MISMATCH, (r.stdout + r.stderr)[-2500:])
@@ -491,7 +570,7 @@ class RestoreKeepsTheDatabaseSettings(_RestoreHarness):
         """The comparison's own control: the replay, then one setting the backup does not hold."""
         tree = os.path.join(self.tmp, "tree-extra", "scripts")
         os.makedirs(tree)
-        for f in ("polaris-env.sh", "polaris_db_settings.py"):
+        for f in ("polaris-env.sh", "polaris_db_settings.py", "polaris_shown.py"):
             shutil.copy2(SCRIPTS / f, tree)
         text = (SCRIPTS / "polaris-restore.sh").read_text()
         old = 'settings_err=$(db_sql "${TARGET_DB}" "${settings_sql}" 2>&1)'

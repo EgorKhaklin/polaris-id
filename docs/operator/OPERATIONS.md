@@ -638,8 +638,8 @@ Exit codes (greppable for incident response):
 | 8 | Filesystem audit-of-record restore failed |
 | 9 | `docker` not available (when `--target=docker-stack`) |
 | 10 | `schema_version` diverges from `migrations/`, or cannot be read (`--verify-schema-version`) |
-| 11 | The restored privileges are not the backup's, or cannot be checked: every table, column, routine and sequence the dump holds, the public schema and the default privileges must carry the ACLs the same dump gives a new database. Also refused before anything is restored: a target with database-wide default privileges |
-| 12 | The restored database settings are not the backup's (`database-settings.json`), or cannot be read or applied, or the backup records none (every Polaris database carries `09_grants.sql`'s). The target's own settings are replaced by the backup's and read back; a backup taken before 2026-10-10 records none and leaves the target's as they are. Decided after 11: when the privileges fail too, the restore prints both failures and exits 11 |
+| 11 | The restored privileges are not the backup's, or cannot be checked: every table, column, routine and sequence the dump holds, the public schema and the default privileges must carry the ACLs the same dump gives a new database. Also refused before anything is restored: a target with database-wide default privileges, other than those `polaris_app` set for the objects it creates itself, which are put back to PostgreSQL's built-in default and printed |
+| 12 | The restored database settings are not the backup's (`database-settings.json`), or cannot be read or applied, or the backup records none (every Polaris database carries `09_grants.sql`'s). The target's own settings are replaced by the backup's and read back. A setting a role carries in the database that cannot be set again is left out and named, and the database's own are restored all the same; `polaris-backup.sh` names such a setting when the backup is made. A backup taken before 2026-10-10 records none and leaves the target's as they are. Decided after 11: when the privileges fail too, the restore prints both failures and exits 11 |
 
 After restore:
 
@@ -782,7 +782,11 @@ now in force, so an archive taken under a longer-lived policy cannot be used to
 purge under a shorter one. It also verifies every file in the archive against
 the manifest before deleting anything: the carve-out's justification is that
 the archive reconstitutes every purged row, and an archive edited after it was
-written does not.
+written does not. Then it compares every row it would delete with the archive's,
+by id and timestamp, in the transaction that deletes them. If one is not in the
+archive it deletes nothing, prints the table, the two counts and the first ids,
+and exits 3: read those rows, archive again, and purge with
+the new archive.
 
 To rehearse the whole chain on a database you can afford to change:
 `bash scripts/polaris-retention-drill.sh`. It runs on every CI push.

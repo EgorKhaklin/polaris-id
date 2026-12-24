@@ -447,7 +447,8 @@ single-table reload DR.md section 4.2 once documented.
 - The restore sets the target's schema default privileges aside before
   `pg_restore`, so the dump's grants and default privileges land as they
   were; database-wide default privileges are refused before anything is
-  restored
+  restored, except those `polaris_app` set for the objects it creates
+  itself, which are put back to PostgreSQL's built-in default
 - Afterwards every table, column, routine and sequence the dump holds,
   the public schema and the default privileges must carry the ACLs the
   same dump gives a new database, and every object the dump lists must

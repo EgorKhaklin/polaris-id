@@ -12,9 +12,14 @@ database lost all of them, and one into an initialised database kept that databa
 polaris-backup.sh records them beside the dump (database-settings.json, under the manifest);
 polaris-restore.sh makes the target's settings exactly the recorded ones and reads them back.
 
+A role may set its own settings, the application's role too, so a role's setting is data: one that
+cannot be set again is left out of the replay by itself, never with the database's own beside it.
+The backup names each it can tell will be left out (`unreplayable`), and the restore exits non-zero.
+
     python3 polaris_db_settings.py query                       the SQL that reads them, one JSON row
     python3 polaris_db_settings.py record  < QUERY-OUTPUT      the file, checked, on stdout
     python3 polaris_db_settings.py count   FILE                how many settings the file records
+    python3 polaris_db_settings.py unreplayable FILE           each setting a restore cannot set again; exit 1 when there is one
     python3 polaris_db_settings.py replay  FILE TARGET_DB      the SQL that makes TARGET_DB's settings the file's
     python3 polaris_db_settings.py compare FILE < QUERY-OUTPUT each difference; exit 1 when there is one
 
@@ -23,12 +28,15 @@ Exit 0 on success, 1 when a file or a reading cannot be used or differs, 2 on a 
 import json
 import sys
 
+from polaris_shown import shown
+
 FORMAT = "polaris-database-settings/1"
 FILENAME = "database-settings.json"
 # The usage stands on its own: under python -OO the module docstring is None.
 USAGE = """usage: polaris_db_settings.py query
        polaris_db_settings.py record  < QUERY-OUTPUT
        polaris_db_settings.py count   FILE
+       polaris_db_settings.py unreplayable FILE
        polaris_db_settings.py replay  FILE TARGET_DB
        polaris_db_settings.py compare FILE < QUERY-OUTPUT
 """
@@ -131,6 +139,11 @@ def literal(s):
 
 def split_guc_list(raw):
     """SplitGUCList (src/fe_utils/string_utils.c): a stored list value into its elements."""
+    return [item for item, _ in _elements(raw)]
+
+
+def _elements(raw):
+    """The elements of a stored list value, each with whether it was quoted."""
     out, i, n = [], 0, len(raw)
     while i < n and raw[i] in _SPACE:
         i += 1
@@ -149,17 +162,17 @@ def split_guc_list(raw):
                     j = k + 2
                     continue
                 break
-            item, i = "".join(parts), k + 1
+            item, i, quoted = "".join(parts), k + 1, True
         else:
             j = i
             while i < n and raw[i] != "," and raw[i] not in _SPACE:
                 i += 1
             if i == j:
                 raise SettingsError("an empty element in %r" % raw)
-            item = raw[j:i]
+            item, quoted = raw[j:i], False
         while i < n and raw[i] in _SPACE:
             i += 1
-        out.append(item)
+        out.append((item, quoted))
         if i == n:
             return out
         if raw[i] != ",":
@@ -178,13 +191,46 @@ def value_sql(name, value):
     return literal(value)
 
 
-def replay_sql(settings, target):
-    """One script, one transaction under psql -c: the target's settings reset, then the recorded ones set."""
-    lines = [RESET]
+def meaning(name, value):
+    """What two stored values must share to be one setting: a list's elements, however it was written
+    (`a,b` and `a, b`; PostgreSQL folds an unquoted element to lower case), else the text itself."""
+    if name.lower() in LIST_QUOTE:
+        try:
+            return tuple(item if quoted else item.lower() for item, quoted in _elements(value))
+        except SettingsError:
+            pass
+    return value
+
+
+def unreplayable(settings):
+    """(role, name, why) for each setting SET cannot write as it is stored."""
+    out = []
     for role, name, value in settings:
+        try:
+            value_sql(name, value)
+            if name.lower() in LIST_QUOTE and tuple(split_guc_list(value)) != meaning(name, value):
+                raise SettingsError("%s holds an unquoted upper-case element, which SET would write as another name" % name)
+        except SettingsError as e:
+            out.append((role, name, str(e)))
+    return out
+
+
+def replay_sql(settings, target):
+    """One script, one transaction under psql -c: the target's settings reset, the database's own set,
+    then each role's, every one in a block of its own: one the server refuses is a warning that names it,
+    and one SET cannot write is left to the comparison to name. The database's own are all or nothing."""
+    lines, left_out = [RESET], {(role, name) for role, name, _ in unreplayable(settings) if role is not None}
+    for role, name, value in settings:
+        if (role, name) in left_out:
+            continue
         scope = "DATABASE %s" % ident(target) if role is None else \
             "ROLE %s IN DATABASE %s" % (ident(role), ident(target))
-        lines.append("ALTER %s SET %s TO %s;" % (scope, ident(name), value_sql(name, value)))
+        stmt = "ALTER %s SET %s TO %s;" % (scope, ident(name), value_sql(name, value))
+        if role is not None:
+            # Quoted as a literal at each level, never dollar-quoted: the value is the role's own text.
+            stmt = "DO %s;" % literal("BEGIN EXECUTE %s; EXCEPTION WHEN OTHERS THEN RAISE WARNING '%%', %s || SQLERRM; END"
+                                      % (literal(stmt), literal(shown(describe(role, name)) + " could not be applied: ")))
+        lines.append(stmt)
     return "\n".join(lines) + "\n"
 
 
@@ -200,7 +246,7 @@ def compare(recorded, restored):
         elif key not in want:
             r, n, v = got[key]
             diffs.append("%s: restored %s, the backup none" % (describe(r, n), v))
-        elif got[key][2] != want[key][2]:
+        elif meaning(got[key][1], got[key][2]) != meaning(want[key][1], want[key][2]):
             r, n, v = got[key]
             diffs.append("%s: restored %s, the backup %s" % (describe(r, n), v, want[key][2]))
     return diffs
@@ -222,6 +268,11 @@ def main(argv):
             print(json.dumps(json.loads(text), indent=2, sort_keys=True, ensure_ascii=True))
         elif cmd == "count" and len(argv) == 3:
             print(len(load(_read(argv[2]))))
+        elif cmd == "unreplayable" and len(argv) == 3:
+            left_out = unreplayable(load(_read(argv[2])))
+            for role, name, why in left_out:
+                print(shown("%s: %s" % (describe(role, name), why)))
+            return 1 if left_out else 0
         elif cmd == "replay" and len(argv) == 4:
             if not argv[3]:
                 raise SettingsError("no target database")
@@ -234,7 +285,7 @@ def main(argv):
                 raise SettingsError("the restored database's settings could not be read: %s" % e)
             diffs = compare(recorded, restored)
             for d in diffs:
-                print(d)
+                print(shown(d))
             return 1 if diffs else 0
         else:
             sys.stderr.write(USAGE)

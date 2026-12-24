@@ -185,7 +185,11 @@ STAGE="${WORK}/polaris-archive-${TS}"
 mkdir -p "${STAGE}"
 
 # Resolve cutoff timestamp (Postgres-evaluated).
-CUTOFF_ISO=$(run_psql -c "SELECT to_char(now() - interval '${CUTOFF_DAYS} days', 'YYYY-MM-DD\"T\"HH24:MI:SS.MSOF')" 2>/dev/null | tr -d '\n\r' || echo "")
+# Every value travels as a psql variable and is quoted by psql (:'name'), never spliced into SQL.
+CUTOFF_ISO=$(run_psql -v days="${CUTOFF_DAYS}" 2>/dev/null <<'SQL' | tr -d '\n\r' || echo ""
+SELECT to_char(now() - make_interval(days => :'days'::int), 'YYYY-MM-DD"T"HH24:MI:SS.MSOF');
+SQL
+)
 if [[ -z "${CUTOFF_ISO}" ]]; then
     echo "  ✗ cannot reach DB to compute cutoff timestamp" >&2
     exit "${EXIT_DB_FAIL}"
@@ -217,10 +221,11 @@ CONTEXT_CUTOFF="${CUTOFF_ISO}"
 
 if [[ "${FROM_POLICY}" -eq 1 ]]; then
     CUTOFF_SOURCE="policy"
-    juris_sql="NULL"
-    [[ -n "${JURISDICTION}" ]] && juris_sql="'${JURISDICTION}'"
     for cls in TOKEN_LIFECYCLE VERIFICATION ENROLLMENT AUTH_AUDIT; do
-        iso=$(run_psql -c "SELECT to_char(retention_cutoff('${cls}', ${juris_sql}), 'YYYY-MM-DD\"T\"HH24:MI:SS.MSOF')" 2>/dev/null | tr -d '\n\r' || echo "")
+        iso=$(run_psql -v cls="${cls}" -v jurisdiction="${JURISDICTION}" 2>/dev/null <<'SQL' | tr -d '\n\r' || echo ""
+SELECT to_char(retention_cutoff(:'cls', NULLIF(:'jurisdiction', '')), 'YYYY-MM-DD"T"HH24:MI:SS.MSOF');
+SQL
+)
         if [[ -z "${iso}" ]]; then
             echo "  ✗ cannot resolve the retention cutoff for ${cls}." >&2
             echo "    --from-policy needs the retention engine (v9.234 migration); apply it first." >&2
@@ -233,7 +238,10 @@ if [[ "${FROM_POLICY}" -eq 1 ]]; then
                                 "${CUT_ENROLLMENT}" "${CUT_AUTH_AUDIT}" | sort | sed -n 1p)
     CONTEXT_CUTOFF=$(printf '%s\n' "${CUT_TOKEN_LIFECYCLE}" "${CUT_VERIFICATION}" \
                                     "${CUT_ENROLLMENT}" "${CUT_AUTH_AUDIT}" | sort | tail -1)
-    CUTOFF_DAYS=$(run_psql -c "SELECT (EXTRACT(EPOCH FROM (now() - '${CUTOFF_ISO}'::timestamptz)) / 86400)::int" 2>/dev/null | tr -d '[:space:]' || echo "0")
+    CUTOFF_DAYS=$(run_psql -v cutoff="${CUTOFF_ISO}" 2>/dev/null <<'SQL' | tr -d '[:space:]' || echo "0"
+SELECT (EXTRACT(EPOCH FROM (now() - :'cutoff'::timestamptz)) / 86400)::int;
+SQL
+)
 fi
 
 cat <<BANNER
@@ -293,14 +301,14 @@ for entry in "${TABLES[@]}"; do
         # parent epoch's valid_from so every exported row honours the cutoff.
         sql="COPY (SELECT l.* FROM TokenStateEpochLeaf l
                    JOIN TokenStateEpoch e ON e.epoch_id = l.epoch_id
-                   WHERE e.valid_from < '${table_cutoff}'::timestamptz)
+                   WHERE e.valid_from < :'cutoff'::timestamptz)
              TO STDOUT WITH CSV HEADER"
     else
-        sql="COPY (SELECT * FROM ${table} WHERE ${tcol} < '${table_cutoff}'::timestamptz) TO STDOUT WITH CSV HEADER"
+        sql="COPY (SELECT * FROM ${table} WHERE ${tcol} < :'cutoff'::timestamptz) TO STDOUT WITH CSV HEADER"
     fi
-    if run_psql -c "${sql}" > "${STAGE}/${out_file}" 2>/dev/null; then
-        line_count=$(wc -l < "${STAGE}/${out_file}" | tr -d ' ')
-        row_count=$(( line_count > 0 ? line_count - 1 : 0 ))
+    if run_psql -v ON_ERROR_STOP=1 -v cutoff="${table_cutoff}" <<< "${sql}" > "${STAGE}/${out_file}" 2>/dev/null; then
+        # Records, not lines: a field may hold a line break.
+        row_count=$(python3 "${SCRIPT_DIR}/polaris_archive_rows.py" count "${STAGE}/${out_file}") || exit "${EXIT_DB_FAIL}"
         TOTAL_ROWS=$(( TOTAL_ROWS + row_count ))
         echo "      ${row_count} rows"
     else
@@ -327,9 +335,11 @@ python3 - "${STAGE}" "${CUTOFF_DAYS}" "${CUTOFF_ISO}" "${TS}" \
          "${POLARIS_VERSION}" "${SRC_DB}" "${SRC_SYSID}" \
          "${CUTOFF_SOURCE}" "${JURISDICTION}" "${CONTEXT_CUTOFF}" \
          "${CUT_TOKEN_LIFECYCLE}" "${CUT_VERIFICATION}" \
-         "${CUT_ENROLLMENT}" "${CUT_AUTH_AUDIT}" \
+         "${CUT_ENROLLMENT}" "${CUT_AUTH_AUDIT}" "${SCRIPT_DIR}" \
          <<'PY' > "${STAGE}/MANIFEST.json"
 import json, hashlib, os, sys, time
+sys.path.insert(0, sys.argv[15])
+import polaris_archive_rows
 stage, cutoff_days, cutoff_iso, ts = sys.argv[1:5]
 polaris_version, src_db, src_sysid = sys.argv[5:8]
 cutoff_source, jurisdiction, context_cutoff = sys.argv[8:11]
@@ -373,10 +383,9 @@ for name in files:
         for chunk in iter(lambda: fh.read(1 << 16), b""):
             h.update(chunk)
             sz += len(chunk)
-    # Count CSV rows (excluding header line).
+    # Count CSV records (the header is not one; a field may hold a line break).
     if name.endswith(".csv") and sz > 0:
-        with open(p) as fh:
-            rc = max(0, sum(1 for _ in fh) - 1)
+        rc = polaris_archive_rows.count(p)
     out["sha256"][name] = h.hexdigest()
     out["size_bytes"][name] = sz
     out["row_counts"][name] = rc

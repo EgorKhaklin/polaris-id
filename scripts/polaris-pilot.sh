@@ -15,6 +15,10 @@
 # you may truthfully use. All of it derived from the live schema, so it is not
 # accurate only on the day somebody wrote it down.
 #
+# `report` and `winddown` run as the owner of the schema: set POLARIS_DB_USER (and
+# POLARIS_DB_PASSWORD) to that role. Both refuse any other, the application's included,
+# because a role that does not own a table is shown a schema and rows with parts missing.
+#
 # `winddown` needs a CO-SIGNER, and that is not a formality: a wind-down is a
 # mass revocation, and the bound that makes coercive mass revocation expensive
 # applies to an operator ending their own pilot. Arrange the co-signer before
@@ -34,7 +38,7 @@ compose() {
 }
 
 usage() {
-    sed -n '3,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '3,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -76,7 +80,11 @@ cfg = {"host": os.environ.get("POLARIS_DB_HOST", "localhost"),
 if os.environ.get("POLARIS_DB_PASSWORD"):
     cfg["password"] = os.environ["POLARIS_DB_PASSWORD"]
 conn = psycopg2.connect(cursor_factory=RealDictCursor, **cfg)
-pack = pilot.dpia_inputs(conn)
+try:
+    pack = pilot.dpia_inputs(conn)
+except pilot.OwnerNeeded as exc:
+    print("refused: %s" % exc, file=sys.stderr)
+    raise SystemExit(1)
 print(json.dumps(pack, indent=2, default=str))
 PYEOF
     ;;
@@ -117,7 +125,7 @@ try:
     result = pilot.wind_down(conn, int(os.environ["ACTOR"]), agency_id=agency,
                              cosigner_agency_id=int(os.environ["COSIGNER"]),
                              dry_run=bool(os.environ.get("DRY")))
-except pilot.WindDownRefused as exc:
+except (pilot.WindDownRefused, pilot.OwnerNeeded) as exc:
     print("refused: %s" % exc, file=sys.stderr)
     raise SystemExit(1)
 print(json.dumps(result, indent=2, default=str))
