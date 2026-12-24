@@ -711,7 +711,7 @@
     {
       "id": "site-duress-second-code",
       "kind": "statement",
-      "claim": "It gives the reader the same response as the first. Online, it also records a duress signal.",
+      "claim": "The card accepts it like the first. Online, it also records a duress signal.",
       "surfaces": [
         "site/index.html"
       ],
