@@ -1351,6 +1351,10 @@ class VerificationSelectionTests(unittest.TestCase):
                      ".github/workflows/throughput.yml", "polaris_web/test_secretstore.py"):
             self.assertIn("python3 -m unittest test_ci_installs", runs(path), path)
         self.assertNotIn("test_caddy_vex_premise", runs("polaris_web/app.py"))
+        for path in ("deploy/helm/polaris/templates/app.yaml", "docs/operator/KUBERNETES.md",
+                     "scripts/polaris-helm-upgrade-drill.sh", "scripts/test_helm_chart.py",
+                     "polaris_web/config_schema.py", "polaris_web/custody.py"):
+            self.assertIn("python3 -m unittest test_helm_chart", runs(path), path)
 
 
 class TheOid4vpRowFindsTheLabTestsThatReachThePackage(unittest.TestCase):

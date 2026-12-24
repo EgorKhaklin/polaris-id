@@ -20,6 +20,9 @@ polaris.env
 .env.*
 secrets.json
 credentials.json
+# What a lab run leaves beside its script: keys, passwords and logs. The rest of lab/ stays in the
+# context, because lab/strategy/007/Dockerfile copies from it.
+lab/**/out/
 
 # ============================================================================
 # Version control and CI metadata

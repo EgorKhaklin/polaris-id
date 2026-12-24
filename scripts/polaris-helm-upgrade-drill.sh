@@ -9,9 +9,10 @@
 #      Pod Security Standard, as scripts/polaris-helm-drill.sh builds it (its pinned Calico).
 #   2. The previous release (the newest v* tag before this commit): its four images built from its
 #      own tree, its chart installed, a marker row written.
-#   3. This commit's images built, and `helm upgrade` with this chart: the pre-upgrade Job
-#      (templates/migrate-job.yaml) applies the migrations the release lacks, then syncs the
-#      database objects, before the new pods roll. The upgraded database's security state
+#   3. This commit's images built, and `helm upgrade` with this chart, by the command that document
+#      gives: the pre-upgrade Job (templates/migrate-job.yaml) applies the migrations the release
+#      lacks, then syncs the database objects, before the new pods roll. No image of the previous
+#      release or of its chart's defaults may be left. The upgraded database's security state
 #      (scripts/lib/polaris-db-state.sh) must then equal, table by table, that of this commit
 #      installed fresh, in a throwaway cluster of its own (a container on this host), from the
 #      postgres image the upgrade deployed (scripts/lib/polaris-db-reference.sh): what an upgrade
@@ -169,10 +170,21 @@ state before "on ${FROM}, before the upgrade"
 ok "${FROM}'s security state read ($(grep -c . "${WORK}/state-before") facts; kept as the record)"
 
 echo "== 4. helm upgrade to ${TARGET:0:8} =="
-helm upgrade "${REL}" "${ROOT}/deploy/helm/polaris" -n "${NS}" "${COMMON[@]}" > "${WORK}/upgrade.log" 2>&1 \
+# The command docs/operator/KUBERNETES.md gives (Operate): the values set at the install stay, the
+# rest is this chart's, and the four self-built images are named.
+helm upgrade "${REL}" "${ROOT}/deploy/helm/polaris" -n "${NS}" --reset-then-reuse-values \
+    --set images.app=polaris-app:prod --set images.caddy=polaris-caddy:prod \
+    --set images.pgbouncer=polaris-pgbouncer:prod --set images.postgres=polaris-postgres:prod \
+    --wait --timeout 12m > "${WORK}/upgrade.log" 2>&1 \
     || { cat "${WORK}/upgrade.log" >&2; kubectl -n "${NS}" logs "job/${REL}-migrate" --tail=30 >&2 || true; diagnose; \
          fail "helm upgrade"; }
 ok "helm upgrade finished; its pre-upgrade migration Job succeeded"
+helm get manifest "${REL}" -n "${NS}" | sed -n 's/^ *image: //p' | sort -u > "${WORK}/images-run"
+{ printf 'polaris-%s:prod\n' app caddy pgbouncer postgres
+  sed -n -E 's/^  (redis|haproxy): //p' "${ROOT}/deploy/helm/polaris/values.yaml"; } | sort -u > "${WORK}/images-want"
+diff "${WORK}/images-want" "${WORK}/images-run" >&2 \
+    || fail "the upgraded release does not run exactly this commit's images (< this chart's, > the release's)"
+ok "every image is this commit's, Redis and HAProxy included"
 state after "after the upgrade"
 # The leading member's image carries this commit's SQL and init, and the reference runs the image
 # the chart was upgraded to, loaded into kind from this host: polaris-postgres:prod.

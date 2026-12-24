@@ -18,7 +18,7 @@ block after the shebang is its documentation, and `--help` prints it.
 | `polaris-env.sh` | Sourced, never run: reads the `polaris.env` that `polaris.service` runs with, so a script run by hand with `sudo` has the same configuration; refuses a sealed store with no `POLARIS_SECRETS_DIR` | Every operator script above that drives the production stack; `test_operator_env.py` |
 | `polaris-generate-secrets.sh` | Mints the secret material, including the ML-DSA-65 signing key | An operator, once, before the first deploy |
 | `polaris-secrets.sh` | The sealed secret store: put, get, list, seal | An operator; `polaris_web/secretstore.py` documents the format |
-| `polaris-rotate-secret.sh` | Rotates one secret in place, without a redeploy | An operator |
+| `polaris-rotate-secret.sh` | Rotates one secret in place, without a redeploy; the issuer's signing key in two steps, `--prepare` and the switch, with the registration between them (KEY-CEREMONY.md) | An operator |
 | `polaris-backup.sh` | Atomic full-system backup, encrypted, with a manifest | An operator; the cron wiring |
 | `polaris-restore-verify.sh` | Restores the newest pgBackRest backup and the archive after it into a scratch copy that never archives or listens, proves it against the live database, and records a verified restore; `--keep`, `--compare-only`, `--discard` | An operator; `polaris-restore-verify.timer`; `polaris-deploy.sh` after the first full backup |
 | `polaris-restore-check.sh` | What `polaris-restore-verify.sh` runs inside a one-off container of the postgres image, which carries it at `/opt/polaris/scripts` | `polaris-restore-verify.sh` |
