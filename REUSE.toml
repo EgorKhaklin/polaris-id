@@ -57,6 +57,13 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "LicenseRef-Polaris-Site-Art-All-Rights-Reserved"
 
+# The README's picture, wide and tall: the card before the night cathedral, so both terms apply.
+[[annotations]]
+path = ["docs/assets/door-*.svg"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Egor Khaklin"
+SPDX-License-Identifier = "LicenseRef-Polaris-Card-All-Rights-Reserved AND LicenseRef-Polaris-Site-Art-All-Rights-Reserved"
+
 [[annotations]]
 path = ["site/cathedral/quarter-sawn.webp"]
 precedence = "override"

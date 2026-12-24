@@ -7,6 +7,33 @@ externally exercised) are the vocabulary of [PRODUCTION-READINESS.md](../PRODUCT
 what outside parties have actually run is [EXTERNAL-NOUNS.md](../../lab/EXTERNAL-NOUNS.md).
 Each outside implementation's latest run, with its version and controls: [INTEROP.md](INTEROP.md).
 
+[![CI](https://img.shields.io/github/actions/workflow/status/EgorKhaklin/polaris-id/ci.yml?branch=main&label=CI&logo=githubactions&logoColor=white&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/EgorKhaklin/polaris-id?include_prereleases&label=release&color=c9a352&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id/releases/latest)
+[![License](https://img.shields.io/badge/license-Apache--2.0-2b5797?labelColor=0a1421&style=flat-square)](../../LICENSE)
+[![Wallet canary: outside wallets' newest releases against the published verifier, weekly](https://img.shields.io/github/actions/workflow/status/EgorKhaklin/polaris-id/wallet-canary.yml?branch=main&event=schedule&label=wallet%20canary&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id/actions/workflows/wallet-canary.yml?query=event%3Aschedule)
+
+[![polaris-oid4vp 1.0.0rc7 is OpenID Certified to the OpenID4VP 1.0 + HAIP 1.0 Verifier profile for SD-JWT VC](https://img.shields.io/badge/OpenID_Certified-OpenID4VP_1.0_%2B_HAIP_1.0_verifier-c9a352?labelColor=0a1421&style=flat-square)](#openid-certified)
+[![Tested against 16 outside implementations](https://img.shields.io/badge/tested_against-16_outside_implementations-2b5797?labelColor=0a1421&style=flat-square)](INTEROP.md)
+
+[![OpenSSF Best Practices](https://img.shields.io/cii/level/15004?label=OpenSSF%20best%20practices&labelColor=0a1421&style=flat-square)](https://www.bestpractices.dev/projects/15004)
+[![OpenSSF Baseline](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.bestpractices.dev%2Fprojects%2F15004.json&query=%24.badge_percentage_baseline_2&prefix=level%202%3A%20&suffix=%25&label=OpenSSF%20baseline&color=2b5797&labelColor=0a1421&style=flat-square)](https://www.bestpractices.dev/projects/15004)
+[![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/EgorKhaklin/polaris-id?label=OpenSSF%20scorecard&labelColor=0a1421&style=flat-square)](https://scorecard.dev/viewer/?uri=github.com/EgorKhaklin/polaris-id)
+[![Archived by Software Heritage](https://img.shields.io/badge/Software_Heritage-archived-2b5797?labelColor=0a1421&style=flat-square)](https://archive.softwareheritage.org/browse/origin/?origin_url=https://github.com/EgorKhaklin/polaris-id)
+
+[![OpenID4VP 1.0](https://img.shields.io/badge/OpenID4VP-1.0-2b5797?labelColor=0a1421&style=flat-square)](#openid4vp-10)
+[![HAIP 1.0](https://img.shields.io/badge/HAIP-1.0-2b5797?labelColor=0a1421&style=flat-square)](#haip-10)
+[![OpenID4VCI 1.0](https://img.shields.io/badge/OpenID4VCI-1.0-2b5797?labelColor=0a1421&style=flat-square)](#openid4vci-10)
+[![SD-JWT: RFC 9901](https://img.shields.io/badge/SD--JWT-RFC_9901-2b5797?labelColor=0a1421&style=flat-square)](#sd-jwt-rfc-9901)
+[![SD-JWT VC](https://img.shields.io/badge/SD--JWT_VC-supported-2b5797?labelColor=0a1421&style=flat-square)](#sd-jwt-vc)
+[![Token Status List](https://img.shields.io/badge/Token_Status_List-IETF_draft-2b5797?labelColor=0a1421&style=flat-square)](#token-status-list)
+[![ML-DSA-65](https://img.shields.io/badge/ML--DSA--65-FIPS_204-5b4b8a?labelColor=0a1421&style=flat-square)](#ml-dsa-65)
+[![FN-DSA: Falcon-1024](https://img.shields.io/badge/FN--DSA-Falcon--1024_(FIPS_206_in_development)-5b4b8a?labelColor=0a1421&style=flat-square)](#fn-dsa-fips-206-in-development)
+
+[![PyPI](https://img.shields.io/badge/PyPI-polaris--verify-3775a9?labelColor=0a1421&style=flat-square)](../../packages/polaris-verify)
+[![PyPI: polaris-oid4vp](https://img.shields.io/badge/PyPI-polaris--oid4vp-3775a9?labelColor=0a1421&style=flat-square)](../../packages/polaris-oid4vp)
+[![npm](https://img.shields.io/npm/v/polaris-sdk-ts/next?label=npm%20polaris-sdk-ts&color=cb3837&labelColor=0a1421&style=flat-square)](../../sdk/typescript)
+[![npm: polaris-negative-vectors](https://img.shields.io/npm/v/polaris-negative-vectors?label=npm%20polaris-negative-vectors&color=cb3837&labelColor=0a1421&style=flat-square)](https://www.npmjs.com/package/polaris-negative-vectors)
+
 | Standard | Role | Where | Evidence (suite, version) | Exceptions | Run by | Date |
 |---|---|---|---|---|---|---|
 | OpenID4VP 1.0 + HAIP 1.0 | Verifier | `polaris-oid4vp` 1.0.0rc7 | polaris-oid4vp 1.0.0rc7: self-certification to the OpenID4VP 1.0 + HAIP 1.0 Verifier profile (sd_jwt_vc, direct_post.jwt), approved and listed by the OpenID Foundation, 2026-09-24 (OCS-3049). The Foundation's conformance suite, hosted plan `oid4vp-1final-verifier-haip-test-plan` (7hXWngaA7f0QO): 11 of 11 modules finished without failure ([listing](https://openid.net/certification/certified-oid4vp-haip-final/), [record](../../lab/EXTERNAL-NOUNS.md#conformance-profile)) | `sd_jwt_vc` only, no mdoc; no Digital Credentials API; one DCQL credential query; no array indices or null wildcard in claim paths | self (OIDF conformance suite), listed by OIDF | 2026-09-24 |

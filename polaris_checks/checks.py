@@ -4751,7 +4751,9 @@ _TABLE_COUNT_DOCS = (
     "docs/reference/SYSTEM-MAP.md", "polaris_sql/README.md", "polaris_web/README.md",
     "polaris_cli/README.md", "site/index.html",
 )
-_TABLE_COUNT_REQUIRED = ("README.md", "docs/ARCHITECTURE-OVERVIEW.md",
+# The README stated the count until 2026-12-23; the roadmap states it for a reader now. One that returns to
+# the README is still held to the schema.
+_TABLE_COUNT_REQUIRED = ("ROADMAP.md", "docs/ARCHITECTURE-OVERVIEW.md",
                          "docs/reference/DATA-MODEL.md")
 _TABLE_COUNT_PATTERNS = (
     r"\b(\d+)(?:-table\b|\s+(?:schema\s+)?tables?\b)",   # "29 tables", "29 schema tables", "29-table"
@@ -4829,7 +4831,7 @@ def check_table_count_matches_doc(root: pathlib.Path) -> list[Finding]:
 # exist and state each kind pinned here, and state no kind it is not pinned to (pins equal the stated
 # kinds, both ways); the rest are listed to be checked if they ever state one.
 _STATED_COUNT_DOCS: dict[str, tuple[str, ...]] = {
-    "README.md": ("invariant checks", "CI jobs"),
+    "README.md": (),
     "ROADMAP.md": ("invariant checks", "routes"),
     "MISSION.md": (),
     "CONTRIBUTING.md": (),
@@ -15959,8 +15961,11 @@ def check_zk_claim_precise(root: pathlib.Path) -> list[Finding]:
     Merkle-membership proof, and NOT a general selective-disclosure / anonymous-
     credential system. Since 2026-10-24 the boundary may be the positive definition instead,
     "zero knowledge here means two specific things", naming both (no token identifier stored, a
-    membership proof) in that sentence, which bounds the word as tightly. Detection:
-    test_checks restores the umbrella tagline and removes the boundary sentence in both forms."""
+    membership proof) in that sentence, which bounds the word as tightly. Since 2026-12-23 (owner's
+    direction: a front page of few words) a README that never speaks of zero knowledge, selective
+    disclosure or anonymous credentials owes no boundary for them; one use of any of the three, in any
+    spelling or as "ZK", and the sentence is owed as before. Detection: test_checks restores the
+    umbrella tagline, removes the boundary sentence in both forms, and uses each word without it."""
     readme = _read(root, "README.md")
     if not readme:
         return _fail("zk_claim", "README.md is missing")
@@ -15973,6 +15978,13 @@ def check_zk_claim_precise(root: pathlib.Path) -> list[Finding]:
                      "the README tagline headlines 'post-quantum, zero-knowledge ...' as an umbrella; there "
                      "'zero-knowledge' reads as general anonymous credentials. Name the precise property "
                      "(unlinkable-by-default) in the tagline and keep the zero-knowledge detail in the body")
+    # The words in any spelling a reader sees: a hyphen of any kind, a space of any kind, none, an entity, or "ZK".
+    from html import unescape
+    gap = r"[\s\u2010-\u2015\u2212-]*"
+    if not re.search(rf"zero{gap}knowledge|\bzk|selective(?:ly)?{gap}disclos|anonymous{gap}credential",
+                     unescape(plain), re.I):
+        return _ok("zk_claim", "the README speaks of no zero knowledge, selective disclosure or anonymous "
+                               "credentials, so it owes no boundary for the words")
     if not re.search(r"not a general (selective.disclosure|anonymous.credential)"
                      r"|zero.knowledge (here )?means two specific things[^.]*token identifier[^.]*membership",
                      plain, re.I):
@@ -16630,8 +16642,9 @@ def check_license_is_pinned(root: pathlib.Path) -> list[Finding]:
       redistributor to carry NOTICE; the README tells them to, so it has to be there.
     - Every manifest a package manager reads declares the same SPDX identifier. Globbed,
       not listed, so a package added tomorrow is covered without anyone remembering.
-    - The README's badge and License section say the same thing, because that is the
-      answer most people actually read.
+    - The README's last line and the license badge say the same thing, because that is the
+      answer most people actually read. The badge stands on docs/reference/SPEC-COMPLIANCE.md
+      since 2026-12-23, with the others; one on the README too is held to the same.
 
     The license itself is a decision, not an invariant, and this check does not defend
     the choice. What it defends is that the tree states ONE answer. If the choice ever
@@ -16692,15 +16705,19 @@ def check_license_is_pinned(root: pathlib.Path) -> list[Finding]:
     if not readme:
         findings.extend(_fail(name, "README.md could not be read"))
     else:
-        if "license-Apache--2.0" not in readme:
-            findings.extend(_fail(name, "the README's license badge does not say Apache-2.0"))
         if "Apache License 2.0" not in readme:
-            findings.extend(_fail(name, "the README's License section does not name Apache 2.0"))
+            findings.extend(_fail(name, "the README does not name the Apache License 2.0"))
+    spec = _read_raw(root, "docs/reference/SPEC-COMPLIANCE.md")
+    if "license-Apache--2.0" not in spec:
+        findings.extend(_fail(name, "docs/reference/SPEC-COMPLIANCE.md carries no license badge that says Apache-2.0"))
+    for rel, text in (("README.md", readme or ""), ("docs/reference/SPEC-COMPLIANCE.md", spec)):
+        if re.search(r"img\.shields\.io/badge/license-(?!Apache--2\.0-)", text, re.I):
+            findings.extend(_fail(name, "a license badge on %s does not say Apache-2.0" % rel))
 
     if findings:
         return findings
     return _ok(name, "LICENSE is Apache 2.0 with its copyright line filled in, NOTICE carries it, "
-                     "and all %d package manifests plus the README badge and License section "
+                     "and all %d package manifests, the README and the license badge "
                      "declare the same identifier" % seen)
 
 
@@ -16811,14 +16828,17 @@ def check_post_quantum_claims_are_agility(root: pathlib.Path) -> list[Finding]:
     # "`@noble/post-quantum` plus the platform's fetch" matches the adjective-on-the-system
     # rule where "platform" is the JavaScript runtime. Folding these into _OUTWARD_SURFACES
     # would refuse two true sentences, which is how a check earns being routed around.
-    for rel in _PUBLISHED_READMES:
+    # docs/reference/PQC-POSTURE.md joined them on 2026-12-23, when the README's algorithm table
+    # and its cryptography paragraph moved there. Its own Scope quotes the thesis it corrects,
+    # "post-quantum identity system", so it too gets the flat ban alone.
+    for rel in _PUBLISHED_READMES + ("docs/reference/PQC-POSTURE.md",):
         low = _read(root, rel).lower()
         if not low:
             continue
         for phrase in _PQ_SECURITY_ASSERTIONS:
             if phrase in low:
-                findings.extend(_fail(name, "%s says %r. A registry renders that page as the "
-                                            "project description, and it asserts the security "
+                findings.extend(_fail(name, "%s says %r. A stranger reads that page as what the "
+                                            "project claims, and it asserts the security "
                                             "rather than the agility" % (rel, phrase)))
 
     if findings:
@@ -25682,12 +25702,12 @@ def _claim_first_number(text: str) -> int | None:
 
 
 def _readme_badges(text: str) -> dict[str, str]:
-    """The images above a README's first `## ` heading, as alt text -> image source.
+    """The images above a page's first `## ` heading, as alt text -> image source.
 
     Every image a reader sees there is a badge: Markdown's inline `![alt](src "title")`, linked or not, its
-    reference form `![alt][ref]` with the `[ref]: src` definition, and an HTML `<img alt>`, linked or not. The one
-    exemption is the row of navigation buttons: an image from docs/assets/nav/ linking to a section of the page. An
-    image inside an HTML comment is not rendered, so it is not a badge; an image with no alt text names nothing."""
+    reference form `![alt][ref]` with the `[ref]: src` definition, and an HTML `<img alt>`, linked or not, with no
+    exemption since the navigation buttons left (2026-12-23). An image inside an HTML comment is not rendered, so it
+    is not a badge; an image with no alt text names nothing."""
     head = re.sub(r"<!--.*?-->", "", text, flags=re.S).split("\n## ", 1)[0]
     refs = {k.casefold(): v for k, v in re.findall(r"^ {0,3}\[([^\]]+)\]:[ \t]*<?([^\s>]+)>?", head, re.M)}
     found = dict(re.findall(r"!\[([^\]]*)\]\(\s*<?((?:[^\s()<>]|\([^\s()]*\))+)>?"
@@ -25695,13 +25715,10 @@ def _readme_badges(text: str) -> dict[str, str]:
     for alt, ref in re.findall(r"!\[([^\]]*)\](?:\[([^\]]*)\])?(?![(\[])", head):
         if (ref or alt).casefold() in refs:
             found[alt] = refs[(ref or alt).casefold()]
-    for href, tag in re.findall(r'(?:<a\s[^>]*?href="([^"]*)"[^>]*>\s*)?(<img\b[^>]*>)', head):
+    for tag in re.findall(r"<img\b[^>]*>", head):
         alt, src = re.search(r'\balt="([^"]*)"', tag), re.search(r'\bsrc="([^"]*)"', tag)
-        source = src.group(1) if src else ""
-        if href.startswith("#") and source.startswith("docs/assets/nav/"):
-            continue
         if alt:
-            found[alt.group(1)] = source
+            found[alt.group(1)] = src.group(1) if src else ""
     found.pop("", None)
     return found
 
@@ -25777,9 +25794,10 @@ def check_llms_txt_walked(root: pathlib.Path) -> list[Finding]:
 
 
 def check_claims_manifest(root: pathlib.Path) -> list[Finding]:
-    """The claims docs/reference/claims.json lists are each still true of the tree, and every README badge is listed.
+    """The claims docs/reference/claims.json lists are each still true of the tree, and every badge is listed.
 
-    Both directions for the images above the README's first heading (a badge with no entry, an entry whose badge is
+    Both directions for the images above the first `## ` heading of README.md and of docs/reference/SPEC-COMPLIANCE.md,
+    where the badges stand since 2026-12-23 (a badge with no entry naming that page, an entry whose badge is
     gone, a rendered label the entry does not state); each entry's text on every surface it names; every evidence
     token resolving (check, test, drill and file as the operability gate resolves them, url as https and not fetched).
     And the counts: an entry listing implementations states their number and names each one, and an entry counting
@@ -25796,8 +25814,11 @@ def check_claims_manifest(root: pathlib.Path) -> list[Finding]:
         entries = None
     if not isinstance(entries, list) or not entries:
         return _fail(name, "docs/reference/claims.json is missing, is not JSON, or lists no claims")
-    readme = _read(root, "README.md")
-    badges = _readme_badges(readme)
+    pages = {"README.md": _read(root, "README.md"),
+             "docs/reference/SPEC-COMPLIANCE.md": _read(root, "docs/reference/SPEC-COMPLIANCE.md")}
+    for page, text in pages.items():
+        if not text:
+            return _fail(name, f"{page} could not be read, so its badges were not")
     ids: set = set()
     for e in entries:
         if (not isinstance(e, dict) or any(e.get(f) in (None, "", []) for f in _CLAIM_FIELDS if f != "reproduce")
@@ -25811,9 +25832,10 @@ def check_claims_manifest(root: pathlib.Path) -> list[Finding]:
         if e["kind"] not in ("badge", "statement"):
             return _fail(name, f"{e['id']}: kind is {e['kind']!r}; it must be 'badge' or 'statement'")
     by_badge = {e["claim"]: e for e in entries if e["kind"] == "badge"}
-    for alt in badges:
-        if alt not in by_badge:
-            return _fail(name, f"README.md shows the badge {alt!r} and docs/reference/claims.json has no entry for it")
+    badges = [(page, alt) for page, text in pages.items() for alt in _readme_badges(text)]
+    for page, alt in badges:
+        if page not in by_badge.get(alt, {}).get("surfaces", []):
+            return _fail(name, f"{page} shows the badge {alt!r} and docs/reference/claims.json has no entry for it there")
     for e in entries:
         for surface in e["surfaces"]:
             path, _, meta = str(surface).partition("#meta:")
@@ -25891,7 +25913,7 @@ def check_claims_manifest(root: pathlib.Path) -> list[Finding]:
         counted += 1
     statements = sum(1 for e in entries if e["kind"] == "statement")
     surfaces = sorted({s for e in entries if e["kind"] == "statement" for s in e["surfaces"]})
-    return _ok(name, f"all {len(badges)} images above the README's first heading are badges with entries, and the "
+    return _ok(name, f"all {len(badges)} images above the first heading of {' and '.join(pages)} are badges with entries, and the "
                      f"{statements} statements listed on {', '.join(surfaces)} are each still there; every listed claim's "
                      f"evidence resolves, and its {counted} counts match the implementations named, each on its own "
                      f"scoreboard rows (the manifest lists these claims, not every sentence of those surfaces)")
@@ -29720,18 +29742,19 @@ def _seeded_algorithms(root: pathlib.Path) -> dict:
 
 
 def check_published_algorithm_table_matches_the_seed(root: pathlib.Path) -> list[Finding]:
-    """The algorithm parameters on the front door are the ones the system actually holds.
+    """The published algorithm parameters are the ones the system actually holds.
 
-    README.md publishes a table of five algorithms with their NIST level, public-key size,
-    signature size and standard. Those are also columns of CryptographicAlgorithm, seeded in
+    docs/reference/PQC-POSTURE.md publishes a table of the algorithms with their NIST level,
+    public-key size, signature size and standard (README.md carried it until 2026-12-23, and a
+    row that returns there is held the same). Those are also columns of CryptographicAlgorithm, seeded in
     04_data.sql, and C7 exists so the algorithm is DATA rather than a constant in code. So
     the table is a restatement of a row, and until 2026-09-18 nothing held the two together:
     the numbers agreed, and would have gone on agreeing or not agreeing with nobody the
     wiser.
 
     They are not decorative numbers. A reader sizes a card applet, an APDU buffer or a
-    database column from a published signature size, and a wrong one is a factual error on
-    the front door rather than an untidiness. This is the same family as the table, route
+    database column from a published signature size, and a wrong one is a factual error
+    rather than an untidiness. This is the same family as the table, route
     and check counts the tree already re-measures rather than trusts.
 
     Read from the SEED, not from a live database, so it runs in the no-database layer with
@@ -29743,38 +29766,39 @@ def check_published_algorithm_table_matches_the_seed(root: pathlib.Path) -> list
         return _fail(name, "only %d algorithm(s) parsed out of polaris_sql/04_data.sql; the "
                            "parse has broken and this check would pass by finding nothing"
                            % len(seeded))
-    readme = _read_raw(root, "README.md")
-    if not readme:
-        return _fail(name, "README.md could not be read")
+    posture, readme = _read_raw(root, "docs/reference/PQC-POSTURE.md"), _read_raw(root, "README.md")
+    if not posture or not readme:
+        return _fail(name, "docs/reference/PQC-POSTURE.md or README.md could not be read")
 
     rows, problems = 0, []
-    for line in readme.splitlines():
-        if not line.startswith("| ") or "|" not in line[2:]:
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) < 7 or cells[0] not in seeded:
-            continue
-        rows += 1
-        level, pk, sig, std = seeded[cells[0]]
-        want = {"level": str(level), "pk": "%s B" % format(pk, ","),
-                "sig": "%s B" % format(sig, ","), "std": std}
-        got = {"level": cells[4], "pk": cells[5], "sig": cells[6], "std": cells[3]}
-        for key in ("level", "pk", "sig"):
-            if got[key] != want[key]:
-                problems.append("%s %s: README says %r, the seed says %r"
-                                % (cells[0], key, got[key], want[key]))
-        if not want["std"].startswith(got["std"]):
-            problems.append("%s standard: README says %r, the seed says %r"
-                            % (cells[0], got["std"], want["std"]))
+    for page, text in (("PQC-POSTURE.md", posture), ("README.md", readme)):
+        for line in text.splitlines():
+            if not line.startswith("| ") or "|" not in line[2:]:
+                continue
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) < 7 or cells[0] not in seeded:
+                continue
+            rows += page == "PQC-POSTURE.md"
+            level, pk, sig, std = seeded[cells[0]]
+            want = {"level": str(level), "pk": "%s B" % format(pk, ","),
+                    "sig": "%s B" % format(sig, ","), "std": std}
+            got = {"level": cells[4], "pk": cells[5], "sig": cells[6], "std": cells[3]}
+            for key in ("level", "pk", "sig"):
+                if got[key] != want[key]:
+                    problems.append("%s %s: %s says %r, the seed says %r"
+                                    % (cells[0], key, page, got[key], want[key]))
+            if not want["std"].startswith(got["std"]):
+                problems.append("%s standard: %s says %r, the seed says %r"
+                                % (cells[0], page, got["std"], want["std"]))
     if rows < len(seeded):
-        return _fail(name, "README.md's algorithm table carries %d of the %d seeded "
-                           "algorithms. A row that exists in the schema and not on the front "
-                           "door is a signer a reader cannot size for" % (rows, len(seeded)))
+        return _fail(name, "PQC-POSTURE.md's algorithm table carries %d of the %d seeded "
+                           "algorithms. A row that exists in the schema and not in the published "
+                           "table is a signer a reader cannot size for" % (rows, len(seeded)))
     if problems:
-        return _fail(name, "README.md's published algorithm parameters disagree with "
+        return _fail(name, "the published algorithm parameters disagree with "
                            "polaris_sql/04_data.sql: %s. A reader sizes a card applet or a "
                            "buffer from these" % "; ".join(problems))
-    return _ok(name, "all %d algorithms on the front door carry the NIST level, key size, "
+    return _ok(name, "all %d algorithms in the published table carry the NIST level, key size, "
                      "signature size and standard the schema actually seeds, so a published "
                      "cryptographic parameter cannot drift from the row it restates" % rows)
 
@@ -32482,8 +32506,9 @@ def check_ci_changes_allowlist_measured(root: pathlib.Path) -> list[Finding]:
 
 
 # 2026-10-11: docs/reference/INTEROP.md gives each outside implementation's latest run, one row each, so its rows are
-# the outward count a second time. The page's own sentence, its rows, the scoreboard's Wallets summary, the README's
-# badge and the claims manifest's lists must name the same implementations, split the same way: the wallets that ran
+# the outward count a second time. The page's own sentence, its rows, the scoreboard's Wallets summary, the outward
+# badge (on docs/reference/SPEC-COMPLIANCE.md since 2026-12-23), the README's two counts in words and the claims
+# manifest's lists must name the same implementations, split the same way: the wallets that ran
 # unmodified, and the rest. 2026-11-14: the site too. Its "tested against N outside projects" sentences, its tally and
 # the items of its Evidence list must each equal the page's rows (a commit raised the count everywhere else and left
 # the site at the old one, and nothing here read it). 2026-11-17: the owner took the sentence off the page and the
@@ -32539,10 +32564,19 @@ def check_interop_page_matches_the_count(root: pathlib.Path) -> list[Finding]:
     scored = (int(summary.group(1)), int(summary.group(2))) if summary else None
     if scored != split:
         return _fail(name, f"the scoreboard's Wallets summary counts {scored} (wallets, more); {_INTEROP_PAGE} has {split}")
-    badges = [_claim_first_number(label) for label in map(_shields_label, _readme_badges(readme).values())
-              if label and "outside implementation" in label.casefold()]
-    if badges != [len(rows)]:
-        return _fail(name, f"the README's outside-implementations badge says {badges}; {_INTEROP_PAGE} has {len(rows)} rows")
+    def badge_counts(text):
+        return [_claim_first_number(label) for label in map(_shields_label, _readme_badges(text).values())
+                if label and "outside implementation" in label.casefold()]
+
+    badges = badge_counts(_read(root, "docs/reference/SPEC-COMPLIANCE.md"))
+    if badges != [len(rows)] or any(n != len(rows) for n in badge_counts(readme)):
+        return _fail(name, f"the outside-implementations badge says {badges} on docs/reference/SPEC-COMPLIANCE.md and "
+                           f"{badge_counts(readme)} on the README; {_INTEROP_PAGE} has {len(rows)} rows")
+    prose = _claim_text(readme)
+    for words, want in ((r"\b([\w-]+) outside implementations\b", len(rows)), (r"\b([\w-]+) wallets ran unmodified\b", wallets)):
+        counts = [_claim_first_number(n) for n in re.findall(words, prose)]
+        if counts != [want]:
+            return _fail(name, f"the README must say each count once: {words!r} finds {counts} there; {_INTEROP_PAGE} has {want}")
 
     counted = entries.get(_CLAIMS_COUNTED_ID, {}).get("count_of") or []
     terms = [i.get("scoreboard", "") for c in counted for i in (entries.get(c, {}).get("implementations") or [])]

@@ -2,9 +2,8 @@
 
 **Reader:** an engineer or auditor evaluating Polaris. **Job:** explain what
 Polaris is, what it is not, what the layers are, and how to navigate the
-codebase. The README's quickstart and
-[docs/operator/INSTALL.md](operator/INSTALL.md) get a stack running; this
-document explains why each piece looks the way it does.
+codebase. [docs/operator/INSTALL.md](operator/INSTALL.md) gets a stack
+running; this document explains why each piece looks the way it does.
 
 ---
 

@@ -1332,6 +1332,8 @@ def test_table_count_check_fails_on_doc_drift(tmp_path):
     readme = tmp_path / "README.md"
     (tmp_path / "docs" / "reference").mkdir()
     (tmp_path / "docs" / "reference" / "DATA-MODEL.md").write_text("The schema is 2 tables.\n")
+    roadmap = tmp_path / "ROADMAP.md"
+    roadmap.write_text("- A 2-table constraint-enforced schema.\n")
 
     # 1. ARCHITECTURE-OVERVIEW drift -> FAIL.
     arch.write_text("PostgreSQL 16. 27 tables, stored procedures.\n")
@@ -1357,6 +1359,15 @@ def test_table_count_check_fails_on_doc_drift(tmp_path):
                       "... the diagram shows 26 tables in the schema box.\n")
     assert checks.check_table_count_matches_doc(tmp_path)[0].level == "FAIL", \
         "must FAIL when any later table-count instance drifts, not just the first"
+
+    # 5. The README owes no count (2026-12-23); the roadmap does.
+    readme.write_text("An identity token system.\n")
+    assert checks.check_table_count_matches_doc(tmp_path)[0].level == "OK", \
+        "must PASS a README that states no table count"
+    roadmap.write_text("- A constraint-enforced schema.\n")
+    out = checks.check_table_count_matches_doc(tmp_path)[0]
+    assert out.level == "FAIL" and "ROADMAP.md states no" in out.message, \
+        "must FAIL when the roadmap stops stating the table count"
 
 
 def test_local_clock_check_fails_on_utcnow(tmp_path):
@@ -2702,9 +2713,8 @@ def test_claims_manifest_check_discriminates(tmp_path):
               badge("SD-JWT VC", "SD--JWT_VC", "supported"),
               badge("Tested against 3 outside implementations", "tested_against", "3_outside_implementations"),
               "[![CI](https://example.org/ci/badge.svg)](https://example.org/ci)",
-              '<a href="https://example.org/"><img src="docs/assets/nav/site.svg" alt="Project site"></a>',
-              '<a href="#status"><img src="docs/assets/nav/status.svg" alt="Status"></a>',
-              '<img src="docs/assets/rule.svg" alt="">']
+              '<a href="https://example.org/"><img src="docs/assets/site.svg" alt="Project site"></a>',
+              '<img src="docs/assets/plain.svg" alt="">']
     two = "Two wallets ran unmodified: Alpha and Beta."
     one = "One more library took part: the reference library (Kotlin)."
     status = "## Status\n\n**Tested against software nobody here wrote.** %s %s\n\nAn outside wallet project runs the verifier in its CI.\n"
@@ -2750,9 +2760,12 @@ def test_claims_manifest_check_discriminates(tmp_path):
     (tmp_path / "lab").mkdir()
     (tmp_path / "docs" / "reference").mkdir(parents=True)
     manifest = tmp_path / "docs" / "reference" / "claims.json"
+    second = tmp_path / "docs" / "reference" / "SPEC-COMPLIANCE.md"
+    PLAIN = "# Compliance\n\nNo badge here.\n\n## A standard\n\n![Below the first heading](x.svg)\n"
 
-    def run(m=good, rd=None, nn=None):
+    def run(m=good, rd=None, nn=None, sp=PLAIN):
         manifest.write_text(m if isinstance(m, str) else json.dumps(m))
+        second.write_text(sp)
         (tmp_path / "README.md").write_text(readme() if rd is None else rd)
         (tmp_path / "lab" / "EXTERNAL-NOUNS.md").write_text(nouns() if nn is None else nn)
         return checks.check_claims_manifest(tmp_path)[0].level
@@ -2771,7 +2784,9 @@ def test_claims_manifest_check_discriminates(tmp_path):
     assert run(rd=readme(badges + ['![Audited](https://img.shields.io/badge/audited-yes-blue "x")'])) == "FAIL", \
         "must FAIL on an unlinked badge with a title and no manifest entry"
     assert run(rd=readme(badges + ['<a href="#status"><img alt="Audited by NCC" src="docs/assets/audited.svg"></a>'])) == "FAIL", \
-        "must FAIL on an in-page HTML badge that is not a navigation button"
+        "must FAIL on an in-page HTML badge with no manifest entry"
+    assert run(rd=readme(badges + ['<a href="#status"><img src="docs/assets/nav/status.svg" alt="Status"></a>'])) == "FAIL", \
+        "must FAIL on a navigation button too: the exemption left with the buttons"
     assert run(rd=readme(badges + ["![Audited][aud]", "", "[aud]: https://img.shields.io/badge/audited-yes-blue"])) == "FAIL", \
         "must FAIL on a reference-style badge with no manifest entry"
     assert run(rd=readme([b for b in badges if "SD-JWT" not in b])) == "FAIL", \
@@ -2780,6 +2795,19 @@ def test_claims_manifest_check_discriminates(tmp_path):
         "must FAIL on an entry whose badge is commented out, which nobody sees"
     assert run(rd=readme([b.replace("-supported-", "-certified-") for b in badges])) == "FAIL", \
         "must FAIL when a badge's rendered label says more than its entry"
+
+    # The second page the badges stand on is held as the README is, and an entry covers only the pages it names.
+    ci_there = PLAIN.replace("No badge here.", badges[4])
+    assert run(sp=ci_there) == "FAIL", "must FAIL on a badge on SPEC-COMPLIANCE.md whose entry names only the README"
+    assert run(sp=PLAIN.replace("No badge here.", badge("Audited", "audited", "yes"))) == "FAIL", \
+        "must FAIL on a SPEC-COMPLIANCE.md badge with no manifest entry"
+    both = edit(lambda by: by["ci"].update(surfaces=["README.md", "docs/reference/SPEC-COMPLIANCE.md"]))
+    assert run(both, sp=ci_there) == "OK", "must PASS a badge listed on both pages"
+    assert run(both) == "FAIL", "must FAIL when the badge is gone from SPEC-COMPLIANCE.md and still on the README"
+    there = edit(lambda by: by["ci"].update(surfaces=["docs/reference/SPEC-COMPLIANCE.md"]))
+    assert run(there, rd=readme([b for b in badges if "CI" not in b]), sp=ci_there) == "OK", "must PASS a badge that moved"
+    assert run(there, sp=ci_there) == "FAIL", "must FAIL when the badge is back on the README and its entry does not say so"
+    assert run(sp="") == "FAIL", "must FAIL when the badges' page cannot be read"
 
     # Evidence.
     assert run(edit(lambda by: by["status"]["evidence"].append("file:gone.md"))) == "FAIL", \
@@ -2896,7 +2924,7 @@ def test_claims_manifest_check_discriminates(tmp_path):
     (tmp_path / "site" / "index.html").write_text(page(og=tagline.upper() + ".  More."))
     assert run(meta) == "OK", "the claim opens the tag however it is cased or spaced"
     (tmp_path / "site" / "index.html").write_text(page())
-    badge_on_meta = edit(lambda by: by["status"].update(surfaces=["site/index.html#meta:description"]))
+    badge_on_meta = edit(lambda by: by["status"].update(surfaces=["README.md", "site/index.html#meta:description"]))
     run(badge_on_meta)
     assert "must be a statement's surface" in checks.check_claims_manifest(tmp_path)[0].message, \
         "must FAIL, by that rule, when a badge names a meta surface"
@@ -3007,7 +3035,21 @@ def test_claims_manifest_holds_the_certification_sentences_on_the_tree(monkeypat
     assert red(page, mark + r'([^"]*) Verifier profile', r"\1\2 profile"), "the statement's profile is cut"
     assert red(page, mark + r'([^"]*) for SD-JWT VC"', r'\1\2"'), "the statement's credential format is cut"
     tail = r"not\s+an\s+endorsement\s+(?:or\s+an|and\s+not\s+an)\s+independent\s+verification"
-    for path in ("README.md", "polaris_web/templates/landing.html", "TRADEMARKS.md",
+    # The README states the scope and leaves the 3(e) sentence to the other pages (owner, 2026-12-23): each part of its
+    # sentence is held, and so is SPEC-COMPLIANCE.md's, and the mark is never on the page without it.
+    for path, by, profile in (("README.md", " by Egor Khaklin", " Verifier profile"),
+                              ("docs/reference/SPEC-COMPLIANCE.md", " by Egor Khaklin", r"\*\*Verifier\*\* profile")):
+        assert red(path, r"`polaris-oid4vp 1\.0\.0rc7` is OpenID", "`polaris-oid4vp 1.0.0` is OpenID"), path + ": the version changes"
+        assert red(path, r"`polaris-oid4vp 1\.0\.0rc7` is OpenID", "Polaris is OpenID"), path + ": the subject changes"
+        assert red(path, by, ""), path + ": who certified it is dropped"
+        assert red(path, profile, " profile"), path + ": the role is cut"
+        assert red(path, r"\(`sd_jwt_vc`, `direct_post\.jwt`\)", ""), path + ": the format is cut"
+        assert red(path, r"\(`sd_jwt_vc`, `direct_post\.jwt`\)", "(`sd_jwt_vc`, `mso_mdoc`, `direct_post.jwt`)"), \
+            path + ": a format is added"
+    assert red("README.md", r"`polaris-oid4vp 1\.0\.0rc7` is OpenID[^\n]*", ""), "README.md: the mark without its sentence"
+    assert red("README.md", r'<img src="docs/assets/openid-certified-mark-on-white\.png"[^>]*>', ""), \
+        "README.md: the mark gone while its entry stands"
+    for path in ("polaris_web/templates/landing.html", "TRADEMARKS.md",
                  "LICENSES/LicenseRef-OpenID-Certified-Mark.txt", "ROADMAP.md", "docs/INTEGRATION.md",
                  "docs/PRODUCTION-READINESS.md", "docs/reference/SPEC-COMPLIANCE.md", "packages/polaris-oid4vp/README.md",
                  "lab/EXTERNAL-NOUNS.md", "lab/interop/README.md"):
@@ -10427,6 +10469,7 @@ def test_table_count_check_guards_every_document_and_the_migrated_total(tmp_path
         "polaris_sql/01_schema.sql": "CREATE TABLE A (id SERIAL);\nCREATE TABLE B (id SERIAL);\n",
         "polaris_sql/migrations/2026-01-01-001-x.up.sql": "CREATE TABLE IF NOT EXISTS C (id SERIAL);\n",
         "README.md": "a working pre-pilot system: 2 schema tables.\n",
+        "ROADMAP.md": "- A 2-table schema (3 in a migrated deployment).\n",
         "docs/ARCHITECTURE-OVERVIEW.md": "PostgreSQL 16. 2 tables.\nKey tables (3 total, partial list):\n",
         "docs/reference/DATA-MODEL.md": "The schema is **2 tables** (a migrated deployment holds 3 tables).\n",
         "polaris_sql/README.md": "implements **2 tables**\n",
@@ -10476,9 +10519,10 @@ def test_stated_counts_check_measures_the_artifacts(tmp_path):
             "routes": "3 routes", "stored procedures": "1 stored procedure"}
     docs = {rel: "Counts: " + "; ".join(says[k] for k in kinds) + ".\n" if kinds else "No counts here.\n"
             for rel, kinds in checks._STATED_COUNT_DOCS.items()}
-    readme = f"{n_checks} plain `check_*` functions.\n| CI jobs | 2 |\n"
+    roadmap, system_map = f"{n_checks} plain `check_*` functions, 3 routes.\n", "| CI jobs | 2 |\n"
+    docs.update({"ROADMAP.md": roadmap, "docs/reference/SYSTEM-MAP.md": system_map})
     write(dict(docs, **{".github/workflows/ci.yml": ci, "polaris_web/app.py": app,
-                        "polaris_sql/05_procedures.sql": procs, "README.md": readme}))
+                        "polaris_sql/05_procedures.sql": procs}))
     assert level() == "OK", f"must PASS when every count is measured: {checks.check_stated_counts(tmp_path)[0].message}"
 
     # A pinned count reworded past the patterns fails open no more: the map's line in words.
@@ -10505,22 +10549,31 @@ def test_stated_counts_check_measures_the_artifacts(tmp_path):
     assert level("ROADMAP.md states [72] routes") == "FAIL", "must FAIL when the route count drifts"
     write({"ROADMAP.md": docs["ROADMAP.md"]})
 
-    write({"README.md": readme.replace(f"{n_checks} plain", "77 plain")})
-    assert level("README.md states [77] invariant checks") == "FAIL", "must FAIL when the check count drifts"
+    write({"ROADMAP.md": roadmap.replace(f"{n_checks} plain", "77 plain")})
+    assert level("ROADMAP.md states [77] invariant checks") == "FAIL", "must FAIL when the check count drifts"
 
-    write({"README.md": "no numbers here\n"})
-    assert level("README.md no longer states the invariant checks and CI jobs count") == "FAIL", \
-        "must FAIL when the README stops stating the counts"
+    write({"ROADMAP.md": "no numbers here\n"})
+    assert level("ROADMAP.md no longer states the invariant checks and routes count") == "FAIL", \
+        "must FAIL when the roadmap stops stating the counts"
+    write({"ROADMAP.md": roadmap})
+
+    # The README states no count since 2026-12-23. One that returns is refused, wrong or not, until it is pinned.
+    write({"README.md": "| CI jobs | 2 |\n"})
+    assert level("README.md states the CI jobs count but is not pinned to it") == "FAIL"
+    write({"README.md": "77 machine-checked invariants gate every change.\n"})
+    assert level("README.md states [77] invariant checks") == "FAIL"
+    write({"README.md": docs["README.md"]})
+    assert level() == "OK", "fixture: restored, it passes again"
 
     # The CI count comes from the jobs: keys, not from job-shaped words elsewhere in the file.
-    write({"README.md": readme, ".github/workflows/ci.yml": ci + "  deploy:\n    needs: [test, build]\n"})
+    write({".github/workflows/ci.yml": ci + "  deploy:\n    needs: [test, build]\n"})
     assert level() == "FAIL", "must FAIL when a CI job is added and no doc follows"
 
     # Every drifted document is named, so fixing the first does not hide the next.
-    write({".github/workflows/ci.yml": ci, "README.md": readme.replace("| CI jobs | 2 |", "| CI jobs | 3 |"),
+    write({".github/workflows/ci.yml": ci, "ROADMAP.md": roadmap.replace("3 routes", "4 routes"),
            "docs/reference/SYSTEM-MAP.md": "```\n├── .github/workflows/  ← ci.yml (3 jobs)\n```\n"})
     found = checks.check_stated_counts(tmp_path)[0]
-    assert found.level == "FAIL" and "README.md states [3]" in found.message \
+    assert found.level == "FAIL" and "ROADMAP.md states [4]" in found.message \
         and "docs/reference/SYSTEM-MAP.md states [3]" in found.message, \
         f"must name both drifted documents, the system map's diagram included: {found.message}"
 
@@ -11676,8 +11729,24 @@ def test_zk_claim_precise_check_discriminates(tmp_path):
     assert checks.check_zk_claim_precise(tmp_path)[0].level == "FAIL", "must FAIL on the umbrella tagline"
     # the boundary disclaimer is gone
     (tmp_path / "README.md").write_text(
-        "# POLARIS\n\n**A post-quantum, unlinkable-by-default identity system.**\n\nNo boundary stated.\n")
+        "# POLARIS\n\n**A post-quantum, unlinkable-by-default identity system.**\n\nThe default is zero-knowledge.\n")
     assert checks.check_zk_claim_precise(tmp_path)[0].level == "FAIL", "must FAIL without the boundary sentence"
+    # 2026-12-23: the sentence is owed by a README that uses one of the words, in any spelling, and by no other
+    SILENT = ("# POLARIS\n\nA private check shows that your credential is on the active list, without showing which "
+              "one it is. The check stores no credential ID.\n")
+    (tmp_path / "README.md").write_text(SILENT)
+    assert checks.check_zk_claim_precise(tmp_path)[0].level == "OK", "must PASS a README that never uses the word"
+    for word in ("zero knowledge", "Zero-Knowledge", "**zero**-knowledge", "zero\nknowledge", "zero\u2011knowledge",
+                 "zero\u00a0knowledge", "zero&nbsp;knowledge", "zeroknowledge", "ZK", "zk-SNARK", "ZKP"):
+        (tmp_path / "README.md").write_text(SILENT + "\nIt is a %s proof.\n" % word, encoding="utf-8")
+        assert checks.check_zk_claim_precise(tmp_path)[0].level == "FAIL", \
+            "must FAIL on the word %r without the boundary sentence" % word
+    for claim in ("Polaris is an anonymous credential system.", "Built on anonymous-credentials.",
+                  "Polaris gives you selective disclosure.", "Selective-disclosure ID.",
+                  "A holder can selectively disclose a claim."):
+        (tmp_path / "README.md").write_text(SILENT + "\n" + claim + "\n")
+        assert checks.check_zk_claim_precise(tmp_path)[0].level == "FAIL", \
+            "must FAIL on %r without the boundary sentence" % claim
     # 2026-10-24: the positive definition bounds the word as tightly as the disclaimer did
     POSITIVE = ("# POLARIS\n\n**A post-quantum, unlinkable-by-default identity system.**\n\n"
                 "Zero knowledge here means two specific things: a verification that stores no token "
@@ -22931,11 +23000,11 @@ def test_license_pinned_check_discriminates(tmp_path):
                "                           Version 2.0, January 2004\n"
                "   Copyright 2026 Egor Khaklin\n")
     NOTICE = "Polaris\nThis product is licensed under the Apache License, Version 2.0.\n"
-    README = ("[![License](https://img.shields.io/badge/license-Apache--2.0-3b6e48)](LICENSE)\n"
-              "## License\n\n[Apache License 2.0](LICENSE). Copyright 2026 Egor Khaklin.\n")
+    README = "# Polaris\n\n[Apache License 2.0](LICENSE). Copyright 2026 Egor Khaklin.\n"
+    SPEC = "# Compliance\n\n[![License](https://img.shields.io/badge/license-Apache--2.0-3b6e48)](../../LICENSE)\n"
     PKG = '{\n  "name": "polaris-verify",\n  "license": "Apache-2.0"\n}\n'
 
-    def write(license=LICENSE, notice=NOTICE, readme=README, pkg=PKG, extra=None):
+    def write(license=LICENSE, notice=NOTICE, readme=README, spec=SPEC, pkg=PKG, extra=None):
         for f in tmp_path.rglob("*"):
             if f.is_file():
                 f.unlink()
@@ -22943,6 +23012,8 @@ def test_license_pinned_check_discriminates(tmp_path):
         if notice is not None:
             (tmp_path / "NOTICE").write_text(notice)
         (tmp_path / "README.md").write_text(readme)
+        (tmp_path / "docs" / "reference").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "docs" / "reference" / "SPEC-COMPLIANCE.md").write_text(spec)
         (tmp_path / "sdk" / "typescript").mkdir(parents=True, exist_ok=True)
         (tmp_path / "sdk" / "typescript" / "package.json").write_text(pkg)
         if extra is not None:
@@ -22981,9 +23052,15 @@ def test_license_pinned_check_discriminates(tmp_path):
                  '[project]\nname = "polaris"\nlicense = { text = "Apache-2.0" }\n'))
     assert level() == "OK", "a new package that DOES declare the license must pass"
 
-    write(readme=README.replace("license-Apache--2.0", "license-MIT"))
+    write(spec=SPEC.replace("license-Apache--2.0", "license-MIT"))
     assert level("badge") == "FAIL", \
         "must FAIL when the answer most readers actually read disagrees with the file"
+    write(spec="# Compliance\n")
+    assert level("carries no license badge") == "FAIL", "must FAIL when the badge is gone from its page"
+    write(readme=README + SPEC.replace("license-Apache--2.0", "license-MIT"))
+    assert level("badge on README.md") == "FAIL", "must FAIL when a badge back on the README says another license"
+    write(readme=README.replace("Apache License 2.0", "MIT License"))
+    assert level("the README does not name") == "FAIL", "must FAIL when the README names another license"
 
     # Nothing to measure is not a clean tree.
     write(pkg='{\n  "private": true\n}\n')
@@ -24825,8 +24902,9 @@ def test_published_dependency_names_check_discriminates(tmp_path):
 def test_published_algorithms_check_discriminates(tmp_path):
     """A published cryptographic parameter must not drift from the row it restates.
 
-    README.md publishes each algorithm's NIST level, key size, signature size and standard;
+    PQC-POSTURE.md publishes each algorithm's NIST level, key size, signature size and standard;
     CryptographicAlgorithm seeds the same four. Until 2026-09-18 nothing held them together.
+    README.md carried the table until 2026-12-23; a row that returns there is held the same.
     A reader sizes a card applet or an APDU buffer from a published signature size.
     """
     SEED = (
@@ -24843,20 +24921,32 @@ def test_published_algorithms_check_discriminates(tmp_path):
             "| ML-DSA-87 | ML-DSA | x | FIPS 204 | 256 | 2,592 B | 4,627 B | accepted |\n"
             "| SLH-DSA-128s | SLH-DSA | x | FIPS 205 | 128 | 32 B | 7,856 B | registered |\n")
 
-    def write(readme=None, seed=SEED):
+    def write(posture=None, seed=SEED, readme="# Polaris\n"):
         (tmp_path / "polaris_sql").mkdir(parents=True, exist_ok=True)
         (tmp_path / "polaris_sql" / "04_data.sql").write_text(seed)
-        (tmp_path / "README.md").write_text(HEAD + (ROWS if readme is None else readme))
+        (tmp_path / "docs" / "reference").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "docs" / "reference" / "PQC-POSTURE.md").write_text(HEAD + (ROWS if posture is None else posture))
+        (tmp_path / "README.md").write_text(readme)
 
     fn = checks.check_published_algorithm_table_matches_the_seed
     write()
     assert fn(tmp_path)[0].level == "OK", "must PASS when the table restates the seed"
 
-    # THE defect, from the README side: a wrong signature size on the front door.
-    write(readme=ROWS.replace("3,309 B", "2,420 B"))
+    # THE defect, from the page's side: a wrong published signature size.
+    write(posture=ROWS.replace("3,309 B", "2,420 B"))
     out = fn(tmp_path)
     assert out[0].level == "FAIL" and "3,309" in out[0].message, \
-        "must FAIL when README publishes a signature size the seed does not hold"
+        "must FAIL when the page publishes a signature size the seed does not hold"
+
+    # The README owes no table, and one that returns there is held to the seed like the other.
+    write(readme=HEAD + ROWS)
+    assert fn(tmp_path)[0].level == "OK", "must PASS a right table on the README as well"
+    write(readme=HEAD + ROWS.replace("3,309 B", "2,420 B"))
+    out = fn(tmp_path)
+    assert out[0].level == "FAIL" and "README.md says" in out[0].message, \
+        "must FAIL on a wrong row that returns to the README"
+    write(posture="", readme=HEAD + ROWS)
+    assert fn(tmp_path)[0].level == "FAIL", "must FAIL when only the README carries the table"
 
     # And from the seed side: the same drift, introduced in the schema.
     write(seed=SEED.replace("192, 1952, 3309", "192, 1952, 9999"))
@@ -24865,13 +24955,13 @@ def test_published_algorithms_check_discriminates(tmp_path):
         "must FAIL when the seed moves away from what is published"
 
     # A wrong NIST level is a different column and must be caught too.
-    write(readme=ROWS.replace("| 192 |", "| 128 |"))
+    write(posture=ROWS.replace("| 192 |", "| 128 |"))
     assert fn(tmp_path)[0].level == "FAIL", "must FAIL on a wrong security level"
 
-    # An algorithm the schema seeds and the front door omits: a signer nobody can size for.
-    write(readme="".join(ROWS.splitlines(True)[:2]))
+    # An algorithm the schema seeds and the page omits: a signer nobody can size for.
+    write(posture="".join(ROWS.splitlines(True)[:2]))
     out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "front door" in out[0].message, \
+    assert out[0].level == "FAIL" and "published table" in out[0].message, \
         "must FAIL when a seeded algorithm is missing from the published table"
 
     # Anti-vacuity: an unparseable seed must fail rather than find nothing and pass.
@@ -26360,6 +26450,19 @@ def test_overclaims_are_refused_on_the_pages_a_registry_renders(tmp_path):
     assert any(f.level == "FAIL" and "quantum-safe" in f.message for f in out), \
         "a settled-security claim on a packaged page must be refused"
 
+    # 2026-12-23: the README's algorithm table and cryptography paragraph stand on the posture page. The
+    # flat ban follows them; that page may still quote the thesis it corrects.
+    _write_outward(tmp_path)
+    posture = tmp_path / "docs" / "reference" / "PQC-POSTURE.md"
+    posture.write_text('The thesis is a "post-quantum identity system"; the signature is ML-DSA-65.\n')
+    assert checks.check_post_quantum_claims_are_agility(tmp_path)[0].level == "OK", \
+        "must PASS the posture page's own scope sentence"
+    posture.write_text("Two ML-DSA implementations must agree at issuance. It is quantum-safe.\n")
+    out = checks.check_post_quantum_claims_are_agility(tmp_path)
+    assert any(f.level == "FAIL" and "PQC-POSTURE.md" in f.message for f in out), \
+        "a settled-security claim on the posture page must be refused"
+    posture.unlink()
+
     _write_outward(tmp_path, extra_readme="Polaris is coercion-resistant.\n")
     out = checks.check_duress_claims_are_aware(tmp_path)
     assert any(f.level == "FAIL" for f in out), \
@@ -27565,12 +27668,12 @@ def test_edge_tls_state_shared_check_discriminates(tmp_path):
 
 
 def test_interop_page_count_check_discriminates(tmp_path):
-    """The interop page's rows, its sentence, the scoreboard's summary, the README badge, the claims manifest and the
+    """The interop page's rows, its sentence, the scoreboard's summary, the badge, the README's words, the claims manifest and the
     site's count, tally and Evidence list must count and name the same implementations: each one changed, the page
     emptied, or the site saying "projects" in a form the check does not read, must FAIL."""
     files = {rel: (REPO / rel).read_text(encoding="utf-8") for rel in (
         "README.md", "lab/EXTERNAL-NOUNS.md", "docs/reference/claims.json", "docs/reference/INTEROP.md",
-        "site/index.html")}
+        "docs/reference/SPEC-COMPLIANCE.md", "site/index.html")}
 
     def write(**changes):
         for rel, text in files.items():
@@ -27583,9 +27686,10 @@ def test_interop_page_count_check_discriminates(tmp_path):
 
     write()
     assert level() == "OK"
-    page, board, readme, manifest, site = (files[r] for r in (
+    page, board, readme, manifest, spec, site = (files[r] for r in (
         "docs/reference/INTEROP.md", "lab/EXTERNAL-NOUNS.md", "README.md", "docs/reference/claims.json",
-        "site/index.html"))
+        "docs/reference/SPEC-COMPLIANCE.md", "site/index.html"))
+    counted = next(ln for ln in spec.splitlines() if "tested_against-16_outside_implementations" in ln)
     # the ledger item by its link, not its label, which the site may reword
     swiyu_item = next(ln for ln in site.splitlines() if 'href="https://github.com/swiyu-admin-ch/eidch-ios-wallet"' in ln)
     axle_row = next(ln for ln in page.splitlines() if ln.startswith("| Axle "))
@@ -27616,8 +27720,17 @@ def test_interop_page_count_check_discriminates(tmp_path):
         {"lab/EXTERNAL-NOUNS.md": board.replace("| 8 unmodified wallets", "| 9 unmodified wallets", 1)},
         {"lab/EXTERNAL-NOUNS.md": board.replace("and 8 more implementations", "and 9 more implementations", 1)},
         {"lab/EXTERNAL-NOUNS.md": board.replace("| Wallets | 8 unmodified", "| Wallets | eight unmodified", 1)},
-        {"README.md": readme.replace("tested_against-16_outside_implementations", "tested_against-17_outside_implementations")},
-        {"README.md": readme.replace("tested_against-16_outside_implementations", "tested_against-16_outside_wallets")},
+        {"docs/reference/SPEC-COMPLIANCE.md": spec.replace("tested_against-16_outside_implementations", "tested_against-17_outside_implementations")},
+        {"docs/reference/SPEC-COMPLIANCE.md": spec.replace("tested_against-16_outside_implementations", "tested_against-16_outside_wallets")},
+        {"docs/reference/SPEC-COMPLIANCE.md": spec.replace(counted + "\n", "")},
+        {"docs/reference/SPEC-COMPLIANCE.md": ""},
+        {"README.md": readme + "\n" + counted.replace("tested_against-16", "tested_against-17") + "\n"},
+        {"README.md": readme.replace("[16 outside implementations]", "[17 outside implementations]")},
+        {"README.md": readme.replace("[16 outside implementations]", "[many outside implementations]")},
+        {"README.md": readme.replace("[16 outside implementations]", "[outside software]")},
+        {"README.md": readme.replace("eight wallets ran unmodified", "nine wallets ran unmodified")},
+        {"README.md": readme.replace("eight wallets ran unmodified", "wallets ran unmodified")},
+        {"README.md": readme + "\nIt met 17 outside implementations.\n"},
         {"docs/reference/claims.json": manifest.replace('"scoreboard": "Axle"', '"scoreboard": "Axel"')},
         {"docs/reference/claims.json": manifest.replace('"scoreboard": "Multipaz"', '"scoreboard": "OpenWallet Foundation"')},
         {"docs/reference/claims.json": manifest.replace('        "readme-six-wallets",\n        "readme-nine-more"\n',

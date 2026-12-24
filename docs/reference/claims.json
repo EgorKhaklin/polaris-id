@@ -1,25 +1,55 @@
 {
-  "about": "The outward claims this file covers: every image above the first heading of README.md (its badges), and the sentences listed below from the files each names (README.md, the site, site/llms.txt, the scoreboard and the documents stating the OpenID certification). A surface PATH#meta:NAME is the one meta tag of that page named NAME, read alone. For each: where it is published, the evidence behind it and how a stranger reproduces it. Evidence tokens: check:NAME (a check in polaris_checks/checks.py), test:PATH::NAME, drill:PATH, file:PATH, url:https://... (outside evidence, not fetched by the check). A badge's claim is its alt text and its label what the badge image renders. An entry with implementations states their number and names each one, each found by its scoreboard term in the Wallets table of lab/EXTERNAL-NOUNS.md; an entry with count_of states the total of those entries' lists. reproduce is null, with a why, where the claim is a live value an outside service renders or only a link. check_claims_manifest holds this file to the README, the surfaces it names, the evidence it cites and the scoreboard.",
+  "about": "The outward claims this file covers: every image above the first `## ` heading of README.md and of docs/reference/SPEC-COMPLIANCE.md (their badges), and the sentences listed below from the files each names (README.md, docs/reference/INTEROP.md, the site, site/llms.txt, the scoreboard and the documents stating the OpenID certification). A surface PATH#meta:NAME is the one meta tag of that page named NAME, read alone. For each: where it is published, the evidence behind it and how a stranger reproduces it. Evidence tokens: check:NAME (a check in polaris_checks/checks.py), test:PATH::NAME, drill:PATH, file:PATH, url:https://... (outside evidence, not fetched by the check). A badge's claim is its alt text and its label what the badge image renders. An entry with implementations states their number and names each one, each found by its scoreboard term in the Wallets table of lab/EXTERNAL-NOUNS.md; an entry with count_of states the total of those entries' lists. reproduce is null, with a why, where the claim is a live value an outside service renders or only a link. check_claims_manifest holds this file to those two pages, the surfaces it names, the evidence it cites and the scoreboard.",
   "claims": [
     {
       "id": "hero",
       "kind": "badge",
-      "claim": "Polaris ID. Identity token system. The Polaris card",
+      "claim": "Polaris ID. Your ID is stuck in the past. This one isn’t.",
       "surfaces": [
         "README.md"
       ],
       "evidence": [
-        "file:site/og.png"
+        "file:docs/assets/door-9d4af891.svg",
+        "file:docs/assets/door-tall-3a69b3c6.svg",
+        "file:site/index.html"
       ],
       "reproduce": null,
-      "why": "The project's link card as an image: the star mark and the name Polaris ID, the Polaris card reference design and the headline \"Identity token system.\" It states nothing else."
+      "why": "The site's opening line over the Polaris card reference design and the night cathedral, in a wide and a tall cut. It states nothing else."
+    },
+    {
+      "id": "openid-certified-mark",
+      "kind": "badge",
+      "claim": "OpenID Certified",
+      "surfaces": [
+        "README.md"
+      ],
+      "evidence": [
+        "file:docs/assets/openid-certified-mark-on-white.png",
+        "file:docs/reference/SPEC-COMPLIANCE.md",
+        "url:https://openid.net/certification/certified-oid4vp-haip-final/"
+      ],
+      "reproduce": "Open https://openid.net/certification/certified-oid4vp-haip-final/ and find Egor Khaklin, polaris-oid4vp 1.0.0rc7, 24-Sep-2026, under OID4VP-1.0+HAIP-1.0 Verifier, sd_jwt_vc, direct_post.jwt. The mark stands beside the sentence that names them (openid-certified-scoped)."
+    },
+    {
+      "id": "seal",
+      "kind": "badge",
+      "claim": "The Khaklin Technologies owl",
+      "surfaces": [
+        "README.md"
+      ],
+      "evidence": [
+        "file:docs/assets/seal.svg",
+        "file:TRADEMARKS.md"
+      ],
+      "reproduce": null,
+      "why": "The maker's emblem at the foot of the page. It states nothing else."
     },
     {
       "id": "ci",
       "kind": "badge",
       "claim": "CI",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:.github/workflows/ci.yml",
@@ -33,7 +63,7 @@
       "kind": "badge",
       "claim": "Release",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:CHANGELOG.md",
@@ -49,7 +79,7 @@
       "claim": "polaris-oid4vp 1.0.0rc7 is OpenID Certified to the OpenID4VP 1.0 + HAIP 1.0 Verifier profile for SD-JWT VC",
       "label": "OpenID Certified: OpenID4VP 1.0 + HAIP 1.0 verifier",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:docs/reference/SPEC-COMPLIANCE.md",
@@ -63,7 +93,7 @@
       "claim": "Tested against 16 outside implementations",
       "label": "tested against: 16 outside implementations",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:lab/EXTERNAL-NOUNS.md",
@@ -81,7 +111,7 @@
       "kind": "badge",
       "claim": "Wallet canary: outside wallets' newest releases against the published verifier, weekly",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:.github/workflows/wallet-canary.yml",
@@ -96,7 +126,7 @@
       "claim": "License",
       "label": "license: Apache-2.0",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "check:license_is_pinned",
@@ -109,7 +139,7 @@
       "kind": "badge",
       "claim": "OpenSSF Best Practices",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "url:https://www.bestpractices.dev/projects/15004"
@@ -122,7 +152,7 @@
       "kind": "badge",
       "claim": "OpenSSF Baseline",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "url:https://www.bestpractices.dev/projects/15004"
@@ -135,7 +165,7 @@
       "kind": "badge",
       "claim": "OpenSSF Scorecard",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:.github/workflows/scorecard.yml",
@@ -149,7 +179,7 @@
       "kind": "badge",
       "claim": "Archived by Software Heritage",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "url:https://archive.softwareheritage.org/browse/origin/?origin_url=https://github.com/EgorKhaklin/polaris-id"
@@ -164,7 +194,7 @@
       "claim": "OpenID4VP 1.0",
       "label": "OpenID4VP: 1.0",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:docs/reference/SPEC-COMPLIANCE.md",
@@ -180,7 +210,7 @@
       "claim": "HAIP 1.0",
       "label": "HAIP: 1.0",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:docs/reference/SPEC-COMPLIANCE.md",
@@ -195,7 +225,7 @@
       "claim": "SD-JWT: RFC 9901",
       "label": "SD-JWT: RFC 9901",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:docs/reference/SPEC-COMPLIANCE.md",
@@ -216,7 +246,7 @@
       "claim": "SD-JWT VC",
       "label": "SD-JWT VC: supported",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:docs/reference/SPEC-COMPLIANCE.md",
@@ -231,7 +261,7 @@
       "claim": "OpenID4VCI 1.0",
       "label": "OpenID4VCI: 1.0",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:docs/reference/SPEC-COMPLIANCE.md",
@@ -246,7 +276,7 @@
       "claim": "Token Status List",
       "label": "Token Status List: IETF draft",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:docs/reference/SPEC-COMPLIANCE.md",
@@ -261,7 +291,7 @@
       "claim": "ML-DSA-65",
       "label": "ML-DSA-65: FIPS 204",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "check:pqc_second_witness",
@@ -277,7 +307,7 @@
       "claim": "FN-DSA: Falcon-1024",
       "label": "FN-DSA: Falcon-1024 (FIPS 206 in development)",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "file:docs/reference/SPEC-COMPLIANCE.md",
@@ -293,7 +323,7 @@
       "claim": "PyPI",
       "label": "PyPI: polaris-verify",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "url:https://pypi.org/project/polaris-verify/"
@@ -306,7 +336,7 @@
       "claim": "PyPI: polaris-oid4vp",
       "label": "PyPI: polaris-oid4vp",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "url:https://pypi.org/project/polaris-oid4vp/",
@@ -320,7 +350,7 @@
       "kind": "badge",
       "claim": "npm",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "url:https://www.npmjs.com/package/polaris-sdk-ts"
@@ -333,7 +363,7 @@
       "kind": "badge",
       "claim": "npm: polaris-negative-vectors",
       "surfaces": [
-        "README.md"
+        "docs/reference/SPEC-COMPLIANCE.md"
       ],
       "evidence": [
         "url:https://www.npmjs.com/package/polaris-negative-vectors",
@@ -343,40 +373,11 @@
       "why": "The newest release of the negative test vectors as an npm package, which shields.io reads live from the npm registry."
     },
     {
-      "id": "discord",
-      "kind": "badge",
-      "claim": "Discord",
-      "label": "Discord: join the server",
-      "surfaces": [
-        "README.md"
-      ],
-      "evidence": [
-        "url:https://discord.gg/ragewuCKj"
-      ],
-      "reproduce": null,
-      "why": "An invitation link; it claims nothing."
-    },
-    {
-      "id": "project-site",
-      "kind": "badge",
-      "claim": "Project site",
-      "surfaces": [
-        "README.md"
-      ],
-      "evidence": [
-        "file:site/index.html",
-        "file:wrangler.jsonc",
-        "url:https://polaris-id.org/"
-      ],
-      "reproduce": null,
-      "why": "A link to the project site, which is site/ as committed."
-    },
-    {
       "id": "readme-six-wallets",
       "kind": "statement",
       "claim": "Eight wallets ran unmodified: walt.id, Credo, eudi-dev, OID4VCgo, ProtocolSoup, Procivis One Core, the Yivi app (developer mode; built on irmago) and the swiyu Sandbox Wallet.",
       "surfaces": [
-        "README.md"
+        "docs/reference/INTEROP.md"
       ],
       "evidence": [
         "file:lab/EXTERNAL-NOUNS.md",
@@ -423,7 +424,7 @@
       "kind": "statement",
       "claim": "Eight more libraries, services and test tools took part: the European Commission's reference OpenID4VP libraries (Kotlin and Swift) and PID issuer, vck and Multipaz through a wallet built here; Axle's Kotlin OpenID4VP client, driven by a harness written here; and SpruceID's adapter and ERICA through their own wallet harnesses.",
       "surfaces": [
-        "README.md"
+        "docs/reference/INTEROP.md"
       ],
       "evidence": [
         "file:lab/EXTERNAL-NOUNS.md",
@@ -489,7 +490,7 @@
         "file:lab/EXTERNAL-NOUNS.md",
         "file:lab/interop"
       ],
-      "reproduce": "Find each of the eight wallets the README names in the dated rows of the Wallets table of lab/EXTERNAL-NOUNS.md.",
+      "reproduce": "Find each of the eight wallets docs/reference/INTEROP.md names in the dated rows of the Wallets table of lab/EXTERNAL-NOUNS.md.",
       "count_of": [
         "readme-six-wallets"
       ]
@@ -540,7 +541,7 @@
     {
       "id": "openid-certified-scoped",
       "kind": "statement",
-      "claim": "polaris-oid4vp 1.0.0rc7 is OpenID Certified by Egor Khaklin to the OpenID4VP 1.0 + HAIP 1.0 Verifier profile",
+      "claim": "polaris-oid4vp 1.0.0rc7 is OpenID Certified by Egor Khaklin to the OpenID4VP 1.0 + HAIP 1.0 Verifier profile (sd_jwt_vc, direct_post.jwt)",
       "surfaces": [
         "README.md",
         "docs/reference/SPEC-COMPLIANCE.md"
@@ -569,7 +570,6 @@
       "kind": "statement",
       "claim": "a self-certification, not an endorsement or an independent verification.",
       "surfaces": [
-        "README.md",
         "polaris_web/templates/landing.html",
         "TRADEMARKS.md",
         "LICENSES/LicenseRef-OpenID-Certified-Mark.txt",
@@ -730,11 +730,48 @@
         "site/index.html"
       ],
       "evidence": [
-        "file:README.md",
+        "file:docs/reference/PQC-POSTURE.md",
         "check:post_quantum_claims_are_agility",
         "check:algorithm_agility"
       ],
-      "reproduce": "README.md's algorithm table: credentials are signed with ML-DSA-65 (FIPS 204), and two implementations must agree at issuance."
+      "reproduce": "docs/reference/PQC-POSTURE.md's algorithm table: credentials are signed with ML-DSA-65 (FIPS 204), and two implementations must agree at issuance."
+    },
+    {
+      "id": "readme-outside-ci",
+      "kind": "statement",
+      "claim": "an outside project, runs it in its own CI every day.",
+      "surfaces": [
+        "README.md"
+      ],
+      "evidence": [
+        "file:lab/EXTERNAL-NOUNS.md",
+        "url:https://gitlab.com/idfoundry/oid4vcgo/-/blob/main/conformance/README.md"
+      ],
+      "reproduce": "Open the section 'Interop with polaris-oid4vp' of the outside project's conformance/README.md: the walk runs daily, against its newest release. The Use section of lab/EXTERNAL-NOUNS.md, item 1, dates the first run (2026-10-11) and links the newest."
+    },
+    {
+      "id": "readme-sandboxes",
+      "kind": "statement",
+      "claim": "Five national wallet sandboxes",
+      "surfaces": [
+        "README.md"
+      ],
+      "evidence": [
+        "file:lab/EXTERNAL-NOUNS.md"
+      ],
+      "reproduce": "Count the dated rows of the table 'National wallet sandboxes' in lab/EXTERNAL-NOUNS.md: five, one for each authority."
+    },
+    {
+      "id": "readme-sandbox-countries",
+      "kind": "statement",
+      "claim": "have admitted Polaris: Germany, Norway, Taiwan, Denmark and Romania.",
+      "surfaces": [
+        "README.md"
+      ],
+      "evidence": [
+        "file:lab/EXTERNAL-NOUNS.md"
+      ],
+      "reproduce": "Read the five dated rows of the table 'National wallet sandboxes' in lab/EXTERNAL-NOUNS.md: each names the authority, its act toward Polaris and the date."
     },
     {
       "id": "llms-outside-ci",

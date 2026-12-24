@@ -1,8 +1,8 @@
 # lab/crypto-migration: is the agility on the side that needs it?
 
-**The claim under test:** *algorithm agility under an audited migration path*. It replaced
-"post-quantum" on the front door because it is the defensible claim, and it is still a
-claim, so it gets the same treatment as the other two.
+**The claim under test:** *algorithm agility under an audited migration path*, as
+[PRODUCTION-READINESS.md](../../docs/PRODUCTION-READINESS.md#cryptography) states it. It is the
+defensible claim, and it is still a claim, so it gets the same treatment as the other two.
 
 **Result: true issuer-side.** The algorithm is data, a population can be re-signed under a new
 algorithm and that path runs under measurement, and a credential names the algorithm that

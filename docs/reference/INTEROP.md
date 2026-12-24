@@ -6,6 +6,9 @@ had to be refused. Each row in the table is a dated run and links the evidence i
 ProtocolSoup's later run, of its hosted wallet, is beneath the table. A row says what was measured on that date,
 with that version, and nothing larger. As of 2026-11-21.
 
+Eight wallets ran unmodified: walt.id, Credo, eudi-dev, OID4VCgo, ProtocolSoup, Procivis One Core, the Yivi app (developer mode; built on irmago) and the swiyu Sandbox Wallet. Eight more libraries, services and test tools took part: the European Commission's reference OpenID4VP libraries (Kotlin and Swift) and PID issuer, vck and Multipaz through a wallet built here; Axle's Kotlin OpenID4VP client, driven by a harness written here; and SpruceID's adapter and ERICA through their own wallet harnesses.
+Every walk is driven from here; OID4VCgo's own CI also runs its walk.
+
 "Wallet" is software that ran unmodified, configuration only (trust anchors, TLS roots). Where a
 row names a library, a short wallet or harness written here drove it. Every run presented an SD-JWT
 VC over OpenID4VP 1.0 `direct_post.jwt`, ES256, and carried controls that must each be refused,
@@ -91,9 +94,13 @@ Each row is the outside project's own CI, as of 2026-12-10.
 | cre8/eudi-pcaf | since 2026-11-22 | 16 faults made from the negative vectors | passed | the outside party | [their run 45030154195](https://github.com/cre8/rp-conformance/actions/runs/45030154195), [their run 46031235798](https://github.com/cre8/eudi-pcaf/actions/runs/46031235798) |
 | credo-ts | since 2026-11-30 | 30 SD-JWT VC negative vectors | passed on Node 22, 24 and 26 | the outside party | [their run 46395519908](https://github.com/digital-credential-frameworks/credo-ts/actions/runs/46395519908) |
 
+The vectors, for a verifier of your own: [`lab/interop/negative-vectors`](../../lab/interop/negative-vectors/) holds
+SD-JWT VC presentations and mdoc device responses, each with its expected verdict; every refusal cites the clauses or
+named policy it rests on.
+
 ## Weekly canary
 
-[`wallet-canary.yml`](../../.github/workflows/wallet-canary.yml) runs the walk of every implementation in the Measured table but Axle (for the Yivi app, the walk of irmago, the library under it),
+[`wallet-canary.yml`](../../.github/workflows/wallet-canary.yml) runs the walk of every implementation in the Measured table but Axle and the swiyu Sandbox Wallet (for the Yivi app, the walk of irmago, the library under it),
 at the versions it pins (for some also at their newest release), against the newest
 `polaris-oid4vp` on PyPI, with the OpenID Foundation conformance suite.
 Each job installs the package from PyPI, presents, then runs that walk's controls. Its latest
