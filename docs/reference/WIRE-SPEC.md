@@ -405,9 +405,9 @@ Signed fields: format, iss, sub, aud, nonce, context_id, disclosure_level, acr, 
 `sub` is `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`: stable for
 one credential at one relying party, and a different value at another. It is not a person
 identifier. `aud` is the relying party's client id; `nonce` is the value the relying party's
-login started with; `acr` is `polaris:possession` or `polaris:possession+zk` (a ZK membership
-proof was verified and its nonce consumed at authorization); `enrollment` is the holder's
-current enrollment status;
+login started with; `acr` is `polaris:possession` or `polaris:possession+key` (the holder's
+registered key signed this login, section 3.21), and no other value is issued; `enrollment` is
+the holder's current enrollment status;
 `auth_time` the instant of the possession proof; `iat`/`exp` the token's validity window. A
 relying party MUST confirm the signature, MUST require `aud` to equal its own client id and
 `nonce` to equal the one it issued, MUST require `iat <= now < exp`, and decides issuer trust
@@ -460,11 +460,12 @@ It is short-lived and window-bounded like a status assertion, and an `active` on
 than 00:00Z after the credential's last valid day. The holder's private key never reaches the
 issuer.
 
-The FIRST binding, and the first after a revocation, is obtained by POSSESSION of the
-credential: trust on first use. Possession is also what every relying party that took a
-full presentation of it has seen, so it binds a key only while none is live, and a credential
-presented before its holder binds a key can be bound by whoever saw it. From then on the
-binding changes only by the bound key.
+The FIRST binding, and the first after a revocation, takes a one-time registration code its
+holder was handed in person (`polaris-holder-registration/1`, section 3.21). Possession of the
+credential binds nothing: every relying party that took a full presentation has seen it. From
+then on the binding changes only by the bound key. A key bound without a code stays bound
+until it is changed or a registration with a code replaces it; the binding artifact is the same
+for both.
 
 `polaris-holder-key-change/1` is signed by the live HOLDER key and sent only to the issuer.
 Signed fields: format, token_value, event, holder_public_key_hex, holder_algorithm, issued_at, algorithm
@@ -691,6 +692,46 @@ for the issuer, and SHOULD read the status. The status list at `uri` is a Token 
 2^20 slots, bits running from the least significant end of each byte. A slot is 0 only while the
 copy that holds it is recorded, its credential is ACTIVE and its window is open. Every other slot,
 assigned or not, is 1, so a copy the record does not hold reads as revoked.
+
+### 3.21 `polaris-holder-registration/1` and `polaris-login-proof/1` (from the holder's device to the issuer)
+
+Two statements the holder's device makes and only the issuing authority reads. No relying party
+sees either: what it verifies is the holder binding (3.15) or the ID token (3.13) that results.
+
+`polaris-holder-registration/1` binds a first holder key. It carries no signature: it is
+authenticated with HMAC-SHA256 under a key derived from the one-time registration code.
+Statement fields: format, token_value, holder_public_key_hex, holder_algorithm, leaves
+
+- `leaves` is reserved. It MUST be the empty object `{}`, and an issuer MUST refuse any other
+  value.
+- The code is 27 characters of `0123456789ABCDEFGHJKMNPQRSTVWXYZ`: 26 carry 128 random bits,
+  most significant first, and the last is a Luhn check character modulo 32: from the 26th
+  character back to the first, every second value starting with the 26th is doubled, a doubled
+  value v counts as `v div 32 + v mod 32`, and the check character makes the sum of all 27 a
+  multiple of 32. A reader takes a code without regard to case, spaces and hyphens, and reads
+  `O` as `0` and `I` or `L` as `1`.
+- The MAC key is `SHA-256("polaris-registration-code/1|" || code)`, over the 27 characters in
+  that normal form.
+- The MAC is HMAC-SHA256 (RFC 2104) under that key over the exact UTF-8 bytes of the statement
+  text sent. The issuer MUST check it over the text as received, not over a text it rebuilt, and
+  MUST refuse a statement that names a field twice, names another field, or leaves one out.
+
+The device sends `{statement, mac_hex}`, with `statement` the text itself. It MUST NOT send the
+code. A code registers one key; the issuer MUST answer a wrong, used, replaced or expired code
+and a missing one alike.
+
+`polaris-login-proof/1` is signed by the HOLDER key and steps ONE login up.
+Signed fields: format, token_value, client_id, context_id, nonce, code_challenge, issued_at, algorithm
+
+The statement and digest are those of section 2.1. `client_id`, `nonce` and `code_challenge` are
+the relying party's, as in the authorize request; `algorithm` is the holder key's. The device
+sends `login_proof {issued_at, signature_hex}` with the request, and the issuer MUST rebuild the
+statement from the request it is answering, MUST verify it under the credential's live holder
+key, MUST refuse one whose `issued_at` is more than 300 seconds from its clock, and MUST accept
+only a key registered with a code, or rotated from one that was. A holder's device SHOULD show
+the `client_id` it signs for before it signs. A `polaris-holder-proof/1` (3.15) is not a login
+proof: it is another statement, over other fields. Like that proof, this one does not cover the
+presented code, so a login under duress carries the same proof an ordinary one does.
 
 ## 4. The federation trust decision
 

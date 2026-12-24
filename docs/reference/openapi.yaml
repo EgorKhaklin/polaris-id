@@ -173,9 +173,10 @@ paths:
       operationId: changeHolderKey
       summary: Bind, rotate, or revoke the holder's own device key for a credential.
       description: |
-        Possession-authenticated. The holder's PRIVATE key is never sent. Possession alone makes
-        the first binding and the first binding after a revocation; `rotated` and `revoked`
-        additionally carry `change_proof`, the live key's signature over
+        Every call presents the credential; the holder's PRIVATE key is never sent. Possession
+        changes nothing by itself. `bound` also carries `registration`, made on the device with the
+        one-time code its holder was handed in person (WIRE-SPEC 3.21); the code is never sent.
+        `rotated` and `revoked` carry `change_proof`, the live key's signature over
         `polaris-holder-key-change/1` (WIRE-SPEC 3.15) made within 300 seconds. The register is
         append-only: a binding is never rewritten.
       requestBody:
@@ -190,8 +191,9 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/HolderBinding" }
         "400": { description: "`not_verifiable`: the presented credential is not genuine; `invalid_request`; or `unsupported_format_version`." }
-        "401": { description: "`change_proof_required`, `stale`, or `invalid_change_proof`." }
-        "409": { description: "`not_active`, `holder_key_bound`, or `no_holder_key`." }
+        "401": { description: "`registration_code_required`, `change_proof_required`, `stale`, or `invalid_change_proof`." }
+        "403": { description: "`registration_refused`: the registration code does not count, whatever the reason." }
+        "409": { description: "`not_active`, or `no_holder_key`." }
         "429": { description: Rate limited. }
   /api/v1/holder-binding:
     post:
@@ -389,10 +391,12 @@ paths:
         Possession-authenticated; no session (P8.4). The relying party must hold the `authenticate`
         scope. The credential must be ACTIVE and permitted in `context_id`; a wrong/unknown credential
         is the uniform not_verifiable; a duress code is served identically and recorded silently. The
-        relying party's registered policy binds (require_zk, required_enrollment, required_context_id);
-        a request may only add a requirement. The rate limiter's counters live in Redis memory until
-        61 seconds after the last request each counts. The code is encrypted, opaque, stateless,
-        PKCE-bound, and lives 60 seconds.
+        relying party's registered policy binds (require_holder_key, required_enrollment,
+        required_context_id); a request may only add a requirement. The step-up is `login_proof`, the
+        signature of the holder's registered key over this one login (`polaris-login-proof/1`,
+        WIRE-SPEC 3.21). `zk` and `require_zk` are refused with 400. The rate limiter's counters live
+        in Redis memory until 61 seconds after the last request each counts. The code is encrypted,
+        opaque, stateless, PKCE-bound, and lives 60 seconds.
       requestBody:
         required: true
         content:
@@ -1189,13 +1193,20 @@ components:
         digest_construction: { type: string }
     HolderKeyRequest:
       type: object
-      required: [token_value, signature_hex, holder_public_key_hex]
+      required: [token_value, signature_hex]
       properties:
         token_value: { type: string }
         signature_hex: { type: string, pattern: "^[0-9a-f]+$" }
         format: { type: string, const: polaris-authenticity-pack/1, description: Optional; as in PossessionProof. }
-        holder_public_key_hex: { type: string }
-        holder_algorithm: { type: [string, "null"] }
+        registration:
+          type: [object, "null"]
+          description: Required for bound, which names its key here and nowhere else. See WIRE-SPEC 3.21.
+          required: [statement, mac_hex]
+          properties:
+            statement: { type: string, description: The exact text of a polaris-holder-registration/1 statement with empty leaves. }
+            mac_hex: { type: string, pattern: "^[0-9a-f]{64}$", description: HMAC-SHA256 over the statement's bytes under the key derived from the registration code. }
+        holder_public_key_hex: { type: [string, "null"], description: The new key of a rotation. }
+        holder_algorithm: { type: [string, "null"], description: The new key's algorithm in a rotation. }
         event:
           type: string
           enum: [bound, rotated, revoked]
@@ -1344,21 +1355,22 @@ components:
         signature_hex: { type: string, pattern: "^[0-9a-f]+$" }
         format: { type: string, const: polaris-authenticity-pack/1, description: Optional; as in PossessionProof. }
         presented_code: { type: [string, "null"] }
-        require_zk: { type: [boolean, "null"] }
+        require_holder_key: { type: [boolean, "null"] }
         required_enrollment: { type: [string, "null"], enum: [PENDING_ENROLLMENT, ENROLLED, EXEMPT, null] }
-        zk:
+        login_proof:
           type: [object, "null"]
+          description: The step-up. The holder's registered key's signature over polaris-login-proof/1 for this request, within 300s.
+          required: [issued_at, signature_hex]
           properties:
-            epoch_id: { type: integer }
-            nonce: { type: string }
-            proof_bundle: { type: object, additionalProperties: true }
+            issued_at: { type: string, format: date-time }
+            signature_hex: { type: string, pattern: "^[0-9a-f]+$" }
     AuthCodeResponse:
       type: object
       required: [code, expires_in, acr]
       properties:
         code: { type: string, description: Encrypted, opaque, stateless, PKCE-bound, 60s. }
         expires_in: { type: integer, example: 60 }
-        acr: { type: string }
+        acr: { type: string, enum: ["polaris:possession", "polaris:possession+key"] }
     IdTokenResponse:
       type: object
       required: [id_token, token_type, expires_in]

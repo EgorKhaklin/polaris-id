@@ -2371,8 +2371,8 @@ def _db_now():
 
 def _zk_verify_and_consume(epoch_id, context_id, nonce, proof_bundle):
     """Verify a ZK membership proof against a published epoch and consume its nonce (R2
-    anti-replay). Returns (verified, reason, http_status). Shared by /api/zk/verify and the
-    auth broker's step-up (P8.4)."""
+    anti-replay). Returns (verified, reason, http_status). /api/zk/verify is its one caller
+    (transparency_routes.py)."""
     epoch = query("""
         SELECT merkle_root, valid_until, committed_count,
                COALESCE(NULLIF(polaris_database_setting('polaris.min_epoch_anonymity_set'), ''),

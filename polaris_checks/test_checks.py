@@ -1698,8 +1698,13 @@ def test_holder_key_binding_check_discriminates(tmp_path):
         'polaris_sql/01_schema.sql': "CREATE TABLE HolderKeyEvent (id SERIAL);\nCREATE VIEW HolderKeyCurrent AS SELECT 1;\n",
         'polaris_sql/06_triggers.sql': "CREATE TRIGGER trg_holder_key_append_only BEFORE UPDATE OR DELETE ON HolderKeyEvent;\n",
         'polaris_sql/09_grants.sql': "REVOKE UPDATE ON 'holderkeyevent' FROM polaris_app;\n",
+        'polaris_sql/05_procedures.sql': (
+            "CREATE OR REPLACE FUNCTION uc_register_holder(p TEXT, m BYTEA) RETURNS INTEGER AS $$ BEGIN END$$;\n"
+            "CREATE OR REPLACE FUNCTION uc_record_holder_key_event(p_event TEXT) RETURNS BIGINT AS $$\nBEGIN\n"
+            "    IF p_event = 'bound' THEN\n        RAISE EXCEPTION 'with a code';\n    END IF;\nEND$$;\n"),
         'polaris_web/app.py': ("def _holder_binding_statement(b):\n    pass\n" + (proof_stmt % "statement")
-                               + "def api_v1_holder_key_bind():\n    _possession_authenticated(t, s)\n"),
+                               + "def api_v1_holder_key_bind():\n    _possession_authenticated(t, s)\n"
+                               + "    query('SELECT uc_register_holder(%s, %s)')\n    error = 'registration_code_required'\n"),
         'packages/polaris-verify/polaris_verify_cli/verifier.py': ((proof_stmt % "canonical")
                                       + "def verify_holder_binding(b):\n    pass\ndef verify_holder_proof(p):\n    pass\n"
                                       + "require_holder_proof = False\nverifier_nonce = None\n"),
@@ -1726,6 +1731,13 @@ def test_holder_key_binding_check_discriminates(tmp_path):
     # 2. binding stops being proved by possession of the credential
     write({"polaris_web/app.py": good["polaris_web/app.py"].replace("_possession_authenticated", "session_user")})
     assert checks.check_holder_key_binding(tmp_path)[0].level == "FAIL", "must FAIL without the possession proof"
+    # 2b. 2026-12-23: a first key bound by possession alone, in the route or in the procedure
+    write({"polaris_web/app.py": good["polaris_web/app.py"].replace("uc_register_holder(", "uc_record_holder_key_event(")})
+    assert checks.check_holder_key_binding(tmp_path)[0].level == "FAIL", "must FAIL if the route binds without a code"
+    write({"polaris_sql/05_procedures.sql": good["polaris_sql/05_procedures.sql"].replace(
+        "        RAISE EXCEPTION 'with a code';\n", "        -- RAISE EXCEPTION 'with a code';\n        NULL;\n")})
+    assert checks.check_holder_key_binding(tmp_path)[0].level == "FAIL", "must FAIL if the event routine binds a first key"
+    write()
     # 3. the proof stops being bound to the verifier's nonce -- a captured proof replays
     write({"packages/polaris-verify/polaris_verify_cli/verifier.py": good["packages/polaris-verify/polaris_verify_cli/verifier.py"].replace("verifier_nonce", "whenever")})
     assert checks.check_holder_key_binding(tmp_path)[0].level == "FAIL", "must FAIL without the nonce binding"
@@ -1745,6 +1757,73 @@ def test_holder_key_binding_check_discriminates(tmp_path):
     c["cases"] = [x for x in c["cases"] if x["expect"]["proved"] is not False]
     write({"conformance/cases.json": _json.dumps(c)})
     assert checks.check_holder_key_binding(tmp_path)[0].level == "FAIL", "must FAIL without the failure cases"
+
+
+def test_registration_codes_are_the_registrars_check_discriminates(tmp_path):
+    """2026-12-23. The real files pass; each way the application could come to make or read a
+    registration code, or be handed the login that does, fails."""
+    import shutil
+    shutil.copytree(REPO / "polaris_sql", tmp_path / "polaris_sql")
+    shutil.copytree(REPO / "deploy/helm/polaris/templates", tmp_path / "deploy/helm/polaris/templates")
+    (tmp_path / "polaris_web").mkdir()
+    for p in [*(REPO / "polaris_web").glob("docker-compose*.yml"), *(REPO / "polaris_web").glob("*.py"),
+              REPO / "polaris_web/docker-init.sh"]:
+        shutil.copy(p, tmp_path / "polaris_web" / p.name)
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(REPO / "scripts/polaris-rotate-secret.sh", tmp_path / "scripts")
+
+    def result():
+        return checks.check_registration_codes_are_the_registrars(tmp_path)[0]
+    assert result().level == "OK", result().message
+    GRANTS, MIGRATION = "polaris_sql/09_grants.sql", checks._REGISTRATION_MIGRATION
+    PROCEDURES, ROTATE = "polaris_sql/05_procedures.sql", "scripts/polaris-rotate-secret.sh"
+    COMPOSE = "polaris_web/docker-compose.prod.yml"
+    code_revoke = "REVOKE ALL ON FUNCTION uc_create_registration_code(TEXT, BYTEA, INTEGER) FROM PUBLIC, polaris_app;"
+    table_revoke = "REVOKE ALL ON HolderRegistrationCode, HolderRegistrationCodeStatus FROM PUBLIC, polaris_app;"
+    column = "GRANT SELECT (code_id, token_id, created_at,"
+    unsampled = "ALTER TABLE HolderRegistrationCode ALTER COLUMN mac_key SET STATISTICS 0;"
+    for rel, old, new, why in (
+            (GRANTS, code_revoke, "-- " + code_revoke, "the application keeps EXECUTE on the routine that makes codes"),
+            (MIGRATION, code_revoke, "", "an upgraded database keeps that EXECUTE"),
+            (GRANTS, table_revoke, "", "the application keeps the table"),
+            (MIGRATION, table_revoke, "", "an upgraded database's application keeps the table"),
+            (GRANTS, column, "GRANT SELECT (mac_key, code_id, token_id, created_at,", "the application reads a code's key"),
+            (GRANTS, "GRANT USAGE ON SCHEMA public TO polaris_registrar;",
+             "GRANT USAGE ON SCHEMA public TO polaris_registrar;\nGRANT SELECT ON IdentityToken TO polaris_registrar;",
+             "the registrar reads a table"),
+            (GRANTS, "('log_min_error_statement', 'panic')", "('log_min_error_statement', 'error')",
+             "a refused statement of the registrar's is logged with its key"),
+            (GRANTS, "('debug_print_plan', 'off')", "('debug_print_plan', 'on')", "a printed plan of the registrar's holds the key"),
+            (PROCEDURES, "SET debug_print_plan = off\n", "", "the routine the application runs may print its plans"),
+            (MIGRATION, "SET debug_print_rewritten = off\n", "", "an upgraded database's routine may print its queries"),
+            (PROCEDURES, "OR NOT v_mac_holds", "OR sha256(polaris_hmac_sha256(v_code.mac_key, convert_to(p_statement, 'UTF8'))) "
+             "IS DISTINCT FROM sha256(p_mac)", "the key is compared inside a planned condition"),
+            (MIGRATION, "OR NOT v_mac_holds", "OR v_code.mac_key IS NULL", "an upgraded database's plans hold the key"),
+            (ROTATE, "'%s' LOGIN;\\n\" \"${VERIFIER}\"", "'%s' LOGIN;\\n\" \"${NEW_VALUE}\"", "a rotation puts the password in the statement"),
+            (ROTATE, "| scram_verifier)", "| cat)", "a rotation's verifier is the password itself"),
+            ("polaris_sql/01_schema.sql", "CONSTRAINT chk_registration_code_key_erased", "CONSTRAINT chk_other",
+             "a used code keeps its key"),
+            ("polaris_sql/01_schema.sql", unsampled, "-- " + unsampled, "the planner keeps a sample of the keys"),
+            ("polaris_sql/01_schema.sql", unsampled, unsampled.replace("0;", "1;"), "the planner keeps a small sample of the keys"),
+            (MIGRATION, unsampled, "", "an upgraded database's planner keeps a sample of the keys"),
+            ("polaris_web/rp_api.py", "import ", "X = 'uc_create_registration_code'\nimport ", "the application calls the routine"),
+            (COMPOSE, "      - polaris_secret_key\n", "      - polaris_secret_key\n      - polaris_registrar_password\n",
+             "the application's container mounts the secret"),
+            (COMPOSE, "      POLARIS_SECRET_KEY_FILE:", "      REGISTRAR_LOGIN: polaris_registrar\n      POLARIS_SECRET_KEY_FILE:",
+             "the application's container is told of the login"),
+            ("deploy/helm/polaris/templates/app.yaml", "polaris_redis_password, path: polaris_redis_password}",
+             "polaris_redis_password, path: polaris_redis_password}\n                    - {key: polaris_registrar_password, path: p}",
+             "the application's pod mounts the secret"),
+            ("deploy/helm/polaris/templates/postgres.yaml", "polaris_registrar_password", "x", "the database's pod does not get it"),
+            ("polaris_web/docker-init.sh", "WITH LOGIN PASSWORD '%s';\\n\" \\\n", "WITH LOGIN PASSWORD '$REGISTRAR_PASSWORD';\\n\" \\\n",
+             "the init puts the password itself in the statement")):
+        path = tmp_path / rel
+        good = path.read_text()
+        assert old in good, f"the fixture drifted: {old!r} is no longer in {rel}"
+        path.write_text(good.replace(old, new) if rel.endswith("postgres.yaml") else good.replace(old, new, 1))
+        assert result().level == "FAIL", "must FAIL when " + why
+        path.write_text(good)
+    assert result().level == "OK", result().message
 
 
 def test_attestation_signed_check_discriminates(tmp_path):
@@ -13888,13 +13967,20 @@ def test_auth_broker_check_discriminates(tmp_path):
         "@app.route('/api/v1/auth/authorize', methods=['POST'])\n"
         "def api_v1_auth_authorize():\n"
         "    rp_auth.SCOPE_AUTHENTICATE; row = _possession_authenticated(token_value, presented)\n"
-        "    _check_and_record_duress(row['token_id'], c, a, code); _zk_verify_and_consume(1, 2, 3, b)\n"
+        "    _check_and_record_duress(row['token_id'], c, a, code); _login_proof_holds(1, 2, 3)\n"
         "    code = {'sub': _pairwise_subject(token_value, rp['client_id'])}\n"
         "@app.route('/api/v1/auth/token', methods=['POST'])\n"
         "def api_v1_auth_token():\n"
         "    _pkce_challenge(verifier); query('INSERT INTO AuthCodeConsumed (code_hash) VALUES (%s)')\n"
         "    _id_token_statement(tok)  polaris-id-token/1\n"
+        "_AUTH_ACR_HOLDER_KEY = 'polaris:possession+key'\n"
+        "query('SELECT 1 FROM holder_key_by_code(%s)')\n"
     )
+    PROOF = ("def %s(body):\n    s = {k: body.get(k) for k in\n"
+             "         ('format', 'token_value', 'client_id', 'context_id', 'nonce', 'code_challenge',\n"
+             "          'issued_at', 'algorithm')}\n")
+    APP += PROOF % "_login_proof_statement"
+    WALLET = "def cmd_login(args): pass\n" + PROOF % "_login_proof_canonical"
     good = {
         'polaris_web/app.py': APP,
         'polaris_sql/01_schema.sql': "CREATE TABLE AuthCodeConsumed (\n    code_hash CHAR(64) PRIMARY KEY,\n    consumed_at TIMESTAMP\n);\n",
@@ -13913,7 +13999,7 @@ def test_auth_broker_check_discriminates(tmp_path):
         '.github/workflows/ci.yml': '      - run: python scripts/polaris-auth-broker-drill.py\n',
         'scripts/polaris-federation-instances-drill.py': "'/api/v1/auth/authorize'; '/api/v1/auth/token'; 'code_verifier'; 'invalid_grant'\n",
         'polaris_web/test_app.py': "class AuthBrokerTests(PolarisTestCase):\n    def t(self): DuressEvent\n",
-        'scripts/polaris-wallet.py': "def cmd_login(args): pass\n",
+        'scripts/polaris-wallet.py': WALLET,
     }
 
     def write(overrides=None):
@@ -13924,6 +14010,19 @@ def test_auth_broker_check_discriminates(tmp_path):
 
     write()
     assert checks.check_auth_broker(tmp_path)[0].level == "OK", "must PASS on the full fixture"
+    # 2026-12-23: the step-up is the holder's own act for this one login.
+    for old, new, why in (("_login_proof_holds(", "_zk_verify_and_consume(", "a membership proof steps a login up"),
+                          ("holder_key_by_code(", "HolderKeyCurrent(", "a key no code registered steps a login up"),
+                          ("'polaris:possession+key'\n", "'polaris:possession+key'\nx = 'polaris:possession+zk'\n",
+                           "the old acr is minted"),
+                          ("'client_id', 'context_id'", "'context_id'", "the proof does not name the relying party"),
+                          ("'issued_at', 'algorithm'", "'issued_at', 'presented_code', 'algorithm'",
+                           "the proof covers the presented code")):
+        assert old in APP, old
+        write({'polaris_web/app.py': APP.replace(old, new)})
+        assert checks.check_auth_broker(tmp_path)[0].level == "FAIL", "must FAIL if " + why
+    write({'scripts/polaris-wallet.py': WALLET.replace("'nonce', ", "")})
+    assert checks.check_auth_broker(tmp_path)[0].level == "FAIL", "must FAIL if the wallet signs another statement"
     # v9.353 (P9.4): the subject must be derived PER RELYING PARTY. The raw token value is
     # the obvious break; the subtler one is a global hash, which looks like a hash and is
     # still one identifier handed to everybody.
@@ -15525,9 +15624,9 @@ def test_broker_policy_bound_check_discriminates(tmp_path):
            "    if not query(\"SELECT 1 FROM TokenPermission WHERE token_id = %s AND context_id = %s\", (t, c)):\n"
            "        return jsonify(error='forbidden'), 403\n"
            "    for required in (rp['required_enrollment'], asked_enrollment):\n        pass\n"
-           "    if rp['require_zk'] or asked_zk:\n        pass\n")
+           "    if rp['require_holder_key'] or asked_key or login_proof is not None:\n        pass\n")
     good = {
-        'polaris_sql/01_schema.sql': "    require_zk          BOOLEAN      NOT NULL DEFAULT FALSE,\n    required_enrollment VARCHAR(20)\n"
+        'polaris_sql/01_schema.sql': "    require_holder_key  BOOLEAN      NOT NULL DEFAULT FALSE,\n    required_enrollment VARCHAR(20)\n"
                                      "        CONSTRAINT chk_rp_required_enrollment CHECK (required_enrollment IS NULL OR required_enrollment IN ('PENDING_ENROLLMENT', 'ENROLLED', 'EXEMPT')),\n"
                                      "    required_context_id INTEGER      REFERENCES VerificationContext(context_id)\n",
         'polaris_sql/migrations/2026-09-09-006-relying-party-policy.up.sql': "ALTER TABLE RelyingParty ADD COLUMN IF NOT EXISTS require_zk BOOLEAN;\n",
@@ -15538,7 +15637,7 @@ def test_broker_policy_bound_check_discriminates(tmp_path):
         'polaris_cli/polaris.py': "sub.add_parser('rp-policy')\n",
         'docs/design/auth-broker.md': "the registered policy binds\n",
         'docs/reference/API.md': "403 policy_violation\n",
-        'docs/reference/DATA-MODEL.md': "require_zk, required_enrollment, required_context_id\n",
+        'docs/reference/DATA-MODEL.md': "require_holder_key, required_enrollment, required_context_id\n",
     }
     def write(overrides=None):
         files = dict(good); files.update(overrides or {})
@@ -15548,7 +15647,7 @@ def test_broker_policy_bound_check_discriminates(tmp_path):
     write()
     first = checks.check_broker_policy_bound(tmp_path)[0]
     assert first.level == "OK", "must PASS on the full fixture: " + first.message
-    write({'polaris_web/app.py': APP.replace("rp['require_zk'] or asked_zk", "asked_zk")})
+    write({'polaris_web/app.py': APP.replace("rp['require_holder_key'] or asked_key", "asked_key")})
     assert checks.check_broker_policy_bound(tmp_path)[0].level == "FAIL", "must FAIL if the holder request alone decides the step-up"
     # 2026-09-30: the registered status shadowed the requested one, with the loop line still present.
     write({'polaris_web/app.py': APP + "    required = rp['required_enrollment'] or body.get('required_enrollment')\n"})
@@ -15766,6 +15865,7 @@ def test_db_secret_rotation_changes_both_or_neither_check_discriminates(tmp_path
         "case \"${SECRET}\" in\n    polaris_db_password|polaris_db_root_password)\n"
         "        if [[ \"${RUNNING}\" != 1 ]]; then\n            exit 1\n        fi\n"
         "        psql -c \"ALTER USER polaris_app WITH PASSWORD 'x';\"\n"
+        "        psql -c \"ALTER USER polaris_registrar WITH PASSWORD 'x' LOGIN;\"\n"
         "        psql -c \"ALTER USER postgres WITH PASSWORD 'x';\"\n        ;;\nesac\n"
         "mv \"${TARGET}.new\" \"${TARGET}\"\n"
     )
@@ -15790,6 +15890,8 @@ def test_db_secret_rotation_changes_both_or_neither_check_discriminates(tmp_path
     assert level(GOOD.replace("# x\n", "") .replace("ALTER USER postgres", "-- ALTER USER postgres")
                  .replace("        psql -c \"-- ALTER", "        # psql -c \"-- ALTER")) == "FAIL", \
         "must FAIL when the root password is no longer altered"
+    assert level(GOOD.replace("ALTER USER polaris_registrar", "ALTER USER nobody")) == "FAIL", \
+        "must FAIL when the registrar's password is no longer altered"
 
 
 def test_stranger_pages_fetch_files_that_exist_check_discriminates(tmp_path):
@@ -21439,7 +21541,7 @@ def test_relying_party_decisions_check_discriminates(tmp_path):
     """A policy column the writer or the weakening rule does not know about must fail."""
     COLUMNS = ("rp_id", "client_id", "client_secret_hash", "org_name", "scope", "enabled",
                "created_at", "last_used_at", "rate_limit_per_min", "require_zk",
-               "required_enrollment", "required_context_id")
+               "required_enrollment", "required_context_id", "require_holder_key")
     DECISIONS = [c for c in COLUMNS if c not in checks._RP_BOOKKEEPING]
 
     SCHEMA = ("CREATE TABLE RelyingParty (\n"
@@ -21478,7 +21580,10 @@ def test_relying_party_decisions_check_discriminates(tmp_path):
     TRIG = ("DROP TRIGGER IF EXISTS trg_relying_party_audited ON RelyingParty;\n"
             "CREATE TRIGGER trg_relying_party_audited\n"
             "    AFTER INSERT OR UPDATE ON RelyingParty\n"
-            "    FOR EACH ROW EXECUTE FUNCTION record_relying_party_change();\n")
+            "    FOR EACH ROW EXECUTE FUNCTION record_relying_party_change();\n"
+            "CREATE TRIGGER trg_relying_party_step_up_mirror\n"
+            "    BEFORE INSERT OR UPDATE OF require_zk, require_holder_key ON RelyingParty\n"
+            "    FOR EACH ROW EXECUTE FUNCTION mirror_relying_party_step_up();\n")
 
     TESTS = "class TestRelyingPartyDecisionsAreRecorded:\n    pass\n"
 
@@ -21506,6 +21611,11 @@ def test_relying_party_decisions_check_discriminates(tmp_path):
 
     write()
     assert level() == "OK", "must PASS on the good fixture"
+
+    # Nothing keeps require_zk equal to the column the writer records.
+    write(triggers=PRED + WRITER + TRIG.replace("CREATE TRIGGER trg_relying_party_step_up_mirror",
+                                                "-- CREATE TRIGGER trg_relying_party_step_up_mirror"))
+    assert level("recorded nowhere") == "FAIL", "must FAIL when nothing mirrors require_zk"
 
     # A new policy column the writer never looks at: it would change silently.
     extra = SCHEMA.replace("    client_secret_hash VARCHAR(40),\n",

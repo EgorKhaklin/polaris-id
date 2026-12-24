@@ -27,7 +27,8 @@ GRANT = ("GRANT SET ON PARAMETER polaris.min_epoch_anonymity_set, polaris.defaul
          "polaris.default_window_days TO \"polaris_owner\";")
 
 # psql: the version query answers STUB_VERSION; the facts query answers STUB_FACTS, in the
-# script's column order: super|owns|createrole|app_exists|app_admin|tables|can_set|reader_exists|reader_ok|others_create.
+# script's column order: super|owns|createrole|app_exists|app_admin|tables|can_set|reader_exists|reader_ok|others_create|
+# registrar_exists.
 # The wait for open transactions and the look at the schema (09_grants.sql, between their marks) pass, or say
 # STUB_OPEN or STUB_LEFT and fail.
 PSQL = r'''#!%(python)s
@@ -128,6 +129,7 @@ class DbInitTests(unittest.TestCase):
             "f|t|t|t|f|0|t|f|f": "does not hold ADMIN on it",
             "f|t|f|t|t|0|t|f|f": "CREATEROLE, which creates polaris_console_reader",
             "f|t|t|f|f|0|t|t|f": 'GRANT polaris_console_reader TO "polaris_owner";',
+            "f|t|f|t|t|0|t|t|t|f|f": "CREATEROLE, which creates polaris_registrar",
             "f|t|t|f|f|0|t|f|f|t": "REVOKE CREATE ON SCHEMA public FROM PUBLIC;",
             "f|t|f|t|t|0|t|t|t|t": "REVOKE CREATE ON SCHEMA public FROM PUBLIC, polaris_app;",
         }
@@ -181,7 +183,7 @@ class DbInitTests(unittest.TestCase):
         r = self.run_script(STUB_FACTS="f|f|f|f|f|3|f|f|f")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         for said in ("not empty", "does not own", "GRANT SET ON PARAMETER", "polaris_app",
-                     "polaris_console_reader"):
+                     "polaris_console_reader", "polaris_registrar"):
             self.assertIn(said, r.stderr)
 
     def test_a_superuser_needs_no_grant(self):
@@ -194,7 +196,7 @@ class DbInitTests(unittest.TestCase):
     def test_an_existing_console_role_is_used_when_the_owner_may_hand_it_the_function(self):
         """The SQL console's role belongs to the server too; the owner gives it the console's function,
         which takes ADMIN on the role or its privileges, and needs no CREATEROLE then."""
-        r = self.run_script(STUB_FACTS="f|t|f|t|t|0|t|t|t", POLARIS_DB_INIT_REUSE_APP_ROLE="1")
+        r = self.run_script(STUB_FACTS="f|t|f|t|t|0|t|t|t|f|t", POLARIS_DB_INIT_REUSE_APP_ROLE="1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIsNotNone(self.init_env())
 
@@ -205,7 +207,7 @@ class DbInitTests(unittest.TestCase):
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("polaris_app already exists", r.stderr)
         self.assertIsNone(self.init_env())
-        r = self.run_script(STUB_FACTS="f|t|f|t|t|0|t|t|t", POLARIS_DB_INIT_REUSE_APP_ROLE="1")
+        r = self.run_script(STUB_FACTS="f|t|f|t|t|0|t|t|t|f|t", POLARIS_DB_INIT_REUSE_APP_ROLE="1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_server_older_than_sixteen_is_refused(self):

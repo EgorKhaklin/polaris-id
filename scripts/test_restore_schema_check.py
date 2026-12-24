@@ -530,7 +530,11 @@ class DockerExecUsesTheStackRole(unittest.TestCase):
     The cross-check's docker branch above once named a `polaris` role the production stack does not
     have, so the documented docker-stack restore stopped at "role polaris does not exist" while the
     host-path tests passed (found in review, 2026-10-10). These calls need the stack to run, which
-    the suite does not start, so their role is held to docker-compose.prod.yml here."""
+    the suite does not start, so their role is held to docker-compose.prod.yml here. One script has a
+    role of its own, and is held to it: a registration code is made as polaris_registrar and never as
+    the superuser."""
+
+    OWN_ROLE = {"polaris-registration-code.sh": "polaris_registrar"}
 
     CLIENT = re.compile(r"exec\s+-T\s+(?:-u\s+\S+\s+)?postgres\s+"
                         r"(psql|pg_dump|pg_dumpall|pg_restore|createdb|dropdb)\b([^\n]*)")
@@ -546,12 +550,17 @@ class DockerExecUsesTheStackRole(unittest.TestCase):
             for c in self.CLIENT.finditer(text):
                 u = re.search(r'(?:-U|--username[= ])\s*"?([^"\s]+)', c.group(2))
                 calls.append((path.name, c.group(1), c.group(2)))
-                if not u or u.group(1) != role:
+                if not u or u.group(1) != self.OWN_ROLE.get(path.name, role):
                     wrong.append("%s: %s -U %s" % (path.name, c.group(1), u.group(1) if u else "(none)"))
         self.assertGreaterEqual(len(calls), 20, "the scan found too few calls to mean anything")
         cross_check = [c for c in calls if c[:2] == ("polaris-restore.sh", "psql") and '"${applied_sql}"' in c[2]]
         self.assertTrue(cross_check, "the restore cross-check's docker read was not seen")
-        self.assertEqual(wrong, [], "docker exec clients must connect as %s" % role)
+        self.assertEqual(wrong, [], "docker exec clients must connect as %s, or as the role of their own in %s"
+                         % (role, self.OWN_ROLE))
+        init = (ROOT / "polaris_web" / "docker-init.sh").read_text()
+        for name, own in self.OWN_ROLE.items():
+            self.assertIn(name, [c[0] for c in calls], "a role of its own for a script that makes no such call")
+            self.assertIn("ALTER ROLE %s WITH LOGIN" % own, init, "the stack does not have the login %s" % own)
 
     def test_every_restore_client_call_uses_its_branch_role(self):
         """In polaris-restore.sh each psql or pg_restore command connects as its branch's helper does:

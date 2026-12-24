@@ -94,6 +94,25 @@ def _audit_access_rows(route):
         conn.close()
 
 
+def _repo_tool(name, *path):
+    """A command-line tool of this repository, imported by path. The tests below call the
+    counter's own minting and the wallet's own statements, never copies of them."""
+    import importlib.util
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location(name, os.path.join(root, *path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _counter():
+    return _repo_tool('polaris_cli_for_codes', 'polaris_cli', 'polaris.py')
+
+
+def _wallet():
+    return _repo_tool('polaris_wallet_for_codes', 'scripts', 'polaris-wallet.py')
+
+
 SQL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'polaris_sql')
 
 
@@ -870,7 +889,7 @@ class AuthBrokerTests(UnauthenticatedTestCase):
     verifier refused, a verify-only relying party refused, and DURESS served identically while
     recorded silently. Real-ML-DSA verification of the token runs in the drills."""
 
-    def _rp(self, scope):
+    def _rp(self, scope, require_holder_key=False):
         import os
         cid, secret = "rp_test_auth_" + os.urandom(6).hex(), "test-secret-" + os.urandom(8).hex()
         # v9.425: registering a relying party grants standing to ask about people, which
@@ -884,6 +903,8 @@ class AuthBrokerTests(UnauthenticatedTestCase):
                         "INSERT INTO RelyingParty (client_id, client_secret_hash, org_name, enabled, rate_limit_per_min, scope) "
                         "VALUES (%s, %s, %s, TRUE, 120, %s)",
                         (cid, flask_app.security.hash_password(secret), "Test RP", scope), fetch='none')
+        if require_holder_key:
+            _owner_query("UPDATE RelyingParty SET require_holder_key = TRUE WHERE client_id = %s", (cid,))
         return cid, secret
 
     def _credential(self):
@@ -1066,7 +1087,57 @@ class AuthBrokerTests(UnauthenticatedTestCase):
         self.assertNotEqual(subs[0], subs[1],
                             'two relying parties must not receive the same subject for one person')
         self.assertEqual(self._authorize(cid, tv, '00' * 64, challenge).status_code, 400)
-        self.assertEqual(self._authorize(cid, tv, sig, challenge, require_zk=True).status_code, 403)
+        self.assertEqual(self._authorize(cid, tv, sig, challenge, require_holder_key=True).status_code, 403)
+
+    def test_a_membership_proof_is_no_step_up(self):
+        """The step-up takes the holder's own registered key. A membership proof raises no login,
+        even one its verifier accepts, which the patch stands for."""
+        cid, _secret = self._rp('authenticate')
+        _tid, tv, sig = self._credential()
+        _verifier, challenge = self._pkce()
+        proof = {'epoch_id': 1, 'nonce': 7, 'proof_bundle': {'public_inputs': {}}}
+        with patch.object(rp_api, '_zk_verify_and_consume', create=True, return_value=(True, None, 200)):
+            for extra in ({'require_zk': True, 'zk': proof}, {'zk': proof}, {'require_zk': True},
+                          {'require_zk': False}, {'zk': None}):
+                with self.subTest(sent=sorted(extra)):
+                    flask_app.security.rate_limiter.reset()
+                    r = self._authorize(cid, tv, sig, challenge, **extra)
+                    self.assertEqual((r.status_code, r.get_json().get('error')), (400, 'invalid_request'),
+                                     r.get_data(as_text=True))
+                    self.assertNotIn('code', r.get_json())
+                    self.assertIn('login_proof', r.get_json()['error_description'], 'the refusal names the new field')
+                    self.assertIn('require_holder_key', r.get_json()['error_description'])
+
+    def test_a_code_that_names_a_membership_proof_is_not_signed(self):
+        """During a rolling deploy the two releases read each other's codes. One minted for a
+        membership proof names an assurance authorize does not check, so it buys no token."""
+        import rp_auth
+        cid, secret = self._rp('authenticate')
+        _tid, tv, sig = self._credential()
+        verifier, challenge = self._pkce()
+        code = self._authorize(cid, tv, sig, challenge).get_json()['code']
+        payload = rp_auth.validate_auth_code(rp_auth.keys_of(flask_app.app), code)
+        for acr, status in (('polaris:possession+zk', 400), ('polaris:possession', 200)):
+            with self.subTest(acr):
+                minted = rp_auth.issue_auth_code(rp_auth.keys_of(flask_app.app), dict(payload, acr=acr))
+                t = self.client.post('/api/v1/auth/token', headers=self._basic(cid, secret), data={
+                    'grant_type': 'authorization_code', 'code': minted, 'code_verifier': verifier})
+                self.assertEqual(t.status_code, status, t.get_data(as_text=True))
+                self.assertNotIn('possession+zk', t.get_data(as_text=True))
+
+    def test_a_relying_party_registered_with_require_zk_keeps_its_step_up(self):
+        """Registered as the previous release's command writes it: the column that release reads.
+        Neither a login by possession alone nor one with a membership proof is served."""
+        cid, _secret = self._rp('authenticate')
+        _tid, tv, sig = self._credential()
+        _verifier, challenge = self._pkce()
+        _owner_query("UPDATE RelyingParty SET require_zk = TRUE WHERE client_id = %s", (cid,))
+        with patch.object(rp_api, '_zk_verify_and_consume', create=True, return_value=(True, None, 200)):
+            r = self._authorize(cid, tv, sig, challenge)
+            self.assertEqual((r.status_code, r.get_json()['error']), (403, 'insufficient_assurance'))
+            r = self._authorize(cid, tv, sig, challenge,
+                                zk={'epoch_id': 1, 'nonce': 7, 'proof_bundle': {'public_inputs': {}}})
+            self.assertNotIn('code', r.get_json(), 'a membership proof is not the holder of this credential')
 
     def test_registered_policy_binds_the_holder_request(self):
         # v9.336: the relying party's stored policy applies whatever the holder-side request says;
@@ -1074,11 +1145,11 @@ class AuthBrokerTests(UnauthenticatedTestCase):
         cid, _secret = self._rp('authenticate')
         _tid, tv, sig = self._credential()
         _verifier, challenge = self._pkce()
-        _owner_query("UPDATE RelyingParty SET require_zk = TRUE WHERE client_id = %s", (cid,), fetch='none')
+        _owner_query("UPDATE RelyingParty SET require_holder_key = TRUE WHERE client_id = %s", (cid,), fetch='none')
         r = self._authorize(cid, tv, sig, challenge)
         self.assertEqual((r.status_code, r.get_json()['error']), (403, 'insufficient_assurance'))
         _owner_query("SELECT set_config('polaris.justification', 'test fixture: drops the step-up under test', true); "
-                        "UPDATE RelyingParty SET require_zk = FALSE, required_enrollment = 'EXEMPT' WHERE client_id = %s", (cid,), fetch='none')
+                        "UPDATE RelyingParty SET require_holder_key = FALSE, required_enrollment = 'EXEMPT' WHERE client_id = %s", (cid,), fetch='none')
         r = self._authorize(cid, tv, sig, challenge, required_enrollment='ENROLLED')
         self.assertEqual((r.status_code, r.get_json()['error']), (403, 'insufficient_enrollment'))
         _owner_query("SELECT set_config('polaris.justification', 'test fixture: drops the enrollment requirement under test', true); "
@@ -1112,18 +1183,18 @@ class AuthBrokerTests(UnauthenticatedTestCase):
     def test_a_malformed_requirement_is_refused_not_dropped(self):
         """2026-09-30 review: a required_enrollment that was not a string was skipped, so the ask was
         served as no ask, and one no relying party can register came back as the holder's
-        shortfall. require_zk was read for truth, so [] asked for nothing and "false" for a proof."""
+        shortfall. The step-up was read for truth, so [] asked for nothing and "false" for a proof."""
         cid, _secret = self._rp('authenticate')
         _tid, tv, sig = self._credential()
         _verifier, challenge = self._pkce()
         for field, bad in [('required_enrollment', v) for v in (['ENROLLED'], True, 1, {}, '', 'VERIFIED', 'NOT_ENROLLED')] + \
-                          [('require_zk', v) for v in ('false', 1, [], {})]:
+                          [('require_holder_key', v) for v in ('false', 1, [], {})]:
             with self.subTest(field=field, value=bad):
                 flask_app.security.rate_limiter.reset()
                 r = self._authorize(cid, tv, sig, challenge, **{field: bad})
                 self.assertEqual((r.status_code, (r.get_json() or {}).get('error')), (400, 'invalid_request'),
                                  r.get_data(as_text=True))
-        self.assertEqual(self._authorize(cid, tv, sig, challenge, required_enrollment=None, require_zk=False).status_code,
+        self.assertEqual(self._authorize(cid, tv, sig, challenge, required_enrollment=None, require_holder_key=False).status_code,
                          200, 'control: null and false ask for nothing')
 
     def test_the_code_names_only_a_context_the_credential_is_permitted_in(self):
@@ -1209,9 +1280,11 @@ class PackFormatAtThePossessionRoutesTests(UnauthenticatedTestCase):
                ('', 'invalid_request'), (None, 'invalid_request'), (1, 'invalid_request'),
                (True, 'invalid_request'), ([PACK], 'invalid_request'), ({'format': PACK}, 'invalid_request'))
 
-    def _routes(self):
+    def _routes(self, token_value='TKN-1', code=None):
         """view function -> (path, headers, what its body carries beside the credential, the status
         of a version 1 pack, the status of a pack that states no format, posted after it)."""
+        registration = _HolderKeys._registration(self, code or _counter().new_registration_code()[0],
+                                                 token_value, 'ab' * 40)
         cid, secret = self._rp('verify authenticate')
         bearer = self.client.post('/api/v1/oauth/token', headers=self._basic(cid, secret),
                                   data={'grant_type': 'client_credentials'}).get_json()['access_token']
@@ -1219,8 +1292,8 @@ class PackFormatAtThePossessionRoutesTests(UnauthenticatedTestCase):
                 'code_challenge_method': 'S256', 'context_id': 1, 'disclosure_level': 'ZERO_KNOWLEDGE'}
         return {
             'api_v1_verify': ('/api/v1/verify', {'Authorization': 'Bearer ' + bearer}, {}, 200, 200),
-            # the first binding registers the key, and the second finds it bound
-            'api_v1_holder_key_bind': ('/api/v1/holder-key', {}, {'holder_public_key_hex': 'ab' * 40}, 200, 409),
+            # the first registers the key, and the second finds the code used
+            'api_v1_holder_key_bind': ('/api/v1/holder-key', {}, {'registration': registration}, 200, 403),
             'api_v1_holder_binding': ('/api/v1/holder-binding', {}, {}, 200, 200),
             'api_v1_status_assertion': ('/api/v1/status-assertion', {}, {}, 200, 200),
             'api_v1_mdoc': ('/api/v1/mdoc', {}, {'elements': ['context']}, 200, 200),
@@ -1229,8 +1302,8 @@ class PackFormatAtThePossessionRoutesTests(UnauthenticatedTestCase):
             'api_v1_auth_authorize': ('/api/v1/auth/authorize', {}, auth, 200, 200)}
 
     def test_every_route_a_credential_is_presented_to_reads_the_format_it_states(self):
-        routes = self._routes()
         _tid, tv, sig = self._credential()
+        routes = self._routes(tv, _HolderKeys._mint(self, tv))
         for name, (path, headers, extra, stated, unstated) in routes.items():
             body = dict(extra, token_value=tv, signature_hex=sig)
             flask_app.security.rate_limiter.reset()   # the write limit of one address, over eight routes
@@ -1500,7 +1573,7 @@ class DashboardAnalyticsTests(PolarisTestCase):
 POPULATION_TABLES = {
     'identitytoken', 'individual', 'tokensignature', 'tokenlifecycleevent', 'verificationevent',
     'enrollmentstatusevent', 'enrollmentproofing', 'enrollmentevidence', 'devicebinding',
-    'revocationlist', 'holderkeyevent', 'credentialcopy', 'duressevent', 'authauditlog',
+    'revocationlist', 'holderkeyevent', 'holderregistrationcode', 'credentialcopy', 'duressevent', 'authauditlog',
     'recoveryrequest', 'tokenpermission', 'tokenstateepochleaf', 'blockchainanchor',
     'cardpersonalization', 'individualerasureevent', 'refereevouching', 'enrollmentcode',
 }
@@ -12396,23 +12469,151 @@ class ConcurrencyTests(PolarisTestCase):
             conn.commit()
         return tid
 
-    def test_holder_key_events_on_two_credentials_do_not_block(self):
-        a, b = self._live_credential('hk-a'), self._live_credential('hk-b')
+    def _with_a_live_key(self, tag, key='ab' * 32):
+        """A fresh credential with a live holder key, bound without a code."""
+        tid = self._live_credential(tag)
+        with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO HolderKeyEvent (token_id, public_key_hex, event) VALUES (%s, %s, 'bound')",
+                        (tid, key))
+            conn.commit()
+        return tid
 
-        def bind(tid, key_byte):
+    def _code_for(self, tid):
+        """(token_value, a live code) for a credential, made as the counter makes one."""
+        code, mac_key = _counter().new_registration_code()
+        with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT token_value FROM IdentityToken WHERE token_id = %s", (tid,))
+            value = cur.fetchone()['token_value']
+            cur.execute("SELECT uc_create_registration_code(%s, %s)", (value, psycopg2.Binary(mac_key)))
+            conn.commit()
+        return value, code
+
+    @staticmethod
+    def _registers(value, code, key_byte):
+        r = _wallet()._holder_registration(code, value, key_byte * 32, 'ML-DSA-65')
+        return lambda cur: cur.execute("SELECT uc_register_holder(%s, %s)",
+                                       (r['statement'], bytes.fromhex(r['mac_hex'])))
+
+    def test_holder_key_events_on_two_credentials_do_not_block(self):
+        a, b = self._with_a_live_key('hk-a'), self._with_a_live_key('hk-b')
+
+        def rotate(tid):
             return lambda cur: cur.execute(
-                "SELECT uc_record_holder_key_event(%s, %s, 'ML-DSA-65', 'bound')", (tid, key_byte * 32))
-        self.assertDoesNotContend(bind(a, 'ab'), bind(b, 'cd'), 'Holder keys bound to two credentials')
+                "SELECT uc_record_holder_key_event(%s, %s, 'ML-DSA-65', 'rotated', %s)", (tid, 'cd' * 32, 'ab' * 32))
+
+        self.assertDoesNotContend(rotate(a), rotate(b), 'Holder keys rotated on two credentials')
+
+    def test_registrations_on_two_credentials_do_not_block(self):
+        a, b = self._live_credential('hk-reg-a'), self._live_credential('hk-reg-b')
+
+        def makes_a_code(tid):
+            value, _code = self._code_for(tid)
+            return lambda cur: cur.execute("SELECT uc_create_registration_code(%s, %s)",
+                                           (value, psycopg2.Binary(b'\x07' * 32)))
+
+        def registers(tid):
+            r = _wallet()._holder_registration(*reversed(self._code_for(tid)), 'ef' * 32, 'ML-DSA-65')
+            return lambda cur: cur.execute("SELECT uc_register_holder(%s, %s)",
+                                           (r['statement'], bytes.fromhex(r['mac_hex'])))
+
+        self.assertDoesNotContend(makes_a_code(a), makes_a_code(b), 'Codes made for two credentials')
+        self.assertDoesNotContend(registers(a), registers(b), 'Registrations of two credentials')
 
     def test_holder_key_events_on_one_credential_serialize(self):
         """The register's writer takes its lock before reading the key in force, so a second
         change to the same credential waits at the lock, not at a constraint."""
-        a = self._live_credential('hk-one')
+        a = self._with_a_live_key('hk-one')
 
-        def bind(key_byte):
+        def rotate(key):
             return lambda cur: cur.execute(
-                "SELECT uc_record_holder_key_event(%s, %s, 'ML-DSA-65', 'bound')", (a, key_byte * 32))
-        self.assertContends(bind('ab'), bind('cd'), 'Two holder key changes to one credential')
+                "SELECT uc_record_holder_key_event(%s, %s, 'ML-DSA-65', 'rotated', %s)", (a, key, 'ab' * 32))
+
+        self.assertContends(rotate('cd' * 32), rotate('ef' * 32), 'Two holder key changes to one credential')
+
+    def test_a_registration_waits_for_a_change_to_the_same_credential(self):
+        """The two routines that write the register, and the one that makes codes, share its lock,
+        so a registration reads the key in force after the change before it is done."""
+        def rotate(tid):
+            return lambda cur: cur.execute(
+                "SELECT uc_record_holder_key_event(%s, %s, 'ML-DSA-65', 'rotated', %s)", (tid, 'cd' * 32, 'ab' * 32))
+
+        a, b = self._with_a_live_key('hk-reg'), self._with_a_live_key('hk-reg-code')
+        r = _wallet()._holder_registration(*reversed(self._code_for(a)), 'ef' * 32, 'ML-DSA-65')
+        self.assertContends(rotate(a), lambda cur: cur.execute("SELECT uc_register_holder(%s, %s)",
+                                                               (r['statement'], bytes.fromhex(r['mac_hex']))),
+                            'A rotation and a registration of one credential')
+        value, _code = self._code_for(b)
+        self.assertContends(rotate(b), lambda cur: cur.execute("SELECT uc_create_registration_code(%s, %s)",
+                                                               (value, psycopg2.Binary(b'\x07' * 32))),
+                            'A rotation and a new code for one credential')
+
+    def test_a_registration_begun_before_a_change_replaces_what_the_change_left(self):
+        """CURRENT_TIMESTAMP is the transaction's start, so a registration that began first and
+        waited is older by its own clock than the rotation it waited for. It must still see that
+        rotation, revoke the key it left, and come after it. Likewise a new code is refused when a
+        registration won the lock meanwhile."""
+        tid = self._with_a_live_key('hk-order')
+        value, code = self._code_for(tid)
+        early = self._new_conn()
+        self.addCleanup(early.close)
+        with early.cursor() as first:
+            first.execute("SELECT now()")                      # its transaction has begun
+            with self._new_conn() as conn, conn.cursor() as cur:
+                cur.execute("SELECT uc_record_holder_key_event(%s, %s, 'ML-DSA-65', 'rotated', %s)",
+                            (tid, 'cd' * 32, 'ab' * 32))
+                conn.commit()
+            self._registers(value, code, 'ef')(first)
+            early.commit()
+            first.execute("SELECT event, public_key_hex FROM HolderKeyEvent WHERE token_id = %s ORDER BY event_id", (tid,))
+            self.assertEqual([tuple(r.values()) for r in first.fetchall()],
+                             [('bound', 'ab' * 32), ('rotated', 'cd' * 32), ('revoked', 'cd' * 32), ('bound', 'ef' * 32)])
+            first.execute("SELECT public_key_hex, event FROM HolderKeyCurrent WHERE token_id = %s", (tid,))
+            self.assertEqual(tuple(first.fetchone().values()), ('ef' * 32, 'bound'))
+            early.commit()
+            tid = self._live_credential('hk-order-2')
+            value, code = self._code_for(tid)
+            first.execute("SELECT now()")
+            with self._new_conn() as conn, conn.cursor() as cur:
+                self._registers(value, code, 'ef')(cur)
+                conn.commit()
+            with self.assertRaises(psycopg2.errors.CheckViolation):
+                first.execute("SELECT uc_create_registration_code(%s, %s)", (value, psycopg2.Binary(b'\x07' * 32)))
+            early.rollback()
+
+    def test_two_devices_with_one_code_register_once(self):
+        """One code, two devices, twelve times over: a barrier lets both go at the same moment, and
+        exactly one key is registered. The other gets the refusal every dead code gets."""
+        for turn in range(12):
+            tid = self._live_credential('hk-race-%d' % turn)
+            value, code = self._code_for(tid)
+            start = threading.Barrier(2, timeout=30)
+            outcomes = {}
+
+            def register(key_byte, value=value, code=code, start=start, outcomes=outcomes):
+                conn = self._new_conn()
+                try:
+                    with conn.cursor() as cur:
+                        attempt = self._registers(value, code, key_byte)
+                        start.wait()
+                        attempt(cur)
+                    conn.commit()
+                    outcomes[key_byte] = 'registered'
+                except psycopg2.Error as exc:
+                    conn.rollback()
+                    outcomes[key_byte] = exc.diag.message_primary
+                finally:
+                    conn.close()
+
+            threads = [threading.Thread(target=register, args=(k,)) for k in ('cd', 'ef')]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join(timeout=60)
+            self.assertEqual(sorted(outcomes.values()), ['registered', 'the registration is refused'], outcomes)
+            winner = [k for k, v in outcomes.items() if v == 'registered'][0]
+            with self._new_conn() as conn, conn.cursor() as cur:
+                cur.execute("SELECT event, public_key_hex FROM HolderKeyEvent WHERE token_id = %s", (tid,))
+                self.assertEqual([tuple(r.values()) for r in cur.fetchall()], [('bound', winner * 32)])
 
     def test_a_population_recount_takes_its_lock(self):
         """The holder is a fold with nothing pending, which holds the lock and no row. Two
@@ -20122,16 +20323,11 @@ class RelyingPartyApiTests(PolarisTestCase):
 # exercised here (placeholder-safe: the assertion is a placeholder when real PQC is
 # absent, but its shape and the endpoint logic are identical). The full real-ML-DSA
 # offline accept/reject matrix runs in scripts/polaris-offline-status-drill.py.
-class HolderKeyBindingTests(PolarisTestCase):
-    """P9.1 (v9.349): a holder can hold a KEY, not only a file.
-
-    The register behind these routes is append-only and the binding is proved by POSSESSION
-    of the credential, so an operator cannot bind a key to a credential they do not hold and
-    a recorded binding is never rewritten.
-
-    2026-10-01 (review S1): possession is also what every relying party sees, so it makes only
-    the first binding (and the first after a revocation). A bound key is rotated or revoked
-    only with change_proof, the live key's signature over polaris-holder-key-change/1."""
+class _HolderKeys:
+    """What the tests about a holder's key share: real key pairs, the holder's signatures, and a
+    registration by code. The counter's own command mints and the wallet's own functions build
+    what a device sends; the schema owner stands in for polaris_registrar, whose rights
+    TestC1PrivilegeBoundary holds."""
 
     def _real_keypair(self, skip=True):
         """A real ML-DSA-65 holder key pair, or a skip naming why there is none here: the
@@ -20190,6 +20386,58 @@ class HolderKeyBindingTests(PolarisTestCase):
 
     KEY = 'ab' * 40      # a stand-in public key: the route never sees a private half
 
+    def _sign_for_real(self):
+        """Put this test under the real signer with one long-lived key, as a deployment runs.
+        Called before the fixtures load, so their key ceremony registers that key. Skips, naming
+        why, where there is no real ML-DSA-65 with its second witness."""
+        import tempfile
+        self._real_keypair()
+        if pqc_signing.is_enabled() and os.environ.get('POLARIS_PQC_SIGNING_KEY_FILE'):
+            return
+        fd, path = tempfile.mkstemp(suffix='.key.json')
+        with os.fdopen(fd, 'w') as f:
+            json.dump(pqc_signing.generate_keypair(), f)
+        self.addCleanup(os.remove, path)
+        env = patch.dict(os.environ, {'POLARIS_USE_REAL_PQC': '1', 'POLARIS_PQC_SIGNING_KEY_FILE': path})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _mint(self, token_value, days=30):
+        code, mac_key = _counter().new_registration_code()
+        _owner_query("SELECT uc_create_registration_code(%s, %s, %s)",
+                     (token_value, psycopg2.Binary(mac_key), days))
+        return code
+
+    def _registration(self, code, token_value, public_key_hex, algorithm='ML-DSA-65'):
+        return _wallet()._holder_registration(code, token_value, public_key_hex, algorithm)
+
+    def _register(self, pack, public_key_hex, code=None, registration=None, algorithm='ML-DSA-65'):
+        """Register a key as a holder does: a code from the counter, then the device's statement."""
+        if registration is None:
+            registration = self._registration(code or self._mint(pack['token_value']), pack['token_value'],
+                                              public_key_hex, algorithm)
+        return self.client.post('/api/v1/holder-key', json={
+            'token_value': pack['token_value'], 'signature_hex': pack['signature_hex'],
+            'registration': registration})
+
+    def _bind_by_possession(self, token_id, public_key_hex):
+        """A key bound without a code: a 'bound' row that names none, written as the owner,
+        because nothing the application can call makes one any more."""
+        _owner_query("INSERT INTO HolderKeyEvent (token_id, public_key_hex, event) VALUES (%s, %s, 'bound')",
+                     (token_id, public_key_hex))
+
+
+class HolderKeyBindingTests(_HolderKeys, PolarisTestCase):
+    """P9.1 (v9.349): a holder can hold a KEY, not only a file.
+
+    The register behind these routes is append-only and every request presents the credential,
+    so a key is registered only for a credential the caller holds and a recorded binding is
+    never rewritten.
+
+    2026-10-01 (review S1): possession is also what every relying party sees, so a bound key is
+    rotated or revoked only with change_proof, the live key's signature over
+    polaris-holder-key-change/1, and a binding takes a one-time code (RegistrationCodeTests)."""
+
     def test_possession_is_required_to_bind(self):
         _tid, pack = self._issue_pack('HOLDER-KEY-POSSESS-1')
         bad = self.client.post('/api/v1/holder-key', json={
@@ -20209,7 +20457,7 @@ class HolderKeyBindingTests(PolarisTestCase):
         thing keeping a classical holder key out of the register; nothing tested it."""
         tid, pack = self._issue_pack('HOLDER-KEY-ALG-1')
         base = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex'],
-                'holder_public_key_hex': self.KEY}
+                'holder_public_key_hex': self.KEY, 'event': 'rotated'}
         for field, value in (('holder_algorithm', 'Ed25519'), ('event', 'stolen')):
             r = self.client.post('/api/v1/holder-key', json=dict(base, **{field: value}))
             self.assertEqual(r.status_code, 400, (field, r.get_data(as_text=True)))
@@ -20218,8 +20466,8 @@ class HolderKeyBindingTests(PolarisTestCase):
         with self._new_conn() as conn, conn.cursor() as cur:
             cur.execute("SELECT count(*) AS n FROM HolderKeyEvent WHERE token_id = %s", (tid,))
             self.assertEqual(cur.fetchone()['n'], 0, 'a refused request registers nothing')
-        self.assertEqual(self.client.post('/api/v1/holder-key', json=dict(
-            base, holder_algorithm='ML-DSA-87')).status_code, 200, 'control: ML-DSA-87 binds')
+        r = self._register(pack, self.KEY, algorithm='ML-DSA-87')
+        self.assertEqual((r.status_code, r.get_json()['holder_algorithm']), (200, 'ML-DSA-87'), 'control')
 
     def test_the_register_itself_refuses_a_classical_algorithm(self):
         tid, _pack = self._issue_pack('HOLDER-KEY-ALG-2')
@@ -20230,9 +20478,7 @@ class HolderKeyBindingTests(PolarisTestCase):
 
     def test_binding_shape_carries_no_personal_data(self):
         _tid, pack = self._issue_pack('HOLDER-KEY-SHAPE-1')
-        b = self.client.post('/api/v1/holder-key', json={
-            'token_value': pack['token_value'], 'signature_hex': pack['signature_hex'],
-            'holder_public_key_hex': self.KEY}).get_json()
+        b = self._register(pack, self.KEY).get_json()
         self.assertEqual(b['format'], 'polaris-holder-binding/1')
         self.assertEqual(b['holder_public_key_hex'], self.KEY)
         self.assertEqual(b['status'], 'active')
@@ -20257,9 +20503,8 @@ class HolderKeyBindingTests(PolarisTestCase):
         authority has already withdrawn. Nothing noticed when the gate was switched off.
         """
         _tid, pack = self._issue_pack('HOLDER-KEY-NOT-ACTIVE-1')
-        body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex'],
-                'holder_public_key_hex': self.KEY}
-        self.assertEqual(self.client.post('/api/v1/holder-key', json=body).status_code, 200,
+        body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
+        self.assertEqual(self._register(pack, self.KEY).status_code, 200,
                          'control: it binds while the credential is ACTIVE')
 
         # ACTIVE -> LOST is a transition the state machine lists; a direct UPDATE to REVOKED
@@ -20293,9 +20538,7 @@ class HolderKeyBindingTests(PolarisTestCase):
         # there is none, the refusal must at least stop being the "no key" one.
         real = self._real_keypair(skip=False)
         key = real[0] if real else self.KEY
-        self.assertEqual(self.client.post(
-            '/api/v1/holder-key',
-            json=dict(body, event='bound', holder_public_key_hex=key)).status_code, 200)
+        self.assertEqual(self._register(pack, key).status_code, 200)
         if real:
             proof = self._change_proof(real[1], body['token_value'], 'revoked', key)
             self.assertEqual(self.client.post('/api/v1/holder-key', json=dict(body, change_proof=proof)).status_code, 200)
@@ -20307,7 +20550,7 @@ class HolderKeyBindingTests(PolarisTestCase):
         tid, pack = self._issue_pack('HOLDER-KEY-ROTATE-1')
         body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
         first, sk = self._real_keypair()
-        self.client.post('/api/v1/holder-key', json=dict(body, holder_public_key_hex=first))
+        self._register(pack, first)
         second = 'cd' * 40
         b2 = self.client.post('/api/v1/holder-key', json=dict(
             body, holder_public_key_hex=second, event='rotated',
@@ -20319,9 +20562,7 @@ class HolderKeyBindingTests(PolarisTestCase):
 
     def test_a_recorded_binding_cannot_be_rewritten(self):
         tid, pack = self._issue_pack('HOLDER-KEY-APPEND-1')
-        self.client.post('/api/v1/holder-key', json={
-            'token_value': pack['token_value'], 'signature_hex': pack['signature_hex'],
-            'holder_public_key_hex': self.KEY})
+        self.assertEqual(self._register(pack, self.KEY).status_code, 200)
         with self._new_conn() as conn, conn.cursor() as cur:
             with self.assertRaises(psycopg2.Error) as ctx:
                 cur.execute("UPDATE HolderKeyEvent SET public_key_hex=%s WHERE token_id=%s",
@@ -20334,7 +20575,7 @@ class HolderKeyBindingTests(PolarisTestCase):
         _tid, pack = self._issue_pack('HOLDER-KEY-REVOKE-1')
         body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
         key, sk = self._real_keypair()
-        self.client.post('/api/v1/holder-key', json=dict(body, holder_public_key_hex=key))
+        self._register(pack, key)
         r = self.client.post('/api/v1/holder-key', json=dict(
             body, event='revoked',
             change_proof=self._change_proof(sk, body['token_value'], 'revoked', key))).get_json()
@@ -20348,10 +20589,9 @@ class HolderKeyBindingTests(PolarisTestCase):
         _tid, pack = self._issue_pack('HOLDER-KEY-S1-1')
         body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
         theirs = 'ee' * 40
-        self.assertEqual(self.client.post('/api/v1/holder-key', json=dict(
-            body, holder_public_key_hex=self.KEY)).status_code, 200, 'the first binding is possession')
+        self.assertEqual(self._register(pack, self.KEY).status_code, 200, 'the holder registers with a code')
         for label, extra, status, error in (
-                ('bind over the live key', {'holder_public_key_hex': theirs}, 409, 'holder_key_bound'),
+                ('bind over the live key', {'holder_public_key_hex': theirs}, 401, 'registration_code_required'),
                 ('rotate to its own key', {'holder_public_key_hex': theirs, 'event': 'rotated'},
                  401, 'change_proof_required'),
                 ('unbind the holder', {'event': 'revoked'}, 401, 'change_proof_required'),
@@ -20374,14 +20614,13 @@ class HolderKeyBindingTests(PolarisTestCase):
     def test_the_live_key_rotates_and_revokes_itself_and_a_replay_is_refused(self):
         """Key continuity, end to end with real ML-DSA-65: the live key signs its rotation; the
         same proof replayed is refused because its signer is no longer live; the new key signs
-        its own revocation; and a revocation reopens trust on first use, as documented."""
+        its own revocation; and after a revocation a new code registers the next key."""
         _tid, pack = self._issue_pack('HOLDER-KEY-S1-2')
         tv = pack['token_value']
         body = {'token_value': tv, 'signature_hex': pack['signature_hex']}
         k1, sk1 = self._real_keypair()
         k2, sk2 = self._real_keypair()
-        self.assertEqual(self.client.post('/api/v1/holder-key', json=dict(
-            body, holder_public_key_hex=k1)).status_code, 200)
+        self.assertEqual(self._register(pack, k1).status_code, 200)
         proof = self._change_proof(sk1, tv, 'rotated', k2)
         r = self.client.post('/api/v1/holder-key', json=dict(
             body, holder_public_key_hex=k2, event='rotated', change_proof=proof))
@@ -20399,8 +20638,7 @@ class HolderKeyBindingTests(PolarisTestCase):
             body, event='revoked', change_proof=self._change_proof(sk2, tv, 'revoked', k2)))
         self.assertEqual((r.status_code, r.get_json()['status']), (200, 'revoked'))
         flask_app.security.rate_limiter.reset()
-        r = self.client.post('/api/v1/holder-key', json=dict(body, holder_public_key_hex=self.KEY))
-        self.assertEqual(r.status_code, 200, 'after a revocation the next binding is possession again')
+        self.assertEqual(self._register(pack, self.KEY).status_code, 200, 'after a revocation, a new code')
 
     def test_the_wallet_and_the_issuer_build_the_same_change_statement(self):
         """The holder's wallet and the issuer each build polaris-holder-key-change/1, and a byte
@@ -20423,7 +20661,7 @@ class HolderKeyBindingTests(PolarisTestCase):
     def test_a_stale_change_proof_is_refused_before_its_signature_is_read(self):
         _tid, pack = self._issue_pack('HOLDER-KEY-S1-3')
         body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
-        self.client.post('/api/v1/holder-key', json=dict(body, holder_public_key_hex=self.KEY))
+        self._register(pack, self.KEY)
         r = self.client.post('/api/v1/holder-key', json=dict(
             body, event='revoked', change_proof={'issued_at': '2026-01-01T00:00:00Z',
                                                  'signature_hex': '00' * 3309}))
@@ -20434,7 +20672,7 @@ class HolderKeyBindingTests(PolarisTestCase):
         body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
         none_yet = self.client.post('/api/v1/holder-binding', json=body)
         self.assertEqual(none_yet.status_code, 404)
-        self.client.post('/api/v1/holder-key', json=dict(body, holder_public_key_hex=self.KEY))
+        self._register(pack, self.KEY)
         got = self.client.post('/api/v1/holder-binding', json=body)
         self.assertEqual(got.status_code, 200)
         self.assertEqual(got.get_json()['holder_public_key_hex'], self.KEY)
@@ -20464,8 +20702,7 @@ class HolderKeyBindingTests(PolarisTestCase):
                 flask_app.security.rate_limiter.reset()
                 tid, pack = self._issue_pack('HOLDER-KEY-ENDED-%d' % n)
                 body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
-                self.assertEqual(self.client.post('/api/v1/holder-key', json=dict(
-                    body, holder_public_key_hex=self.KEY)).status_code, 200)
+                self.assertEqual(self._register(pack, self.KEY).status_code, 200)
                 before = self.client.post('/api/v1/holder-binding', json=body).get_json()
                 self.assertEqual((before['status'], before['holder_public_key_hex']), ('active', self.KEY),
                                  'control: the credential is in force')
@@ -20495,7 +20732,7 @@ class HolderKeyBindingTests(PolarisTestCase):
                         (tid, _pg.Binary(signature), key_hex))
             conn.commit()
         body = {'token_value': tv, 'signature_hex': signature.hex()}
-        bind = dict(body, holder_public_key_hex=self.KEY)
+        bind = dict(body, registration=self._registration(_counter().new_registration_code()[0], tv, self.KEY))
         self.assertEqual(self.client.post('/api/v1/status-assertion', json=body).get_json()['status'],
                          'RESERVE', 'control: a genuine credential that is not active yet')
         r = self.client.post('/api/v1/holder-binding', json=body)
@@ -20506,7 +20743,7 @@ class HolderKeyBindingTests(PolarisTestCase):
             cur.execute("UPDATE IdentityToken SET status = 'ACTIVE', activated_date = CURRENT_TIMESTAMP "
                         "WHERE token_id = %s", (tid,))
             conn.commit()
-        r = self.client.post('/api/v1/holder-key', json=bind)
+        r = self._register(body, self.KEY)
         self.assertEqual((r.status_code, r.get_json().get('status')), (200, 'active'))
         self.assertEqual(self.client.post('/api/v1/holder-binding', json=body).get_json()['status'], 'active')
 
@@ -20516,8 +20753,8 @@ class HolderKeyBindingTests(PolarisTestCase):
         _tid, pack = self._issue_pack('HOLDER-KEY-NO-STORE-1')
         body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
         holder = flask_app.app.test_client()
-        for path, extra in (('/api/v1/holder-key', {'holder_public_key_hex': self.KEY}),
-                            ('/api/v1/holder-binding', {})):
+        registration = self._registration(self._mint(pack['token_value']), pack['token_value'], self.KEY)
+        for path, extra in (('/api/v1/holder-key', {'registration': registration}), ('/api/v1/holder-binding', {})):
             r = holder.post(path, json=dict(body, **extra))
             self.assertEqual((r.status_code, r.get_json()['format']), (200, 'polaris-holder-binding/1'), path)
             self.assertEqual(r.headers.get('Cache-Control'), 'no-store', path)
@@ -20548,8 +20785,7 @@ class HolderKeyBindingTests(PolarisTestCase):
                 flask_app.security.rate_limiter.reset()
                 tid, pack = self._issue_pack('HOLDER-KEY-CHAIN-%d' % n)
                 body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
-                self.assertEqual(self.client.post('/api/v1/holder-key', json=dict(
-                    body, holder_public_key_hex=holder[0])).status_code, 200)
+                self.assertEqual(self._register(pack, holder[0]).status_code, 200)
                 before = self.client.post('/api/v1/holder-binding', json=body).get_json()
                 now = datetime.now(timezone.utc).replace(microsecond=0)
                 grant = signed(V._agent_grant_canonical, {
@@ -20588,25 +20824,20 @@ class HolderKeyBindingTests(PolarisTestCase):
                                  'the grant is still in force and the binding is past its window')
 
 
-class FourSignedStatementsEndWithTheLastDayTests(PolarisTestCase):
+class FourSignedStatementsEndWithTheLastDayTests(_HolderKeys, PolarisTestCase):
     """Four signed statements carry a credential's state: the status assertion, the holder
     binding, the mdoc and the verifiable credential. Each ends by its own window, and while the
     state is ACTIVE no later than 00:00Z after the credential's last valid day."""
 
-    KEY = 'ab' * 40
     TTLS = {'assertion': '_STATUS_ASSERTION_TTL', 'binding': '_HOLDER_BINDING_TTL',
             'mdoc': '_MDOC_TTL', 'vc': '_VC_TTL'}
-
-    _new_conn = HolderKeyBindingTests._new_conn
-    _issue_pack = HolderKeyBindingTests._issue_pack
 
     def _credential(self, token_value, last_day):
         """An ACTIVE credential with a bound holder key, whose last valid day is LAST_DAY."""
         flask_app.security.rate_limiter.reset()
         tid, pack = self._issue_pack(token_value)
         body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
-        self.assertEqual(self.client.post('/api/v1/holder-key', json=dict(
-            body, holder_public_key_hex=self.KEY)).status_code, 200)
+        self.assertEqual(self._register(pack, self.KEY).status_code, 200)
         with self._new_conn() as conn, conn.cursor() as cur:
             cur.execute("UPDATE IdentityToken SET issued_date = now() - interval '30 days', "
                         "activated_date = now() - interval '30 days', expiration_date = %s "
@@ -20705,6 +20936,571 @@ class FourSignedStatementsEndWithTheLastDayTests(PolarisTestCase):
         for read, (name, (_state, start, _until)) in zip(reads, statements.items()):
             with self.subTest(name):
                 self.assertLessEqual(datetime.fromisoformat(start.replace('Z', '+00:00')), read)
+
+
+class RegistrationCodeTests(_HolderKeys, PolarisTestCase):
+    """The first binding of a holder key takes a one-time code handed over in person.
+
+    A credential's value and signature reach every relying party that takes a full showing, so
+    they cannot be what binds the first key. The code never leaves the holder's device either:
+    the device sends an HMAC over the exact registration statement, and the database checks and
+    spends the code under one lock. The schema owner stands in for polaris_registrar here; what
+    that login may do is TestC1PrivilegeBoundary's."""
+
+    def _live_key(self, tid):
+        with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT public_key_hex, event, EXISTS (SELECT 1 FROM holder_key_by_code(k.token_id)) "
+                        "AS by_code FROM HolderKeyCurrent k WHERE token_id = %s", (tid,))
+            return cur.fetchone()
+
+    def _events(self, tid):
+        with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT event, public_key_hex FROM HolderKeyEvent WHERE token_id = %s ORDER BY event_id", (tid,))
+            return [(r['event'], r['public_key_hex']) for r in cur.fetchall()]
+
+    def test_possession_alone_binds_no_key(self):
+        tid, pack = self._issue_pack('REG-CODE-POSSESS-1')
+        r = self.client.post('/api/v1/holder-key', json={
+            'token_value': pack['token_value'], 'signature_hex': pack['signature_hex'],
+            'holder_public_key_hex': self.KEY})
+        self.assertEqual((r.status_code, r.get_json().get('error')), (401, 'registration_code_required'),
+                         r.get_data(as_text=True))
+        self.assertEqual(self._events(tid), [], 'a refused request registers nothing')
+
+    def test_the_code_alone_registers_nothing_without_the_credential(self):
+        """Neither is enough alone: the statement names a credential the caller did not present."""
+        tid, pack = self._issue_pack('REG-CODE-NEITHER-1')
+        _tid2, other = self._issue_pack('REG-CODE-NEITHER-2')
+        registration = self._registration(self._mint(pack['token_value']), pack['token_value'], self.KEY)
+        r = self.client.post('/api/v1/holder-key', json={
+            'token_value': pack['token_value'], 'signature_hex': 'dead', 'registration': registration})
+        self.assertEqual((r.status_code, r.get_json()['error']), (400, 'not_verifiable'))
+        r = self.client.post('/api/v1/holder-key', json={
+            'token_value': other['token_value'], 'signature_hex': other['signature_hex'],
+            'registration': registration})
+        self.assertEqual((r.status_code, r.get_json()['error']), (403, 'registration_refused'),
+                         'another credential\'s holder cannot register for this one')
+        self.assertEqual(self._events(tid), [])
+        r = self._register(pack, self.KEY, registration=registration)
+        self.assertEqual(r.status_code, 200, 'control: the code was not spent by either: %s'
+                         % r.get_data(as_text=True))
+        self.assertEqual(self._live_key(tid)['by_code'], True)
+
+    def test_every_code_that_does_not_count_gets_one_answer(self):
+        """None, wrong, used, replaced and expired: one status and one body, byte for byte."""
+        answers = {}
+
+        def attempt(label, pack, code):
+            flask_app.security.rate_limiter.reset()
+            r = self._register(pack, 'cd' * 40, code=code)
+            answers[label] = (r.status_code, r.get_data())
+
+        _t, none = self._issue_pack('REG-CODE-ANSWER-NONE')
+        stray = self._mint(self._issue_pack('REG-CODE-ANSWER-STRAY')[1]['token_value'])
+        attempt('none', none, stray)
+        _t, wrong = self._issue_pack('REG-CODE-ANSWER-WRONG')
+        self._mint(wrong['token_value'])
+        attempt('wrong', wrong, stray)
+        _t, used = self._issue_pack('REG-CODE-ANSWER-USED')
+        code = self._mint(used['token_value'])
+        self.assertEqual(self._register(used, self.KEY, code=code).status_code, 200)
+        attempt('used', used, code)
+        _t, replaced = self._issue_pack('REG-CODE-ANSWER-REPLACED')
+        first = self._mint(replaced['token_value'])
+        second = self._mint(replaced['token_value'])
+        attempt('replaced', replaced, first)
+        tid, expired = self._issue_pack('REG-CODE-ANSWER-EXPIRED')
+        code, mac_key = _counter().new_registration_code()
+        _owner_query("INSERT INTO HolderRegistrationCode (token_id, mac_key, created_at, expires_at) VALUES "
+                     "(%s, %s, (now() AT TIME ZONE 'UTC') - interval '31 days', (now() AT TIME ZONE 'UTC') - interval '1 day')",
+                     (tid, psycopg2.Binary(mac_key)))
+        attempt('expired', expired, code)
+
+        self.assertEqual(answers['none'][0], 403, answers['none'])
+        self.assertEqual(json.loads(answers['none'][1])['error'], 'registration_refused')
+        self.assertEqual({label: a for label, a in answers.items() if a != answers['none']}, {},
+                         'the answer says why a code did not count')
+        flask_app.security.rate_limiter.reset()
+        self.assertEqual(self._register(replaced, self.KEY, code=second).status_code, 200,
+                         'control: the code that replaced the first one works')
+
+    def test_a_statement_changed_on_the_way_is_refused(self):
+        """What passes through the application is finished: no field of it can be changed there."""
+        tid, pack = self._issue_pack('REG-CODE-TAMPER-1')
+        _t, other = self._issue_pack('REG-CODE-TAMPER-2')
+        self._mint(other['token_value'])
+        registration = self._registration(self._mint(pack['token_value']), pack['token_value'], self.KEY)
+        statement = json.loads(registration['statement'])
+        self.assertEqual(sorted(statement), ['format', 'holder_algorithm', 'holder_public_key_hex',
+                                             'leaves', 'token_value'])
+        for field, value in (('holder_public_key_hex', 'ee' * 40), ('holder_algorithm', 'ML-DSA-87'),
+                             ('token_value', other['token_value'])):
+            with self.subTest(field):
+                flask_app.security.rate_limiter.reset()
+                changed = json.dumps(dict(statement, **{field: value}), sort_keys=True, separators=(',', ':'))
+                r = self._register(pack, None, registration=dict(registration, statement=changed))
+                self.assertEqual((r.status_code, r.get_json()['error']), (403, 'registration_refused'))
+        self.assertEqual(self._events(tid), [])
+        flask_app.security.rate_limiter.reset()
+        r = self._register(pack, None, registration=registration)
+        self.assertEqual((r.status_code, r.get_json()['holder_public_key_hex']), (200, self.KEY),
+                         'control: the statement as the device made it')
+
+    def test_a_statement_the_format_does_not_allow_is_named_and_spends_nothing(self):
+        """leaves is in the format and must be empty; the rest is the format's own
+        shape. Each is the sender's mistake, says nothing about the code, and costs it nothing."""
+        tid, pack = self._issue_pack('REG-CODE-SHAPE-1')
+        code = self._mint(pack['token_value'])
+        good = json.loads(self._registration(code, pack['token_value'], self.KEY)['statement'])
+        self.assertEqual(good['leaves'], {})
+        wallet = _wallet()
+        bad = {'a leaf': dict(good, leaves={'1': 'ab' * 32}), 'leaves as a list': dict(good, leaves=[]),
+               'another format': dict(good, format='polaris-holder-key-change/1'),
+               'a field more': dict(good, note='x'),
+               'a field less': {k: v for k, v in good.items() if k != 'leaves'},
+               'an uppercase key': dict(good, holder_public_key_hex='AB' * 40),
+               'a classical algorithm': dict(good, holder_algorithm='Ed25519'),
+               'a number for the credential': dict(good, token_value=7), 'not an object': [good]}
+        for label, statement in bad.items():
+            with self.subTest(label):
+                flask_app.security.rate_limiter.reset()
+                text = json.dumps(statement, sort_keys=True, separators=(',', ':'))
+                r = self._register(pack, None, registration={
+                    'statement': text, 'mac_hex': wallet._registration_mac(code, text)})
+                self.assertEqual((r.status_code, r.get_json()['error']), (400, 'invalid_request'),
+                                 r.get_data(as_text=True))
+        for label, registration in (('not JSON', {'statement': 'x', 'mac_hex': '00' * 32}),
+                                    ('a NUL', {'statement': '{"a":"\x00"}', 'mac_hex': '00' * 32}),
+                                    ('a short MAC', {'statement': '{}', 'mac_hex': '00' * 31}),
+                                    ('no MAC', {'statement': '{}'}), ('a text', 'x'), ('a list', [])):
+            with self.subTest(label):
+                flask_app.security.rate_limiter.reset()
+                r = self._register(pack, None, registration=registration)
+                self.assertEqual((r.status_code, r.get_json()['error']), (400, 'invalid_request'),
+                                 r.get_data(as_text=True))
+        self.assertEqual(self._events(tid), [])
+        flask_app.security.rate_limiter.reset()
+        self.assertEqual(self._register(pack, self.KEY, code=code).status_code, 200, 'control: the code still works')
+
+    def test_a_key_named_beside_the_statement_is_refused_not_ignored(self):
+        _tid, pack = self._issue_pack('REG-CODE-TWO-KEYS')
+        registration = self._registration(self._mint(pack['token_value']), pack['token_value'], self.KEY)
+        r = self.client.post('/api/v1/holder-key', json={
+            'token_value': pack['token_value'], 'signature_hex': pack['signature_hex'],
+            'registration': registration, 'holder_public_key_hex': 'cd' * 40})
+        self.assertEqual((r.status_code, r.get_json()['error']), (400, 'invalid_request'))
+
+    def test_a_code_takes_over_a_key_bound_by_possession(self):
+        """A relying party that saw a showing had bound its own key first. The holder's code takes
+        the key over: the old key is revoked and the holder's is bound in one transaction, and a
+        proof by the old key stops matching with the next binding."""
+        tid, pack = self._issue_pack('REG-CODE-TAKEOVER-1')
+        theirs = 'ee' * 40
+        self._bind_by_possession(tid, theirs)
+        body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
+        before = self.client.post('/api/v1/holder-binding', json=body).get_json()
+        self.assertEqual((before['holder_public_key_hex'], before['status']), (theirs, 'active'),
+                         'a key bound by possession keeps working for ordinary showings')
+        self.assertFalse(self._live_key(tid)['by_code'])
+        r = self._register(pack, self.KEY)
+        self.assertEqual((r.status_code, r.get_json()['holder_public_key_hex']), (200, self.KEY))
+        self.assertEqual(self._events(tid), [('bound', theirs), ('revoked', theirs), ('bound', self.KEY)])
+        self.assertTrue(self._live_key(tid)['by_code'])
+        after = self.client.post('/api/v1/holder-binding', json=body).get_json()
+        self.assertEqual((after['holder_public_key_hex'], after['status']), (self.KEY, 'active'))
+        verifier = _repo_tool('polaris_verify_for_codes', 'scripts', 'polaris-verify.py')
+        proof = {'format': 'polaris-holder-proof/1', 'token_value': pack['token_value'], 'public_key_hex': theirs}
+        self.assertFalse(verifier.verify_holder_proof(proof, binding=after)['key_matches_binding'],
+                         'the old key no longer matches what the issuer signs')
+
+    def test_a_key_bound_with_a_code_is_never_taken_over(self):
+        """It changes only by its own signature. The counter refuses a new code for it, and a code
+        row the owner writes by hand around that refusal registers nothing."""
+        tid, pack = self._issue_pack('REG-CODE-HELD-1')
+        self.assertEqual(self._register(pack, self.KEY).status_code, 200)
+        with self.assertRaises(psycopg2.errors.CheckViolation):
+            self._mint(pack['token_value'])
+        code, mac_key = _counter().new_registration_code()
+        _owner_query("INSERT INTO HolderRegistrationCode (token_id, mac_key, expires_at) VALUES "
+                     "(%s, %s, (now() AT TIME ZONE 'UTC') + interval '1 day')", (tid, psycopg2.Binary(mac_key)))
+        r = self._register(pack, 'ee' * 40, code=code)
+        self.assertEqual((r.status_code, r.get_json()['error']), (403, 'registration_refused'))
+        self.assertEqual(self._live_key(tid)['public_key_hex'], self.KEY)
+
+    def test_a_used_code_leaves_no_key_behind_and_never_counts_again(self):
+        """Using a code erases the key derived from it, and that holds after the holder key it bound
+        is revoked, when nothing else stands between the slip and a second registration."""
+        tid, pack = self._issue_pack('REG-CODE-SPENT-1')
+        code = self._mint(pack['token_value'])
+        self.assertEqual(self._register(pack, self.KEY, code=code).status_code, 200)
+        with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT mac_key IS NULL AS erased, spent_at IS NOT NULL AS spent "
+                        "FROM HolderRegistrationCode WHERE token_id = %s", (tid,))
+            self.assertEqual([tuple(r.values()) for r in cur.fetchall()], [(True, True)])
+        _owner_query("SELECT uc_record_holder_key_event(%s, %s, 'ML-DSA-65', 'revoked', %s)", (tid, self.KEY, self.KEY))
+        r = self._register(pack, 'ee' * 40, code=code)
+        self.assertEqual((r.status_code, r.get_json()['error']), (403, 'registration_refused'), r.get_data(as_text=True))
+        self.assertEqual(self._live_key(tid)['event'], 'revoked')
+        self.assertEqual(self._register(pack, self.KEY).status_code, 200, 'control: a new code registers a key')
+
+    def test_a_credential_that_is_not_active_gets_no_code_and_no_registration(self):
+        tid, pack = self._issue_pack('REG-CODE-LOST-1')
+        registration = self._registration(self._mint(pack['token_value']), pack['token_value'], self.KEY)
+        flask_app.query("SELECT set_config('polaris.reason_code', 'TEST_LOST', true); "
+                        "UPDATE IdentityToken SET status = 'LOST' WHERE token_value = %s",
+                        (pack['token_value'],), fetch='none')
+        with self.assertRaises(psycopg2.errors.CheckViolation):
+            self._mint(pack['token_value'])
+        with self.assertRaises(psycopg2.errors.CheckViolation):
+            self._mint('NO-SUCH-CREDENTIAL')
+        r = self._register(pack, None, registration=registration)
+        self.assertEqual((r.status_code, r.get_json()['error']), (409, 'not_active'))
+        # The database refuses it for itself, whoever calls.
+        with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+            _owner_query("SELECT uc_register_holder(%s, %s)",
+                         (registration['statement'], bytes.fromhex(registration['mac_hex'])))
+        self.assertEqual(self._events(tid), [])
+        tid, pack = self._issue_pack('REG-CODE-EXPIRED-CRED')
+        _owner_write("UPDATE IdentityToken SET issued_date = issued_date - interval '9 days', "
+                     "activated_date = activated_date - interval '9 days', "
+                     "expiration_date = polaris_utc_date() - 1 WHERE token_id = %s", (tid,))
+        with self.assertRaises(psycopg2.errors.CheckViolation):
+            self._mint(pack['token_value'])
+
+    def test_a_code_lives_thirty_days_and_never_more_than_ninety(self):
+        tid, pack = self._issue_pack('REG-CODE-DAYS-1')
+        _code, mac_key = _counter().new_registration_code()
+        _owner_query("SELECT uc_create_registration_code(%s, %s)", (pack['token_value'], psycopg2.Binary(mac_key)))
+        with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT expires_at - created_at AS life, created_by, session_user AS me "
+                        "FROM HolderRegistrationCode WHERE token_id = %s", (tid,))
+            row = cur.fetchone()
+        self.assertEqual(row['life'], timedelta(days=30))
+        self.assertEqual(row['created_by'], row['me'], 'the row names the login that made it')
+        self._mint(pack['token_value'], days=90)
+        for days in (0, 91, -1, None):    # by the routine's own words: the table's CHECK refuses most of them too
+            with self.subTest(days=days), self.assertRaisesRegex(psycopg2.errors.CheckViolation, 'from 1 to 90 days'):
+                self._mint(pack['token_value'], days=days)
+
+    def test_register_rotate_revoke_and_register_again(self):
+        """The whole life of a key, with real ML-DSA-65: a code registers it, it signs its own
+        rotation and its own revocation, the rotation keeps what the code gave it, and after the
+        revocation a new code is needed."""
+        tid, pack = self._issue_pack('REG-CODE-LIFE-1')
+        body = {'token_value': pack['token_value'], 'signature_hex': pack['signature_hex']}
+        (k1, sk1), (k2, sk2) = self._real_keypair(), self._real_keypair()
+        self.assertEqual(self._register(pack, k1).status_code, 200)
+        r = self.client.post('/api/v1/holder-key', json=dict(
+            body, event='rotated', holder_public_key_hex=k2,
+            change_proof=self._change_proof(sk1, pack['token_value'], 'rotated', k2)))
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertTrue(self._live_key(tid)['by_code'], 'a rotation keeps the chain the code began')
+        r = self.client.post('/api/v1/holder-key', json=dict(
+            body, event='revoked', change_proof=self._change_proof(sk2, pack['token_value'], 'revoked', k2)))
+        self.assertEqual((r.status_code, r.get_json()['status']), (200, 'revoked'))
+        self.assertFalse(self._live_key(tid)['by_code'], 'a revoked key counts for nothing')
+        flask_app.security.rate_limiter.reset()
+        r = self.client.post('/api/v1/holder-key', json=dict(body, holder_public_key_hex=k1))
+        self.assertEqual((r.status_code, r.get_json()['error']), (401, 'registration_code_required'),
+                         'possession alone does not bind after a revocation either')
+        self.assertEqual(self._register(pack, k1).status_code, 200, 'a new code does')
+
+    def test_a_rotation_of_a_key_bound_by_possession_does_not_gain_a_code(self):
+        tid, pack = self._issue_pack('REG-CODE-CHAIN-1')
+        self._bind_by_possession(tid, self.KEY)
+        _owner_query("SELECT uc_record_holder_key_event(%s, %s, 'ML-DSA-65', 'rotated', %s)",
+                     (tid, 'cd' * 40, self.KEY))
+        self.assertEqual((self._live_key(tid)['public_key_hex'], self._live_key(tid)['by_code']), ('cd' * 40, False))
+
+    def test_the_code_is_in_no_answer_page_log_line_or_row(self):
+        """The whole run, from the counter to the registered key, and then every table, every
+        answer, the console's pages about the credential, and everything the process wrote."""
+        import contextlib
+        import io
+        import logging
+        counter = _counter()
+        records = io.StringIO()
+        handler = logging.StreamHandler(records)
+        logging.getLogger().addHandler(handler)
+        self.addCleanup(logging.getLogger().removeHandler, handler)
+        level = logging.getLogger().level
+        logging.getLogger().setLevel(logging.DEBUG)
+        self.addCleanup(logging.getLogger().setLevel, level)
+        answers = []
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            tid, pack = self._issue_pack('REG-CODE-NOWHERE-1')
+            code = self._mint(pack['token_value'])
+            wrong = self._mint(self._issue_pack('REG-CODE-NOWHERE-2')[1]['token_value'])
+            for r in (self._register(pack, 'cd' * 40, code=wrong), self._register(pack, self.KEY, code=code),
+                      self._register(pack, self.KEY, code=code)):
+                answers.append(r.get_data(as_text=True))
+            self.assertEqual(json.loads(answers[1])['holder_public_key_hex'], self.KEY, 'control: it registered')
+            for page in ('/tokens/%d' % tid, '/dashboard', '/investigate/token/%d' % tid,
+                         '/api/tokens/%d/authenticity-pack' % tid):
+                answers.append(self.client.get(page, follow_redirects=True).get_data(as_text=True))
+        rows = []
+        with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT c.oid::regclass::text AS rel FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                        "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')")
+            for rel in [r['rel'] for r in cur.fetchall()]:
+                cur.execute("SELECT t::text AS line FROM %s t" % rel)
+                rows += [r['line'] for r in cur.fetchall()]
+        seen = {'an answer or a page': '\n'.join(answers), 'a log line': records.getvalue(),
+                'the terminal of the server': out.getvalue(), 'a row': '\n'.join(rows)}
+        self.assertIn(self.KEY, seen['a row'], 'control: the scan reads what the run wrote')
+        key_hex = counter.registration_code_key(code).hex()
+        for where, text in seen.items():
+            for form in (code, code.replace('-', ''), code.lower(), key_hex):
+                self.assertNotIn(form, text, 'the code, or the key it gives, is in %s' % where)
+
+    def test_the_counter_the_wallet_and_the_database_agree_on_a_code(self):
+        """Three places read a code: the counter that makes it, the device that uses it, and the
+        database that checks what the device sends."""
+        import hmac as hmac_module
+        counter, wallet = _counter(), _wallet()
+        for _ in range(50):
+            code, mac_key = counter.new_registration_code()
+            self.assertRegex(code, r'\A[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){5}-[0-9A-HJKMNP-TV-Z]{3}\Z')
+            for typed in (code, code.lower(), code.replace('-', ' '), code.replace('0', 'O').replace('1', 'l')):
+                self.assertEqual(wallet._registration_code_key(typed), mac_key)
+                self.assertEqual(counter.registration_code_key(typed), mac_key)
+            self.assertEqual(mac_key, hashlib.sha256(
+                b'polaris-registration-code/1|' + code.replace('-', '').encode()).digest())
+            text = 'statement %s \u00e9' % os.urandom(8).hex()
+            with self._new_conn() as conn, conn.cursor() as cur:
+                cur.execute("SELECT polaris_hmac_sha256(%s, convert_to(%s, 'UTF8')) AS mac", (mac_key, text))
+                mac = bytes(cur.fetchone()['mac']).hex()
+            self.assertEqual(mac, wallet._registration_mac(code, text))
+            self.assertEqual(mac, hmac_module.new(mac_key, text.encode(), hashlib.sha256).hexdigest())
+        bare = code.replace('-', '')
+        alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+        for i in range(len(bare)):                 # one character mistyped, at every place
+            for c in alphabet.replace(bare[i], ''):
+                with self.assertRaises(ValueError):
+                    counter.registration_code_key(bare[:i] + c + bare[i + 1:])
+        for bad in ('', bare[:-1], bare + '0', 'U' + bare[1:], None):
+            for read in (counter.registration_code_key, wallet._registration_code_key):
+                with self.assertRaises(ValueError):
+                    read(bad)
+
+    def test_hmac_sha256_matches_the_published_vectors(self):
+        """RFC 4231, cases 1 to 4, 6 and 7 (keys shorter than, and longer than, one block)."""
+        cases = (('0b' * 20, '4869205468657265', 'b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7'),
+                 ('4a656665', '7768617420646f2079612077616e7420666f72206e6f7468696e673f',
+                  '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843'),
+                 ('aa' * 20, 'dd' * 50, '773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe'),
+                 (''.join('%02x' % i for i in range(1, 26)), 'cd' * 50,
+                  '82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b'),
+                 ('aa' * 131, b'Test Using Larger Than Block-Size Key - Hash Key First'.hex(),
+                  '60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54'),
+                 ('aa' * 131, (b'This is a test using a larger than block-size key and a larger than block-size data. '
+                               b'The key needs to be hashed before being used by the HMAC algorithm.').hex(),
+                  '9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2'))
+        with self._new_conn() as conn, conn.cursor() as cur:
+            for key, message, want in cases:
+                cur.execute("SELECT encode(polaris_hmac_sha256(decode(%s, 'hex'), decode(%s, 'hex')), 'hex') AS mac",
+                            (key, message))
+                self.assertEqual(cur.fetchone()['mac'], want)
+
+
+class LoginStepUpTests(_HolderKeys, UnauthenticatedTestCase):
+    """The login step-up is the holder's own act for one login: the key registered with a code
+    signs the relying party, its nonce and its PKCE challenge (polaris-login-proof/1). Under the
+    real signer, because a step-up is refused where the instance signs nothing."""
+
+    _rp, _credential, _pkce = AuthBrokerTests._rp, AuthBrokerTests._credential, AuthBrokerTests._pkce
+    _authorize, _basic = AuthBrokerTests._authorize, AuthBrokerTests._basic
+
+    def setUp(self):
+        self._sign_for_real()
+        super().setUp()
+        self.tid, tv, sig = self._credential()
+        self.pack = {'token_value': tv, 'signature_hex': sig}
+
+    def _login(self, cid, challenge, **extra):
+        flask_app.security.rate_limiter.reset()
+        return self._authorize(cid, self.pack['token_value'], self.pack['signature_hex'], challenge, **extra)
+
+    def _proof(self, sk, cid, challenge, sent_issued_at=None, **changed):
+        """The wallet's own statement for this login, or for a login one field away from it."""
+        import oqs
+        fields = {'format': 'polaris-login-proof/1', 'token_value': self.pack['token_value'], 'client_id': cid,
+                  'context_id': 1, 'nonce': 'nonce-test-0001', 'code_challenge': challenge,
+                  'issued_at': self._now(), 'algorithm': 'ML-DSA-65'}
+        fields.update(changed)
+        statement = _wallet()._login_proof_canonical(fields)
+        self.assertEqual(sorted(json.loads(statement)), sorted(fields), 'the signed fields are exactly these eight')
+        with oqs.Signature('ML-DSA-65', sk) as s:
+            return {'issued_at': sent_issued_at or fields['issued_at'],
+                    'signature_hex': s.sign(hashlib.sha3_256(statement).digest()).hex()}
+
+    def _now(self, seconds=0):
+        return ((datetime.now(timezone.utc) + timedelta(seconds=seconds)).replace(microsecond=0)
+                .isoformat().replace('+00:00', 'Z'))
+
+    def _assert_refused(self, r, msg='', status=403, error='insufficient_assurance'):
+        self.assertEqual((r.status_code, (r.get_json() or {}).get('error')), (status, error),
+                         '%s %s' % (msg, r.get_data(as_text=True)))
+        self.assertNotIn('code', r.get_json(), msg)
+
+    def _registered_key(self):
+        pk, sk = self._real_keypair()
+        r = self._register(self.pack, pk)
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        return pk, sk
+
+    def test_the_holders_own_key_steps_the_login_up(self):
+        """The control, end to end: the acr is read from the ID token the authority signed."""
+        cid, secret = self._rp('authenticate', require_holder_key=True)
+        _pk, sk = self._registered_key()
+        verifier, challenge = self._pkce()
+        r = self._login(cid, challenge, login_proof=self._proof(sk, cid, challenge))
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        t = self.client.post('/api/v1/auth/token', headers=self._basic(cid, secret),
+                             data={'grant_type': 'authorization_code', 'code': r.get_json()['code'],
+                                   'code_verifier': verifier})
+        self.assertEqual(t.status_code, 200, t.get_data(as_text=True))
+        token = t.get_json()['id_token']
+        verdict = _repo_tool('polaris_verify_for_login', 'scripts', 'polaris-verify.py').verify_id_token(
+            token, audience=cid, nonce='nonce-test-0001', trusted_anchors=[token['public_key_hex']])
+        self.assertTrue(verdict['token_authentic'] and verdict['audience_matches'] and verdict['nonce_matches'], verdict)
+        self.assertEqual(verdict['acr'], 'polaris:possession+key')
+
+    def test_a_proof_for_one_relying_party_is_no_proof_at_another(self):
+        (first, _s1), (second, _s2) = self._rp('authenticate'), self._rp('authenticate')
+        _verifier, challenge = self._pkce()
+        # Before a key is registered, and with any bytes in the proof's place.
+        self._assert_refused(self._login(second, challenge, require_holder_key=True,
+                                         login_proof={'issued_at': self._now(), 'signature_hex': '00' * 3309}))
+        _pk, sk = self._registered_key()
+        proof = self._proof(sk, first, challenge)
+        self._assert_refused(self._login(second, challenge, require_holder_key=True, login_proof=proof))
+        self.assertEqual(self._login(first, challenge, require_holder_key=True, login_proof=proof).status_code, 200,
+                         'control: at the relying party it names')
+
+    def test_an_ordinary_holder_proof_does_not_step_a_login_up(self):
+        """A holder proof (polaris-holder-proof/1) is another statement, over other fields: the
+        registered key's own signature over one is refused in a login proof's place."""
+        cid, _secret = self._rp('authenticate')
+        pk, sk = self._real_keypair()
+        verifier = _repo_tool('polaris_verify_for_login', 'scripts', 'polaris-verify.py')
+        import oqs
+        _v, challenge = self._pkce()
+        shown = {'format': 'polaris-holder-proof/1', 'token_value': self.pack['token_value'], 'context_id': 1,
+                 'verifier_nonce': 'nonce-test-0001', 'issued_at': self._now(), 'algorithm': 'ML-DSA-65'}
+        with oqs.Signature('ML-DSA-65', sk) as s:
+            shown['signature_hex'] = s.sign(hashlib.sha3_256(verifier._holder_proof_canonical(shown)).digest()).hex()
+        shown['public_key_hex'] = pk
+        self._assert_refused(self._login(cid, challenge, require_holder_key=True, login_proof=shown), 'no key yet')
+        self.assertEqual(self._register(self.pack, pk).status_code, 200)
+        self.assertTrue(verifier.verify_holder_proof(shown)['proof_authentic'], 'control: the showing itself is genuine')
+        self._assert_refused(self._login(cid, challenge, require_holder_key=True, login_proof=shown), 'the live key')
+        self.assertEqual(self._login(cid, challenge, require_holder_key=True,
+                                     login_proof=self._proof(sk, cid, challenge)).status_code, 200, 'control')
+
+    def test_a_relying_party_that_binds_first_does_not_pass(self):
+        """What a showing gives, the credential's value and signature, binds no key; and a key that
+        bound that way keeps working for showings and never for a login."""
+        cid, _secret = self._rp('authenticate')
+        theirs, their_sk = self._real_keypair()
+        bound = self.client.post('/api/v1/holder-key', json=dict(self.pack, holder_public_key_hex=theirs))
+        _v, challenge = self._pkce()
+        r = self._login(cid, challenge, require_holder_key=True, login_proof=self._proof(their_sk, cid, challenge))
+        self._assert_refused(r, 'bound now')
+        self.assertEqual((bound.status_code, bound.get_json()['error']), (401, 'registration_code_required'))
+        self._bind_by_possession(self.tid, theirs)
+        r = self._login(cid, challenge, require_holder_key=True, login_proof=self._proof(their_sk, cid, challenge))
+        self._assert_refused(r, 'bound by possession, before the upgrade')
+        self.assertEqual(self._login(cid, challenge).status_code, 200, 'control: a plain login does not change')
+
+    def test_every_signed_field_is_held_and_the_window_is(self):
+        cid, _secret = self._rp('authenticate', require_holder_key=True)
+        _pk, sk = self._registered_key()
+        _v, challenge = self._pkce()
+        self._assert_refused(self._login(cid, challenge), 'no proof')
+        for field, value in (('format', 'polaris-holder-proof/1'), ('token_value', 'TKN-OTHER'),
+                             ('client_id', cid + 'x'), ('context_id', 2), ('nonce', 'nonce-test-0002'),
+                             ('code_challenge', self._pkce()[1]), ('algorithm', 'ML-DSA-87')):
+            with self.subTest(field):
+                self._assert_refused(self._login(cid, challenge, login_proof=self._proof(sk, cid, challenge, **{field: value})))
+        with self.subTest('issued_at'):
+            self._assert_refused(self._login(cid, challenge, login_proof=self._proof(
+                sk, cid, challenge, sent_issued_at=self._now(), issued_at=self._now(-60))))
+        for label, seconds in (('too old', -301), ('too far ahead', 330)):
+            with self.subTest(label):
+                self._assert_refused(self._login(cid, challenge, login_proof=self._proof(
+                    sk, cid, challenge, issued_at=self._now(seconds))))
+        for label, proof in (('a text', 'x'), ('nothing in it', {}), ('no signature', {'issued_at': self._now()}),
+                             ('a naive instant', dict(self._proof(sk, cid, challenge), issued_at='2026-12-23T00:00:00')),
+                             ('not an instant', dict(self._proof(sk, cid, challenge), issued_at='now')),
+                             ('not hex', {'issued_at': self._now(), 'signature_hex': 'zz'}),
+                             ('a number', {'issued_at': 1, 'signature_hex': 1})):
+            with self.subTest(label):
+                self._assert_refused(self._login(cid, challenge, login_proof=proof))
+        self.assertEqual(self._login(cid, challenge, login_proof=self._proof(sk, cid, challenge, issued_at=self._now(-290)))
+                         .status_code, 200, 'control: inside the window')
+
+    def test_a_rotated_or_revoked_key_signs_no_login(self):
+        cid, _secret = self._rp('authenticate', require_holder_key=True)
+        _k1, sk1 = self._registered_key()
+        k2, sk2 = self._real_keypair()
+        _v, challenge = self._pkce()
+        tv = self.pack['token_value']
+        r = self.client.post('/api/v1/holder-key', json=dict(
+            self.pack, event='rotated', holder_public_key_hex=k2, change_proof=self._change_proof(sk1, tv, 'rotated', k2)))
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self._assert_refused(self._login(cid, challenge, login_proof=self._proof(sk1, cid, challenge)), 'the replaced key')
+        self.assertEqual(self._login(cid, challenge, login_proof=self._proof(sk2, cid, challenge)).status_code, 200,
+                         'control: the key it was rotated to')
+        r = self.client.post('/api/v1/holder-key', json=dict(
+            self.pack, event='revoked', change_proof=self._change_proof(sk2, tv, 'revoked', k2)))
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self._assert_refused(self._login(cid, challenge, login_proof=self._proof(sk2, cid, challenge)), 'the revoked key')
+
+    def test_an_instance_that_signs_nothing_refuses_the_step_up(self):
+        """The placeholder profile: the ID token carries no signature, so it may not say that the
+        holder's key was proved. The credential's own signature is a real one here, so what is
+        refused is the step-up and nothing before it."""
+        cid, _secret = self._rp('authenticate')
+        _pk, sk = self._registered_key()
+        _v, challenge = self._pkce()
+        proof = self._proof(sk, cid, challenge)
+        self.assertEqual(self._login(cid, challenge, require_holder_key=True, login_proof=proof).status_code, 200, 'control')
+        with patch.dict(os.environ, {'POLARIS_USE_REAL_PQC': '0'}):
+            self.assertEqual(self._login(cid, challenge).status_code, 200, 'control: a plain login is served')
+            self._assert_refused(self._login(cid, challenge, require_holder_key=True, login_proof=proof))
+
+    def test_a_proof_sent_unasked_is_checked_not_ignored(self):
+        cid, _secret = self._rp('authenticate')
+        _pk, sk = self._registered_key()
+        _v, challenge = self._pkce()
+        r = self._login(cid, challenge, login_proof=self._proof(sk, cid, challenge))
+        self.assertEqual((r.status_code, r.get_json()['acr']), (200, 'polaris:possession+key'))
+        self._assert_refused(self._login(cid, challenge, login_proof=self._proof(sk, cid + 'x', challenge)))
+        r = self._login(cid, challenge)
+        self.assertEqual((r.status_code, r.get_json()['acr']), (200, 'polaris:possession'))
+
+    def test_a_duress_code_beside_a_valid_proof_changes_nothing_visible(self):
+        import time
+        cid, _secret = self._rp('authenticate', require_holder_key=True)
+        _pk, sk = self._registered_key()
+        _owner_write("UPDATE IdentityToken SET duress_code_hash = %s WHERE token_id = %s",
+                     (flask_app.security.hash_password('4321'), self.tid))
+        _v, challenge = self._pkce()
+        count = lambda: flask_app.query("SELECT count(*) AS n FROM DuressEvent", fetch='one', primary=True)['n']
+        before = count()
+        ordinary, duress = (self._login(cid, challenge, presented_code=code, login_proof=self._proof(sk, cid, challenge))
+                            for code in ('9999', '4321'))
+        self.assertEqual((ordinary.status_code, duress.status_code), (200, 200), duress.get_data(as_text=True))
+        a, b = ordinary.get_json(), duress.get_json()
+        self.assertEqual(sorted(a), sorted(b))
+        self.assertEqual((a['acr'], a['expires_in'], len(a['code'])), (b['acr'], b['expires_in'], len(b['code'])))
+        self.assertEqual(a['acr'], 'polaris:possession+key')
+        self.assertEqual(len(ordinary.get_data()), len(duress.get_data()))
+        self.assertEqual(sorted(ordinary.headers.keys()), sorted(duress.headers.keys()))
+        time.sleep(1.0)   # the duress record is written off the request thread by design
+        self.assertEqual(count(), before + 1, 'the duress code is recorded')
 
 
 class OfflineStatusAssertionTests(PolarisTestCase):
@@ -23794,8 +24590,9 @@ class RefusalsTheAppMutationDrillFound(PolarisTestCase):
         self.assertEqual(r.status_code, 400, r.get_data(as_text=True)[:200])
         self.assertEqual(r.get_json()['error'], 'invalid_request')
         self.assertEqual(r.get_json()['error_description'], 'token_value and signature_hex are required')
-        ok = self.client.post('/api/v1/holder-key', json=dict(body, signature_hex=sig))
-        self.assertEqual(ok.status_code, 200, ok.get_data(as_text=True))
+        r = self.client.post('/api/v1/holder-key', json=dict(body, signature_hex=sig))
+        self.assertEqual(r.get_json()['error'], 'registration_code_required',
+                         'control: with the signature the credential is accepted, and the next thing is asked')
 
     def test_mdoc_refuses_elements_that_are_not_a_list_of_names(self):
         """/api/v1/mdoc refuses an `elements` that is not a list of strings."""

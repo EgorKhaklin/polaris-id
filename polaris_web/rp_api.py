@@ -59,7 +59,6 @@ from app import (
     _not_expired,
     _operator_authority_permits,
     _signing_algorithm,
-    _zk_verify_and_consume,
     app,
     db_error_to_message,
     get_db,
@@ -542,9 +541,12 @@ def api_v1_epoch_leaves(epoch_id):
 # presenting this credential right now holds that key. A verifier checks the chain offline:
 # issuer anchor -> binding -> holder key -> proof.
 #
-# The private key never reaches Polaris. Binding is proved by POSSESSION of the credential,
-# exactly as a status assertion is, so an operator cannot bind a key to a credential they do
-# not hold. And the proof is signed over the context, the verifier's nonce and the instant,
+# The private key never reaches Polaris. A first binding is proved by a one-time registration
+# code handed over in person: the credential itself reaches every relying party that takes a
+# full showing, so holding it cannot be what makes a key the holder's. The device sends an HMAC
+# under a key derived from the code, over the exact statement it registers
+# (polaris-holder-registration/1); the database checks it, and this application passes the text
+# through unread. And the proof is signed over the context, the verifier's nonce and the instant,
 # never over the presented code: a coerced presentation stays byte-indistinguishable from a
 # consenting one, which is the vocation this key could otherwise have weakened.
 _HOLDER_BINDING_FORMAT = 'polaris-holder-binding/1'
@@ -552,6 +554,8 @@ _HOLDER_PROOF_FORMAT = 'polaris-holder-proof/1'
 _HOLDER_BINDING_TTL = int(os.environ.get('POLARIS_HOLDER_BINDING_TTL', '86400'))
 _HOLDER_KEY_CHANGE_FORMAT = 'polaris-holder-key-change/1'
 _HOLDER_KEY_CHANGE_WINDOW = 300      # seconds a holder-signed key change stays fresh
+_LOGIN_PROOF_FORMAT = 'polaris-login-proof/1'
+_LOGIN_PROOF_WINDOW = 300            # seconds a holder-signed login proof stays fresh
 
 
 def _agent_grant_statement(body):
@@ -617,13 +621,91 @@ def _holder_proof_statement(body):
 def _holder_key_change_statement(body):
     """Canonical bytes the LIVE holder key signs to rotate or revoke itself (2026-10-01, review
     S1). The pair a credential is presented with reaches every relying party that verifies it,
-    so possession alone may make only the first binding; changing a bound key takes that key.
+    so it changes nothing here: a first binding takes a registration code, a change that key.
     Its own format, so a presentation's holder proof can never stand in for one. Names the new
     key for a rotation and the live key for a revocation; `algorithm` is the signer's."""
     statement = {k: body.get(k) for k in
                  ('format', 'token_value', 'event', 'holder_public_key_hex', 'holder_algorithm',
                   'issued_at', 'algorithm')}
     return json.dumps(statement, sort_keys=True, separators=(',', ':')).encode('utf-8')
+
+
+def _login_proof_statement(body):
+    """Canonical bytes the holder's registered key signs to step ONE login up. MUST match
+    scripts/polaris-wallet.py's _login_proof_canonical.
+
+    It names the relying party, that party's nonce and its PKCE challenge, so a proof made for one
+    login is a proof for no other. Its own format, so a holder proof (polaris-holder-proof/1)
+    never stands in for one. It does not cover presented_code:
+    a login under duress carries the same proof an ordinary one does."""
+    statement = {k: body.get(k) for k in
+                 ('format', 'token_value', 'client_id', 'context_id', 'nonce', 'code_challenge',
+                  'issued_at', 'algorithm')}
+    return json.dumps(statement, sort_keys=True, separators=(',', ':')).encode('utf-8')
+
+
+def _login_proof_holds(proof, token_id, login):
+    """True when `proof` {issued_at, signature_hex} is a fresh signature by the holder's live key
+    over exactly `login`, the fields this server read from the request it is answering, and that
+    key was registered with a code. Both ML-DSA implementations must agree. Under the placeholder
+    profile no token is signed, so none can say that a key was proved, and there nothing holds."""
+    from datetime import datetime, timezone
+    if not (pqc_signing.is_enabled() and isinstance(proof, dict) and isinstance(proof.get('issued_at'), str)
+            and isinstance(proof.get('signature_hex'), str) and re.fullmatch(r'[0-9a-f]+', proof['signature_hex'])):
+        return False
+    try:
+        when = datetime.fromisoformat(proof['issued_at'].replace('Z', '+00:00'))
+        age = abs((datetime.now(timezone.utc) - when).total_seconds())
+    except (TypeError, ValueError, OverflowError):    # TypeError: an instant without a zone
+        return False
+    key = query("SELECT public_key_hex, algorithm FROM holder_key_by_code(%s)",
+                (token_id,), fetch='one', primary=True)
+    if age > _LOGIN_PROOF_WINDOW or not key:
+        return False
+    statement = _login_proof_statement(dict(login, format=_LOGIN_PROOF_FORMAT, issued_at=proof['issued_at'],
+                                            algorithm=key['algorithm']))
+    try:
+        return pqc_signing.verify_both(statement, proof['signature_hex'], key['public_key_hex'],
+                                       require_witness=True, algorithm=key['algorithm'])
+    except pqc_signing.PQCUnavailableError:
+        return False
+
+
+def _register_holder_key(row, registration):
+    """Register the holder key a one-time code was handed over for: pass the device's statement and
+    MAC to uc_register_holder unread, and return None or the refusal to answer with. Every code
+    that does not count gets the same answer, whatever was wrong with it."""
+    malformed = 'registration is {statement, mac_hex}: the exact text of a polaris-holder-registration/1 ' \
+                'statement with empty leaves, and its HMAC-SHA256 as 64 lowercase hex characters'
+    try:
+        statement, mac_hex = registration['statement'], registration['mac_hex']
+        well_formed = '\x00' not in statement and statement.encode('utf-8') and re.fullmatch(r'[0-9a-f]{64}', mac_hex)
+    except (AttributeError, KeyError, TypeError, UnicodeEncodeError):
+        well_formed = False
+    if not well_formed:
+        return jsonify(error='invalid_request', error_description=malformed), 400
+    refused = jsonify(error='registration_refused',
+                      error_description='this registration does not count for the presented credential; '
+                                        'ask its issuer for a new registration code'), 403
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT uc_register_holder(%s, %s) AS token_id",
+                        (statement, psycopg2.Binary(bytes.fromhex(mac_hex))))
+            if cur.fetchone()['token_id'] != row['token_id']:    # a code for another credential
+                conn.rollback()
+                return refused
+        conn.commit()
+    except psycopg2.Error as e:
+        conn.rollback()
+        if e.pgcode == '42501':      # insufficient_privilege: the routine's one refusal
+            return refused
+        if e.pgcode == '22023':      # invalid_parameter_value: not a statement of the format
+            return jsonify(error='invalid_request', error_description=malformed), 400
+        raise
+    finally:
+        conn.close()
+    return None
 
 
 def _holder_key_change_refused(proof, token_value, event, holder_key, holder_alg, live):
@@ -705,21 +787,25 @@ def _holder_binding_for(token_value, row):
 def api_v1_holder_key_bind():
     """P9.1: bind, rotate or revoke a HOLDER key.
 
-    Request: { token_value, signature_hex, holder_public_key_hex, holder_algorithm?,
-               event? ('bound' | 'rotated' | 'revoked'), change_proof? {issued_at, signature_hex} }
+    Request: { token_value, signature_hex, event? ('bound' | 'rotated' | 'revoked'),
+               registration? {statement, mac_hex}                              for 'bound',
+               holder_public_key_hex?, holder_algorithm?                       for 'rotated',
+               change_proof? {issued_at, signature_hex}                        for either change }
     Response: the issuer-signed polaris-holder-binding/1 for the credential.
 
-    The first binding, and the first after a revocation, is proved by possession of the
-    credential, like the status assertion: no bearer, no operator, no session. Possession is
-    what every relying party sees, so from then on a rotation or revocation also carries
-    change_proof, the live key's signature over polaris-holder-key-change/1 (2026-10-01, review
-    S1). No private key reaches this endpoint. Nothing about who bound a key is recorded beyond
-    the append-only register, which uc_record_holder_key_event alone writes."""
+    Every request presents the credential, like the status assertion: no bearer, no operator, no
+    session. What every relying party sees changes nothing by itself: a binding also carries a
+    registration made with the one-time code its holder was given in person, and a rotation or
+    revocation carries change_proof, the live key's signature over polaris-holder-key-change/1
+    (2026-10-01, review S1). No private key and no code reaches this endpoint. Nothing about who
+    bound a key is recorded beyond the append-only register, which uc_register_holder and
+    uc_record_holder_key_event alone write."""
     body = _json_object()
     token_value = body.get('token_value')
     presented_sig_hex = body.get('signature_hex')
     holder_key = body.get('holder_public_key_hex')
     event = body.get('event') or 'bound'
+    registration = body.get('registration')
     holder_alg = body.get('holder_algorithm') or 'ML-DSA-65'
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
@@ -730,7 +816,12 @@ def api_v1_holder_key_bind():
     if event not in ('bound', 'rotated', 'revoked'):
         return jsonify(error='invalid_request',
                        error_description="event must be 'bound', 'rotated' or 'revoked'"), 400
-    if event != 'revoked' and not (isinstance(holder_key, str) and re.fullmatch(r'[0-9a-f]{64,}', holder_key)):
+    if registration is not None and (event != 'bound' or holder_key is not None
+                                     or body.get('holder_algorithm') is not None):
+        return jsonify(error='invalid_request',
+                       error_description="registration binds a key and names it: send it with event 'bound', "
+                                         'and no holder_public_key_hex or holder_algorithm beside it'), 400
+    if event == 'rotated' and not (isinstance(holder_key, str) and re.fullmatch(r'[0-9a-f]{64,}', holder_key)):
         return jsonify(error='invalid_request',
                        error_description='holder_public_key_hex must be lowercase hex, 64 characters or more'), 400
     if holder_alg not in ('ML-DSA-65', 'ML-DSA-87'):
@@ -748,39 +839,41 @@ def api_v1_holder_key_bind():
         return jsonify(error='not_active',
                        error_description='a holder key binds only to an ACTIVE credential'), 409
 
-    # 2026-10-01 (review S1). The pair a credential is presented with reaches every relying party
-    # that verifies it, so it may make only the FIRST binding: trust on first use, and the first
-    # after a revocation. A bound key changes only by that key: 'rotated' and 'revoked' carry
-    # change_proof, the live key's signature over polaris-holder-key-change/1. Before this, anyone
-    # who had seen a presentation could bind over the holder's key, rotate it to their own, or
-    # revoke it.
-    live = query("SELECT public_key_hex, algorithm, event FROM HolderKeyCurrent WHERE token_id = %s",
-                 (row['token_id'],), fetch='one', primary=True)
-    live = live if live and live['event'] != 'revoked' else None
-    if event == 'bound' and live:
-        return jsonify(error='holder_key_bound',
-                       error_description='a holder key is already bound; rotate it with a change_proof '
-                                         'signed by that key'), 409
-    if event != 'bound':
-        if not live:
-            return jsonify(error='no_holder_key',
-                           error_description='no holder key is bound to this credential'), 409
-        if event == 'revoked':
-            holder_key, holder_alg = live['public_key_hex'], live['algorithm']
-        refused = _holder_key_change_refused(body.get('change_proof'), token_value, event,
-                                             holder_key, holder_alg, live)
+    # The pair a credential is presented with reaches every relying party that verifies it, so it
+    # binds no key and changes none. A binding takes the one-time code handed over in person; a
+    # bound key changes only by that key (2026-10-01, review S1): 'rotated' and 'revoked' carry
+    # change_proof, the live key's signature over polaris-holder-key-change/1.
+    if event == 'bound':
+        if registration is None:
+            return jsonify(error='registration_code_required',
+                           error_description='binding a holder key takes registration {statement, mac_hex}, made '
+                                             'on the device with the one-time code its holder was given in person'), 401
+        refused = _register_holder_key(row, registration)
         if refused:
             return refused
+        binding = _holder_binding_for(token_value, row)
+        return _private_artifact(binding or {'error': 'no_binding'}, 200 if binding else 500)
+
+    live = query("SELECT public_key_hex, algorithm, event FROM HolderKeyCurrent WHERE token_id = %s",
+                 (row['token_id'],), fetch='one', primary=True)
+    if not live or live['event'] == 'revoked':
+        return jsonify(error='no_holder_key',
+                       error_description='no holder key is bound to this credential'), 409
+    if event == 'revoked':
+        holder_key, holder_alg = live['public_key_hex'], live['algorithm']
+    refused = _holder_key_change_refused(body.get('change_proof'), token_value, event,
+                                         holder_key, holder_alg, live)
+    if refused:
+        return refused
 
     conn = get_db()
     try:
         with conn.cursor() as cur:
-            # The register's only writer (review S2): it sets the instant and holds the order.
+            # The register's writer for a change (review S2): it sets the instant and holds the order.
             # review S1: pass the signer (the live key we verified change_proof against) so the routine
             # confirms it is still the live key under the lock, closing the read-before-lock rotation race.
             cur.execute("SELECT uc_record_holder_key_event(%s, %s, %s, %s, %s)",
-                        (row['token_id'], holder_key, holder_alg, event,
-                         live['public_key_hex'] if live else None))
+                        (row['token_id'], holder_key, holder_alg, event, live['public_key_hex']))
         conn.commit()
     except psycopg2.Error as e:
         conn.rollback()
@@ -2350,8 +2443,8 @@ def api_v1_sign_holder(agency_id):
 #
 # Authorization code + PKCE, the protocol core with no session product around it. The holder
 # proves possession of an issued, ACTIVE credential at its issuing authority's instance and
-# names the relying party, the context, the disclosure level and (optionally) a ZK membership
-# proof for step-up; the instance hands back a short-lived, stateless, signed authorization
+# names the relying party, the context, the disclosure level and, for step-up, a proof by the
+# holder's own registered key over this one login; the instance hands back a short-lived, stateless, signed authorization
 # code. The relying party exchanges the code -- authenticated by its client credentials and
 # bound by PKCE to the holder's session -- for a polaris-id-token/1 signed by the ISSUING
 # AGENCY's ML-DSA-65 key. The vocation's guards stay: the subject is
@@ -2363,7 +2456,7 @@ def api_v1_sign_holder(agency_id):
 _ID_TOKEN_FORMAT = 'polaris-id-token/1'
 _ID_TOKEN_TTL = 300
 _AUTH_ACR_POSSESSION = 'polaris:possession'
-_AUTH_ACR_ZK = 'polaris:possession+zk'
+_AUTH_ACR_HOLDER_KEY = 'polaris:possession+key'
 
 
 _PAIRWISE_TAG = 'polaris-pairwise/1'
@@ -2418,18 +2511,20 @@ _REQUIRABLE_ENROLLMENT = ('PENDING_ENROLLMENT', 'ENROLLED', 'EXEMPT')
 def api_v1_auth_authorize():
     """P8.4, the HOLDER side. Body: {client_id, nonce, code_challenge, code_challenge_method
     'S256', context_id, disclosure_level, token_value, signature_hex, presented_code?,
-    require_zk?, zk? {epoch_id, nonce, proof_bundle}, required_enrollment?}. Possession-
+    require_holder_key?, login_proof? {issued_at, signature_hex}, required_enrollment?}. Possession-
     authenticated, no session. Refuses a relying party without the 'authenticate' scope
     (uniform invalid_client), a credential that is not ACTIVE or not permitted in the context,
     an enrollment status other than a required one, and a step-up the holder cannot meet; a
-    duress code is served identically and recorded silently. The relying party's REGISTERED
-    policy (require_zk, required_enrollment, required_context_id) binds; the request may only
-    add to it, and a malformed addition is refused. Returns an encrypted, opaque,
-    stateless authorization code bound to the PKCE challenge. The rate limiter's counters stay in
-    Redis memory for their window."""
+    duress code is served identically and recorded silently. login_proof is the holder's
+    registered key's signature over this login (polaris-login-proof/1), rebuilt here from the
+    request it answers; it is asked for by policy or by the request, and checked whenever it is
+    sent. The relying party's REGISTERED policy (require_holder_key, required_enrollment,
+    required_context_id) binds; the request may only add to it, and a malformed addition is
+    refused. Returns an encrypted, opaque, stateless authorization code bound to the PKCE
+    challenge. The rate limiter's counters stay in Redis memory for their window."""
     body = _json_object()
     client_id = body.get('client_id')
-    rp = query("SELECT rp_id, client_id, scope, enabled, require_zk, required_enrollment, required_context_id "
+    rp = query("SELECT rp_id, client_id, scope, enabled, require_holder_key, required_enrollment, required_context_id "
                "FROM RelyingParty WHERE client_id = %s",
                (client_id,), fetch='one', primary=True) if isinstance(client_id, str) else None
     if not rp or not rp['enabled'] or not rp_auth.has_scope(rp['scope'], rp_auth.SCOPE_AUTHENTICATE):
@@ -2457,15 +2552,19 @@ def api_v1_auth_authorize():
     if disclosure_level not in ('ZERO_KNOWLEDGE', 'SELECTIVE', 'FULL'):
         return jsonify(error='invalid_request', error_description='disclosure_level must be ZERO_KNOWLEDGE, SELECTIVE or FULL'), 400
     # What a request adds must be a requirement: a status a relying party could register, and a
-    # boolean step-up. Until 2026-09-30 a status that was not a string was skipped and require_zk
-    # was read for truth, so a malformed ask was served as none, or as a different one.
-    asked_enrollment, asked_zk = body.get('required_enrollment'), body.get('require_zk')
+    # boolean step-up. Anything else is refused, never served as no ask or as a different one.
+    asked_enrollment, asked_key = body.get('required_enrollment'), body.get('require_holder_key')
     if asked_enrollment is not None and not (isinstance(asked_enrollment, str)
                                              and asked_enrollment.upper() in _REQUIRABLE_ENROLLMENT):
         return jsonify(error='invalid_request', error_description='required_enrollment must be one of '
                        + ', '.join(_REQUIRABLE_ENROLLMENT)), 400
-    if asked_zk is not None and not isinstance(asked_zk, bool):
-        return jsonify(error='invalid_request', error_description='require_zk must be true or false'), 400
+    if asked_key is not None and not isinstance(asked_key, bool):
+        return jsonify(error='invalid_request', error_description='require_holder_key must be true or false'), 400
+    if 'zk' in body or 'require_zk' in body:
+        # A membership proof does not say whose login it is: refused by name, never ignored.
+        return jsonify(error='invalid_request',
+                       error_description='zk and require_zk do not step a login up: ask with require_holder_key '
+                                         'and send login_proof, signed by the holder\'s registered key'), 400
     token_value, presented = body.get('token_value'), body.get('signature_hex')
     if not isinstance(token_value, str) or not isinstance(presented, str):
         return jsonify(error='invalid_request', error_description='token_value and signature_hex (the presented credential) are required'), 400
@@ -2488,8 +2587,7 @@ def api_v1_auth_authorize():
         _check_and_record_duress(row['token_id'], context_id, row['issuing_agency_id'], presented_code)
     # The ID token minted from this code is the issuing agency's signed statement and names this
     # context, so the credential must be permitted in it: every other statement this instance
-    # signs takes its context from TokenPermission, and a ZK step-up proves membership in an
-    # epoch built from it. Until 2026-09-30 any context_id was signed, even one that does not exist.
+    # signs takes its context from TokenPermission.
     if not query("SELECT 1 FROM TokenPermission WHERE token_id = %s AND context_id = %s",
                  (row['token_id'], context_id), fetch='one', primary=True):
         return jsonify(error='forbidden', error_description='the presented credential is not permitted '
@@ -2504,16 +2602,16 @@ def api_v1_auth_authorize():
         if required and enrollment != required.upper():
             return jsonify(error='insufficient_enrollment', error_description='the holder is not %s' % required.upper()), 403
     acr = _AUTH_ACR_POSSESSION
-    if rp['require_zk'] or asked_zk:
-        zk_req = body.get('zk') if isinstance(body.get('zk'), dict) else None
-        try:
-            ok, reason, _status = _zk_verify_and_consume(int(zk_req['epoch_id']), context_id, int(zk_req['nonce']), zk_req['proof_bundle']) \
-                if zk_req else (False, 'no proof presented', 200)
-        except (KeyError, TypeError, ValueError, OverflowError):
-            ok, reason = False, 'malformed zk step-up'
-        if not ok:
-            return jsonify(error='insufficient_assurance', error_description='step-up required: %s' % (reason or 'the proof did not verify')), 403
-        acr = _AUTH_ACR_ZK
+    login_proof = body.get('login_proof')
+    if rp['require_holder_key'] or asked_key or login_proof is not None:
+        if not _login_proof_holds(login_proof, row['token_id'], {
+                'token_value': token_value, 'client_id': rp['client_id'], 'context_id': context_id,
+                'nonce': nonce, 'code_challenge': challenge}):
+            return jsonify(error='insufficient_assurance',
+                           error_description='step-up required: send login_proof {issued_at, signature_hex}, a '
+                                             'polaris-login-proof/1 statement for this login signed within %d seconds '
+                                             'by the holder key registered with a code' % _LOGIN_PROOF_WINDOW), 403
+        acr = _AUTH_ACR_HOLDER_KEY
     from datetime import datetime, timezone
     auth_time = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
     code = rp_auth.issue_auth_code(rp_auth.keys_of(app), {
@@ -2541,8 +2639,11 @@ def api_v1_auth_token():
         return jsonify(error='invalid_client'), 401
     code, verifier = request.form.get('code'), request.form.get('code_verifier')
     payload = rp_auth.validate_auth_code(rp_auth.keys_of(app), code)
+    # The acr is one of the two authorize checks. During a rolling deploy the previous release's codes
+    # are redeemed here too, and one that names a membership proof is not signed.
     if not payload or payload.get('cid') != client_id or not isinstance(verifier, str) or not (43 <= len(verifier) <= 128) \
-            or not hmac.compare_digest(_pkce_challenge(verifier), str(payload.get('cc') or '')):
+            or not hmac.compare_digest(_pkce_challenge(verifier), str(payload.get('cc') or '')) \
+            or payload.get('acr') not in (_AUTH_ACR_POSSESSION, _AUTH_ACR_HOLDER_KEY):
         return jsonify(error='invalid_grant'), 400
     code_hash = hashlib.sha3_256(str(code).encode('utf-8')).hexdigest()
     try:

@@ -63,6 +63,33 @@ if [ "${POLARIS_ENV:-}" = "production" ] \
     exit 2
 fi
 
+# polaris_registrar's password (docs/design/holder-side-keys.md), judged here for the same reason and
+# set after the migrations. 09_grants.sql creates that login unable to log in, so without this file no
+# registration code can be made until an operator gives it a password.
+REGISTRAR_PASSWORD=""
+if [ -n "${POLARIS_REGISTRAR_PASSWORD_FILE:-}" ] && [ -r "$POLARIS_REGISTRAR_PASSWORD_FILE" ]; then
+    REGISTRAR_PASSWORD="$(tr -d '\r\n' < "$POLARIS_REGISTRAR_PASSWORD_FILE")"
+    if [ ${#REGISTRAR_PASSWORD} -lt 24 ] || printf '%s' "$REGISTRAR_PASSWORD" | LC_ALL=C grep -q '[^!-~]'; then
+        echo "FATAL: polaris_registrar's password must be at least 24 printable ASCII characters, with no space." >&2
+        exit 2
+    fi
+    command -v python3 > /dev/null \
+        || { echo "FATAL: python3 computes polaris_registrar's SCRAM verifier and is not on PATH." >&2; exit 2; }
+fi
+
+# The SCRAM-SHA-256 verifier of the password on stdin, as psql's \password computes one: the server
+# is never sent the password itself.
+scram_verifier() {
+    python3 -c '
+import base64, hashlib, hmac, os, sys
+pw = sys.stdin.buffer.read(); salt = os.urandom(16); n = 4096
+salted = hashlib.pbkdf2_hmac("sha256", pw, salt, n)
+ck = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
+sk = hmac.new(salted, b"Server Key", hashlib.sha256).digest()
+b64 = lambda x: base64.b64encode(x).decode()
+print("SCRAM-SHA-256$%d:%s$%s:%s" % (n, b64(salt), b64(hashlib.sha256(ck).digest()), b64(sk)))'
+}
+
 ROTATE_APP_PASSWORD=0
 if [ -n "$POLARIS_APP_PASSWORD" ] && [ "$POLARIS_APP_PASSWORD" != "polaris_dev_password" ]; then
     # F-13: password complexity gate. The polaris_app role can read every row in
@@ -112,14 +139,7 @@ fi
 # python on stdin.
 if [ "$ROTATE_APP_PASSWORD" = 1 ]; then
     echo "Setting polaris_app's password..."
-    verifier=$(printf '%s' "$POLARIS_APP_PASSWORD" | python3 -c '
-import base64, hashlib, hmac, os, sys
-pw = sys.stdin.buffer.read(); salt = os.urandom(16); n = 4096
-salted = hashlib.pbkdf2_hmac("sha256", pw, salt, n)
-ck = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
-sk = hmac.new(salted, b"Server Key", hashlib.sha256).digest()
-b64 = lambda x: base64.b64encode(x).decode()
-print("SCRAM-SHA-256$%d:%s$%s:%s" % (n, b64(salt), b64(hashlib.sha256(ck).digest()), b64(sk)))')
+    verifier=$(printf '%s' "$POLARIS_APP_PASSWORD" | scram_verifier)
     if [ -n "$(psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -qtAc \
                  "SELECT 1 FROM pg_roles WHERE rolname = 'polaris_app'")" ]; then
         app_role_sql="ALTER ROLE polaris_app WITH PASSWORD '%s';\n"
@@ -205,6 +225,13 @@ SQL
         echo "  ✓ applied: $name (sha=${sha:0:16}…)"
     done
     echo "Applied $count migration(s)."
+fi
+
+if [ -n "$REGISTRAR_PASSWORD" ]; then
+    echo "Giving polaris_registrar its password..."
+    printf "ALTER ROLE polaris_registrar WITH LOGIN PASSWORD '%s';\n" \
+            "$(printf '%s' "$REGISTRAR_PASSWORD" | scram_verifier)" \
+        | psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -q > /dev/null
 fi
 
 # v9.126 — streaming-replication readiness. When the operator provides a

@@ -809,6 +809,67 @@ BEGIN
     END IF;
 END$$;
 
+-- ----------------------------------------------------------------------------
+-- 2026-12-24. The registration codes, and the login that makes them.
+--
+-- A first holder key is bound with a one-time code handed over in person
+-- (docs/design/holder-side-keys.md). The application role must not be able to make one, or the
+-- code would prove nothing about the application: it registers a key with a code, through
+-- uc_register_holder, and reads a code's dates through HolderRegistrationCodeStatus. The key
+-- derived from a code is in no column it may read. The codes are made by polaris_registrar, a
+-- login of its own for the counter, which runs that one routine and holds no right on any table.
+-- It is created without the right to log in; the operator gives it a password
+-- (docs/operator/SECRETS.md), and that secret is never mounted into the application's container.
+-- migrations/2026-12-24-015-login-step-up-by-the-holders-key.up.sql carries the same.
+-- ----------------------------------------------------------------------------
+REVOKE ALL ON HolderRegistrationCode, HolderRegistrationCodeStatus FROM PUBLIC, polaris_app;
+REVOKE ALL ON SEQUENCE holderregistrationcode_code_id_seq FROM PUBLIC, polaris_app;
+GRANT SELECT (code_id, token_id, created_at, expires_at, spent_at, replaced_at)
+    ON HolderRegistrationCode TO polaris_app;
+GRANT SELECT ON HolderRegistrationCodeStatus TO polaris_app;
+REVOKE ALL ON FUNCTION uc_create_registration_code(TEXT, BYTEA, INTEGER) FROM PUBLIC, polaris_app;
+REVOKE ALL ON FUNCTION polaris_hmac_sha256(BYTEA, BYTEA) FROM PUBLIC, polaris_app;
+REVOKE ALL ON FUNCTION uc_register_holder(TEXT, BYTEA) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION uc_register_holder(TEXT, BYTEA) TO polaris_app;
+
+DO $$
+DECLARE
+    v RECORD;
+BEGIN
+    -- Its right to log in is the operator's to give, so a role that has it keeps it.
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'polaris_registrar') THEN
+        CREATE ROLE polaris_registrar NOLOGIN NOINHERIT;
+    ELSIF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'polaris_registrar' AND rolinherit) THEN
+        ALTER ROLE polaris_registrar NOINHERIT;
+    END IF;
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO polaris_registrar', current_database());
+
+    -- What it sends is as good as the code until the code is used, so no statement of this login
+    -- is written to the server's log, itself or in a printed plan, or shown in pg_stat_activity. A
+    -- block of its own: the role stays when the settings are refused.
+    BEGIN
+        FOR v IN SELECT * FROM (VALUES ('log_statement', 'none'), ('log_min_duration_statement', '-1'),
+                                       ('log_min_duration_sample', '-1'), ('log_transaction_sample_rate', '0'),
+                                       ('log_min_error_statement', 'panic'), ('track_activities', 'off'),
+                                       ('debug_print_parse', 'off'), ('debug_print_rewritten', 'off'),
+                                       ('debug_print_plan', 'off')) s(name, value)
+        LOOP
+            IF NOT EXISTS (SELECT 1 FROM pg_db_role_setting
+                            WHERE setdatabase = 0 AND setrole = 'polaris_registrar'::regrole
+                              AND v.name || '=' || v.value = ANY (setconfig)) THEN
+                EXECUTE format('ALTER ROLE polaris_registrar SET %I = %L', v.name, v.value);
+            END IF;
+        END LOOP;
+    EXCEPTION WHEN insufficient_privilege THEN
+        -- A managed server keeps these settings to its superuser. polaris-id registration-code
+        -- reads them on its own connection and makes no code while its statements would be logged.
+        RAISE NOTICE 'statement logging for polaris_registrar was not set by this role: %', SQLERRM;
+    END;
+END$$;
+
+GRANT USAGE ON SCHEMA public TO polaris_registrar;
+GRANT EXECUTE ON FUNCTION uc_create_registration_code(TEXT, BYTEA, INTEGER) TO polaris_registrar;
+
 -- 2026-10-02 (lab/strategy/009, step 4). The activity rollups the Atlas reads, likewise: written only
 -- by the owner's triggers and routines; the application role reads them and may fold. Recounting
 -- them SHARE-locks both event tables, and is the owner's.

@@ -97,6 +97,7 @@ REGISTRY = {
     "exchangenonce":              ("reapplied", "consumed_at", "replay-register: an exchange nonce consumed"),
     "exchangereceiptlog":         ("counted", "minted_at", "exchange receipts after T"),
     "holderkeyevent":             ("reapplied", "recorded_at", "holder-key: a key revoked or rotated away; keys bound after T are listed"),
+    "holderregistrationcode":     ("reapplied", "created_at", "replay-register: a registration code used or replaced after T is ended; codes made after T are lost"),
     "identitytoken":              ("reapplied", "issued_date", "credential: revoked, lost or expired; credentials issued after T are listed"),
     "individual":                 ("reapplied", "enrollment_date", "erasure: a pseudonymization"),
     "individualerasureevent":     ("reapplied", "event_timestamp", "erasure: the re-applied erasure records its own event"),
@@ -393,7 +394,7 @@ def plan_holder_keys(ce, cr, ctx, listed):
             continue
         if e is not None and e["event"] != "revoked":
             listed.setdefault("holder-key:%d:%s" % (tid, short(e["public_key_hex"])),
-                              "holder key %s bound to credential %d after T: the holder binds it again"
+                              "holder key %s bound to credential %d after T: the holder registers it again with a new code"
                               % (short(e["public_key_hex"]), tid))
 
         def apply(cur, tid=tid, r=r):
@@ -542,7 +543,7 @@ def plan_accounts(ce, cr, ctx, listed):
     return items
 
 
-RP_FIELDS = ("require_zk", "required_enrollment", "required_context_id", "scope", "enabled", "rate_limit_per_min")
+RP_FIELDS = ("require_holder_key", "required_enrollment", "required_context_id", "scope", "enabled", "rate_limit_per_min")
 
 
 def plan_relying_parties(ce, cr, ctx, listed):
@@ -805,6 +806,19 @@ def plan_registers(ce, cr, ctx, listed):
         items.append(Item("enrolment-code:%d" % e["code_id"], "replay-register", e["redeemed_at"],
                           "enrolment code %d: redeemed at %s, so exhausted here (the individual needs a new code)"
                           % (e["code_id"], ts(e["redeemed_at"])), apply, "exhaust it by hand, then run this again"))
+    for e in rows(ce, "SELECT code_id, COALESCE(spent_at, replaced_at) AS ended_at, spent_at IS NOT NULL AS spent "
+                      "FROM HolderRegistrationCode WHERE COALESCE(spent_at, replaced_at) > %(t)s", {"t": ctx["t"]}):
+        if one(cr, "SELECT 1 AS live FROM HolderRegistrationCode WHERE code_id = %(c)s AND mac_key IS NOT NULL",
+               {"c": e["code_id"]}) is None:
+            continue
+
+        def apply(cur, cid=e["code_id"]):
+            cur.execute("UPDATE HolderRegistrationCode SET mac_key = NULL, replaced_at = "
+                        "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC') WHERE code_id = %s", (cid,))
+        items.append(Item("registration-code:%d" % e["code_id"], "replay-register", e["ended_at"],
+                          "registration code %d: %s at %s, so ended here (the holder needs a new code)"
+                          % (e["code_id"], "used" if e["spent"] else "replaced", ts(e["ended_at"])), apply,
+                          "end it by hand, then run this again"))
     return items
 
 

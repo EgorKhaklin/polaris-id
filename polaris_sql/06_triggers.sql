@@ -1429,7 +1429,8 @@ BEGIN
         RETURN TRUE;
     END IF;
     IF p_field IS NULL THEN                     -- the statement as a whole
-        RETURN _rp_weakens('require_zk', p_old, p_new)
+        RETURN _rp_weakens('require_holder_key', p_old, p_new)
+            OR _rp_weakens('require_zk', p_old, p_new)
             OR _rp_weakens('required_enrollment', p_old, p_new)
             OR _rp_weakens('required_context_id', p_old, p_new)
             OR _rp_weakens('scope', p_old, p_new)
@@ -1437,6 +1438,9 @@ BEGIN
             OR _rp_weakens('rate_limit_per_min', p_old, p_new);
     END IF;
     RETURN CASE p_field
+        WHEN 'require_holder_key'  THEN p_old.require_holder_key AND NOT p_new.require_holder_key
+        -- The previous release's name for the same step-up, kept equal to it by
+        -- trg_relying_party_step_up_mirror.
         WHEN 'require_zk'          THEN p_old.require_zk AND NOT p_new.require_zk
         -- v9.448: three-valued, for the reason AgencyEvent.widened is (v9.440). Removing
         -- the filter is a definite weakening: the party stops being restricted to one
@@ -1509,7 +1513,7 @@ BEGIN
     -- A weakening must say why, through whichever door it comes.
     --
     -- This is the half that makes the record worth keeping. An event row saying
-    -- `require_zk true -> false` by `vanta` at 04:12 tells an assessor what happened
+    -- `require_holder_key true -> false` by `vanta` at 04:12 tells an assessor what happened
     -- and nothing about whether it should have. `polaris quota-set` has demanded a
     -- 20-character justification since v9.190 for the same reason, and enforcing it
     -- in the CLI alone would make it a convention the next caller can skip.
@@ -1538,22 +1542,22 @@ BEGIN
                 -- widest weakening in the table. Asked of the predicate rather than
                 -- written as TRUE, so the gate above and this column cannot disagree.
                 _rp_weakens(NULL, NULL, NEW), v_actor, v_why,
-                format('org_name=%s scope=%s require_zk=%s required_enrollment=%s '
+                format('org_name=%s scope=%s require_holder_key=%s required_enrollment=%s '
                        'required_context_id=%s rate_limit_per_min=%s enabled=%s',
-                       NEW.org_name, NEW.scope, NEW.require_zk,
+                       NEW.org_name, NEW.scope, NEW.require_holder_key,
                        coalesce(NEW.required_enrollment, 'none'),
                        coalesce(NEW.required_context_id::TEXT, 'none'),
                        NEW.rate_limit_per_min, NEW.enabled));
         RETURN NEW;
     END IF;
 
-    IF NEW.require_zk IS DISTINCT FROM OLD.require_zk THEN
+    IF NEW.require_holder_key IS DISTINCT FROM OLD.require_holder_key THEN
         INSERT INTO RelyingPartyEvent (rp_id, client_id, event_type, field, old_value,
                                        new_value, weakened, actor, justification)
-        VALUES (NEW.rp_id, NEW.client_id, 'POLICY_CHANGED', 'require_zk',
-                OLD.require_zk::TEXT, NEW.require_zk::TEXT,
-                -- TRUE -> FALSE drops the holder from ACR zk to ACR possession.
-                _rp_weakens('require_zk', OLD, NEW), v_actor, v_why);
+        VALUES (NEW.rp_id, NEW.client_id, 'POLICY_CHANGED', 'require_holder_key',
+                OLD.require_holder_key::TEXT, NEW.require_holder_key::TEXT,
+                -- TRUE -> FALSE: a login no longer needs the holder's own key.
+                _rp_weakens('require_holder_key', OLD, NEW), v_actor, v_why);
     END IF;
 
     IF NEW.required_enrollment IS DISTINCT FROM OLD.required_enrollment THEN
@@ -1627,6 +1631,28 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+-- The step-up has two names while the previous release's processes may run beside this one: they
+-- read and write require_zk. Whichever a writer sets, both say the same, so a rolling deploy
+-- neither drops a step-up a relying party asked for nor hides one from the older code.
+CREATE OR REPLACE FUNCTION mirror_relying_party_step_up() RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        NEW.require_holder_key := NEW.require_holder_key OR NEW.require_zk;
+    ELSIF NEW.require_holder_key IS NOT DISTINCT FROM OLD.require_holder_key THEN
+        NEW.require_holder_key := NEW.require_zk;
+    END IF;
+    NEW.require_zk := NEW.require_holder_key;
+    RETURN NEW;
+END$$;
+
+DROP TRIGGER IF EXISTS trg_relying_party_step_up_mirror ON RelyingParty;
+CREATE TRIGGER trg_relying_party_step_up_mirror
+    BEFORE INSERT OR UPDATE OF require_zk, require_holder_key ON RelyingParty
+    FOR EACH ROW EXECUTE FUNCTION mirror_relying_party_step_up();
 
 DROP TRIGGER IF EXISTS trg_relying_party_audited ON RelyingParty;
 CREATE TRIGGER trg_relying_party_audited
@@ -2046,6 +2072,32 @@ DROP TRIGGER IF EXISTS trg_holder_key_append_only ON HolderKeyEvent;
 CREATE TRIGGER trg_holder_key_append_only
     BEFORE UPDATE OR DELETE ON HolderKeyEvent
     FOR EACH ROW EXECUTE FUNCTION reject_audit_modification();
+
+-- A registration code changes once: live to used, or live to replaced, its key erased with it.
+CREATE OR REPLACE FUNCTION enforce_registration_code_end() RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'a registration code is never deleted' USING ERRCODE = 'check_violation';
+    END IF;
+    IF OLD.spent_at IS NOT NULL OR OLD.replaced_at IS NOT NULL THEN
+        RAISE EXCEPTION 'this registration code has ended' USING ERRCODE = 'check_violation';
+    END IF;
+    IF (NEW.code_id, NEW.token_id, NEW.created_at, NEW.created_by, NEW.expires_at)
+       IS DISTINCT FROM (OLD.code_id, OLD.token_id, OLD.created_at, OLD.created_by, OLD.expires_at)
+       OR NEW.mac_key IS NOT NULL THEN
+        RAISE EXCEPTION 'a live registration code is only used or replaced, and its key erased'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;                    -- chk_registration_code_key_erased: an erased key means an end
+END$$;
+
+DROP TRIGGER IF EXISTS trg_registration_code_ends_once ON HolderRegistrationCode;
+CREATE TRIGGER trg_registration_code_ends_once
+    BEFORE UPDATE OR DELETE ON HolderRegistrationCode
+    FOR EACH ROW EXECUTE FUNCTION enforce_registration_code_end();
 
 -- ----------------------------------------------------------------------------
 -- CardPersonalization is an audit-of-record instance (P4.3). Personalization

@@ -14,6 +14,7 @@
 #     ./scripts/polaris-rotate-secret.sh polaris_db_password
 #     ./scripts/polaris-rotate-secret.sh polaris_db_root_password
 #     ./scripts/polaris-rotate-secret.sh polaris_redis_password
+#     ./scripts/polaris-rotate-secret.sh polaris_registrar_password
 #     ./scripts/polaris-rotate-secret.sh polaris_signing_key --prepare
 #     ./scripts/polaris-rotate-secret.sh polaris_signing_key
 #
@@ -26,6 +27,9 @@
 #   polaris_db_root_password     — rotates postgres superuser password, recreates postgres
 #   polaris_redis_password       — rewrites redis_users.acl to accept old and new, recreates
 #                                  redis, then the app, then drops the old (no refused moment)
+#   polaris_registrar_password   : sets polaris_registrar's password in DB and lets it log in: an
+#                                  install where that login has no password yet runs it once. No
+#                                  service presents it, so none is recreated
 #   polaris_signing_key          : two steps, because the new key is registered between them:
 #                                  --prepare mints it into <secrets dir>/.next and writes both
 #                                  public halves there, and the running stack keeps the old one;
@@ -62,13 +66,13 @@ fi
 if [[ $# -ne 1 ]]; then
     echo "usage: $(basename "$0") <secret-name>   (polaris_secret_key also takes --drop-old, polaris_signing_key --prepare)" >&2
     echo "       valid names: polaris_secret_key | polaris_db_password | polaris_db_root_password | polaris_redis_password" >&2
-    echo "                    polaris_signing_key" >&2
+    echo "                    polaris_registrar_password | polaris_signing_key" >&2
     exit 2
 fi
 SECRET="$1"
 
 case "${SECRET}" in
-    polaris_secret_key|polaris_db_password|polaris_db_root_password|polaris_redis_password|polaris_signing_key) ;;
+    polaris_secret_key|polaris_db_password|polaris_db_root_password|polaris_redis_password|polaris_registrar_password|polaris_signing_key) ;;
     *)
         echo "error: unknown secret '${SECRET}'" >&2
         exit 2
@@ -185,6 +189,19 @@ gen_hex() {
 NEW_VALUE=$(gen_hex)
 [[ "${SECRET}" == polaris_signing_key ]] && NEW_VALUE=$(< "${NEXT_DIR}/${SECRET}")
 
+# The SCRAM-SHA-256 verifier of the password on stdin, which is all a server keeps of one: the same
+# as docker-init.sh makes.
+scram_verifier() {
+    python3 -c '
+import base64, hashlib, hmac, os, sys
+pw = sys.stdin.buffer.read(); salt = os.urandom(16); n = 4096
+salted = hashlib.pbkdf2_hmac("sha256", pw, salt, n)
+ck = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
+sk = hmac.new(salted, b"Server Key", hashlib.sha256).digest()
+b64 = lambda x: base64.b64encode(x).decode()
+print("SCRAM-SHA-256$%d:%s$%s:%s" % (n, b64(salt), b64(hashlib.sha256(ck).digest()), b64(sk)))'
+}
+
 # Is the stack up? Asked BEFORE anything changes, and asked more than once: on 2026-09-23
 # `compose ps` answered empty seconds after the stack had served a request (CI run
 # 35885214888), the script took the stack for stopped, rotated polaris_db_password in the
@@ -203,12 +220,12 @@ RUNNING=0
 stack_running && RUNNING=1
 
 # A database password lives in two places, the secret file and the database, and they must
-# change together. So for those two secrets the stack must be running, and the database
+# change together. So for those secrets the stack must be running, and the database
 # learns the new value FIRST: if that fails, nothing has changed and the old password still
 # works everywhere. "Takes effect on the next deploy" was never true for them: the database
 # volume survives a stop, and the next deploy would present a password it had never been told.
 case "${SECRET}" in
-    polaris_db_password|polaris_db_root_password)
+    polaris_registrar_password|polaris_db_password|polaris_db_root_password)
         if [[ "${RUNNING}" != 1 ]]; then
             rm -f "${ARCHIVE_PATH}"
             echo "error: ${SECRET} is held by the database as well as by ${TARGET}, and the stack is" >&2
@@ -220,6 +237,12 @@ case "${SECRET}" in
             echo "  → updating polaris_app password in DB…"
             compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1 \
                 -c "ALTER USER polaris_app WITH PASSWORD '${NEW_VALUE}';"
+        elif [[ "${SECRET}" == polaris_registrar_password ]]; then
+            echo "  → updating polaris_registrar password in DB…"
+            # As its verifier, on stdin: the server's log and a command line never hold the password.
+            VERIFIER=$(printf '%s' "${NEW_VALUE}" | scram_verifier)
+            printf "ALTER USER polaris_registrar WITH PASSWORD '%s' LOGIN;\n" "${VERIFIER}" \
+                | compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1
         else
             echo "  → updating postgres superuser password…"
             compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1 \
@@ -380,6 +403,10 @@ case "${SECRET}" in
         write_redis_acl "${NEW_HASH}"
         echo "  → recreating redis (the new password only)…"
         compose up -d --no-deps --force-recreate redis
+        ;;
+
+    polaris_registrar_password)
+        # The database already has the new value, and no service presents this one.
         ;;
 
     polaris_signing_key)

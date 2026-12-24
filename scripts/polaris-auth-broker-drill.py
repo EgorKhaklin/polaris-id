@@ -84,7 +84,7 @@ def main():
     v = V.verify_id_token(tok, audience=RP, nonce=NONCE, trusted_anchors=[ISS["key_hex"]])
     tampered = dict(tok); tampered["enrollment"] = "EXEMPT"
     expired = token(iat=now - timedelta(hours=1))
-    stepped = token(acr="polaris:possession+zk")
+    stepped = token(acr="polaris:possession+key")
 
     checks = [
         ("the ID token is authentic (two witnesses)", v["token_authentic"], True),
@@ -97,7 +97,7 @@ def main():
         ("an expired token is authentic but not fresh", (V.verify_id_token(expired)["token_authentic"], V.verify_id_token(expired)["fresh"]), (True, False)),
         ("a tampered token is not authentic", V.verify_id_token(tampered)["token_authentic"], False),
         ("a token from an issuer the relying party does not trust", V.verify_id_token(tok, trusted_anchors=[STRANGER["key_hex"]])["issuer_trusted"], False),
-        ("a step-up token names its assurance (acr)", V.verify_id_token(stepped)["acr"], "polaris:possession+zk"),
+        ("a step-up token names its assurance (acr)", V.verify_id_token(stepped)["acr"], "polaris:possession+key"),
         ("hostile input does not crash the verifier", V.verify_id_token("nope")["token_authentic"], False),
     ]
 

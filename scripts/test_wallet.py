@@ -101,30 +101,133 @@ class HolderWalletTests(unittest.TestCase):
         self.assertNotEqual(a["presented_code"], b["presented_code"])
         self.assertEqual(b["presented_code"], "secret-duress-code")
 
-    @unittest.skipUnless(_HAVE_OQS, "holder-keygen refuses before the network call without "
-                                     "liboqs, so this path is unreachable here; CI runs it "
-                                     "under the real-PQC interpreter")
-    def test_an_unreachable_instance_explains_the_half_bound_wallet(self):
-        """`holder-keygen` writes the key BEFORE it calls the instance, and only HTTPError
-        was caught. A connection failure therefore exited with a traceback and left the
-        wallet in a state nobody had named.
+    def _instance(self, *answers):
+        """A stand-in instance: gives the answers in turn, (path, status, body), and records what it
+        was sent. An answer of None closes the connection without one."""
+        import http.server
+        import threading
+        answers, sent = list(answers), []
 
-        2026-09-17, found by lab/linkability while measuring transcript structure: a wallet
-        in that state presents `holder_proof` with no `holder_binding` beside it, identically
-        at every relying party, which is a stable one-bit fingerprint of the holder's device.
-        The refusal has to SAY that, because the holder is the only person who can put it
-        right, so this asserts the message and not merely the exit code.
-        """
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                sent.append((self.path, body))
+                answer = answers.pop(0)
+                if answer is None:
+                    self.connection.close()
+                    return
+                path, status, reply = answer
+                assert path == self.path, (path, self.path)
+                raw = json.dumps(reply(body) if callable(reply) else reply).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return "http://127.0.0.1:%d" % server.server_port, sent
+
+    def _wallet_module(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("polaris_wallet_under_test", _WALLET)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+    def _registration_code(self):
+        """A code this wallet accepts: 26 characters and the check character that goes with them."""
+        w = self._wallet_module()
+        for check in w._CODE_ALPHABET:
+            try:
+                w._registration_code_key("7" * 26 + check)
+            except ValueError:
+                continue
+            return "7" * 26 + check
+        raise AssertionError("no check character is accepted")
+
+    _BOUND = staticmethod(lambda body: {
+        "status": "active", "holder_public_key_hex":
+            json.loads(body["registration"]["statement"])["holder_public_key_hex"]})
+
+    @unittest.skipUnless(_HAVE_OQS, "holder-keygen needs liboqs; CI runs it under the real-PQC interpreter")
+    def test_a_first_binding_sends_a_mac_made_with_the_code_and_never_the_code(self):
         self._enroll()
-        # Port 1 on the loopback refuses immediately: a connection error, not a timeout, so
-        # this test costs nothing and cannot hang waiting for a network that is not there.
-        r = self._run("holder-keygen", "--instance", "http://127.0.0.1:1")
+        code = self._registration_code()
+        url, sent = self._instance(("/api/v1/holder-key", 200, self._BOUND))
+        shown = "-".join(code[i:i + 4] for i in range(0, 27, 4)).lower()
+        r = self._run("holder-keygen", "--instance", url, "--code", shown)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (_, body), = sent
+        self.assertNotIn(code.lower(), json.dumps(body).lower().replace("-", ""))
+        statement = json.loads(body["registration"]["statement"])
+        with open(os.path.join(self.wallet, "holder_key.json")) as f:
+            key = json.load(f)
+        self.assertEqual(statement, {
+            "format": "polaris-holder-registration/1", "token_value": "WALLET-TEST-TOKEN-0001",
+            "holder_public_key_hex": key["public_key_hex"], "holder_algorithm": key["algorithm"], "leaves": {}})
+        import hmac
+        mac_key = hashlib.sha256(b"polaris-registration-code/1|" + code.encode()).digest()
+        self.assertEqual(body["registration"]["mac_hex"], hmac.new(
+            mac_key, body["registration"]["statement"].encode(), hashlib.sha256).hexdigest())
+        self.assertNotIn(key["secret_key_hex"], json.dumps(body))
+
+    def test_a_mistyped_code_never_leaves_the_device(self):
+        self._enroll()
+        url, sent = self._instance()
+        code = self._registration_code()
+        r = self._run("holder-keygen", "--instance", url, "--code", "8" + code[1:])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("Traceback", r.stderr)
+        if _HAVE_OQS:
+            self.assertIn("check it against the slip", r.stderr)
+        self.assertEqual(sent, [])
+
+    @unittest.skipUnless(_HAVE_OQS, "holder-keygen needs liboqs; CI runs it under the real-PQC interpreter")
+    def test_a_lost_answer_is_finished_with_the_same_code_and_the_same_key(self):
+        """A code works once. If the instance registered the key and the answer was lost, a new key
+        would be refused for good: the wallet sends the waiting key again, and when the code is
+        already spent it asks whether that key is the one now bound.
+
+        Until then nothing here says a key is bound, so a presentation made in between carries no
+        holder proof that no binding stands beside."""
+        self._enroll()
+        code = self._registration_code()
+        live = os.path.join(self.wallet, "holder_key.json")
+        r = self._run("holder-keygen", "--instance", "http://127.0.0.1:1", "--code", code)
         self.assertNotEqual(r.returncode, 0, "an unreachable instance is not a success")
-        self.assertNotIn("Traceback", r.stderr,
-                         "a connection failure must be reported, not raised: %s" % r.stderr[-400:])
-        for phrase in ("could not reach", "HALF-BOUND", "holder_binding", "holder-keygen"):
-            self.assertIn(phrase, r.stderr,
-                          "the refusal must name %r so the holder can act on it" % phrase)
+        self.assertNotIn("Traceback", r.stderr)
+        for phrase in ("could not reach", ".pending", "the same code"):
+            self.assertIn(phrase, r.stderr)
+        self.assertFalse(os.path.exists(live), "an unconfirmed key was put in use")
+        with open(live + ".pending") as f:
+            waiting = json.load(f)
+        self.assertEqual(os.stat(live + ".pending").st_mode & 0o777, 0o600)
+        url, sent = self._instance(
+            ("/api/v1/holder-key", 403, {"error": "registration_refused"}),
+            ("/api/v1/holder-binding", 200, {"status": "active", "holder_public_key_hex": waiting["public_key_hex"]}))
+        r = self._run("holder-keygen", "--instance", url, "--code", code)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(live) as f:
+            self.assertEqual(json.load(f), waiting)
+        self.assertFalse(os.path.exists(live + ".pending"))
+
+    @unittest.skipUnless(_HAVE_OQS, "holder-keygen needs liboqs; CI runs it under the real-PQC interpreter")
+    def test_a_refused_registration_leaves_no_key(self):
+        self._enroll()
+        url, _ = self._instance(
+            ("/api/v1/holder-key", 403, {"error": "registration_refused"}),
+            ("/api/v1/holder-binding", 200, {"status": "active", "holder_public_key_hex": "ab"}))
+        r = self._run("holder-keygen", "--instance", url, "--code", self._registration_code())
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("registration_refused", r.stderr)
+        for name in ("holder_key.json", "holder_key.json.pending", "holder_binding.json"):
+            self.assertFalse(os.path.exists(os.path.join(self.wallet, name)), name)
 
     @unittest.skipUnless(_HAVE_OQS, "holder-keygen needs liboqs before it reaches the rotation; "
                                      "CI runs it under the real-PQC interpreter")
@@ -136,7 +239,8 @@ class HolderWalletTests(unittest.TestCase):
         r = self._run("holder-keygen", "--rotate", "--instance", "http://127.0.0.1:1")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("no holder key in this wallet to rotate from", r.stderr)
-        self._run("holder-keygen", "--instance", "http://127.0.0.1:1")   # half-bound: the key is saved
+        url, _ = self._instance(("/api/v1/holder-key", 200, self._BOUND))
+        self.assertEqual(self._run("holder-keygen", "--instance", url, "--code", self._registration_code()).returncode, 0)
         live = os.path.join(self.wallet, "holder_key.json")
         with open(live) as f:
             before = f.read()
@@ -147,6 +251,35 @@ class HolderWalletTests(unittest.TestCase):
             self.assertEqual(f.read(), before, "the live key must survive a rotation nobody answered")
         self.assertTrue(os.path.exists(live + ".pending"), "the new key waits beside the live one")
         self.assertIn(".pending", r.stderr, "and the message says where")
+
+    @unittest.skipUnless(_HAVE_OQS, "a step-up needs liboqs; CI runs it under the real-PQC interpreter")
+    def test_a_step_up_names_the_relying_party_it_signs_for(self):
+        self._enroll()
+        url, sent = self._instance(("/api/v1/holder-key", 200, self._BOUND),
+                                   ("/api/v1/auth/authorize", 200, {"code": "c", "expires_in": 120}))
+        login = ("login", "--instance", url, "--client-id", "rp_shop", "--nonce", "n-1",
+                 "--code-challenge", "c" * 43, "--context", "1", "--step-up")
+        r = self._run(*login)
+        self.assertNotEqual(r.returncode, 0, "a wallet with no registered key stepped a login up")
+        self.assertIn("holder-keygen", r.stderr)
+        self.assertEqual(sent, [])
+        self.assertEqual(self._run("holder-keygen", "--instance", url, "--code", self._registration_code()).returncode, 0)
+        r = self._run(*login)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("for the relying party with client id rp_shop", r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"code": "c", "expires_in": 120}, "stdout is the answer and nothing else")
+        body = sent[-1][1]
+        with open(os.path.join(self.wallet, "holder_key.json")) as f:
+            key = json.load(f)
+        statement = json.dumps({
+            "format": "polaris-login-proof/1", "token_value": "WALLET-TEST-TOKEN-0001", "client_id": "rp_shop",
+            "context_id": body["context_id"], "nonce": "n-1", "code_challenge": "c" * 43,
+            "issued_at": body["login_proof"]["issued_at"], "algorithm": key["algorithm"]},
+            sort_keys=True, separators=(",", ":")).encode()
+        with _oqs.Signature(key["algorithm"]) as v:
+            self.assertTrue(v.verify(hashlib.sha3_256(statement).digest(),
+                                     bytes.fromhex(body["login_proof"]["signature_hex"]),
+                                     bytes.fromhex(key["public_key_hex"])))
 
     def test_prove_membership_roundtrips_through_polaris_zk(self):
         binary = _zk_binary()

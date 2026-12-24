@@ -12,9 +12,8 @@ published, both are recomputable by an outside party, and neither carries any pe
 independent Python witness recomputes the epoch root, and a proof of inclusion is checked against
 the published root rather than against anything this application says.
 
-_zk_verify_and_consume stayed in app.py: /api/zk/verify uses it and so does the relying-party
-API, and a helper with callers on both sides does not belong inside one of them. The single-use
-nonce it consumes is what makes an online zero-knowledge verification non-replayable.
+_zk_verify_and_consume stands in app.py, and /api/zk/verify, here, is its one caller. The
+single-use nonce it consumes is what makes an online zero-knowledge verification non-replayable.
 """
 import psycopg2
 from psycopg2.extras import Json

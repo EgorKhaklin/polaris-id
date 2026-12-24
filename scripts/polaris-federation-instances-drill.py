@@ -810,8 +810,11 @@ def main():
         checks.append(("a relying party holding only the verify scope cannot use the broker (401)", st27, 401))
         st28, _ = authorize(sig="00" * 64)
         checks.append(("a wrong presentation is uniformly 'not verifiable' (400)", st28, 400))
-        st29, _ = authorize(extra={"require_zk": True})
-        checks.append(("a step-up the holder cannot meet is refused (403 insufficient_assurance)", st29, 403))
+        st29, unmet = authorize(extra={"require_holder_key": True})
+        checks.append(("a step-up the holder cannot meet is refused (403 insufficient_assurance)",
+                       (st29, unmet.get("error")), (403, "insufficient_assurance")))
+        st30, _ = authorize(extra={"require_zk": True})
+        checks.append(("a request that names require_zk is refused, never ignored (400)", st30, 400))
         with _conn(B_DB) as cb, cb.cursor() as cur:
             cur.execute("SELECT count(*) FROM AuthCodeConsumed")
             n_codes = cur.fetchone()[0]

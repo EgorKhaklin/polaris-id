@@ -77,6 +77,8 @@ before it verifies too. Repeat it for each other authority this install issues f
 data's credentials carry no real signature and need no registration.
 A relying party is registered with `sudo scripts/polaris-rp-register.sh "<organization>"
 --justification "<why, at least 20 characters>"`, which prints its client id and its secret once.
+The one-time code a holder registers their own key with is made at the counter with
+`sudo scripts/polaris-registration-code.sh <credential>`.
 
 That makes five operator inputs from a fresh host to a working authority: the domain, the
 administrator's name, password and reason, and the registration.

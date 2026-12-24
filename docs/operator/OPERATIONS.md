@@ -1362,10 +1362,10 @@ this system about people, so `polaris-id rp-register` requires a `--justificatio
 records it. Changing its policy afterwards is recorded too:
 
 ```bash
-polaris-id rp-register "First National Bank" --require-zk \
+polaris-id rp-register "First National Bank" --require-holder-key \
     --justification "contracted verification volume, ~300/h, step-up required by contract"
-polaris-id rp-policy <client_id> --no-require-zk \
-    --justification "the bank's proof integration slips to Q4; step-up returns then"
+polaris-id rp-policy <client_id> --no-require-holder-key \
+    --justification "the bank's customers register their keys by Q4; step-up returns then"
 polaris-id rp-history <client_id>              # every decision, and who made it
 polaris-id rp-history --weakened-only          # only the bars that were lowered
 ```
@@ -1375,12 +1375,26 @@ On the Docker stack the database answers only on the stack's network, so
 statements as the schema owner through the postgres container, with the same options; `rp-policy`
 and `rp-history` still need a connection as the schema owner.
 
-A change that REDUCES what the party must satisfy (the zero-knowledge step-up turned
-off, a required enrollment dropped, the context restriction lifted, the scope widened,
-the credential re-enabled, the rate limit raised) is refused by the DATABASE without a
-20-character justification, so it is refused through psql as well. A tightening needs
-none. The record is written by `trg_relying_party_audited` rather than by this CLI, so
-a change made any other way appears in `rp-history` on the same terms.
+A change that REDUCES what the party must satisfy (the step-up turned off, a required
+enrollment dropped, the context restriction lifted, the scope widened, the credential
+re-enabled, the rate limit raised) is refused by the DATABASE without a 20-character
+justification, so it is refused through psql as well. A tightening needs none. The record is
+written by `trg_relying_party_audited` rather than by this CLI, so a change made any other
+way appears in `rp-history` on the same terms.
+
+**Registration codes.** A holder registers a first key with a one-time code, made at the counter once
+the person is identified and shown there once, to go on the slip they take home:
+
+```bash
+./scripts/polaris-registration-code.sh <credential> --days 30     # on the Docker stack
+polaris-id registration-code <credential> --days 30               # where the database is reachable,
+                                                                  # as polaris_registrar
+```
+
+The code lives 30 days unless `--days` says otherwise, 90 at most. A new code replaces one that was
+not used, and none is made for a credential that is not live, or whose key was registered with a
+code and is still live: that key is changed by its own signature. The login, its password and its
+logging are in [SECRETS.md](SECRETS.md#41-the-login-that-makes-registration-codes).
 
 **Velocity alerts.** `PolarisIssuanceVelocity`, `PolarisRevocationVelocity`,
 and `PolarisVerificationVelocity` fire when one agency's last hour exceeds an

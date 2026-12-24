@@ -12,24 +12,52 @@ them makes the issuer blind; all of them are about what happens *after* issuance
 ## The key (P9.1)
 
 A credential may carry an optional holder public key, recorded in an append-only register
-under the same lifecycle discipline as an authority key. Presenting the credential binds the
-first key; after that, only the live key changes it: a rotation or a revocation carries the
-live key's signature over `polaris-holder-key-change/1` (WIRE-SPEC 3.15). A presentation
-may carry a holder signature over the context, the verifier's nonce and the instant.
+under the same lifecycle discipline as an authority key. A one-time registration code, handed
+over in person, binds the first key; after that, only the live key changes it: a rotation or a
+revocation carries the live key's signature over `polaris-holder-key-change/1` (WIRE-SPEC
+3.15). A presentation may carry a holder signature over the context, the verifier's nonce and
+the instant.
 
 The point: possession of the file stops being possession of the credential. A verifier that
 requires the proof (`require_holder_proof`) is asking the presenter to hold a key, not a
 copy.
 
-**The bound on continuity.** The first binding is trust on first use: every relying party
-that took a full presentation has seen what binding needs, so whoever binds first holds the
-key. A revocation reopens that window, because after it no key is live. The answer to a lost
-or taken key is the issuer's recovery path, which issues a new credential, not a rebinding of
-the old one; the issuer's binding for a credential that has ended says `revoked`. The database
-cannot read an ML-DSA signature, so the live key's consent is checked by the application.
-`uc_record_holder_key_event`, the register's only writer, sets each event's instant and refuses
-one out of order or on a credential that is not live; a compromised application can still
-rotate a live key, as it can sign any binding with the authority's key.
+**The registration code.** Possession cannot say whose key a first key is, because every
+relying party that took a full presentation has seen the whole credential. So the first binding
+takes a code of 128 random bits that an operator makes at the counter, with the person present
+and identified, and hands over on paper. The holder types it into the wallet once. The code is
+never sent, never shown in the console and never stored: the wallet makes a key pair on the
+device and sends the public key inside a `polaris-holder-registration/1` statement (WIRE-SPEC
+3.21) with an HMAC-SHA256 over that exact text, under a key derived from the code. The
+application passes the text through unread and the database checks the HMAC, so nothing between
+the device and the database can put another key in its place.
+
+A code works once and lives 30 days unless the operator says otherwise, 90 at most. A new one
+replaces the one before it. A code that is wrong, used, replaced or expired gets the same
+refusal, and so does a registration with none in force. The table keeps the dates, the login
+that made the code, and the key derived from it, which is erased in the statement that uses or
+replaces the code.
+
+The code is made by a login of its own, `polaris_registrar`, whose one right in the schema is to
+run `uc_create_registration_code`. The application role reads a code's dates; it cannot make or
+change a code or read the key derived from it. The registrar's password is never mounted into
+the application's container ([SECRETS.md](../operator/SECRETS.md)). `polaris-id
+registration-code` makes one, or `scripts/polaris-registration-code.sh` on the Docker stack.
+
+**After the first key.** A key registered with a code is changed only by its own signature: no
+code can be made while it is live, and after its holder revokes it a new one can. A key bound
+without a code keeps working in ordinary showings; a registration with a code replaces it
+even while it is live, and only a key registered with a code steps a login up
+([auth-broker.md](auth-broker.md)). A lost or taken key is answered by the issuer's recovery
+path, which issues a new credential, and that credential's first key takes a code like any
+other; the issuer's binding for a credential that has ended says `revoked`. A code is never an
+input to a recovery.
+
+**The register's writers.** `uc_register_holder` writes a binding and `uc_record_holder_key_event`
+a rotation or a revocation. Both set the event's instant and hold the order for a live
+credential, under one lock. The database cannot read an ML-DSA signature, so the live key's
+consent to a change is checked by the application, which also signs each binding with the
+authority's key.
 
 **The bound, and the constitutional note.** A key the holder controls is also a key the
 holder can be compelled to use. The holder proof's signed statement therefore does *not*

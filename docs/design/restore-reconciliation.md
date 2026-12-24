@@ -31,7 +31,8 @@ scratch instance (DR.md 4.3, steps 5 and 6).
    restored database lacks, is re-applied in the order it was made, through the path that made it,
    with the original actor, reason and co-signer where the archive recorded them. Revocations go
    through `uc8_revoke_token`, whose rate bound and co-signer rule apply again; a loss with its
-   reserve through `uc4_activate_reserve`; holder keys through `uc_record_holder_key_event`; authority
+   reserve through `uc4_activate_reserve`; holder keys through `uc_record_holder_key_event`; a
+   registration code used or replaced after the target is ended again, its key erased; authority
    keys through the register insert `polaris-key-event.sh` makes; attestation revocations through
    `uc10_revoke_attestation`; erasures through `uc_pseudonymize_individual`. Consumed nonces and codes
    go back into their registers, and an enrolment code redeemed after the target is exhausted.
@@ -55,7 +56,7 @@ scratch instance (DR.md 4.3, steps 5 and 6).
   never re-made. A withdrawal its path now refuses (the rate bound wants a co-signer, an attestation
   revocation needs an admin to act as) is reported, not pushed through, so there is no new privileged
   write path to audit.
-- **Every table decided.** `REGISTRY` classifies all 67 tables a migrated deployment holds as
+- **Every table decided.** `REGISTRY` classifies all 68 tables a migrated deployment holds as
   re-applied, listed, counted, derived or reference. The script refuses a database holding a table
   it does not name, and `check_restore_reconciled` fails when the schema gains one: a table added
   later cannot be lost by a restore without that being decided.

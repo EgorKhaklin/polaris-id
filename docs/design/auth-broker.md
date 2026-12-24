@@ -14,11 +14,12 @@ Authorization code with PKCE, the protocol core only. A relying party holding th
 `authenticate` scope starts a login with a nonce and an S256 challenge. The holder, through
 its wallet, presents its issued credential at its issuing authority's instance -- the same
 possession proof a status assertion needs -- with the relying party's client id, the
-context, the disclosure level and, if the relying party demands step-up, a ZK membership
-proof. The instance answers with a short-lived, signed, stateless **authorization code**. The
-relying party exchanges the code with its client credentials and the PKCE verifier and
-receives a `polaris-id-token/1` signed by the **issuing agency's** ML-DSA-65 key, which it
-verifies offline: signature, audience, nonce, freshness, issuer trust.
+context, the disclosure level and, if the relying party demands step-up, a proof signed for
+this one login by the holder's own registered key. The instance answers with a short-lived,
+signed, stateless **authorization code**. The relying party exchanges the code with its client
+credentials and the PKCE verifier and receives a `polaris-id-token/1` signed by the **issuing
+agency's** ML-DSA-65 key, which it verifies offline: signature, audience, nonce, freshness,
+issuer trust.
 
 ## The guards that make it not a login product
 
@@ -41,9 +42,9 @@ verifies offline: signature, audience, nonce, freshness, issuer trust.
   stable `token_value`, so cross-verifier correlation is bounded, not eliminated. See
   [holder-side-keys.md](holder-side-keys.md).
 - **No claim beyond the vocabulary.** The token carries the context, the disclosure level,
-  the assurance reached (`acr`: possession, or possession plus a verified ZK proof), the
-  holder's enrollment status, and the instants. No name, no attribute, nothing the
-  context's C6 vocabulary would have to redact.
+  the assurance reached (`acr`: possession, or possession plus a proof by the holder's
+  registered key), the holder's enrollment status, and the instants. No name, no attribute,
+  nothing the context's C6 vocabulary would have to redact.
 - **The consumed-code register names nobody.** The code is stateless and signed under a salt
   distinct from access tokens; the token endpoint's only database write is the code's hash into
   `AuthCodeConsumed`, which holds no subject and no relying party. The rate limiter counts
@@ -56,7 +57,8 @@ verifies offline: signature, audience, nonce, freshness, issuer trust.
   instant, and that both deployment substrates run Redis without persistence.
 - **Duress served identically.** A presented duress code is recorded silently through the
   same helper every verification uses, and the response is byte-for-byte the same shape as
-  a normal one; the test proves both the identical response and the recorded event.
+  a normal one; the test proves both the identical response and the recorded event, for an
+  ordinary login and for a stepped-up one.
 - **The scope bound stays a schema CHECK**, widened deliberately from `verify` to exactly
   `verify | authenticate | verify authenticate`, so a fourth value is a constitutional
   change, not a configuration one. A verify bearer cannot reach the broker; the AC-6
@@ -66,17 +68,36 @@ verifies offline: signature, audience, nonce, freshness, issuer trust.
 
 ## Step-up, and the registered policy that binds it
 
-`require_zk` makes the holder present a ZK membership proof for the context, verified and
-its nonce consumed through the same path as `/api/zk/verify`; the token then carries
-`acr = polaris:possession+zk`. `required_enrollment` demands a current enrollment status
-(for example `ENROLLED`).
+**What the step-up is for.** It protects a relying party's logins against another relying
+party. Every relying party that takes a full showing has seen what an ordinary login presents;
+none of them has the holder's key. The proof names the relying party it is made for, its nonce
+and its PKCE challenge, so a proof made for one login does not step up another, and the wallet
+shows the client id of the relying party it signs for before it signs.
 
-Until v9.336 both arrived only in the holder-side authorize request, so nothing bound the
-authorization server to what the relying party actually demands: a holder could say "I am
-logging into X, and X requires nothing." An outside review named it. The relying party's
-demand is now REGISTERED on its row (`require_zk`, `required_enrollment`,
-`required_context_id`; `polaris rp-register --require-zk --required-enrollment ENROLLED
---required-context 1`, or `rp-policy` later), and the route applies the registered policy
+`require_holder_key` makes the holder present `login_proof`: the signature of the holder's own
+key over a `polaris-login-proof/1` statement (WIRE-SPEC 3.21), made within 300 seconds. The
+instance rebuilds the statement from the request it is answering and checks the signature under
+the credential's live holder key, with both ML-DSA implementations; the token then carries
+`acr = polaris:possession+key`. Only a key registered with the one-time code its holder was
+handed in person counts, or a key rotated from one that was
+([holder-side-keys.md](holder-side-keys.md)). A key bound without a code keeps working in
+ordinary showings and does not step a login up. `required_enrollment` demands a current
+enrollment status (for example `ENROLLED`).
+
+The proof has no server nonce, because the PKCE challenge already ties it to the one login its
+relying party can redeem, and it does not cover the presented code, so a login under duress
+carries the same proof an ordinary one does. An instance under the placeholder profile refuses
+the step-up.
+
+A ZK membership proof steps no login up: it says that some member made it, not which one. `zk`
+and `require_zk` in a request are answered with 400 naming the fields that do. A relying party
+registered with `require_zk` has a required step-up: the migration carries it over as
+`require_holder_key`.
+
+The relying party's demand is REGISTERED on its row (`require_holder_key`,
+`required_enrollment`, `required_context_id`; `polaris rp-register --require-holder-key
+--required-enrollment ENROLLED --required-context 1`, or `rp-policy` later), so it binds
+whatever a holder-side request says. The route applies the registered policy
 first: a request may add a requirement (a stricter ask), never remove one, and a context
 other than the registered one is `403 policy_violation`. Enrollment statuses are exclusive
 populations, not a ladder, so a registered status and a different requested one both apply
@@ -97,9 +118,12 @@ The two-instance drill registers a relying party on B and runs the whole flow ov
 B's real-signed credential: authorize by possession, exchange with client credentials and
 PKCE, verify the ID token offline under B's key, then replay (refused), a wrong verifier
 (refused), a verify-only relying party (refused), a wrong presentation (refused), an unmet
-step-up (refused), and the register holding exactly the consumed hashes. The standalone
+step-up (refused), a request that names `require_zk` (refused with 400), and the register
+holding exactly the consumed hashes. The standalone
 drill (`pqc-real`) drives the relying party's side of the contract on real signatures. DB
-tests cover the flow under the placeholder profile and duress indistinguishability. The token
+tests cover the flow under the placeholder profile and duress indistinguishability, and the
+step-up under real ML-DSA-65: another person's proof, another relying party's, another nonce or
+challenge, an old proof and a key bound without a code are each refused. The token
 is in the canonical-equivalence oracle, the wire spec (3.13), the conformance suite (both
 SDKs verify it, each with an ID-token helper), and the metamorphic fuzzer; the wallet's
 `login` command drives the authorize step. `check_auth_broker` pins all of it, and

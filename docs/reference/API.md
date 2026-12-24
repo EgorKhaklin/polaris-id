@@ -616,22 +616,31 @@ P9.1. Bind, rotate or revoke the HOLDER's own key for a credential. Every call p
 genuine credential (`token_value` + `signature_hex`), exactly as the status assertion does. No
 session, no bearer, no operator, and the holder's PRIVATE key is never sent or asked for.
 
-Possession makes only the first binding, and the first after a revocation: it is what every
-relying party that took a full presentation has seen. Once a key is bound, `rotated` and
-`revoked` also carry `change_proof`, the live key's signature over
-`polaris-holder-key-change/1` (WIRE-SPEC 3.15), made within 300 seconds.
+Possession changes nothing by itself: it is what every relying party that took a full
+presentation has seen. A binding also carries `registration`, made on the device with the
+one-time code its holder was handed in person: the exact text of a
+`polaris-holder-registration/1` statement (WIRE-SPEC 3.21), which names the key, and its
+HMAC-SHA256. The code itself is never sent. Once a key is bound, `rotated` and `revoked` carry
+`change_proof`, the live key's signature over `polaris-holder-key-change/1` (WIRE-SPEC 3.15),
+made within 300 seconds.
 
-Request: `{ token_value, signature_hex, holder_public_key_hex, holder_algorithm?, event?,
-change_proof? { issued_at, signature_hex } }` where `event` is `bound` (default), `rotated` or
-`revoked`.
+Request: `{ token_value, signature_hex, event?, registration? { statement, mac_hex },
+holder_public_key_hex?, holder_algorithm?, change_proof? { issued_at, signature_hex } }` where
+`event` is `bound` (default), `rotated` or `revoked`. `holder_public_key_hex` and
+`holder_algorithm` name the new key of a rotation; a binding's key is named in its statement and
+nowhere else.
 Response: the issuer-signed `polaris-holder-binding/1` now in force.
 
 Refusals: `400 not_verifiable` when the presented credential is not genuine, `409 not_active`
-when the credential is not ACTIVE, `409 holder_key_bound` when binding over a live key,
-`409 no_holder_key` when rotating or revoking with nothing bound, `401 change_proof_required`,
-`401 stale` and `401 invalid_change_proof` for a missing, old or unverifiable change proof,
-`429 rate_limited`. The register behind it is append-only, so a binding is never rewritten;
-a rotation is a new event and the previous key stops being current.
+when the credential is not ACTIVE, `401 registration_code_required` when a binding carries no
+registration, `400 invalid_request` when the registration is not of the format (its `leaves` must
+be empty), `403 registration_refused` when its code does not count: wrong, used, replaced, expired
+or for another credential, one answer for all; `409 no_holder_key` when rotating or revoking with
+nothing bound, `401 change_proof_required`, `401 stale` and `401 invalid_change_proof` for a
+missing, old or unverifiable change proof, `429 rate_limited`. A key registered with a code is not
+replaced by another code; a key bound without one is. The register behind it is
+append-only, so a binding is never rewritten; a rotation is a new event and the previous key stops
+being current.
 
 ### `POST /api/v1/holder-binding`
 
@@ -911,20 +920,25 @@ two-instance federation drill.
 
 **Possession-authenticated; no session (P8.4, the holder side).** Body `{client_id, nonce,
 code_challenge, code_challenge_method: "S256", context_id, disclosure_level, token_value,
-signature_hex, presented_code?, require_zk?, zk?: {epoch_id, nonce, proof_bundle},
+signature_hex, presented_code?, require_holder_key?, login_proof?: {issued_at, signature_hex},
 required_enrollment?}`. The relying party must hold the `authenticate` scope (uniform `401
 invalid_client` otherwise); the credential must be ACTIVE and permitted in `context_id`, the
 context the ID token names (`403 forbidden`); a wrong or unknown
 credential is the uniform `400 not_verifiable`; an unmet step-up is `403
 insufficient_assurance`; a duress code is served identically and recorded silently. The relying
-party's REGISTERED policy binds (v9.336): its `require_zk`, `required_enrollment` and
+party's REGISTERED policy binds: its `require_holder_key`, `required_enrollment` and
 `required_context_id` apply whatever the request says, a request may only add a requirement,
 and a context other than the registered one is `403 policy_violation`. What a request adds is
-a boolean `require_zk` and a `required_enrollment` of `PENDING_ENROLLMENT`, `ENROLLED` or
+a boolean `require_holder_key` and a `required_enrollment` of `PENDING_ENROLLMENT`, `ENROLLED` or
 `EXEMPT` (`400 invalid_request` otherwise). Enrollment statuses are exclusive, so a registered
 status and a different requested one both apply and cannot both be met (`403
 insufficient_enrollment`). Returns
-`{code, expires_in, acr}`: an encrypted, opaque, stateless, 60-second authorization code bound to
+`{code, expires_in, acr}`, where `acr` is `polaris:possession`, or `polaris:possession+key` for a
+stepped-up login. The step-up is `login_proof`: the signature of the holder's registered key over
+the `polaris-login-proof/1` statement of this request (WIRE-SPEC 3.21), made within 300 seconds;
+one that is sent is checked whether or not it was asked for. It is accepted from a key registered
+with a one-time code, or rotated from one. `zk` and `require_zk` in a
+request are `400 invalid_request` naming these fields. The code is an encrypted, opaque, stateless, 60-second authorization code bound to
 the PKCE challenge. The rate limiter's counters, keyed by the credential-hash prefix and the client IP, live in Redis memory until 61 seconds after the last request each counts ([auth-broker.md](../design/auth-broker.md)). The wallet's `login` command drives this route.
 
 ### `POST /api/v1/auth/token`

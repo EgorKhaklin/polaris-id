@@ -119,6 +119,11 @@ image="$(docker inspect --format '{{.Image}}' "$(pg_container)")" && [[ -n "${im
 ref_env=()
 repl="$(pg_run printenv POLARIS_REPLICATOR_PASSWORD_FILE 2> /dev/null || true)"
 [[ -z "${repl}" ]] || ref_env+=("POLARIS_REPLICATOR_PASSWORD_FILE=$(basename "${repl}")")
+# polaris_registrar can log in only where it was given a password: never by the migration that adds it.
+registrar="$(pg_run psql -X -U postgres -d polaris -qtAc \
+    "SELECT 1 FROM pg_roles WHERE rolname = 'polaris_registrar' AND rolcanlogin")" \
+    || fail "whether polaris_registrar can log in could not be read"
+[[ -z "${registrar}" ]] || ref_env+=("POLARIS_REGISTRAR_PASSWORD_FILE=polaris_registrar_password")
 polaris_db_reference_run "${image}" "${REFERENCE}" "${WORK}/reference-secrets" "${WORK}/reference.log" \
         ${ref_env[@]+"${ref_env[@]}"} \
     || { tail -20 "${WORK}/reference.log" >&2; fail "installing ${TARGET:0:8} fresh in a throwaway cluster"; }

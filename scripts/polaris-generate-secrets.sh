@@ -23,6 +23,7 @@
 #   secrets/polaris_db_password           Postgres polaris_app password (0644)
 #   secrets/polaris_db_root_password      Postgres superuser password (0600; root-read only)
 #   secrets/polaris_replicator_password   streaming-replication role password (0644)
+#   secrets/polaris_registrar_password    the login that makes registration codes (0644)
 #   secrets/polaris_redis_password        the rate limiter's Redis password, 64 hex (0644)
 #   secrets/polaris_patroni_restapi_password  Patroni REST API writes, HA profile (0644)
 #   secrets/polaris_etcd_root_password    etcd's root user, HA profile (0644)
@@ -110,7 +111,7 @@ write_secret_if_missing() {
     if [[ -s "${target}" ]]; then
         # polaris-rotate-secret.sh is named only for the secrets it takes by name.
         case "${name}" in
-            polaris_secret_key|polaris_db_password|polaris_db_root_password|polaris_redis_password)
+            polaris_secret_key|polaris_db_password|polaris_db_root_password|polaris_redis_password|polaris_registrar_password)
                 echo "  ✓ ${name}  (exists; not overwriting; to rotate it: polaris-rotate-secret.sh ${name})" ;;
             *)  echo "  ✓ ${name}  (exists; not overwriting)" ;;
         esac
@@ -352,6 +353,9 @@ write_secret_if_missing polaris_db_root_password 24
 # postgres user; a 0600 host-owned mount source is unreadable on Linux, so the
 # replication-readiness block was silently skipped (the `-r` guard fails closed).
 write_secret_if_missing polaris_replicator_password 24 0644
+# The login that makes registration codes at the counter. Only the postgres container reads it, to set
+# the password at the first init: never the application's. 0644 for the replicator's reason.
+write_secret_if_missing polaris_registrar_password 24 0644
 write_secret_if_missing polaris_redis_password   32 0644
 # Lab record 017 (gate row OP-8): the HA profile's internal credentials. Patroni's REST API takes a
 # password for its writes (switchover, restart, PATCH /config), and etcd, the lease store, takes a

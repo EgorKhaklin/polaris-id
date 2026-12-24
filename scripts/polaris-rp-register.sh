@@ -15,7 +15,7 @@
 #
 # Usage:
 #   polaris-rp-register.sh ORG_NAME --justification TEXT [--scope verify|authenticate|"verify authenticate"]
-#       [--rate-limit-per-min N] [--require-zk] [--required-enrollment PENDING_ENROLLMENT|ENROLLED|EXEMPT]
+#       [--rate-limit-per-min N] [--require-holder-key] [--required-enrollment PENDING_ENROLLMENT|ENROLLED|EXEMPT]
 #       [--required-context CONTEXT_ID]
 #
 # Honours COMPOSE_PROJECT_NAME and POLARIS_COMPOSE_EXTRA like the other stack scripts.
@@ -34,7 +34,7 @@ compose() { (cd "${POLARIS_ROOT}/polaris_web" && docker compose -f docker-compos
 
 usage() {
     echo "usage: $(basename "$0") ORG_NAME --justification TEXT [--scope verify|authenticate|\"verify authenticate\"]" >&2
-    echo "       [--rate-limit-per-min N] [--require-zk] [--required-enrollment PENDING_ENROLLMENT|ENROLLED|EXEMPT]" >&2
+    echo "       [--rate-limit-per-min N] [--require-holder-key] [--required-enrollment PENDING_ENROLLMENT|ENROLLED|EXEMPT]" >&2
     echo "       [--required-context CONTEXT_ID]" >&2
     exit 2
 }
@@ -42,7 +42,7 @@ usage() {
 [[ $# -ge 1 && -n "$1" && "$1" != --* ]] || usage
 ORG="$1"
 shift
-WHY=""; SCOPE=verify; RATE=120; ZK=false; ENROLL=""; CTX=""
+WHY=""; SCOPE=verify; RATE=120; HOLDER_KEY=false; ENROLL=""; CTX=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --justification)       [[ $# -ge 2 ]] || usage; WHY="$2"; shift 2 ;;
@@ -50,7 +50,7 @@ while [[ $# -gt 0 ]]; do
                                case "$2" in verify|authenticate|"verify authenticate") ;; *) usage ;; esac
                                SCOPE="$2"; shift 2 ;;
         --rate-limit-per-min)  [[ $# -ge 2 && "$2" =~ ^[0-9]+$ ]] || usage; RATE="$2"; shift 2 ;;
-        --require-zk)          ZK=true; shift ;;
+        --require-holder-key)  HOLDER_KEY=true; shift ;;
         --required-enrollment) [[ $# -ge 2 ]] || usage
                                case "$2" in PENDING_ENROLLMENT|ENROLLED|EXEMPT) ;; *) usage ;; esac
                                ENROLL="$2"; shift 2 ;;
@@ -79,14 +79,14 @@ ACTOR="${SUDO_USER:-$(id -un)}"
 # The values travel as psql variables and are quoted by psql (:'name'), never spliced into SQL.
 if ! RP_ID=$(compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1 -qtA \
         -v cid="${CLIENT_ID}" -v h="${HASH}" -v org="${ORG}" -v rate="${RATE}" -v scope="${SCOPE}" \
-        -v zk="${ZK}" -v enroll="${ENROLL}" -v ctx="${CTX}" -v actor="${ACTOR:0:100}" -v why="${TRIMMED:0:500}" <<'SQL'
+        -v holder_key="${HOLDER_KEY}" -v enroll="${ENROLL}" -v ctx="${CTX}" -v actor="${ACTOR:0:100}" -v why="${TRIMMED:0:500}" <<'SQL'
 BEGIN;
 -- Who and why, for record_relying_party_change; SET LOCAL lasts exactly as long as this change.
 SELECT set_config('polaris.actor', :'actor', true) \g /dev/null
 SELECT set_config('polaris.justification', :'why', true) \g /dev/null
 INSERT INTO RelyingParty (client_id, client_secret_hash, org_name, rate_limit_per_min, scope,
-                          require_zk, required_enrollment, required_context_id)
-VALUES (:'cid', :'h', :'org', :'rate'::int, :'scope', :'zk'::boolean,
+                          require_holder_key, required_enrollment, required_context_id)
+VALUES (:'cid', :'h', :'org', :'rate'::int, :'scope', :'holder_key'::boolean,
         NULLIF(:'enroll', ''), NULLIF(:'ctx', '')::int)
 RETURNING rp_id;
 COMMIT;

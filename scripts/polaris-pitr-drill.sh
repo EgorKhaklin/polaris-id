@@ -102,7 +102,12 @@ if [[ "$RECONCILE" == 1 ]]; then
 SET polaris.justification = 'the PITR drill: fixtures made before the target';
 INSERT INTO IdentityToken (token_value, physical_serial, biometric_binding_type, individual_id, issuing_agency_id, algorithm_id, status)
     VALUES ('drill-reserve-3', 'DRILL-SER-3', 'NONE', 3, 1, 2, 'RESERVE'), ('drill-exp-5', 'DRILL-SER-5', 'NONE', 5, 1, 1, 'ACTIVE');
-SELECT uc_record_holder_key_event(10, repeat('1a', 32), 'ML-DSA-65', 'bound', NULL);
+SELECT uc_create_registration_code((SELECT token_value FROM IdentityToken WHERE token_id = 10), repeat('k', 32)::bytea);
+SELECT uc_register_holder(s, polaris_hmac_sha256(repeat('k', 32)::bytea, convert_to(s, 'UTF8')))
+  FROM (SELECT jsonb_build_object('format', 'polaris-holder-registration/1', 'token_value', token_value,
+               'holder_public_key_hex', repeat('1a', 32), 'holder_algorithm', 'ML-DSA-65', 'leaves', '{}'::jsonb)::text AS s
+          FROM IdentityToken WHERE token_id = 10) r;
+SELECT uc_create_registration_code((SELECT token_value FROM IdentityToken WHERE token_id = 3), repeat('m', 32)::bytea);
 INSERT INTO AuthorityKeyEvent (agency_id, public_key_hex, algorithm, event) VALUES
     (1, repeat('aa', 32), 'ML-DSA-65', 'registered'), (1, repeat('bb', 32), 'ML-DSA-65', 'registered');
 INSERT INTO RelyingParty (client_id, client_secret_hash, org_name) VALUES ('rp_pitrdrillreconcile', 'secret-before', 'Drill RP');
@@ -114,6 +119,7 @@ UPDATE IdentityToken SET status = 'EXPIRED' WHERE token_id = 4;
 EOF
     cat > "$WORK/after.sql" <<'EOF'
 SELECT uc_record_holder_key_event(10, repeat('1a', 32), 'ML-DSA-65', 'revoked', repeat('1a', 32));
+SELECT uc_create_registration_code((SELECT token_value FROM IdentityToken WHERE token_id = 3), repeat('n', 32)::bytea);
 CALL uc8_revoke_token(10, 2, 'COMPROMISED', 'https://crl.example.test/2', 1);
 SELECT uc4_activate_reserve(3, 1, 'LOST', (SELECT token_id FROM IdentityToken WHERE token_value = 'drill-reserve-3'), 'https://crl.example.test/1');
 SELECT set_config('polaris.actor_agency_id', '1', false), set_config('polaris.reason_code', 'CLI_TRANSITION', false);
@@ -144,6 +150,7 @@ EOF
     cat > "$WORK/withdrawals.sql" <<'EOF'
 SELECT 'credential', token_id, status FROM IdentityToken ORDER BY 2;
 SELECT 'holder-key', token_id, event FROM (SELECT DISTINCT ON (token_id) token_id, event FROM HolderKeyEvent ORDER BY token_id, event_id DESC) k ORDER BY 2;
+SELECT 'registration-code-ended', code_id FROM HolderRegistrationCode WHERE mac_key IS NULL ORDER BY 2;
 SELECT 'authority-key', agency_id, left(public_key_hex, 8), event FROM (SELECT DISTINCT ON (agency_id, public_key_hex) agency_id, public_key_hex, event FROM AuthorityKeyEvent ORDER BY agency_id, public_key_hex, event_id DESC) k ORDER BY 2, 3;
 SELECT 'attestation-revoked', attestation_id FROM AgencyTrustAttestation WHERE revocation_date IS NOT NULL ORDER BY 2;
 SELECT 'erased', individual_id FROM IndividualErasureEvent ORDER BY 2;
@@ -152,7 +159,7 @@ SELECT 'code', left(code_hash, 8) FROM AuthCodeConsumed ORDER BY 2;
 SELECT 'account', username, role, is_active, password_hash, coalesce(recovery_code_hash, '-'), coalesce(locked_until > LOCALTIMESTAMP, false) FROM AppUser ORDER BY 2;
 SELECT 'session', left(session_id, 8), revoked_at IS NOT NULL FROM OperatorSession ORDER BY 2;
 SELECT 'hardware-key', credential_id FROM OperatorWebauthnCredential ORDER BY 2;
-SELECT 'relying-party', client_id, enabled, scope, client_secret_hash, require_zk, rate_limit_per_min FROM RelyingParty ORDER BY 2;
+SELECT 'relying-party', client_id, enabled, scope, client_secret_hash, require_holder_key, rate_limit_per_min FROM RelyingParty ORDER BY 2;
 SELECT 'agency', agency_id, authorization_level FROM Agency ORDER BY 2;
 SELECT 'algorithm', algorithm_id, coalesce(deprecation_date::text, '-') FROM CryptographicAlgorithm ORDER BY 2;
 SELECT 'context', context_id, requires_biometric, min_security_level FROM VerificationContext ORDER BY 2;
