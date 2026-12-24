@@ -114,6 +114,8 @@ def main():
     ok &= _row("a handle with no verifier scope is refused, not globalised",
                V.pairwise_handle(HOLDER_KEY_A, None), None)
     ok &= _row("...and so is one with no holder key", V.pairwise_handle("", CLINIC), None)
+    ok &= _row("...and one of a name that has no UTF-8 encoding, in both",
+               (V.pairwise_handle("\ud800", CLINIC), sdk_handle("\ud800", CLINIC)), (None, None))
 
     # 8. Comparing across scopes must not be reported as a match. A verifier that read a
     #    False here as "different person" would be wrong; the honest answer is "cannot tell".

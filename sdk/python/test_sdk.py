@@ -8,6 +8,7 @@ injected online status (no server); and the conformance runner is driven against
 the bundled SDK. Skips where cryptography lacks ML-DSA-65."""
 import gc
 import io
+import hashlib
 import json
 import os
 import platform
@@ -550,6 +551,20 @@ class RefusalsAreTestedTests(unittest.TestCase):
                 self.assertEqual((v["principal_bound"], v["pairwise_handle"], v["correlation"]),
                                  (False, None, "exposed"))
         self.assertIsNone(decide(dict(case, verifier_scope=None))["pairwise_handle"])
+
+        # Every one-field change of what the grant's holder sends, and of the scope, gets a verdict.
+        odd = (None, True, 0, 7, 1.5, "", "  ", "ab", [], [1], {}, {"a": 1}, "\ud800")
+        parts = ("grant", "binding", "credential")
+        changes = [{part: value} for part in (*parts, "verifier_scope") for value in odd]
+        changes += [{part: dict(case[part], **{field: value})} for part in parts for field in case[part] for value in odd]
+        self.assertGreater(len(changes), 400)
+        raised = []
+        for change in changes:
+            try:
+                json.dumps(decide(dict(case, **change)))
+            except Exception as e:   # noqa: BLE001  any exception is the finding
+                raised.append("%s: %s" % (json.dumps(change)[:80], type(e).__name__))
+        self.assertEqual(raised, [])
 
     # -- the exchange in use (1.0.0-rc.64) --------------------------------
 
@@ -2606,6 +2621,13 @@ class ParityWithTheTypeScriptSdkTests(unittest.TestCase):
         self.assertIs(pv.agent_proof_proves(dict(self.PROOF, service_nonce=1.5), self.GRANT, "read", "1.5"), False)
         self.assertIs(pv.agent_proof_proves(dict(self.PROOF, grant_id=None), dict(self.GRANT, grant_id=None), "read", 0),
                       False, "a proof that names no grant binds none")
+
+    def test_a_pairwise_handle_needs_text_that_has_a_utf8_encoding(self):
+        for name, scope in (("\ud800", "s"), ("a\udfffb", "s"), ("ab", "\ud800"), ("ab", "s\udc00")):
+            with self.subTest(name=ascii(name), scope=ascii(scope)):
+                self.assertIsNone(pv.pairwise_handle(name, scope))
+        self.assertEqual(pv.pairwise_handle("\U0001f600", "\ufffd"), hashlib.sha3_256(
+            "polaris-pairwise/1|\U0001f600|\ufffd".encode("utf-8")).hexdigest(), "control: hashed as it stands")
 
     def test_a_pairwise_handle_trims_ascii_whitespace_only(self):
         key = "ab" * 32

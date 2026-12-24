@@ -1614,12 +1614,15 @@ const PAIRWISE_TAG = "polaris-pairwise/1";
  * not assume the stronger.
  *
  * Returns null on unusable input rather than the hash of an empty string, which
- * would collide every holder into one record.
+ * would collide every holder into one record. Text that has no UTF-8 encoding (an
+ * unpaired surrogate) is unusable input.
  */
 export function pairwiseHandle(holderPublicKeyHex: unknown, verifierScope: unknown): string | null {
   if (typeof holderPublicKeyHex !== "string" || asciiTrim(holderPublicKeyHex) === "") return null;
   if (verifierScope === null || verifierScope === undefined || asciiTrim(String(verifierScope)) === "") return null;
   const material = `${PAIRWISE_TAG}|${asciiTrim(holderPublicKeyHex).toLowerCase()}|${asciiTrim(String(verifierScope))}`;
+  // TextEncoder writes U+FFFD for an unpaired surrogate, so different texts would give one handle.
+  if (/\p{Surrogate}/u.test(material)) return null;
   return bytesToHex(sha3_256(new TextEncoder().encode(material)));
 }
 

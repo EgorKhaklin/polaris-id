@@ -96,10 +96,13 @@ proofs across authorities (`--zk-proof`). `--verifier-scope` reports the `pairwi
 records by. Use the handle, like every other name in a verdict, only when `usable_offline` is true.
 In an agent grant's verdict that field is `usable`. Where one holder key must always give one handle,
 require the holder proof (`require_holder_proof=True` in `verify_presentation`), because a credential
-shown without it gives the handle of its token value. `--verify-dir` re-verifies a directory of published
-vectors. `--selftest` signs its own material, so it needs liboqs and exits 3 without it; with the
-`cryptography` extra alone, verify the published vectors instead. A mode refuses a flag it would
-not read (exit 4), and `--pack` names any other signed artifact it is given (exit 2).
+shown without it gives the handle of its token value. A service that trusts more than one issuer either
+requires the holder proof or keeps the issuer beside the handle, because without the holder proof the
+handle is made from the credential's own name, which each issuer gives by itself. `--verify-dir`
+re-verifies a directory of published vectors. `--selftest` signs its own material, so it needs liboqs
+and exits 3 without it; with the `cryptography` extra alone, verify the published vectors instead. A
+mode refuses a flag it would not read (exit 4), and `--pack` names any other signed artifact it is
+given (exit 2).
 
 The module `polaris_verify_cli.verifier` verifies the rest, as functions: ID tokens, epoch
 checkpoints and leaves, revocation feeds, federation manifests and status bundles, trust lists

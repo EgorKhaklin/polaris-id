@@ -80,6 +80,15 @@ test("an agent proof's nonce, action and grant id are read as text, and must be 
                "a proof that names no grant binds none");
 });
 
+test("a pairwise handle needs text that has a UTF-8 encoding", () => {
+  for (const [name, scope] of [["\ud800", "s"], ["a\udfffb", "s"], ["ab", "\ud800"], ["ab", "s\udc00"]]) {
+    assert.equal(pairwiseHandle(name, scope), null, JSON.stringify([name, scope]));
+  }
+  // The control: a surrogate pair and U+FFFD itself are text, hashed as they stand.
+  assert.equal(pairwiseHandle("\u{1f600}", "\ufffd"), Buffer.from(
+    sha3_256(Buffer.from("polaris-pairwise/1|\u{1f600}|\ufffd", "utf8"))).toString("hex"));
+});
+
 test("a pairwise handle trims ASCII whitespace only", () => {
   const key = "ab".repeat(32);
   assert.equal(pairwiseHandle(key, " scope\t"), pairwiseHandle(key, "scope"));
@@ -335,6 +344,21 @@ test("the conformance adapter gives a grant's handle only for a bound key", () =
     assert.deepEqual(said(change), [false, null, "exposed"], label);
   }
   assert.equal(said({ verifier_scope: null })[1], null);
+  assert.deepEqual(said({ verifier_scope: "\ud800" }), [true, null, "exposed"]);
+
+  // Every one-field change of what the grant's holder sends, and of the scope, gets a verdict.
+  const odd = [null, true, 0, 7, 1.5, "", "  ", "ab", [], [1], {}, { a: 1 }, "\ud800"];
+  const changes: object[] = [];
+  for (const value of odd) {
+    for (const part of ["grant", "binding", "credential", "verifier_scope"]) changes.push({ [part]: value });
+    for (const part of ["grant", "binding", "credential"] as const) {
+      for (const field of Object.keys(base[part])) changes.push({ [part]: { ...base[part], [field]: value } });
+    }
+  }
+  assert.ok(changes.length > 400);
+  for (const change of changes) {
+    assert.doesNotThrow(() => said(change), JSON.stringify(change).slice(0, 120));
+  }
 });
 
 const xch = (n: string) => JSON.parse(readFileSync(join(ROOT, "conformance", "vectors", `exchange-use-${n}.json`), "utf8"));
