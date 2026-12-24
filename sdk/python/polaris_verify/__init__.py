@@ -139,6 +139,7 @@ class Verdict:
     currently_authoritative: Optional[bool]
     status: Optional[str] = None
     reasons: Optional[List[str]] = None
+    token_value: Optional[str] = None   # the credential decided on; None when none was authentic
 
     def as_dict(self):
         return dataclasses.asdict(self)
@@ -181,6 +182,8 @@ def token_value_serial_problem(token_value):
 
 #: The one pack format this SDK implements (WIRE-SPEC 3.7).
 _PACK_FORMAT = "polaris-authenticity-pack/1"
+#: And the one presentation format (WIRE-SPEC 3.18), the wrapper a holder hands over.
+_PRESENTATION_FORMAT = "polaris-presentation/1"
 
 
 def _verify_cryptography(digest, sig, pk, alg=ALGORITHM):
@@ -1545,6 +1548,19 @@ def _open(req, timeout):
     return _OPENER.open(req, timeout=timeout)  # nosec B310 -- PolarisVerifier._urlopen admits https (http only when asked)
 
 
+def _names_another_credential(presentation):
+    """Whether a presentation states a token_value other than its credential's (WIRE-SPEC 3.18: it
+    carries none of its own). Beside no credential it is another too. An object with neither a
+    `credential` nor a presentation's format is a bare pack, and the token_value is its own."""
+    if not isinstance(presentation, dict) or "token_value" not in presentation:
+        return False
+    if "credential" not in presentation:
+        return presentation.get("format") == _PRESENTATION_FORMAT
+    cred = presentation["credential"]
+    own = cred.get("token_value") if isinstance(cred, dict) else None
+    return not (isinstance(own, str) and presentation["token_value"] == own)
+
+
 class PolarisVerifier:
     def __init__(self, issuer_url=None, client_id=None, client_secret=None,
                  anchors=None, timeout=30, allow_insecure_http=False):
@@ -1594,33 +1610,42 @@ class PolarisVerifier:
 
     def verify_presentation(self, presentation) -> Verdict:
         """Decide accept / reject / provisional for a holder's presentation (a
-        wallet presentation object, or a bare authenticity pack)."""
-        cred = presentation.get("credential") if isinstance(presentation, dict) and "credential" in presentation \
-            else presentation
+        wallet presentation object, or a bare authenticity pack). The verdict's `token_value`
+        names the credential it decided on; read it from there, not from the presentation."""
+        wrapped = isinstance(presentation, dict) and "credential" in presentation
+        # A stated format other than this one is refused (WIRE-SPEC section 6), as polaris-verify
+        # does; a wrapper that states none is still read, which polaris-verify refuses.
+        if wrapped and presentation.get("format", _PRESENTATION_FORMAT) != _PRESENTATION_FORMAT:
+            return Verdict("reject", False, None, None, reasons=["not a %s" % _PRESENTATION_FORMAT])
+        cred = presentation["credential"] if wrapped else presentation
         cred = cred or {}
         a = verify_authenticity(cred, self.anchors)
+        tok = cred.get("token_value") if a.authentic else None
         reasons = []
+        if _names_another_credential(presentation):
+            reasons.append("the presentation names another token_value than its credential")
+            return Verdict("reject", a.authentic, a.issuer_trusted, None, reasons=reasons, token_value=tok)
         if not a.authentic:
             reasons.append(a.note or "not authentic")
             return Verdict("reject", False, a.issuer_trusted, None, reasons=reasons)
         if a.issuer_trusted is False:
             reasons.append(a.note or "issuer not trusted")
-            return Verdict("reject", True, False, None, reasons=reasons)
+            return Verdict("reject", True, False, None, reasons=reasons, token_value=tok)
         if not self.issuer_url:
             reasons.append("status not checked (offline) -- authenticity only, not a full accept")
-            return Verdict("provisional", True, a.issuer_trusted, None, reasons=reasons)
+            return Verdict("provisional", True, a.issuer_trusted, None, reasons=reasons, token_value=tok)
         try:
             status = self._online_status(cred)
         except Exception as e:
             reasons.append("status check failed: %s" % e)
-            return Verdict("reject", True, a.issuer_trusted, None, reasons=reasons)
+            return Verdict("reject", True, a.issuer_trusted, None, reasons=reasons, token_value=tok)
         # Only the JSON boolean true. bool() read {} as false and "false" as true, and the
         # TypeScript SDK read both as true (2026-10-01).
         current = status.get("currently_authoritative") is True
         if not current:
             reasons.append("not currently authoritative (revoked/inactive): status=%s" % status.get("status"))
         return Verdict("accept" if current else "reject", True, a.issuer_trusted, current,
-                       status=status.get("status"), reasons=reasons or None)
+                       status=status.get("status"), reasons=reasons or None, token_value=tok)
 
 
 # ---------------------------------------------------------------------------

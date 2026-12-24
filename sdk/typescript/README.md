@@ -32,7 +32,11 @@ const v = new PolarisVerifier({
 });
 const verdict = await v.verifyPresentation(presentation);   // a wallet presentation, or a bare pack
 console.log(verdict.decision);                              // "accept" | "reject" | "provisional"
+console.log(verdict.tokenValue);                            // the credential the decision is about
 ```
+
+Read which credential was decided from `verdict.tokenValue`, not from the object that came in; it
+is `null` when no authentic credential was found.
 
 `verifyAuthenticity(pack, anchors?)` exposes the offline check directly.
 

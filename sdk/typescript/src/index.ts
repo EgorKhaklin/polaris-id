@@ -95,6 +95,7 @@ export type Verdict = {
   currentlyAuthoritative: boolean | null;
   status?: string | null;
   reasons?: string[];
+  tokenValue: string | null; // the credential decided on; null when none was authentic
 };
 
 export type Pack = {
@@ -162,6 +163,8 @@ export function tokenValueSerialProblem(tokenValue: unknown): string | null {
 
 /** The one pack format this SDK implements (WIRE-SPEC 3.7). */
 const PACK_FORMAT = "polaris-authenticity-pack/1";
+/** And the one presentation format (WIRE-SPEC 3.18), the wrapper a holder hands over. */
+const PRESENTATION_FORMAT = "polaris-presentation/1";
 
 /** Verify a Polaris authenticity pack OFFLINE. `anchors` (optional) are trusted
  * issuer public keys as hex; issuerTrusted says whether the pack's key is one. */
@@ -1398,6 +1401,16 @@ function trimTrailingSlashes(url: string): string {
   return url.slice(0, end);
 }
 
+/** Whether a presentation states a token_value other than its credential's (WIRE-SPEC 3.18: it
+ * carries none of its own). Beside no credential it is another too. An object with neither a
+ * `credential` nor a presentation's format is a bare pack, and the token_value is its own. */
+function namesAnotherCredential(presentation: any): boolean {
+  if (presentation === null || typeof presentation !== "object" || presentation.token_value === undefined) return false;
+  if (!("credential" in presentation)) return presentation.format === PRESENTATION_FORMAT;
+  const own = presentation.credential?.token_value;
+  return !(typeof own === "string" && presentation.token_value === own);
+}
+
 export class PolarisVerifier {
   private issuerUrl?: string;
   private clientId?: string;
@@ -1467,35 +1480,48 @@ export class PolarisVerifier {
   }
 
   /** Decide accept / reject / provisional for a holder's presentation (a wallet
-   * presentation object, or a bare authenticity pack). */
+   * presentation object, or a bare authenticity pack). The verdict's `tokenValue` names the
+   * credential it decided on; read it from there, not from the presentation. */
   async verifyPresentation(presentation: any): Promise<Verdict> {
     // A `credential` key that is present decides, as it does in the Python SDK: an object that
     // names a credential and supplies none (`credential: null`) was read here as a bare pack,
     // so the same bytes were provisional in this SDK and rejected in the other. Without the
     // key, the object itself is the pack, as before.
     const named = presentation !== null && typeof presentation === "object" && "credential" in presentation;
+    // A stated format other than this one is refused (WIRE-SPEC section 6), as polaris-verify does;
+    // a wrapper that states none is still read, which polaris-verify refuses.
+    if (named && presentation.format !== undefined && presentation.format !== PRESENTATION_FORMAT) {
+      return { decision: "reject", authentic: false, issuerTrusted: null, currentlyAuthoritative: null,
+               reasons: ["not a " + PRESENTATION_FORMAT], tokenValue: null };
+    }
     const chosen = named ? presentation.credential : presentation;
     const cred: Pack = chosen !== null && typeof chosen === "object" ? chosen : {};
     const a = verifyAuthenticity(cred, this.anchors);
     const reasons: string[] = [];
+    if (namesAnotherCredential(presentation)) {
+      reasons.push("the presentation names another token_value than its credential");
+      return { decision: "reject", authentic: a.authentic, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons,
+               tokenValue: a.authentic ? cred.token_value as string : null };
+    }
     if (!a.authentic) {
       reasons.push(a.note ?? "not authentic");
-      return { decision: "reject", authentic: false, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons };
+      return { decision: "reject", authentic: false, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons, tokenValue: null };
     }
+    const tokenValue = cred.token_value as string;
     if (a.issuerTrusted === false) {
       reasons.push(a.note ?? "issuer not trusted");
-      return { decision: "reject", authentic: true, issuerTrusted: false, currentlyAuthoritative: null, reasons };
+      return { decision: "reject", authentic: true, issuerTrusted: false, currentlyAuthoritative: null, reasons, tokenValue };
     }
     if (!this.issuerUrl) {
       reasons.push("status not checked (offline) -- authenticity only, not a full accept");
-      return { decision: "provisional", authentic: true, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons };
+      return { decision: "provisional", authentic: true, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons, tokenValue };
     }
     let status: any;
     try {
       status = await this.onlineStatus(cred);
     } catch (e) {
       reasons.push("status check failed: " + (e as Error).message);
-      return { decision: "reject", authentic: true, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons };
+      return { decision: "reject", authentic: true, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons, tokenValue };
     }
     // Only the JSON boolean true. Boolean() read {} and "false" as true; the Python SDK
     // read "false" as true too, and {} as false (2026-10-01).
@@ -1508,6 +1534,7 @@ export class PolarisVerifier {
       currentlyAuthoritative: current,
       status: status.status ?? null,
       reasons: reasons.length ? reasons : undefined,
+      tokenValue,
     };
   }
 }

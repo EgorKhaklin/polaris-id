@@ -549,6 +549,9 @@ service.
 `credential` (the section 3.7 authenticity pack), an optional `status_assertion` (section
 3.5) stapled so authorization is decidable offline, an optional `zk_proof` (a membership
 proof bundle), optional `context_id` and `disclosure_level`, and an opaque `presented_code`.
+It carries no `token_value` of its own; a verifier MUST refuse one that states a `token_value`
+other than its credential's, and one that states a `token_value` and carries no credential. This
+document gives the name its meaning here, so it is not a field section 6 has a verifier ignore.
 Its authenticity lives entirely in the signed objects inside it. A verifier deciding it
 offline MUST verify the credential, MUST, if it requires authorization offline, verify the
 stapled assertion and require it BOUND to the credential (same `token_value`, same signing
@@ -733,7 +736,7 @@ advertise (the detached verifier's `registry_speaks` decides this from a registr
 interactive endpoint that receives a known format at another major MUST answer
 `400 unsupported_format_version` listing the versions it `supported`s and where they are
 advertised, rather than guess at the sender's meaning; a wrong or missing format is an
-invalid request.
+invalid request, except that a pack stating none is read as version 1 (3.7).
 
 **Cross-version compatibility** is proven, not assumed. Version 1 is frozen under
 [`conformance/frozen/v1`](../../conformance/frozen/v1/FREEZE.md): its cases and vectors

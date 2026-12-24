@@ -25,6 +25,7 @@ import json
 import os
 import pathlib
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -1993,7 +1994,10 @@ class VerifyDirHoldsEveryPackToItsExpectation(unittest.TestCase):
                      "c-signature-not-hex.json": self.pack("invalid", signature_hex="zz" + self.GENUINE["signature_hex"][2:]),
                      "d-statement-not-a-serial.json": self.pack("invalid", token_value='{"format":"polaris-x/1"}'),
                      "e-set-below-the-floor.json": self.pack("invalid", algorithm="ML-DSA-44"),
-                     "f-format-null.json": self.pack("invalid", format=None)}
+                     "f-format-null.json": self.pack("invalid", format=None),
+                     "g-format-of-another-major.json": self.pack("invalid", format="polaris-authenticity-pack/2"),
+                     "h-format-empty.json": self.pack("invalid", format=""),
+                     "i-format-nothing-has.json": self.pack("invalid", format="polaris-trust-list/2")}
         files = {"a-genuine.json": self.GENUINE}
         files.update(negatives)
         code, out = self.run_dir(files)
@@ -2008,6 +2012,19 @@ class VerifyDirHoldsEveryPackToItsExpectation(unittest.TestCase):
                                   "b-key-of-the-wrong-length.json": self.wrong_length("valid")})
         self.assertRegex(self.row(out, "b-key-of-the-wrong-length.json"), r"expect=valid\s+got=invalid\s+MISMATCH$")
         self.assertNotEqual(code, 0, out)
+
+    def test_a_pack_of_another_major_expected_valid_is_a_mismatch(self):
+        """It was skipped as "not an authenticity pack: no flag checks it", so a vector set holding
+        a refused major could not pass, and one that expects it valid was not told so."""
+        code, out = self.run_dir({"a-genuine.json": self.GENUINE,
+                                  "b-major-2.json": self.pack("valid", format="polaris-authenticity-pack/2")})
+        self.assertRegex(self.row(out, "b-major-2.json"), r"expect=valid\s+got=invalid\s+MISMATCH$")
+        self.assertEqual(code, 2, out)
+
+    def test_the_formats_skipped_are_the_other_artifacts_this_verifier_has(self):
+        named = {v for k, v in vars(V).items() if re.fullmatch(r"_[A-Z_]+_FORMAT", k) and isinstance(v, str)}
+        self.assertEqual(named - V._OTHER_ARTIFACT_FORMATS, {V._PACK_FORMAT})
+        self.assertEqual(V._OTHER_ARTIFACT_FORMATS - named, set())
 
     def test_another_artifact_is_skipped_whatever_it_expects(self):
         # Judged as a pack it is refused for not being one, and its "invalid" would pass for that.
@@ -2633,6 +2650,32 @@ class CommandLineExitCodes(unittest.TestCase):
                 self.assertEqual((verdict["decision"], verdict["signature_valid"]), ("reject", False),
                                  "a --json reader gets a verdict that agrees with the exit code")
 
+    def test_a_pack_path_handed_a_pack_of_another_format_says_what_the_library_says(self):
+        """Every text but the pack's own was "not an authenticity pack: this is a ...", naming a
+        polaris-authenticity-pack/2 as no pack and an empty format as "a .". That message is for a
+        format some other artifact has; the rest are refused as verify_pack refuses them."""
+        import contextlib
+        import io
+        note = "not a polaris-authenticity-pack/1"
+        path = self.tmp / "other-format.json"
+        for fmt in ("polaris-authenticity-pack/2", "", "polaris-trust-list/2", "x", None, 2):
+            pack = dict(json.loads(self.pack.read_text()), format=fmt)
+            path.write_text(json.dumps(pack))
+            for flags in ((), ("--json",), ("--status-assertion", str(self.blob)),
+                          ("--json", "--status-assertion", str(self.blob))):
+                out, err = io.StringIO(), io.StringIO()
+                with self.subTest(format=fmt, flags=flags), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = V.main(["--pqc-provider", "auto", "--signature-only", "--pack", str(path), *flags])
+                self.assertEqual(code, 2)
+                self.assertNotIn("this is a", out.getvalue() + err.getvalue())
+                if "--json" in flags:
+                    verdict = json.loads(out.getvalue())
+                    verdict = verdict["credential"] if "--status-assertion" in flags else verdict
+                    self.assertEqual({k: verdict[k] for k in V.verify_pack(pack)}, V.verify_pack(pack))
+                    self.assertEqual(verdict["note"], note)
+                else:   # a stapled verdict in text gives its own reasons and not the pack's note
+                    self.assertIn("credential is not authentic" if flags else note, out.getvalue())
+
 
 class CallerKeysThatAreNotTextTests(unittest.TestCase):
     """Total on hostile input: a caller's key that is not text matches nothing, where `.lower()`
@@ -3192,6 +3235,84 @@ class APackThatNamesAnotherFormat(unittest.TestCase):
                 path.write_text(json.dumps(dict(self.x["pack"], format=stated)))
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(V.main(["--pqc-provider", "auto", "--signature-only", "--pack", str(path)]), code)
+
+
+@unittest.skipUnless(_cryptography_mldsa(), "cryptography without ML-DSA")
+class TheWrapperAroundACredential(unittest.TestCase):
+    """2026-12-24: sdk/testdata/presentation-wrapper.json, the cases both SDKs run, asked of
+    verify_presentation here around a credential of the same token_value with an ACTIVE status
+    stapled and its issuer trusted, so that the wrapper alone decides."""
+
+    FORMAT, TOKEN = "not a polaris-presentation/1", "the presentation names another token_value than its credential"
+
+    @classmethod
+    def setUpClass(cls):
+        doc = json.loads((ROOT / "sdk/testdata/presentation-wrapper.json").read_text(encoding="utf-8"))
+        cls.cases = {c["name"]: c for c in doc["cases"]}
+        cls.x = _issued(json.loads((ROOT / doc["_fixture"]["credential"]).read_text(encoding="utf-8"))["token_value"])
+
+    def presented(self, outside, without_credential=False, **kw):
+        p = dict({"credential": self.x["pack"], "status_assertion": self.x["assertion"]}, **dict(outside, **kw))
+        return {k: v for k, v in p.items() if not (without_credential and k == "credential")}
+
+    def test_every_shared_case(self):
+        usable = set()
+        for name, case in self.cases.items():
+            with self.subTest(name):
+                v = V.verify_presentation(self.presented(case["outside"], case.get("without_credential")),
+                                          anchor_keys=[self.x["key"]])
+                # The one difference from the SDKs: a wrapper that states no format is refused here.
+                why = case.get("reason") if "format" in case["outside"] else self.FORMAT
+                self.assertEqual({self.FORMAT, self.TOKEN} & set((v["note"] or "").split("; ")), {why} - {None})
+                if why == self.TOKEN and case["authentic"]:
+                    self.assertEqual((v["note"], v["credential_authentic"], v["token_value"]),
+                                     (self.TOKEN, True, self.x["pack"]["token_value"]), "nothing else refuses it")
+                if v["usable_offline"]:
+                    usable.add(name)
+        self.assertEqual(usable, {"this format", "the credential's own token_value outside too"},
+                         "the case with every wallet field carries empty ones, so it is refused for those")
+
+    def test_the_command_line_rejects_it_and_does_not_abstain(self):
+        import contextlib
+        import io
+        trusted = ["--trusted-anchor", self.x["key"]]
+        for name, anchor, expected in (("the token_value outside is somebody else's", [], 2),
+                                       ("the token_value outside is somebody else's", trusted, 2),
+                                       ("this format", trusted, 0)):
+            out, err = io.StringIO(), io.StringIO()
+            with self.subTest(name, anchor=bool(anchor)), tempfile.TemporaryDirectory() as d:
+                path = pathlib.Path(d) / "presentation.json"
+                path.write_text(json.dumps(self.presented(self.cases[name]["outside"])))
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = V.main(["--pqc-provider", "auto", "--presentation", str(path), *anchor])
+                self.assertEqual(code, expected)
+                self.assertEqual(self.TOKEN in out.getvalue(), expected == 2)
+                self.assertNotIn("abstain", err.getvalue())
+
+    def test_a_token_value_beside_no_credential_bounds_nothing(self):
+        """A scoped nullifier bounds the correlation of a presentation that shows no stable value; a
+        token_value beside it is one, whatever its type and whatever stands for the credential."""
+        nothing = {"format": V._PRESENTATION_FORMAT, "zk_proof": {"public_inputs": {"nullifier_hex": "cc" * 32}}}
+        for inside in ({}, {"credential": None}, {"credential": {}}, {"credential": "SOMEBODY-ELSE"},
+                       {"credential": {"format": "polaris-authenticity-pack/1"}}):
+            with self.subTest(inside=inside, outside="nothing"):
+                v = V.verify_presentation(dict(nothing, **inside), verifier_scope="A")
+                self.assertEqual((v["correlation"], self.TOKEN in v["note"]), ("bounded", False), "the control")
+            for tok in ("SOMEBODY-ELSE", 1, ["SOMEBODY-ELSE"], {"v": "SOMEBODY-ELSE"}, "", None):
+                with self.subTest(inside=inside, outside=tok):
+                    v = V.verify_presentation(dict(nothing, token_value=tok, **inside), verifier_scope="A")
+                    self.assertEqual((v["correlation"], v["usable_offline"]), ("exposed", False))
+                    self.assertIn(self.TOKEN, v["note"].split("; "))
+
+    def test_a_forged_credential_is_refused_for_both(self):
+        forged = dict(self.x["pack"], signature_hex="00" + self.x["pack"]["signature_hex"][2:])
+        for tok, said in (("SOMEBODY-ELSE", True), (forged["token_value"], False)):
+            with self.subTest(outside=tok):
+                v = V.verify_presentation(self.presented({"format": V._PRESENTATION_FORMAT, "token_value": tok},
+                                                         credential=forged), anchor_keys=[self.x["key"]])
+                self.assertEqual((v["credential_authentic"], v["usable_offline"]), (False, False))
+                self.assertIn("credential not authentic", v["note"].split("; "))
+                self.assertEqual(self.TOKEN in v["note"].split("; "), said)
 
 
 @unittest.skipUnless(_cryptography_mldsa(), "cryptography without ML-DSA")

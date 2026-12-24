@@ -1192,6 +1192,121 @@ class AuthBrokerTests(UnauthenticatedTestCase):
         self.assertEqual(after, before + 1)
 
 
+class PackFormatAtThePossessionRoutesTests(UnauthenticatedTestCase):
+    """WIRE-SPEC section 6: an endpoint that receives a known format at another major answers
+    `400 unsupported_format_version`, and 3.7: a pack that states another format is refused. The
+    routes a credential is presented to read token_value and signature_hex alone, so a caller who
+    posted the pack as they held it had its `format` ignored, whatever it said (2026-12-24)."""
+
+    _rp, _credential = AuthBrokerTests._rp, AuthBrokerTests._credential
+    _pkce, _basic = AuthBrokerTests._pkce, AuthBrokerTests._basic
+
+    PACK = 'polaris-authenticity-pack/1'
+    REST_OF_THE_PACK = {'format': PACK, 'algorithm': 'ML-DSA-65', 'public_key_hex': 'ab' * 1952,
+                        'digest_construction': 'SHA3-256(token_value.encode("utf-8"))'}
+    REFUSED = (('polaris-authenticity-pack/2', 'unsupported_format_version'),
+               ('polaris-presentation/1', 'invalid_request'), ('polaris-trust-list/1', 'invalid_request'),
+               ('', 'invalid_request'), (None, 'invalid_request'), (1, 'invalid_request'),
+               (True, 'invalid_request'), ([PACK], 'invalid_request'), ({'format': PACK}, 'invalid_request'))
+
+    def _routes(self):
+        """view function -> (path, headers, what its body carries beside the credential, the status
+        of a version 1 pack, the status of a pack that states no format, posted after it)."""
+        cid, secret = self._rp('verify authenticate')
+        bearer = self.client.post('/api/v1/oauth/token', headers=self._basic(cid, secret),
+                                  data={'grant_type': 'client_credentials'}).get_json()['access_token']
+        auth = {'client_id': cid, 'nonce': 'nonce-test-0001', 'code_challenge': self._pkce()[1],
+                'code_challenge_method': 'S256', 'context_id': 1, 'disclosure_level': 'ZERO_KNOWLEDGE'}
+        return {
+            'api_v1_verify': ('/api/v1/verify', {'Authorization': 'Bearer ' + bearer}, {}, 200, 200),
+            # the first binding registers the key, and the second finds it bound
+            'api_v1_holder_key_bind': ('/api/v1/holder-key', {}, {'holder_public_key_hex': 'ab' * 40}, 200, 409),
+            'api_v1_holder_binding': ('/api/v1/holder-binding', {}, {}, 200, 200),
+            'api_v1_status_assertion': ('/api/v1/status-assertion', {}, {}, 200, 200),
+            'api_v1_mdoc': ('/api/v1/mdoc', {}, {'elements': ['context']}, 200, 200),
+            'api_v1_verifiable_credential': ('/api/v1/verifiable-credential', {}, {'verifier_scope': 'rp-1'}, 200, 200),
+            'api_v1_sign_holder': ('/api/v1/sign/1/holder', {}, {'digest_hex': 'cd' * 32}, 200, 200),
+            'api_v1_auth_authorize': ('/api/v1/auth/authorize', {}, auth, 200, 200)}
+
+    def test_every_route_a_credential_is_presented_to_reads_the_format_it_states(self):
+        routes = self._routes()
+        _tid, tv, sig = self._credential()
+        for name, (path, headers, extra, stated, unstated) in routes.items():
+            body = dict(extra, token_value=tv, signature_hex=sig)
+            flask_app.security.rate_limiter.reset()   # the write limit of one address, over eight routes
+            for fmt, error in self.REFUSED:
+                with self.subTest(route=name, format=fmt):
+                    r = self.client.post(path, headers=headers, json=dict(body, format=fmt))
+                    self.assertEqual((r.status_code, r.get_json().get('error')), (400, error), r.get_data(as_text=True)[:200])
+                    self.assertEqual(r.get_json().get('supported'),
+                                     [self.PACK] if error == 'unsupported_format_version' else None)
+            with self.subTest(route=name, format='a credential nobody issued'):
+                r = self.client.post(path, headers=headers, json=dict(
+                    body, token_value='NO-SUCH', format='polaris-authenticity-pack/2'))
+                self.assertEqual(r.get_json()['error'], 'unsupported_format_version', 'the same answer: no existence oracle')
+            # After the refusals, so none of them bound a key, signed or spent the route's budget.
+            with self.subTest(route=name, format=self.PACK):   # the whole pack, as it was received
+                r = self.client.post(path, headers=headers, json=dict(body, **self.REST_OF_THE_PACK))
+                self.assertEqual(r.status_code, stated, r.get_data(as_text=True)[:200])
+            with self.subTest(route=name, format='none stated'):
+                r = self.client.post(path, headers=headers, json=body)
+                self.assertEqual(r.status_code, unstated, r.get_data(as_text=True)[:200])
+
+    def _refusals(self, api, schema, value):
+        """Why VALUE is not what SCHEMA describes: the words docs/reference/openapi.yaml uses for these
+        bodies. `additionalProperties: false` sees the properties beside it alone, so in one half of
+        an allOf it refuses every field of the other half."""
+        if '$ref' in schema:
+            node = api
+            for key in schema['$ref'].lstrip('#/').split('/'):
+                node = node[key]
+            return self._refusals(api, node, value)
+        out = [w for part in schema.get('allOf', ()) for w in self._refusals(api, part, value)]
+        kinds = {'string': str, 'integer': int, 'object': dict, 'array': list, 'boolean': bool, 'null': type(None)}
+        stated = schema.get('type', [])
+        stated = [stated] if isinstance(stated, str) else stated
+        if stated and not isinstance(value, tuple(kinds[k] for k in stated)):
+            return out + ['%.40r is no %s' % (value, stated)]
+        if 'const' in schema and value != schema['const'] or 'enum' in schema and value not in schema['enum']:
+            out.append('%.40r is not a value it takes' % (value,))
+        if isinstance(value, str) and not re.search(schema.get('pattern', ''), value):
+            out.append('%.40r does not match' % value)
+        if isinstance(value, dict):
+            known = schema.get('properties', {})
+            out += ['%s is missing' % k for k in schema.get('required', ()) if k not in value]
+            if schema.get('additionalProperties') is False:
+                out += ['%s is not allowed' % k for k in value if k not in known]
+            out += [w for k in value if k in known for w in self._refusals(api, known[k], value[k])]
+        return out
+
+    def test_the_published_description_takes_the_body_of_every_route(self):
+        """docs/reference/openapi.yaml, for each of the eight: the two fields with the route's own, the
+        same stating the format, and the whole pack as it was received."""
+        import yaml
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               'docs', 'reference', 'openapi.yaml'), encoding='utf-8') as f:
+            api = yaml.safe_load(f)
+        for name, (path, _headers, extra, _s, _u) in self._routes().items():
+            schema = api['paths'][path.replace('/sign/1/', '/sign/{agency_id}/')]['post'][
+                'requestBody']['content']['application/json']['schema']
+            two = dict(extra, token_value='TKN-1', signature_hex='ab' * 32)
+            for label, body in (('two fields', two), ('with the format', dict(two, format=self.PACK)),
+                                ('the whole pack', dict(two, **self.REST_OF_THE_PACK))):
+                with self.subTest(route=name, body=label):
+                    self.assertEqual(self._refusals(api, schema, body), [])
+            with self.subTest(route=name, body='what it does not describe'):   # and it still says no
+                self.assertIn('token_value is missing', self._refusals(api, schema, {'signature_hex': 'ab'}))
+                self.assertEqual(len(self._refusals(api, schema, dict(two, format='polaris-authenticity-pack/2'))), 1)
+
+    def test_no_route_takes_possession_without_this_question(self):
+        """The table above is every route that calls _possession_authenticated, so a ninth is
+        written into it or fails here."""
+        import inspect
+        takes = {name for name, view in flask_app.app.view_functions.items()
+                 if '_possession_authenticated(' in inspect.getsource(inspect.unwrap(view))}
+        self.assertEqual(takes, set(self._routes()))
+
+
 class DashboardTests(PolarisTestCase):
     """v9.238: the operations page reports state an operator acts on. It no
     longer prints schema row counts or a token roster; those assertions moved

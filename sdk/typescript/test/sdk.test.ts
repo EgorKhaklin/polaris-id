@@ -43,7 +43,7 @@ test("a presentation that names a credential and supplies none is not read as a 
   // and rejected by the Python SDK. A `credential` key that is present decides; a bare pack,
   // with no such key, is still the credential itself.
   const v = new PolarisVerifier();
-  const pack = vec("ml-dsa-65-valid.json");
+  const { format, ...pack } = vec("ml-dsa-65-valid.json"); // a pack's format is not a presentation's
   assert.equal((await v.verifyPresentation(pack)).decision, "provisional");
   for (const credential of [null, "", 0, false]) {
     assert.equal((await v.verifyPresentation({ ...pack, credential })).decision, "reject", String(credential));
@@ -1508,6 +1508,60 @@ test("a pack that names another format is refused with that reason", async () =>
     assert.deepEqual(verifyAuthenticity(pack, [pack.public_key_hex]),
                      { authentic: false, issuerTrusted: null, algorithm: "ML-DSA-65", note }, JSON.stringify(format));
     assert.deepEqual((await new PolarisVerifier().verifyPresentation({ credential: pack })).reasons, [note]);
+  }
+});
+
+// 2026-12-24: a presentation is one format and names one credential. A `format` it states is held to
+// polaris-presentation/1, as polaris-verify holds it; a token_value beside the credential must
+// be the credential's own; and the verdict names the credential it decided on.
+const WRAPPER = JSON.parse(readFileSync(join(ROOT, "sdk", "testdata", "presentation-wrapper.json"), "utf8"));
+const presented = (c: any) => c.without_credential ? c.outside : { ...c.outside, credential: vec("ml-dsa-65-valid.json") };
+
+test("the wrapper around a credential: every shared case", async () => {
+  // sdk/testdata/presentation-wrapper.json: the Python SDK runs the same ones.
+  const pack = vec("ml-dsa-65-valid.json");
+  for (const c of WRAPPER.cases) {
+    const v = await new PolarisVerifier().verifyPresentation(presented(c));
+    assert.deepEqual([v.decision, v.authentic, v.tokenValue],
+                     [c.decision, c.authentic, c.names_the_credential ? pack.token_value : null], c.name);
+    if ("reason" in c) assert.deepEqual(v.reasons, [c.reason], c.name);
+  }
+});
+
+test("a refused wrapper is refused before the issuer is asked", async () => {
+  for (const c of WRAPPER.cases) {
+    let asked = 0;
+    const v = new PolarisVerifier({ issuerUrl: "https://x" });
+    (v as any).onlineStatus = async () => { asked++; return { currently_authoritative: true, status: "ACTIVE" }; };
+    const out = await v.verifyPresentation(presented(c));
+    assert.deepEqual([out.decision, asked], c.decision === "provisional" ? ["accept", 1] : ["reject", 0], c.name);
+  }
+});
+
+test("the verdict names the credential on every path", async () => {
+  const pack = vec("ml-dsa-65-valid.json");
+  const paths: [string, (() => Promise<any>) | null, string[] | null, string][] = [
+    ["offline", null, null, "provisional"],
+    ["an anchor that is not its issuer", null, ["00"], "reject"],
+    ["online, authoritative", async () => ({ currently_authoritative: true }), null, "accept"],
+    ["online, revoked", async () => ({ currently_authoritative: false, status: "REVOKED" }), null, "reject"],
+    ["online, no answer", async () => { throw new Error("connection refused"); }, null, "reject"]];
+  for (const [path, status, anchors, decision] of paths) {
+    for (const presentation of [{ format: "polaris-presentation/1", credential: pack }, pack]) {
+      const v = new PolarisVerifier({ issuerUrl: status ? "https://x" : undefined, anchors });
+      (v as any).onlineStatus = status;
+      const out = await v.verifyPresentation(presentation);
+      assert.deepEqual([out.decision, out.tokenValue], [decision, pack.token_value], path);
+    }
+  }
+});
+
+test("a verdict on no authentic credential names none", async () => {
+  const forged = vec("ml-dsa-65-tampered-signature.json");
+  for (const presentation of [{ credential: forged }, forged, { credential: null, token_value: "SOMEBODY-ELSE" },
+                              "SOMEBODY-ELSE", null, [forged]]) {
+    const out = await new PolarisVerifier().verifyPresentation(presentation);
+    assert.deepEqual([out.decision, out.authentic, out.tokenValue], ["reject", false, null], JSON.stringify(presentation)?.slice(0, 60));
   }
 });
 

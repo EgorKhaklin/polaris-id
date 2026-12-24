@@ -1,0 +1,256 @@
+{
+ "_fixture": {
+  "credential": "vectors/ml-dsa-65-valid.json",
+  "note": "What verify_presentation answers, offline and with no anchors, for the published genuine pack under `credential` (left out where `without_credential` says so) with the fields of `outside` beside it. Both SDKs run every case. polaris-verify runs them too, and refuses one that states no format; scripts/polaris-relying-party.py answers them as the SDKs do."
+ },
+ "cases": [
+  {
+   "name": "no format",
+   "outside": {},
+   "decision": "provisional",
+   "authentic": true,
+   "names_the_credential": true
+  },
+  {
+   "name": "this format",
+   "outside": {
+    "format": "polaris-presentation/1"
+   },
+   "decision": "provisional",
+   "authentic": true,
+   "names_the_credential": true
+  },
+  {
+   "name": "every field a wallet writes",
+   "outside": {
+    "format": "polaris-presentation/1",
+    "presented_code": null,
+    "status_assertion": {},
+    "zk_proof": {},
+    "holder_proof": {},
+    "holder_binding": {},
+    "verifier_scope": "rp-1",
+    "pairwise_handle": "ab",
+    "context_id": 1,
+    "disclosure_level": "FULL"
+   },
+   "decision": "provisional",
+   "authentic": true,
+   "names_the_credential": true
+  },
+  {
+   "name": "the credential's own token_value outside too",
+   "outside": {
+    "format": "polaris-presentation/1",
+    "token_value": "POLARIS-VECTOR-VALID-0001"
+   },
+   "decision": "provisional",
+   "authentic": true,
+   "names_the_credential": true
+  },
+  {
+   "name": "the format is major 2",
+   "outside": {
+    "format": "polaris-presentation/2"
+   },
+   "decision": "reject",
+   "authentic": false,
+   "names_the_credential": false,
+   "reason": "not a polaris-presentation/1"
+  },
+  {
+   "name": "the format is a pack's",
+   "outside": {
+    "format": "polaris-authenticity-pack/1"
+   },
+   "decision": "reject",
+   "authentic": false,
+   "names_the_credential": false,
+   "reason": "not a polaris-presentation/1"
+  },
+  {
+   "name": "the format is a trust list's",
+   "outside": {
+    "format": "polaris-trust-list/1"
+   },
+   "decision": "reject",
+   "authentic": false,
+   "names_the_credential": false,
+   "reason": "not a polaris-presentation/1"
+  },
+  {
+   "name": "the format is an empty text",
+   "outside": {
+    "format": ""
+   },
+   "decision": "reject",
+   "authentic": false,
+   "names_the_credential": false,
+   "reason": "not a polaris-presentation/1"
+  },
+  {
+   "name": "the format is null",
+   "outside": {
+    "format": null
+   },
+   "decision": "reject",
+   "authentic": false,
+   "names_the_credential": false,
+   "reason": "not a polaris-presentation/1"
+  },
+  {
+   "name": "the format is a number",
+   "outside": {
+    "format": 1
+   },
+   "decision": "reject",
+   "authentic": false,
+   "names_the_credential": false,
+   "reason": "not a polaris-presentation/1"
+  },
+  {
+   "name": "the format is true",
+   "outside": {
+    "format": true
+   },
+   "decision": "reject",
+   "authentic": false,
+   "names_the_credential": false,
+   "reason": "not a polaris-presentation/1"
+  },
+  {
+   "name": "the format is a list",
+   "outside": {
+    "format": [
+     "polaris-presentation/1"
+    ]
+   },
+   "decision": "reject",
+   "authentic": false,
+   "names_the_credential": false,
+   "reason": "not a polaris-presentation/1"
+  },
+  {
+   "name": "the format is an object",
+   "outside": {
+    "format": {
+     "format": "polaris-presentation/1"
+    }
+   },
+   "decision": "reject",
+   "authentic": false,
+   "names_the_credential": false,
+   "reason": "not a polaris-presentation/1"
+  },
+  {
+   "name": "a pack naming somebody else around it",
+   "outside": {
+    "token_value": "SOMEBODY-ELSE",
+    "algorithm": "ML-DSA-65",
+    "signature_hex": "00",
+    "format": "polaris-authenticity-pack/1"
+   },
+   "decision": "reject",
+   "authentic": false,
+   "names_the_credential": false,
+   "reason": "not a polaris-presentation/1"
+  },
+  {
+   "name": "the same pack, stating no format",
+   "outside": {
+    "token_value": "SOMEBODY-ELSE",
+    "algorithm": "ML-DSA-65",
+    "signature_hex": "00"
+   },
+   "decision": "reject",
+   "authentic": true,
+   "names_the_credential": true,
+   "reason": "the presentation names another token_value than its credential"
+  },
+  {
+   "name": "the token_value outside is somebody else's",
+   "outside": {
+    "format": "polaris-presentation/1",
+    "token_value": "SOMEBODY-ELSE"
+   },
+   "decision": "reject",
+   "authentic": true,
+   "names_the_credential": true,
+   "reason": "the presentation names another token_value than its credential"
+  },
+  {
+   "name": "the token_value outside is a prefix of its own",
+   "outside": {
+    "format": "polaris-presentation/1",
+    "token_value": "POLARIS-VECTOR-VALID-000"
+   },
+   "decision": "reject",
+   "authentic": true,
+   "names_the_credential": true,
+   "reason": "the presentation names another token_value than its credential"
+  },
+  {
+   "name": "the token_value outside is an empty text",
+   "outside": {
+    "format": "polaris-presentation/1",
+    "token_value": ""
+   },
+   "decision": "reject",
+   "authentic": true,
+   "names_the_credential": true,
+   "reason": "the presentation names another token_value than its credential"
+  },
+  {
+   "name": "the token_value outside is null",
+   "outside": {
+    "format": "polaris-presentation/1",
+    "token_value": null
+   },
+   "decision": "reject",
+   "authentic": true,
+   "names_the_credential": true,
+   "reason": "the presentation names another token_value than its credential"
+  },
+  {
+   "name": "the token_value outside is a number",
+   "outside": {
+    "format": "polaris-presentation/1",
+    "token_value": 1
+   },
+   "decision": "reject",
+   "authentic": true,
+   "names_the_credential": true,
+   "reason": "the presentation names another token_value than its credential"
+  },
+  {
+   "name": "the token_value outside is a list",
+   "outside": {
+    "format": "polaris-presentation/1",
+    "token_value": [
+     "POLARIS-VECTOR-VALID-0001"
+    ]
+   },
+   "decision": "reject",
+   "authentic": true,
+   "names_the_credential": true,
+   "reason": "the presentation names another token_value than its credential"
+  },
+  {
+   "name": "a token_value and no credential",
+   "without_credential": true,
+   "outside": {
+    "format": "polaris-presentation/1",
+    "zk_proof": {
+     "public_inputs": {
+      "nullifier_hex": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     }
+    },
+    "token_value": "SOMEBODY-ELSE"
+   },
+   "decision": "reject",
+   "authentic": false,
+   "names_the_credential": false,
+   "reason": "the presentation names another token_value than its credential"
+  }
+ ]
+}

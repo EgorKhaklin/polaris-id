@@ -631,9 +631,10 @@ def verify_dir(dir_path) -> int:
         # Another signed artifact is not a pack, by the rule --pack applies (a trust list, an ID
         # token, a revocation feed in the conformance set). Judged as a pack it is refused for not
         # being one, and a vector of it expecting "invalid" would pass for that reason. The row
-        # names the flag that does check it, for whoever pointed this at the wrong directory.
+        # names the flag that does check it, for whoever pointed this at the wrong directory. A
+        # format no artifact here has is not skipped: a pack of another major is a pack refused.
         fmt = pack.get("format")
-        if isinstance(fmt, str) and fmt != _PACK_FORMAT:
+        if isinstance(fmt, str) and fmt in _OTHER_ARTIFACT_FORMATS:
             flag = _FLAG_FOR_FORMAT.get(fmt)
             print("%-34s SKIPPED (a %s, not an authenticity pack: %s)"
                   % (_echo(name), _echo(fmt), "check it with " + flag if flag else "no flag checks it, see the README"))
@@ -5965,11 +5966,26 @@ def _stable_cross_verifier_material(presentation, cred):
 _NO_HOLDER_NONCE = "no expected_nonce was given, so the holder proof was not checked against a nonce this verifier issued"
 
 
+def wrapper_refusal(presentation):
+    """Why a presentation (a dict) is refused whatever its credential says, or None (WIRE-SPEC 3.18):
+    it states a format other than this one, or a token_value other than its credential's, and beside
+    no credential a token_value is another too. A wrapper that states no format is the caller's
+    question: verify_presentation refuses it, the relying-party script reads it."""
+    if "format" in presentation and presentation["format"] != _PRESENTATION_FORMAT:
+        return "not a %s" % _PRESENTATION_FORMAT
+    cred = presentation.get("credential")
+    own = cred.get("token_value") if isinstance(cred, dict) else None
+    if "token_value" in presentation and not (isinstance(own, str) and presentation["token_value"] == own):
+        return "the presentation names another token_value than its credential"
+    return None
+
+
 def verify_presentation(presentation, anchor_keys=None, now=None, max_window_seconds=None, expected_context=None,
                         expected_nonce=None, require_holder_proof=False, verifier_scope=None, signature_only=False):
     """Decide a presentation OFFLINE (P8.6): the credential's authenticity and issuer trust;
     the stapled status assertion's authenticity, freshness, ACTIVE status and BINDING to this
-    credential (same token, same issuer key); the context, if the verifier expected one; a
+    credential (same token, same issuer key); that a token_value the presentation states is its
+    credential's; the context, if the verifier expected one; a
     holder proof, when present, held to the nonce this verifier issued (`expected_nonce`: with
     none, it is not proved). usable_offline is the conjunction. With no `anchor_keys` issuer
     trust is not evaluated and nothing is usable, unless the caller asks for a genuine signature
@@ -5996,6 +6012,7 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
     v["credential_authentic"] = bool(pv.get("signature_valid"))
     v["issuer_trusted"] = pv.get("issuer_trusted")
     v["token_value"] = cred.get("token_value")
+    names_another = wrapper_refusal(presentation)   # its format is settled, so this is its token_value
     v["presented_code_present"] = presentation.get("presented_code") is not None   # opaque; never interpreted
     v["zk_present"] = isinstance(presentation.get("zk_proof"), dict)
     if expected_context is not None:
@@ -6051,7 +6068,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
         # token value, issuer key and signature. Two colluding verifiers link on any of the
         # three in one comparison, and both of their verifiers had told them the correlation
         # was bounded. Mechanism existence is not the property.
-        exposed_by = _stable_cross_verifier_material(presentation, cred)
+        exposed_by = _stable_cross_verifier_material(presentation, cred) or (
+            "a token_value that is not its credential's" if names_another else None)
         if zk_nullifier and not exposed_by:
             # The strong form, and now it is earned: the verifier holds a value derived under
             # its own scope from a secret it never sees, and the presentation showed it no
@@ -6082,7 +6100,7 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
     # trusted before this change, so a credential and status assertion a stranger signed were usable;
     # a caller who wants a genuine signature alone now says so.
     trusted = v["issuer_trusted"] is True or (signature_only and v["issuer_trusted"] is None)
-    v["usable_offline"] = bool(v["credential_authentic"] and trusted
+    v["usable_offline"] = bool(v["credential_authentic"] and trusted and not names_another
                                and S["present"] and S["authentic"] and S["fresh"] and S["active"] and S["bound"]
                                and v["context_matches"] is not False
                                and (H["proved"] if H["present"] else True)
@@ -6091,6 +6109,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
         why = []
         if not v["credential_authentic"]:
             why.append("credential not authentic")
+        if names_another:
+            why.append(names_another)
         if v["issuer_trusted"] is False:
             why.append("issuer not trusted")
         elif not trusted and anchor_keys is None:
@@ -6247,6 +6267,15 @@ _FLAG_FOR_FORMAT = {
     _TRUST_LIST_FORMAT: "--trust-list beside --zk-proof",
     _STATUS_ASSERTION_FORMAT: "--status-assertion beside --pack",
     _PRESENTATION_FORMAT: "--presentation",
+}
+#: Every other artifact this verifier implements. A file stating one of these formats is no pack,
+#: and the row or message says where it is checked. Any other `format` (another major of the pack's,
+#: an empty text, a name nothing here has) is a pack this verifier refuses, with verify_pack's note.
+_OTHER_ARTIFACT_FORMATS = frozenset(_FLAG_FOR_FORMAT) | {
+    _ATTESTATION_FORMAT, _REVOCATION_FEED_FORMAT, _STATUS_BUNDLE_FORMAT, _EXCHANGE_RECEIPT_FORMAT,
+    _EXCHANGE_MINT_FORMAT, _EXCHANGE_REQUEST_FORMAT, _TIMESTAMP_FORMAT, _REGISTRY_FORMAT,
+    _SIGNED_DOCUMENT_FORMAT, _ID_TOKEN_FORMAT, _STH_FORMAT, _COSIGNATURE_FORMAT, _PUBLICATION_FORMAT,
+    _CHAIN_CHECKPOINT_FORMAT, _CHAIN_ANCHOR_FORMAT, _QR_FORMAT, _EPOCH_LEAVES_FORMAT, _HOLDER_PROOF_FORMAT,
 }
 
 
@@ -6602,8 +6631,9 @@ def main(argv=None):
     # Another signed artifact handed to --pack was reported as a signature that did not verify. It
     # is not a pack, which the README's exit 2 names; the library verifies it (2026-10-01). The
     # --json verdict carries the refusal in the keys a pack verdict and a stapled one are read by.
+    # A format no artifact here has goes on to verify_pack, which refuses it as the library does.
     fmt = pack.get("format") if isinstance(pack, dict) else None
-    if isinstance(fmt, str) and fmt != _PACK_FORMAT:
+    if isinstance(fmt, str) and fmt in _OTHER_ARTIFACT_FORMATS:
         note = ("not an authenticity pack: this is a %s. From the command line polaris-verify decides "
                 "packs, presentations and QR frames, agent grants and zero-knowledge proofs; the "
                 "library verifies every artifact (see the README)." % fmt)

@@ -30,13 +30,18 @@ def _load_rp():
     return m
 
 
+class _RealWrapperRule:
+    """What every stubbed verifier below keeps of the real one: the rule about the wrapper."""
+    wrapper_refusal = staticmethod(_load_rp()._load_verifier().wrapper_refusal)
+
+
 class RelyingPartyDecisionTests(unittest.TestCase):
     def setUp(self):
         self.rp = _load_rp()
         self.verdict = {"signature_valid": True, "issuer_trusted": None, "note": None}
         outer = self
 
-        class _StubVerifier:
+        class _StubVerifier(_RealWrapperRule):
             def verify_pack(self, pack, anchor_keys=None):
                 return outer.verdict
 
@@ -147,7 +152,7 @@ class RelyingPartyCommandLineTests(unittest.TestCase):
     def setUp(self):
         self.rp = _load_rp()
 
-        class _StubVerifier:
+        class _StubVerifier(_RealWrapperRule):
             def verify_pack(self, pack, anchor_keys=None):
                 return {"signature_valid": True, "issuer_trusted": None, "note": None}
 
@@ -294,7 +299,7 @@ class RelyingPartyCommandLineTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("not a JSON object", err.getvalue())
 
-        class _FileAnchors:
+        class _FileAnchors(_RealWrapperRule):
             def verify_pack(self, pack, anchor_keys=None):
                 return {"signature_valid": True, "issuer_trusted": None, "note": None}
 
@@ -317,7 +322,7 @@ class RelyingPartyCommandLineTests(unittest.TestCase):
     def test_an_anchor_is_loaded_and_passed_to_the_verifier(self):
         seen = {}
 
-        class _Recording:
+        class _Recording(_RealWrapperRule):
             def verify_pack(self, pack, anchor_keys=None):
                 seen["anchor"] = anchor_keys
                 return {"signature_valid": True, "issuer_trusted": True, "note": None}
@@ -342,6 +347,59 @@ def _cryptography_mldsa():
     except Exception:  # noqa: BLE001  absent or too old: the same answer
         return False
     return hasattr(mldsa, "MLDSA65PublicKey")
+
+
+@unittest.skipUnless(_cryptography_mldsa(), "cryptography without ML-DSA")
+class TheWrapperAroundACredentialTests(unittest.TestCase):
+    """2026-12-24: sdk/testdata/presentation-wrapper.json, the cases both SDKs and the detached
+    verifier run, through this script's decision over the published genuine pack. Every one applies.
+    A wrapper that states no format is read here, as the SDKs read it."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(_ROOT, "sdk", "testdata", "presentation-wrapper.json"), encoding="utf-8") as f:
+            doc = json.load(f)
+        with open(os.path.join(_ROOT, doc["_fixture"]["credential"]), encoding="utf-8") as f:
+            cls.pack = json.load(f)
+        cls.cases, cls.rp = doc["cases"], _load_rp()
+
+    def _presented(self, case):
+        return dict(case["outside"], **({} if case.get("without_credential") else {"credential": self.pack}))
+
+    def test_every_shared_case(self):
+        asked = []
+
+        def active(credential):
+            asked.append(credential)
+            return {"currently_authoritative": True, "status": "ACTIVE"}
+        accepted = set()
+        for case in self.cases:
+            with self.subTest(case["name"]):
+                asked.clear()
+                offline = self.rp.verify_presentation(self._presented(case))
+                online = self.rp.verify_presentation(self._presented(case), status_checker=active)
+                self.assertEqual(offline["decision"], case["decision"])
+                if case["decision"] == "provisional":
+                    accepted.add(case["name"])
+                    self.assertEqual((online["decision"], online["reasons"], asked), ("accept", [], [self.pack]))
+                else:
+                    self.assertEqual((online["decision"], online["currently_authoritative"], asked), ("reject", None, []),
+                                     "refused before any status is asked for")
+                    self.assertIn(case["reason"], online["reasons"])
+                    self.assertEqual(offline["reasons"], online["reasons"], "and never called provisional")
+        self.assertEqual(accepted, {"no format", "this format", "every field a wallet writes",
+                                    "the credential's own token_value outside too"})
+
+    def test_the_command_line_exits_2_and_prints_the_reason(self):
+        case = next(c for c in self.cases if c["name"] == "the token_value outside is somebody else's")
+        with tempfile.TemporaryDirectory() as d:
+            path, out = os.path.join(d, "presentation.json"), io.StringIO()
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self._presented(case), f)
+            with contextlib.redirect_stdout(out):
+                code = self.rp.main(["verify-presentation", "--presentation", path, "--offline"])
+        self.assertEqual(code, 2)
+        self.assertIn(case["reason"], out.getvalue())
 
 
 @unittest.skipUnless(_cryptography_mldsa(), "cryptography without ML-DSA")

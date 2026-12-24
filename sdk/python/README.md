@@ -32,7 +32,11 @@ v = PolarisVerifier(
 )
 verdict = v.verify_presentation(presentation)        # a wallet presentation, or a bare pack
 print(verdict.decision)                              # "accept" | "reject" | "provisional"
+print(verdict.token_value)                           # the credential the decision is about
 ```
+
+Read which credential was decided from `verdict.token_value`, not from the object that came in; it
+is `None` when no authentic credential was found.
 
 Offline only (no `issuer_url`) yields a `provisional` verdict from authenticity
 alone. `verify_authenticity(pack, anchors)` exposes the offline check directly.
