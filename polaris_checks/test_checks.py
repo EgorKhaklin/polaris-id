@@ -1906,9 +1906,23 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
                          "IssuerDiscretionPolicy", "AgencyQuota",
                          "AppUser", "AuthorityKeyEvent", "CardPersonalization", "RetentionPolicy", "RelyingParty")))
     records = "REVOKE INSERT ON AgencyEvent, AppUserEvent, RelyingPartyEvent, EnrollmentStatusEvent FROM polaris_app;\n"
-    blanket = "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO polaris_app;\n"
-    full = (blanket + good_grants + "SELECT polaris_lock_event_partitions();\n"
-            "REVOKE INSERT ON TokenLifecycleEvent FROM polaris_app;\n" + records + epochs)
+    # 2026-12-24: the grant on all tables and what it leaves of Agency.
+    lent = "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO polaris_app;\n"
+    narrow = ("REVOKE INSERT ON Agency FROM polaris_app;\n"
+              "GRANT INSERT (name, agency_type, jurisdiction, authorization_level) ON Agency TO polaris_app;\n")
+    blanket = lent + narrow
+    created = "INSERT INTO Agency (name, agency_type, jurisdiction, authorization_level)"
+    console, cli = tmp_path / "polaris_web" / "operator_routes.py", tmp_path / "polaris_cli" / "polaris.py"
+    for f in (console, cli):
+        f.parent.mkdir()
+        f.write_text("cur.execute('''" + created + " VALUES (%s, %s, %s, %s)''')\n")
+    step = mig / "2026-12-24-010-authority-created-without-a-key.up.sql"
+    step.write_text("DO $$\nBEGIN\n" + narrow + "END$$;\n")
+    routines = ("DO $$\nBEGIN\n    FOR v IN SELECT 1 LOOP\n        EXECUTE format('REVOKE EXECUTE ON ROUTINE %s FROM polaris_app', v);\n"
+                "    END LOOP;\nEND$$;\n")
+    closed = "DO $$\nBEGIN\n    REVOKE CREATE ON SCHEMA public FROM polaris_app;\n    COMMIT;\nEND$$;\n"
+    full = (closed + "BEGIN;\n" + blanket + good_grants + "SELECT polaris_lock_event_partitions();\n"
+            "REVOKE INSERT ON TokenLifecycleEvent FROM polaris_app;\n" + records + epochs + routines + "COMMIT;\n")
     (sql / "01_schema.sql").write_text(lock + ensure)
     # 2026-12-23. The rules that admit the owner's routines, and the four recorders, which run as it.
     owner = "(SELECT pg_get_userbyid(c.relowner) FROM pg_class c\n        WHERE c.oid = TG_RELID)"
@@ -2145,6 +2159,93 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", \
         "must FAIL when uc_record_holder_key_event leaves search_path to the caller"
     write(full, True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK"
+
+    # 12. 2026-12-24: an authority is created without a key. What the role may insert into Agency is what the
+    # product writes, by the file every deploy runs, by the migration, and by nothing after them.
+    def refused(why, said):
+        r = checks.check_aor_privilege_boundary(tmp_path)[0]
+        assert r.level == "FAIL" and said in r.message, (why, r.message)
+    key, narrower = "authorization_level, signing_public_key_hex)", "then REVOKE INSERT ON Agency and GRANT INSERT on the columns"
+    for why, block in (
+            ("no narrowing at all", lent),
+            ("the table's grant left", blanket.replace("REVOKE INSERT ON Agency FROM polaris_app;\n", "")),
+            ("the key's column granted", blanket.replace("authorization_level)", key)),
+            ("the number's column granted", blanket.replace("(name,", "(agency_id, name,")),
+            ("a column the product writes left out", blanket.replace(", authorization_level)", ")")),
+            ("the grant first, the REVOKE after it", blanket.replace(narrow, "".join(reversed(narrow.splitlines(True))))),
+            ("the narrowing in a comment", blanket.replace("REVOKE", "-- REVOKE").replace("GRANT INSERT (", "-- GRANT INSERT (")),
+            ("the narrowing before the grant", narrow + lent)):
+        assert block != blanket, why
+        write(full.replace(blanket, block), True, True)
+        refused(why, narrower)
+    for again in ("GRANT INSERT ON Agency TO polaris_app;\n", lent, "GRANT ALL ON TABLE public.Agency TO PUBLIC;\n",
+                  "GRANT SELECT, INSERT (signing_public_key_hex) ON Individual, Agency TO polaris_app;\n"):
+        write(full.replace(good_grants, again + good_grants), True, True)
+        refused(again, "a second time")
+    write(full + "GRANT INSERT ON AgencyNote TO polaris_app;\nGRANT SELECT ON Agency TO polaris_app;\n", True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK", "another table's grant, or a read, is not this one"
+    # The rights change in one transaction: from the grant on all tables to the last REVOKE, whatever makes it.
+    assert full.count("BEGIN;\n") == 1 and full.count("\nCOMMIT;\n") == 1 and full.index(routines) > full.index(epochs)
+    middle, last = good_grants, "\nCOMMIT;\n"
+    for why, text, said in (
+            ("no BEGIN", full.replace("BEGIN;\n", ""), "it holds COMMIT;"),
+            ("neither", full.replace("BEGIN;\n", "").replace(last, "\n"), "it holds neither"),
+            ("no COMMIT", full.replace(last, "\n"), "it holds BEGIN;"),
+            ("COMMIT too early", full.replace(last, "\n").replace(epochs, "COMMIT;\n" + epochs), "stands REVOKE INSERT, UPDATE, DELETE ON TokenStateEpoch"),
+            ("COMMIT before the block that takes the routines back", full.replace(last, "\n").replace(routines, "COMMIT;\n" + routines),
+             "stands REVOKE EXECUTE ON ROUTINE %s"),
+            ("COMMIT before the partitions", full.replace(last, "\n").replace("SELECT polaris_lock", "COMMIT;\nSELECT polaris_lock"),
+             "stands polaris_lock_event_partitions("),
+            ("a second COMMIT in the middle", full.replace(middle, middle + "COMMIT;\n"), "it holds BEGIN; COMMIT; COMMIT;"),
+            ("a COMMIT and a new BEGIN in the middle", full.replace(middle, middle + "COMMIT; BEGIN;\n"), "it holds BEGIN; COMMIT; BEGIN; COMMIT;"),
+            ("a REVOKE after the COMMIT", full + "REVOKE SELECT ON EnrollmentCurrent FROM polaris_app;\n", "stands REVOKE SELECT ON EnrollmentCurrent"),
+            ("a REVOKE from two roles after it", full + "REVOKE SELECT ON EnrollmentCurrent FROM PUBLIC, polaris_app;\n", "stands REVOKE SELECT"),
+            ("a general grant before the BEGIN", full.replace("BEGIN;\n", "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;\nBEGIN;\n"),
+             "stands GRANT EXECUTE ON ALL FUNCTIONS"),
+            ("one table's grant before the BEGIN", full.replace("BEGIN;\n", "GRANT UPDATE ON AppUser TO polaris_app;\nBEGIN;\n"),
+             "stands GRANT UPDATE ON AppUser"),
+            ("ROLLBACK", full.replace(middle, middle + "ROLLBACK;\n"), "it holds BEGIN; ROLLBACK; COMMIT;"),
+            ("END, which commits", full.replace(middle, middle + "end ;\n"), "it holds BEGIN; END; COMMIT;"),
+            ("a COMMIT that opens the next", full.replace(last, "\nCOMMIT AND CHAIN;\n"), "it holds BEGIN; COMMIT AND CHAIN;"),
+            ("\\c", full.replace(middle, middle + "\\c -\n"), "stands \\c"),
+            ("\\i", full.replace(middle, middle + "\\i 10_auth.sql\n"), "stands \\i"),
+            ("COMMIT after a psql command", full.replace(middle, middle + "\\echo x\nCOMMIT;\n"), "stands \\echo"),
+            ("a COMMIT in a block", full.replace(routines, routines.replace("    END LOOP;\n", "    END LOOP;\n    COMMIT;\n")), "stands COMMIT"),
+            ("a BEGIN in a comment", full.replace("BEGIN;\n", "-- BEGIN;\n"), "it holds COMMIT;")):
+        assert text != full, why
+        write(text, True, True)
+        refused(why, "in one transaction")
+        refused(why, said)
+    write(full.replace("BEGIN;\n", "BEGIN ;\n").replace(middle, "-- COMMIT;\n" + middle), True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK", "a comment ends no transaction"
+    write(full, True, True)
+    was = step.read_text()
+    for gone in ("", was.replace("REVOKE INSERT ON Agency FROM polaris_app;\n", ""), was.replace("authorization_level)", key)):
+        assert gone != was
+        step.write_text(gone)
+        refused(gone, step.name)
+    step.write_text(was)
+    for f in (mig / "2027-01-01-001-later.up.sql", sql / "12_v7_constraints.sql"):
+        for wide in ("GRANT INSERT ON Agency TO polaris_app;\n", narrow.replace("authorization_level)", key), lent):
+            f.write_text(wide)
+            refused(wide, f.name)
+        f.write_text(narrow)
+        assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK", "the same four columns again are no wider"
+        f.unlink()
+    for f in (console, cli):
+        was = f.read_text()
+        for written in (was.replace("authorization_level)", key), "INSERT INTO Agency VALUES (DEFAULT, %s)\n"):
+            f.write_text(written)
+            refused(written, "without a key")
+        f.write_text(was.replace("authorization_level)", "authorization_level, contact)"))
+        refused("a column the product begins to write", narrower)
+        f.write_text(was)
+    console.write_text("")
+    cli.write_text("")
+    refused("no insert found: the comparison would hold of nothing", "without a key")
+    for f in (console, cli):
+        f.write_text("cur.execute('''" + created + " VALUES (%s, %s, %s, %s)''')\n")
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK"
 
 

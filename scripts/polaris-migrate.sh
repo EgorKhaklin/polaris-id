@@ -436,6 +436,7 @@ do_up() {
         fi
         rm -f "${sql_tmp}"
         echo "  ✓ applied: ${name}  (sha=${sha:0:16}…)"
+        grep -F 'WARNING:' <<< "${out}" >&2 || true
     done
     echo
 }

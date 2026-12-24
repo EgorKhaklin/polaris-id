@@ -191,10 +191,13 @@ cryptographically its own (roadmap PE.3b), give each agency its own key:
    `polaris key-register <id> <hex>`, run as the schema owner, which appends the key to
    the authority's register and makes it current in one transaction. The application role
    cannot append key events (2026-09-27), so `key-register`, `key-retire` and
-   `key-compromise` exit 3 under it. Since 1.0.0-rc.57 an `UPDATE` by the application role
-   cannot change an authority's key to one the register does not hold (or holds as retired or
-   compromised); a plain `UPDATE Agency` works only as the schema owner, and leaves no register
-   entry, so the trust list would serve a key with no history.
+   `key-compromise` exit 3 under it. It creates an authority without a key, and since
+   1.0.0-rc.57 an `UPDATE` by it cannot change an authority's key to one the register does not
+   hold (or holds as retired or compromised); a plain `UPDATE Agency` works only as the schema
+   owner, and leaves no register entry, so the trust list would serve a key with no history.
+   The upgrade prints the number of each authority whose current key has no such entry
+   (migration 2026-12-24-010). If the ceremony minted that key, register it. If not, register
+   the key the ceremony did mint; it then takes its place.
 3. Once registered, `/uc1/issue` REFUSES to issue a token for that agency whose real
    signature was produced by any other key, and `GET /api/tokens/<id>/verify`
    reports `issuer_authentic` — whether the token was signed by its issuing agency's

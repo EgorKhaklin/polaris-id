@@ -41,6 +41,10 @@ signs new `IdentityToken` rows that the rest of the system trusts.
 - Append-only `TokenLifecycleEvent` (constraint C1) means the
   forgery is permanently recorded; subsequent investigation can
   enumerate every token issued under the compromised key
+- The application role creates an authority without a key: it may insert
+  the four columns the product writes and no other, and its `UPDATE`
+  sets only a key the authority's register holds, neither retired nor
+  compromised (`check_aor_privilege_boundary`, `TestC1PrivilegeBoundary`)
 
 **Residual risk:** ACCEPTED. Key compromise is out of scope for
 software controls: addressed by HSM / key-rotation procedures
