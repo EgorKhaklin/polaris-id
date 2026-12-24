@@ -16405,6 +16405,7 @@ def test_status_distribution_check_discriminates(tmp_path):
         "    resp.headers['Cache-Control'] = 'no-store'\n    return resp\n"
         "\ndef api_v1_status_assertion():\n    return _private_artifact(body)\n"
         "\n@app.route('/x')\ndef api_v1_holder_key_bind():\n    return _private_artifact(b)\n"
+        "\n@app.route('/w')\ndef api_v1_holder_binding():\n    return _private_artifact(b)\n"
         "\n@app.route('/y')\ndef api_v1_timestamp(agency_id):\n    return _private_artifact(ts)\n"
         "\n@app.route('/z')\ndef feeds():\n"
         + "".join("    return _public_artifact(b%d)\n" % i for i in range(7))
@@ -16472,6 +16473,12 @@ def test_status_distribution_check_discriminates(tmp_path):
         "def api_v1_timestamp(agency_id):\n    return jsonify(ts)")})
     assert checks.check_status_distribution(tmp_path)[0].level == "FAIL", \
         "must FAIL when a per-holder timestamp is returned without the never-cached form"
+    write({'polaris_web/app.py': APP.replace(
+        "def api_v1_holder_binding():\n    return _private_artifact(b)",
+        "def api_v1_holder_binding():\n    return jsonify(b)")})
+    found = checks.check_status_distribution(tmp_path)[0]
+    assert found.level == "FAIL" and "api_v1_holder_binding" in found.message, \
+        "must FAIL when a fetched holder binding is returned without the never-cached form"
 
     # The private form stops being no-store.
     write({'polaris_web/app.py': APP.replace(

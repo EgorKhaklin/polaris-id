@@ -4837,7 +4837,7 @@ def _holder_proof_canonical(pr):
     """The bytes the HOLDER signs to prove they hold the bound key (P9.1).
 
     Deliberately narrow: the credential it is about, the context it is presented in, the
-    verifier's nonce (so a captured proof cannot be replayed to another verifier), and the
+    verifier's nonce (a verifier that issued another value refuses the proof), and the
     instant. It does NOT cover the presented code, so a duress presentation carrying this
     proof is byte-indistinguishable from a consenting one."""
     if not isinstance(pr, dict):
@@ -4898,7 +4898,7 @@ def verify_holder_proof(proof, binding=None, expected_nonce=None, expected_conte
     that the signing key is the bound one and the binding is active.
 
     `expected_nonce` is the value the verifier issued for this presentation; a proof that
-    does not name it is a replay of one made for somebody else. `max_age_seconds` bounds how
+    names another value does not match (`nonce_matches`). `max_age_seconds` bounds how
     old a proof may be. Total on hostile input."""
     v = {"proof_authentic": False, "key_matches_binding": None, "nonce_matches": None,
          "context_matches": None, "fresh": None, "witnesses": [], "note": None}
@@ -5032,9 +5032,9 @@ def _grant_revocation_canonical(r):
 
 
 def _agent_proof_canonical(pr):
-    """The bytes an AGENT signs to act. Names the action and the service's own nonce, so a
-    proof captured at one service cannot be replayed at another, or reused for a different
-    action at the same one."""
+    """The bytes an AGENT signs to act. Names the grant, the action and the nonce the
+    service issued, so a copy is refused wherever another nonce was issued or another
+    action is asked."""
     if not isinstance(pr, dict):
         pr = {}
     statement = {k: pr.get(k) for k in

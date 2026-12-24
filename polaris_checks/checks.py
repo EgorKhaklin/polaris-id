@@ -8809,8 +8809,8 @@ def check_redis_authenticated(root: pathlib.Path) -> list[Finding]:
 
 
 # 2026-10-21: a sign-in leaves nothing on the Redis volume. The limiter's keys name a credential-hash
-# prefix, a client IP or a client_id (auth-broker.md, "No record of who authenticated where"; API.md,
-# "Nothing is written"), and both substrates ran Redis with the append-only file on, so every ZADD
+# prefix, a client IP or a client_id (auth-broker.md, "none of those keys reaches disk"; API.md,
+# "live in Redis memory"), and both substrates ran Redis with the append-only file on, so every ZADD
 # outlived its 61 s window on disk. Redis now persists nothing in either: `--appendonly no` AND
 # `--save ""` (a redis-server with no config file snapshots by its compiled-in `save` default, and a
 # stop writes one whenever `save` is not empty), no configuration file that could set either (a path
@@ -21494,7 +21494,7 @@ def check_pairwise_presentation(root: pathlib.Path) -> list[Finding]:
 
 
 def check_agent_grant(root: pathlib.Path) -> list[Finding]:
-    """A person delegates to an agent WITHOUT handing over their credential (P9.8).
+    """A person authorizes an agent for named actions without handing over the holder key (P9.8).
 
     The thing this replaces is the thing people actually do: give the agent the credential.
     That gives it everything the person can do, forever, revocable only by revoking the
@@ -21514,10 +21514,10 @@ def check_agent_grant(root: pathlib.Path) -> list[Finding]:
     authority without asking permission from, or being observed by, the authority that
     issued their identity.
 
-    NOT A BEARER TOKEN. The agent signs a proof naming the action and the service's own
-    nonce. Without that link a grant is a bearer token and whoever copies it in transit
-    becomes the agent; with it, a captured proof replays neither to a second service nor to
-    a second action at the first.
+    NOT A BEARER TOKEN. The agent signs a proof naming the action and the nonce the service
+    issued. Without that link a grant is a bearer token and whoever copies it in transit
+    becomes the agent; with it, a copy is refused wherever another nonce was issued or another
+    action is asked.
 
     NO REASON FIELD ON A REVOCATION. A place to record WHY a grant ended is a place a
     coercer can demand be filled in or left empty, and either way it turns a revocation into
@@ -21650,8 +21650,8 @@ def check_agent_grant(root: pathlib.Path) -> list[Finding]:
                      "--action and --service-nonce); a service that has to write Python to check an "
                      "agent's authority will not check it")
     return _ok(name,
-               "a person delegates to an agent without handing over their credential: the grant's "
-               "actions and limits are inside the signed statement so widening it breaks the "
+               "a person authorizes an agent for named actions without handing over the holder key: the "
+               "grant's actions and limits are inside the signed statement so widening it breaks the "
                "signature, an empty action list authorises nothing, only the holder's own key can "
                "end it and the issuer is never asked, the agent must prove it holds the key the "
                "grant names against the service's own nonce, a revocation carries no reason field a "
@@ -21859,6 +21859,7 @@ def check_status_distribution(root: pathlib.Path) -> list[Finding]:
         return _fail(name, "_private_artifact must never mark a per-holder artifact public")
     for route, why in (("api_v1_status_assertion", "a status assertion names one token_value"),
                        ("api_v1_holder_key_bind", "a holder binding names one credential"),
+                       ("api_v1_holder_binding", "a holder binding names one credential"),
                        ("api_v1_timestamp", "a timestamp is minted for one caller's digest")):
         if f"def {route}" not in app:
             continue
