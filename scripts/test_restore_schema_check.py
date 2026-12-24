@@ -693,7 +693,7 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
         up = _run(["bash", str(SCRIPTS / "polaris-migrate.sh"), "--up"], dict(cls.env, POLARIS_DB_NAME=cls.src))
         assert up.returncode == 0, (up.stdout + up.stderr)[-1500:]
         cls._psql(cls.src, "INSERT INTO AuthAuditLog (event_type, username, detail, event_timestamp) SELECT 'LOGIN_FAILED', 'nobody', "
-                           "'attempt ' || n, now() - interval '800 days' FROM generate_series(1, %d) n" % cls.OLD)
+                           "'attempt ' || n, now() - interval '1900 days' FROM generate_series(1, %d) n" % cls.OLD)
         cls.source = cls.state(cls.src)      # before the backup, which records itself in BackupEvent once its dump is made
         cls.backup = cls._backup(cls.src, "backup")
         cls.app_env = dict(cls.env, PGUSER="polaris_app", PGPASSWORD=os.environ.get("POLARIS_APP_TEST_PASSWORD", "polaris_dev_password"))
@@ -728,11 +728,11 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
            "aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) x WHERE d.datname = current_database()")
     OIDS = "SELECT string_agg(oid::text, ' ' ORDER BY oid) FROM pg_class WHERE relnamespace = 'public'::regnamespace"
 
-    # Rows past their retention, which the owner's purge would take, and the purge.
+    # Rows past their retention, which the owner's purge would take, and the purge. The loaded default is 1825 days for each class.
     OLD = 200
-    OLD_ROWS = "SELECT count(*) FROM AuthAuditLog WHERE event_timestamp < now() - interval '731 days'"
-    PURGE = ("CALL uc_archive_purge(now() - interval '1827 days', 'none', repeat('0', 64), 1, NULL, ARRAY[now() - interval '1826 days', "
-             "now() - interval '731 days', now() - interval '1826 days', now() - interval '731 days'])")
+    OLD_ROWS = "SELECT count(*) FROM AuthAuditLog WHERE event_timestamp < now() - interval '1826 days'"
+    PURGE = ("CALL uc_archive_purge(now() - interval '1827 days', 'none', repeat('0', 64), 1, NULL, "
+             "array_fill(now() - interval '1826 days', ARRAY[4]))")
     # Processes that hold a lock on the database's own row and are in no list of sessions: one that is starting.
     STARTING = ("SELECT count(*) FROM pg_locks l WHERE locktype = 'object' AND classid = 'pg_database'::regclass AND objid = "
                 "(SELECT oid FROM pg_database WHERE datname = current_database()) AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.pid = l.pid)")
