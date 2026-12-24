@@ -32516,6 +32516,14 @@ def check_ci_changes_allowlist_measured(root: pathlib.Path) -> list[Finding]:
 # said any other way is not left unread. 2026-12-23: the tally says "N projects tested with Polaris", and the rule covers
 # every "projects" on the page, whatever word stands before it.
 _INTEROP_PAGE = "docs/reference/INTEROP.md"
+# 2026-12-24: the README shows three counts as a drawing, in a wide and a tall cut, and no check can read a number out
+# of a path. So each cut is pinned by its bytes beside the numbers drawn in it (outside implementations, wallets,
+# sandboxes): a new count needs new drawings, and a changed drawing needs someone to look at it and pin it again.
+_README_DRAWN_COUNTS = (16, 8, 5)
+_README_DRAWINGS = {
+    "docs/assets/proof-1b52f8b1.svg": "1b52f8b1d993ad3bf58b54de597e1e1124651917bf0a10f7a92dc710ac892ff6",
+    "docs/assets/proof-tall-295099e2.svg": "295099e20d301456d1c8b3fa7bb58bd2475879161a2aafe6d459f8e762db31b2",
+}
 
 
 def _interop_rows(text: str) -> list[tuple[str, str]]:
@@ -32577,6 +32585,22 @@ def check_interop_page_matches_the_count(root: pathlib.Path) -> list[Finding]:
         counts = [_claim_first_number(n) for n in re.findall(words, prose)]
         if counts != [want]:
             return _fail(name, f"the README must say each count once: {words!r} finds {counts} there; {_INTEROP_PAGE} has {want}")
+    table = board.split("\nNational wallet sandboxes.", 1)[-1].split("\n### ", 1)[0] if "\nNational wallet sandboxes." in board else ""
+    sandboxes = len(re.findall(r"^\|\s*\d{4}-\d{2}-\d{2}\s*\|", table, re.M))
+    counts = [_claim_first_number(n) for n in re.findall(r"\b([\w-]+) national wallet sandboxes\b", prose)]
+    if counts != [sandboxes]:
+        return _fail(name, f"the README must say once how many national wallet sandboxes there are: it says {counts}; "
+                           f"lab/EXTERNAL-NOUNS.md has {sandboxes} dated rows")
+    if _README_DRAWN_COUNTS != (len(rows), wallets, sandboxes):
+        return _fail(name, f"the README's drawings show {_README_DRAWN_COUNTS}; the tree has {(len(rows), wallets, sandboxes)}: draw "
+                           "them again and pin the new files")
+    shown = sorted(set(re.findall(r"docs/assets/proof[\w.-]*", readme)))
+    if shown != sorted(_README_DRAWINGS):
+        return _fail(name, f"the README shows {shown} for its counts; the drawings pinned are {sorted(_README_DRAWINGS)}")
+    for rel, pinned in _README_DRAWINGS.items():
+        drawing = root / rel
+        if not drawing.is_file() or hashlib.sha256(drawing.read_bytes()).hexdigest() != pinned:
+            return _fail(name, f"{rel} is missing or is not the drawing pinned beside {_README_DRAWN_COUNTS}")
 
     counted = entries.get(_CLAIMS_COUNTED_ID, {}).get("count_of") or []
     terms = [i.get("scoreboard", "") for c in counted for i in (entries.get(c, {}).get("implementations") or [])]
@@ -32613,7 +32637,8 @@ def check_interop_page_matches_the_count(root: pathlib.Path) -> list[Finding]:
         return _fail(name, f"the site's Evidence list has {listed} items; {_INTEROP_PAGE} has {len(rows)} rows")
     return _ok(name, f"{_INTEROP_PAGE} has one row for each of the {len(rows)} counted implementations, "
                      f"{split[0]} wallets and {split[1]} more, as its sentence, the scoreboard, the badge, the manifest "
-                     "and the site's count, tally and Evidence list say")
+                     "and the site's count, tally and Evidence list say; the README's two drawings are the ones pinned "
+                     f"beside {_README_DRAWN_COUNTS}")
 
 
 _NV_README = "lab/interop/negative-vectors/README.md"

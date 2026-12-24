@@ -3037,16 +3037,17 @@ def test_claims_manifest_holds_the_certification_sentences_on_the_tree(monkeypat
     tail = r"not\s+an\s+endorsement\s+(?:or\s+an|and\s+not\s+an)\s+independent\s+verification"
     # The README states the scope and leaves the 3(e) sentence to the other pages (owner, 2026-12-23): each part of its
     # sentence is held, and so is SPEC-COMPLIANCE.md's, and the mark is never on the page without it.
-    for path, by, profile in (("README.md", " by Egor Khaklin", " Verifier profile"),
-                              ("docs/reference/SPEC-COMPLIANCE.md", " by Egor Khaklin", r"\*\*Verifier\*\* profile")):
-        assert red(path, r"`polaris-oid4vp 1\.0\.0rc7` is OpenID", "`polaris-oid4vp 1.0.0` is OpenID"), path + ": the version changes"
-        assert red(path, r"`polaris-oid4vp 1\.0\.0rc7` is OpenID", "Polaris is OpenID"), path + ": the subject changes"
+    for path, by, profile, q in (("README.md", " by Egor Khaklin", " Verifier profile", ""),
+                              ("docs/reference/SPEC-COMPLIANCE.md", " by Egor Khaklin", r"\*\*Verifier\*\* profile", "`")):
+        formats = r"\(%ssd_jwt_vc%s, %sdirect_post\.jwt%s\)" % (q, q, q, q)
+        assert red(path, q + r"polaris-oid4vp 1\.0\.0rc7" + q + " is OpenID", "`polaris-oid4vp 1.0.0` is OpenID"), path + ": the version changes"
+        assert red(path, q + r"polaris-oid4vp 1\.0\.0rc7" + q + " is OpenID", "Polaris is OpenID"), path + ": the subject changes"
         assert red(path, by, ""), path + ": who certified it is dropped"
         assert red(path, profile, " profile"), path + ": the role is cut"
-        assert red(path, r"\(`sd_jwt_vc`, `direct_post\.jwt`\)", ""), path + ": the format is cut"
-        assert red(path, r"\(`sd_jwt_vc`, `direct_post\.jwt`\)", "(`sd_jwt_vc`, `mso_mdoc`, `direct_post.jwt`)"), \
+        assert red(path, formats, ""), path + ": the format is cut"
+        assert red(path, formats, "(`sd_jwt_vc`, `mso_mdoc`, `direct_post.jwt`)"), \
             path + ": a format is added"
-    assert red("README.md", r"`polaris-oid4vp 1\.0\.0rc7` is OpenID[^\n]*", ""), "README.md: the mark without its sentence"
+    assert red("README.md", r"polaris-oid4vp 1\.0\.0rc7 is OpenID[^\n]*", ""), "README.md: the mark without its sentence"
     assert red("README.md", r'<img src="docs/assets/openid-certified-mark-on-white\.png"[^>]*>', ""), \
         "README.md: the mark gone while its entry stands"
     for path in ("polaris_web/templates/landing.html", "TRADEMARKS.md",
@@ -27684,8 +27685,20 @@ def test_interop_page_count_check_discriminates(tmp_path):
     def level():
         return checks.check_interop_page_matches_the_count(tmp_path)[0].level
 
+    (tmp_path / "docs/assets").mkdir(parents=True)
+    drawings = {rel: (REPO / rel).read_bytes() for rel in checks._README_DRAWINGS}
+    for rel, drawn in drawings.items():
+        (tmp_path / rel).write_bytes(drawn)
     write()
     assert level() == "OK"
+    # The drawn counts: a cut with one byte more, a cut gone, and a count the drawings do not show must FAIL.
+    for rel, drawn in drawings.items():
+        (tmp_path / rel).write_bytes(drawn + b"\n")
+        assert level() == "FAIL", "must FAIL when %s is another drawing" % rel
+        (tmp_path / rel).unlink()
+        assert level() == "FAIL", "must FAIL when %s is missing" % rel
+        (tmp_path / rel).write_bytes(drawn)
+        assert level() == "OK"
     page, board, readme, manifest, spec, site = (files[r] for r in (
         "docs/reference/INTEROP.md", "lab/EXTERNAL-NOUNS.md", "README.md", "docs/reference/claims.json",
         "docs/reference/SPEC-COMPLIANCE.md", "site/index.html"))
@@ -27725,11 +27738,16 @@ def test_interop_page_count_check_discriminates(tmp_path):
         {"docs/reference/SPEC-COMPLIANCE.md": spec.replace(counted + "\n", "")},
         {"docs/reference/SPEC-COMPLIANCE.md": ""},
         {"README.md": readme + "\n" + counted.replace("tested_against-16", "tested_against-17") + "\n"},
-        {"README.md": readme.replace("[16 outside implementations]", "[17 outside implementations]")},
-        {"README.md": readme.replace("[16 outside implementations]", "[many outside implementations]")},
-        {"README.md": readme.replace("[16 outside implementations]", "[outside software]")},
-        {"README.md": readme.replace("eight wallets ran unmodified", "nine wallets ran unmodified")},
-        {"README.md": readme.replace("eight wallets ran unmodified", "wallets ran unmodified")},
+        {"README.md": readme.replace("16 outside implementations", "17 outside implementations")},
+        {"README.md": readme.replace("16 outside implementations", "many outside implementations")},
+        {"README.md": readme.replace("16 outside implementations", "outside software")},
+        {"README.md": readme.replace("8 wallets ran unmodified", "9 wallets ran unmodified")},
+        {"README.md": readme.replace("8 wallets ran unmodified", "wallets ran unmodified")},
+        {"README.md": readme.replace("5 national wallet sandboxes", "6 national wallet sandboxes")},
+        {"README.md": readme.replace("5 national wallet sandboxes", "national wallet sandboxes")},
+        {"README.md": readme + "\nSix national wallet sandboxes.\n"},
+        {"README.md": readme.replace("docs/assets/proof-tall-", "docs/assets/proof-long-")},
+        {"lab/EXTERNAL-NOUNS.md": board.replace("| 2026-12-02 | Romania's", "| | Romania's", 1)},
         {"README.md": readme + "\nIt met 17 outside implementations.\n"},
         {"docs/reference/claims.json": manifest.replace('"scoreboard": "Axle"', '"scoreboard": "Axel"')},
         {"docs/reference/claims.json": manifest.replace('"scoreboard": "Multipaz"', '"scoreboard": "OpenWallet Foundation"')},
