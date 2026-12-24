@@ -4825,6 +4825,42 @@
       },
       "since": "1.1.0",
       "note": "Instants as an instance writes them. One with no offset is UTC: B's key is registered from the instant of the decision and retires a quarter of a second later. Null is no instant: A's key has no recorded registration and is active."
+    },
+    {
+      "name": "pack-format-other-major",
+      "artifact": "authenticity-pack",
+      "pack_file": "conformance/vectors/pack-format-other-major.json",
+      "expect": {
+        "authentic": false
+      },
+      "since": "1.1.0",
+      "note": "The published genuine pack with `format` naming major 2 and nothing else changed. A verifier refuses a major it does not implement, whatever the signature says."
+    },
+    {
+      "name": "pack-format-absent",
+      "artifact": "authenticity-pack",
+      "pack_file": "conformance/vectors/pack-format-absent.json",
+      "expect": {
+        "authentic": true
+      },
+      "since": "1.1.0",
+      "note": "The published genuine pack without its `format`. A pack that states none is read as polaris-authenticity-pack/1."
+    },
+    {
+      "name": "agent-grant-use-principal-binding-of-another",
+      "artifact": "agent-grant-use",
+      "grant_file": "conformance/vectors/grant-principal-grant.json",
+      "now": "2026-05-01T00:00:30Z",
+      "credential_file": "conformance/vectors/grant-principal-credential.json",
+      "binding_file": "conformance/vectors/trust-root-binding-windowed.json",
+      "verifier_scope": "https://rp.example",
+      "expect": {
+        "authentic": true,
+        "principal_bound": false,
+        "pairwise_handle": null
+      },
+      "since": "1.1.0",
+      "note": "A genuine, active binding of another holder's key beside this holder's grant and credential. It does not bind the key that signed the grant, so the grant has no handle."
     }
   ]
 }

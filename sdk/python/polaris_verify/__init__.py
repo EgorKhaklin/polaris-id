@@ -139,6 +139,7 @@ class Verdict:
     currently_authoritative: Optional[bool]
     status: Optional[str] = None
     reasons: Optional[List[str]] = None
+    token_value: Optional[str] = None   # the credential decided on; None when none was authentic
 
     def as_dict(self):
         return dataclasses.asdict(self)
@@ -177,6 +178,12 @@ def token_value_serial_problem(token_value):
     if any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in token_value):
         return "token_value contains a control character"
     return None
+
+
+#: The one pack format this SDK implements (WIRE-SPEC 3.7).
+_PACK_FORMAT = "polaris-authenticity-pack/1"
+#: And the one presentation format (WIRE-SPEC 3.18), the wrapper a holder hands over.
+_PRESENTATION_FORMAT = "polaris-presentation/1"
 
 
 def _verify_cryptography(digest, sig, pk, alg=ALGORITHM):
@@ -377,6 +384,11 @@ def verify_authenticity(pack: dict, anchors=None) -> AuthenticityVerdict:
                                         % type(pack).__name__)
     tok = pack.get("token_value")
     alg = pack.get("algorithm")
+    # WIRE-SPEC section 6: a format this SDK does not implement is refused, whatever the signature
+    # says, for the signature covers token_value alone. A pack that states no format is read as this
+    # one (3.7); a null is stated, and is not it.
+    if pack.get("format", _PACK_FORMAT) != _PACK_FORMAT:
+        return AuthenticityVerdict(False, None, alg, note="not a %s" % _PACK_FORMAT)
     if alg != PLACEHOLDER_LABEL and not _accepted(alg):
         return AuthenticityVerdict(False, None, alg, note="unknown or unaccepted signature algorithm: %r" % (alg,))
     sig_hex = pack.get("signature_hex")
@@ -1536,6 +1548,19 @@ def _open(req, timeout):
     return _OPENER.open(req, timeout=timeout)  # nosec B310 -- PolarisVerifier._urlopen admits https (http only when asked)
 
 
+def _names_another_credential(presentation):
+    """Whether a presentation states a token_value other than its credential's (WIRE-SPEC 3.18: it
+    carries none of its own). Beside no credential it is another too. An object with neither a
+    `credential` nor a presentation's format is a bare pack, and the token_value is its own."""
+    if not isinstance(presentation, dict) or "token_value" not in presentation:
+        return False
+    if "credential" not in presentation:
+        return presentation.get("format") == _PRESENTATION_FORMAT
+    cred = presentation["credential"]
+    own = cred.get("token_value") if isinstance(cred, dict) else None
+    return not (isinstance(own, str) and presentation["token_value"] == own)
+
+
 class PolarisVerifier:
     def __init__(self, issuer_url=None, client_id=None, client_secret=None,
                  anchors=None, timeout=30, allow_insecure_http=False):
@@ -1585,33 +1610,42 @@ class PolarisVerifier:
 
     def verify_presentation(self, presentation) -> Verdict:
         """Decide accept / reject / provisional for a holder's presentation (a
-        wallet presentation object, or a bare authenticity pack)."""
-        cred = presentation.get("credential") if isinstance(presentation, dict) and "credential" in presentation \
-            else presentation
+        wallet presentation object, or a bare authenticity pack). The verdict's `token_value`
+        names the credential it decided on; read it from there, not from the presentation."""
+        wrapped = isinstance(presentation, dict) and "credential" in presentation
+        # A stated format other than this one is refused (WIRE-SPEC section 6), as polaris-verify
+        # does; a wrapper that states none is still read, which polaris-verify refuses.
+        if wrapped and presentation.get("format", _PRESENTATION_FORMAT) != _PRESENTATION_FORMAT:
+            return Verdict("reject", False, None, None, reasons=["not a %s" % _PRESENTATION_FORMAT])
+        cred = presentation["credential"] if wrapped else presentation
         cred = cred or {}
         a = verify_authenticity(cred, self.anchors)
+        tok = cred.get("token_value") if a.authentic else None
         reasons = []
+        if _names_another_credential(presentation):
+            reasons.append("the presentation names another token_value than its credential")
+            return Verdict("reject", a.authentic, a.issuer_trusted, None, reasons=reasons, token_value=tok)
         if not a.authentic:
             reasons.append(a.note or "not authentic")
             return Verdict("reject", False, a.issuer_trusted, None, reasons=reasons)
         if a.issuer_trusted is False:
             reasons.append(a.note or "issuer not trusted")
-            return Verdict("reject", True, False, None, reasons=reasons)
+            return Verdict("reject", True, False, None, reasons=reasons, token_value=tok)
         if not self.issuer_url:
             reasons.append("status not checked (offline) -- authenticity only, not a full accept")
-            return Verdict("provisional", True, a.issuer_trusted, None, reasons=reasons)
+            return Verdict("provisional", True, a.issuer_trusted, None, reasons=reasons, token_value=tok)
         try:
             status = self._online_status(cred)
         except Exception as e:
             reasons.append("status check failed: %s" % e)
-            return Verdict("reject", True, a.issuer_trusted, None, reasons=reasons)
+            return Verdict("reject", True, a.issuer_trusted, None, reasons=reasons, token_value=tok)
         # Only the JSON boolean true. bool() read {} as false and "false" as true, and the
         # TypeScript SDK read both as true (2026-10-01).
         current = status.get("currently_authoritative") is True
         if not current:
             reasons.append("not currently authoritative (revoked/inactive): status=%s" % status.get("status"))
         return Verdict("accept" if current else "reject", True, a.issuer_trusted, current,
-                       status=status.get("status"), reasons=reasons or None)
+                       status=status.get("status"), reasons=reasons or None, token_value=tok)
 
 
 # ---------------------------------------------------------------------------
@@ -1641,7 +1675,8 @@ def nullifiers_link(a, b) -> bool:
        outlives its epoch quietly turns the privacy feature into a lifelong one.
 
     So: key your ledger by (your scope, epoch), keep only the nullifiers, and
-    compare with this.
+    compare with this. Keep a nullifier only from a proof that verified: this function
+    compares two strings, and `verify_zk_against_root` in polaris-verify decides the proof.
     """
     if not isinstance(a, str) or not isinstance(b, str):
         return False
@@ -1663,8 +1698,11 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
     """The per-verifier handle to key your records by, instead of the token value.
 
     `SHA3-256("polaris-pairwise/1|" || holder_public_key_hex || "|" || verifier_scope)`.
-    Recompute it yourself from the holder binding you verified; never take the holder's
-    word for it.
+    Compute it yourself from what you verified, under an issuer you trust; never take the
+    holder's word for it. For a presentation you accepted that is the binding's holder key when
+    `verify_holder` says `proved`, else the credential's `token_value`; for a grant, the holder
+    key once `grant_principal_bound` is true. This function hashes what it is given and checks
+    nothing.
 
     What it buys: your stored records cannot be matched against another verifier's. That
     is the realistic threat, because stored values are what get pooled, sold, subpoenaed
@@ -1672,9 +1710,10 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
 
     What it does not buy: a plain presentation still SHOWS you a stable token value,
     issuer signature and holder key. Two verifiers who deliberately keep the raw material
-    can still correlate. Withholding it needs the zero-knowledge path, where the scoped
-    nullifier is the handle. `verify_presentation` in the detached verifier reports which
-    of the two applies, under `correlation`; do not assume the stronger one.
+    can still correlate. Withholding it needs the zero-knowledge path without the credential,
+    where the verified proof's scoped nullifier is the handle. `verify_presentation` in the
+    detached verifier reports which of the two applies, under `correlation`; do not assume the
+    stronger one.
 
     Returns None on unusable input rather than the hash of an empty string, which would
     collide every holder into one record.

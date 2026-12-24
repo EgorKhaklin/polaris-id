@@ -13,6 +13,7 @@ import { verifyAuthenticity, PolarisVerifier, pairwiseHandle, handlesLink,
          verifySignedArtifact, verifyCosignature,
          verifyAttestation, verifyCrossAuthority, keyStatusAt,
          __canonicalJsonForTest, __isoToEpochForTest, __hexInForTest, expiresIn, tokenValueSerialProblem } from "../src/index.ts";
+import { decide } from "../src/conformance.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const vec = (n: string) => JSON.parse(readFileSync(join(ROOT, "vectors", n), "utf8"));
@@ -43,7 +44,7 @@ test("a presentation that names a credential and supplies none is not read as a 
   // and rejected by the Python SDK. A `credential` key that is present decides; a bare pack,
   // with no such key, is still the credential itself.
   const v = new PolarisVerifier();
-  const pack = vec("ml-dsa-65-valid.json");
+  const { format, ...pack } = vec("ml-dsa-65-valid.json"); // a pack's format is not a presentation's
   assert.equal((await v.verifyPresentation(pack)).decision, "provisional");
   for (const credential of [null, "", 0, false]) {
     assert.equal((await v.verifyPresentation({ ...pack, credential })).decision, "reject", String(credential));
@@ -309,6 +310,33 @@ test("a grant speaks for a principal only under an active binding", () => {
 });
 
 // The exchange in use (1.0.0-rc.64): the same questions the detached verifier answers.
+test("the conformance adapter gives a grant's handle only for a bound key", () => {
+  // conformance/SPEC.md: the handle is "of the bound holder key", so it is null when
+  // `principal_bound` is false.
+  const conf = (n: string) => JSON.parse(readFileSync(join(ROOT, "conformance", "vectors", n), "utf8"));
+  const own = conf("grant-principal-binding-active.json");
+  const other = conf("trust-root-binding-windowed.json");
+  const base = { artifact: "agent-grant-use", grant: conf("grant-principal-grant.json"),
+    credential: conf("grant-principal-credential.json"), binding: own,
+    verifier_scope: "https://rp.example", now: "2026-05-01T00:00:30Z" };
+  const said = (change: object) => {
+    const v: any = decide({ ...base, ...change });
+    return [v.principal_bound, v.pairwise_handle, v.correlation];
+  };
+  assert.deepEqual(said({}), [true, pairwiseHandle(own.holder_public_key_hex, "https://rp.example"), "exposed"]);
+  for (const [label, change] of [
+    ["another holder's genuine binding", { binding: other }],
+    ["a grant by a key no issuer bound", { grant: conf("grant-principal-grant-stranger.json") }],
+    ["a binding its issuer did not sign", { binding: { ...own, signature_hex: other.signature_hex } }],
+    ["an object with a format and a key, unsigned",
+      { binding: { format: own.format, holder_public_key_hex: own.holder_public_key_hex } }],
+    ["not an object", { binding: "binding" }],
+  ] as [string, object][]) {
+    assert.deepEqual(said(change), [false, null, "exposed"], label);
+  }
+  assert.equal(said({ verifier_scope: null })[1], null);
+});
+
 const xch = (n: string) => JSON.parse(readFileSync(join(ROOT, "conformance", "vectors", `exchange-use-${n}.json`), "utf8"));
 const XNOW = "2026-05-01T00:00:30Z";
 
@@ -1462,6 +1490,107 @@ test("a transplanted artifact signature is not a credential", () => {
   assert.equal(v.authentic, false);
   assert.equal(v.issuerTrusted, null);
   assert.match(v.note ?? "", /not a credential serial/);
+});
+
+// WIRE-SPEC section 6: a consumer MUST reject an artifact whose major it does not implement. Before
+// this change nothing here read a pack's `format`, so a pack naming major 2 was authentic, alone and
+// inside every decision that reads a pack. The signature covers token_value alone, so every pack here
+// is genuine and only its `format` differs. A pack that states none is read as version 1 (3.7).
+const PACK_FORMAT = "polaris-authenticity-pack/1";
+const OTHER_PACK_FORMATS: unknown[] = [
+  "polaris-authenticity-pack/2", "polaris-trust-list/1", PACK_FORMAT + " ", PACK_FORMAT.toUpperCase(), "", null,
+  1, 1.5, true, false, [], [PACK_FORMAT], {}, { format: PACK_FORMAT }];
+
+test("every path that reads a pack accepts this format or none and refuses any other", async () => {
+  const decisions = async (stated: { format?: unknown }) => {
+    const restated = (p: any) => { const { format, ...rest } = p; return { ...rest, ...stated }; };
+    const pack = restated(vec("ml-dsa-65-valid.json"));
+    const verifier = new PolarisVerifier({ anchors: [pack.public_key_hex] });
+    return {
+      "alone": verifyAuthenticity(pack).authentic,
+      "in a presentation": (await verifier.verifyPresentation({ credential: pack })).decision === "provisional",
+      "as the presentation": (await verifier.verifyPresentation(pack)).decision === "provisional",
+      "as a foreign credential": verifyCrossAuthority(restated(FED.pack), FED._fixture.context_id, [FED.manifests.base],
+        [FED.trusted_anchor], null, FED._fixture.now).decision === "accept",
+      "in a holder chain": verifyHolder(restated(EARLY.credential), EARLY.binding, EARLY.proof, "held-out-nonce", 1,
+        "2026-05-01T00:00:10Z").proved,
+      "under an agent grant": grantPrincipalBound(conf("grant-principal-grant.json"),
+        conf("grant-principal-binding-active.json"), restated(conf("grant-principal-credential.json")), "2026-05-01T00:00:30Z"),
+    };
+  };
+  const all = (d: Record<string, boolean>, want: boolean) => Object.fromEntries(Object.keys(d).map((k) => [k, want]));
+  for (const stated of [{ format: PACK_FORMAT }, {}]) {
+    const got = await decisions(stated);
+    assert.deepEqual(got, all(got, true), JSON.stringify(stated));
+  }
+  for (const format of OTHER_PACK_FORMATS) {
+    const got = await decisions({ format });
+    assert.deepEqual(got, all(got, false), JSON.stringify(format));
+  }
+});
+
+test("a pack that names another format is refused with that reason", async () => {
+  const note = "not a polaris-authenticity-pack/1";
+  for (const format of OTHER_PACK_FORMATS) {
+    const pack = { ...vec("ml-dsa-65-valid.json"), format };
+    assert.deepEqual(verifyAuthenticity(pack, [pack.public_key_hex]),
+                     { authentic: false, issuerTrusted: null, algorithm: "ML-DSA-65", note }, JSON.stringify(format));
+    assert.deepEqual((await new PolarisVerifier().verifyPresentation({ credential: pack })).reasons, [note]);
+  }
+});
+
+// 2026-12-24: a presentation is one format and names one credential. A `format` it states is held to
+// polaris-presentation/1, as polaris-verify holds it; a token_value beside the credential must
+// be the credential's own; and the verdict names the credential it decided on.
+const WRAPPER = JSON.parse(readFileSync(join(ROOT, "sdk", "testdata", "presentation-wrapper.json"), "utf8"));
+const presented = (c: any) => c.without_credential ? c.outside : { ...c.outside, credential: vec("ml-dsa-65-valid.json") };
+
+test("the wrapper around a credential: every shared case", async () => {
+  // sdk/testdata/presentation-wrapper.json: the Python SDK runs the same ones.
+  const pack = vec("ml-dsa-65-valid.json");
+  for (const c of WRAPPER.cases) {
+    const v = await new PolarisVerifier().verifyPresentation(presented(c));
+    assert.deepEqual([v.decision, v.authentic, v.tokenValue],
+                     [c.decision, c.authentic, c.names_the_credential ? pack.token_value : null], c.name);
+    if ("reason" in c) assert.deepEqual(v.reasons, [c.reason], c.name);
+  }
+});
+
+test("a refused wrapper is refused before the issuer is asked", async () => {
+  for (const c of WRAPPER.cases) {
+    let asked = 0;
+    const v = new PolarisVerifier({ issuerUrl: "https://x" });
+    (v as any).onlineStatus = async () => { asked++; return { currently_authoritative: true, status: "ACTIVE" }; };
+    const out = await v.verifyPresentation(presented(c));
+    assert.deepEqual([out.decision, asked], c.decision === "provisional" ? ["accept", 1] : ["reject", 0], c.name);
+  }
+});
+
+test("the verdict names the credential on every path", async () => {
+  const pack = vec("ml-dsa-65-valid.json");
+  const paths: [string, (() => Promise<any>) | null, string[] | null, string][] = [
+    ["offline", null, null, "provisional"],
+    ["an anchor that is not its issuer", null, ["00"], "reject"],
+    ["online, authoritative", async () => ({ currently_authoritative: true }), null, "accept"],
+    ["online, revoked", async () => ({ currently_authoritative: false, status: "REVOKED" }), null, "reject"],
+    ["online, no answer", async () => { throw new Error("connection refused"); }, null, "reject"]];
+  for (const [path, status, anchors, decision] of paths) {
+    for (const presentation of [{ format: "polaris-presentation/1", credential: pack }, pack]) {
+      const v = new PolarisVerifier({ issuerUrl: status ? "https://x" : undefined, anchors });
+      (v as any).onlineStatus = status;
+      const out = await v.verifyPresentation(presentation);
+      assert.deepEqual([out.decision, out.tokenValue], [decision, pack.token_value], path);
+    }
+  }
+});
+
+test("a verdict on no authentic credential names none", async () => {
+  const forged = vec("ml-dsa-65-tampered-signature.json");
+  for (const presentation of [{ credential: forged }, forged, { credential: null, token_value: "SOMEBODY-ELSE" },
+                              "SOMEBODY-ELSE", null, [forged]]) {
+    const out = await new PolarisVerifier().verifyPresentation(presentation);
+    assert.deepEqual([out.decision, out.authentic, out.tokenValue], ["reject", false, null], JSON.stringify(presentation)?.slice(0, 60));
+  }
 });
 
 test("an artifact whose format is not a string, or names a prototype member, is unknown", () => {

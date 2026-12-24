@@ -521,6 +521,36 @@ class RefusalsAreTestedTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.assertFalse(pv.grant_principal_bound(g, b, c, now), "%s must not bind" % label)
 
+    @unittest.skipUnless(_mldsa_available(), "needs ML-DSA-65")
+    def test_the_adapter_gives_a_grants_handle_only_for_a_bound_key(self):
+        """conformance/SPEC.md: the handle is "of the bound holder key", so it is None when
+        `principal_bound` is false."""
+        from polaris_verify.conformance import decide
+
+        def conf(name):
+            with open(os.path.join(_ROOT, "conformance", "vectors", name)) as f:
+                return json.load(f)
+        case = {"artifact": "agent-grant-use", "grant": conf("grant-principal-grant.json"),
+                "credential": conf("grant-principal-credential.json"),
+                "binding": conf("grant-principal-binding-active.json"),
+                "verifier_scope": "https://rp.example", "now": "2026-05-01T00:00:30Z"}
+        own, other = case["binding"], conf("trust-root-binding-windowed.json")
+        v = decide(case)
+        self.assertEqual((v["principal_bound"], v["pairwise_handle"], v["correlation"]),
+                         (True, pv.pairwise_handle(own["holder_public_key_hex"], "https://rp.example"), "exposed"))
+        for label, change in (
+                ("another holder's genuine binding", {"binding": other}),
+                ("a grant by a key no issuer bound", {"grant": conf("grant-principal-grant-stranger.json")}),
+                ("a binding its issuer did not sign", {"binding": dict(own, signature_hex=other["signature_hex"])}),
+                ("an object with a format and a key, unsigned",
+                 {"binding": {k: own[k] for k in ("format", "holder_public_key_hex")}}),
+                ("not an object", {"binding": "binding"})):
+            with self.subTest(case=label):
+                v = decide(dict(case, **change))
+                self.assertEqual((v["principal_bound"], v["pairwise_handle"], v["correlation"]),
+                                 (False, None, "exposed"))
+        self.assertIsNone(decide(dict(case, verifier_scope=None))["pairwise_handle"])
+
     # -- the exchange in use (1.0.0-rc.64) --------------------------------
 
     @staticmethod
@@ -2887,6 +2917,122 @@ class TokenValueIsASerialTests(unittest.TestCase):
         self.assertIn("not a credential serial", v.note or "")
 
 
+@unittest.skipUnless(_mldsa_available(), "cryptography lacks ML-DSA-65")
+class APackThatNamesAnotherFormatTests(unittest.TestCase):
+    """WIRE-SPEC section 6: a consumer MUST reject an artifact whose major it does not implement.
+    Before this change nothing here read a pack's `format`, so a pack naming major 2 was authentic,
+    alone and inside every decision that reads a pack. The signature covers token_value alone, so
+    every pack here is genuine and only its `format` differs. A pack that states none is read as
+    version 1 (3.7)."""
+
+    FORMAT = "polaris-authenticity-pack/1"
+    OTHERS = ("polaris-authenticity-pack/2", "polaris-trust-list/1", FORMAT + " ", FORMAT.upper(), "", None,
+              1, 1.5, True, False, [], [FORMAT], {}, {"format": FORMAT})
+
+    def decisions(self, **stated):
+        """Whether each path that reads a pack accepts a genuine one stating this `format`, or none."""
+        def restated(pack):
+            return dict({k: v for k, v in pack.items() if k != "format"}, **stated)
+        pack = restated(_vector("ml-dsa-65-valid.json"))
+        fed, chain = _testdata("federation-variants.json"), _testdata("holder-chain-early-binding.json")
+        grant, binding, held = (_conformance_vector("grant-principal-%s.json" % n)
+                                for n in ("grant", "binding-active", "credential"))
+        verifier = pv.PolarisVerifier(anchors=[pack["public_key_hex"]])
+        return {
+            "alone": pv.verify_authenticity(pack).authentic,
+            "in a presentation": verifier.verify_presentation({"credential": pack}).decision == "provisional",
+            "as the presentation": verifier.verify_presentation(pack).decision == "provisional",
+            "as a foreign credential": pv.verify_cross_authority(
+                restated(fed["pack"]), fed["_fixture"]["context_id"], [fed["manifests"]["base"]],
+                [fed["trusted_anchor"]], now=fed["_fixture"]["now"]).decision == "accept",
+            "in a holder chain": pv.verify_holder(
+                restated(chain["credential"]), chain["binding"], chain["proof"], expected_nonce="held-out-nonce",
+                expected_context=1, now="2026-05-01T00:00:10Z").proved,
+            "under an agent grant": pv.grant_principal_bound(grant, binding, restated(held), "2026-05-01T00:00:30Z")}
+
+    def test_every_path_accepts_this_format_or_none_and_refuses_any_other(self):
+        for label, stated in (("this format", {"format": self.FORMAT}), ("none", {})):
+            with self.subTest(label):
+                self.assertEqual(set(self.decisions(**stated).values()), {True}, self.decisions(**stated))
+        for other in self.OTHERS:
+            with self.subTest(format=other):
+                self.assertEqual(set(self.decisions(format=other).values()), {False}, self.decisions(format=other))
+
+    def test_the_refusal_names_the_format(self):
+        why = "not a polaris-authenticity-pack/1"
+        for other in self.OTHERS:
+            with self.subTest(format=other):
+                pack = dict(_vector("ml-dsa-65-valid.json"), format=other)
+                self.assertEqual(pv.verify_authenticity(pack, [pack["public_key_hex"]]),
+                                 pv.AuthenticityVerdict(False, None, "ML-DSA-65", note=why))
+                self.assertEqual(pv.PolarisVerifier().verify_presentation({"credential": pack}).reasons, [why])
+
+
+@unittest.skipUnless(_mldsa_available(), "cryptography lacks ML-DSA-65")
+class TheWrapperAroundACredentialTests(unittest.TestCase):
+    """2026-12-24: a presentation is one format and names one credential. A `format` it states is
+    held to polaris-presentation/1, as polaris-verify holds it; a token_value beside the
+    credential must be the credential's own; and the verdict names the credential it decided on."""
+
+    PACK = "ml-dsa-65-valid.json"
+
+    def _presented(self, case):
+        inside = {} if case.get("without_credential") else {"credential": _vector(self.PACK)}
+        return dict(case["outside"], **inside)
+
+    def test_every_shared_case(self):
+        """sdk/testdata/presentation-wrapper.json: the TypeScript SDK runs the same ones."""
+        pack = _vector(self.PACK)
+        for case in _testdata("presentation-wrapper.json")["cases"]:
+            with self.subTest(case["name"]):
+                v = pv.PolarisVerifier().verify_presentation(self._presented(case))
+                self.assertEqual((v.decision, v.authentic, v.token_value),
+                                 (case["decision"], case["authentic"],
+                                  pack["token_value"] if case["names_the_credential"] else None))
+                if "reason" in case:
+                    self.assertEqual(v.reasons, [case["reason"]])
+
+    def test_a_refused_wrapper_is_refused_before_the_issuer_is_asked(self):
+        asked = []
+        v = pv.PolarisVerifier(issuer_url="https://x")
+        v._online_status = lambda cred: asked.append(cred) or {"currently_authoritative": True, "status": "ACTIVE"}
+        for case in _testdata("presentation-wrapper.json")["cases"]:
+            with self.subTest(case["name"]):
+                asked.clear()
+                out = v.verify_presentation(self._presented(case))
+                accepted = case["decision"] == "provisional"
+                self.assertEqual((out.decision, len(asked)), ("accept", 1) if accepted else ("reject", 0))
+
+    def test_the_verdict_names_the_credential_on_every_path(self):
+        pack = _vector(self.PACK)
+
+        def down(cred):
+            raise OSError("connection refused")
+        paths = {"offline": (None, None, "provisional"),
+                 "an anchor that is not its issuer": (None, ["00"], "reject"),
+                 "online, authoritative": (lambda c: {"currently_authoritative": True}, None, "accept"),
+                 "online, revoked": (lambda c: {"currently_authoritative": False, "status": "REVOKED"}, None, "reject"),
+                 "online, no answer": (down, None, "reject")}
+        for path, (status, anchors, decision) in paths.items():
+            for shape, presentation in (("a presentation", {"format": "polaris-presentation/1", "credential": pack}),
+                                        ("a bare pack", pack)):
+                with self.subTest(path=path, shape=shape):
+                    v = pv.PolarisVerifier(issuer_url="https://x" if status else None, anchors=anchors)
+                    v._online_status = status
+                    out = v.verify_presentation(presentation)
+                    self.assertEqual((out.decision, out.token_value), (decision, pack["token_value"]))
+                    self.assertEqual(out.as_dict()["token_value"], pack["token_value"])
+
+    def test_a_verdict_on_no_authentic_credential_names_none(self):
+        forged = _vector("ml-dsa-65-tampered-signature.json")
+        for shape, presentation in (("forged", {"credential": forged}), ("forged, bare", forged),
+                                    ("no credential", {"credential": None, "token_value": "SOMEBODY-ELSE"}),
+                                    ("a text", "SOMEBODY-ELSE"), ("null", None), ("a list", [forged])):
+            with self.subTest(shape):
+                out = pv.PolarisVerifier().verify_presentation(presentation)
+                self.assertEqual((out.decision, out.authentic, out.token_value), ("reject", False, None))
+
+
 
 def _have_mldsa_backend():
     """True when cryptography carries ML-DSA, which is what makes a verification RUN."""
@@ -2992,9 +3138,10 @@ class RefusalsNoTestTookTests(unittest.TestCase):
 
     def test_a_verdict_serialises_every_field(self):
         v = pv.Verdict(decision="reject", authentic=False, issuer_trusted=None,
-                       currently_authoritative=None, status=None, reasons=["x"])
+                       currently_authoritative=None, status=None, reasons=["x"], token_value="T-1")
         self.assertEqual(v.as_dict(), {"decision": "reject", "authentic": False, "issuer_trusted": None,
-                                       "currently_authoritative": None, "status": None, "reasons": ["x"]})
+                                       "currently_authoritative": None, "status": None, "reasons": ["x"],
+                                       "token_value": "T-1"})
 
 
 @unittest.skipUnless(_have_mldsa_backend(), "needs cryptography with ML-DSA to sign and verify")

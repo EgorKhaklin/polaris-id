@@ -179,6 +179,9 @@ def api_v1_verify():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex (the presented pack) are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     # Per-RP rate limit (the coarse velocity bound; no who-verified-whom record).
     rp_id = payload.get('rp')
     limit_row = query("SELECT rate_limit_per_min FROM RelyingParty WHERE rp_id = %s AND enabled = TRUE",
@@ -270,6 +273,16 @@ def _statement_ends(row, status, now, seconds):
     if status == 'ACTIVE' and last_day is not None and last_day < until.date():
         until = datetime(last_day.year, last_day.month, last_day.day, tzinfo=timezone.utc) + timedelta(days=1)
     return until
+
+
+def _pack_format_refused(body):
+    """None when the credential a possession route was handed may be read as a pack of version 1;
+    otherwise the refusal to return. A holder may post the pack as they hold it, `format` included,
+    and WIRE-SPEC section 6 has an endpoint refuse a major it does not speak. The request asks for
+    token_value and signature_hex alone, so a body that states no `format` is version 1 (3.7); a
+    null is stated. Asked before a rate limit is spent or the credential looked up, so the answer
+    says nothing about either."""
+    return _format_check(body, 'polaris-authenticity-pack/1', 'pack') if 'format' in body else None
 
 
 def _possession_authenticated(token_value, presented_sig_hex):
@@ -711,6 +724,9 @@ def api_v1_holder_key_bind():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     if event not in ('bound', 'rotated', 'revoked'):
         return jsonify(error='invalid_request',
                        error_description="event must be 'bound', 'rotated' or 'revoked'"), 400
@@ -788,6 +804,9 @@ def api_v1_holder_binding():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     _tk = hashlib.sha3_256(token_value.encode('utf-8')).hexdigest()[:16]
     if not security.rate_limiter.allow('holderbind:%s' % _tk, 10, 60):
         return jsonify(error='rate_limited'), 429
@@ -818,6 +837,9 @@ def api_v1_status_assertion():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     # Bound refresh frequency per credential without logging the token itself.
     _tk = hashlib.sha3_256(token_value.encode('utf-8')).hexdigest()[:16]
     if not security.rate_limiter.allow('statusassert:%s' % _tk, 10, 60):
@@ -896,6 +918,9 @@ def api_v1_mdoc():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     _tk = hashlib.sha3_256(token_value.encode('utf-8')).hexdigest()[:16]
     if not security.rate_limiter.allow('mdoc:%s' % _tk, 10, 60):
         return jsonify(error='rate_limited'), 429
@@ -1013,6 +1038,9 @@ def api_v1_verifiable_credential():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     _tk = hashlib.sha3_256(token_value.encode('utf-8')).hexdigest()[:16]
     if not security.rate_limiter.allow('vc:%s' % _tk, 10, 60):
         return jsonify(error='rate_limited'), 429
@@ -2293,6 +2321,9 @@ def api_v1_sign_holder(agency_id):
     token_value, presented = body.get('token_value'), body.get('signature_hex')
     if not isinstance(token_value, str) or not isinstance(presented, str):
         return jsonify(error='invalid_request', error_description='token_value and signature_hex (the presented credential) are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     row = _possession_authenticated(token_value, presented)
     if row is None:
         return jsonify(error='not_verifiable',
@@ -2438,6 +2469,9 @@ def api_v1_auth_authorize():
     token_value, presented = body.get('token_value'), body.get('signature_hex')
     if not isinstance(token_value, str) or not isinstance(presented, str):
         return jsonify(error='invalid_request', error_description='token_value and signature_hex (the presented credential) are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     _tk = hashlib.sha3_256(token_value.encode('utf-8')).hexdigest()[:16]
     if not security.rate_limiter.allow('auth:%s' % _tk, 10, 60):
         return jsonify(error='rate_limited'), 429

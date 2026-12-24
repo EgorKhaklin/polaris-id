@@ -85,13 +85,21 @@ it, unrecognisable at the next verifier. A handle with no scope is refused rathe
 derived from the holder key alone, which would be a global identifier wearing the word
 pairwise.
 
+In a presentation the `value` comes from what the verifier checked: the holder key when the
+holder proof is `proved` (the issuer's binding of that key is authentic and about the credential
+shown, and the key signed this verifier's nonce), else that credential's `token_value`. A
+zero-knowledge proof stapled to the credential does not change it, because
+`verify_presentation` does not check that proof. A presentation with no credential has the
+proof's nullifier as its handle, to be stored once `verify_zk_against_root` has verified the
+proof. A grant has a handle only when its key is the bound holder key (`principal_bound`).
+
 **The bound, which the verdict states rather than the prose.** A full-credential
 presentation still shows the verifier a stable `token_value`, the issuer's signature and the
 holder's public key. Two relying parties who deliberately keep the raw material can still
 correlate. So `verify_presentation` reports `correlation`: `"exposed"` for a plain
-credential and `"bounded"` only for the zero-knowledge form, whose handle is the nullifier
-above and which shows the verifier no stable credential at all. The guarantee is about what
-a verifier should **store**, not about what it is **shown**. Stored values are what get
+credential and `"bounded"` only for the zero-knowledge form that withholds it, whose handle
+is the nullifier above and which shows the verifier no stable credential at all. The guarantee
+is about what a verifier should **store**, not about what it is **shown**. Stored values are what get
 pooled, sold, subpoenaed and breached, which is why the weaker guarantee is still the one
 worth having.
 

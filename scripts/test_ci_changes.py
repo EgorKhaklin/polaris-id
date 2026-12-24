@@ -68,12 +68,12 @@ class WhatAChangeMaySkip(unittest.TestCase):
                          r["reason"])
 
     def test_a_docs_file_a_check_reads_still_reaches_the_jobs_that_read_it(self):
-        # openapi.yaml is read by a check (check_openapi_covers_api_v1), and the checks run in
+        # API.md is read by a check (check_openapi_covers_api_v1), and the checks run in
         # the invariant checks job, which no output can skip, and in the product suite's core part
         # and the coverage shards (whose test_checks.py opens every file), which only a site-only
         # change skips. Skipping is for the rest.
-        self.assertIn('"docs/reference/openapi.yaml"', (ROOT / "polaris_checks" / "checks.py").read_text())
-        r = classify(["docs/reference/openapi.yaml"])
+        self.assertIn('"docs/reference/API.md"', (ROOT / "polaris_checks" / "checks.py").read_text())
+        r = classify(["docs/reference/API.md"])
         self.assertEqual((r["full"], r["beyond_site"]), (False, True))
         for job in ("invariants", "test-coverage"):
             self.assertIn(job, ch.ALWAYS_RUN_JOBS)
@@ -81,11 +81,11 @@ class WhatAChangeMaySkip(unittest.TestCase):
             self.assertIn(job, ch.SITE_SKIPPED_JOBS)
 
     def test_a_docs_file_a_skippable_job_reads_runs_everything(self):
-        # test_app opens docs/design/substrate.md (and test_app runs in the application-role
-        # and real-PQC jobs); the DR drill writes docs/operator/DR-DRILLS.md; the Linux install
+        # test_app opens docs/design/substrate.md and docs/reference/openapi.yaml (and test_app runs
+        # in the application-role and real-PQC jobs); the DR drill writes docs/operator/DR-DRILLS.md; the Linux install
         # job runs lab/strategy/006/issue_and_pack.py, so that directory is off the allowlist,
         # its prose included.
-        for p in ("docs/design/substrate.md", "docs/operator/DR-DRILLS.md",
+        for p in ("docs/design/substrate.md", "docs/reference/openapi.yaml", "docs/operator/DR-DRILLS.md",
                   "lab/strategy/006/issue_and_pack.py", "lab/strategy/006/README.md"):
             r = classify([p])
             self.assertTrue(r["full"], p)

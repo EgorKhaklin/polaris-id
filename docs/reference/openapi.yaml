@@ -137,6 +137,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/VerifyVerdict" }
+        "400":
+          description: "`invalid_request`, or `unsupported_format_version` for a pack of another major."
         "401":
           description: Missing, expired, or non-verify-scoped bearer.
         "429":
@@ -164,7 +166,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/StatusAssertion" }
         "400":
-          description: The presented credential is not verifiable (uniform reject).
+          description: The presented credential is not verifiable (uniform reject), `invalid_request`, or `unsupported_format_version`.
   /api/v1/holder-key:
     post:
       tags: [Holder key]
@@ -187,7 +189,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/HolderBinding" }
-        "400": { description: "`not_verifiable`: the presented credential is not genuine." }
+        "400": { description: "`not_verifiable`: the presented credential is not genuine; `invalid_request`; or `unsupported_format_version`." }
         "401": { description: "`change_proof_required`, `stale`, or `invalid_change_proof`." }
         "409": { description: "`not_active`, `holder_key_bound`, or `no_holder_key`." }
         "429": { description: Rate limited. }
@@ -212,6 +214,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/HolderBinding" }
+        "400": { description: "`not_verifiable`, `invalid_request`, or `unsupported_format_version`." }
         "404": { description: "`no_holder_key`: nothing is bound." }
   /api/v1/verifiable-credential:
     post:
@@ -245,7 +248,7 @@ paths:
                 type: object
                 additionalProperties: true
                 description: "VC 2.0 document. See docs/design/vc-format.md."
-        "400": { description: The presented credential is not verifiable. }
+        "400": { description: "The presented credential is not verifiable, `invalid_request`, or `unsupported_format_version`." }
   /api/v1/mdoc:
     post:
       tags: [Credential formats]
@@ -281,7 +284,7 @@ paths:
                   elements: { type: array, items: { type: string } }
                   reader_interop: { type: object, additionalProperties: true }
                 additionalProperties: true
-        "400": { description: "The presented credential is not verifiable, or an unknown element was asked." }
+        "400": { description: "The presented credential is not verifiable, an unknown element was asked, or `unsupported_format_version`." }
         "503": { description: "The authority's signing key is of a parameter set with no COSE algorithm (RFC 9964 registers ML-DSA-65 as -49 and ML-DSA-87 as -50)." }
   /api/v1/epoch/{epoch_id}/leaves:
     get:
@@ -402,7 +405,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AuthCodeResponse" }
         "400":
-          description: "invalid_request, or the uniform not_verifiable."
+          description: "invalid_request, unsupported_format_version, or the uniform not_verifiable."
         "401":
           description: "invalid_client (the relying party lacks the authenticate scope)."
         "403":
@@ -489,7 +492,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SignedArtifact" }
         "400":
-          description: The presented credential is not verifiable.
+          description: "The presented credential is not verifiable, `invalid_request`, or `unsupported_format_version`."
         "403":
           description: The credential was not issued by this authority, or is not ACTIVE.
   /api/v1/exchange/{target_agency_id}:
@@ -1108,7 +1111,10 @@ components:
           type: string
           pattern: "^[0-9a-f]+$"
           description: The genuine issued signature, hex digits only (no whitespace).
-      additionalProperties: false
+        format:
+          type: string
+          const: polaris-authenticity-pack/1
+          description: "Optional: the pack's own format, when the body is the pack as received. Another major is `unsupported_format_version`, any other value `invalid_request`; none stated is version 1."
     TokenResponse:
       type: object
       required: [access_token, token_type, expires_in, scope]
@@ -1187,6 +1193,7 @@ components:
       properties:
         token_value: { type: string }
         signature_hex: { type: string, pattern: "^[0-9a-f]+$" }
+        format: { type: string, const: polaris-authenticity-pack/1, description: Optional; as in PossessionProof. }
         holder_public_key_hex: { type: string }
         holder_algorithm: { type: [string, "null"] }
         event:
@@ -1335,6 +1342,7 @@ components:
         disclosure_level: { type: string }
         token_value: { type: string }
         signature_hex: { type: string, pattern: "^[0-9a-f]+$" }
+        format: { type: string, const: polaris-authenticity-pack/1, description: Optional; as in PossessionProof. }
         presented_code: { type: [string, "null"] }
         require_zk: { type: [boolean, "null"] }
         required_enrollment: { type: [string, "null"], enum: [PENDING_ENROLLMENT, ENROLLED, EXEMPT, null] }

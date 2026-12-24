@@ -183,6 +183,11 @@ signature over `SHA3-256(token_value)` under `public_key_hex`; with a set of tru
 issuer keys it MAY additionally report whether the issuer is trusted, but authenticity
 and issuer-trust are distinct results and MUST be reported separately.
 
+The signature does not cover `format`. A verifier MUST refuse a pack that states a `format`
+other than the string `polaris-authenticity-pack/1` as not authentic, whatever its signature
+says (section 6), and MUST read a pack that states none as this format (1.1.0; conformance
+cases `pack-format-other-major` and `pack-format-absent`).
+
 `token_value` is a credential serial: a non-empty string of at most 128 bytes of UTF-8
 whose first character is not `{` and which contains no control character (U+0000 to
 U+001F, U+007F to U+009F). A verifier MUST refuse a pack whose `token_value` is not a
@@ -591,6 +596,9 @@ service.
 `credential` (the section 3.7 authenticity pack), an optional `status_assertion` (section
 3.5) stapled so authorization is decidable offline, an optional `zk_proof` (a membership
 proof bundle), optional `context_id` and `disclosure_level`, and an opaque `presented_code`.
+It carries no `token_value` of its own; a verifier MUST refuse one that states a `token_value`
+other than its credential's, and one that states a `token_value` and carries no credential. This
+document gives the name its meaning here, so it is not a field section 6 has a verifier ignore.
 Its authenticity lives entirely in the signed objects inside it. A verifier deciding it
 offline MUST verify the credential, MUST, if it requires authorization offline, verify the
 stapled assertion and require it BOUND to the credential (same `token_value`, same signing
@@ -775,7 +783,7 @@ advertise (the detached verifier's `registry_speaks` decides this from a registr
 interactive endpoint that receives a known format at another major MUST answer
 `400 unsupported_format_version` listing the versions it `supported`s and where they are
 advertised, rather than guess at the sender's meaning; a wrong or missing format is an
-invalid request.
+invalid request, except that a pack stating none is read as version 1 (3.7).
 
 **Cross-version compatibility** is proven, not assumed. Version 1 is frozen under
 [`conformance/frozen/v1`](../../conformance/frozen/v1/FREEZE.md): its cases and vectors

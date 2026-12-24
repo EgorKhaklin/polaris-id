@@ -156,7 +156,8 @@ case did not supply what the question needs:
   neither does a genuine issuer-signed object of another type carrying a binding's fields.
 - `pairwise_handle`, `correlation`: with `verifier_scope`, the handle this relying party keys
   the principal by (`pairwise_handle` of the bound holder key) and `"exposed"`, because a
-  grant's handle is a stable value the relying party can store.
+  grant's handle is a stable value the relying party can store. When `principal_bound` is false
+  the handle is `null` (1.1.0; case `agent-grant-use-principal-binding-of-another`).
 - `context_matches` (since 1.1.0): with `expected_context`, the grant's signed `context_id`
   names this service's context. Ids compare as ids, so the text `"1"` is not context 1. A
   grant its holder scoped to another context grants nothing here.
@@ -359,6 +360,12 @@ so is a revocation feed whose signer wrote its count of one leaf as `1.0`
 (`revocation-feed-count-one-point-zero`, beside the same feed counted as 1). Before these cases
 both SDKs accepted both heads and the Python SDK the feed; the detached verifier refused all three.
 
+A pack's format (`pack-format-*`, 1.1.0). Two cases take the published genuine pack; one names
+major 2 in its `format`, the other drops the field, and nothing else changes. The signature covers
+the token value alone, so it is genuine in both. The first is refused, because a verifier refuses a
+major it does not implement (WIRE-SPEC section 6); the second is read as version 1 and is authentic
+(3.7).
+
 The trust list in the foreign-credential decision (`cross-authority-trust-list-*`, 1.1.0).
 Twenty-eight cases decide one credential, vouched for by two authorities, against lists that differ
 in one thing.
@@ -440,7 +447,7 @@ Status-assertion cases (`artifact: status-assertion`, verdict `{authentic, fresh
 ## Outside the contract
 
 Measured by `scripts/polaris-contract-reach-drill.py`, which runs every case and records which
-of the reference SDK's public functions execute: **the 341 cases enter 22 of the SDK's 25
+of the reference SDK's public functions execute: **the 344 cases enter 22 of the SDK's 25
 public functions.** Outside the contract: these three functions; an implementation provides
 them as it chooses.
 
@@ -457,7 +464,7 @@ runs it with collection disabled and requires that refusal.
 
 **The same gap, between the implementations.** Three verifiers here check these artifacts:
 the detached verifier a relying party installs, and the two reference SDKs. All three pass all
-341 cases, and a case constrains only the keys it names, so on every other key they could
+344 cases, and a case constrains only the keys it names, so on every other key they could
 differ and the suite would stay green. `scripts/polaris-sdk-agreement-drill.py` compares them
 to EACH OTHER, key for key, on every case, and CI runs it.
 

@@ -377,6 +377,18 @@ class WalletAgainstAnIssuerTests(unittest.TestCase):
                          "with no holder key bound, the handle is keyed on the credential")
         self.assertNotEqual(p["pairwise_handle"], V.pairwise_handle(self.PACK["token_value"], "other.example"))
 
+    def test_the_verifier_derives_the_handle_the_wallet_states_beside_a_stapled_proof(self):
+        zk, out = os.path.join(self.dir, "zk.json"), os.path.join(self.dir, "p.json")
+        with open(zk, "w") as f:
+            json.dump({"proof_hex": "00", "public_inputs": {"nullifier_hex": "9e" * 32}}, f)
+        r = self._run("present", "--zk-proof", zk, "--verifier-scope", "rp.example", "--out", out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(out) as f:
+            p = json.load(f)
+        self.assertTrue(p["pairwise_handle"])
+        v = _load_verifier().verify_presentation(p, verifier_scope="rp.example")
+        self.assertEqual((v["pairwise_handle"], v["zk_present"]), (p["pairwise_handle"], True))
+
     def test_present_as_qr_frames_round_trips_to_the_same_presentation(self):
         plain = self._run("present", "--context", "3")
         frames = self._run("present", "--context", "3", "--qr", "--frame-bytes", "120")

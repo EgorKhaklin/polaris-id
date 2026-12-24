@@ -95,9 +95,11 @@ export type Verdict = {
   currentlyAuthoritative: boolean | null;
   status?: string | null;
   reasons?: string[];
+  tokenValue: string | null; // the credential decided on; null when none was authentic
 };
 
 export type Pack = {
+  format?: string;
   token_value?: string;
   algorithm?: string;
   signature_hex?: string;
@@ -159,6 +161,11 @@ export function tokenValueSerialProblem(tokenValue: unknown): string | null {
   return null;
 }
 
+/** The one pack format this SDK implements (WIRE-SPEC 3.7). */
+const PACK_FORMAT = "polaris-authenticity-pack/1";
+/** And the one presentation format (WIRE-SPEC 3.18), the wrapper a holder hands over. */
+const PRESENTATION_FORMAT = "polaris-presentation/1";
+
 /** Verify a Polaris authenticity pack OFFLINE. `anchors` (optional) are trusted
  * issuer public keys as hex; issuerTrusted says whether the pack's key is one. */
 export function verifyAuthenticity(pack: Pack, anchors?: string[] | null): AuthenticityVerdict {
@@ -169,6 +176,12 @@ export function verifyAuthenticity(pack: Pack, anchors?: string[] | null): Authe
   }
   const tok = pack.token_value;
   const alg = pack.algorithm ?? null;
+  // WIRE-SPEC section 6: a format this SDK does not implement is refused, whatever the signature
+  // says, for the signature covers token_value alone. A pack that states no format is read as this
+  // one (3.7); a null is stated, and is not it.
+  if (pack.format !== undefined && pack.format !== PACK_FORMAT) {
+    return { authentic: false, issuerTrusted: null, algorithm: alg, note: "not a " + PACK_FORMAT };
+  }
   const sigHex = pack.signature_hex;
   const pkHex = pack.public_key_hex;
   if (alg === PLACEHOLDER_LABEL || !pkHex) {
@@ -1388,6 +1401,16 @@ function trimTrailingSlashes(url: string): string {
   return url.slice(0, end);
 }
 
+/** Whether a presentation states a token_value other than its credential's (WIRE-SPEC 3.18: it
+ * carries none of its own). Beside no credential it is another too. An object with neither a
+ * `credential` nor a presentation's format is a bare pack, and the token_value is its own. */
+function namesAnotherCredential(presentation: any): boolean {
+  if (presentation === null || typeof presentation !== "object" || presentation.token_value === undefined) return false;
+  if (!("credential" in presentation)) return presentation.format === PRESENTATION_FORMAT;
+  const own = presentation.credential?.token_value;
+  return !(typeof own === "string" && presentation.token_value === own);
+}
+
 export class PolarisVerifier {
   private issuerUrl?: string;
   private clientId?: string;
@@ -1457,35 +1480,48 @@ export class PolarisVerifier {
   }
 
   /** Decide accept / reject / provisional for a holder's presentation (a wallet
-   * presentation object, or a bare authenticity pack). */
+   * presentation object, or a bare authenticity pack). The verdict's `tokenValue` names the
+   * credential it decided on; read it from there, not from the presentation. */
   async verifyPresentation(presentation: any): Promise<Verdict> {
     // A `credential` key that is present decides, as it does in the Python SDK: an object that
     // names a credential and supplies none (`credential: null`) was read here as a bare pack,
     // so the same bytes were provisional in this SDK and rejected in the other. Without the
     // key, the object itself is the pack, as before.
     const named = presentation !== null && typeof presentation === "object" && "credential" in presentation;
+    // A stated format other than this one is refused (WIRE-SPEC section 6), as polaris-verify does;
+    // a wrapper that states none is still read, which polaris-verify refuses.
+    if (named && presentation.format !== undefined && presentation.format !== PRESENTATION_FORMAT) {
+      return { decision: "reject", authentic: false, issuerTrusted: null, currentlyAuthoritative: null,
+               reasons: ["not a " + PRESENTATION_FORMAT], tokenValue: null };
+    }
     const chosen = named ? presentation.credential : presentation;
     const cred: Pack = chosen !== null && typeof chosen === "object" ? chosen : {};
     const a = verifyAuthenticity(cred, this.anchors);
     const reasons: string[] = [];
+    if (namesAnotherCredential(presentation)) {
+      reasons.push("the presentation names another token_value than its credential");
+      return { decision: "reject", authentic: a.authentic, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons,
+               tokenValue: a.authentic ? cred.token_value as string : null };
+    }
     if (!a.authentic) {
       reasons.push(a.note ?? "not authentic");
-      return { decision: "reject", authentic: false, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons };
+      return { decision: "reject", authentic: false, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons, tokenValue: null };
     }
+    const tokenValue = cred.token_value as string;
     if (a.issuerTrusted === false) {
       reasons.push(a.note ?? "issuer not trusted");
-      return { decision: "reject", authentic: true, issuerTrusted: false, currentlyAuthoritative: null, reasons };
+      return { decision: "reject", authentic: true, issuerTrusted: false, currentlyAuthoritative: null, reasons, tokenValue };
     }
     if (!this.issuerUrl) {
       reasons.push("status not checked (offline) -- authenticity only, not a full accept");
-      return { decision: "provisional", authentic: true, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons };
+      return { decision: "provisional", authentic: true, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons, tokenValue };
     }
     let status: any;
     try {
       status = await this.onlineStatus(cred);
     } catch (e) {
       reasons.push("status check failed: " + (e as Error).message);
-      return { decision: "reject", authentic: true, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons };
+      return { decision: "reject", authentic: true, issuerTrusted: a.issuerTrusted, currentlyAuthoritative: null, reasons, tokenValue };
     }
     // Only the JSON boolean true. Boolean() read {} and "false" as true; the Python SDK
     // read "false" as true too, and {} as false (2026-10-01).
@@ -1498,6 +1534,7 @@ export class PolarisVerifier {
       currentlyAuthoritative: current,
       status: status.status ?? null,
       reasons: reasons.length ? reasons : undefined,
+      tokenValue,
     };
   }
 }
@@ -1528,7 +1565,8 @@ export class PolarisVerifier {
  *    epoch quietly turns the privacy feature into a lifelong one.
  *
  * So: key your ledger by (your scope, epoch), keep only the nullifiers, and
- * compare with this.
+ * compare with this. Keep a nullifier only from a proof that verified: this function
+ * compares two strings, and `verify_zk_against_root` in polaris-verify decides the proof.
  */
 export function nullifiersLink(a: unknown, b: unknown): boolean {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -1558,8 +1596,11 @@ const PAIRWISE_TAG = "polaris-pairwise/1";
  * The per-verifier handle to key your records by, instead of the token value.
  *
  * `SHA3-256("polaris-pairwise/1|" || holderPublicKeyHex || "|" || verifierScope)`.
- * Recompute it yourself from the holder binding you verified; never take the
- * holder's word for it.
+ * Compute it yourself from what you verified, under an issuer you trust; never take the
+ * holder's word for it. For a presentation you accepted that is the binding's holder key when
+ * `verifyHolder` says `proved`, else the credential's `token_value`; for a grant, the holder
+ * key once `grantPrincipalBound` is true. This function hashes what it is given and checks
+ * nothing.
  *
  * What it buys: your stored records cannot be matched against another verifier's.
  * That is the realistic threat, because stored values are what get pooled, sold,
@@ -1567,9 +1608,10 @@ const PAIRWISE_TAG = "polaris-pairwise/1";
  *
  * What it does not buy: a plain presentation still SHOWS you a stable token value,
  * issuer signature and holder key. Two verifiers who deliberately keep the raw
- * material can still correlate. Withholding it needs the zero-knowledge path, where
- * the scoped nullifier is the handle. The detached verifier's `verify_presentation`
- * reports which of the two applies, under `correlation`; do not assume the stronger.
+ * material can still correlate. Withholding it needs the zero-knowledge path without the
+ * credential, where the verified proof's scoped nullifier is the handle. The detached
+ * verifier's `verify_presentation` reports which of the two applies, under `correlation`; do
+ * not assume the stronger.
  *
  * Returns null on unusable input rather than the hash of an empty string, which
  * would collide every holder into one record.

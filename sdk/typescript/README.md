@@ -32,7 +32,11 @@ const v = new PolarisVerifier({
 });
 const verdict = await v.verifyPresentation(presentation);   // a wallet presentation, or a bare pack
 console.log(verdict.decision);                              // "accept" | "reject" | "provisional"
+console.log(verdict.tokenValue);                            // the credential the decision is about
 ```
+
+Read which credential was decided from `verdict.tokenValue`, not from the object that came in; it
+is `null` when no authentic credential was found.
 
 `verifyAuthenticity(pack, anchors?)` exposes the offline check directly.
 
@@ -118,7 +122,7 @@ has an entry whose key cannot be read, refuses too. The two fields say what the 
 issuer's key and of the voucher's, on an accept as well; a key it does not carry reads `unlisted` and
 is not refused. With no list both are `null`.
 
-The SDK passes every case of the conformance suite (341 cases, measured against the repository on 2026-12-23) and every case of the frozen
+The SDK passes every case of the conformance suite (344 cases, measured against the repository on 2026-12-24) and every case of the frozen
 version-1 set under `scripts/polaris-compat-suite.py --typescript-only`, which runs on every CI push.
 
 ## Running and building

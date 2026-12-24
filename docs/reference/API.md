@@ -587,6 +587,14 @@ reject. `token_id` (a sequential serial) is never accepted here for exactly that
 Per-relying-party rate limited; no who-verified-whom record is kept (such a log would be a
 surveillance store).
 
+**The pack as it was received is a valid body.** This route and the seven others that take
+`token_value` and `signature_hex` as possession (`/holder-key`, `/holder-binding`,
+`/verifiable-credential`, `/mdoc`, `/status-assertion`, `/sign/<agency_id>/holder`,
+`/auth/authorize`) read the `format` a body states: another major of
+`polaris-authenticity-pack` answers `400 unsupported_format_version` with the versions
+`supported`, and any other value answers `400 invalid_request`. A body that states none is read
+as version 1 (WIRE-SPEC 3.7 and 6). The answer is the same for a credential that does not exist.
+
 ### `GET /api/v1/epoch/<epoch_id>/leaves`
 
 P9.2. Publish an epoch's leaf set, signed, as `polaris-epoch-leaves/1`. This is what lets a

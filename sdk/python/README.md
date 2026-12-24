@@ -32,7 +32,11 @@ v = PolarisVerifier(
 )
 verdict = v.verify_presentation(presentation)        # a wallet presentation, or a bare pack
 print(verdict.decision)                              # "accept" | "reject" | "provisional"
+print(verdict.token_value)                           # the credential the decision is about
 ```
+
+Read which credential was decided from `verdict.token_value`, not from the object that came in; it
+is `None` when no authentic credential was found.
 
 Offline only (no `issuer_url`) yields a `provisional` verdict from authenticity
 alone. `verify_authenticity(pack, anchors)` exposes the offline check directly.
@@ -118,7 +122,7 @@ has an entry whose key cannot be read, refuses too. The two fields say what the 
 issuer's key and of the voucher's, on an accept as well; a key it does not carry reads `unlisted` and
 is not refused. With no list both are `None`.
 
-The SDK passes every case of the conformance suite (341 cases, measured against the repository on 2026-12-23) and every case of the frozen
+The SDK passes every case of the conformance suite (344 cases, measured against the repository on 2026-12-24) and every case of the frozen
 version-1 set under `scripts/polaris-compat-suite.py`, which runs on every CI push.
 
 ## Conformance

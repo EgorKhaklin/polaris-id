@@ -463,6 +463,9 @@ _NOTE_NO_WITNESS = ("no ML-DSA-65 verifier available: install liboqs-python with
 _NOTE_DEV_PLACEHOLDER = ("this run declared --dev-placeholder, so no real backend was "
                          "consulted: NOTHING here is authenticated")
 
+#: The one pack format this verifier implements (WIRE-SPEC 3.7).
+_PACK_FORMAT = "polaris-authenticity-pack/1"
+
 #: The fields an authenticity pack is made of. --verify-dir reads an object with none of them as
 #: no pack at all, rather than as a pack refused for being empty.
 _PACK_FIELDS = ("format", "token_value", "algorithm", "signature_hex", "public_key_hex")
@@ -487,11 +490,18 @@ def verify_pack(pack: dict, anchor_keys=None) -> dict:
     # out of the shipped command as a traceback on stderr, an EMPTY stdout and exit 1, a code
     # this module's own docstring does not define. A relying party parsing stdout gets
     # nothing; one branching on the exit code sees a state that is not in the table.
-    if not isinstance(tok, str):
-        verdict_note = ("token_value must be a string, got %s" % type(tok).__name__)
+    refusal = None
+    if pack.get("format", _PACK_FORMAT) != _PACK_FORMAT:
+        # WIRE-SPEC section 6: a format this verifier does not implement is refused, whatever the
+        # signature says, for the signature covers token_value alone. A pack that states no format
+        # is read as this one (3.7); a null is stated, and is not it.
+        refusal = "not a %s" % _PACK_FORMAT
+    elif not isinstance(tok, str):
+        refusal = "token_value must be a string, got %s" % type(tok).__name__
+    if refusal is not None:
         return {"algorithm": alg, "token_value": None, "signature_valid": False,
                 "witnesses": [], "authenticity": None, "issuer_trusted": None,
-                "trust_evaluated": anchor_keys is not None, "note": verdict_note}
+                "trust_evaluated": anchor_keys is not None, "note": refusal}
     verdict = {
         "algorithm": alg,
         "token_value": tok,
@@ -621,9 +631,10 @@ def verify_dir(dir_path) -> int:
         # Another signed artifact is not a pack, by the rule --pack applies (a trust list, an ID
         # token, a revocation feed in the conformance set). Judged as a pack it is refused for not
         # being one, and a vector of it expecting "invalid" would pass for that reason. The row
-        # names the flag that does check it, for whoever pointed this at the wrong directory.
+        # names the flag that does check it, for whoever pointed this at the wrong directory. A
+        # format no artifact here has is not skipped: a pack of another major is a pack refused.
         fmt = pack.get("format")
-        if isinstance(fmt, str) and fmt != "polaris-authenticity-pack/1":
+        if isinstance(fmt, str) and fmt in _OTHER_ARTIFACT_FORMATS:
             flag = _FLAG_FOR_FORMAT.get(fmt)
             print("%-34s SKIPPED (a %s, not an authenticity pack: %s)"
                   % (_echo(name), _echo(fmt), "check it with " + flag if flag else "no flag checks it, see the README"))
@@ -4554,10 +4565,12 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
 
     `SHA3-256("polaris-pairwise/1|" || holder_public_key_hex || "|" || verifier_scope)`.
 
-    The holder computes it and the verifier RECOMPUTES it from the holder binding it has
-    already verified, so it is not something the holder can choose. The same holder at the
-    same verifier gets the same handle, which is what makes an account work; at a different
-    verifier the value is unrecognisable.
+    The holder computes it and the verifier RECOMPUTES it from what it has already verified,
+    so it is not something the holder can choose. In a presentation that is the holder key when
+    the holder proof is `proved` (the issuer bound that key to the credential shown, and it signed
+    this verifier's nonce), else the credential's own `token_value`; in an agent grant it is the
+    bound holder key that signed the grant. The same value at the same verifier gives the same handle, which is what
+    makes an account work; at a different verifier the handle is unrecognizable.
 
     What this does and does not buy, stated exactly, because the difference matters:
 
@@ -4568,8 +4581,9 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
     It does NOT hide the raw credential from a verifier that is looking at it. A plain
     presentation carries the token value, the issuer's signature and the holder's public
     key, each stable across verifiers, so two verifiers who deliberately keep the raw
-    material can still correlate. Withholding the raw material needs the ZK path, where the
-    scoped nullifier (P9.3) is the handle and the verifier sees no stable value at all.
+    material can still correlate. Withholding the raw material needs the ZK path without the
+    credential, where the scoped nullifier (P9.3) is the handle, once verify_zk_against_root has
+    verified its proof, and the verifier sees no stable value at all.
     verify_presentation reports which of the two a given presentation gives, under
     `correlation`, rather than letting a caller assume the stronger one.
 
@@ -5652,6 +5666,10 @@ def verify_agent_grant(grant, binding=None, credential=None, now=None, requested
     The grant's `context_id` is signed by the holder; with `expected_context` (this service's
     context) it must name that context, reported as `context_matches`, or the grant is not
     usable here.
+
+    With `verifier_scope`, `pairwise_handle` is derived from the holder key that signed the grant,
+    and only when `principal_bound` is true. Use the handle, like every other name in a verdict,
+    only when `usable` is true.
     """
     v = {"grant_authentic": False, "fresh": None, "principal_bound": None,
          "credential_authentic": None, "issuer_trusted": None,
@@ -5729,7 +5747,9 @@ def verify_agent_grant(grant, binding=None, credential=None, now=None, requested
                 why = bv["note"] or "binding did not verify"
             v["note"] = "the grant's signing key is not one an issuer bound to a credential (%s)" % why
         if verifier_scope is not None:
-            v["pairwise_handle"] = pairwise_handle(bv["holder_public_key_hex"], verifier_scope)
+            # "Of the bound holder key" (conformance/SPEC.md): an unbound key names no principal here.
+            if v["principal_bound"]:
+                v["pairwise_handle"] = pairwise_handle(bv["holder_public_key_hex"], verifier_scope)
             v["correlation"] = "exposed"
 
     # Scope. An absent or empty action list grants NOTHING: a grant that named no actions
@@ -6055,19 +6075,45 @@ def _stable_cross_verifier_material(presentation, cred):
 #: when the presentation failed a check. The command line abstains on it and says what to pass.
 _NO_HOLDER_NONCE = "no expected_nonce was given, so the holder proof was not checked against a nonce this verifier issued"
 
+#: What verify_presentation says of the handle when a zero-knowledge proof, which it does not check,
+#: stands beside a credential, and when the proof's nullifier is all the presentation gives.
+_HANDLE_BESIDE_A_PROOF = ("the handle comes from the credential, or the holder key its issuer bound to it, and not from "
+                          "the zero-knowledge proof beside it, which is not checked here (verify_zk_against_root decides it)")
+_HANDLE_OF_A_PROOF_ALONE = ("the handle is the nullifier the zero-knowledge proof states, and the proof is not checked "
+                            "here (verify_zk_against_root decides it)")
+
+
+def wrapper_refusal(presentation):
+    """Why a presentation (a dict) is refused whatever its credential says, or None (WIRE-SPEC 3.18):
+    it states a format other than this one, or a token_value other than its credential's, and beside
+    no credential a token_value is another too. A wrapper that states no format is the caller's
+    question: verify_presentation refuses it, the relying-party script reads it."""
+    if "format" in presentation and presentation["format"] != _PRESENTATION_FORMAT:
+        return "not a %s" % _PRESENTATION_FORMAT
+    cred = presentation.get("credential")
+    own = cred.get("token_value") if isinstance(cred, dict) else None
+    if "token_value" in presentation and not (isinstance(own, str) and presentation["token_value"] == own):
+        return "the presentation names another token_value than its credential"
+    return None
+
 
 def verify_presentation(presentation, anchor_keys=None, now=None, max_window_seconds=None, expected_context=None,
                         expected_nonce=None, require_holder_proof=False, verifier_scope=None, signature_only=False):
     """Decide a presentation OFFLINE (P8.6): the credential's authenticity and issuer trust;
     the stapled status assertion's authenticity, freshness, ACTIVE status and BINDING to this
-    credential (same token, same issuer key); the context, if the verifier expected one; a
+    credential (same token, same issuer key); that a token_value the presentation states is its
+    credential's; the context, if the verifier expected one; a
     holder proof, when present, held to the nonce this verifier issued (`expected_nonce`: with
     none, it is not proved). usable_offline is the conjunction. With no `anchor_keys` issuer
     trust is not evaluated and nothing is usable, unless the caller asks for a genuine signature
-    alone (`signature_only=True`). The presentation code is reported present
-    or absent and never interpreted: a duress presentation is indistinguishable here by
-    design. A ZK proof is reported present; deciding it needs the epoch root and the polaris-zk
-    binary (verify_zk_against_root). Total on hostile input."""
+    alone (`signature_only=True`). With `verifier_scope`, `pairwise_handle` is derived from the holder
+    key when the holder proof is proved, so when the issuer's binding of that key is authentic and
+    about this credential, else from the credential's token_value; a presentation with no credential
+    has its proof's nullifier there, unchecked. Use the handle, like every other name in a verdict,
+    only when `usable_offline` is true. The presentation code is reported present or absent and
+    never interpreted: a duress presentation is indistinguishable here by design. A ZK proof is
+    reported present; deciding it needs the epoch root and the polaris-zk binary
+    (verify_zk_against_root). Total on hostile input."""
     v = {"credential_authentic": False, "issuer_trusted": None, "token_value": None,
          "status": {"present": False, "authentic": None, "fresh": None, "active": None, "bound": None},
          # P9.1: the holder key chain, issuer anchor -> binding -> holder key -> proof.
@@ -6087,12 +6133,14 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
     v["credential_authentic"] = bool(pv.get("signature_valid"))
     v["issuer_trusted"] = pv.get("issuer_trusted")
     v["token_value"] = cred.get("token_value")
+    names_another = wrapper_refusal(presentation)   # its format is settled, so this is its token_value
     v["presented_code_present"] = presentation.get("presented_code") is not None   # opaque; never interpreted
     v["zk_present"] = isinstance(presentation.get("zk_proof"), dict)
     if expected_context is not None:
         v["context_matches"] = _same_id(presentation.get("context_id"), expected_context)
-    H_binding_key = None
+    H_proved_key = None
     H_no_nonce = False
+    nullifier_alone = False
     sa = presentation.get("status_assertion")
     S = v["status"]
     if isinstance(sa, dict):
@@ -6115,7 +6163,6 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
         H["binding_authentic"] = bv["binding_authentic"]
         H["bound_to_credential"] = bv["bound_to_credential"]
         H["binding_fresh"] = bv["fresh"]
-        H_binding_key = bv["holder_public_key_hex"] if bv["binding_authentic"] else None
         pv2 = verify_holder_proof(proof, binding=binding if bv["binding_authentic"] else None,
                                   expected_nonce=expected_nonce, expected_context=expected_context, now=now)
         H["proof_authentic"] = pv2["proof_authentic"]
@@ -6128,6 +6175,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
                        and pv2["proof_authentic"] and pv2["fresh"]
                        and pv2["key_matches_binding"] and pv2["context_matches"] is not False)
         H["proved"] = chained and pv2["nonce_matches"] is True
+        if H["proved"]:   # so the binding is authentic and about this credential
+            H_proved_key = bv["holder_public_key_hex"]
         H_no_nonce = chained and pv2["nonce_matches"] is None
     # P9.4: the handle this verifier should key its records by, and an honest word for the
     # correlation the presentation actually permits.
@@ -6142,38 +6191,28 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
         # token value, issuer key and signature. Two colluding verifiers link on any of the
         # three in one comparison, and both of their verifiers had told them the correlation
         # was bounded. Mechanism existence is not the property.
-        exposed_by = _stable_cross_verifier_material(presentation, cred)
-        if zk_nullifier and not exposed_by:
-            # The strong form, and now it is earned: the verifier holds a value derived under
-            # its own scope from a secret it never sees, and the presentation showed it no
-            # stable credential.
+        exposed_by = _stable_cross_verifier_material(presentation, cred) or names_another
+        # The strong form, and now it is earned: the verifier holds a value derived under its own
+        # scope from a secret it never sees, and the presentation showed it no stable credential.
+        v["correlation"] = "bounded" if zk_nullifier and not exposed_by else "exposed"
+        nullifier_alone = bool(zk_nullifier) and not isinstance(presentation.get("credential"), dict)
+        if nullifier_alone:
+            # All there is to key by. The proof is not checked here, and the note says so.
             v["pairwise_handle"] = zk_nullifier
-            v["correlation"] = "bounded"
-        elif zk_nullifier:
-            # A nullifier that arrived alongside the material it exists to withhold. The
-            # handle is still the right thing to key records by; the correlation is not
-            # bounded, and saying so is the whole job of this field.
-            v["pairwise_handle"] = zk_nullifier
-            v["correlation"] = "exposed"
-            if not v["note"]:
-                v["note"] = ("this presentation carries a scoped nullifier AND %s, so a "
-                             "second verifier holding the same transcript can correlate on "
-                             "it: the nullifier bounds what is STORED, not what was SHOWN"
-                             % exposed_by)
         else:
-            # The weaker, honest form. Keying records on this handle still stops two verifiers
-            # matching people by comparing STORED records, which is the realistic threat. It
-            # does not stop two verifiers who keep the raw presentation from correlating on
-            # the token value, the issuer signature or the holder key, each of which this
-            # presentation showed them.
-            v["pairwise_handle"] = pairwise_handle(
-                (H_binding_key if H["present"] else None) or v["token_value"], verifier_scope)
-            v["correlation"] = "exposed"
+            # From what was checked here, never from a proof that was not. Keying records on this
+            # handle stops two verifiers matching people by comparing STORED records, which is the
+            # realistic threat. It does not stop two verifiers who keep the raw presentation from
+            # correlating on the token value, the issuer signature or the holder key, each of which
+            # this presentation showed them.
+            v["pairwise_handle"] = pairwise_handle(H_proved_key or v["token_value"], verifier_scope)
+            if v["zk_present"]:
+                v["note"] = _HANDLE_BESIDE_A_PROOF
     # Trusted means the issuer's key is among the anchors. `is not False` read "no anchors given" as
     # trusted before this change, so a credential and status assertion a stranger signed were usable;
     # a caller who wants a genuine signature alone now says so.
     trusted = v["issuer_trusted"] is True or (signature_only and v["issuer_trusted"] is None)
-    v["usable_offline"] = bool(v["credential_authentic"] and trusted
+    v["usable_offline"] = bool(v["credential_authentic"] and trusted and not names_another
                                and S["present"] and S["authentic"] and S["fresh"] and S["active"] and S["bound"]
                                and v["context_matches"] is not False
                                and (H["proved"] if H["present"] else True)
@@ -6182,6 +6221,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
         why = []
         if not v["credential_authentic"]:
             why.append("credential not authentic")
+        if names_another:
+            why.append(names_another)
         if v["issuer_trusted"] is False:
             why.append("issuer not trusted")
         elif not trusted and anchor_keys is None:
@@ -6196,6 +6237,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
             why.append(_NO_HOLDER_NONCE if H_no_nonce else "the holder proof does not chain to an issuer-signed binding")
         elif require_holder_proof and not H["present"]:
             why.append("no holder proof (this verifier requires possession of the holder key, not only the file)")
+        if nullifier_alone:
+            why.append(_HANDLE_OF_A_PROOF_ALONE)
         v["note"] = "; ".join(why)
     return v
 
@@ -6338,6 +6381,15 @@ _FLAG_FOR_FORMAT = {
     _TRUST_LIST_FORMAT: "--trust-list beside --zk-proof",
     _STATUS_ASSERTION_FORMAT: "--status-assertion beside --pack",
     _PRESENTATION_FORMAT: "--presentation",
+}
+#: Every other artifact this verifier implements. A file stating one of these formats is no pack,
+#: and the row or message says where it is checked. Any other `format` (another major of the pack's,
+#: an empty text, a name nothing here has) is a pack this verifier refuses, with verify_pack's note.
+_OTHER_ARTIFACT_FORMATS = frozenset(_FLAG_FOR_FORMAT) | {
+    _ATTESTATION_FORMAT, _REVOCATION_FEED_FORMAT, _STATUS_BUNDLE_FORMAT, _EXCHANGE_RECEIPT_FORMAT,
+    _EXCHANGE_MINT_FORMAT, _EXCHANGE_REQUEST_FORMAT, _TIMESTAMP_FORMAT, _REGISTRY_FORMAT,
+    _SIGNED_DOCUMENT_FORMAT, _ID_TOKEN_FORMAT, _STH_FORMAT, _COSIGNATURE_FORMAT, _PUBLICATION_FORMAT,
+    _CHAIN_CHECKPOINT_FORMAT, _CHAIN_ANCHOR_FORMAT, _QR_FORMAT, _EPOCH_LEAVES_FORMAT, _HOLDER_PROOF_FORMAT,
 }
 
 
@@ -6693,8 +6745,9 @@ def main(argv=None):
     # Another signed artifact handed to --pack was reported as a signature that did not verify. It
     # is not a pack, which the README's exit 2 names; the library verifies it (2026-10-01). The
     # --json verdict carries the refusal in the keys a pack verdict and a stapled one are read by.
+    # A format no artifact here has goes on to verify_pack, which refuses it as the library does.
     fmt = pack.get("format") if isinstance(pack, dict) else None
-    if isinstance(fmt, str) and fmt != "polaris-authenticity-pack/1":
+    if isinstance(fmt, str) and fmt in _OTHER_ARTIFACT_FORMATS:
         note = ("not an authenticity pack: this is a %s. From the command line polaris-verify decides "
                 "packs, presentations and QR frames, agent grants and zero-knowledge proofs; the "
                 "library verifies every artifact (see the README)." % fmt)
