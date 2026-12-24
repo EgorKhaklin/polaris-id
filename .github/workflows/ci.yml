@@ -4183,6 +4183,15 @@ jobs:
       # true as polaris-verify and the operator scripts move under it.
       - name: Two authorities and a checker (lab/federation), one credential accepted and six refused
         run: python -m unittest lab/federation/two-authorities/test_two_authorities.py
+      # lab/card/without-a-phone: the walk with an emulated card, and the walk again with each refusal
+      # taken out. One test runs it whole, the reader in a network namespace of its own, which Ubuntu
+      # keeps from ordinary users until the sysctl; with POLARIS_REQUIRE_NO_NETWORK it cannot skip.
+      - name: A card, no phone, no connection (lab/card/without-a-phone), two answers yes and eight no
+        env:
+          POLARIS_REQUIRE_NO_NETWORK: '1'
+        run: |
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          python -m unittest lab/card/without-a-phone/test_without_a_phone.py
       # lab/interop/eudi-dev/capture: one presentation the eudi-dev wallet built, kept as files
       # with the clock frozen at the capture. Verified offline against this package, with a
       # flipped byte in each signature refused.

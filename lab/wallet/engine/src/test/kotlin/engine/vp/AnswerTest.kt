@@ -126,6 +126,39 @@ class AnswerTest {
         assertEquals(obj("error" to "access_denied"), Json.parseToJsonElement(stateless.opened()))
     }
 
+    // M-unmet-word, M-unmet-stateless: the posts after a no and for a credential that is not held are alike in method,
+    // address, headers, length, encryption header and content. When each is sent is not compared.
+    @Test
+    fun anUnmetQueryReadsLikeADenial() {
+        for ((w, type, other) in listOf(
+            Triple(W.W1, "vct_values", arr("urn:example:none")), Triple(W.W2, "doctype_value", json("org.example.none")),
+        )) {
+            val denied = Run(Exchange(Templates.eudi(w))).apply { op("deny") }
+            val unmet = Run(Exchange(Templates.eudi(w)).apply { set("dcql_query/credentials/0/meta/$type", other) })
+            assertEquals("dq_not_met", unmet.refusal)
+            unmet.op("dismiss")
+            assertEquals(denied.opened(), unmet.opened())
+            val (one, two) = listOf(denied, unmet).map { run ->
+                val post = run.posts.single()
+                listOf(post.method, post.url, post.headers, post.body.size, jweHeader(run.jwe) - "epk")
+            }
+            assertEquals(one, two)
+        }
+    }
+
+    // M-host-gate: the holder sees where the answer would have gone, and nothing goes there.
+    @Test
+    fun aHostOutsideTheCertificateIsSentNothing() {
+        val run = Run(Exchange(Templates.eudi(W.W1)).apply {
+            set("response_uri", "https://other.test.example/post")
+            policy = Policy(responseHostRule = true)
+        })
+        assertEquals("ru_host", run.refusal)
+        assertEquals(json("other.test.example"), run.events.single().at("view/response_host"))
+        run.op("dismiss")
+        assertEquals(emptyList(), run.posts)
+    }
+
     // M-dismiss-early: the error leaves with the refusal. M-dismiss-twice, M-refusal-other-op.
     @Test
     fun aRefusalWaitsToBeDismissed() {

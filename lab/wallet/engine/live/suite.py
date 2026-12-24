@@ -11,12 +11,12 @@ way out, and the suite is behind the front like any other verifier.
 MODULES says for every module of the plan what the holder is shown or why the engine refuses, what the
 front sees and what the suite's result is. The plan the suite makes has to have exactly these modules. The
 holder says yes only to a view with the claims a module asks for, each with its value, and nothing beside
-them. Where nothing may leave, the front's record shows that nothing did, and the suite, which waits for a
+them. Where no answer may leave, the front's record shows that none did, and the suite, which waits for a
 picture of the refusal, gets one of what the engine printed. A person has to look at those: REVIEW.
 
 Before the plan, its first module is run with two changed copies of the engine (copies.py). The suite has to
 pass lv-copy and to fail lv-nonce in the check that reads the nonce, or its other results say nothing and the
-run ends. Every row also names the suite's own checks that are not content: none, but for one warning.
+run ends. Every row also names the suite's own checks that are not content: none.
 
 The rows that show the run itself can be trusted come first, unless modules are named (rows.py).
 
@@ -119,8 +119,8 @@ def modules(w2, claims):
     def yes(name, shown, asks=FETCH, back=back):
         return name, shown, asks + SENT + back, "PASSED", []
 
-    def told(name, code, result="PASSED", *checks):
-        return "negative-test-" + name, code, FETCH + SENT, result, [*checks]
+    def told(name, code):
+        return "negative-test-" + name, code, FETCH + SENT, "PASSED", []
 
     def silent(name, code, asks=FETCH):
         return "negative-test-" + name, code, asks, "REVIEW", []
@@ -140,8 +140,7 @@ def modules(w2, claims):
             yes("pid-claims-path-object-member", {("place_of_birth", "locality"): ["Berlin"]})]),
         told("redirect-uri-with-direct-post", "ru_redirect_uri"),
         told("unknown-transaction-data-type", "td_present"),
-        # The engine answers access_denied here. The suite warns about any word but invalid_request.
-        told("missing-nonce", "ns_nonce", "WARNING", "warning EnsureInvalidRequestError"),
+        told("missing-nonce", "ns_nonce"),
         told("required-non-matching-credential", "dq_not_met"),
         told("claim-not-in-credential", "dq_not_met"),
         silent("invalid-client-id-prefix", "url_prefix", []),

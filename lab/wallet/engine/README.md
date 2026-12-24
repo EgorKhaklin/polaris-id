@@ -68,6 +68,10 @@ for one `dismiss`. The policies are `clause-error`, `quiet-error`, `haip-default
   and what it covers. Any difference ends the session, and nothing is sent.
 - **Encrypted to one key.** The engine takes the first P-256 key for ECDH-ES in the request's `jwks`, one marked
   `"use": "enc"` before one that is not, and A256GCM before A128GCM. A private key anywhere in the list refuses the request.
+- **Which error leaves.** A clause's own word leaves only where a clause calls the request itself wrong: `invalid_request`
+  or `invalid_transaction_data` (OpenID4VP 1.0 section 8.5, which builds on RFC 6749). Such a fault is found before the
+  store is read, so the word cannot depend on what the holder has. A query that nothing held answers and a `deny` send
+  the same `access_denied`, and so does every other refusal that may be answered.
 - **Sent once.** The reply must be a 200 with a JSON object. A `redirect_uri` in it must be https; it comes out as the
   event `redirect`, and the engine does not follow it. An error carries its code and the request's `state` alone.
 - **What a verifier can make it read is bounded.** The limits are in `Bounds`
@@ -78,7 +82,7 @@ for one `dismiss`. The policies are `clause-error`, `quiet-error`, `haip-default
 | Component | Behavior | JVM tests |
 |---|---|---:|
 | `LaunchUrl`, `AddressRule` | Check the launch query, the `x509_hash` prefix and the request URI, and select GET or POST (OpenID4VP 1.0 section 5, HAIP 1.0 section 5) | 44 |
-| `RequestGate` | Fetches the Request Object and checks its type, certificate chain, signature, client, times, address, nonce, state and encryption key, in order. Each row changes one thing in a good request and expects one refusal, or none | 352 |
+| `RequestGate` | Fetches the Request Object and checks its type, certificate chain, signature, client, times, address, nonce, state and encryption key, in order. Each row changes one thing in a good request and expects one refusal, or none | 372 |
 | `X509Trust` | Checks the `x5c` chain against the anchors with the JDK's PKIX validator, and the leaf's hash | 37 |
 | `ResponseKey` | Picks the key and the content encryption the response will use | 52 |
 | `Dcql`, `ClaimsPath` | Parse the query within its limits, select the claims, and match type, values, authority and algorithms (OpenID4VP 1.0 sections 6 and 7) | 44 and 16 |
@@ -86,7 +90,7 @@ for one `dismiss`. The policies are `clause-error`, `quiet-error`, `haip-default
 | `Grants` | Turns one view into one grant, by its digest and within its time, or into one denial | 12 |
 | `Custody`, `Assembler` | Hold the keys, sign only what a grant covers, and build the answer from the issuer's bytes | 91 |
 | `Inspector` | Reads the finished answer and the encrypted message back, and refuses either if it differs from what was agreed | 138 |
-| `Responder` | Encrypts the answer, posts it once and reads the reply once. Its tests run whole sessions from the grant to the reply | 13 |
+| `Responder` | Encrypts the answer, posts it once and reads the reply once. Its tests run whole sessions from the grant to the reply | 15 |
 | `Session`, `Provision` | Read the ops strictly and accept a credential only for a key the engine made | 12, and 4 against the engine as a process |
 | `Transport`, `HttpsTransport` | Write the fetch and the response form byte for byte, and perform them over TLS | 5 and 15 |
 | `StrictJson` | Checks RFC 8259 syntax, Unicode, duplicate names after unescaping, UTF-8 size and nesting | 6 |
@@ -101,12 +105,12 @@ at commit `62da7473b2642de75547ae3b3bfa4c593975eb5c`, unchanged, under [its lice
 
 ## What checks it
 
-The JVM suite has 903 tests in 27 classes.
+The JVM suite has 925 tests in 27 classes.
 
 | Where | What |
 |---|---|
 | `src/test/kotlin/engine/` | 26 tests in 7 classes cover round trips, label refusals, a retired key, three outside vectors (RFC 7515 A.3, RFC 9052 C.2.1, RFC 9964's ML-DSA-65 COSE example), the pinned versions, the refusal under Bouncy Castle 1.86 and its twin under 1.85, the profiles, a source scan and a `javap` scan for library functions that are not used, source scans for file writes, for connections outside `HttpsTransport`, for a rule on addresses other than its own, for keys outside two files and for the packages the engine uses of its library, the format interface's types read by reflection and nothing at rest |
-| [`src/test/kotlin/engine/vp/`](src/test/kotlin/engine/vp/) | 877 tests in 20 classes cover the components above, including the handover and SessionTranscript bytes from the example in OpenID4VP 1.0 Appendix B.2.6.1. The verifiers in the engine's library read what the engine builds |
+| [`src/test/kotlin/engine/vp/`](src/test/kotlin/engine/vp/) | 899 tests in 20 classes cover the components above, including the handover and SessionTranscript bytes from the example in OpenID4VP 1.0 Appendix B.2.6.1. The verifiers in the engine's library read what the engine builds |
 | `witness/test_round_trip.py` | `polaris-oid4vp`, the verifier package in this tree, makes a request, the engine answers it, and the verifier accepts the answer, once for each format. The test opens the answer itself, with `cryptography` and the package's CBOR reader: every claim and element about the person that it reads there is one the view showed, with the same value, and none is missing. The issuer's header and the mdoc's security object are held to the view by the JVM tests. The same answer is refused where another request asked. Both programs are this repository's, so this shows that they agree |
 | `witness/verify_engine.py` | Every signature the engine emits, verified by code that shares none with the engine's library: ES256 with `cryptography`; ML-DSA-65 with liboqs and with `cryptography` (OpenSSL), which must agree. Each output changed five ways is refused for its stated reason by every witness. Every case carries its twin: a change undone on the changed bytes gives back the genuine output byte for byte and is accepted, and the genuine output's twin, a signature byte flipped, is refused. Counts written by hand: 72 verdicts, 20 twin identities |
 | `witness/test_end_to_end.py` | Import, select, consent, sign, seal, independent open and verify, across four wallet profiles, six key plans and both CWT kinds: 48 parameters, each an expected failure that may fail only for a stage not yet built. The four under ES256 alone for the two profiles above run through that verifier and stop at the CWT; the other 44 stop at import. A separate test in the file signs through the engine: ML-DSA-65 outputs presented to the HAIP profile are refused by name, and ES256 outputs are read |

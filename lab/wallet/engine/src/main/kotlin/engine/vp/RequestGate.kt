@@ -101,7 +101,7 @@ class RequestGate(
         return try {
             judge(claims, leaf, now)
         } catch (e: Refused) {
-            throw Stopped(e, Stage.STORE_READ, answer(e.code, claims), Verifier(leaf, responseHost(claims)))
+            throw Stopped(e, Stage.STORE_READ, answer(e.code, claims, leaf), Verifier(leaf, responseHost(claims)))
         }
     }
 
@@ -202,30 +202,32 @@ class RequestGate(
         if ("request" in claims || "request_uri" in claims) {
             throw Refused("ro_nested_request", "the Request Object carries request or request_uri")
         }
-        if (claims["response_type"].text() != "vp_token") throw Refused("rt_response_type", "response_type is not vp_token")
+        val responseType = claims["response_type"].text() ?: throw Refused("rt_missing", "response_type is absent or not a string")
+        if (responseType != "vp_token") throw Refused("rt_response_type", "response_type is not vp_token")
         checkMode(claims)
         val responseUri = responseUri(claims)
-        if (policy.responseHostRule && responseHost(claims) !in Consent.dnsNames(leaf)) {
-            throw Refused("ru_host", "response_uri's host is not a name in the verifier's certificate")
-        }
+        checkHost(claims, leaf)
         if ("redirect_uri" in claims) throw Refused("ru_redirect_uri", "redirect_uri is present beside response_uri")
         val nonce = claims["nonce"].text()
-        if (nonce == null || !isOpaque(nonce, Bounds.NONCE_CHARS)) {
-            throw Refused("ns_nonce", "nonce is absent, empty, too long or outside the URL-safe characters")
+        if (nonce == null || !opaque.matches(nonce)) {
+            throw Refused("ns_nonce", "nonce is absent, empty or outside the URL-safe characters")
         }
         val state = claims["state"]?.let {
-            it.text()?.takeIf { text -> isOpaque(text, Bounds.STATE_CHARS) }
-                ?: throw Refused("ns_state", "state is empty, too long or outside the URL-safe characters")
+            it.text()?.takeIf(opaque::matches) ?: throw Refused("ns_state", "state is empty or outside the URL-safe characters")
+        }
+        if (nonce.length > Bounds.NONCE_CHARS || state.orEmpty().length > Bounds.STATE_CHARS) {
+            throw Refused("ns_bound", "nonce or state is over this wallet's limit")
         }
         if (state == null && Dcql.asksForUnbound(claims["dcql_query"])) {
             throw Refused("ns_state_required", "a credential is asked for without holder binding and state is absent")
         }
         if ("transaction_data" in claims) throw Refused("td_present", "transaction_data is not supported")
-        if ("presentation_definition" in claims) {
-            throw Refused("dq_presentation_definition", "presentation_definition is not supported")
+        val dcql = claims["dcql_query"]
+        if ("scope" in claims) {
+            if (dcql == null) throw Refused("dq_scope", "the query is named by scope, and this wallet knows no scope")
+            throw Refused("dq_and_scope", "scope is present beside dcql_query")
         }
-        val dcql = claims["dcql_query"] ?: throw Refused("dq_missing", "dcql_query is absent")
-        if ("scope" in claims) throw Refused("dq_and_scope", "scope is present beside dcql_query")
+        if (dcql == null) throw Refused("dq_missing", "dcql_query is absent")
         val query = Dcql.parse(dcql)
         val key = responseKey(claims)
         val formats = metadata(claims)["vp_formats_supported"] as? JsonObject
@@ -253,7 +255,7 @@ class RequestGate(
         }
     }
 
-    // The next three also decide, after any later or earlier failure, whether an error may leave.
+    // The next four also decide, after any later or earlier failure, whether an error may leave.
 
     private fun checkMode(claims: JsonObject) {
         if (claims["response_mode"].text() != "direct_post.jwt") {
@@ -271,6 +273,12 @@ class RequestGate(
         }
     }
 
+    private fun checkHost(claims: JsonObject, leaf: X509Certificate) {
+        if (policy.responseHostRule && responseHost(claims) !in Consent.dnsNames(leaf)) {
+            throw Refused("ru_host", "response_uri's host is not a name in the verifier's certificate")
+        }
+    }
+
     private fun responseKey(claims: JsonObject) = ResponseKey.choose(metadata(claims), policy)
 
     private fun metadata(claims: JsonObject) = claims["client_metadata"] as? JsonObject ?: JsonObject(emptyMap())
@@ -283,24 +291,37 @@ class RequestGate(
 
     /**
      * What may leave after a refusal of an authenticated request: one error, if the mode is ours,
-     * the address passed its checks and there is a key to seal it under. The checks run here
-     * whether or not the refusal came before them.
+     * the address and its host passed their checks and there is a key to seal it under. The checks
+     * run here whether or not the refusal came before them.
      */
-    private fun answer(code: String, claims: JsonObject): Answer? = try {
+    private fun answer(code: String, claims: JsonObject, leaf: X509Certificate): Answer? = try {
         checkMode(claims)
-        Answer(errorCode(code), claims["state"].text()?.takeIf { isOpaque(it, Bounds.STATE_CHARS) }, responseUri(claims), responseKey(claims))
+        checkHost(claims, leaf)
+        val state = claims["state"].text()?.takeIf { it.length <= Bounds.STATE_CHARS && opaque.matches(it) }
+        Answer(errorCode(code), state, responseUri(claims), responseKey(claims))
     } catch (_: Refused) {
         null
     }
 
-    /** A refusal of [request] at the consent stage, with the error it may be answered with. */
+    /** A refusal of [request] at the consent stage. The store was read, so the word is the one a denial sends. */
     fun atConsent(refused: Refused, request: VerifiedRequest) = Stopped(
-        refused, Stage.CONSENT, Answer(errorCode(refused.code), request.state, request.responseUri, request.responseKey),
+        refused, Stage.CONSENT, Answer("access_denied", request.state, request.responseUri, request.responseKey),
         Verifier(request.leaf, URI(request.responseUri).host),
     )
 
+    /**
+     * The word for a refusal before the store is read. A clause's own word leaves only where a clause
+     * calls the request itself wrong: OpenID4VP 1.0 section 8.5, and RFC 6749 section 4.1.2.1, which it
+     * builds on. This wallet's limits, clock and options are no fault of the request, and a code
+     * that is not listed is access_denied.
+     *
+     * Not for the Digital Credentials API. There a platform may start only a wallet that can answer, so
+     * any error, whatever its word, can tell that the holder has the credential (section 15.9.2).
+     */
     private fun errorCode(code: String) = when (code.takeIf { policy.clauseErrors }) {
-        "ru_redirect_uri" -> "invalid_request"
+        "ru_redirect_uri", "rt_missing", "ns_nonce", "ns_state", "ns_state_required", "dq_missing",
+        "dq_credentials", "dq_id", "dq_set", "dq_meta", "dq_path", "dq_claim_id", "dq_claim_sets", "dq_values",
+        -> "invalid_request"
         "td_present" -> "invalid_transaction_data"
         else -> "access_denied"
     }
@@ -332,7 +353,6 @@ class RequestGate(
         null
     }
 
+    /** What nonce and state may be made of (OpenID4VP 1.0 section 5.2). */
     private val opaque = Regex("[A-Za-z0-9._~-]+")
-
-    private fun isOpaque(value: String, limit: Int) = value.length <= limit && opaque.matches(value)
 }
