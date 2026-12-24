@@ -7466,8 +7466,8 @@ class DuressCodeTests(PolarisTestCase):
 
         POLARIS_DURESS_SYNC=1 forces the recording onto the request thread so
         this assertion is deterministic; by default it runs on a background
-        thread to keep the response latency independent of the match outcome
-        (anti-timing-side-channel, covered by the async test below)."""
+        thread, so the answer does not wait for the write (covered by the async
+        test below)."""
         import os as _os
         prev = _os.environ.get('POLARIS_DURESS_SYNC')
         _os.environ['POLARIS_DURESS_SYNC'] = '1'
@@ -7508,30 +7508,49 @@ class DuressCodeTests(PolarisTestCase):
         means a change that makes them differ fails here rather than in a room where
         somebody is being coerced.
 
-        Ids and nonces are masked before comparison: they differ between any two
-        requests and carry nothing about the duress path.
+        Two verifications that are made, one with a wrong code and one with the right one: the
+        answer to the form, and the log it leads to, cut to its newest row so that the two pages
+        can be compared line by line. Numbers and nonces are masked, since they differ between
+        any two requests.
         """
-        import re as _re
+        import os as _os
+        prev = _os.environ.get('POLARIS_DURESS_SYNC')
+        _os.environ['POLARIS_DURESS_SYNC'] = '1'
+        self.addCleanup(lambda: (_os.environ.__setitem__('POLARIS_DURESS_SYNC', prev)
+                                 if prev is not None
+                                 else _os.environ.pop('POLARIS_DURESS_SYNC', None)))
+
+        def signals():
+            return _sql("SELECT count(*) AS n FROM DuressEvent")[0]['n']
+
+        def lines(response):
+            page = re.sub(r'nonce="[^"]*"|[0-9a-f]{8,}|[0-9]+', '#', response.get_data(as_text=True))
+            return [line.strip() for line in page.splitlines()]
 
         def post(code):
-            return self._post('/verifications/new', data={
+            before = signals()
+            answer = self._post('/verifications/new', data={
                 'token_id': '2', 'requesting_agency_id': '5', 'context_id': '1',
-                'disclosure_level': 'ZERO_KNOWLEDGE', 'outcome': 'AUTHORIZED',
-                'duress_code': code})
+                'disclosure_level': 'SELECTIVE', 'outcome': 'SUCCESS', 'duress_code': code})
+            page = self.client.get(answer.headers['Location'] + '?page_size=1')
+            self.assertHTML(page, 'Verification event', 'is recorded')
+            return answer, page, signals() - before
 
-        plain = post('0000')            # not the duress code
-        duress = post('911911')         # the seeded duress code
-        self.assertEqual(plain.status_code, duress.status_code)
-        self.assertEqual(len(plain.get_data()), len(duress.get_data()),
-                         "a length difference is readable through TLS and over a shoulder")
-        mask = lambda r: _re.sub(r'[0-9a-f]{8,}', 'X', r.get_data(as_text=True))
-        self.assertEqual(mask(plain), mask(duress),
-                         "the page differs between a duress entry and an ordinary one")
+        plain, plain_page, plain_signals = post('000000')                   # not the duress code
+        duress, duress_page, duress_signals = post(self.DEMO_DURESS_CODE)   # the seeded one
+        self.assertEqual((plain_signals, duress_signals), (0, 1),
+                         'control: only the second one carried the code')
+        self.assertEqual((plain.status_code, plain.headers['Location'], plain.get_data()),
+                         (duress.status_code, duress.headers['Location'], duress.get_data()),
+                         "the answer differs between a duress entry and an ordinary one")
         self.assertEqual(sorted(plain.headers.keys()), sorted(duress.headers.keys()))
+        self.assertEqual(plain_page.status_code, duress_page.status_code)
+        self.assertEqual(lines(plain_page), lines(duress_page),
+                         "the page differs between a duress entry and an ordinary one")
 
     def test_duress_recording_is_async_by_default_and_durable(self):
         """By default (no POLARIS_DURESS_SYNC) the DuressEvent is written on a
-        background thread so the response time does not reveal a duress match.
+        background thread, so the answer does not wait for the write.
         The write must still land (durability): poll briefly for it."""
         import os as _os, time as _time
         _os.environ.pop('POLARIS_DURESS_SYNC', None)  # ensure async default
@@ -7607,6 +7626,100 @@ class DuressCodeTests(PolarisTestCase):
             cur.execute("SELECT count(*) AS n FROM DuressEvent")
             self.assertEqual(cur.fetchone()['n'], duress_before,
                 'Wrong duress code must NOT write a DuressEvent row')
+
+    def test_a_code_on_a_form_the_server_refuses_is_recorded(self):
+        """The holder types the code once. A SUCCESS refused for the trust, the use or the date of
+        the credential still records the signal, once, and answers as it does for a wrong code."""
+        import os as _os
+        prev = _os.environ.get('POLARIS_DURESS_SYNC')
+        _os.environ['POLARIS_DURESS_SYNC'] = '1'
+        self.addCleanup(lambda: (_os.environ.__setitem__('POLARIS_DURESS_SYNC', prev)
+                                 if prev is not None
+                                 else _os.environ.pop('POLARIS_DURESS_SYNC', None)))
+
+        def counts():
+            with self._db() as conn, conn.cursor() as cur:
+                cur.execute("SELECT (SELECT count(*) FROM DuressEvent) AS signals, "
+                            "(SELECT count(*) FROM VerificationEvent) AS verifications")
+                row = cur.fetchone()
+            return row['signals'], row['verifications']
+
+        def post(verifier, context, code):
+            before = counts()
+            r = self._post('/verifications/new', data={
+                'token_id': '2', 'requesting_agency_id': verifier, 'context_id': context,
+                'outcome': 'SUCCESS', 'disclosure_level': 'SELECTIVE', 'duress_code': code})
+            with self.client.session_transaction() as sess:
+                said = sess.pop('_flashes', [])
+            after = counts()
+            seen = (r.status_code, r.headers.get('Location'), said, r.get_data(), sorted(r.headers.keys()))
+            return seen, (after[0] - before[0], after[1] - before[1])
+
+        with self._db() as conn, conn.cursor() as cur:
+            cur.execute("SELECT expiration_date FROM IdentityToken WHERE token_id = 2")
+            ends = cur.fetchone()['expiration_date']
+        self.addCleanup(_owner_write, "UPDATE IdentityToken SET expiration_date = %s "
+                                      "WHERE token_id = 2", (ends,))
+
+        # The credential was issued by authority 3 and is permitted in 1, 2, 3 and 7. Authority 5
+        # trusts its issuer in 1 and not in 2; authority 3 is the issuer, and 4 is no permitted use.
+        for refused_for, verifier, context, words in (
+                ('the trust', '5', '2', 'holds no active attestation'),
+                ('the use', '3', '4', 'is not permitted in this context'),
+                ('the date', '5', '1', 'is past its expiration date')):
+            with self.subTest(refused_for=refused_for):
+                if refused_for == 'the date':
+                    _owner_write("UPDATE IdentityToken SET expiration_date = polaris_utc_date() - 1 "
+                                 "WHERE token_id = 2")
+                wrong, wrote_for_wrong = post(verifier, context, '000000')
+                right, wrote_for_right = post(verifier, context, self.DEMO_DURESS_CODE)
+                self.assertIn(words, ' '.join(text for _kind, text in right[2]))
+                self.assertEqual(wrote_for_wrong, (0, 0), 'a wrong code records nothing')
+                self.assertEqual(wrote_for_right, (1, 0),
+                                 'the code records one signal, and the refused form no verification')
+                self.assertEqual(right, wrong, 'the answer says which code was typed')
+
+    def test_a_code_typed_as_an_authority_that_is_not_the_operators_is_not_read(self):
+        """An operator bound to one authority cannot raise a signal in the name of another."""
+        import os as _os
+        prev = _os.environ.get('POLARIS_DURESS_SYNC')
+        _os.environ['POLARIS_DURESS_SYNC'] = '1'
+        self.addCleanup(lambda: (_os.environ.__setitem__('POLARIS_DURESS_SYNC', prev)
+                                 if prev is not None
+                                 else _os.environ.pop('POLARIS_DURESS_SYNC', None)))
+        wrote = []
+        for bound_to in (1, 5):
+            with self.client.session_transaction() as sess:
+                sess['operator_agency_id'] = bound_to
+                _bind_account(sess, bound_to)
+            before = _sql("SELECT count(*) AS n FROM DuressEvent")[0]['n']
+            r = self._post('/verifications/new', data={
+                'token_id': '2', 'requesting_agency_id': '5', 'context_id': '1', 'outcome': 'SUCCESS',
+                'disclosure_level': 'SELECTIVE', 'duress_code': self.DEMO_DURESS_CODE})
+            wrote.append((r.status_code, _sql("SELECT count(*) AS n FROM DuressEvent")[0]['n'] - before))
+        with self.client.session_transaction() as sess:
+            sess.pop('operator_agency_id', None)
+            _bind_account(sess, None)
+        self.assertEqual(wrote, [(403, 0), (302, 1)], 'refused and unread; control: its own authority')
+
+    def test_the_recording_route_tells_an_operator_nothing_about_a_holder(self):
+        """POST /api/duress/record answers differently for a holder who enrolled a code and one who
+        did not, so it is the admin's. An operator gets one answer for both, and for a use that
+        does not exist."""
+        def ask(token_id, context_id=1):
+            csrf = self._csrf_token_from('/verifications/new')
+            r = self.client.post('/api/duress/record', headers={'X-CSRFToken': csrf}, json={
+                'token_id': token_id, 'context_id': context_id, 'requesting_agency_id': 5})
+            # Each refusal carries its own reference number.
+            return r.status_code, re.sub(rb'[0-9a-f]{8,}', b'#', r.get_data())
+
+        self.assertEqual((ask(2)[0], ask(3)[0]), (200, 400),
+                         'control: the admin is told which holder enrolled')
+        self._logout()
+        self._login('operator')
+        answers = {ask(token_id, context_id) for token_id in (2, 3, 1) for context_id in (1, 999999)}
+        self.assertEqual({status for status, _body in answers}, {403})
+        self.assertEqual(len(answers), 1, 'the answers differ between two holders')
 
     def test_no_duress_input_no_event(self):
         """Omitting the duress_code field entirely is the normal flow —
@@ -10629,8 +10742,8 @@ class ConfigSchemaTests(unittest.TestCase):
 
 class DuressDurabilityTests(unittest.TestCase):
     """Lab record 017, phase 2b: a duress record still being written when the worker exits is
-    finished, not abandoned. The recording runs off the request thread so the response time
-    says nothing about a match; it must still land if the worker stops right after."""
+    finished, not abandoned. The recording runs off the request thread, so the answer
+    does not wait for it; it must still land if the worker stops right after."""
 
     def test_a_duress_record_survives_a_worker_exit(self):
         import subprocess, tempfile, time as _t
@@ -17144,7 +17257,7 @@ class RouteGuardMatrixTests(PolarisTestCase):
         '/agencies/new': ('admin',),
         '/api/anchor/batch': ('admin',),
         '/api/duress/events': ('admin', 'auditor'),
-        '/api/duress/record': ('admin', 'operator'),
+        '/api/duress/record': ('admin',),
         '/api/federation/attest': ('admin',),
         '/api/federation/revoke': ('admin',),
         '/api/v1/exchange-receipt/<int:agency_id>': ('admin', 'operator'),

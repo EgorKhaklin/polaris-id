@@ -2467,13 +2467,16 @@ def api_duress_events():
 
 @app.route('/api/duress/record', methods=['POST'])
 @security.login_required
-@security.require_role('admin', 'operator')
+@security.require_role('admin')
 @security.csrf_protect
 def api_duress_record():
-    """Record a duress event directly (admin/operator). Wraps
+    """Record a duress event directly (admin). Wraps
     uc12_record_duress for tests and automation paths. The normal flow
     is for verifications_new to call this silently on duress-code match;
     this route exists for explicit-record use cases.
+
+    Its answer depends on whether the holder enrolled a code, so it is for a role
+    that may see that; an operator reports a signal through the verification form.
 
     Request: JSON { "token_id", "context_id", "requesting_agency_id" }
     Response: { "event_id": <int> }
@@ -2681,8 +2684,8 @@ _DURESS_TIMING_BALLAST = (
 
 def _record_duress_async(token_id, context_id, requesting_agency_id):
     """Write the silent DuressEvent + bump the operator alert counter. Runs on a
-    background daemon thread by default (see _check_and_record_duress) so the
-    request's response latency does not depend on whether a duress code matched.
+    background thread by default (see _check_and_record_duress), so the answer
+    does not wait for the write.
     Self-contained (fresh connection, no Flask context); best-effort and never
     raises into the caller — the coercer must never see a duress recording fail."""
     conn = get_db()
@@ -2704,8 +2707,8 @@ def _record_duress_async(token_id, context_id, requesting_agency_id):
         # (mmap permission, corrupt multiproc file), the page would never fire and
         # the coerced operator signals into the void; an operator must see that.
         # Safe here: this runs off the request thread (async) or, in tests, in
-        # sync mode (production sync is refused at startup), so the log adds no
-        # request-path timing the coercer could measure.
+        # sync mode (production sync is refused at startup), so the answer does not
+        # wait for the log.
         if _PROM_AVAILABLE:
             try:
                 _METRICS_DURESS.inc()
@@ -2737,7 +2740,7 @@ def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_
     opened a SECOND connection and committed (a WAL fsync), a
     deterministic added latency a coercer could measure. The recording
     now runs off the request thread (see the match branch below), so the
-    synchronous response time no longer depends on the match outcome.
+    answer does not wait for it.
 
     Returns nothing — duress is silent by design.
     """
@@ -2774,13 +2777,11 @@ def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_
     matched = check_password_hash(enrolled or _DURESS_TIMING_BALLAST, duress_input)
     if not enrolled or not matched:
         return
-    # MATCH — record the silent alert OFF the request thread by default, so the
-    # synchronous response latency is identical to a non-match. The recording
-    # opens a second connection and commits (a WAL fsync) — a deterministic,
-    # measurable cost; doing it on the request thread let a coercer who timed the
-    # response distinguish a duress code from a real one. Moving it to a daemon
-    # thread removes that signal (the request returns after a microsecond-scale
-    # thread spawn regardless of outcome). Operators who prefer the alarm to be
+    # MATCH: record the silent alert OFF the request thread by default. The
+    # recording opens a second connection and commits (a WAL fsync): a
+    # deterministic, measurable cost, and doing it on the request thread let a
+    # coercer who timed the response distinguish a duress code from a real one.
+    # On a thread of its own the answer does not wait for it. Operators who prefer the alarm to be
     # committed before the response returns (durability over the timing property)
     # set POLARIS_DURESS_SYNC=1; tests use it for deterministic assertions.
     if os.environ.get('POLARIS_DURESS_SYNC') == '1':

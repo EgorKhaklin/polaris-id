@@ -28,9 +28,8 @@ PROVISIONAL — authentic, but status unverified — never a full accept.
     polaris-relying-party.py verify-presentation --presentation p.json --issuer-anchor issuer.json --offline
 
 Standalone: stdlib plus the detached verifier. A holder's duress code, if present,
-is carried but never changes this decision — a duress presentation is byte-for-byte
-a normal one, and the distress signal is matched silently by the issuer, out of the
-relying party's sight (the anti-coercion vocation).
+is reported as present and never changes this decision: whether it is a duress code
+cannot be told here (the anti-coercion vocation).
 
 Exit 0 = ACCEPT · 2 = REJECT · 3 = PROVISIONAL (authentic, status unverified) or error.
 """

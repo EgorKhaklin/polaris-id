@@ -101,7 +101,7 @@ The full list, including the relying-party `/api/v1` surface, is in
 | `GET /api/zk/epoch/<id>` | Epoch metadata (no witness) |
 | `POST /api/zk/verify` | Plonky2 proof verification with epoch-boundary check |
 | `GET /api/duress/events` | List duress events (admin/auditor only; R6 anti-revealing) (R11-5 / M2-10) |
-| `POST /api/duress/record` | Record a duress event (admin/operator; `uc12_record_duress`) |
+| `POST /api/duress/record` | Record a duress event (admin; `uc12_record_duress`) |
 
 ### SQL console limits
 

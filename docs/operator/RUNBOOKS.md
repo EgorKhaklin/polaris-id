@@ -143,8 +143,8 @@ normally.
 **Severity:** SEV-1 · **Expression:** `increase(polaris_duress_events_total[5m]) > 0` · **For:** immediate
 
 **This is not a system fault.** A token holder entered their enrolled DURESS
-code during a verification: the system silently recorded a `DuressEvent` (the
-coercer did not see anything unusual, by design) and incremented
+code, on a verification form or at their sign-in: the system silently recorded a
+`DuressEvent` (the answer was the same as for any other code, by design) and incremented
 `polaris_duress_events_total`. This alert exists so a human learns of the signal,
 because an unread duress event is the coercion-cover failure mode (the whole
 mechanism is decorative if no one reads the row). Treat it as a person signalling
@@ -166,7 +166,9 @@ the situation (see [Paging](#paging-wiring-the-receiver)).
    `context_id`, `requesting_agency_id`, and timestamp of the `DuressEvent`.
 2. Correlate with the verification context (which agency/where) to understand the
    situation the holder is signalling about. The append-only audit-of-record (C1)
-   holds the surrounding events.
+   holds the surrounding events. A signal can stand without a verification: the
+   form it was typed on may have been refused, and a sign-in records none. It is
+   no less a signal for that.
 3. Do NOT contact the subject through the channel that may be compromised, and do
    NOT take any visible action that could reveal the alarm to a coercer.
 

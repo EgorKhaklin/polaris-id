@@ -1695,7 +1695,9 @@ The main interaction is implicit: when the holder types a duress
 code into `POST /verifications/new`'s optional `duress_code` field,
 the system silently records a DuressEvent if the code matches the
 token's enrolled `duress_code_hash` (Werkzeug constant-time
-comparison). The coercer-visible response is identical to a normal
+comparison), also when it refuses the verification for the trust, the
+credential's state or date, or the use. The
+coercer-visible response is identical to a normal
 verification (R2 audit refinement: identical observable behavior).
 
 ### `GET /api/duress/events` (admin/auditor)
@@ -1724,7 +1726,7 @@ Response:
 }
 ```
 
-### `POST /api/duress/record` (admin/operator)
+### `POST /api/duress/record` (admin)
 
 Direct-call recording endpoint, used by tests and automation.
 The normal flow is for `verifications_new` to call this silently on
@@ -1748,21 +1750,22 @@ Response:
 
 Errors:
 - `400`: required fields missing or token has no enrolled duress code
-- `403`: auditor role lacks write privilege
+- `403`: any role but admin
 
 ### Duress flow at the verification path
 
 When `POST /verifications/new` is called with an optional `duress_code`
 field set:
 
-1. The verification path runs normally (federation check, SUCCESS
-   gating, etc.): completely identical to a non-duress call.
-2. If `token_id` is set AND the token has a non-NULL
+1. If `token_id` is set AND the token has a non-NULL
    `duress_code_hash` AND `werkzeug.security.check_password_hash`
    matches: `uc12_record_duress` is invoked, writing a row to
    `DuressEvent`.
-3. The user-visible response is identical to step 1: same flash,
-   same redirect, same `VerificationEvent` row.
+2. The verification path runs normally (federation check, SUCCESS
+   gating, etc.): completely identical to a non-duress call, and it
+   accepts or refuses the verification as it would without the code.
+3. The user-visible response is that of step 2: same flash,
+   same redirect, same `VerificationEvent` row, or the same refusal.
 
 The duress mechanism is purely additive: the coercer cannot
 distinguish a duress signal from a normal verification.

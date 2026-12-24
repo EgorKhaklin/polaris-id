@@ -22621,16 +22621,32 @@ def test_duress_indistinguishable_check_discriminates(tmp_path):
     BROKER = ("def test_duress_is_served_identically_and_recorded_silently(self):\n"
               "    self.assertEqual(jw['acr'], jd['acr'])\n"
               "    self.assertEqual(len(r_wrong.get_data()), len(r_duress.get_data()))\n")
-    VERIFY = ("def test_a_duress_verification_is_served_identically(self):\n"
-              "    mask = lambda r: sub(r.get_data(as_text=True))\n"
-              "    self.assertEqual(len(plain.get_data()), len(duress.get_data()))\n")
+    VERIFY = ("    def test_a_duress_verification_is_served_identically(self):\n"
+              "        data = {'disclosure_level': 'SELECTIVE', 'outcome': 'SUCCESS'}\n"
+              "        self.assertEqual((plain_signals, duress_signals), (0, 1))\n"
+              "        self.assertEqual((1, plain.get_data()),\n"
+              "                         (1, duress.get_data()),\n"
+              "                         'differs')\n"
+              "        self.assertEqual(lines(plain_page), lines(duress_page))\n"
+              "    def test_a_code_on_a_form_the_server_refuses_is_recorded(self):\n"
+              "        for refused_for in ('the trust', 'the use', 'the date'):\n"
+              "            self.assertEqual(wrote_for_right, (1, 0), 'one signal')\n"
+              "            self.assertEqual(right, wrong, 'the answer')\n"
+              "    def test_next(self):\n"
+              "        pass\n")
     APP = "if os.environ.get('POLARIS_DURESS_SYNC') == '1':\n    fail()\n"
+    FORM = ("def verifications_new():\n"
+            "    if _denied:\n        return _denied\n"
+            "    _check_and_record_duress(token, context, verifier, code)\n"
+            "    if refused:\n"
+            "        return redirect(_back_to_the_form(token))\n")
 
-    def write(tests=None, app=None):
+    def write(tests=None, app=None, form=None):
         (tmp_path / "polaris_web").mkdir(parents=True, exist_ok=True)
         (tmp_path / "polaris_web" / "test_app.py").write_text(
             (BROKER + VERIFY) if tests is None else tests)
         (tmp_path / "polaris_web" / "app.py").write_text(APP if app is None else app)
+        (tmp_path / "polaris_web" / "verification_routes.py").write_text(FORM if form is None else form)
 
     def level(msg_contains=None):
         out = checks.check_duress_is_indistinguishable(tmp_path)
@@ -22656,10 +22672,44 @@ def test_duress_indistinguishable_check_discriminates(tmp_path):
     assert level("body length or the assurance level") == "FAIL", \
         "must FAIL when the broker test compares key names but not the body"
 
-    write(tests=BROKER + VERIFY.replace("    self.assertEqual(len(plain.get_data()), "
-                                        "len(duress.get_data()))\n", ""))
-    assert level("byte for byte") == "FAIL", \
-        "must FAIL when the verification test does not compare the page"
+    for gone in ("(1, plain.get_data()),", "(1, duress.get_data()),",
+                 "lines(plain_page), lines(duress_page)"):
+        write(tests=BROKER + VERIFY.replace(gone, "pass"))
+        assert level("byte for byte") == "FAIL", \
+            "must FAIL when the verification test does not compare the page: " + gone
+
+    # Two equal refusals, on which no code is read, are equal whatever the code was.
+    for gone in ("'SELECTIVE'", "'SUCCESS'", "(plain_signals, duress_signals), (0, 1)"):
+        write(tests=BROKER + VERIFY.replace(gone, "None"))
+        assert level("does not show that the code was read") == "FAIL", \
+            "must FAIL when nothing shows that the code was read: " + gone
+
+    write(tests=BROKER + VERIFY.replace("test_a_code_on_a_form_the_server_refuses_is_recorded",
+                                        "test_something_else"))
+    assert level("on a form the server refuses") == "FAIL", \
+        "must FAIL when no test types the code on a refused form"
+    for gone in ("'the trust'", "'the use'", "'the date'", "assertEqual(wrote_for_right, (1, 0)",
+                 "assertEqual(right, wrong"):
+        write(tests=BROKER + VERIFY.replace(gone, "None"))
+        assert level("does not take each refusal") == "FAIL", \
+            "must FAIL when a refusal or its comparison is gone: " + gone
+
+    # The step below a refusal, and no step at all.
+    step = "    _check_and_record_duress(token, context, verifier, code)\n"
+    for refusal in ("redirect(_back_to_the_form(token))", "redirect(url_for('verifications_new'))"):
+        write(form=FORM.replace(step, "    if refused:\n        return %s\n" % refusal + step))
+        assert level("refuses before it reads the duress code") == "FAIL", \
+            "must FAIL when a refusal stands above the step: " + refusal
+    denied = "    if _denied:\n        return _denied\n"
+    write(form=FORM.replace(denied, "").replace(step, step + denied))
+    assert level("the operator may not act for") == "FAIL", \
+        "must FAIL when the code is read before the authority is asked"
+    write(form=FORM.replace(step, "    #" + step.lstrip(" ")))
+    assert level("refuses before it reads the duress code") == "FAIL", \
+        "must FAIL when the step is only a comment"
+    write(form=FORM.replace("    _check_and_record_duress(token, context, verifier, code)\n", ""))
+    assert level("refuses before it reads the duress code") == "FAIL", \
+        "must FAIL when the form does not read the code"
 
     # The recording moves back onto the request thread.
     write(app="nothing here\n")

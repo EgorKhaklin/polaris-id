@@ -25,10 +25,12 @@ for a coercer who does not know duress codes exist.
 3. **`uc12_record_duress`**, the procedure that writes the row. It refuses
    calls for a token with no enrolled duress code.
 4. **The verification flow**, which accepts an optional code, checks it, and
-   writes the event silently when it matches.
+   writes the event silently when it matches. It checks the code before it
+   judges the form, so a verification refused for the trust, the
+   credential's state or date, or the use records it too.
 
-The event is written off the request thread, so the response time does not depend on whether
-the code matched. That thread is not a daemon: a worker that stops (a deploy, a recycle) waits
+The event is written off the request thread, so the answer does not wait for the write. That
+thread is not a daemon: a worker that stops (a deploy, a recycle) waits
 for a record still being written, up to gunicorn's 30-second graceful timeout.
 
 ## What the coercer sees
@@ -47,8 +49,8 @@ comparison uses Werkzeug's `check_password_hash`, the same primitive that
 checks operator passwords, chosen because it is constant-time rather than
 because it is convenient. `_check_and_record_duress` performs the hash
 comparison whether or not the token has an enrolled hash, so the work is paid on
-the negative path as well as the positive one. What remains is the database write
-on a match, which is below the variance of the surrounding request.
+the negative path as well as the positive one. On a match the database write
+runs beside the request, not in it.
 
 **That sentence used to say "whenever the token has an enrolled hash", and the
 difference was a channel.** Measured 2026-09-17

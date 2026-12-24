@@ -15284,7 +15284,7 @@ def check_procedure_refusals_are_mutation_tested(root: pathlib.Path) -> list[Fin
 # what it records.
 #
 # The card's timing is measured by polaris-duress-timing-drill.py and the recording
-# runs off the request thread so the latency does not encode the match. What the
+# runs off the request thread so the answer does not wait for it. What the
 # suite asserted about the RESPONSE was thinner: one path compared the status code
 # and the set of JSON key names, the other compared event counts and never looked at
 # the page at all. Both responses are byte-identical in practice, so the property
@@ -15315,6 +15315,8 @@ def check_duress_is_indistinguishable(root: pathlib.Path) -> list[Finding]:
          "the auth-broker path has no served-identically test"),
         ("test_a_duress_verification_is_served_identically",
          "the verification path never compares the page a coercer would see"),
+        ("test_a_code_on_a_form_the_server_refuses_is_recorded",
+         "no test types the code on a form the server refuses"),
     ):
         if marker not in tests:
             findings.extend(_fail(name, why))
@@ -15328,19 +15330,39 @@ def check_duress_is_indistinguishable(root: pathlib.Path) -> list[Finding]:
          "the auth-broker test compares the key names but not the body length or the "
          "assurance level, either of which would tell a coercer which code was typed"),
         ("test_a_duress_verification_is_served_identically",
-         ("len(plain.get_data())", "mask"),
-         "the verification test does not compare the rendered page byte for byte"),
+         ("plain.get_data()),", "duress.get_data()),", "lines(plain_page), lines(duress_page)"),
+         "the verification test does not compare the answer byte for byte and the page it leads to"),
+        ("test_a_duress_verification_is_served_identically",
+         ("'SELECTIVE'", "'SUCCESS'", "(plain_signals, duress_signals), (0, 1)"),
+         "the verification test does not show that the code was read: it has to compare two "
+         "verifications that are made, of which one wrote a signal"),
+        ("test_a_code_on_a_form_the_server_refuses_is_recorded",
+         ("'the trust'", "'the use'", "'the date'", "assertEqual(wrote_for_right, (1, 0)",
+          "assertEqual(right, wrong"),
+         "the test of the refused form does not take each refusal and compare its answers"),
     ):
-        start = tests.find(marker)
-        body = tests[start:start + 2600]
+        start = tests.find("def " + marker)
+        end = tests.find("\n    def ", start + 1)
+        body = tests[start:end if end != -1 else len(tests)]
         for needle in needles:
             if needle not in body:
                 findings.extend(_fail(name, why))
                 break
 
+    # The holder types the code once. A refusal that stands above the step drops it; the one that
+    # has to stand there is the authority the operator may not act for.
+    form = _read(root, "polaris_web/verification_routes.py")
+    form = form[form.find("def verifications_new("):] if "def verifications_new(" in form else ""
+    step = re.search(r"(?m)^\s*_check_and_record_duress\(", form)
+    above = re.findall(r"(?m)^\s*return\b.*?$", form[:step.start()]) if step else []
+    if [ln.strip() for ln in above] != ["return _denied"]:
+        findings.extend(_fail(name, "the verification form refuses before it reads the duress code, or "
+                                    "reads it for an authority the operator may not act for "
+                                    "(verification_routes.py, verifications_new)"))
+
     if "POLARIS_DURESS_SYNC" not in _read_app(root):
         findings.extend(_fail(name, "the duress recording is no longer forced off the request "
-                                    "thread by default, so the latency encodes the match"))
+                                    "thread by default, so the answer waits for the write on a match"))
 
     if findings:
         return findings
