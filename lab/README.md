@@ -13,6 +13,7 @@ world has done with Polaris.
 | [crypto-migration/](crypto-migration/README.md) | The algorithm-migration path under measurement: what a break would and would not cost, and `algorithm_status.py`, which found that no signed artifact tells a verifier an algorithm is deprecated and measured what the mixed window costs. |
 | [interop/](interop/README.md) | The outside wallet probe: an unmodified walt.id wallet presenting to `polaris-oid4vp`, reproduced end to end, with its controls. |
 | [federation/](federation/two-authorities/README.md) | Two authorities on one machine, each with its own signing key and its own database: a credential from one is accepted by a checker that trusts only the other and has no network, and six variations of it are refused, each with its own reason. |
+| [card/](card/without-a-phone/README.md) | A person with an emulated card and no phone, at a counter whose reader has no connection: one command, ten rows, each answer with its own reason. |
 | [benchmark/](benchmark/README.md) | Measured performance and the scale factor, kept apart from projection. |
 | [strategy/](strategy/README.md) | The bets: a decision record per capability admitted on a prediction rather than on evidence, each carrying the falsifier that was written before the work started. |
 
