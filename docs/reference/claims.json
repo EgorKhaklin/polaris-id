@@ -45,6 +45,79 @@
       "why": "The maker's emblem at the foot of the page. It states nothing else."
     },
     {
+      "id": "readme-counts",
+      "kind": "badge",
+      "claim": "16 outside implementations tested with the verifier. 8 wallets ran unmodified. 5 national wallet sandboxes have admitted Polaris.",
+      "surfaces": [
+        "README.md"
+      ],
+      "evidence": [
+        "file:docs/assets/proof-1b52f8b1.svg",
+        "file:docs/assets/proof-tall-295099e2.svg",
+        "check:check_interop_page_matches_the_count",
+        "file:docs/reference/INTEROP.md",
+        "file:lab/EXTERNAL-NOUNS.md"
+      ],
+      "reproduce": "Count the rows of the table under 'Measured' in docs/reference/INTEROP.md (16, of which 8 are wallets) and the dated rows of the table 'National wallet sandboxes' in lab/EXTERNAL-NOUNS.md (5)."
+    },
+    {
+      "id": "heading-name",
+      "kind": "badge",
+      "claim": "Identity token system.",
+      "surfaces": [
+        "README.md"
+      ],
+      "evidence": [
+        "file:docs/assets/name-dark-71510be8.svg",
+        "file:docs/assets/name-light-f0bd2958.svg",
+        "file:docs/assets/name-tall-c94f6680.svg"
+      ],
+      "reproduce": null,
+      "why": "A heading of the page, drawn in the site's lettering for a dark and a light page. It states nothing else."
+    },
+    {
+      "id": "heading-signed",
+      "kind": "badge",
+      "claim": "Signed",
+      "surfaces": [
+        "README.md"
+      ],
+      "evidence": [
+        "file:docs/assets/signed-dark-8e4ce5bc.svg",
+        "file:docs/assets/signed-light-09787db6.svg"
+      ],
+      "reproduce": null,
+      "why": "A heading of the page, drawn in the site's lettering for a dark and a light page. It states nothing else."
+    },
+    {
+      "id": "heading-private",
+      "kind": "badge",
+      "claim": "Private",
+      "surfaces": [
+        "README.md"
+      ],
+      "evidence": [
+        "file:docs/assets/private-dark-90600a76.svg",
+        "file:docs/assets/private-light-6c4820b3.svg"
+      ],
+      "reproduce": null,
+      "why": "A heading of the page, drawn in the site's lettering for a dark and a light page. It states nothing else."
+    },
+    {
+      "id": "heading-install",
+      "kind": "badge",
+      "claim": "Install",
+      "surfaces": [
+        "README.md"
+      ],
+      "evidence": [
+        "file:docs/assets/install-dark-fb323a97.svg",
+        "file:docs/assets/install-light-64ffd782.svg"
+      ],
+      "reproduce": null,
+      "why": "A heading of the page, drawn in the site's lettering for a dark and a light page. It states nothing else."
+    },
+    {
       "id": "ci",
       "kind": "badge",
       "claim": "CI",
@@ -737,34 +810,9 @@
       "reproduce": "docs/reference/PQC-POSTURE.md's algorithm table: credentials are signed with ML-DSA-65 (FIPS 204), and two implementations must agree at issuance."
     },
     {
-      "id": "readme-outside-ci",
-      "kind": "statement",
-      "claim": "an outside project, runs it in its own CI every day.",
-      "surfaces": [
-        "README.md"
-      ],
-      "evidence": [
-        "file:lab/EXTERNAL-NOUNS.md",
-        "url:https://gitlab.com/idfoundry/oid4vcgo/-/blob/main/conformance/README.md"
-      ],
-      "reproduce": "Open the section 'Interop with polaris-oid4vp' of the outside project's conformance/README.md: the walk runs daily, against its newest release. The Use section of lab/EXTERNAL-NOUNS.md, item 1, dates the first run (2026-10-11) and links the newest."
-    },
-    {
-      "id": "readme-sandboxes",
-      "kind": "statement",
-      "claim": "Five national wallet sandboxes",
-      "surfaces": [
-        "README.md"
-      ],
-      "evidence": [
-        "file:lab/EXTERNAL-NOUNS.md"
-      ],
-      "reproduce": "Count the dated rows of the table 'National wallet sandboxes' in lab/EXTERNAL-NOUNS.md: five, one for each authority."
-    },
-    {
       "id": "readme-sandbox-countries",
       "kind": "statement",
-      "claim": "have admitted Polaris: Germany, Norway, Taiwan, Denmark and Romania.",
+      "claim": "The sandboxes: [Germany, Norway, Taiwan, Denmark, Romania]",
       "surfaces": [
         "README.md"
       ],
