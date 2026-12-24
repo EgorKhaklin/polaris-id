@@ -24,8 +24,10 @@ const known = {
 // The elements of the page, each with the one it stands in.
 function tree(html) {
     const all = [], open = [];
-    const text = html.replace(/<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1>/g, '');
-    for (const [, end, tag, words, shut] of text.matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:"[^"]*"|[^">])*?)(\/?)>/g)) {
+    // One pass: a comment, a script and a sheet match first and hold no tag.
+    const parts = /<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1>|<(\/?)([a-zA-Z][\w-]*)((?:"[^"]*"|[^">])*?)(\/?)>/g;
+    for (const [, , end, tag, words, shut] of html.matchAll(parts)) {
+        if (!tag) continue;
         if (end) {
             assert.equal(open.pop()?.tag, tag);
             continue;
