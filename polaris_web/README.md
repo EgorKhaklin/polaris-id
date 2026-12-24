@@ -231,11 +231,12 @@ Expected output: `876 passed, 3 skipped` (v1.0.0-rc.62), plus the property and c
 | `docker-compose.yml`, `docker-init.sh`, `Dockerfile` | Stack bring-up |
 | `gunicorn.conf.py` | Production WSGI config |
 | `templates/` | Jinja2 templates (36 files, incl. atlas.html) |
-| `static/polaris.css` | Stylesheet (navy `#0a2540`, gold `#c9a352`) |
+| `static/polaris.css` | Stylesheet: the tokens of both themes and every shared part |
+| `static/night.css`, `static/atlas.css` | The pages with a layout of their own; the Atlas and Athena |
 | `static/atlas-map.js` | The Atlas map: counts per jurisdiction on MapLibre |
 | `static/vendor/` | maplibre-gl, no CDN dependency |
 
-Responsive breakpoints: masthead at 720px, Atlas single column at 980px.
+The look and its rules: [console-design.md](../docs/design/console-design.md).
 
 ## Deployment checklist
 

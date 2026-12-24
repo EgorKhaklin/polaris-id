@@ -337,7 +337,7 @@ SITE_SKIPPED_JOBS = (
 
 #: The site-only class (2026-11-17): a change whose every path is one of the two files a site
 #: change carries (SITE_SHIP_FILES), or under site/ and of a type the
-#: site serves (SITE_ONLY_TYPES, or a host rule or key-directory file), less site/polaris_logo.webp,
+#: site serves (SITE_ONLY_TYPES, or a host rule or key-directory file), less site/mark.webp,
 #: the default emblem the Yivi check-in example serves, and any file whose name says it is a
 #: dependency manifest or lockfile, which the dependency scans read. Any other file under site/
 #: runs everything: code (the product suite's
@@ -346,7 +346,7 @@ SITE_SKIPPED_JOBS = (
 #: allowlist: no code a site-skipped job may run names a site-only path, polaris_checks/ aside,
 #: which the invariant checks job runs on every change (SITE_ONLY_RESTS_ON).
 SITE_ONLY_DIR = "site/"
-SITE_NOT_ONLY = ("site/polaris_logo.webp",)
+SITE_NOT_ONLY = ("site/mark.webp",)
 #: What a site change carries beside its pages (2026-11-17): its changelog line, and the manifest
 #: its sentences are held to. Without them the class missed the site changes actually sent: each
 #: carried a changelog line. Measured like the rest: no code a site-skipped job may run opens the

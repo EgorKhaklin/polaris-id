@@ -9,14 +9,14 @@
        surface is what a coercer standing behind an operator reads, and
        test_anti_revealing_verifications_list_excludes_duress asserts the word appears nowhere in an
        operator's page. Its navigation entry is role-gated to admin and auditor in _ui.html. #}
-    <meta name="description" content="Polaris identity-credential console. Pre-pilot software.">
+    <meta name="description" content="Polaris identity-credential console.">
     <meta name="color-scheme" content="dark light">
     {# The theme is applied before first paint by an external script (C5: no inline script). #}
     <script src="{{ url_for('static', filename='theme.js') }}?v={{ polaris_version }}"></script>
     <link rel="preload" href="{{ url_for('static', filename='vendor/fonts/inter/InterVariable.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='polaris.css') }}?v={{ polaris_version }}">
-    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-    <link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/polaris-logo.png') }}">
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='brand/icon-32.png') }}">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/icon-180.png') }}">
     {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
@@ -25,22 +25,23 @@
     <div class="shell" data-shell>
         <aside class="sidebar" id="sidebar" aria-label="Primary">
             <a class="sidebar-brand" href="{{ url_for('dashboard') }}" aria-label="Polaris, overview">
-                <img src="{{ url_for('static', filename='brand/polaris-logo.png') }}" alt="" width="28" height="28">
+                <img class="mark" src="{{ url_for('static', filename='brand/polaris-mark.webp') }}" alt="" width="44" height="44">
                 <span>
                     <span class="wordmark">POLARIS</span>
                     <span class="wordmark-sub">Identity authority</span>
                 </span>
             </a>
             <nav class="nav" aria-label="Sections">
+                {% set here = crumb_endpoint or request.endpoint %}
                 {% for group, items in ui.NAV %}
                     {% set visible = [] %}
-                    {% for item in items %}{% if not item[3] or current_user.role in item[3] %}{% set _ = visible.append(item) %}{% endif %}{% endfor %}
+                    {% for item in items %}{% if not item[2] or current_user.role in item[2] %}{% set _ = visible.append(item) %}{% endif %}{% endfor %}
                     {% if visible %}
                     <div class="nav-group">
                         {% if group %}<div class="nav-caption">{{ group }}</div>{% endif %}
-                        {% for ep, label, ic, roles, also in visible %}
-                        <a class="nav-item" href="{{ url_for(ep) }}"{% if request.endpoint == ep or request.endpoint in also %} aria-current="page"{% endif %}>
-                            {{ ui.icon(ic) }}<span>{{ label }}</span>
+                        {% for ep, label, roles, also in visible %}
+                        <a class="nav-item" href="{{ url_for(ep) }}"{% if here == ep or here in also %} aria-current="page"{% endif %}>
+                            <span>{{ label }}</span>
                         </a>
                         {% endfor %}
                     </div>
@@ -48,12 +49,6 @@
                 {% endfor %}
             </nav>
             <div class="sidebar-foot">
-                <div class="env-badge">Pre-pilot</div>
-                <div class="env-version">
-                    v{{ polaris_version }} ·
-                    {% if signing.real %}<span title="Credentials are signed with {{ signing.algorithm }}">{{ signing.algorithm }}</span>
-                    {% else %}<span title="The development signing path writes a named placeholder, not a signature">placeholder signing</span>{% endif %}
-                </div>
                 <a class="maker" href="https://github.com/EgorKhaklin" rel="noopener" aria-label="Khaklin Technologies">
                     <span class="maker-lockup" aria-hidden="true"></span>
                 </a>
@@ -63,13 +58,14 @@
         <div class="main-col">
             <header class="topbar">
                 <button type="button" class="icon-btn sidebar-toggle" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">{{ ui.icon('menu') }}</button>
-                <nav class="topbar-context" aria-label="Breadcrumb">{{ ui.crumbs(crumb_endpoint or request.endpoint, self.title()) }}</nav>
+                <a class="topbar-brand" href="{{ url_for('dashboard') }}" aria-label="Polaris, overview">
+                    <img class="mark" src="{{ url_for('static', filename='brand/polaris-mark.webp') }}" alt="" width="32" height="32">
+                    <span class="wordmark">POLARIS</span>
+                </a>
+                <nav class="topbar-context" aria-label="Breadcrumb">{# a refusal does not name what it refused #}{{ ui.crumbs('' if code == 403 else crumb_endpoint or request.endpoint, self.title()) }}</nav>
                 <div class="topbar-spacer"></div>
-                <button type="button" class="icon-btn theme-toggle" data-theme-toggle aria-label="Change theme (system, light, dark)" title="Theme">
-                    <span class="icon-theme icon-theme-system">{{ ui.icon('monitor') }}</span>
-                    <span class="icon-theme icon-theme-light">{{ ui.icon('sun') }}</span>
-                    <span class="icon-theme icon-theme-dark">{{ ui.icon('moon') }}</span>
-                </button>
+                {% block topbar_tools %}{% endblock %}
+                {% if test_system %}<span class="test-mark">Test system</span>{% endif %}
                 <details class="user-menu" data-menu>
                     <summary aria-label="Account menu for {{ current_user.username }}">
                         <span class="avatar" aria-hidden="true">{{ current_user.username[:1] }}</span>
@@ -82,6 +78,12 @@
                             <span class="role-badge role-{{ current_user.role }}">{{ current_user.role }}</span>
                         </div>
                         <a class="menu-item" href="{{ url_for('webauthn_settings') }}">{{ ui.icon('key-round') }}Security keys</a>
+                        <button type="button" class="menu-item theme-toggle" data-theme-toggle aria-label="Change theme (system, light, dark)">
+                            <span class="icon-theme icon-theme-system">{{ ui.icon('monitor') }}</span>
+                            <span class="icon-theme icon-theme-light">{{ ui.icon('sun') }}</span>
+                            <span class="icon-theme icon-theme-dark">{{ ui.icon('moon') }}</span>
+                            Change theme
+                        </button>
                         <form method="post" action="{{ url_for('logout') }}">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="menu-item">{{ ui.icon('log-out') }}Sign out</button>
@@ -91,14 +93,16 @@
             </header>
 
             <main id="main" class="page" tabindex="-1">
+                {% if code != 403 %}{{ ui.back(crumb_endpoint or request.endpoint, self.title()) }}{% endif %}
                 {% include "_flash.html" %}
                 {% block content %}{% endblock %}
             </main>
 
             <footer class="page-foot">
                 <span class="foot-meta">
-                    <span>Polaris {{ polaris_version }}</span><span class="sep">·</span>
-                    <span>Pre-pilot software</span>
+                    <span>Polaris {{ polaris_version }}</span>
+                    {% if signing.real %}<span>Signing with {{ signing.algorithm }}</span>
+                    {% else %}<span>Signing is a development placeholder, not a signature</span>{% endif %}
                 </span>
             </footer>
         </div>
@@ -107,7 +111,7 @@
     {% block public %}
     <header class="public-bar">
         <a class="sidebar-brand" href="{{ url_for('home') }}" aria-label="Polaris, home">
-            <img src="{{ url_for('static', filename='brand/polaris-logo.png') }}" alt="" width="28" height="28">
+            <img class="mark" src="{{ url_for('static', filename='brand/polaris-mark.webp') }}" alt="" width="44" height="44">
             <span class="wordmark">POLARIS</span>
         </a>
         <span class="row">
@@ -124,7 +128,7 @@
         {{ self.content() }}
     </main>
     <footer class="page-foot">
-        <span class="foot-meta"><span>Polaris {{ polaris_version }}</span><span class="sep">·</span><span>Pre-pilot software</span></span>
+        <span class="foot-meta"><span>Polaris {{ polaris_version }}</span>{% if test_system %}<span>Test system</span>{% endif %}</span>
         <a class="maker" href="https://github.com/EgorKhaklin" rel="noopener" aria-label="Khaklin Technologies"><span class="maker-lockup" aria-hidden="true"></span></a>
     </footer>
     {% endblock %}

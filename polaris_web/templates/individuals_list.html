@@ -1,59 +1,61 @@
 {# People (docs/design/console-design.md). Paged by key, so a page costs the same at any depth; a
    person is found by number, or by name with the date of birth, never by paging to them
    (lab/strategy/008). A person is not owned by an authority: every operator sees the same list.
-   No delete action: every person has an append-only enrolment event that refers to them, so the
+   Two people of one name differ by their number and birth date, so those stand with the name.
+   No delete action: every person has an append-only enrollment event that refers to them, so the
    database refuses the delete in every case; the page says how a person's name is erased instead.
    CSP C5: no inline script. #}
 {% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
 {% from "_pager.html" import render_pager %}
 {% block title %}People{% endblock %}
 {% block content %}
-{% import "_ui.html" as ui with context %}
-{% call ui.page_head('People', eyebrow='Registry',
-                     lede='Everyone enrolled, by number. A person holds at most one active credential and any number of reserve and ended ones.') %}
-    <a class="btn btn-secondary" href="{{ url_for('enrollment_summary') }}">{{ ui.icon('list') }}Enrolment summary</a>
+{% call ui.page_head('People', lede='Everyone on record, by number. Open a person to see the credentials they hold.') %}
+    <a class="btn" href="{{ url_for('enrollment_summary') }}">Enrollment summary</a>
     {% if current_user.role == 'admin' %}
-    <a class="btn btn-primary" href="{{ url_for('individuals_new') }}">{{ ui.icon('plus') }}Enrol a person</a>
+    <a class="btn btn-primary" href="{{ url_for('individuals_new') }}">Add a person</a>
     {% endif %}
 {% endcall %}
 
-<div class="panel find-panel">{{ ui.find_person('investigate_individual') }}</div>
+<div class="list-find">
+    {{ ui.find_person('investigate_individual', lit=current_user.role != 'admin') }}
+</div>
 
+{% if rows %}
 <div class="table-wrap">
-<table class="data">
+<table class="data rows tight in-line">
     <thead>
         <tr>
-            <th scope="col">Person</th><th scope="col">Name</th><th scope="col" class="col-wide">Born</th>
-            <th scope="col" class="col-wide">Jurisdiction</th><th scope="col" class="col-wide">Enrolled</th>
-            <th scope="col"><span class="visually-hidden">Actions</span></th>
+            <th scope="col">Person</th><th scope="col">Jurisdiction</th><th scope="col">On record since</th>
+            <th scope="col"><span class="visually-hidden">Go to</span></th>
         </tr>
     </thead>
     <tbody>
         {% for r in rows %}
         <tr data-key="{{ r.individual_id }}">
-            <td><a class="mono" href="{{ url_for('investigate_individual', ind_id=r.individual_id) }}">#{{ r.individual_id }}</a></td>
-            <td><a href="{{ url_for('investigate_individual', ind_id=r.individual_id) }}">{{ r.legal_name }}</a></td>
-            <td class="mono col-wide">{{ r.date_of_birth.strftime('%Y-%m-%d') }}</td>
-            <td class="mono col-wide">{{ r.jurisdiction }}</td>
-            <td class="mono col-wide">{{ r.enrollment_date.strftime('%Y-%m-%d') }}</td>
-            <td class="row-actions">
-                <a class="small" href="{{ url_for('tokens_list', individual_id=r.individual_id) }}">Credentials</a>
+            <td class="row-name"><a href="{{ url_for('investigate_individual', ind_id=r.individual_id) }}">{{ r.legal_name }}</a><span class="sub">#{{ r.individual_id }}, born {{ ui.birth(r.date_of_birth) }}</span></td>
+            <td data-label="Jurisdiction">{{ r.jurisdiction }}</td>
+            <td data-label="On record since" class="nowrap">{{ r.enrollment_date.strftime('%Y-%m-%d') }}</td>
+            <td class="row-links">
+                <a href="{{ url_for('tokens_list', individual_id=r.individual_id) }}">Credentials<span class="visually-hidden"> of {{ r.legal_name }}</span></a>
                 {% if current_user.role == 'admin' %}
-                <a class="small" href="{{ url_for('individuals_edit', ind_id=r.individual_id) }}">Edit</a>
+                <a href="{{ url_for('individuals_edit', ind_id=r.individual_id) }}">Edit<span class="visually-hidden"> {{ r.legal_name }}</span></a>
                 {% endif %}
             </td>
         </tr>
-        {% else %}
-        <tr><td colspan="6" class="empty">No one is enrolled.</td></tr>
         {% endfor %}
     </tbody>
 </table>
 </div>
+{% else %}
+{{ ui.nothing('No one is on record here.') }}
+{% endif %}
+{% if rows or has_prev or has_next %}
 {{ render_pager(page, has_prev, has_next, page_size,
                 cursor_mode=cursor_mode|default(false),
                 first_cursor=first_cursor|default(none),
                 last_cursor=last_cursor|default(none)) }}
-<p class="footnote">A person is never deleted: their enrolment history is append-only. Erasure replaces
-   the name with a pseudonym and keeps the record (<span class="mono">uc_pseudonymize_individual</span>,
-   run by the database owner; see the privacy notes).</p>
+{% endif %}
+<p class="footnote">A person is never deleted: their enrollment history only grows. Erasure replaces the name with a
+   pseudonym and keeps the record; <span title="uc_pseudonymize_individual">the database owner runs it</span>.</p>
 {% endblock %}

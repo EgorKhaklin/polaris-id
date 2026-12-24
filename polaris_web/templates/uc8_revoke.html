@@ -1,92 +1,85 @@
-{# UC-8, bounded revocation. The page starts from one credential, found by what the operator holds
+{# Revoke a credential (UC-8). The page starts from one credential, found by what the operator holds
    (lookup.py), and never lists the population (lab/strategy/008). uc8_revoke_token holds the rule;
-   this page states it before the irreversible step. CSP C5: no inline script. #}
+   this page says what the step does before its button. CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}Revoke a credential{% endblock %}
+{% block title %}Revoke{% endblock %}
 {% block content %}
 {% import "_ui.html" as ui with context %}
-{{ ui.page_head('Revoke a credential', eyebrow='Operations · UC-8',
-                lede='The credential becomes revoked, and its revocation is published in the same transaction. It cannot be undone.') }}
+{{ ui.page_head('Revoke a credential', lede='Ends one credential for good and publishes that it has ended.') }}
 
-<div class="op">
-<div class="op-main">
-    <section class="panel" aria-labelledby="op-record-h">
-        <div class="panel-head"><h2 id="op-record-h">Credential</h2></div>
+<div class="two work">
+<div>
+    <section class="sect" aria-labelledby="record-h">
+        <h2 id="record-h">The credential</h2>
         {% if credential %}
             {{ ui.credential_card(credential, change=url_for('uc8_revoke')) }}
         {% else %}
             {% if missing %}{{ ui.not_found('credential', missing) }}{% endif %}
-            {{ ui.find_credential('uc8_revoke', autofocus=not missing) }}
+            {{ ui.find_credential('uc8_revoke', autofocus=not missing, lit=False, by_name=False) }}
+            {{ ui.or_by_name('revoke the one to end') }}
         {% endif %}
     </section>
 
     {% if credential and credential.status in ('REVOKED', 'LOST', 'EXPIRED') %}
-    <div class="callout callout-warn" role="note">
-        {{ ui.icon('info') }}
-        <p>This credential is already {{ ui.state_words(credential.status) }}, so there is nothing to revoke.</p>
-    </div>
+    {{ ui.notice('This credential is already ' ~ ui.state_words(credential.status)|trim ~ ', so there is nothing to revoke.', 'warn') }}
     {% elif credential %}
-    <form method="post" class="panel op-form" aria-labelledby="op-act-h">
-        <div class="panel-head"><h2 id="op-act-h">Revocation</h2></div>
+    <form method="post" class="sect form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="token_id" value="{{ credential.token_id }}">
-        <div class="form-row">
-            <div class="form-group">
-                <label for="actor_agency_id">Acting authority</label>
-                <select id="actor_agency_id" name="actor_agency_id" required>
-                    <option value="">Choose&hellip;</option>
-                    {% for ag in agencies %}
-                    <option value="{{ ag.agency_id }}"{% if ag.agency_id == actor_default %} selected{% endif %}>{{ ag.name }} (#{{ ag.agency_id }}, {{ ag.agency_type|lower }})</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="form-group">
-                <label for="reason_code">Reason</label>
-                <select id="reason_code" name="reason_code" required aria-describedby="reason-help">
-                    <option value="ADMINISTRATIVE" selected>Administrative</option>
-                    <option value="COMPROMISED">Compromised</option>
-                    <option value="LOST">Lost</option>
-                    <option value="STOLEN">Stolen</option>
-                    <option value="SUPERSEDED">Superseded</option>
-                    <option value="DEATH">Death of the holder</option>
-                </select>
-                <p class="help" id="reason-help">Recorded with the published revocation.</p>
-            </div>
-        </div>
-        <div class="form-group">
-            <label for="published_location">Where the revocation is published</label>
-            <input type="text" id="published_location" name="published_location" required maxlength="300"
-                   class="mono" placeholder="https://crl.example.org/authority/2026/0001.crl"
-                   aria-describedby="loc-help">
-            <p class="help" id="loc-help">The address at which verifiers reach the revocation entry.</p>
-        </div>
-        <div class="form-group">
-            <label for="cosigner_agency_id">Co-signing authority</label>
-            <select id="cosigner_agency_id" name="cosigner_agency_id" aria-describedby="cosign-help">
+        <section aria-labelledby="why-h">
+            <h2 id="why-h">Why it ends</h2>
+            {% call ui.field('reason_code', 'Reason', help='Recorded with the published revocation, and never changed afterwards.') %}
+            <select id="reason_code" name="reason_code" required aria-describedby="reason_code-help">
+                <option value="">Choose&hellip;</option>
+                <option value="ADMINISTRATIVE">Administrative</option>
+                <option value="COMPROMISED">Compromised</option>
+                <option value="LOST">Lost</option>
+                <option value="STOLEN">Stolen</option>
+                <option value="SUPERSEDED">Superseded</option>
+                <option value="DEATH">Death of the holder</option>
+            </select>
+            {% endcall %}
+            {% call ui.field('published_location', 'Where the revocation is published', help='The address where a verifier finds the entry, such as https://crl.example.org/0001.crl') %}
+            <input type="text" id="published_location" name="published_location" required maxlength="300" class="mono" autocomplete="off" spellcheck="false" aria-describedby="published_location-help">
+            {% endcall %}
+        </section>
+        <section aria-labelledby="by-h">
+            <h2 id="by-h">Who ends it</h2>
+            {% call ui.field('actor_agency_id', 'Acting authority') %}
+            <select id="actor_agency_id" name="actor_agency_id" required>
+                <option value="">Choose&hellip;</option>
+                {% for ag in agencies %}
+                <option value="{{ ag.agency_id }}"{% if ag.agency_id == actor_default %} selected{% endif %}>{{ ag.name }} (#{{ ag.agency_id }}, {{ ag.agency_type|lower }})</option>
+                {% endfor %}
+            </select>
+            {% endcall %}
+            {% call ui.field('cosigner_agency_id', 'Co-signing authority', optional=True, help='Needed only when this would take the issuing authority past its limit.') %}
+            <select id="cosigner_agency_id" name="cosigner_agency_id" aria-describedby="cosigner_agency_id-help">
                 <option value="">None</option>
                 {% for ag in agencies %}
                 <option value="{{ ag.agency_id }}">{{ ag.name }} (#{{ ag.agency_id }}, {{ ag.agency_type|lower }})</option>
                 {% endfor %}
             </select>
-            <p class="help" id="cosign-help">Needed only when this revocation would take the acting authority past its bound.</p>
-        </div>
-        <div class="form-actions">
-            <button type="submit" class="btn btn-danger">{{ ui.icon('octagon-x') }}Revoke #{{ credential.token_id }}</button>
-            <a href="{{ url_for('tokens_detail', tok_id=credential.token_id) }}" class="btn btn-secondary">Cancel</a>
-        </div>
+            {% endcall %}
+        </section>
+        <section class="final" aria-labelledby="end-h">
+            <h2 id="end-h">End it for good</h2>
+            <p>Credential #{{ credential.token_id }} of {{ credential.legal_name }} cannot be used again once it is revoked. This cannot be undone. Its record stays.</p>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-danger">Revoke credential #{{ credential.token_id }}</button>
+                <a href="{{ url_for('tokens_detail', tok_id=credential.token_id) }}" class="btn btn-ghost">Cancel</a>
+            </div>
+        </section>
     </form>
     {% endif %}
 </div>
 
-<aside class="panel op-rule" aria-labelledby="op-rule-h">
-    <div class="panel-head"><h2 id="op-rule-h">The rule</h2></div>
-    <p>An authority may revoke only so much of its own population in a rolling window: by default
-       5% of its outstanding credentials in 30 days. Past that bound a second authority must
-       co-sign: an authority other than the actor, authorized both to issue and to verify under the
-       credential's algorithm.</p>
-    <p>An active, reserve or dormant credential can be revoked; a revoked, lost or expired one
-       cannot.</p>
-    <p class="muted">Enforced in the database by <span class="mono">uc8_revoke_token</span>.</p>
+<aside class="two-side sect" aria-labelledby="what-h">
+    <h2 id="what-h">The limit</h2>
+    <p>Of all the credentials one authority ever issued, only a share may be revoked in any stretch of days: 5% in 30 days, unless another limit is set.</p>
+    <p>Past that, a second authority must co-sign: not the acting one, and one that may both issue and verify under this credential’s algorithm.</p>
+    <p>An active, reserve or dormant credential can be revoked. A revoked, lost or expired one cannot.</p>
+    <p class="note" title="UC-8, uc8_revoke_token">The database itself holds these rules.</p>
 </aside>
 </div>
 {% endblock %}

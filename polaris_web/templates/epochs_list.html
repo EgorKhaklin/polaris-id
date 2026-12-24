@@ -1,103 +1,79 @@
+{# Zero-knowledge epochs (docs/design/zk-snark.md): read-only. An epoch is one Merkle root over the
+   credentials it was closed with. CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}ZK Epochs{% endblock %}
+{% block title %}Zero-knowledge epochs{% endblock %}
 {% block content %}
-<h1>ZK Epochs</h1>
-<p class="subtitle">
-    Plonky2 ZK-SNARK epochs. Each closed epoch
-    carries a Merkle root the prover commits to; the SNARK proves Merkle
-    inclusion of a token leaf into that root, bound to
-    <code>(epoch_id, context_id, nonce)</code> as public inputs. Closing
-    is operator-initiated via <code>uc11_close_epoch</code> under a
-    per-procedure advisory lock.
-</p>
+{% import "_ui.html" as ui with context %}
+{{ ui.page_head('Zero-knowledge epochs',
+                lede='An epoch is a sealed list of credentials. With it a holder can prove that their credential is on the list without showing which one it is.') }}
 
-<div class="actions-bar">
-    <span class="record-count">{{ rows|length }} epoch(s) closed</span>
-</div>
-
-{% if not rows %}
-    <div class="empty-state">No epochs closed.</div>
-{% else %}
-<table class="data">
-    <thead>
-        <tr>
-            <th>ID</th>
-            <th>Merkle Root</th>
-            <th>Leaves</th>
-            <th>Valid From</th>
-            <th>Valid Until</th>
-            <th>Closed</th>
-            <th>By</th>
-            <th></th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for r in rows %}
-        <tr {% if selected_epoch == r.epoch_id %}class="row-selected"{% endif %}>
-            <td class="mono">#{{ r.epoch_id }}</td>
-            <td class="mono" title="{{ r.merkle_root }}">
-                {{ r.merkle_root[:8] }}…{{ r.merkle_root[-6:] }}
-            </td>
-            <td class="mono">{{ r.leaf_count }} / {{ r.committed_count }}</td>
-            <td class="mono">{{ r.valid_from.strftime('%Y-%m-%d') }}</td>
-            <td class="mono">{{ r.valid_until.strftime('%Y-%m-%d') }}</td>
-            <td class="mono">{{ r.closed_at.strftime('%Y-%m-%d %H:%M') }}</td>
-            <td>{{ r.closed_by_username }}</td>
-            <td>
-                <a href="{{ url_for('epochs_list', epoch_id=r.epoch_id) }}"
-                   class="btn-link">
-                    View leaves
-                </a>
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
-{% endif %}
+<section class="sect" aria-labelledby="epochs-h">
+    <div class="sect-head"><h2 id="epochs-h">Epochs <span class="count">{{ rows|length|num }}</span></h2>
+        {% if rows %}<span class="note">Newest first{% if rows|length >= 200 %}, the latest 200{% endif %}</span>{% endif %}</div>
+    {% if rows %}
+    <div class="table-wrap">
+    <table class="data rows">
+        <thead>
+            <tr>
+                <th scope="col">Epoch and its fingerprint</th><th scope="col">Credentials</th>
+                <th scope="col">Valid</th><th scope="col">Closed (UTC)</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for r in rows %}
+            <tr{% if selected_epoch == r.epoch_id %} class="row-selected"{% endif %}>
+                <td class="row-name">Epoch #{{ r.epoch_id }}<span class="sub hash">{{ r.merkle_root }}</span></td>
+                <td data-label="Credentials"{% if r.leaf_count != r.committed_count %} class="is-warn"{% endif %}><a href="{{ url_for('epochs_list', epoch_id=r.epoch_id, _anchor='leaves-h') }}"{% if selected_epoch == r.epoch_id %} aria-current="true"{% endif %} aria-label="See the credentials in epoch #{{ r.epoch_id }}: {{ r.leaf_count|num }}{% if r.leaf_count != r.committed_count %} found of {{ r.committed_count|num }}{% endif %}">See {% if r.leaf_count == r.committed_count %}{{ 'the one' if r.leaf_count == 1 else 'all ' ~ (r.leaf_count|num) }}{% else %}{{ r.leaf_count|num }} found of {{ r.committed_count|num }}{% endif %}</a></td>
+                <td data-label="Valid"><span class="nowrap">{{ r.valid_from.strftime('%Y-%m-%d') }}</span> <span class="nowrap">to {{ r.valid_until.strftime('%Y-%m-%d') }}</span></td>
+                <td data-label="Closed (UTC)"><span class="nowrap">{{ r.closed_at.strftime('%Y-%m-%d %H:%M') }}</span><span class="sub">by {{ r.closed_by_username }}</span></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    {{ ui.nothing('No epoch has been closed yet, so no zero-knowledge proof can be checked.') }}
+    {% endif %}
+</section>
 
 {% if selected_epoch and leaves %}
-<h2>Leaves for epoch #{{ selected_epoch }}</h2>
-<table class="data">
-    <thead>
-        <tr>
-            <th>Leaf</th>
-            <th>Token</th>
-            <th>Holder</th>
-            <th>Status</th>
-            <th>Leaf Hash</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for l in leaves %}
-        <tr>
-            <td class="mono">#{{ l.leaf_id }}</td>
-            <td class="mono">
-                <a href="{{ url_for('tokens_detail', tok_id=l.token_id) }}">
-                    #{{ l.token_id }}
-                </a>
-            </td>
-            <td>{{ l.holder_name }}</td>
-            <td><span class="pill pill-{{ l.token_status|lower }}">{{ l.token_status }}</span></td>
-            <td class="mono" title="{{ l.leaf_hash }}">
-                {{ l.leaf_hash[:8] }}…{{ l.leaf_hash[-6:] }}
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
+<section class="sect" aria-labelledby="leaves-h">
+    <div class="sect-head"><h2 id="leaves-h" title="Leaves for epoch #{{ selected_epoch }}">Credentials in epoch #{{ selected_epoch }} <span class="count">{{ leaves|length|num }}</span></h2></div>
+    <div class="table-wrap">
+    <table class="data rows">
+        <thead>
+            <tr><th scope="col">Holder</th><th scope="col">Status today</th><th scope="col">Its fingerprint in the list</th><th scope="col">Entry</th></tr>
+        </thead>
+        <tbody>
+            {% for l in leaves %}
+            <tr>
+                <td class="row-name">{{ l.holder_name }}<span class="sub nowrap">Credential <a href="{{ url_for('tokens_detail', tok_id=l.token_id) }}">#{{ l.token_id }}</a></span></td>
+                <td class="row-state">{{ ui.credential_state(l.token_status, l.expiration_date, stacked=True) }}</td>
+                <td data-label="Fingerprint"><span class="sub hash">{{ l.leaf_hash }}</span></td>
+                <td data-label="Entry">#{{ l.leaf_id }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+</section>
 {% elif selected_epoch %}
-<div class="empty-state">No leaves for epoch #{{ selected_epoch }}.</div>
+<section class="sect" aria-labelledby="leaves-h">
+    <h2 id="leaves-h">Epoch #{{ selected_epoch }}</h2>
+    <p class="empty" title="No leaves for epoch #{{ selected_epoch }}">No credential is recorded under epoch #{{ selected_epoch }}.</p>
+</section>
 {% endif %}
 
-<div class="info-panel">
-    <h2>How epochs prove inclusion</h2>
-    <ol>
-        <li><strong>Closure:</strong> <code>uc11_close_epoch</code> takes a list of <code>(token_id, leaf_hash, proof_path)</code> tuples and a precomputed <code>merkle_root</code>, then writes one <code>TokenStateEpoch</code> + N <code>TokenStateEpochLeaf</code> rows under a per-procedure <code>pg_advisory_xact_lock</code>.</li>
-        <li><strong>Public inputs:</strong> the Plonky2 circuit binds the proof to <code>(epoch_id, context_id, nonce)</code>. Replay with a different nonce fails verification. Cross-epoch substitution fails verification.</li>
-        <li><strong>Substrate:</strong> Plonky2 is FRI-based and hash-only (Poseidon). The Rust crate <code>polaris_zk/</code> is the prover/verifier; <code>polaris_web/zk.py</code> is the Python subprocess wrapper.</li>
+<details class="fold">
+    <summary>How an epoch is closed and a proof is checked</summary>
+    <ol class="steps">
+        <li>An administrator closes an epoch (<span class="mono">uc11_close_epoch</span>). The credentials on
+            its list are sealed under one fingerprint and cannot be changed afterwards.</li>
+        <li>A holder's proof counts for one epoch, one context and one single-use number. Shown a second
+            time, or for another epoch, it is refused.</li>
+        <li>The proofs are made and checked with Plonky2, which rests on hash functions alone and needs no
+            secret setup.</li>
     </ol>
-    <p class="footnote">
-        Mechanism design: <code>docs/design/zk-snark.md</code>.
-    </p>
-</div>
+    <p class="note">In full: <span class="mono">docs/design/zk-snark.md</span>.</p>
+</details>
 {% endblock %}

@@ -11,12 +11,12 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin and the Polaris contributors"
 SPDX-License-Identifier = "Apache-2.0"
 
-# The brand files: the Polaris logo and star mark, the site's icon and mark (the logo's sun), the owl
-# emblem, and the Khaklin Technologies lockup. The license covers the files, not the names and marks
-# they carry (TRADEMARKS.md).
+# The brand files: the Polaris logo (the sun) as the mark and the icons of the site and the office,
+# the earlier logo that released links still point at, the owl emblem, and the Khaklin Technologies
+# lockup. The license covers the files, not the names and marks they carry (TRADEMARKS.md).
 [[annotations]]
 path = ["site/polaris_logo_clean.png", "site/polaris_logo.webp", "site/favicon.ico", "site/icon-*.png", "site/mark.webp",
-        "polaris_web/static/favicon.svg", "docs/assets/seal.svg", "site/khaklin.svg", "site/wordmark.svg"]
+        "polaris_web/static/brand/polaris-mark.webp", "polaris_web/static/brand/icon-*.png", "docs/assets/seal.svg", "site/khaklin.svg", "site/wordmark.svg"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "Apache-2.0"
@@ -38,20 +38,25 @@ SPDX-FileCopyrightText = "Internet.nl"
 SPDX-License-Identifier = "LicenseRef-Internet.nl-Badge"
 
 # The Polaris card reference design (PC-0001) in pictures: the renders, the frames of its motion and
-# the drawing sheets under site/card/, and the link card that shows it. All rights reserved.
+# the drawing sheets under site/card/, the link card that shows it, and the card on the office's
+# first page. All rights reserved.
 [[annotations]]
-path = ["site/card/**", "site/og.png", "site/share/polaris-*.jpg", ".github/social-preview.jpg"]
+path = ["site/card/**", "site/og.png", "site/share/polaris-*.jpg", ".github/social-preview.jpg",
+        "polaris_web/static/night/card.webp"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "LicenseRef-Polaris-Card-All-Rights-Reserved"
 
 # Original pictures of the night cathedral, including the
-# architectural plates, drawings, reliefs and images used on shared links.
+# architectural plates, drawings, reliefs, images used on shared links and
+# the copies the office shows (polaris_web/static/night/).
 # The separate source materials keep their upstream terms. See
 # DEVNOTES/courtyard/credits.md for the sources and the rendering process.
 [[annotations]]
 path = ["site/cathedral/**", "site/share/contact-*.jpg",
-        "site/share/privacy-*.jpg", "site/share/rights-*.jpg", "site/share/missing-*.jpg"]
+        "site/share/privacy-*.jpg", "site/share/rights-*.jpg", "site/share/missing-*.jpg",
+        "polaris_web/static/night/archive.webp", "polaris_web/static/night/desk.*",
+        "polaris_web/static/night/vigil.*"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "LicenseRef-Polaris-Site-Art-All-Rights-Reserved"

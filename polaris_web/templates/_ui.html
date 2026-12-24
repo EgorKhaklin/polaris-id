@@ -7,11 +7,11 @@
 <svg class="icon {{ cls }}"{% if label %} role="img" aria-label="{{ label }}"{% else %} aria-hidden="true" focusable="false"{% endif %}><use href="{{ url_for('static', filename='vendor/lucide/sprite.svg') }}?v={{ polaris_version }}#i-{{ name }}"></use></svg>
 {%- endmacro %}
 
-{# The page header: an eyebrow naming the section, the title, an optional lede, and actions. #}
-{% macro page_head(title, eyebrow=None, lede=None) -%}
+{# The page head: the page's name, one line on what the page is for (`lede`), and in a call block
+   its one main action. The bar above already names the group. #}
+{% macro page_head(title, lede=None) -%}
 <header class="page-head">
     <div class="page-head-text">
-        {% if eyebrow %}<p class="eyebrow">{{ eyebrow }}</p>{% endif %}
         <h1>{{ title }}</h1>
         {% if lede %}<p class="lede">{{ lede }}</p>{% endif %}
     </div>
@@ -20,9 +20,51 @@
 {%- endmacro %}
 
 {# A state pill. `state` is the stored value (ACTIVE, RESERVE, REVOKED, ...); the class carries
-   it so the palette follows the state, and the text stays readable without colour. #}
+   it so the palette follows the state, and the text stays readable without color. #}
 {% macro pill(state, text=None) -%}
 <span class="pill pill-{{ state }}">{{ text or state|replace('_', ' ')|title }}</span>
+{%- endmacro %}
+
+{# A credential's state. The database does not write an expiry back to the status, so one that still
+   reads active, reserve or dormant may be past its date: it says both, and nothing is lit.
+   `stacked` puts the second word under the first, for a column. #}
+{% macro credential_state(status, expires, stacked=False) -%}
+{%- if status in ('ACTIVE', 'RESERVE', 'DORMANT') and expires and expires < utc_today -%}
+{{ pill('NONE', status|title) }}{% if stacked %}<span class="sub lapsed">Past its expiry</span>{% else %} {{ pill('EXPIRED', 'Past its expiry') }}{% endif %}
+{%- else -%}{{ pill(status) }}{%- endif -%}
+{%- endmacro %}
+
+{# A date of birth, with its month as a word, so that no one reads the day for the month. #}
+{% macro birth(d) -%}
+<time datetime="{{ d.strftime('%Y-%m-%d') }}" title="{{ d.strftime('%Y-%m-%d') }}">{{ d.strftime('%b') }} {{ d.day }}, {{ d.year }}</time>
+{%- endmacro %}
+
+{# A notice: something true now that changes what the reader should do. `kind`: '' (to know), 'warn',
+   'danger', 'ok'. Not for help text, and not for what the last form did (that is a flash message). #}
+{% macro notice(text, kind='') -%}
+<div class="callout{% if kind %} callout-{{ kind }}{% endif %}" role="{{ 'alert' if kind == 'danger' else 'note' }}">{{ icon({'warn': 'triangle-alert', 'danger': 'circle-x', 'ok': 'circle-check'}.get(kind, 'info')) }}<p>{{ text }}</p></div>
+{%- endmacro %}
+
+{# Nothing to show: one plain sentence, and the way on where there is one. #}
+{% macro nothing(text, href=None, link=None) -%}
+<p class="empty">{{ text }}{% if href %} <a href="{{ href }}">{{ link }}</a>{% endif %}</p>
+{%- endmacro %}
+
+{# A form field: the label, the control (the call block), one line of help, what was wrong with it.
+   Give the control id="{name}", and aria-describedby="{name}-help" when there is help,
+   "{name}-error" and aria-invalid="true" when there is an error. #}
+{% macro field(name, label, help=None, error=None, optional=False) -%}
+<div class="form-group">
+    <label for="{{ name }}">{{ label }}{% if optional %} <span class="optional">(optional)</span>{% endif %}</label>
+    {{ caller() }}
+    {% if error %}<p class="field-error" id="{{ name }}-error">{{ error }}</p>{% endif %}
+    {% if help %}<p class="help" id="{{ name }}-help">{{ help }}</p>{% endif %}
+</div>
+{%- endmacro %}
+
+{# One thing a record admits, as a row that leads to it; the rows stand in <nav class="acts">. #}
+{% macro act(href, text) -%}
+<a class="act" href="{{ href }}">{{ text }}{{ icon('chevron-right') }}</a>
 {%- endmacro %}
 
 {# A count at any scale (lab/strategy/008). An exact count prints its grouped digits, or with
@@ -54,44 +96,38 @@
 {%- else -%}{{ p }}%{%- endif -%}
 {%- endmacro %}
 
-{# The navigation, as data: (group caption or None, [(endpoint, label, icon, roles or None,
+{# The navigation, as data: (group caption or None, [(endpoint, label, roles or None,
    [other endpoints that belong to this entry])]). roles None = every signed-in user. The
    breadcrumb and the current-page mark are derived from the same table, so they cannot drift. #}
 {% set NAV = [
     (None, [
-        ('dashboard', 'Overview', 'layout-dashboard', None, []),
+        ('dashboard', 'Overview', None, []),
     ]),
-    ('Registry', [
-        ('tokens_list', 'Credentials', 'id-card', None, ['tokens_detail', 'investigate_token']),
-        ('individuals_list', 'People', 'users', None, ['individuals_new', 'individuals_edit', 'investigate_individual', 'enrollment_summary']),
-        ('agencies_list', 'Authorities', 'landmark', None, ['agencies_new', 'agencies_edit']),
+    ('Records', [
+        ('tokens_list', 'Credentials', None, ['tokens_detail', 'investigate_token']),
+        ('individuals_list', 'People', None, ['individuals_new', 'individuals_edit', 'investigate_individual', 'enrollment_summary']),
+        ('agencies_list', 'Authorities', None, ['agencies_new', 'agencies_edit']),
     ]),
-    ('Operations', [
-        ('uc1_issue', 'Issue a credential', 'badge-plus', ('admin', 'operator'), []),
-        ('uc4_activate_reserve', 'Activate a reserve', 'power', ('admin', 'operator'), []),
-        ('uc5_bind_device', 'Bind a device', 'smartphone', ('admin', 'operator'), []),
-        ('uc6_migrate', 'Migrate an algorithm', 'arrow-right-left', ('admin', 'operator'), []),
-        ('uc8_revoke', 'Revoke', 'octagon-x', ('admin', 'operator'), []),
-        ('uc9_queue', 'Recovery', 'life-buoy', ('admin', 'operator'), ['uc9_initiate', 'uc9_decide']),
-    ]),
-    ('Verification', [
-        ('verifications_list', 'Verification log', 'shield-check', None, ['verifications_new']),
+    ('Work', [
+        ('uc1_issue', 'Issue a credential', ('admin', 'operator'), []),
+        ('uc4_activate_reserve', 'Activate a reserve', ('admin', 'operator'), []),
+        ('uc8_revoke', 'Revoke', ('admin', 'operator'), []),
+        ('uc9_queue', 'Recovery', ('admin', 'operator'), ['uc9_initiate', 'uc9_decide']),
+        ('uc5_bind_device', 'Bind a device', ('admin', 'operator'), []),
+        ('uc6_migrate', 'Migrate an algorithm', ('admin', 'operator'), []),
     ]),
     ('Transparency', [
-        ('anchors_list', 'Anchor batches', 'anchor', None, []),
-        ('epochs_list', 'ZK epochs', 'layers', None, []),
-        ('federation_viewer', 'Federation', 'network', None, []),
+        ('verifications_list', 'Verification log', None, ['verifications_new']),
+        ('anchors_list', 'Anchor batches', None, []),
+        ('epochs_list', 'Zero-knowledge epochs', None, []),
+        ('federation_viewer', 'Federation', None, []),
     ]),
-    ('Governance', [
-        ('athena_console', 'Athena', 'scale', None, []),
-    ]),
-    ('Analytics', [
-        ('atlas', 'Atlas', 'globe', None, []),
-    ]),
-    ('Audit', [
-        ('uc7_warrant_audit', 'Warrant audit', 'gavel', ('admin', 'auditor'), []),
-        ('duress_dashboard', 'Duress signals', 'siren', ('admin', 'auditor'), []),
-        ('sql_query', 'SQL console', 'terminal', ('admin', 'auditor'), []),
+    ('Oversight', [
+        ('athena_console', 'Athena', None, ['athena_self_test']),
+        ('atlas', 'Atlas', None, []),
+        ('uc7_warrant_audit', 'Warrant audit', ('admin', 'auditor'), []),
+        ('duress_dashboard', 'Duress signals', ('admin', 'auditor'), []),
+        ('sql_query', 'SQL console', ('admin', 'auditor'), []),
     ]),
 ] %}
 
@@ -102,13 +138,13 @@
 {% macro crumbs(endpoint, title) -%}
 {%- set found = namespace(group=None, label=None, href=None) -%}
 {%- for group, items in NAV -%}
-  {%- for ep, label, ic, roles, also in items -%}
+  {%- for ep, label, roles, also in items -%}
     {%- if endpoint == ep or endpoint in also -%}
       {%- set found.group = group -%}{%- set found.label = label -%}{%- set found.href = url_for(ep) -%}
     {%- endif -%}
   {%- endfor -%}
 {%- endfor -%}
-<ol class="crumbs">
+<ol class="crumbs{% if not found.group and not (found.label and title and title != found.label) %} crumbs-one{% endif %}">
 {%- if found.group %}<li>{{ found.group }}</li>{% endif -%}
 {%- if found.label and title and title != found.label -%}
 <li><a href="{{ found.href }}">{{ found.label }}</a></li><li aria-current="page">{{ title }}</li>
@@ -120,10 +156,21 @@
 </ol>
 {%- endmacro %}
 
+{# On a narrow screen the bar has no room for the breadcrumb: one link back to the section, over the
+   page. #}
+{% macro back(endpoint, title) -%}
+{%- for group, items in NAV -%}{%- for ep, label, roles, also in items -%}
+{%- if (endpoint == ep or endpoint in also) and title and title != label and (not roles or current_user.role in roles) -%}
+<a class="back" href="{{ url_for(ep) }}">{{ label }}</a>
+{%- endif -%}
+{%- endfor -%}{%- endfor -%}
+{%- endmacro %}
+
 {# Where an operation starts at any population (lab/strategy/008): the operator types what they
    hold, it travels in a POST body to /find/credential (never in a URL), and the page `next`
-   names comes back with the credential's number. #}
-{% macro find_credential(next, text='', label='Find the credential', autofocus=False) -%}
+   names comes back with the credential's number. `lit=False` where the page's gold button is
+   another one. `by_name=False` where the page offers the search by name itself. #}
+{% macro find_credential(next, text='', label='Find the credential', autofocus=False, lit=True, by_name=True) -%}
 <form method="post" action="{{ url_for('find_credential') }}" class="find" role="search" aria-label="Find a credential">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="next" value="{{ next }}">
@@ -132,14 +179,14 @@
         <input type="search" id="find-credential" name="credential" value="{{ text }}" required
                maxlength="128" class="mono" autocomplete="off" spellcheck="false"
                aria-describedby="find-credential-help"{% if autofocus %} autofocus{% endif %}>
-        <button type="submit" class="btn btn-primary">{{ icon('search') }}Find</button>
+        <button type="submit" class="btn{% if lit %} btn-primary{% endif %}">{{ icon('search') }}Find</button>
     </div>
-    <p class="help" id="find-credential-help">Its number (#1234), its token value or its card serial.</p>
+    <p class="help" id="find-credential-help">Its number (#1234), its token value or its card serial.{% if by_name %} Only have a name? <a href="{{ url_for('individuals_list') }}">Look under People</a>.{% endif %}</p>
 </form>
 {%- endmacro %}
 
 {# The same for a person: a number, or a name with the date of birth. #}
-{% macro find_person(next, text='', born='', autofocus=False) -%}
+{% macro find_person(next, text='', born='', autofocus=False, lit=True) -%}
 <form method="post" action="{{ url_for('find_person') }}" class="find" role="search" aria-label="Find a person">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="next" value="{{ next }}">
@@ -149,16 +196,26 @@
             <input type="search" id="find-person" name="person" value="{{ text }}" required
                    maxlength="200" autocomplete="off" spellcheck="false"
                    aria-describedby="find-person-help"{% if autofocus %} autofocus{% endif %}>
+            <p class="help" id="find-person-help">A number (#1234) alone, or the beginning of the name as recorded with the date of birth.</p>
         </div>
         <div class="form-group">
             <label for="find-born">Date of birth</label>
             <input type="date" id="find-born" name="born" value="{{ born }}"
                    aria-describedby="find-person-help">
         </div>
-        <button type="submit" class="btn btn-primary">{{ icon('search') }}Find</button>
+        <button type="submit" class="btn{% if lit %} btn-primary{% endif %}">{{ icon('search') }}Find</button>
     </div>
-    <p class="help" id="find-person-help">A number (#1234) alone, or the beginning of the name as recorded with the date of birth.</p>
 </form>
+{%- endmacro %}
+
+{# The second way in where a step starts from a credential and the clerk holds only a name: it leads
+   to the person, whose page offers the same step for the credential they hold. #}
+{% macro or_by_name(step) -%}
+<div class="or-by-name">
+    <h3>Only have the name?</h3>
+    <p class="note">Find the person. Their page shows the credentials they hold, and from there you {{ step }}.</p>
+    {{ find_person('investigate_individual', lit=False) }}
+</div>
 {%- endmacro %}
 
 {# A credential's state as a sentence reads it: "this one is a reserve", "is revoked". #}
@@ -171,18 +228,17 @@
 <div class="record">
     <div class="record-head">
         <a class="record-id mono" href="{{ url_for('tokens_detail', tok_id=c.token_id) }}">#{{ c.token_id }}</a>
-        {{ pill(c.status) }}
-        {% if c.past_expiry %}<span class="pill pill-EXPIRED">Past its expiry</span>{% endif %}
+        {{ credential_state(c.status, c.expiration_date) }}
         {% if change %}<a class="record-change" href="{{ change }}">Choose another</a>{% endif %}
     </div>
-    <dl class="kv">
+    <dl class="facts">
         <dt>Holder</dt>
         <dd><a href="{{ url_for('investigate_individual', ind_id=c.individual_id) }}">{{ c.legal_name }}</a> <span class="muted mono">#{{ c.individual_id }}</span></dd>
         <dt>Issuer</dt>
         <dd>{{ c.issuer_name }}</dd>
         <dt>Algorithm</dt>
         <dd><span class="mono">{{ c.algorithm_name }}</span>
-            {% if c.quantum_resistant %}<span class="type-tag type-tag-pq">PQ</span>{% else %}<span class="type-tag">Classical</span>{% endif %}</dd>
+            <span class="type-tag">{{ 'Post-quantum' if c.quantum_resistant else 'Classical' }}</span></dd>
         <dt>Token value</dt>
         <dd class="mono">{{ c.token_value }}</dd>
         <dt>Card serial</dt>
@@ -201,9 +257,9 @@
         <strong class="record-name">{{ p.legal_name }}</strong>
         {% if change %}<a class="record-change" href="{{ change }}">Choose another</a>{% endif %}
     </div>
-    <dl class="kv">
+    <dl class="facts">
         <dt>Date of birth</dt>
-        <dd>{{ p.date_of_birth.strftime('%Y-%m-%d') }}</dd>
+        <dd>{{ birth(p.date_of_birth) }}</dd>
         <dt>Jurisdiction</dt>
         <dd class="mono">{{ p.jurisdiction }}</dd>
         <dt>Enrolled</dt>

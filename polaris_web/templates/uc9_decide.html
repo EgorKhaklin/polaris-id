@@ -1,140 +1,122 @@
+{# Decide a recovery (UC-9, phase 2): administrators only. What is known about the request, then the
+   decision, then what an approval issues. Choosing "Reject" folds the new credential's fields away
+   (polaris.css, no script). uc9_complete_recovery holds the rule; the new credential is signed by the
+   requesting authority's key, under its algorithm. CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}UC-9: Decide Recovery #{{ req.recovery_id }}{% endblock %}
+{% block title %}Decide recovery #{{ req.recovery_id }}{% endblock %}
 {% block content %}
-<div class="uc-banner">
-    <div class="uc-id">Use Case 9: Phase 2</div>
-    <h1>Decide Recovery #{{ req.recovery_id }}</h1>
-    <div class="uc-desc">
-        Admin decision on a PENDING recovery. APPROVED issues a new ACTIVE token (with predecessor_token_id=NULL,
-        because the prior chain was lost) and transitions all of the individual's non-terminal tokens to LOST, publishing
-        each to RevocationList. Every transition is audit-tagged <code>[RECOVERY:{{ req.recovery_id }}]</code>.
-    </div>
+{% import "_ui.html" as ui with context %}
+{% macro stamp(t) %}{{ t.strftime('%Y-%m-%d %H:%M') }}{% endmacro %}
+{{ ui.page_head('Decide recovery #' ~ req.recovery_id, lede=req.legal_name ~ ' is reported to have lost every credential. You decide whether a new one is issued.') }}
+
+<div class="two work">
+<div>
+    <section class="sect" aria-labelledby="request-h">
+        <h2 id="request-h">The request</h2>
+        <dl class="facts">
+            <dt>Person</dt><dd><a href="{{ url_for('investigate_individual', ind_id=req.claimed_individual_id) }}">{{ req.legal_name }}</a> <span class="muted">#{{ req.claimed_individual_id }}</span></dd>
+            <dt>Opened</dt><dd>{{ stamp(req.requested_at) }} (UTC) <span class="muted">by {{ req.requesting_username }} (user #{{ req.requesting_user_id }})</span></dd>
+            <dt>For</dt><dd>{{ req.requesting_agency_name }} <span class="muted">#{{ req.requesting_agency_id }}</span></dd>
+        </dl>
+    </section>
+
+    <section class="sect" aria-labelledby="need-h">
+        <h2 id="need-h">What an approval needs</h2>
+        <dl class="facts">
+            <dt>Waiting period</dt><dd>{% if req.cooldown_passed %}{{ ui.pill('ok', 'Over') }} <span class="muted">since {{ stamp(req.cooldown_expires_at) }} (UTC)</span>{% else %}{{ ui.pill('PENDING', 'Until ' ~ stamp(req.cooldown_expires_at) ~ ' (UTC)') }}{% endif %}</dd>
+            <dt>Biometric</dt><dd>{% if req.biometric_verified %}{{ ui.pill('ok', 'Recorded') }}{% else %}{{ ui.pill('PENDING', 'Not yet') }}{% endif %}</dd>
+            <dt>Sworn statement</dt><dd>{% if req.sworn_statement_hash %}{{ ui.pill('ok', 'Recorded') }}{% else %}{{ ui.pill('PENDING', 'Not yet') }}{% endif %}</dd>
+            <dt>Second authority</dt><dd>{% if req.witness_agency_id %}{{ ui.pill('ok', 'Co-signed') }} <span class="muted">by {{ req.witness_agency_name }}</span>{% else %}{{ ui.pill('PENDING', 'Not yet') }}{% endif %}</dd>
+        </dl>
+    </section>
+
+    {% if req.status != 'PENDING' %}
+    {{ ui.notice('This request is closed: it was ' ~ req.status|lower ~ ('' if req.status == 'EXPIRED' else ' and cannot be decided again') ~ '.', 'warn') }}
+    {% else %}
+    {% if current_user.user_id == req.requesting_user_id %}
+    {{ ui.notice('You opened this request, so another administrator must decide it.', 'warn') }}
+    {% elif current_user.user_id == req.witness_co_sign_user_id %}
+    {{ ui.notice('You co-signed this request, so another administrator must decide it.', 'warn') }}
+    {% elif not (req.cooldown_passed and req.three_channels_present) %}
+    {{ ui.notice('This request cannot be approved yet: ' ~ ('the waiting period is not over' if not req.cooldown_passed else '') ~ (' and ' if not req.cooldown_passed and not req.three_channels_present else '') ~ ('a check is missing' if not req.three_channels_present else '') ~ '. It can be rejected.', 'warn') }}
+    {% endif %}
+    <form method="post" class="sect form decide">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <section aria-labelledby="decision-h">
+            <h2 id="decision-h">Your decision</h2>
+            <fieldset id="decision" aria-labelledby="decision-h">
+                <ul class="choice-list">
+                    <li><input type="radio" id="decision-approve" name="decision" value="APPROVED" required>
+                        <label for="decision-approve"><strong>Approve</strong> <span class="muted">A new credential is issued and put in force.</span></label></li>
+                    <li><input type="radio" id="decision-reject" name="decision" value="REJECTED" required>
+                        <label for="decision-reject"><strong>Reject</strong> <span class="muted">The request closes. Nothing is issued.</span></label></li>
+                </ul>
+            </fieldset>
+            {% call ui.field('reason', 'Reason', optional=True, help='What you checked, and where and when. It is kept with the decision.') %}
+            <textarea id="reason" name="reason" rows="3" maxlength="500" aria-describedby="reason-help"></textarea>
+            {% endcall %}
+        </section>
+
+        <section class="if-approved" aria-labelledby="new-h">
+            <h2 id="new-h">The new credential</h2>
+            <p class="note" id="new-note">An approval needs every field here. A rejection needs none.</p>
+            <div class="form-row">
+                {% call ui.field('new_token_value', 'Token value', help='The code it is known by. No other may have it.') %}
+                <input type="text" id="new_token_value" name="new_token_value" class="mono" maxlength="128" autocomplete="off" spellcheck="false" aria-describedby="new_token_value-help new-note">
+                {% endcall %}
+                {% call ui.field('new_serial', 'Card serial', help='The card’s own serial. No other may have it.') %}
+                <input type="text" id="new_serial" name="new_serial" class="mono" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="new_serial-help new-note">
+                {% endcall %}
+            </div>
+            <div class="form-row">
+                {% call ui.field('biometric_binding', 'Biometric taken') %}
+                <select id="biometric_binding" name="biometric_binding">
+                    <option value="">Choose&hellip;</option>
+                    <option value="IRIS">Iris</option>
+                    <option value="FINGERPRINT">Fingerprint</option>
+                    <option value="FACE">Face</option>
+                </select>
+                {% endcall %}
+                {% call ui.field('liveness_check', 'Liveness check') %}
+                <select id="liveness_check" name="liveness_check">
+                    <option value="">Choose&hellip;</option>
+                    <option value="MULTI_MODAL">Multi-modal</option>
+                    <option value="ACTIVE_CHALLENGE">Active challenge</option>
+                    <option value="PASSIVE">Passive</option>
+                </select>
+                {% endcall %}
+            </div>
+            {% call ui.field('published_location', 'Where the end of the old ones is published', help='The address where a verifier finds the entries for the credentials this ends, such as https://crl.example.org/recovery/' ~ req.recovery_id) %}
+            <input type="text" id="published_location" name="published_location" class="mono" maxlength="300" autocomplete="off" spellcheck="false" aria-describedby="published_location-help">
+            {% endcall %}
+            {# No name: the new credential is signed by the requesting authority's key, under its
+               algorithm, which the route derives where the signature is made. #}
+            {% call ui.field('signing_algorithm', 'Algorithm', help='Set by the requesting authority’s key, which signs the new credential. It cannot be changed here.') %}
+            <input type="text" id="signing_algorithm" value="{{ signer_algorithm }}" readonly aria-describedby="signing_algorithm-help">
+            {% endcall %}
+        </section>
+
+        <section class="final" aria-labelledby="end-h">
+            <h2 id="end-h">Close the request</h2>
+            <p>A decision cannot be changed. An approval also ends every active or reserve credential {{ req.legal_name }} still holds, for good.</p>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-danger">Record the decision</button>
+                <a href="{{ url_for('uc9_queue') }}" class="btn btn-ghost">Cancel</a>
+            </div>
+        </section>
+    </form>
+    {% endif %}
 </div>
 
-<div class="info-panel">
-    <h2>Request summary</h2>
-    <dl class="kv">
-        <dt>Claimed individual</dt>
-        <dd>#{{ req.claimed_individual_id }}: <strong>{{ req.legal_name }}</strong></dd>
-
-        <dt>Requested at</dt>
-        <dd class="mono">{{ req.requested_at.strftime('%Y-%m-%d %H:%M:%S') }}</dd>
-
-        <dt>Requesting agency</dt>
-        <dd>#{{ req.requesting_agency_id }}: {{ req.requesting_agency_name }}</dd>
-
-        <dt>Requesting user</dt>
-        <dd>{{ req.requesting_username }} (user #{{ req.requesting_user_id }})</dd>
-
-        <dt>Cool-down expires</dt>
-        <dd class="mono">{{ req.cooldown_expires_at.strftime('%Y-%m-%d %H:%M:%S') }}
-            {% if req.cooldown_passed %}
-                <span class="pill pill-success">passed</span>
-            {% else %}
-                <span class="pill pill-warn">not yet</span>
-            {% endif %}
-        </dd>
-
-        <dt>OOB channels</dt>
-        <dd>
-            <span class="pill {% if req.biometric_verified %}pill-success{% else %}pill-warn{% endif %}">
-                Biometric: {% if req.biometric_verified %}verified{% else %}pending{% endif %}
-            </span>
-            <span class="pill {% if req.sworn_statement_hash %}pill-success{% else %}pill-warn{% endif %}">
-                Sworn statement: {% if req.sworn_statement_hash %}recorded{% else %}pending{% endif %}
-            </span>
-            <span class="pill {% if req.witness_agency_id %}pill-success{% else %}pill-warn{% endif %}">
-                Witness agency: {% if req.witness_agency_id %}{{ req.witness_agency_name }}{% else %}pending{% endif %}
-            </span>
-        </dd>
-
-        <dt>Three-channel gate</dt>
-        <dd>
-            {% if req.three_channels_present %}
-                <span class="pill pill-success">all three verified</span>
-            {% else %}
-                <span class="pill pill-warn">incomplete: APPROVED will be refused</span>
-            {% endif %}
-        </dd>
-    </dl>
+<aside class="two-side sect" aria-labelledby="what-h">
+    <h2 id="what-h">What an approval does</h2>
+    <ol class="steps">
+        <li>Every active or reserve credential the person still holds ends, and that is published.</li>
+        <li>A new credential is issued by the requesting authority and becomes active. It names no credential before it, because the old ones are lost.</li>
+        <li>Every change carries the number of this request in the history.</li>
+    </ol>
+    <p>All of it happens, or none of it.</p>
+    <p class="note" title="UC-9, uc9_complete_recovery">The database itself holds these rules.</p>
+</aside>
 </div>
-
-<form method="post" class="standard">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-    <div class="form-row">
-        <div class="form-group">
-            <label for="decision">Decision</label>
-            <select id="decision" name="decision" required>
-                <option value="APPROVED">APPROVED: issue new token</option>
-                <option value="REJECTED">REJECTED: close without issuing</option>
-            </select>
-        </div>
-        <div class="form-group full">
-            <label for="reason">Reason / Notes</label>
-            <textarea id="reason" name="reason" rows="2" maxlength="500"
-                      placeholder="e.g. 'Identity verified at PA-Allegheny office on 2026-05-13; biometric match confirmed'"></textarea>
-        </div>
-    </div>
-
-    <h2>New token (required only if APPROVED)</h2>
-
-    <div class="form-row">
-        <div class="form-group">
-            <label for="new_token_value">Token value</label>
-            <input type="text" id="new_token_value" name="new_token_value"
-                   class="mono" maxlength="128"
-                   placeholder="TKN-XX-2026-RCV-...">
-        </div>
-        <div class="form-group">
-            <label for="new_serial">Physical serial</label>
-            <input type="text" id="new_serial" name="new_serial"
-                   class="mono" maxlength="64"
-                   placeholder="SN-...">
-        </div>
-    </div>
-
-    <div class="form-row">
-        <div class="form-group">
-            <label for="signing_algorithm">Signing algorithm</label>
-            {# No name: the new credential is signed by the requesting authority's key, under
-               its algorithm, which the route derives where the signature is made. #}
-            <input type="text" id="signing_algorithm" value="{{ signer_algorithm }}" readonly
-                   aria-describedby="signing-algorithm-help">
-            <span class="help" id="signing-algorithm-help">The requesting authority's key signs the new credential, so it is under this algorithm, which the credential and its signature record.</span>
-        </div>
-        <div class="form-group">
-            <label for="biometric_binding">Biometric binding</label>
-            <select id="biometric_binding" name="biometric_binding">
-                <option value="">Select&hellip;</option>
-                <option value="IRIS">IRIS</option>
-                <option value="FINGERPRINT">FINGERPRINT</option>
-                <option value="FACE">FACE</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label for="liveness_check">Liveness check</label>
-            <select id="liveness_check" name="liveness_check">
-                <option value="">Select&hellip;</option>
-                <option value="MULTI_MODAL">MULTI_MODAL</option>
-                <option value="ACTIVE_CHALLENGE">ACTIVE_CHALLENGE</option>
-                <option value="PASSIVE">PASSIVE</option>
-            </select>
-        </div>
-    </div>
-
-    <div class="form-row">
-        <div class="form-group full">
-            <label for="published_location">Published CRL location (for the lost tokens being revoked)</label>
-            <input type="text" id="published_location" name="published_location"
-                   class="mono" maxlength="300"
-                   placeholder="https://crl.idtoken.gov/recovery/{{ req.recovery_id }}">
-        </div>
-    </div>
-
-    <div class="form-actions">
-        <button type="submit" class="btn btn-gold">Record Decision</button>
-        <a href="{{ url_for('uc9_queue') }}" class="btn btn-secondary">Cancel</a>
-    </div>
-</form>
 {% endblock %}

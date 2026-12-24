@@ -4,7 +4,7 @@
 <div class="flash-region" role="status" aria-live="polite">
     {% for category, message in messages %}
     <div class="flash flash-{{ category }}">
-        <span class="flash-icon">{{ ui.icon('circle-check' if category == 'success' else ('circle-x' if category == 'error' else ('triangle-alert' if category == 'warning' else 'info'))) }}</span>
+        <span class="flash-icon"><span class="visually-hidden">{{ {'success': 'Done:', 'error': 'Error:', 'warning': 'Warning:'}.get(category, 'Note:') }}</span>{{ ui.icon('circle-check' if category == 'success' else ('circle-x' if category == 'error' else ('triangle-alert' if category == 'warning' else 'info'))) }}</span>
         <span class="flash-text">{{ message }}</span>
         {% if category != 'success' %}
         <button type="button" class="flash-dismiss" aria-label="Dismiss this message">{{ ui.icon('x', 'icon-sm') }}</button>

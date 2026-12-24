@@ -360,6 +360,18 @@ class CheckIn(unittest.TestCase):
         self.assertEqual(_get(base + "/")[0], 200)
         self.assertEqual(_get(base + "/logo.webp")[0], 200)
 
+    def test_the_desk_shows_the_sites_mark_unless_another_is_named(self):
+        tmp = pathlib.Path(self.tmp.name)
+        named = tmp / "own.webp"
+        named.write_bytes(b"own")
+        mark = (HERE.parents[3] / "site" / "mark.webp").read_bytes()
+        for logo, expected in (("", mark), (str(named), b"own"), (str(tmp / "absent.webp"), None)):
+            env = {"CHECKIN_PUBLIC_URL": "https://desk.example", "CHECKIN_PKI": str(tmp / "pki"),
+                   "CHECKIN_ALLOWED": "example.org", "CHECKIN_LOGO": logo}
+            with mock.patch.dict(os.environ, env), mock.patch.object(checkin, "create_app") as made:
+                checkin.from_env()
+            self.assertEqual(made.call_args.kwargs["logo"], expected, logo)
+
     def test_it_will_not_start_without_a_list_a_ca_or_an_issuer(self):
         for allowed, anchors, issuer in (([], self.standin_ca, ISSUER), ([" "], self.standin_ca, ISSUER),
                                          (["example.org"], [], ISSUER),
