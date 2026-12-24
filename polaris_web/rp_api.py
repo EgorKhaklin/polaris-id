@@ -2517,7 +2517,8 @@ def api_v1_auth_authorize():
     'S256', context_id, disclosure_level, token_value, signature_hex, presented_code?,
     require_holder_key?, login_proof? {issued_at, signature_hex}, required_enrollment?}. Possession-
     authenticated, no session. Refuses a relying party without the 'authenticate' scope
-    (uniform invalid_client) and a step-up the holder cannot meet, and after those a credential
+    (uniform invalid_client), a context that does not exist, whatever credential, proof or code is
+    beside it, and a step-up the holder cannot meet, and after those a credential
     that is not ACTIVE or not permitted in the context and an enrollment status other than a
     required one; a duress code beside a proved login, whatever the credential's state, is served
     identically and recorded silently. login_proof is the holder's
@@ -2553,6 +2554,10 @@ def api_v1_auth_authorize():
     if rp['required_context_id'] is not None and context_id != int(rp['required_context_id']):
         return jsonify(error='policy_violation',
                        error_description="the relying party's registered policy binds authentication to context %d" % int(rp['required_context_id'])), 403
+    # Looked up before the credential, the proof and the code are read: the ID token and the duress
+    # record each name the context, so it has to be one that is there.
+    if not query("SELECT 1 FROM VerificationContext WHERE context_id = %s", (context_id,), fetch='one', primary=True):
+        return jsonify(error='invalid_request', error_description='context_id names no context of this instance'), 400
     disclosure_level = str(body.get('disclosure_level') or 'ZERO_KNOWLEDGE').upper()
     if disclosure_level not in ('ZERO_KNOWLEDGE', 'SELECTIVE', 'FULL'):
         return jsonify(error='invalid_request', error_description='disclosure_level must be ZERO_KNOWLEDGE, SELECTIVE or FULL'), 400

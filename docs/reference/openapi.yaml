@@ -389,7 +389,9 @@ paths:
       summary: Holder authorizes a relying party; returns a PKCE authorization code.
       description: |
         Possession-authenticated; no session (P8.4). The relying party must hold the `authenticate`
-        scope. The credential must be ACTIVE and permitted in `context_id`; a wrong/unknown credential
+        scope. A `context_id` that does not exist is invalid_request, and neither the credential, the
+        proof nor the code beside it is read.
+        The credential must be ACTIVE and permitted in `context_id`; a wrong/unknown credential
         is the uniform not_verifiable; an unmet step-up is insufficient_assurance, answered before the
         credential's state, its contexts and the enrollment are judged; a duress code beside a proved
         login, the credential ACTIVE or not, is served identically and recorded silently. The

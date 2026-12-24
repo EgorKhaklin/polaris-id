@@ -921,8 +921,9 @@ two-instance federation drill.
 code_challenge, code_challenge_method: "S256", context_id, disclosure_level, token_value,
 signature_hex, presented_code?, require_holder_key?, login_proof?: {issued_at, signature_hex},
 required_enrollment?}`. The relying party must hold the `authenticate` scope (uniform `401
-invalid_client` otherwise); the credential must be ACTIVE and permitted in `context_id`, the
-context the ID token names (`403 forbidden`); a wrong or unknown
+invalid_client` otherwise); a `context_id` that does not exist is `400 invalid_request`, one answer
+whatever credential, proof or code is beside it, none of which is read; the credential must be
+ACTIVE and permitted in that context, the one the ID token names (`403 forbidden`); a wrong or unknown
 credential is the uniform `400 not_verifiable`; an unmet step-up is `403
 insufficient_assurance`, answered before the credential's state, its contexts and the enrollment
 are judged; a duress code beside a proved login (the genuine credential, and `login_proof` where

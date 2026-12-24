@@ -1233,9 +1233,9 @@ class AuthBrokerTests(UnauthenticatedTestCase):
         known = {r['context_id'] for r in flask_app.query("SELECT context_id FROM VerificationContext", primary=True)}
         self.assertTrue(permitted and known - permitted, 'fixture: the credential is permitted in some contexts, not all')
         self.assertEqual(self._authorize(cid, tv, sig, challenge, context_id=min(permitted)).status_code, 200, 'control')
-        for ctx in (min(known - permitted), max(known) + 1000):
+        for ctx, refused in ((min(known - permitted), (403, 'forbidden')), (max(known) + 1000, (400, 'invalid_request'))):
             r = self._authorize(cid, tv, sig, challenge, context_id=ctx)
-            self.assertEqual((r.status_code, r.get_json().get('error')), (403, 'forbidden'), 'context_id=%d' % ctx)
+            self.assertEqual((r.status_code, r.get_json().get('error')), refused, 'context_id=%d' % ctx)
             self.assertNotIn('code', r.get_json())
 
     def test_authorization_code_is_opaque(self):
@@ -22080,6 +22080,38 @@ class LoginStepUpTests(_HolderKeys, UnauthenticatedTestCase):
                 else:
                     self.assertEqual((right[0], wrong[0], none[0]), (200, 200, 200), 'control: it signs in')
 
+    def test_a_context_that_does_not_exist_is_refused_before_anything_is_read(self):
+        """One answer for a live, a forged and a revoked credential, with and without the holder's proof,
+        with no code, a wrong one and the right one. A context that is there and not permitted is judged as ever."""
+        cid, _secret = self._rp('authenticate')
+        bound, _secret = self._rp('authenticate')
+        _owner_query("UPDATE RelyingParty SET required_context_id = 1 WHERE client_id = %s", (bound,))
+        _pk, sk = self._registered_key()
+        self._with_a_duress_code()
+        _v, challenge = self._pkce()
+        genuine, sig = self.pack, self.pack['signature_hex']
+        forged = dict(genuine, signature_hex=('00' if sig[:2] != '00' else '01') + sig[2:])
+        answers = []
+        with patch.dict(os.environ, {'POLARIS_DURESS_SYNC': '1'}), \
+                patch.object(rp_api, '_possession_authenticated', wraps=rp_api._possession_authenticated) as proved:
+            seen, wrote = self._compared(cid, challenge, context_id=5, presented_code='4321')
+            self.assertEqual((seen[0], json.loads(seen[1])['error'], wrote, proved.call_count), (403, 'forbidden', 1, 1),
+                             'control: a context that is there and not permitted')
+            for self.pack, change in ((genuine, None), (forged, None), (genuine, self.REVOKE)):
+                if change:
+                    _owner_write(change, (self.tid,))
+                for context in (0, -1, 2 ** 31, 2 ** 63, 10 ** 30):
+                    proof = self._proof(sk, cid, challenge, context_id=context)
+                    answers += [self._compared(cid, challenge, context_id=context, **held, **code)
+                                for held in ({}, {'login_proof': proof})
+                                for code in ({}, {'presented_code': '9999'}, {'presented_code': '4321'})]
+            self.assertEqual(proved.call_count, 1, 'the credential was read')
+        (status, said, _headers), wrote = answers[0]
+        self.assertEqual((len(answers), status, json.loads(said)['error'], wrote), (90, 400, 'invalid_request', 0))
+        self.assertEqual([a for a in answers if a != answers[0]], [], 'one answer for all of them')
+        for party, own in ((bound, 'policy_violation'), ('rp_nobody', 'invalid_client')):
+            self.assertEqual(json.loads(self._compared(party, challenge, context_id=0)[0][1])['error'], own)
+
     def test_a_login_refused_for_its_proof_is_answered_alike_whatever_else_would_refuse_it(self):
         """The state, the context and the enrollment are judged after the proof: without one the answer is that
         of a credential nothing else speaks against, and with one each has its own refusal."""
@@ -22088,7 +22120,7 @@ class LoginStepUpTests(_HolderKeys, UnauthenticatedTestCase):
         _v, challenge = self._pkce()
         unproved, _none = self._compared(cid, challenge)
         self.assertEqual((unproved[0], json.loads(unproved[1])['error']), (403, 'insufficient_assurance'))
-        for what, sent, own in (('the context', {'context_id': 999}, ('forbidden', 'not permitted')),
+        for what, sent, own in (('the context', {'context_id': 5}, ('forbidden', 'not permitted')),
                                 ('the enrollment', {'required_enrollment': 'EXEMPT'}, ('insufficient_enrollment', 'EXEMPT')),
                                 ('the state', {}, ('forbidden', 'not ACTIVE'))):
             with self.subTest(what):
