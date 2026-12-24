@@ -26,6 +26,8 @@ not a stand-in, so the scoping under test is the scoping that ships.
 
 Run: python3 lab/linkability/adversary.py [--holders N] [--trials K]
 """
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json

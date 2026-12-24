@@ -16,8 +16,7 @@ SPDX-License-Identifier = "Apache-2.0"
 # they carry (TRADEMARKS.md).
 [[annotations]]
 path = ["site/polaris_logo_clean.png", "site/polaris_logo.webp", "site/favicon.ico", "site/icon-*.png", "site/mark.webp",
-        "polaris_web/static/favicon.svg", "docs/assets/seal.svg", "site/khaklin.svg", "site/wordmark.svg",
-        "site/hero/coin-*"]
+        "polaris_web/static/favicon.svg", "docs/assets/seal.svg", "site/khaklin.svg", "site/wordmark.svg"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "Apache-2.0"
@@ -112,8 +111,8 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2020 The Cinzel Project Authors"
 SPDX-License-Identifier = "OFL-1.1"
 
-# MapLibre GL JS 5.24.0, byte for byte its npm build. Sources: its LICENSE.txt (MapLibre, and the code it holds
-# from mapbox-gl-js, glfx.js and d3-color) and its v5.24.0 lockfile. The bundled packages are the 17 that the
+# MapLibre GL JS 5.24.2, byte for byte its npm build. Sources: its LICENSE.txt (MapLibre, and the code it holds
+# from mapbox-gl-js, glfx.js and d3-color) and its v5.24.2 lockfile. The bundled packages are the 17 that the
 # build's own sourcemap, dist/maplibre-gl.js.map, names as sources; each holder is from that package's LICENSE
 # at its locked version. @maplibre/mlt is offered as "MIT OR Apache-2.0" and is taken here under MIT.
 [[annotations]]
@@ -124,7 +123,7 @@ SPDX-FileCopyrightText = ["2020-2025 MapLibre contributors", "2014-2025 Mapbox",
                           "2017-2018 Vladimir Agafonkin", "2011 Gary Court", "Microsoft Corporation"]
 SPDX-License-Identifier = "BSD-3-Clause AND MIT AND ISC AND BSD-2-Clause AND 0BSD"
 
-# MapLibre GL JS 5.24.0's stylesheet, MapLibre's own and mapbox-gl-js's.
+# MapLibre GL JS 5.24.2's stylesheet, MapLibre's own and mapbox-gl-js's.
 [[annotations]]
 path = ["polaris_web/static/vendor/maplibre-gl.css"]
 precedence = "closest"

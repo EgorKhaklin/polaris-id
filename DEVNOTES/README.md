@@ -12,7 +12,7 @@ are assessor-facing material and were filed where an assessor would not look.
 | File | What it holds |
 |---|---|
 | [courtyard/](courtyard/README.md) | Local preview, artwork, score and film tools for the project site |
-| [style.md](style.md) | The house style: declarative prose, no em-dashes, no cosmic framing, and the quality bar a ship has to clear |
+| [style.md](style.md) | The house style: plain, declarative prose without em dashes, the quality bar, and scope |
 | [known-gotchas.md](known-gotchas.md) | Things that have already cost an hour: environment quirks, tool behaviour, and the traps in this codebase |
 | [record.md](record.md) | The project record: the completed arcs and the deployment phase log, moved out of MISSION.md at v9.195 |
 

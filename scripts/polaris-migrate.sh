@@ -155,11 +155,8 @@ done
 NAME_PATTERN='^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{3}-[a-z][a-z0-9_-]*$'
 
 # --target=dev-stack drives the DEV compose stack (service `db`, database
-# polaris_test). It exists because the launcher's Docker path needs migrations
-# and code-object sync against the container database: the v9.152 refresh only
-# ever ran on the native path, so a persistent dev volume kept pre-v9.146 atlas
-# function signatures and the app 500d with the exact ATLAS-FEED-INTERRUPTED
-# failure v9.152 was shipped to fix. Files are streamed over stdin, so nothing
+# polaris_test). polaris.sh uses it on every start, so a database it kept
+# has the checkout's migrations and functions. Files are streamed over stdin, so nothing
 # needs to be mounted at a particular container path.
 # The docker branches redirect stdin from /dev/null. Without that,
 # `docker compose exec -T` attaches the caller's stdin and DRAINS it, so when

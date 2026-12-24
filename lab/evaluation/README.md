@@ -8,6 +8,11 @@ The readiness ledger extrapolates every core count from one one-core figure. Thi
 replaces extrapolation with measurement, one path at a time. Lab work: no guarantee, no
 behaviour change.
 
+**Version measured:** Polaris 1.0.0-rc.62 (offline and online, commits 7fc3c20e and 31a6e7bf), rc.64
+(database fault, 07baf5b2) and rc.66 (Redis and worker faults, 2fcf92ee), 2026-09-27 and 28, before the
+application had a database connection pool (2026-10-07). For sizing, see the
+[performance baseline](../../docs/reference/PERFORMANCE-BASELINE.md).
+
 **Machine, every section:** Apple M3, 8 cores, macOS 26.3 (arm64), Python 3.12.13, liboqs-python
 0.16.0, cryptography 50.0.1; for the online runs gunicorn 26.2.0 and PostgreSQL 16.14 on the same
 machine over TCP to `localhost` (trust authentication, the schema owner, no pgbouncer). One
@@ -85,13 +90,13 @@ Bootstrap 95% intervals; host idle from `top` over 8 s inside each window; every
 `results/online_verify_latency_w{4,8}.csv.gz`. Per request, profiled in-process
 ([`results/online_verify_breakdown.json`](results/online_verify_breakdown.json), 500 requests):
 17.8 ms wall and 3.8 ms CPU; 9.7 ms opening database connections (three per request: `query()`
-opens one per statement), 6.5 ms running the three statements, 0.14 ms in the ML-DSA-65 verify.
+opened one per statement), 6.5 ms running the three statements, 0.14 ms in the ML-DSA-65 verify.
 
 - One online verification takes about 18 ms at p50, about 150 times the offline 122 us. The
-  signature is under 1% of it; three new PostgreSQL connections per request dominate.
+  signature is under 1% of it; three new PostgreSQL connections per request dominated.
 - Throughput stops scaling at the worker count (about 156 a second at 4 workers, 165 at 8);
   past it, latency grows linearly and nothing fails up to 64 clients.
-- At 8 workers the host is saturated (1 to 2% idle): the ceiling is the connection-per-statement
+- At 8 workers the host is saturated (1 to 2% idle): the ceiling was the connection-per-statement
   pattern consuming the CPU (about 500 backends started a second), not ML-DSA and not the
   worker count.
 - The run: one host over loopback, gunicorn's sync workers (4 and 8) connected straight to
@@ -165,7 +170,7 @@ application's side, a statement in flight fails and new connections are refused,
 - During the outage the endpoint fails closed and fast: every request that needed the database
   got a 500 in about 15 ms, one `OperationalError` each in the server log; a statement killed
   mid-flight ended in an error, never a verdict.
-- Recovery is immediate: the application opens a connection per statement and holds no pool, so
+- Recovery was immediate: the application opened a connection per statement and held no pool, so
   the first correct answer came 52 to 67 ms after the restore command.
 - The 500 was the HTML error page, against API.md's JSON promise; fixed since rc.65 (every
   framework error on `/api/*` is JSON).
@@ -197,7 +202,7 @@ empty. `--fault worker`: one worker gets SIGKILL, as an OOM kill would. The mach
 **Each fault run:** one machine over loopback, no pgbouncer or replica; a full 10 s outage of the
 database or of the limiter's Redis, or one worker killed with SIGKILL. The high-availability
 profile has its own drills (`scripts/polaris-failover-drill.sh`, `scripts/polaris-chaos-drill.sh`).
-On macOS the server runs with `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`, as the launcher does;
+On macOS the server runs with `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`;
 without it a respawned worker died at once.
 
 Re-run with the online measurement's state (issue a second credential with the `issue`

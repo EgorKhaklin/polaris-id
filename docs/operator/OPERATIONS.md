@@ -55,8 +55,8 @@ This checklist is what to have in hand before the first production start.
       `polaris-backup.sh --dest` with an off-host copy, or the pgBackRest S3
       repository), and the backup key file set
       (`POLARIS_BACKUP_KEY_FILE`; see [DR.md](DR.md))
-- [ ] Pager wired: the on-call product's webhook URL written to a file
-      mounted at `/etc/alertmanager/secrets/pager_webhook_url` (see
+- [ ] Pager wired: the webhook URL, or the key or URL file of the native block
+      for PagerDuty, Slack or Teams, mounted into Alertmanager (see
       [RUNBOOKS.md, Paging](RUNBOOKS.md#paging-wiring-the-receiver)), and a
       synthetic `PolarisDuressEvent` sent through it with `amtool alert add`
 - [ ] Admin operator username and password file ready for the first
@@ -1228,8 +1228,8 @@ rotation. The contract is enforced by `HealthEndpointTests` in
 ### Alerts and thresholds
 
 The alert rules are a shipped, promtool-validated artifact:
-[polaris-alerts.yml](../../deploy/observability/polaris-alerts.yml) (10
-rules, severity-labelled to the SEV ladder in [DR.md](DR.md)). Every rule has
+[polaris-alerts.yml](../../deploy/observability/polaris-alerts.yml), its rules
+labeled by the SEV ladder in [DR.md](DR.md). Every rule has
 a runbook in [RUNBOOKS.md](RUNBOOKS.md), and the availability, latency, and
 database-latency objectives the thresholds derive from are in
 [SLOS.md](SLOS.md). Do not maintain a second threshold table here.
@@ -1281,6 +1281,14 @@ overlay scrapes the stack it joins with no edit.
 | `polaris_quota_refusals_total` | counter | kind, agency_id | Writes refused by an `AgencyQuota` cap (`PolarisQuotaRefusals` pages on any increase) |
 | `polaris_db_query_latency_seconds` | histogram | | DB round-trip (sampled on `/api/health` probes) |
 | `polaris_app_info` | gauge | version | App metadata; value always 1; the label carries the data |
+| `polaris_verify_witness_disagreements_total` | counter | | Sampled verifications where the second ML-DSA witness disagreed (`PolarisWitnessDisagreement` pages on any increase) |
+| `polaris_replica_failback_total` | counter | | Read-only queries that fell back from the replica to the primary |
+| `polaris_db_replica_lag_seconds` | gauge | replica | How far the read replica trails the primary; NaN when it did not answer; present where a replica is configured (`PolarisReplicaBehind`) |
+| `polaris_db_replica_lag_limit_seconds` | gauge | replica | The staleness limit, `POLARIS_REPLICA_MAX_LAG_S`, beyond which reads go to the primary |
+| `polaris_clock_skew_seconds` | gauge | | This instance's clock minus the database's; NaN when unmeasured (`PolarisClockSkew`) |
+| `polaris_state_filesystem_bytes` | gauge | kind | Size (`size`) and free space (`free`) of the filesystem holding the state directory (`PolarisDiskFilling`) |
+| `polaris_backup_last_success_timestamp_seconds` | gauge | kind | Unix time of the newest `dump`, `pgbackrest`, `dump-verified` and `restore-verified` backup on record; 0 for none (`PolarisBackupStale`, `PolarisBackupUnverified`, `PolarisRestoreUnverified`) |
+| `polaris_db_archive_last_timestamp_seconds` | gauge | outcome | Unix time the database last archived (`archived`) or failed to archive (`failed`) a WAL segment; 0 for never (`PolarisArchiveFailing`) |
 
 `/metrics` aggregates across all gunicorn workers (Prometheus multiprocess
 mode), so an absolute counter is whole-app.
@@ -1720,12 +1728,6 @@ Cause: `POLARIS_SECRET_KEY` was rotated with `--drop-old`, or rotated twice. A
 plain rotation keeps the retired key, so the sessions it signed still verify;
 after `--drop-old`, or a second rotation, they fail validation. Expected
 behavior; operators must sign in again.
-
-### "Localhost refused to connect" (dev launcher only)
-
-Affects only the dev launcher (`polaris_mac_launch.sh`), not the production
-stack; the two root causes and their fixes are in
-[DEVNOTES/known-gotchas.md](../../DEVNOTES/known-gotchas.md).
 
 ### "ZK prove takes >30 seconds"
 

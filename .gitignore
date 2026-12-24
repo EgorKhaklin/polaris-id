@@ -103,8 +103,7 @@ yarn-error.log*
 
 # ============================================================================
 # Runtime state
-# The launcher and the development server write here (POLARIS_STATE_DIR,
-# which defaults under /tmp). None of it is source.
+# polaris.sh keeps its session key and its log in polaris-state/. None of it is source.
 # ============================================================================
 polaris-state/
 state/

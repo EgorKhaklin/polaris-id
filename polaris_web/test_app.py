@@ -2475,35 +2475,6 @@ class ListsAndRecordsAtScaleTests(PolarisTestCase):
         _assert_bounded_plans(self, statements, budget=6_000, sample_rows=0)
 
 
-class HeartbeatTests(PolarisTestCase):
-    """Browser-presence beacons used by the launcher's watch mode. They
-    exist only under POLARIS_LAUNCHER_WATCH (v9.206); when on, they work
-    without authentication and without CSRF, and the beacon script is on
-    every page; when off, the routes are 404 and no page carries the script."""
-
-    def test_heartbeat_post_returns_204_in_launcher_mode(self):
-        with patch.object(flask_app, 'LAUNCHER_WATCH', True):
-            r = self.client.post('/api/heartbeat')
-        self.assertEqual(r.status_code, 204)
-
-    def test_quit_post_returns_204_in_launcher_mode(self):
-        with patch.object(flask_app, 'LAUNCHER_WATCH', True):
-            r = self.client.post('/api/quit')
-        self.assertEqual(r.status_code, 204)
-
-    def test_beacon_script_only_in_launcher_mode(self):
-        with patch.object(flask_app, 'LAUNCHER_WATCH', True):
-            self.assertIn('heartbeat.js', self.client.get('/dashboard').get_data(as_text=True))
-        with patch.object(flask_app, 'LAUNCHER_WATCH', False):
-            self.assertNotIn('heartbeat.js', self.client.get('/dashboard').get_data(as_text=True))
-
-    def test_launcher_routes_absent_outside_launcher_mode(self):
-        with patch.object(flask_app, 'LAUNCHER_WATCH', False):
-            self.assertEqual(self.client.post('/api/heartbeat').status_code, 404)
-            self.assertEqual(self.client.post('/api/quit').status_code, 404)
-            self.assertEqual(self.client.get('/api/since-heartbeat').status_code, 404)
-
-
 class DemoGateTests(PolarisTestCase):
     """The synthetic walkthrough and its landing call to action exist only
     under DEMO_MODE, which is never on in production (v9.206)."""
@@ -8967,37 +8938,6 @@ class GunicornConfigTests(unittest.TestCase):
         self.assertEqual(self._resolve_workers({'WEB_CONCURRENCY': 'garbage'}), 4)
 
 
-class StateDirPermsTests(unittest.TestCase):
-    """v9.112: _ensure_state_dir must lock the state dir to its owner (0o700) in
-    production: the dir can hold sensitive state (in dev, the persisted
-    secret_key), and a world-writable mode would let any local account replace
-    those files. Outside production it never widens the mode; the watch-mode
-    launcher sets the cross-uid mode its docker dev path needs."""
-
-    def _resulting_mode(self, production, start):
-        import tempfile, shutil, stat
-        from unittest import mock
-        import app as polaris_app
-        d = tempfile.mkdtemp()
-        try:
-            os.chmod(d, start)
-            with mock.patch.object(polaris_app, 'POLARIS_STATE_DIR', d), \
-                 mock.patch.object(polaris_app, '_PRODUCTION', production):
-                polaris_app._ensure_state_dir()
-            return stat.S_IMODE(os.stat(d).st_mode)
-        finally:
-            shutil.rmtree(d, ignore_errors=True)
-
-    def test_production_state_dir_is_owner_only(self):
-        # From 0o755, so the assertion sees the tightening (mkdtemp alone makes 0o700).
-        self.assertEqual(self._resulting_mode(True, 0o755), 0o700,
-            "production state dir must be 0o700 (not world-writable)")
-
-    def test_dev_never_widens_the_state_dir(self):
-        self.assertEqual(self._resulting_mode(False, 0o750), 0o750,
-            "outside production the mode is the launcher's, never widened by the app")
-
-
 class Uc5BindDeviceExpiryTests(PolarisTestCase):
     """uc5_bind_device (1.0.0-rc.36): no device is bound to an expired credential. The status
     check read ACTIVE, and an expired credential still does."""
@@ -13632,6 +13572,27 @@ class HealthEndpointTests(PolarisTestCase):
         self.assertIn('database', data['checks'])
         self.assertIn('atlas_cache', data['checks'])
 
+    def test_the_health_probe_records_its_database_round_trip(self):
+        """polaris_db_query_latency_seconds, which PolarisHighDBLatency and the database SLO
+        read, takes one sample from each /api/health request."""
+        from app import app as polaris_app
+
+        def samples(client):
+            r = client.get('/metrics')
+            if r.status_code == 503:
+                self.skipTest('prometheus_client is not installed')
+            self.assertEqual(r.status_code, 200)
+            m = re.search(r'^polaris_db_query_latency_seconds_count(?:\{[^}]*\})? (\S+)$',
+                          r.data.decode(), re.M)
+            self.assertIsNotNone(m, 'polaris_db_query_latency_seconds is not exposed')
+            return float(m.group(1))
+
+        with polaris_app.test_client() as c:
+            before = samples(c)
+            c.get('/api/health')
+            self.assertEqual(samples(c), before + 1,
+                             'the /api/health database probe must record its round trip')
+
     def test_liveness_probe_is_cheap_and_alive(self):
         """v9.108: /api/health/live is the liveness probe — it must answer 200
         with status 'alive' and must NOT run the dependency roll-up (no 'checks'
@@ -14707,41 +14668,6 @@ class NextUrlSafetyTests(unittest.TestCase):
     def test_control_chars_rejected(self):
         for url in ('/foo\r\nSet-Cookie: x=y', '/foo\x00bar', '/bar\n'):
             self.assertFalse(self.is_safe(url), f'{url!r} should be rejected')
-
-
-class CrossSiteGuardTests(unittest.TestCase):
-    """/api/quit and /api/heartbeat are unauthenticated launcher-control
-    endpoints (no session, no CSRF token). security.reject_cross_site blocks a
-    cross-site drive-by — a page the user merely visits POSTing to the local
-    instance to shut it down — while allowing same-origin browser calls and
-    header-less native/operator callers (the launcher, curl)."""
-
-    def setUp(self):
-        self.client = flask_app.app.test_client()
-        # The launcher routes exist only in launcher mode; the guard is
-        # exercised there (v9.206).
-        self._mode = patch.object(flask_app, 'LAUNCHER_WATCH', True)
-        self._mode.start()
-
-    def tearDown(self):
-        self._mode.stop()
-
-    def test_cross_site_quit_rejected(self):
-        r = self.client.post('/api/quit', headers={'Sec-Fetch-Site': 'cross-site'})
-        self.assertEqual(r.status_code, 403)
-
-    def test_cross_site_heartbeat_rejected(self):
-        r = self.client.post('/api/heartbeat', headers={'Sec-Fetch-Site': 'cross-site'})
-        self.assertEqual(r.status_code, 403)
-
-    def test_same_origin_quit_allowed(self):
-        r = self.client.post('/api/quit', headers={'Sec-Fetch-Site': 'same-origin'})
-        self.assertEqual(r.status_code, 204)
-
-    def test_header_absent_is_allowed(self):
-        # Native launcher / curl / operator send no Sec-Fetch-Site -> allowed.
-        r = self.client.post('/api/heartbeat')
-        self.assertEqual(r.status_code, 204)
 
 
 class WebAuthnCredentialLookupTests(unittest.TestCase):
@@ -17270,10 +17196,9 @@ class CrossSiteDefenceMatrixTests(PolarisTestCase):
     """Every state-changing route, classified by which cross-site defence applies (v9.418).
 
     CSRF protection only bites where a browser will attach ambient authority. The
-    route table has 56 state-changing routes: 35 carry @csrf_protect, 2 are the
-    launcher's anonymous local-control endpoints and carry @reject_cross_site, and
-    19 are the machine API and the pre-session auth endpoints, where there is no
-    cookie authority to abuse.
+    route table has 55 state-changing routes: 36 carry @csrf_protect, and 19 are the
+    machine API and the pre-session auth endpoints, where there is no cookie
+    authority to abuse.
 
     That last group is the interesting one, because "CSRF does not apply here" is a
     claim, and it stops being true the moment one of those routes starts trusting a
@@ -17284,12 +17209,9 @@ class CrossSiteDefenceMatrixTests(PolarisTestCase):
 
     STATE_METHODS = {'POST', 'PUT', 'DELETE', 'PATCH'}
 
-    #: Routes that change state, take no CSRF token, reject no cross-site request,
-    #: and are right not to. Each entry carries the reason, because an undocumented
-    #: exemption is indistinguishable from an oversight. The launcher's two
-    #: endpoints are NOT here: they carry @reject_cross_site, which is a defence
-    #: rather than an exemption, and listing them here was the first thing this
-    #: test caught.
+    #: Routes that change state, take no CSRF token, and are right not to. Each entry
+    #: carries the reason, because an undocumented exemption is indistinguishable from
+    #: an oversight.
     CSRF_EXEMPT = {
         '/login': 'establishes the session; there is none to protect yet',
         '/auth/webauthn/assert/begin': 'pre-session WebAuthn challenge',
@@ -17327,12 +17249,10 @@ class CrossSiteDefenceMatrixTests(PolarisTestCase):
     def test_every_state_changing_route_is_classified(self):
         """The anti-vacuity anchor: a new POST that is neither protected nor
         declared exempt lands in no class and fails here."""
-        csrf, cross_site, exempt, unclassified = [], [], [], []
+        csrf, exempt, unclassified = [], [], []
         for rule, view in self._state_changing():
             if getattr(view, '__polaris_csrf_protected__', False):
                 csrf.append(rule.rule)
-            elif getattr(view, '__polaris_rejects_cross_site__', False):
-                cross_site.append(rule.rule)
             elif rule.rule in self.CSRF_EXEMPT:
                 exempt.append(rule.rule)
             else:
@@ -17347,8 +17267,6 @@ class CrossSiteDefenceMatrixTests(PolarisTestCase):
             f"{len(csrf)} routes carry @csrf_protect and 36 are recorded. A guard that was "
             "removed shows up here, because a route without one simply stops appearing in the "
             "protected set.")
-        self.assertEqual(len(cross_site), 2, f"{len(cross_site)} routes reject cross-site "
-                                             "requests; 2 are recorded")
         self.assertEqual(
             sorted(exempt), sorted(self.CSRF_EXEMPT),
             "the declared CSRF exemptions no longer match the routes that actually take no "
@@ -17378,21 +17296,6 @@ class CrossSiteDefenceMatrixTests(PolarisTestCase):
         self.assertEqual(checked, 36,
                          f"only {checked} CSRF-protected routes were exercised; the route table "
                          "is no longer being read and this test is passing by finding nothing")
-
-    def test_the_launcher_endpoints_refuse_a_cross_site_request(self):
-        self._logout()
-        checked = 0
-        for rule, view in self._state_changing():
-            if not getattr(view, '__polaris_rejects_cross_site__', False):
-                continue
-            with self.subTest(route=rule.rule):
-                r = self.client.post(rule.rule, headers={'Sec-Fetch-Site': 'cross-site'})
-                self.assertEqual(
-                    r.status_code, 403,
-                    f"POST {rule.rule} from a cross-site context returned {r.status_code}; a page "
-                    "the operator merely visits could drive this endpoint")
-            checked += 1
-        self.assertEqual(checked, 2, f"only {checked} cross-site-guarded routes were exercised")
 
 
 

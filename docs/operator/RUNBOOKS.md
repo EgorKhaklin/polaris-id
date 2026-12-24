@@ -30,24 +30,25 @@ edit either file.
 1. [PolarisAppDown](#polarisappdown)
 2. [PolarisAppInfoAbsent](#polarisappinfoabsent)
 3. [PolarisDuressEvent](#polarisduressevent)
-4. [PolarisHigh5xx](#polarishigh5xx)
-5. [PolarisHighDBLatency](#polarishighdblatency)
-6. [PolarisHighRequestLatency](#polarishighrequestlatency)
-7. [PolarisIssuanceVelocity](#polarisissuancevelocity)
-8. [PolarisRevocationVelocity](#polarisrevocationvelocity)
-9. [PolarisVerificationVelocity](#polarisverificationvelocity)
-10. [PolarisQuotaRefusals](#polarisquotarefusals)
-11. [PolarisClockSkew](#polarisclockskew)
-12. [PolarisArchiveFailing](#polarisarchivefailing)
-13. [PolarisReplicaBehind](#polarisreplicabehind)
-14. [PolarisDiskFilling](#polarisdiskfilling)
-15. [PolarisCertificateExpiring](#polariscertificateexpiring)
-16. [PolarisEdgeProbeFailing](#polarisedgeprobefailing)
-17. [PolarisBackupStale](#polarisbackupstale)
-18. [PolarisBackupUnverified](#polarisbackupunverified)
-19. [PolarisRestoreUnverified](#polarisrestoreunverified)
-20. [Paging: wiring the receiver](#paging-wiring-the-receiver)
-21. [Cross-references](#cross-references)
+4. [PolarisWitnessDisagreement](#polariswitnessdisagreement)
+5. [PolarisHigh5xx](#polarishigh5xx)
+6. [PolarisHighDBLatency](#polarishighdblatency)
+7. [PolarisHighRequestLatency](#polarishighrequestlatency)
+8. [PolarisIssuanceVelocity](#polarisissuancevelocity)
+9. [PolarisRevocationVelocity](#polarisrevocationvelocity)
+10. [PolarisVerificationVelocity](#polarisverificationvelocity)
+11. [PolarisQuotaRefusals](#polarisquotarefusals)
+12. [PolarisClockSkew](#polarisclockskew)
+13. [PolarisArchiveFailing](#polarisarchivefailing)
+14. [PolarisReplicaBehind](#polarisreplicabehind)
+15. [PolarisDiskFilling](#polarisdiskfilling)
+16. [PolarisCertificateExpiring](#polariscertificateexpiring)
+17. [PolarisEdgeProbeFailing](#polarisedgeprobefailing)
+18. [PolarisBackupStale](#polarisbackupstale)
+19. [PolarisBackupUnverified](#polarisbackupunverified)
+20. [PolarisRestoreUnverified](#polarisrestoreunverified)
+21. [Paging: wiring the receiver](#paging-wiring-the-receiver)
+22. [Cross-references](#cross-references)
 
 ---
 
@@ -717,17 +718,25 @@ The alert clears an hour after a verified restore is recorded.
 Alerts page through the `pager` receiver in
 [`alertmanager.yml`](../../deploy/observability/alertmanager.yml): a generic
 webhook whose URL is read from a mounted file, never written into config (the
-URL usually embeds the integration key).
+URL usually embeds the integration key). The webhook posts Alertmanager's own
+JSON, so it is for a receiver that takes that JSON. PagerDuty, Slack and
+Microsoft Teams take their own message formats, which the native blocks
+sketched in the same file build.
 
 **Wire it.**
-1. Create the pager integration in your on-call product and copy its webhook
-   URL (PagerDuty Events v2, Opsgenie, Splunk On-Call, or a Slack/Teams incoming
-   webhook all work; a bridge of your own works too).
-2. Write the URL, one line, to a file outside the repo, and mount it read-only
-   at `/etc/alertmanager/secrets/pager_webhook_url` in the Alertmanager
-   container. Native `pagerduty_configs` / `opsgenie_configs` / `slack_configs`
-   blocks are sketched in the file; their keys are mounted files as well.
-3. `amtool check-config alertmanager.yml`, then reload Alertmanager.
+1. Pick the integration. For a bridge of your own, or a product's Alertmanager
+   integration URL, keep the webhook. For PagerDuty, Slack or Microsoft Teams,
+   comment out `webhook_configs` and uncomment `pagerduty_configs`,
+   `slack_configs` or `msteamsv2_configs` (a Teams Workflows webhook);
+   `opsgenie_configs` is sketched too.
+2. Write the URL or key, one line, to a file outside the repo, and mount it
+   read-only into the Alertmanager container at the path the block names
+   (`/etc/alertmanager/secrets/pager_webhook_url` for the webhook). The
+   observability overlay mounts that one path; for a native block, put its
+   file's volume line in place of that one. The container runs as `nobody`, so
+   that user must be able to read the file (mode 0644 in a 0700 directory).
+3. `amtool check-config alertmanager.yml`, then restart Alertmanager; after a
+   change to a volume line, `docker compose ... up -d alertmanager` recreates it.
 
 **Prove it, before a real page.** Send a synthetic `PolarisDuressEvent`
 through the real receiver and confirm the on-call is paged within seconds:
@@ -739,12 +748,13 @@ amtool --alertmanager.url=http://alertmanager:9093 alert add \
 Tell the on-call it is a drill first. Repeat after any change to the routing or
 the pager product.
 
-**What a PolarisDuressEvent page carries.** The webhook body is Alertmanager's
-standard JSON: `receiver: pager`, `status: firing`, and an `alerts[]` entry with
-`labels.alertname = PolarisDuressEvent`, `labels.severity = sev1`, and the
-summary "Duress code matched". It does NOT carry the token or the holder; read
-those out of band on the operator duress dashboard, as the
-[PolarisDuressEvent](#polarisduressevent) runbook directs.
+**What a PolarisDuressEvent page carries.** Through the webhook, the body is
+Alertmanager's standard JSON: `receiver: pager`, `status: firing`, and an
+`alerts[]` entry with `labels.alertname = PolarisDuressEvent`,
+`labels.severity = sev1`, and the summary "Duress code matched". A native block
+puts the same alert into its product's message format. Neither carries the
+token or the holder; read those out of band on the operator duress dashboard,
+as the [PolarisDuressEvent](#polarisduressevent) runbook directs.
 
 **Routing, as shipped.** `PolarisDuressEvent`: no grouping wait, re-page every
 15 minutes. Other SEV-1: immediate, re-page hourly. SEV-2/3: 30s grouping,

@@ -21,9 +21,12 @@ not asserted":
 
 The signature cost clears every throughput target by more than an order of magnitude. The
 service around it does not: measured end to end on one 8-core machine (2026-09-27,
-[lab/evaluation](../../lab/evaluation/README.md)), `POST /api/v1/verify` served 155 to 165 per
-second with 4 or 8 workers, and the signature was 0.14 ms of a 17.8 ms request. Most of the rest
-is a new database connection per statement, three per verification.
+[lab/evaluation](../../lab/evaluation/README.md)) without the connection pool,
+`POST /api/v1/verify` served 155 to 165 per second with 4 or 8 workers, and the signature was
+0.14 ms of a 17.8 ms request. Most of the rest was a new database connection per statement,
+three per verification. With the pool, through the production path, a 4-vCPU host served 170 to
+195 per second with a vCPU or more for the app
+([2026-10-08](../reference/PERFORMANCE-BASELINE.md)).
 
 | Target | What it costs | Source |
 | --- | --- | --- |

@@ -2,10 +2,14 @@
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 """make_fixtures.py -- regenerate the SDKs' shared test fixtures under real ML-DSA-65.
 
-Each fixture is an input no conformance vector covers, found by a held-out round of
-semantic mutations on 2026-09-23: a mutation that survived every instrument names an input
+Each fixture written here is an input no conformance vector covers, found by a held-out round
+of semantic mutations on 2026-09-23: a mutation that survived every instrument names an input
 nothing exercised, and the fixture is that input. Both SDK suites read the same file, so the
 two published reference SDKs are held to one answer.
+
+Two files in this folder are not written here. iso-instants.json is kept by hand: the one
+instant grammar both SDKs and the detached verifier answer to. chain-anchor-969876.json is a
+real chain anchor, read by the verifier, chain-anchor tool, CLI and application suites.
 
     python3 sdk/testdata/make_fixtures.py        # needs liboqs-python
 

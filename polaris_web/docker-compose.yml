@@ -1,20 +1,13 @@
 # ============================================================================
-# Polaris Identity Token System — Docker Compose
+# Polaris on one computer, for a first look and for development.
 #
-# One-command bring-up of the complete stack:
-#     docker compose up
+# ./polaris.sh in the repository's root starts, stops and resets this stack.
 #
-# This launches:
-#   - PostgreSQL 16 with the Polaris schema, sample data, indexes, view,
-#     stored procedures, and triggers loaded automatically on first start.
-#   - The Flask web app, connected to the database service over the internal
-#     network, exposed on host port 5000.
-#
-# To run the test suite against the running stack:
-#     docker compose exec app python3 test_app.py
-#
-# To reset everything (drops the volume):
-#     docker compose down -v
+#   - db: PostgreSQL 16; the schema, the sample data and the procedures load on
+#     the first start.
+#   - app: the web application, published on 127.0.0.1, this computer only.
+#     POLARIS_BIND_ADDRESS names another address and POLARIS_HOST_PORT the port
+#     (polaris.sh sets 2222; without it, 5000).
 # ============================================================================
 
 services:
@@ -22,7 +15,11 @@ services:
   db:
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     container_name: polaris-db
+    # This image has no pgBackRest, so nothing is archived here: neither by a new database
+    # (docker-init.sh turns archiving on unless told not to) nor by one an earlier start made.
+    command: ["postgres", "-c", "archive_mode=off"]
     environment:
+      POLARIS_PGBACKREST_ENABLED: "0"
       POSTGRES_DB:       polaris_test
       POSTGRES_USER:     postgres
       POSTGRES_PASSWORD: postgres_local_dev
@@ -65,21 +62,13 @@ services:
       POLARIS_DB_USER:     polaris_app
       POLARIS_DB_PASSWORD: polaris_dev_password
       POLARIS_PORT:        '5000'
-      POLARIS_STATE_DIR:   '/tmp/polaris-state'
       # v9.280 (PE.1): the dev stack signs with the SHA3-256 placeholder (no
       # liboqs). Name that dev profile explicitly so the boot is quiet and honest;
       # production sets POLARIS_USE_REAL_PQC=1 and fails closed without it.
       POLARIS_PQC_PROFILE: placeholder
-      # The dev stack is the one the macOS launcher watches: the browser beacon
-      # and its two control routes exist only under this flag (never in prod).
-      POLARIS_LAUNCHER_WATCH: ${POLARIS_LAUNCHER_WATCH:-1}
-      # v8.56: read POLARIS_SECRET_KEY from the host environment so the
-      # launcher can rotate it on every `up` — invalidating prior session
-      # cookies and forcing a fresh /login on every relaunch. If the host
-      # env doesn't set it, fall through to the dev-default literal
-      # (which app.py warns about at startup and refuses to start in
-      # production). For a stable session across launcher restarts, set
-      # POLARIS_SECRET_KEY in your shell env before running the launcher.
+      # polaris.sh sets POLARIS_SECRET_KEY from the key it keeps, so a sign-in
+      # lasts across starts. Started without it, the app uses the development
+      # value below, warns at startup, and refuses it in production.
       POLARIS_SECRET_KEY:  ${POLARIS_SECRET_KEY:-dev-secret-rotate-in-production}
       # v9.39: cross-worker rate-limiter backend. If empty (default),
       # security.py's auto-selector uses in-memory (each gunicorn worker holds
@@ -91,11 +80,7 @@ services:
       # at app startup.
       POLARIS_REDIS_URL:   ${POLARIS_REDIS_URL:-}
     ports:
-      - "${POLARIS_HOST_PORT:-5000}:5000"
-    volumes:
-      # Shared state for the launcher's --watch mode (heartbeat + quit beacon).
-      # Both the host launcher and the container read/write this directory.
-      - /tmp/polaris-state:/tmp/polaris-state
+      - "${POLARIS_BIND_ADDRESS:-127.0.0.1}:${POLARIS_HOST_PORT:-5000}:5000"
     restart: unless-stopped
 
 volumes:

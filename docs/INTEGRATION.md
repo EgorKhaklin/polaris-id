@@ -57,7 +57,7 @@ is checkable offline against published keys with no Polaris code.
 
 ## 3. You run Polaris to issue (an issuing authority)
 
-- **Deploy.** Dev: `./polaris_mac_launch.sh`. Production: the Helm chart under `deploy/helm/` or the
+- **Deploy.** Dev: `./polaris.sh`. Production: the Helm chart under `deploy/helm/` or the
   systemd install under `deploy/linux/`, behind your own domain and TLS.
 - **Keys plug in.** Your signing keys live in an HSM over PKCS#11, or in AWS KMS (ML-DSA-65); see
   [`polaris_web/custody.py`](../polaris_web/custody.py) and the custody compose overlays.

@@ -33,7 +33,7 @@
     },
     {
       "id": 2,
-      "type": "traces",
+      "type": "table",
       "title": "Find by correlation id",
       "description": "Fill the X-Request-ID variable above. Empty matches nothing (by design — this panel answers a quoted id, it is not a firehose).",
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 5 },
@@ -44,7 +44,7 @@
     },
     {
       "id": 3,
-      "type": "traces",
+      "type": "table",
       "title": "Slow requests (> 500ms)",
       "description": "The P1.9 performance-baseline conversation starts here: which spans inside the request carry the time — the DB client span (statement template, never values) or the app between them?",
       "gridPos": { "h": 9, "w": 12, "x": 0, "y": 13 },
@@ -55,7 +55,7 @@
     },
     {
       "id": 4,
-      "type": "traces",
+      "type": "table",
       "title": "Errored requests",
       "description": "Server spans marked ERROR (5xx or an unhandled exception; status carries the exception CLASS only — messages and stacks stay in the logs, joined by trace_id).",
       "gridPos": { "h": 9, "w": 12, "x": 12, "y": 13 },

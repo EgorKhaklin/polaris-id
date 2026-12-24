@@ -522,7 +522,7 @@ def shard_units(cases: list, declared=None) -> list:
 def shard_cases(cases: list, shard: tuple, declared=None) -> list:
     """The cases shard (I, N) mutates: units I-1, I-1+N, I-1+2N, ... of `shard_units`. Round
     robin, because a refusal's cost is the cost of its route's test classes, and those differ by
-    two orders of magnitude (2026-10-29: 4 s for /api/heartbeat, 383 s for one on /tokens)."""
+    two orders of magnitude (2026-10-29: from 4 s to 383 s, the latter on /tokens)."""
     i, n = shard
     return [c for k, unit in enumerate(shard_units(cases, declared)) if k % n == i - 1 for c in unit]
 

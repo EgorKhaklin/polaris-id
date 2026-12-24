@@ -78,7 +78,7 @@ psql -d polaris -c "\d AppUser" | grep -E "webauthn_required_after|recovery_code
 # Confirm /settings/webauthn serves (login required)
 curl -fsS -o /dev/null -w '%{http_code}\n' "https://${POLARIS_DOMAIN}/settings/webauthn"
 # expect 302 to /login when not logged in
-# (on the mac dev launcher the app listens on http://localhost:2222 instead;
+# (on the laptop stack the app answers on http://localhost:2222 instead;
 #  in the compose stack the app is reachable only through Caddy)
 
 # Confirm the WebAuthn ceremony tests pass (needs the 3.12 venv, Postgres, Redis)

@@ -259,7 +259,7 @@ stage_app() {
         chmod 0644 "$SYSTEMD_DIR/$u"
     done
     install -m 0750 -d /var/backups/polaris 2>/dev/null || true
-    ok "units installed in $SYSTEMD_DIR (polaris, polaris-backup daily, polaris-backup-verify and polaris-restore-verify weekly, polaris-dr-drill monthly)"
+    ok "units installed in $SYSTEMD_DIR (polaris, polaris-backup daily, polaris-backup-verify and polaris-restore-verify weekly, polaris-dr-drill and polaris-partition-maintenance monthly)"
     if have systemctl && [ -d /run/systemd/system ]; then
         systemctl daemon-reload
         systemctl enable polaris.service polaris-backup.timer polaris-backup-verify.timer polaris-restore-verify.timer polaris-dr-drill.timer polaris-partition-maintenance.timer >/dev/null 2>&1

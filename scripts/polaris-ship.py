@@ -237,6 +237,10 @@ VERIFICATION = [
       "bash -n lab/interop/yivi/walk.sh",
       "lab/interop/yivi/walk.sh --rehearse if the runner changed (a quick tunnel, no phone)"],
      "the Yivi walk moved: its public files must still carry no holder data"),
+    (r"^(polaris\.sh|Polaris\.command|scripts/test_polaris_start\.py)$",
+     ["python3 -m unittest scripts/test_polaris_start.py",
+      "./polaris.sh, then ./polaris.sh stop, with Docker running"],
+     "the laptop start moved: its answers to a missing Docker, a taken port, a failing build and a reset must hold"),
     (r"^scripts/(polaris-dev-tunnel\.sh|test_dev_tunnel\.py)$",
      ["python3 -m unittest scripts/test_dev_tunnel.py"],
      "the dev tunnel moved: its passthrough and its PKI reuse must hold"),
@@ -522,7 +526,7 @@ UNSHARDED_SUITES = {
                 "test_event_partition_migration", "test_database_settings", "test_db_state", "test_db_reference",
                 "test_pgbackrest_conf", "test_db_init", "test_dev_tunnel", "test_tree_gate",
                 "test_transparency_tools", "test_govulncheck_gate", "test_window_traffic", "test_ci_installs",
-                "test_caddy_vex_premise", "test_helm_chart"],
+                "test_caddy_vex_premise", "test_helm_chart", "test_polaris_start"],
     # The standalone packages. 2026-09-17: none of these was named here, and
     # `check_local_gate_covers_ci` did not notice because it compared this list against
     # `polaris-coverage.sh` instead of against the workflow that gates the push. Nine

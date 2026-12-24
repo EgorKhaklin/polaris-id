@@ -2,11 +2,11 @@
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 """
 test_zk_second_witness.py - the differential that two-witnesses Polaris's ZK
-verdict (v9.44, Glass bounded-integration).
+verdict.
 
 For every honest and adversarial scenario, the Rust verifier (polaris_zk) and
 the independent Python witness (polaris_zk/witness2) must agree ACCEPT/REJECT.
-The witness shares no code with the Rust crate or with Glass; it re-derives the
+The witness shares no code with the Rust crate; it re-derives the
 Goldilocks+Poseidon+Merkle membership fact and the public-input binding in a
 different language and number representation.
 

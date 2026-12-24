@@ -99,6 +99,9 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp: a Token Status List that states neither `ttl` nor `exp`, judged with no caller bound, is not `fresh`, so `require_status` refuses it as `status_required` and names it unbounded; a list signed long ago and served again by the status host, its cache or the network was accepted as fresh. `serve` and `verdict` take `--status-max-age SECONDS`, the bound `make_resolver` passes as `max_age_seconds`, and under `require_status` a resolver's answer that does not state `fresh` true is refused.
 
 ### Fixed
+- The laptop stack's database no longer archives its log to a program its image does not have, which kept every segment on the disk.
+- `/api/health` records the time of its database probe in the latency histogram the database objective in docs/operator/SLOS.md reads.
+- The trace dashboard lists its traces, and docs/operator/RUNBOOKS.md sends pages to PagerDuty, Slack and Teams through Alertmanager's own blocks.
 - The restore guide and `polaris-restore.sh` no longer tell you to run the SQL self-tests on the restored database: they write sample records and purge old audit records. If you ran them on a restored database, the backup still holds the purged records; restoring it again drops what was written since.
 - A new database allowed verification and operator sign-in records to be purged after 730 days, not the 1825 that docs/design/retention.md gives a fresh database: a self-test in the schema load left its own rule in force. `polaris-id retention-show` shows the rule of an existing database; if nobody chose 730 days, `polaris-id retention-set --actor-user-id=ID --template=STANDARD-5Y` sets the shipped one.
 - `POST /api/v1/holder-binding` signs `active` only while the holder key is live and the credential is ACTIVE and not past its expiry date, and `revoked` otherwise. WIRE-SPEC 3.15 and 3.17 say so, and that a binding counts until its window ends.
@@ -116,7 +119,6 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - `polaris-secrets.sh seal` seals a value before it changes the sealed store, so a sealing that fails leaves the store as it was. With `--only`, which a rotation uses, the store unseals wherever the run is stopped, to the previous value or the new one.
 - Where an authority has no first line in `AgencyEvent`, `polaris-migrate.sh --sync-objects` writes one, marked `backfill`, and names the authority in a warning.
 - `polaris-restore-verify.sh` compares the schema's own append-only tables over the whole window it was asked for: it waits for the transactions older than the window's end, and it fails when one stays open or when no row was read.
-- `polaris_web/setup.sh` applies `09_grants.sql` whole or stops.
 - `polaris-migrate.sh` runs each migration file once and reports that run: where it says that a migration or a revert failed, the database is as it was and nothing is recorded.
 - polaris-verify `verify_presentation`, given a `verifier_scope`, reads a zero-knowledge proof's `public_inputs` only when it is an object, and `pairwise_handle` in polaris-verify and polaris-sdk-python and `pairwiseHandle` in polaris-sdk-ts give no handle for text that has no UTF-8 encoding (an unpaired surrogate).
 - polaris-verify `verify_pack`, polaris-sdk-python `verify_authenticity` and polaris-sdk-ts `verifyAuthenticity`, and every decision they make about a pack inside something else, refuse a pack that states a `format` other than `polaris-authenticity-pack/1` (WIRE-SPEC section 6); a pack that states none is read as version 1, and two conformance cases hold both.
@@ -211,6 +213,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Added
 
+- `./polaris.sh` starts, stops and resets Polaris in Docker on your own computer, and `Polaris.command` does the same by a double-click on a Mac (docs/operator/INSTALL.md). It answers on that computer only; `POLARIS_BIND_ADDRESS` names another address.
 - `lab/card/without-a-phone`: one command shows a person with an emulated card and a PIN, and no phone, being checked by a reader that has no connection. The reader goes by the office's signed list of ended IDs from its last update, and each of its refusals has its own reason. Lab only; no product code changes.
 - Each entry of `ltv.timestamps` in the verdict of polaris-verify `verify_signed_document` has the timestamp's `instant` and a `note` that says why it does not count when `qualifies` is false; `independent_timestamps`, `timestamp_anchored` and `timestamp_witnessed` are about the timestamps no later than `ltv.instant`.
 - polaris-verify `verify_cross_authority_via_bundle` and `verify_cross_authority_zk`, polaris-sdk-python `verify_cross_authority` and polaris-sdk-ts `verifyCrossAuthority` take the relying party's trust list, and `polaris-verify --zk-proof` takes it as `--trust-list FILE`.
@@ -257,6 +260,8 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - docs/operator/KEY-CEREMONY.md has the commands that replace an issuer signing key that lies in a file, for a planned change and for a key that may be known to somebody else. `polaris-rotate-secret.sh polaris_signing_key` does it in two steps: `--prepare` makes the new key, and the second call switches the app to it once every authority has it registered. A second call that ended with an error is run again and goes on from where it stopped.
 
 ### Changed
+- `polaris_mac_launch.sh`, `polaris_web/setup.sh`, the routes `/api/heartbeat` and `/api/quit` and the setting `POLARIS_LAUNCHER_WATCH` are removed.
+- The Atlas map library, MapLibre GL JS, is 5.24.2, and the monitoring overlay runs Prometheus 3.17.0.
 - The README has a new layout. Its three counts are drawings, and a check pins each drawing beside the counts it shows.
 - README.md is a short front page: what Polaris is, what has been tested and certified, one install line and the way to the documents. Its badges stand at the top of docs/reference/SPEC-COMPLIANCE.md, its algorithm table in docs/reference/PQC-POSTURE.md, the names of the tested wallets and libraries and the negative vectors in docs/reference/INTEROP.md, the offline check in docs/STRANGER-PATH.md and the two SDKs in docs/INTEGRATION.md; docs/assets/nav/, rule.svg and band.svg, which only it showed, are removed.
 - docs/OPERATING-CONTRACT.md has a seventh reason, BUILD, by the owner's direction of 2026-12-23: a capability the identity system needs is built on test data with one sentence of reason. It passes the full review before it goes out in a package and before any real person's data.
