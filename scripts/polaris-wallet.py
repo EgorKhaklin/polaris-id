@@ -610,8 +610,8 @@ def _holder_says_yes(question):
 def cmd_login(args):
     """Authenticate to a relying party through your issuing authority (P8.4): present the held
     credential at the authorize endpoint with the relying party's nonce and PKCE challenge and
-    receive the authorization code to hand back to the relying party. Nothing about the login
-    is recorded at the authority.
+    receive the authorization code to hand back to the relying party. The authority keeps no
+    record that names both the credential and the relying party.
 
     The wallet names the client id and the context and asks once before it signs or sends
     anything: whoever started the login is let in by it, and only the holder knows whether that was

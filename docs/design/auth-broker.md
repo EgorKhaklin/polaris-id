@@ -23,8 +23,9 @@ issuer trust.
 
 ## The guards that make it not a login product
 
-- **The subject is the relying party's own.** `sub` is HMAC-SHA256, in hex, over
-  `polaris-login-subject/2|token_value|client_id`, under a random key of that one relying party.
+- **The subject is the relying party's own.** For a relying party registered since 1.1.1, `sub` is
+  HMAC-SHA256, in hex, over `polaris-login-subject/2|token_value|client_id`, under a random key of
+  that one relying party.
   Stable at one relying party, so an account works across visits, and unrecognizable at the next:
   without that key nobody can compute it, a relying party that was shown the whole credential
   included. It is never a person identifier and never a token. The subject is the value a relying

@@ -424,6 +424,10 @@ token is stateless and signed under a salt distinct from access tokens, bound to
 challenge (S256), and single-use: the broker consumes its hash in an append-only register that
 holds nothing else, so the broker keeps no record of who authenticated where.
 
+Since 1.1.1 `polaris:possession+zk` is not issued, and `sub` is made with a key wherever the
+relying party's key is not empty. The signed fields and every check of a token above are unchanged,
+so the format stays `/1`.
+
 ### 3.14 `polaris-trust-attestation/1` (a federation trust edge, signed by the agency that made it)
 
 The attesting agency's own signature over a single trust edge (P9.5).
@@ -713,7 +717,8 @@ Statement fields: format, token_value, holder_public_key_hex, holder_algorithm, 
 - `leaves` is reserved. It MUST be the empty object `{}`, and an issuer MUST refuse any other
   value.
 - The code is 27 characters of `0123456789ABCDEFGHJKMNPQRSTVWXYZ`: 26 carry 128 random bits,
-  most significant first, and the last is a Luhn check character modulo 32: from the 26th
+  most significant first (26 characters hold 130 bits, so the first character is always `0` to
+  `7`), and the last is a Luhn check character modulo 32: from the 26th
   character back to the first, every second value starting with the 26th is doubled, a doubled
   value v counts as `v div 32 + v mod 32`, and the check character makes the sum of all 27 a
   multiple of 32. A reader takes a code without regard to case, spaces and hyphens, and reads

@@ -223,8 +223,8 @@ points at this host.
 
 A holder registers their key with a one-time code an operator makes at the counter
 ([holder-side-keys.md](../design/holder-side-keys.md)). The database login that makes it,
-`polaris_registrar`, may run that one function and read no table. Its password reaches the
-postgres container and no other.
+`polaris_registrar`, is granted that one function and can read none of Polaris's tables. Its
+password reaches the postgres container and no other.
 
 Keep statement logging off for this login. The key derived from a code is as good as the code
 until the code is used, and it travels in a statement. The release sets `log_statement`,
@@ -236,7 +236,7 @@ such as `pgaudit`, `auto_explain` or `pg_stat_statements`, has to leave this log
 managed server only its administrator can change the logging settings.
 
 **After an upgrade.** The migration creates the role without the right to log in. Where the role that
-migrates has no CREATEROLE, a superuser makes it first: `CREATE ROLE polaris_registrar NOLOGIN NOINHERIT;`. Generate the new file, deploy, and give the role its password once:
+migrates has no CREATEROLE, a superuser makes it first: `CREATE ROLE polaris_registrar NOLOGIN NOINHERIT;`. Generate the new file, deploy, and give the role its password. The third command is run once, after the upgrade's deploy, and the counter can make no code before it:
 
 ```bash
 ./scripts/polaris-generate-secrets.sh            # writes only the files that are missing

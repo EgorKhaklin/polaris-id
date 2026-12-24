@@ -38,8 +38,8 @@ refusal, and so does a registration with none in force. The table keeps the date
 that made the code, and the key derived from it, which is erased in the statement that uses or
 replaces the code.
 
-The code is made by a login of its own, `polaris_registrar`, whose one right in the schema is to
-run `uc_create_registration_code`. The application role reads a code's dates; it cannot make or
+The code is made by a login of its own, `polaris_registrar`: the one function it is granted is
+`uc_create_registration_code`. The application role reads a code's dates; it cannot make or
 change a code or read the key derived from it. The registrar's password is never mounted into
 the application's container ([SECRETS.md](../operator/SECRETS.md)). `polaris-id
 registration-code` makes one, or `scripts/polaris-registration-code.sh` on the Docker stack.
