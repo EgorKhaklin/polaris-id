@@ -9,17 +9,19 @@ running; this document explains why each piece looks the way it does.
 
 ## §I. What Polaris is
 
-Polaris is a pre-pilot identity-token system, designed for national
-scale and running on notional data. It demonstrates a substrate where:
+Polaris ID is an open-core identity system: an authority signs an ID, a person
+holds it, and anyone can check the signature offline. Version 1.0.0 is out. It
+runs end to end, every code change is tested, and today it runs on test data.
 
-- **One identity per person** is enforced by a partial unique index,
-  not by application logic.
+- **One active ID on a person's record** is enforced by a partial unique index,
+  not by application logic. The authority keeps one record for each person.
 - **Audit-of-record** is enforced by append-only triggers, not by
   developer discipline.
 - **Zero-knowledge verification** is enforced by a CHECK constraint on
   the event row, not by client-side cooperation.
-- **Post-quantum cryptography** is at the substrate, not as a future
-  migration path.
+- **An ID is signed with ML-DSA-65**, from a post-quantum standard published
+  by NIST, and it can move to a new algorithm; a copy in a phone wallet carries
+  ES256, the signature outside wallets are tested with.
 
 The phrase "by construction" appears throughout. It is shorthand for:
 the database refuses a write that violates the constraint, whatever the
@@ -50,33 +52,10 @@ patterns on sight.
 
 ## §III. The vocation
 
-Above the ten hard constraints (C1-C10) sits the vocation:
-**anti-coercion**. Every constraint serves this vocation:
-
-- C1 (audit-of-record): a coerced operator's actions leave evidence
-- C2 (zero-knowledge): the verification graph is not a coercion
-  surface
-- C3 (one identity per person): a coerced individual cannot be
-  duplicated to bypass quotas
-- C4 (atomic failed-login counter): a coerced operator cannot be
-  used as a credential-stuffing oracle without trace
-- C5 (CSP forbids inline scripts): a coerced operator's session is
-  not exploitable via injection
-- C6 (server-side disclosure enforcement): a coerced client cannot
-  unilaterally upgrade their disclosure level
-- C7 (no hardcoded crypto): a coerced operator can rotate algorithms
-  without invalidating existing identity claims
-- C8 (bounded result sets): a coerced operator cannot extract the
-  whole population via `/api/atlas/*` endpoints
-- C9 (concurrency hazards tested with real threading): a coerced
-  operator cannot rely on race-condition exploits documented in
-  the test suite
-- C10 (identity is not money): a coerced operator cannot be used to
-  forge financial state via the identity rail
-
-Anti-coercion is the deepest constraint, explicitly above C1-C10 in
-[MISSION.md §"Vocation"](../MISSION.md#vocation). Any proposal that moves
-the system away from this alignment is refused.
+Above the ten hard constraints (C1-C10) sits the vocation, **anti-coercion**:
+no person may be compelled to renounce, transfer or surrender their identity
+([MISSION.md](../MISSION.md#vocation)). What each constraint guarantees, and
+where it is enforced, is in [the table of ten](../MISSION.md#the-table-of-ten).
 
 ---
 
@@ -179,16 +158,13 @@ full usage in its header. Among them:
 
 ## §V. Identity flow (concrete walkthrough)
 
-The five stages of an identity:
+The stages of an identity:
 
-1. **Enrollment** (`uc4_activate_reserve`): an individual is added
-   to the system; their `IdentityToken` row starts in `RESERVE`
-   state. The enrollment tier determines the level of attestation
-   required.
+1. **Enrollment**: the authority adds a person and records the evidence.
 
-2. **Issuance** (`uc1_issue_and_activate`): the token transitions
-   from `RESERVE` to `ACTIVE`. A signing algorithm from
-   `CryptographicAlgorithm` is bound and a signature row is written.
+2. **Issuance** (`uc1_issue_and_activate`): an `IdentityToken` row is
+   written in the `RESERVE` state and moves to `ACTIVE`. A signing algorithm
+   from `CryptographicAlgorithm` is bound and a signature row is written.
    A `TokenLifecycleEvent` row is written (C1).
 
 3. **Verification**: an operator records a verification for a requesting
@@ -204,7 +180,10 @@ The five stages of an identity:
    cannot revoke faster than its policy allows. A
    `TokenLifecycleEvent` row is written (C1).
 
-5. **Anchoring**: periodically, the running set of active tokens is
+5. **Lost and replaced**: the authority marks the lost ID, and the person goes
+   through [recovery](design/recovery-ceremony.md) to receive a new one.
+
+6. **Anchoring**: periodically, the running set of active tokens is
    hashed into a Merkle tree; the root is anchored to an external
    substrate; each token gets an inclusion proof. The ZK-SNARK proves
    epoch membership without revealing which token.
@@ -212,7 +191,9 @@ The five stages of an identity:
 The duress flow: an individual under coercion provides their duress
 code instead of their primary code; the verification appears to
 succeed to the coercer, but a `DuressEvent` row appears in the audit
-table and a SEV-1 alert pages the responder.
+table and a SEV-1 alert pages the person the authority named for it. A
+coercer who knows of the code can ask for the other one; choose who receives
+the page with that in mind.
 
 ---
 

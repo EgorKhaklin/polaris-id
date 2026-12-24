@@ -1,117 +1,137 @@
+{# Issue a credential (UC-1). uc1_issue_and_activate writes the person, the credential, its signature
+   and its permitted uses in one transaction. There is no algorithm field: each authority is shown
+   with the algorithm its own key signs with, derived where the signature is made. CSP C5: no inline
+   script. #}
 {% extends "base.html" %}
-{% block title %}UC-1: Issue New Token{% endblock %}
+{% block title %}Issue a credential{% endblock %}
 {% block content %}
-<div class="uc-banner">
-    <div class="uc-id">Use Case 1</div>
-    <h1>New Token Issuance</h1>
-    <div class="uc-desc">
-        Atomic operation wrapping <code>uc1_issue_and_activate</code>. Creates an Individual record,
-        provisions an IdentityToken in RESERVE state, performs hardware-binding ceremony, transitions
-        to ACTIVE, and grants default permissions for the selected contexts. Validates issuing-agency
-        authorization on the chosen algorithm before any writes.
-    </div>
-</div>
+{% import "_ui.html" as ui with context %}
+{{ ui.page_head('Issue a credential', lede='For someone who is not on record yet. It makes their record and puts their first credential in force.') }}
+{# A refused form comes back with what was typed. #}
+{% set was = request.form %}
+{% set posted = request.method == 'POST' %}
+{% macro picked(name, value) %}{% if posted and was.get(name, '') == value|string %} selected{% endif %}{% endmacro %}
 
-<form method="post" class="standard wide">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <h3>Holder Information</h3>
-    <div class="form-row">
-        <div class="form-group">
-            <label for="legal_name">Legal Name</label>
-            <input type="text" id="legal_name" name="legal_name" required maxlength="200">
-        </div>
-        <div class="form-group">
-            <label for="date_of_birth">Date of Birth</label>
-            <input type="date" id="date_of_birth" name="date_of_birth" required>
-        </div>
-        <div class="form-group">
-            <label for="jurisdiction">Jurisdiction</label>
-            <input type="text" id="jurisdiction" name="jurisdiction" required maxlength="10" placeholder="US-PA">
-        </div>
-    </div>
+<div class="two work">
+<div>
+    {% if not agencies %}{{ ui.notice('No authority here may issue a credential.', 'warn') }}{% endif %}
+    <form method="post" class="form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-    <h3>Issuance Authority</h3>
-    <div class="form-row">
-        <div class="form-group">
-            <label for="issuing_agency_id">Issuing Agency</label>
-            <select id="issuing_agency_id" name="issuing_agency_id" required>
+        <section aria-labelledby="who-h">
+            <h2 id="who-h">The person</h2>
+            <p class="note form-first">Already on record? This form would make a second record of them.
+                <a href="{{ url_for('individuals_list') }}">Look under People</a> first. Someone on record without an active credential gets one through a <a href="{{ url_for('uc9_queue') }}">recovery</a>.</p>
+            {% call ui.field('legal_name', 'Legal name', help='As written on the document they brought.') %}
+            <input type="text" id="legal_name" name="legal_name" value="{{ was.legal_name }}" required maxlength="200" autocomplete="off" aria-describedby="legal_name-help">
+            {% endcall %}
+            <div class="form-row">
+                {% call ui.field('date_of_birth', 'Date of birth') %}
+                <input type="date" id="date_of_birth" name="date_of_birth" value="{{ was.date_of_birth }}" required>
+                {% endcall %}
+                {% call ui.field('jurisdiction', 'Jurisdiction', help='Country, or country and state, such as US-PA.') %}
+                <input type="text" id="jurisdiction" name="jurisdiction" value="{{ was.jurisdiction }}" required maxlength="10" autocomplete="off" spellcheck="false" aria-describedby="jurisdiction-help">
+                {% endcall %}
+            </div>
+        </section>
+
+        <section aria-labelledby="card-h">
+            <h2 id="card-h">The card</h2>
+            <div class="form-row">
+                {% call ui.field('token_value', 'Token value', help='The code this credential is known by. No other may have it.') %}
+                <input type="text" id="token_value" name="token_value" value="{{ was.token_value }}" class="mono" required maxlength="128" autocomplete="off" spellcheck="false" aria-describedby="token_value-help">
+                {% endcall %}
+                {% call ui.field('physical_serial', 'Card serial', help='The card’s own serial. No other may have it.') %}
+                <input type="text" id="physical_serial" name="physical_serial" value="{{ was.physical_serial }}" class="mono" required maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="physical_serial-help">
+                {% endcall %}
+            </div>
+            {% call ui.field('hardware_model', 'Hardware model', optional=True) %}
+            <input type="text" id="hardware_model" name="hardware_model" value="{{ was.hardware_model }}" maxlength="50" autocomplete="off" spellcheck="false">
+            {% endcall %}
+        </section>
+
+        <section aria-labelledby="from-h">
+            <h2 id="from-h">The authority</h2>
+            {% call ui.field('issuing_agency_id', 'Issued by', help='Its key signs the credential. The authority must hold a grant for the algorithm it signs with.') %}
+            <select id="issuing_agency_id" name="issuing_agency_id" required aria-describedby="issuing_agency_id-signs issuing_agency_id-help">
+                {% set own = session.get('operator_agency_id') %}
+                {% if agencies|length != 1 %}<option value="">Choose&hellip;</option>{% endif %}
                 {% for ag in agencies %}
-                    <option value="{{ ag.agency_id }}">#{{ ag.agency_id }} {{ ag.name }} ({{ ag.jurisdiction }}), signs with {{ signer_algorithms[ag.agency_id] }}</option>
+                <option value="{{ ag.agency_id }}"{% if posted %}{{ picked('issuing_agency_id', ag.agency_id) }}{% elif own is not none and own|int == ag.agency_id %} selected{% endif %}>#{{ ag.agency_id }} {{ ag.name }} ({{ ag.jurisdiction }}), signs with {{ signer_algorithms[ag.agency_id] }}</option>
                 {% endfor %}
             </select>
-            {# No algorithm field: the credential is under the algorithm its authority's key signs
-               with, derived where the signature is made. #}
-            <span class="help">Authorization-level 4+ agencies only. The credential and its signature are under the algorithm the authority's key signs with, shown beside it, and the authority must hold a grant for it.</span>
-        </div>
-    </div>
+            {# A closed list cuts its longest line on a phone, so the algorithm is also said under it. #}
+            {% set names = signer_algorithms.values()|unique|list %}
+            <p class="help" id="issuing_agency_id-signs">
+                {%- if names|length == 1 %}{{ 'It signs' if agencies|length == 1 else 'Each of them signs' }} with {{ names[0] }}.
+                {%- else %}{% for name in names %}{{ name }}: {% for ag in agencies if signer_algorithms[ag.agency_id] == name %}{{ ag.name }}{% if not loop.last %}, {% endif %}{% endfor %}. {% endfor %}{% endif %}</p>
+            {% endcall %}
+        </section>
 
-    <h3>Hardware Token</h3>
-    <div class="form-row">
-        <div class="form-group">
-            <label for="token_value">Token Value</label>
-            <input type="text" id="token_value" name="token_value" required maxlength="128"
-                   placeholder="TKN-XX-2026-NNNNNN">
-        </div>
-        <div class="form-group">
-            <label for="physical_serial">Physical Serial</label>
-            <input type="text" id="physical_serial" name="physical_serial" required maxlength="64"
-                   placeholder="SN-XX-NNN">
-        </div>
-        <div class="form-group">
-            <label for="hardware_model">Hardware Model</label>
-            <input type="text" id="hardware_model" name="hardware_model" maxlength="50" placeholder="TitanQ-3">
-        </div>
-    </div>
-
-    <h3>Biometric Enrollment</h3>
-    <div class="form-row">
-        <div class="form-group">
-            <label for="biometric_binding_type">Biometric Type</label>
-            <select id="biometric_binding_type" name="biometric_binding_type" required>
-                <option value="NONE">NONE</option>
-                <option value="FINGERPRINT">FINGERPRINT</option>
-                <option value="FACE">FACE</option>
-                <option value="IRIS" selected>IRIS</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label for="liveness_check_type">Liveness Check</label>
-            <select id="liveness_check_type" name="liveness_check_type">
-                <option value="">None</option>
-                <option value="PASSIVE">PASSIVE</option>
-                <option value="ACTIVE_CHALLENGE">ACTIVE_CHALLENGE</option>
-                <option value="MULTI_MODAL" selected>MULTI_MODAL</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label for="witness_agency_id">Witness Agency (optional)</label>
+        <section aria-labelledby="bio-h">
+            <h2 id="bio-h">The biometric check</h2>
+            <div class="form-row">
+                {% call ui.field('biometric_binding_type', 'Biometric taken') %}
+                <select id="biometric_binding_type" name="biometric_binding_type" required>
+                    <option value="">Choose&hellip;</option>
+                    {% for value, word in (('NONE', 'None'), ('FINGERPRINT', 'Fingerprint'), ('FACE', 'Face'), ('IRIS', 'Iris')) %}
+                    <option value="{{ value }}"{{ picked('biometric_binding_type', value) }}>{{ word }}</option>
+                    {% endfor %}
+                </select>
+                {% endcall %}
+                {% call ui.field('liveness_check_type', 'Liveness check', help='How you made sure a living person was there.') %}
+                {# Two options are empty on purpose. The browser refuses the first, which only asks for a
+                   choice; "None" is a choice, and the server stores it as no check. #}
+                <select id="liveness_check_type" name="liveness_check_type" required aria-describedby="liveness_check_type-help">
+                    <option value="">Choose&hellip;</option>
+                    {% for value, word in (('', 'None'), ('PASSIVE', 'Passive'), ('ACTIVE_CHALLENGE', 'Active challenge'), ('MULTI_MODAL', 'Multi-modal')) %}
+                    <option value="{{ value }}"{{ picked('liveness_check_type', value) }}>{{ word }}</option>
+                    {% endfor %}
+                </select>
+                {% endcall %}
+            </div>
+            {% call ui.field('witness_agency_id', 'Witness authority', optional=True) %}
             <select id="witness_agency_id" name="witness_agency_id">
                 <option value="">None</option>
                 {% for ag in agencies %}
-                    <option value="{{ ag.agency_id }}">#{{ ag.agency_id }} {{ ag.name }}</option>
+                <option value="{{ ag.agency_id }}"{{ picked('witness_agency_id', ag.agency_id) }}>#{{ ag.agency_id }} {{ ag.name }}</option>
                 {% endfor %}
             </select>
-        </div>
-    </div>
+            {% endcall %}
+        </section>
 
-    <h3>Permitted Contexts</h3>
-    <div class="form-row">
-        <div class="form-group full">
-            <label for="contexts">Verification Contexts (Ctrl/Cmd-click for multiple)</label>
-            <select id="contexts" name="contexts" multiple required size="7">
+        <section aria-labelledby="use-h">
+            <h2 id="use-h">Where it may be checked</h2>
+            {# One control, so that the browser itself asks for at least one. issue-form.js draws it as
+               tick boxes and keeps that rule. #}
+            {% set ticked = was.getlist('contexts') %}
+            {% call ui.field('contexts', 'Choose at least one use', help='A check for any other use cannot be recorded as a success. No use can be added on this console later.') %}
+            <select id="contexts" name="contexts" multiple required size="{{ contexts|length }}" data-one-of="Tick at least one use." aria-describedby="contexts-help">
                 {% for c in contexts %}
-                    <option value="{{ c.context_id }}" {% if c.context_type in ('BANKING', 'EMPLOYMENT') %}selected{% endif %}>
-                        {{ c.context_type }}{% if c.requires_biometric %} (biometric required){% endif %}
-                    </option>
+                <option value="{{ c.context_id }}" title="{{ c.context_type }}"{% if c.context_id|string in ticked %} selected{% endif %}{% if c.requires_biometric %} data-note="needs a biometric"{% endif %}>{{ c.context_type|replace('_', ' ')|capitalize }}</option>
                 {% endfor %}
             </select>
-            <span class="help">Each selected context becomes a TokenPermission row at VERIFY level.</span>
-        </div>
-    </div>
+            {% endcall %}
+        </section>
 
-    <div class="form-actions">
-        <button type="submit" class="btn btn-gold">Issue and Activate Token</button>
-        <a href="{{ url_for('dashboard') }}" class="btn btn-secondary">Cancel</a>
-    </div>
-</form>
+        <p class="before-act">The credential is in force the moment you issue it. It cannot be taken back, only revoked.</p>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Issue the credential</button>
+            <a href="{{ url_for('dashboard') }}" class="btn btn-ghost">Cancel</a>
+        </div>
+    </form>
+</div>
+
+<aside class="two-side sect" aria-labelledby="what-h">
+    <h2 id="what-h">What happens</h2>
+    <ol class="steps">
+        <li>A new person’s record is made. This form never adds to a record that is already there.</li>
+        <li>The credential is written{{ ' and signed' if signing.real }}. It is valid for ten years.</li>
+        <li>It becomes active for the uses you chose.</li>
+    </ol>
+    <p>If any part is refused, nothing is written.</p>
+    <p class="note" title="UC-1, uc1_issue_and_activate">The database itself holds these rules.</p>
+</aside>
+</div>
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='issue-form.js') }}?v={{ polaris_version }}" defer></script>{% endblock %}

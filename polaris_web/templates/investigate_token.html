@@ -1,133 +1,102 @@
+{# Everything that happened to one credential, newest first: what changed it and who checked it, in one
+   list. It changes nothing; the credential's own page (tokens_detail.html) does. One credential at a
+   time, by design: Polaris has no view across credentials. The duress enrollment appears only for the
+   roles that may learn it, label included. CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}Investigate Token #{{ token.token_id }}{% endblock %}
-{% block content %}
 {% import "_ui.html" as ui with context %}
-<h1>
-    Investigate · Token #{{ token.token_id }}
-    <span class="pill pill-{{ token.status|lower }}" style="font-size: 13px; vertical-align: middle;">{{ token.status }}</span>
-    {% if duress_visible and token.has_duress_code %}
-        <span class="pill pill-revoked" style="font-size: 13px; vertical-align: middle;" title="Token has a duress code enrolled (the holder can signal coercion silently)">DURESS-ENROLLED</span>
+{% block title %}Timeline of #{{ token.token_id }}{% endblock %}
+{% block body_class %}body-record{% endblock %}
+{% block head %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='night.css') }}?v={{ polaris_version }}">
+{% endblock %}
+{% block topbar_tools %}
+<form method="post" action="{{ url_for('find_credential') }}" class="search" role="search" aria-label="Find another credential">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="next" value="tokens_detail">
+    {{ ui.icon('search') }}
+    <input type="search" name="credential" required maxlength="128" autocomplete="off" spellcheck="false"
+           aria-label="Number, token value or card serial" placeholder="Number, token value or serial">
+    <button type="submit" class="btn">Find</button>
+</form>
+{% endblock %}
+{% block content %}
+{% macro stamp(t) %}{{ t.strftime('%Y-%m-%d %H:%M') }}{% endmacro %}
+{% macro beside(other, none_text) %}
+{% if other %}<a href="{{ url_for('investigate_token', tok_id=other.token_id) }}">#{{ other.token_id }}</a> {{ ui.credential_state(other.status, other.expiration_date) }}{% else %}<span class="muted">{{ none_text }}</span>{% endif %}
+{% endmacro %}
+
+<header class="timeline-head">
+    <div class="record-title">
+        <h1>Timeline of credential #{{ token.token_id }}</h1>
+        {{ ui.credential_state(token.status, token.expiration_date) }}
+    </div>
+    <p class="exhibit-name"><span class="visually-hidden">Held by </span><a href="{{ url_for('investigate_individual', ind_id=token.individual_id) }}">{{ token.individual_legal_name }}</a></p>
+    <p class="lede">What changed this credential and who checked it, newest first. To act on it, <a href="{{ url_for('tokens_detail', tok_id=token.token_id) }}">open the credential</a>.</p>
+</header>
+
+<div class="two">
+<section class="sect" aria-labelledby="line-h">
+    <div class="sect-head">
+        <h2 id="line-h">Events <span class="count">{% if timeline_more %}the latest {% endif %}{{ timeline|length }}</span></h2>
+        {% if timeline_more %}<span class="note"><a href="{{ url_for('verifications_list', token_id=token.token_id) }}">Every verification of this credential</a> is in the log</span>{% endif %}
+    </div>
+    {% if timeline %}
+    <div class="table-wrap">
+    <table class="data rows timeline">
+        <thead><tr><th scope="col">When (UTC)</th><th scope="col">What</th><th scope="col">By</th><th scope="col">Result</th></tr></thead>
+        <tbody>
+            {% for ev in timeline %}
+            <tr>
+                <td class="row-name nowrap">{{ ev.event_timestamp.strftime('%Y-%m-%d %H:%M') }}<span class="secs">{{ ev.event_timestamp.strftime(':%S') }}</span></td>
+                {% if ev.event_kind == 'lifecycle' %}
+                <td data-label="What" title="{{ ev.event_subtype }}"><strong>{{ ev.event_subtype|replace('_', ' ')|capitalize }}</strong><span class="sub"{% if ev.reason_code %} title="{{ ev.reason_code }}"{% endif %}>{{ ev.reason_code|replace('_', ' ')|capitalize if ev.reason_code else 'No reason recorded' }}</span></td>
+                <td data-label="By">{{ ev.actor_agency_name or absent }}</td>
+                <td class="row-none"><span class="visually-hidden">A change, not a check</span></td>
+                {% else %}
+                <td data-label="What">Checked<span class="sub">{{ ev.context_type|replace('_', ' ')|capitalize if ev.context_type else absent }}</span></td>
+                <td data-label="By">{{ ev.requesting_agency_name or absent }}</td>
+                <td data-label="Result">{% if ev.verification_outcome %}{{ ui.pill(ev.verification_outcome) }}{% if ev.disclosure_level %}<span class="sub" title="Disclosure level: {{ ev.disclosure_level }}">{{ ev.disclosure_level|replace('_', ' ')|capitalize }} disclosure</span>{% endif %}{% else %}{{ absent }}{% endif %}</td>
+                {% endif %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    {{ ui.nothing('Nothing is recorded for this credential yet.') }}
     {% endif %}
-</h1>
+    <p class="note">A zero-knowledge verification never names its credential, so none is listed here.
+        Nor is a signature added later: <a href="{{ url_for('tokens_detail', tok_id=token.token_id, _anchor='sig-h') }}">the credential's page</a> lists each signature with its date.</p>
+</section>
 
-<p class="help" style="max-width: 720px;">
-    Investigation surface: single-token chronological view assembled from
-    [v_ontology_token] + [v_ontology_token_timeline]. Distinct from the
-    operational view at <a href="{{ url_for('tokens_detail', tok_id=token.token_id) }}">/tokens/{{ token.token_id }}</a>
-    which exposes state-transition controls. This page is read-only investigative
-    context: the chronological history, the linked holder, the succession
-    chain. Single entity at a time, by design: there is no cross-token
-    aggregation view.
-</p>
-
-<h2>Semantic record</h2>
-<dl class="detail-grid">
-    <div><dt>Token Value</dt><dd class="mono">{{ token.token_value }}</dd></div>
-    <div><dt>Physical Serial</dt><dd class="mono">{{ token.physical_serial }}</dd></div>
-    <div><dt>Status</dt><dd><span class="pill pill-{{ token.status|lower }}">{{ token.status }}</span></dd></div>
-    <div><dt>Holder</dt><dd>
-        <a href="{{ url_for('investigate_individual', ind_id=token.individual_id) }}">
-            {{ token.individual_legal_name }} (Individual #{{ token.individual_id }})
-        </a>
-    </dd></div>
-    <div><dt>Issuing Agency</dt><dd>{{ token.issuing_agency_name }} (#{{ token.issuing_agency_id }})</dd></div>
-    <div><dt>Algorithm</dt><dd class="mono">{{ token.algorithm_name }} {% if token.quantum_resistant %}<span class="pill pill-active">PQ</span>{% else %}<span class="pill pill-revoked">CLASSICAL</span>{% endif %}</dd></div>
-    <div><dt>Issued</dt><dd>{{ token.issued_date.strftime('%Y-%m-%d %H:%M') }}</dd></div>
-    <div><dt>Activated</dt><dd>{{ token.activated_date.strftime('%Y-%m-%d %H:%M') if token.activated_date else not_yet }}</dd></div>
-    <div><dt>Expires</dt><dd>{{ token.expiration_date.strftime('%Y-%m-%d') if token.expiration_date else no_expiry }}</dd></div>
-    <div><dt>Age</dt><dd>{{ '%.1f'|format(token.age_days) }} days</dd></div>
-    <div><dt>Activation Sequence</dt><dd>{{ token.activation_sequence }}</dd></div>
-    {# Label included: "Has Duress Code: no" tells a coercer this holder has no fallback. #}
-    {% if duress_visible %}<div><dt>Has Duress Code</dt><dd>{% if token.has_duress_code %}<span class="pill pill-active">YES</span>{% else %}<span class="pill">no</span>{% endif %}</dd></div>{% endif %}
-    <div><dt>Lifetime Events</dt><dd>{{ ui.figure(token.lifecycle_event_count) }} lifecycle · {{ ui.figure(token.verification_event_count) }} verification · {{ ui.figure(token.signature_count) }} signature</dd></div>
-</dl>
-
-<h2>Succession chain</h2>
-<dl class="detail-grid">
-    <div><dt>Predecessor</dt><dd>
-        {% if predecessor %}
-            <a href="{{ url_for('investigate_token', tok_id=predecessor.token_id) }}">
-                Token #{{ predecessor.token_id }}
-            </a>
-            <span class="pill pill-{{ predecessor.status|lower }}" style="font-size: 11px;">{{ predecessor.status }}</span>
-        {% else %}
-            <span class="muted">None (original issuance)</span>
-        {% endif %}
-    </dd></div>
-    <div><dt>Successor</dt><dd>
-        {% if successor %}
-            <a href="{{ url_for('investigate_token', tok_id=successor.token_id) }}">
-                Token #{{ successor.token_id }}
-            </a>
-            <span class="pill pill-{{ successor.status|lower }}" style="font-size: 11px;">{{ successor.status }}</span>
-        {% else %}
-            <span class="muted">None (current or terminal)</span>
-        {% endif %}
-    </dd></div>
-</dl>
-
-<h2>Chronological timeline ({% if timeline_more %}the latest {{ timeline|length }}{% else %}{{ timeline|length }} event{{ '' if timeline|length == 1 else 's' }}{% endif %})</h2>
-{% if timeline_more %}
-<p class="help"><a href="{{ url_for('verifications_list', token_id=token.token_id) }}">Every verification of this credential</a>, in the verification log.</p>
-{% endif %}
-<div class="table-wrap">
-<table class="data">
-    <thead>
-        <tr>
-            <th>Timestamp</th>
-            <th>Kind</th>
-            <th>Event</th>
-            <th>Actor / Requester</th>
-            <th>Context / Reason</th>
-            <th>Outcome / Disclosure</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for ev in timeline %}
-        <tr>
-            <td class="mono" style="white-space: nowrap;">{{ ev.event_timestamp.strftime('%Y-%m-%d %H:%M:%S') }}</td>
-            <td>
-                {% if ev.event_kind == 'lifecycle' %}
-                    <span class="pill">LIFECYCLE</span>
-                {% else %}
-                    <span class="pill">VERIFICATION</span>
-                {% endif %}
-            </td>
-            <td class="mono">{{ ev.event_subtype }}</td>
-            <td>
-                {% if ev.event_kind == 'lifecycle' %}
-                    {{ ev.actor_agency_name or absent }}
-                {% else %}
-                    {{ ev.requesting_agency_name or absent }}
-                {% endif %}
-            </td>
-            <td>
-                {% if ev.event_kind == 'lifecycle' %}
-                    {{ ev.reason_code or absent }}
-                {% else %}
-                    {{ ev.context_type or absent }}
-                {% endif %}
-            </td>
-            <td>
-                {% if ev.verification_outcome %}
-                    <span class="pill pill-{{ ev.verification_outcome|lower }}">{{ ev.verification_outcome }}</span>
-                    {% if ev.disclosure_level %}
-                        {{ ui.pill(ev.disclosure_level) }}
-                    {% endif %}
-                {% else %}
-                    <span class="muted">not applicable</span>
-                {% endif %}
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
+<div class="two-side timeline-side">
+<section class="sect" aria-labelledby="chain-h">
+    <h2 id="chain-h">Before and after it</h2>
+    <dl class="facts">
+        <dt>Came after</dt><dd>{{ beside(predecessor, 'None recorded') }}</dd>
+        <dt>Followed by</dt><dd>{{ beside(successor, 'None recorded') }}</dd>
+    </dl>
+</section>
+<section class="sect" aria-labelledby="facts-h">
+    <h2 id="facts-h">The credential</h2>
+    <dl class="facts">
+        <dt>Token value</dt><dd class="mono">{{ token.token_value }}</dd>
+        <dt>Card serial</dt><dd class="mono">{{ token.physical_serial }}</dd>
+        <dt>Holder</dt><dd><a href="{{ url_for('investigate_individual', ind_id=token.individual_id) }}">Person #{{ token.individual_id }}</a></dd>
+        <dt>Issued by</dt><dd>{{ token.issuing_agency_name }}, #{{ token.issuing_agency_id }}</dd>
+        <dt>Algorithm</dt><dd{% if token.quantum_resistant %} title="Post-quantum algorithm"{% endif %}>{{ token.algorithm_name }}{% if not token.quantum_resistant %}, classical{% endif %}</dd>
+        <dt>Issued</dt><dd>{{ stamp(token.issued_date) }}{% if token.age_days >= 1 %}<span class="sub">{{ token.age_days|int }} day{{ '' if token.age_days|int == 1 else 's' }} ago</span>{% endif %}</dd>
+        <dt>Activated</dt><dd>{{ stamp(token.activated_date) if token.activated_date else not_yet }}</dd>
+        <dt>Expires</dt><dd>{{ token.expiration_date.strftime('%Y-%m-%d') if token.expiration_date else no_expiry }}</dd>
+        <dt>Activation sequence</dt><dd>{{ token.activation_sequence }}</dd>
+        {# The whole row, label included, only for a role that may learn it: "Not enrolled" tells a
+           coercer this holder has no fallback. #}
+        {% if duress_visible %}<dt>Duress code</dt><dd>{{ 'Enrolled' if token.has_duress_code else 'Not enrolled' }}</dd>{% endif %}
+        <dt>Changes</dt><dd>{{ ui.figure(token.lifecycle_event_count) }}</dd>
+        <dt>Verifications</dt><dd>{{ ui.figure(token.verification_event_count) }}</dd>
+        <dt>Signatures</dt><dd>{{ ui.figure(token.signature_count) }}</dd>
+    </dl>
+</section>
 </div>
-
-<p class="help" style="margin-top: 24px;">
-    For operational state-transition controls, see
-    <a href="{{ url_for('tokens_detail', tok_id=token.token_id) }}">/tokens/{{ token.token_id }}</a>.
-    For investigation of the holding individual, see
-    <a href="{{ url_for('investigate_individual', ind_id=token.individual_id) }}">/investigate/individual/{{ token.individual_id }}</a>.
-</p>
+</div>
 {% endblock %}

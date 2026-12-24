@@ -1181,12 +1181,12 @@ def investigate_token(tok_id):
     predecessor = None
     if token.get('predecessor_token_id'):
         predecessor = query(
-            "SELECT token_id, token_value, status, issued_date "
+            "SELECT token_id, token_value, status, issued_date, expiration_date "
             "FROM v_ontology_token WHERE token_id = %s",
             (token['predecessor_token_id'],), fetch='one',
         )
     successor = query(
-        "SELECT token_id, token_value, status, issued_date "
+        "SELECT token_id, token_value, status, issued_date, expiration_date "
         "FROM v_ontology_token WHERE predecessor_token_id = %s",
         (tok_id,), fetch='one',
     )

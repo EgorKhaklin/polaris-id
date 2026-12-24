@@ -36,8 +36,9 @@
     var STYLE_URL = mapEl.getAttribute('data-basemap-style')
         || 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
 
-    // Cyan is the colour of an aggregate; red marks a region whose failure share runs high.
-    var TONE_COLORS = { cluster: '#5dd6ff', alert: '#ff7478', withheld: '#5f6b7a' };
+    // Blue is the color of a count; red marks a region whose failure share runs high. The basemap
+    // is dark in both themes, so these are the dark theme's --accent, --danger and --ink-3.
+    var TONE_COLORS = { cluster: '#8fb3e8', alert: '#f07a7a', withheld: '#8e8e96' };
     var EMPTY_FC = { type: 'FeatureCollection', features: [] };
 
     // -- Filter state (the model the API speaks). One context and one authority at a time: a set
@@ -83,8 +84,8 @@
         applyProjection();
         try {
             map.setSky({
-                'sky-color': '#0a1421', 'horizon-color': '#0e1a2b',
-                'fog-color': '#050a12', 'fog-ground-blend': 0.5,
+                'sky-color': '#060607', 'horizon-color': '#111114',
+                'fog-color': '#060607', 'fog-ground-blend': 0.5,
                 'sky-horizon-blend': 0.6, 'atmosphere-blend': 0.7
             });
         } catch (e) { /* older style spec */ }
@@ -126,10 +127,10 @@
         map.addLayer({
             id: 'atlas-region-count', type: 'symbol', source: 'atlas-regions',
             layout: {
-                'text-field': ['get', 'label'], 'text-size': 11,
+                'text-field': ['get', 'label'], 'text-size': 13,
                 'text-font': ['Open Sans Bold'], 'text-allow-overlap': true
             },
-            paint: { 'text-color': '#eaf4ff', 'text-halo-color': '#050a12', 'text-halo-width': 1 }
+            paint: { 'text-color': '#f4f4f5', 'text-halo-color': '#060607', 'text-halo-width': 1 }
         });
 
         // A click shows the region's counts. There is nothing beneath a region to open.
@@ -236,7 +237,12 @@
     // =========================================================================
     // HUD
     // =========================================================================
-    function setText(sel, val) { var el = document.querySelector(sel); if (el) el.textContent = String(val); }
+    function setText(sel, val) {
+        var el = document.querySelector(sel);
+        if (!el) return;
+        el.textContent = String(val);
+        el.classList.toggle('withheld', val === 'withheld');
+    }
     function updateStats(s) {
         if (!s) return;
         // The post-quantum figure is the live signatures' share, a property of the population
@@ -264,7 +270,7 @@
         // At the regions cap the quietest jurisdictions are counted in the totals and drawn nowhere.
         if (truncated) parts.push('only the busiest jurisdictions are drawn');
         el.hidden = parts.length === 0;
-        el.textContent = parts.join(' · ');
+        el.textContent = parts.join('; ') + '.';
     }
 
     // =========================================================================
@@ -303,7 +309,7 @@
     map.on('mousemove', function (e) {
         if (cursorEl) cursorEl.textContent = fmtCoord(e.lngLat.lat, 'N', 'S') + ' ' + fmtCoord(e.lngLat.lng, 'E', 'W');
     });
-    mapEl.addEventListener('mouseleave', function () { if (cursorEl) cursorEl.textContent = '- -'; });
+    mapEl.addEventListener('mouseleave', function () { if (cursorEl) cursorEl.textContent = '--'; });
 
     function syncReadouts() {
         setText('#atlas-hud-heading', Math.round((map.getBearing() + 360) % 360).toString().padStart(3, '0') + '°');
@@ -342,9 +348,9 @@
             bar.setAttribute('y', (26 - h).toFixed(2));
             bar.setAttribute('width', Math.max(0.5, w - 1).toFixed(2));
             bar.setAttribute('height', h);
-            bar.setAttribute('fill', withheld ? TONE_COLORS.withheld
-                : ((p.n_failure || 0) > 0 ? TONE_COLORS.alert : TONE_COLORS.cluster));
-            bar.setAttribute('opacity', '0.7');
+            // The strip stands on the page, which has two themes, so atlas.css colors it.
+            bar.setAttribute('class', withheld ? 'strip-withheld'
+                : ((p.n_failure || 0) > 0 ? 'strip-alert' : 'strip-bar'));
             svg.appendChild(bar);
         });
         stripEl.replaceChildren(svg);
@@ -477,7 +483,7 @@
         var on = !!(document.fullscreenElement || document.webkitFullscreenElement);
         fsBtn.classList.toggle('toolbar-chip-active', on);
         fsBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-        fsBtn.textContent = on ? '✕ Exit' : '⛶ Full';
+        fsBtn.textContent = on ? 'Leave full screen' : 'Full screen';
         setTimeout(function () { map.resize(); }, 60);
     }
     if (fsBtn) fsBtn.addEventListener('click', toggleFullscreen);

@@ -1,77 +1,79 @@
 {# Credentials (docs/design/console-design.md). Paged by key, so a page costs the same at any
    depth; the status filter's counts are the exact ones the database keeps (PopulationCount); a
-   credential is found by lookup, never by paging to it (lab/strategy/008). CSP C5: no inline
-   script. #}
+   credential is found by lookup, never by paging to it (lab/strategy/008). Two credentials differ by
+   their number and token value, so those come first in the row. CSP C5: no inline script. #}
 {% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
 {% from "_pager.html" import render_pager %}
 {% block title %}Credentials{% endblock %}
 {% block content %}
-{% import "_ui.html" as ui with context %}
-{% call ui.page_head('Credentials', eyebrow='Registry',
-                     lede='Every credential an authority issued, by number. Open one to see its history and act on it.') %}
+{% call ui.page_head('Credentials', lede='Every credential an authority issued, by number. Open one to see its record and act on it.') %}
     {% if current_user.role in ('admin', 'operator') %}
-    <a class="btn btn-primary" href="{{ url_for('uc1_issue') }}">{{ ui.icon('badge-plus') }}Issue a credential</a>
+    <a class="btn btn-primary" href="{{ url_for('uc1_issue') }}">Issue a credential</a>
     {% endif %}
 {% endcall %}
 
-<div class="list-tools">
-    <div class="panel find-panel">{{ ui.find_credential('tokens_detail', label='Find a credential') }}</div>
-    <form method="get" class="panel list-filter" aria-label="Filter credentials">
-        <fieldset>
-            <legend>Status</legend>
-            <ul class="status-chips">
-                <li><a class="chip{% if not status_filter %} is-current{% endif %}" href="{{ url_for('tokens_list', individual_id=individual_filter or none) }}"{% if not status_filter %} aria-current="true"{% endif %}>All{% if not individual_filter %} <span class="chip-count">{{ ui.figure(total, compact=True) }}</span>{% endif %}</a></li>
-                {% for s, n in by_status.items() %}
-                <li><a class="chip{% if status_filter == s %} is-current{% endif %}" href="{{ url_for('tokens_list', status=s, individual_id=individual_filter or none) }}"{% if status_filter == s %} aria-current="true"{% endif %}>{{ s|title }}{% if not individual_filter %} <span class="chip-count">{{ ui.figure(n, compact=True) }}</span>{% endif %}</a></li>
-                {% endfor %}
-            </ul>
-        </fieldset>
-        <div class="list-filter-row">
-            {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
-            <div class="form-group">
-                <label for="individual_id">Holder number</label>
-                <input type="text" id="individual_id" name="individual_id" inputmode="numeric" class="mono"
-                       value="{{ individual_filter or '' }}" placeholder="Any holder" autocomplete="off">
-            </div>
+<div class="list-find">
+    {{ ui.find_credential('tokens_detail', label='Find a credential', lit=current_user.role == 'auditor') }}
+    <form method="get" class="find" aria-label="Filter credentials by holder">
+        {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
+        <label for="individual_id">Only one person’s</label>
+        <div class="find-row">
+            <input type="text" id="individual_id" name="individual_id" inputmode="numeric" autocomplete="off"
+                   value="{{ individual_filter or '' }}" aria-describedby="individual-help">
             <button type="submit" class="btn">Filter</button>
-            {% if status_filter or individual_filter %}<a class="btn btn-ghost" href="{{ url_for('tokens_list') }}">Clear</a>{% endif %}
         </div>
+        <p class="help" id="individual-help">The number of the person who holds them.</p>
     </form>
 </div>
 
+<nav aria-label="Credentials by status">
+    <ul class="status-chips">
+        <li><a class="chip{% if not status_filter %} is-current{% endif %}" href="{{ url_for('tokens_list', individual_id=individual_filter or none) }}"{% if not status_filter %} aria-current="true"{% endif %}>All{% if not individual_filter %} <span class="chip-count">{{ ui.figure(total, compact=True) }}</span>{% endif %}</a></li>
+        {% for s, n in by_status.items() %}
+        <li><a class="chip{% if status_filter == s %} is-current{% endif %}" href="{{ url_for('tokens_list', status=s, individual_id=individual_filter or none) }}"{% if status_filter == s %} aria-current="true"{% endif %}>{{ s|title }}{% if not individual_filter %} <span class="chip-count">{{ ui.figure(n, compact=True) }}</span>{% endif %}</a></li>
+        {% endfor %}
+    </ul>
+</nav>
+
+{% if individual_filter %}
+<p class="list-scope">Only the credentials of {% if rows %}<a href="{{ url_for('investigate_individual', ind_id=rows[0].individual_id) }}">{{ rows[0].legal_name }}</a>, {% endif %}person #{{ individual_filter }}. <a href="{{ url_for('tokens_list') }}">Show every credential</a></p>
+{% endif %}
+
+{% if rows %}
 <div class="table-wrap">
-<table class="data">
+<table class="data rows tight">
     <thead>
         <tr>
-            {# On a phone the row keeps what identifies it and its state; the rest is on the
-               credential's page (.col-wide, polaris.css). #}
             <th scope="col">Credential</th><th scope="col">Status</th><th scope="col">Holder</th>
-            <th scope="col" class="col-wide">Token value</th><th scope="col" class="col-wide">Issuer</th>
-            <th scope="col" class="col-wide">Algorithm</th><th scope="col" class="col-wide">Issued</th>
-            <th scope="col" class="col-wide">Expires</th><th scope="col" class="col-wide"><span class="visually-hidden">Timeline</span></th>
+            <th scope="col">Issued by</th><th scope="col">Expires</th><th scope="col"><span class="visually-hidden">Timeline</span></th>
         </tr>
     </thead>
     <tbody>
         {% for r in rows %}
         <tr data-key="{{ r.token_id }}">
-            <td><a class="mono" href="{{ url_for('tokens_detail', tok_id=r.token_id) }}">#{{ r.token_id }}</a></td>
-            <td>{{ ui.pill(r.status) }}</td>
-            <td><a href="{{ url_for('investigate_individual', ind_id=r.individual_id) }}">{{ r.legal_name }}</a></td>
-            <td class="mono col-wide">{{ r.token_value }}</td>
-            <td class="col-wide">{{ r.issuer_name }}</td>
-            <td class="col-wide"><span class="mono">{{ r.alg_name }}</span>{% if r.quantum_resistant %}<span class="type-tag type-tag-pq">PQ</span>{% endif %}</td>
-            <td class="mono col-wide">{{ r.issued_date.strftime('%Y-%m-%d') }}</td>
-            <td class="mono col-wide">{{ r.expiration_date.strftime('%Y-%m-%d') if r.expiration_date else 'None' }}</td>
-            <td class="col-wide"><a class="small" href="{{ url_for('investigate_token', tok_id=r.token_id) }}">Timeline</a></td>
+            <td class="row-name"><a href="{{ url_for('tokens_detail', tok_id=r.token_id) }}">#{{ r.token_id }}</a><span class="sub mono code-cut" title="Token value {{ r.token_value }}">{{ r.token_value }}</span></td>
+            <td class="row-state">{{ ui.credential_state(r.status, r.expiration_date, stacked=True) }}</td>
+            <td data-label="Holder"><a href="{{ url_for('investigate_individual', ind_id=r.individual_id) }}">{{ r.legal_name }}</a><span class="sub">Person #{{ r.individual_id }}</span></td>
+            <td data-label="Issued by">{{ r.issuer_name }}<span class="sub"{% if r.quantum_resistant %} title="Post-quantum algorithm"{% endif %}>{{ r.alg_name }}{% if not r.quantum_resistant %}, classical{% endif %}</span></td>
+            <td data-label="Expires" class="nowrap">{{ r.expiration_date.strftime('%Y-%m-%d') if r.expiration_date else no_expiry }}<span class="sub">Issued {{ r.issued_date.strftime('%Y-%m-%d') }}</span></td>
+            <td class="row-links"><a href="{{ url_for('investigate_token', tok_id=r.token_id) }}">Timeline<span class="visually-hidden"> of credential #{{ r.token_id }}</span></a></td>
         </tr>
-        {% else %}
-        <tr><td colspan="9" class="empty">No credential matches the filter.</td></tr>
         {% endfor %}
     </tbody>
 </table>
 </div>
+{% elif has_prev or (page or 1) > 1 or request.args.get('cursor') or request.args.get('prev_cursor') %}
+{{ ui.nothing('This page is past the end of the list.', url_for('tokens_list', status=status_filter or none, individual_id=individual_filter or none), 'Go to its beginning') }}
+{% elif status_filter or individual_filter %}
+{{ ui.nothing('No credential matches this filter.', url_for('tokens_list'), 'Show every credential') }}
+{% else %}
+{{ ui.nothing('No credential has been issued yet.' if session.get('operator_agency_id') is none else 'No credential your authority may see is on record.') }}
+{% endif %}
+{% if rows or has_prev or has_next %}
 {{ render_pager(page, has_prev, has_next, page_size,
                 cursor_mode=cursor_mode|default(false),
                 first_cursor=first_cursor|default(none),
                 last_cursor=last_cursor|default(none)) }}
+{% endif %}
 {% endblock %}

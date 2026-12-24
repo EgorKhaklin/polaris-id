@@ -106,11 +106,11 @@ Phase 2 never has to start from a fully locked-out system.
 1. Sign in with the password as the admin (allowed while the account is in
    `grace_period`).
 2. Open `/settings/webauthn`.
-3. Click **Enroll WebAuthn credential**. The browser prompts for a hardware
+3. Give the key a name (for example `YubiKey 5C work-laptop`).
+4. Press **Register a key**. The browser prompts for a hardware
    security key or a platform authenticator, subject to
-   `POLARIS_WEBAUTHN_HARDWARE_ONLY`.
-4. Give the device a label (for example `YubiKey 5C work-laptop`) and
-   confirm. The credential is stored in `OperatorWebauthnCredential`.
+   `POLARIS_WEBAUTHN_HARDWARE_ONLY`. The credential is stored in
+   `OperatorWebauthnCredential`.
 5. Verify the audit row landed:
 
    ```sql

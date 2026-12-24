@@ -2,14 +2,14 @@
 
 This document states precisely which Polaris primitives are post-quantum and
 which are still classical. It is an honest audit, not a marketing claim. Where a
-primitive is classical, it says so plainly. Polaris is a reference system on
-notional data; see [../../MISSION.md](../../MISSION.md) for scope and
+primitive is classical, it says so plainly. Today Polaris runs on
+test data; see [../../MISSION.md](../../MISSION.md) for scope and
 [../PRODUCTION-READINESS.md](../PRODUCTION-READINESS.md) for the operational gap
 ledger. Nothing here asserts production-readiness.
 
 
 > **Key custody (v9.178, roadmap P1.2).** The issuer's ML-DSA-65 private key sits
-> behind `polaris_web/custody.py`: a `file` driver (development), a `pkcs11`
+> behind `polaris_web/custody.py`: a `file` driver (the default), a `pkcs11`
 > driver (HSM or PKCS#11 v3.2 software token; the key is generated in-token and
 > never leaves it), and an `awskms` driver (KMS `ML_DSA_65`). The two-witness
 > verification is unchanged and checks every driver's output. Ceremony and
@@ -29,7 +29,7 @@ The reference standards are NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), and FIPS
 205 (SLH-DSA), all final as of 2024-08-13, and NIST IR 8547, final since October
 2026 (deprecate quantum-vulnerable public-key cryptography after 2030, disallow it
 after 2035). CNSA 2.0 is NSA policy for National Security Systems and is reference
-context only; Polaris is a civilian, pre-pilot system.
+context only; Polaris is a civilian system.
 
 ## The algorithms, as the schema holds them
 
@@ -266,8 +266,7 @@ keeps its structural one". No sentence in this repository claims more.
 
 ## Closing note
 
-This is an audit of a reference system on notional data. The data is
-non-real. The honest summary is that the identity token at the center of Polaris
+This audit was made on test data. The honest summary is that the identity token at the center of Polaris
 is post-quantum, and as of v9.136 so is the client-to-edge transport key exchange
 for modern clients (hybrid X25519MLKEM768, proven off a real handshake and
 asserted by the caddy-edge CI job) and, as of v9.404, the app-to-pooler internal

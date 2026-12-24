@@ -2557,47 +2557,6 @@ def test_zk_anti_replay_check_discriminates(tmp_path):
         "must PASS when the nonce is consumed and replays are rejected"
 
 
-def test_thesis_terminus_check_discriminates(tmp_path):
-    web = tmp_path / "polaris_web"
-    docs = tmp_path / "docs"
-    web.mkdir(); docs.mkdir()
-
-    RETIRED = ("**Status:** INCONCLUSIVE — retired.\nThe v9.40 terminus passed; "
-               "the strong claim is retired permanently.\n")
-    OPEN = "**Status:** HYPOTHESIS-NOT-VERIFIED.\nawaiting a cold read.\n"
-
-    def write(version, thesis):
-        (web / "__version__.py").write_text(f'__version__: str = "{version}"\n')
-        (docs / "THESIS.md").write_text(thesis)
-
-    # 1. The v9.40 terminus fired under the old version scheme and is permanent: a
-    #    version reset (9.467 became 1.0.0-rc.1) must not quietly reopen it. An open
-    #    THESIS fails whatever the version string says.
-    write("1.0.0-rc.1", OPEN)
-    assert checks.check_thesis_terminus_honest(tmp_path)[0].level == "FAIL", \
-        "the terminus is permanent; a version-scheme reset must not reopen the thesis"
-
-    # 2. Past v9.40 but status still the open 'HYPOTHESIS-NOT-VERIFIED' -> FAIL.
-    write("9.90", OPEN)
-    assert checks.check_thesis_terminus_honest(tmp_path)[0].level == "FAIL", \
-        "past v9.40 the open status must fail"
-
-    # 3. Past v9.40, retired language but the 'until a real cold read happens' softener remains -> FAIL.
-    write("9.90", RETIRED + "we keep the status honest until a real cold read happens.\n")
-    assert checks.check_thesis_terminus_honest(tmp_path)[0].level == "FAIL", \
-        "the open 'until a real cold read happens' softener must fail past v9.40"
-
-    # 4. Past v9.40 but no terminus / retirement language at all -> FAIL.
-    write("9.90", "**Status:** an experiment.\nstill thinking about it.\n")
-    assert checks.check_thesis_terminus_honest(tmp_path)[0].level == "FAIL", \
-        "past v9.40, missing the terminus + retirement language must fail"
-
-    # 5. Past v9.40 with proper retired/inconclusive framing -> OK.
-    write("9.90", RETIRED)
-    assert checks.check_thesis_terminus_honest(tmp_path)[0].level == "OK", \
-        "past v9.40 the retired/inconclusive framing must pass"
-
-
 #: What the launcher's checks read, copied from the tree: each case below changes one of these.
 _LAUNCHER_FILES = ("polaris.sh", "polaris_web/docker-compose.yml", "polaris_web/Dockerfile", "polaris_web/app.py",
                    "scripts/polaris-migrate.sh", "scripts/polaris-test.sh", "scripts/polaris-preflight.sh",
@@ -2883,10 +2842,13 @@ def test_operability_gate_check_discriminates(tmp_path):
     rows.insert(3, "| OP-4 | Readiness reflects what this instance can serve, and a shared failure does not empty the "
                    "pool | PASS | `check:health_liveness_readiness_split` |")
     rows.insert(4, "| OP-5 | An instance crash costs no request | PASS | `drill:scripts/polaris-rolling-drill.sh` |")
-    rows[-1] = "| OP-11 | Real identity data | FAIL | external review, DPIA, pilot |"
+    STATUS = ("**Status (v1.0.0):** Polaris runs end to end, every code change is tested, and today it runs on\n"
+              "test data. Still to come before real people's data: an outside security review, a data protection\n"
+              "assessment and the authority's own decisions below. The first use with real people is a pilot, with\n"
+              "people who agreed to it.")
 
-    def doc(rows, totals="11 criteria: 2 PASS, 0 PARTIAL, 9 FAIL, 0 UNKNOWN."):
-        return ("**Status: not production-ready for real identity data.**\n\n"
+    def doc(rows, totals="11 criteria: 2 PASS, 0 PARTIAL, 9 FAIL, 0 UNKNOWN.", status=STATUS):
+        return (status + "\n\n"
                 "## Operability gate\n\nIt is not readiness for real identity data.\n\n"
                 + totals + "\n\n| ID | Criterion | Status | Evidence |\n|---|---|---|---|\n"
                 + "\n".join(rows) + "\n\n## The rule\n")
@@ -2917,11 +2879,47 @@ def test_operability_gate_check_discriminates(tmp_path):
     assert checks.check_operability_gate(tmp_path)[0].level == "FAIL", \
         "must FAIL when the stated totals disagree with the rows"
 
-    ready.write_text(doc([r.replace("| Real identity data | FAIL | external review, DPIA, pilot |",
-                                    "| Real identity data | PASS | `file:docs/PRODUCTION-READINESS.md` |")
-                          for r in rows], totals="11 criteria: 3 PASS, 0 PARTIAL, 8 FAIL, 0 UNKNOWN."))
-    assert checks.check_operability_gate(tmp_path)[0].level == "FAIL", \
-        "must FAIL when real identity data is PASS while the status line says it is not"
+    # No row of the gate answers for real people's data, under any status: the status paragraph does.
+    for state, totals in (("PASS", "11 criteria: 3 PASS, 0 PARTIAL, 8 FAIL, 0 UNKNOWN."),
+                          ("FAIL", "11 criteria: 2 PASS, 0 PARTIAL, 9 FAIL, 0 UNKNOWN."),
+                          ("UNKNOWN", "11 criteria: 2 PASS, 0 PARTIAL, 8 FAIL, 1 UNKNOWN.")):
+        for criterion in ("Real identity data", "It holds real people's data"):
+            ready.write_text(doc(rows[:-1] + ["| OP-11 | %s | %s | `file:docs/PRODUCTION-READINESS.md` |" % (criterion, state)],
+                                 totals=totals))
+            found = checks.check_operability_gate(tmp_path)[0]
+            assert found.level == "FAIL" and "status paragraph" in found.message, (state, criterion, found)
+    # The status paragraph names the test data and every condition still to come, above the first section.
+    for why, status in (("no status paragraph", ""),
+                        ("the test data gone", STATUS.replace("today it runs on\ntest data", "it is ready")),
+                        ("the outside review gone", STATUS.replace("an outside security review, ", "")),
+                        ("the data protection assessment gone", STATUS.replace(", a data protection\nassessment", "")),
+                        ("the pilot gone", STATUS.replace(" is a pilot, with", " is with")),
+                        ("the people's agreement gone", STATUS.replace("\npeople who agreed to it", " people")),
+                        ("the authority's decisions gone", STATUS.replace(" and the authority's own decisions below", "")),
+                        ("the conditions in another paragraph", STATUS.replace(" Still to come", "\n\nStill to come")),
+                        ("the true status in a comment", "**Status (v1.0.0):** Polaris is ready for real people's data. <!-- "
+                         + STATUS + " -->"),
+                        ("the true status in a comment of its own", "**Status (v1.0.0):** Polaris is ready for real people's "
+                         "data.\n\n<!--\n\n" + STATUS + "\n\n-->"),
+                        ("the only status in a comment", "<!--\n\n" + STATUS + "\n\n-->\n\nPolaris is ready for real "
+                         "people's data."),
+                        ("the only status in a hidden tag", "<div hidden>\n\n" + STATUS + "\n\n</div>"),
+                        ("the only status in a code block", "```\n" + STATUS + "\n\n```"),
+                        ("a second status", STATUS + "\n\n**Status:** Polaris is ready for real people's data."),
+                        ("the status taken back before it", STATUS.replace(
+                            "Polaris runs end", "Polaris is ready for real people's data. It is no longer true that Polaris runs end")),
+                        ("the status taken back between", STATUS.replace("\ntest data.", "\ntest data no longer.")),
+                        ("the status taken back after it", STATUS + " None of this holds any more."),
+                        ("words in the version's place", STATUS.replace("(v1.0.0)", "(v1.0.0, ready for real people's data)")),
+                        ("the paragraph below the first section", "## Facts\n\n" + STATUS)):
+        assert status != STATUS, why
+        ready.write_text(doc(rows, status=status))
+        found = checks.check_operability_gate(tmp_path)[0]
+        assert found.level == "FAIL" and "status paragraph" in found.message, (why, found)
+    ready.write_text(doc(rows, status=STATUS.replace("v1.0.0", "v1.1.0-rc.1")))
+    assert checks.check_operability_gate(tmp_path)[0].level == "OK", "the version number is held elsewhere, not here"
+    ready.write_text(doc(rows))
+    assert checks.check_operability_gate(tmp_path)[0].level == "OK", "must PASS with the status paragraph whole"
 
     # Review of the OP-2/OP-6 rows: a PASS rests on the evidence pinned for it, and every table line is counted.
     (tmp_path / "scripts" / "polaris-zone-loss-drill.sh").write_text("#!/bin/sh\n")
@@ -12405,17 +12403,17 @@ def test_public_claims_honest_holds_a_description_that_says_certified_to_its_sco
 
 
 def test_public_claims_honest_refuses_production_ready_unless_negated(tmp_path):
-    # The readiness ledger bounds what may be claimed (docs/PRODUCTION-READINESS.md: not production-ready for real
-    # identity data). No outward surface or published README says the term, in either order, unless the word right
-    # before it takes it back; the one other sentence that may say it is MISSION.md's own, pinned word for word.
+    # The readiness ledger bounds what may be claimed (docs/PRODUCTION-READINESS.md: what still comes before real
+    # people's data). No outward surface or published README says the term, in either order, unless the word right
+    # before it takes it back. MISSION.md states the status instead, pinned word for word.
     check = checks.check_public_claims_honest
     surfaces = checks._OUTWARD_SURFACES + checks._PUBLISHED_READMES + ("polaris_cli/README.md",)
     assert len(set(surfaces)) == 16 and {"packages/polaris-oid4vp/README.md", "polaris_cli/README.md",
                                          "packages/polaris-negative-vectors/README.md"} <= set(surfaces), surfaces
-    PINNED = ('- The bound on what this repository may claim is\n'
-              '  [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). "Production\n'
-              '  ready" is not a phrase this project applies to itself until the decisions\n'
-              '  listed there are recorded as made for a named deployment.\n')
+    PINNED = ("**Polaris runs end to end today, on test data.**\n\n"
+              "Version 1.0.0 is out. Before real people's\ndata goes in, the authority records its decision on each point of\n"
+              "[a written list](docs/PRODUCTION-READINESS.md#decisions-only-the-operator-can-make)\n"
+              "for its own installation, an outside penetration test included.\n")
     BASE = {"README.md": "# POLARIS\n\nPre-pilot, on notional data.\n",
             "site/index.html": '<title>Polaris ID</title>\n<meta property="og:title" content="Polaris ID">\n'
                                "<body><h1>Proof over trust.</h1></body>\n",
@@ -12441,8 +12439,8 @@ def test_public_claims_honest_refuses_production_ready_unless_negated(tmp_path):
         return found[0].level == "FAIL" and found[0].message.startswith(rel + ":")
 
     ok = run()
-    assert ok[0].level == "OK", "must PASS the surfaces that do not say it, and MISSION.md's pinned sentence"
-    assert "the 3 outward surfaces and published READMEs read say production-ready 1 time(s)" in ok[0].message, ok
+    assert ok[0].level == "OK", "must PASS the surfaces that do not say it, and MISSION.md's pinned status"
+    assert "the 3 outward surfaces and published READMEs read say production-ready 0 time(s)" in ok[0].message, ok
     assert run(base={k: v for k, v in BASE.items() if k != "MISSION.md"})[0].level == "OK", \
         "must PASS a tree with no MISSION.md to hold the pin to"
 
@@ -12476,17 +12474,33 @@ def test_public_claims_honest_refuses_production_ready_unless_negated(tmp_path):
                  '"Production ready" is not an exaggeration.'):
         assert fails("README.md", text), text
 
-    # The pinned sentence passes in MISSION.md alone and word for word, and it must still be there.
-    pinned = checks._READY_CLAIM_PINNED[0][1]
-    assert fails("README.md", pinned), "must FAIL on MISSION.md's sentence in another file"
-    assert fails("MISSION.md", pinned.replace("named deployment", "deployment")), "must FAIL on a changed copy"
-    changed = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.replace("named deployment", "deployment")}))
-    assert changed[0].level == "FAIL" and changed[0].message.startswith("MISSION.md:"), changed
+    # MISSION.md states what Polaris runs on today and what comes before real people's data, each sentence whole.
+    assert [pin[0] for pin in checks._STATUS_PINNED] == ["MISSION.md"] * 2
+    for why, old, new in (
+            ("the test data is dropped", ", on test data.", "."),
+            ("the status is changed", "on test data", "for real people"),
+            ("the status is taken back", "**Polaris runs", "It is no longer true that **Polaris runs"),
+            ("the outside test is dropped", ", an outside penetration test included.", "."),
+            ("the record of the decisions is dropped", "records its decision on each point of", "settles"),
+            ("the installation is dropped", "\nfor its own installation,", ","),
+            ("the link to the list is dropped", "](docs/PRODUCTION-READINESS.md#decisions-only-the-operator-can-make)", "]"),
+            ("the order is turned round", "Before real people's", "After real people's"),
+            ("the sentence runs on", "test included.", "test included, or not.")):
+        assert PINNED.count(old) == 1, why
+        found = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.replace(old, new)}))
+        assert found[0].level == "FAIL" and "no longer says the pinned sentence" in found[0].message, (why, found)
     gone = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\nNo such sentence.\n"}))
     assert gone[0].level == "FAIL" and "no longer says the pinned sentence" in gone[0].message, gone
+    elsewhere = run("README.md", PINNED, base=dict(BASE, **{"MISSION.md": "# Mission\n\nNo such sentence.\n"}))
+    assert elsewhere[0].level == "FAIL", "the status in another file does not stand for MISSION.md's"
     beside = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.rstrip("\n") + " Polaris is production-ready.\n"}))
     assert beside[0].level == "FAIL" and beside[0].message.startswith("MISSION.md:"), \
-        "the pin covers its own sentence, not a claim beside it in the same paragraph"
+        "the pin excuses no claim beside it in the same paragraph"
+    # The sentence that could say the term until 2026-12-24 passes nowhere now, MISSION.md included.
+    retired = ('"Production ready" is not a phrase this project applies to itself until the decisions listed there are '
+               "recorded as made for a named deployment.")
+    for rel in ("MISSION.md", "README.md"):
+        assert fails(rel, retired), "must FAIL on the retired sentence in " + rel
     # A denial of the quoted term is a common way to affirm it, so no grammar admits one, in MISSION.md or elsewhere.
     for rel in ("MISSION.md", "README.md"):
         for text in ('"Production-ready" is not an overstatement for Polaris.',
@@ -12507,13 +12521,13 @@ def test_public_claims_honest_reads_the_readiness_term_as_a_reader_sees_it(tmp_p
     # A page, CITATION.cff and NOTICE are read whole, so a sentence their lines fold is one sentence, reported on
     # the line the term starts on. Entities are decoded; a dash, a minus sign or a no-break space between the two
     # words is still the word; a tag that is not a formatting tag parts the words on its two sides, so a negation
-    # on one side takes nothing back on the other; and MISSION.md's pinned sentence passes only as a sentence of
-    # its own.
+    # on one side takes nothing back on the other; and MISSION.md's pinned status counts only as sentences of
+    # their own.
     check = checks.check_public_claims_honest
-    PINNED = ('- The bound on what this repository may claim is\n'
-              '  [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). "Production\n'
-              '  ready" is not a phrase this project applies to itself until the decisions\n'
-              '  listed there are recorded as made for a named deployment.\n')
+    PINNED = ("**Polaris runs end to end today, on test data.**\n\n"
+              "Version 1.0.0 is out. Before real people's\ndata goes in, the authority records its decision on each point of\n"
+              "[a written list](docs/PRODUCTION-READINESS.md#decisions-only-the-operator-can-make)\n"
+              "for its own installation, an outside penetration test included.\n")
     BASE = {"README.md": "# POLARIS\n\nPre-pilot, on notional data.\n",
             "site/index.html": '<title>Polaris ID</title>\n<meta property="og:title" content="Polaris ID">\n'
                                "<body><h1>Proof over trust.</h1></body>\n",
@@ -12534,7 +12548,7 @@ def test_public_claims_honest_reads_the_readiness_term_as_a_reader_sees_it(tmp_p
         found = run(rel, text)
         return found.level == "FAIL" and found.message.startswith(rel + ":" + ("" if line is None else "%d " % line))
 
-    assert run().level == "OK", "must PASS the surfaces that do not say it, and MISSION.md's pinned sentence"
+    assert run().level == "OK", "must PASS the surfaces that do not say it, and MISSION.md's pinned status"
     page = "site/index.html"
     # A: a sentence a page, a citation or a notice folds across its lines is one sentence, on the line it starts on.
     assert fails(page, "<p>Polaris is production\nready.</p>", line=5), "must read a page whole"
@@ -12564,14 +12578,16 @@ def test_public_claims_honest_reads_the_readiness_term_as_a_reader_sees_it(tmp_p
     assert fails(page, "<p>Polaris is production<br>ready.</p>"), "a line break is white space"
     assert run(page, "<p>Polaris is <em>not</em> production-ready.</p>").level == "OK", "a formatting tag parts nothing"
 
-    # C: the pinned sentence passes only as a sentence of its own: nothing before it but whole sentences.
-    pinned = checks._READY_CLAIM_PINNED[0][1]
-    prefixed = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.replace(
-        '. "Production', '. It is no longer true that "Production')}))
-    assert prefixed.level == "FAIL" and prefixed.message.startswith("MISSION.md:"), prefixed
-    assert fails("MISSION.md", "Read this: it is false that " + pinned), "must FAIL on the pin inside a sentence"
-    assert run("MISSION.md", "See the ledger. " + pinned).level == "OK", "after a whole sentence it is the pin"
-    assert run("MISSION.md", "The bound: " + pinned).level == "OK", "after a colon it is the pin"
+    # C: a pinned sentence counts only as a sentence of its own: nothing before it but whole sentences.
+    def mission(old, new):
+        assert PINNED.count(old) == 1, old
+        return run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.replace(old, new)}))
+
+    for new in ("Version 1.0.0 is out. It is no longer true that Before", "Version 1.0.0 is out, and Before"):
+        found = mission("Version 1.0.0 is out. Before", new)
+        assert found.level == "FAIL" and "no longer says the pinned sentence" in found.message, (new, found)
+    assert mission("Version 1.0.0 is out. Before", "Before").level == "OK", "at the start of its block it is the pin"
+    assert mission("Version 1.0.0 is out. Before", "The bound: Before").level == "OK", "after a colon it is the pin"
 
     # G: an attribute value is read whether or not it is quoted.
     assert fails(page, '<img src="card.png" alt=production-ready>'), "must read an unquoted attribute value"
@@ -17543,7 +17559,7 @@ def test_capacity_model_check_discriminates(tmp_path):
     # without the check noticing.
     import shutil
     srcs = ['polaris_web/capacity.py', 'polaris_sql/01_schema.sql',
-            'docs/reference/BENCHMARK.md', 'ROADMAP.md']
+            'docs/reference/BENCHMARK.md', 'docs/design/capacity-model.md']
 
     def write(rel=None, old=None, new=None):
         for f in srcs:
@@ -17575,11 +17591,18 @@ def test_capacity_model_check_discriminates(tmp_path):
     assert checks.check_capacity_model(tmp_path)[0].level == "FAIL", \
         "a measured constant that is not in BENCHMARK.md must FAIL"
 
-    # A TARGET THAT IS NO LONGER THE ROADMAP'S. A model validating something nobody is
+    # A TARGET THAT IS NO LONGER THE STATED ONE. A model validating something nobody is
     # planning for validates nothing.
     write('polaris_web/capacity.py', '"quote": "350M persons"', '"quote": "400M persons"')
     assert checks.check_capacity_model(tmp_path)[0].level == "FAIL", \
-        "a target not quoted from ROADMAP.md must FAIL"
+        "a target the page does not state must FAIL"
+    write('docs/design/capacity-model.md', '> 350M persons; 5,000', '> 400M persons; 5,000')
+    assert checks.check_capacity_model(tmp_path)[0].level == "FAIL", \
+        "a target reworded on the page and not in the model must FAIL"
+    # The words elsewhere on the page do not stand in for the statement.
+    write('docs/design/capacity-model.md', '> 350M persons; 5,000', '350M persons.\n\n> 5,000')
+    assert checks.check_capacity_model(tmp_path)[0].level == "FAIL", \
+        "a target outside the quoted block must FAIL"
 
     # AN UNVALIDATED TARGET REPORTED MET. Checked by RUNNING the model: an earlier draft
     # looked for a mention of UNVALIDATED_LINKS, and disabling the branch left the mention

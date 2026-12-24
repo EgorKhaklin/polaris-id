@@ -1,242 +1,326 @@
-{# The Overview (docs/design/console-design.md): whether the service is up and which signer is live,
-   what needs a person, the credential population, how verification behaves, the cryptographic
-   posture, and the audit of record. Every figure is a bounded aggregate (C8); nothing here lists a
-   population. The signals row and its attention item render for admin and auditor only.
-   CSP C5: no inline script. #}
+{# The Overview (docs/design/console-design.md): one sentence says how many things need a person;
+   then find and issue; then the list, beside whether the service is up and what signs. Under them
+   the latest events beside the credential population; then four books, closed, each with its figures
+   on the outside. Every figure is a bounded aggregate (C8); nothing here lists a population. The
+   signals row and its attention item render for admin and auditor only. CSP C5: no inline script,
+   and no inline style: the bars are drawn as SVG. #}
 {% extends "base.html" %}
 {% block title %}Overview{% endblock %}
 {% block body_class %}body-overview{% endblock %}
+{% block head %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='night.css') }}?v={{ polaris_version }}">
+{% endblock %}
 {% block content %}
 {% import "_ui.html" as ui with context %}
 {% set privileged_view = current_user.role in ('admin', 'auditor') %}
 {% set can_operate = current_user.role in ('admin', 'operator') %}
-{% set env_label = environment.label or ('Production' if environment.production else 'Notional data') %}
+{% set env_label = environment.label or ('Production' if environment.production else None) %}
 
-{% call ui.page_head('Overview', eyebrow=env_label, lede='As of ' ~ as_of.strftime('%Y-%m-%d %H:%M') ~ ' UTC') %}
-    {% if can_operate %}<a class="btn btn-primary" href="{{ url_for('uc1_issue') }}">{{ ui.icon('badge-plus') }}Issue a credential</a>{% endif %}
-{% endcall %}
+{# A share of a whole as one bar. `parts` is [(class, percent)]; the numbers are in the legend. #}
+{% macro bar(parts) -%}
+{%- set at = namespace(x=0) -%}
+<svg class="mix-bar" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+    {%- for cls, pct in parts if pct -%}
+    <rect class="mix-{{ cls }}" x="{{ '%.2f'|format(at.x) }}" y="0" width="{{ '%.2f'|format([pct - 0.4, 0.4]|max if not loop.last else pct) }}" height="1"/>
+    {%- set at.x = at.x + pct -%}
+    {%- endfor -%}
+</svg>
+{%- endmacro %}
+
+{# What needs a person, counted in kinds: critical and warning conditions ask for a hand, info does
+   not. An operator never sees the signals item, so it is not in their count either. #}
+{% set visible = attention if privileged_view else attention|rejectattr('key', 'equalto', 'duress')|list %}
+{% set open_items = visible|selectattr('severity', 'in', ('critical', 'warning'))|list %}
+{% set info_items = visible|selectattr('severity', 'equalto', 'info')|list %}
+{% set clear_items = visible|selectattr('severity', 'equalto', 'ok')|list %}
+{% set n = open_items|length %}
+{% set n_word = ['Nothing', 'One thing', 'Two things', 'Three things', 'Four things', 'Five things', 'Six things', 'Seven things', 'Eight things', 'Nine things'][n] if n < 10 else n ~ ' things' %}
+
+{# The page opens with one sentence, then the two things done most: find a credential, issue one.
+   The picture is the record room from the project site; it carries no words and no control. #}
+<header class="watch">
+    <div class="watch-view" aria-hidden="true"></div>
+    <div class="watch-line"><h1>Overview</h1><span>{% if env_label %}{{ env_label }}, {% endif %}{{ as_of.strftime('%B') }} {{ as_of.day }}, {{ as_of.strftime('%Y, %H:%M') }} UTC</span>{% if not signing.real %}<span>Signing is a development placeholder, not a signature</span>{% endif %}</div>
+    <p class="watch-lead">{{ n_word }} need{{ '' if n > 1 else 's' }} {{ 'you' if current_user.role == 'admin' else 'attention' }}.</p>
+    <div class="watch-desk">
+        <div class="watch-find">
+            {{ ui.find_credential('tokens_detail', label='Find a credential', lit=not can_operate) }}
+        </div>
+        {% if can_operate %}<a class="btn btn-primary" href="{{ url_for('uc1_issue') }}">Issue a credential</a>{% endif %}
+    </div>
+</header>
 
 <div class="overview">
 
-{% if not signing.real %}
-<div class="callout callout-warn" role="note">
-    {{ ui.icon('triangle-alert') }}
-    <p><strong>Development signing.</strong> Credentials this instance issues carry a named
-       placeholder, not an {{ signing.algorithm }} signature. Real signing needs
-       <span class="mono">POLARIS_USE_REAL_PQC=1</span> and liboqs.</p>
-</div>
-{% endif %}
-
-<div class="overview-cols">
-{# ---- Service: the readiness roll-up and the signer in force ----------------------------------- #}
-<section class="panel" aria-labelledby="svc-h">
-    <div class="panel-head">
-        <h2 id="svc-h">Service</h2>
-        <div class="row">
-            <span class="pill svc-overall svc-{{ service_overall }}">{{ service_overall }}</span>
-            <a class="small" href="{{ url_for('api_health') }}">Health JSON</a>
-        </div>
-    </div>
-    {% set sign_status = 'healthy' if signing.real else ('unhealthy' if environment.production else 'degraded') %}
-    <div class="svc svc-signer svc-{{ sign_status }}">
-        <span class="svc-dot" aria-hidden="true"></span>
-        <span class="svc-name">Signing</span>
-        <span class="svc-state">{{ sign_status }}</span>
-        <span class="svc-detail">{{ signing.algorithm }} · {{ signing.backend }}{% if signing.custody and signing.custody.driver %} · custody {{ signing.custody.driver }}{% endif %}{% if signing.real and signing.second_witness %} · two witnesses{% endif %}</span>
-    </div>
-    <ul class="svc-grid">
-        {% for c in service %}
-        <li class="svc svc-{{ c.status }}">
-            <span class="svc-dot" aria-hidden="true"></span>
-            <span class="svc-name">{{ c.label }}</span>
-            <span class="svc-state">{{ c.status }}</span>
-            <span class="svc-detail">{{ c.detail }}</span>
-        </li>
-        {% endfor %}
-    </ul>
-</section>
-
-{# ---- What needs a person ------------------------------------------------------------------------ #}
-{% set visible = attention if privileged_view else attention|rejectattr('key', 'equalto', 'duress')|list %}
-{% set open_items = visible|rejectattr('severity', 'equalto', 'ok')|list %}
-{% set clear_items = visible|selectattr('severity', 'equalto', 'ok')|list %}
-{% set severity_pill = {'critical': 'pill-danger', 'warning': 'pill-warn', 'info': 'pill-info'} %}
-<section class="panel" aria-labelledby="att-h">
-    <div class="panel-head">
-        <h2 id="att-h">Needs attention</h2>
-        <span class="ops-note">{{ open_items|length }} open · {{ clear_items|length }} clear</span>
-    </div>
-    <div class="panel-body">
-    {% if open_items %}
-    <ul class="attn">
-        {% for severity in ('critical', 'warning', 'info') %}
-        {% for a in open_items if a.severity == severity %}
+{# ---- What needs a person, and whether the service is up ---------------------------------------- #}
+{% macro attn_row(a) %}
         <li class="attn-item attn-{{ a.severity }}">
             <span class="attn-count">{{ ui.figure(a.count, compact=True) }}</span>
             <span class="attn-body">
                 <span class="attn-label">{% if a.href %}<a href="{{ a.href }}">{{ a.label }}</a>{% else %}{{ a.label }}{% endif %}</span>
-                {% if a.note %}<span class="attn-note">{{ a.note }}</span>{% endif %}
+                {% if a.key == 'classical' %}<span class="sub">Move them to a newer algorithm.</span>
+                {% elif a.note %}<span class="sub">{{ a.note }}</span>{% endif %}
             </span>
-            <span class="pill {{ severity_pill[a.severity] }}">{{ a.severity }}</span>
+            {% if a.severity in ('critical', 'warning') %}<span class="press press-{{ a.severity }}">{{ a.severity|capitalize }}</span>{% endif %}
         </li>
-        {% endfor %}
+{% endmacro %}
+<div class="desk">
+<section class="desk-hand" aria-label="Needs attention, and what was checked">
+    {% if open_items %}
+    <h2 class="attn-also">Needs attention</h2>
+    <ul class="attn">
+        {% for severity in ('critical', 'warning') %}
+        {% for a in open_items if a.severity == severity %}{{ attn_row(a) }}{% endfor %}
         {% endfor %}
     </ul>
-    {% else %}
-    <p class="attn-none">{{ ui.icon('circle-check') }}<span>Nothing needs attention.</span></p>
+    {% endif %}
+    {% if info_items %}
+    <h2 class="attn-also">For your information</h2>
+    <ul class="attn attn-quiet">
+        {% for a in info_items %}{{ attn_row(a) }}{% endfor %}
+    </ul>
     {% endif %}
     {% if clear_items %}
-    <details class="attn-clear">
+    <details class="fold">
         <summary>{{ clear_items|length }} checked and clear</summary>
-        <ul>
+        <ul class="attn-clear">
             {% for a in clear_items %}<li>{{ ui.icon('check', 'icon-sm') }}<span>{{ ui.figure(a.count) }} {{ a.label }}</span></li>{% endfor %}
         </ul>
     </details>
     {% endif %}
+</section>
+
+{# A part that runs is not news and folds into one line. A part that does not says what is wrong in
+   plain words, and under them what the health check itself answered. The signing row is the one place
+   on this page that says what a new credential is signed with. #}
+{% set sign_status = 'healthy' if signing.real else ('unhealthy' if environment.production else 'degraded') %}
+{% set sign_words = signing.algorithm ~ ', ' ~ signing.backend ~ (', custody ' ~ signing.custody.driver if signing.custody and signing.custody.driver else '') ~ (', two witnesses' if signing.real and signing.second_witness else '') %}
+{% set parts = [{'key': 'signing', 'label': 'Signing', 'status': sign_status, 'detail': sign_words}] + service|list %}
+{# The disk check answers with words of its own only where it could not read the disk. #}
+{% set disk_measured = 'reachable' in service|selectattr('key', 'equalto', 'disk')|map(attribute='detail')|list %}
+{% set plain = {
+    'signing': 'New credentials carry a development placeholder, not a signature.',
+    'database': 'It answers slowly or its tables are incomplete.',
+    'redis': 'The shared counter of requests cannot be reached.',
+    'zk_binary': 'The proof program cannot run, so an epoch cannot be closed.',
+    'custody': 'The key that signs credentials could not be loaded, or is not kept.',
+    'disk': 'Disk space is running low.' if disk_measured else 'The free disk space could not be measured.',
+    'atlas_cache': 'The Atlas reads every figure anew.'} %}
+{% set running = parts|selectattr('status', 'equalto', 'healthy')|list %}
+{% set faulty = parts|rejectattr('status', 'equalto', 'healthy')|list %}
+<section aria-labelledby="svc-h">
+    <div class="sect-head">
+        <h2 id="svc-h">Service</h2>
+        <span class="svc-overall svc-{{ service_overall }}">{{ service_overall|capitalize }}</span>
     </div>
-    <p class="panel-foot">
-        {{ operators.privileged|num }} privileged account{{ 's' if operators.privileged != 1 }},
-        {{ operators.with_credential|num }} with a WebAuthn credential.
-        <a href="{{ url_for('webauthn_settings') }}">Your security keys</a>
-    </p>
+    <ul class="svc-list">
+        {% for c in faulty %}
+        <li class="svc svc-{{ c.status }}">
+            <span class="svc-name">{{ c.label }}</span>
+            <span class="svc-state">{{ 'Placeholder' if c.key == 'signing' and c.status == 'degraded' else c.status|capitalize }}</span>
+            <span class="svc-detail">{{ plain.get(c.key, c.detail) }}{% if c.key in plain and c.detail != 'reachable' %}<span class="sub">{{ 'Recorded as' if c.key == 'signing' else 'The check answered' }}: {{ c.detail }}</span>{% endif %}</span>
+        </li>
+        {% endfor %}
+    </ul>
+    {% if running %}
+    <details class="fold svc-running">
+        <summary><span>Running: {% for c in running %}{{ c.label if loop.first or c.label[1:2].isupper() or c.key == 'atlas_cache' else c.label|lower }}{% if not loop.last %}, {% endif %}{% endfor %}</span></summary>
+        <dl class="facts">
+            {% for c in running %}<dt>{{ c.label }}</dt><dd>{{ c.detail }}</dd>{% endfor %}
+        </dl>
+        <p class="note"><a href="{{ url_for('api_health') }}">The health check as JSON</a></p>
+    </details>
+    {% endif %}
 </section>
 </div>
 
-{# ---- Population and activity ------------------------------------------------------------------ #}
-<div class="overview-cols">
-    <section class="panel" aria-labelledby="tok-h">
-        <div class="panel-head">
-            <h2 id="tok-h">Credentials</h2>
-            <span class="row">
-                <span class="ops-note">{{ ui.figure(tokens.total, compact=True) }} in all</span>
-                <a class="small" href="{{ url_for('tokens_list') }}">All credentials</a>
-            </span>
-        </div>
-        <div class="kpi-row kpi-row-3">
-            {% for state, label in (('ACTIVE', 'active'), ('RESERVE', 'reserve'), ('REVOKED', 'revoked'),
-                                    ('LOST', 'lost'), ('EXPIRED', 'expired'), ('DORMANT', 'dormant')) %}
-            <a class="kpi kpi-link{% if state == 'ACTIVE' %} kpi-primary{% endif %}" href="{{ url_for('tokens_list', status=state) }}"><span class="kpi-value">{{ ui.figure(tokens.by_status[state], compact=True) }}</span><span class="kpi-label">{{ label }}</span></a>
-            {% endfor %}
-        </div>
+{# ---- What was done lately, beside where every credential stands ------------------------------- #}
+{% macro event_rows(rows) -%}
+{% for e in rows %}
+<tr data-event="{{ e.event_type }}">
+    <td data-label="Event"><span class="pill pill-{{ e.event_type|lower }}">{{ e.event_type|replace('_', ' ')|capitalize }}</span>
+        <span class="sub"{% if e.reason_code %} title="{{ e.reason_code }}"{% endif %}><span class="visually-hidden">Reason: </span>{{ e.reason_code|replace('_', ' ')|capitalize if e.reason_code else absent }}</span></td>
+    <td data-label="Credential"><a href="{{ url_for('tokens_detail', tok_id=e.token_id) }}">#{{ e.token_id }}</a></td>
+    <td data-label="Actor">{{ e.actor_name or absent }}</td>
+    <td class="num" data-label="When (UTC)">{{ e.event_timestamp.strftime('%Y-%m-%d %H:%M') }}</td>
+</tr>
+{% endfor %}
+{%- endmacro %}
+{% set events = audit.recent_events|list %}
+<div class="desk">
+<section class="desk-events" aria-labelledby="evt-h">
+    <div class="sect-head">
+        <h2 id="evt-h">Recent lifecycle events</h2>
+        <span class="note">Newest first</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data events">
+            <colgroup><col class="c-event"><col class="c-id"><col class="c-by"><col class="c-when"></colgroup>
+            <thead><tr><th scope="col">Event and reason</th><th scope="col">Credential</th><th scope="col">Actor</th><th scope="col" class="num">When (UTC)</th></tr></thead>
+            <tbody>
+                {{ event_rows(events[:5]) }}
+                {% if not events %}<tr><td colspan="4" class="empty">No lifecycle events recorded.</td></tr>{% endif %}
+            </tbody>
+        </table>
+    </div>
+    {% if events[5:] %}
+    <details class="fold">
+        <summary>{{ events[5:]|length }} earlier event{{ 's' if events[5:]|length != 1 }}</summary>
         <div class="table-wrap">
-            <table class="data compact">
-                <thead><tr><th scope="col">Lifecycle events</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th></tr></thead>
-                <tbody>
-                    <tr><td>Issued</td><td class="num">{{ ui.figure(tokens.issued['24h']) }}</td><td class="num">{{ ui.figure(tokens.issued['7d']) }}</td></tr>
-                    <tr><td>Revoked</td><td class="num">{{ ui.figure(tokens.revoked['24h']) }}</td><td class="num">{{ ui.figure(tokens.revoked['7d']) }}</td></tr>
-                </tbody>
+            <table class="data events">
+                <colgroup><col class="c-event"><col class="c-id"><col class="c-by"><col class="c-when"></colgroup>
+                <thead class="visually-hidden"><tr><th scope="col">Event and reason</th><th scope="col">Credential</th><th scope="col">Actor</th><th scope="col">When (UTC)</th></tr></thead>
+                <tbody>{{ event_rows(events[5:]) }}</tbody>
             </table>
         </div>
-        <p class="ops-note">{{ ui.figure(tokens.expiring_30d) }} active credential{{ 's' if tokens.expiring_30d != 1 }} expire{{ 's' if tokens.expiring_30d == 1 }} within 30 days.</p>
-        <div class="table-wrap">
-            <table class="data compact">
-                <thead><tr><th scope="col">Issuing authority</th><th scope="col" class="num">Active</th><th scope="col" class="num">Reserve</th><th scope="col" class="num">Issued</th></tr></thead>
-                <tbody>
-                    {% for a in tokens.by_issuer %}
-                    <tr><td>{{ a.name }} <span class="type-tag">{{ a.agency_type }}</span></td><td class="num">{{ ui.figure(a.active) }}</td><td class="num">{{ ui.figure(a.reserve) }}</td><td class="num">{{ ui.figure(a.issued) }}</td></tr>
-                    {% else %}
-                    <tr><td colspan="4" class="empty">No credentials issued.</td></tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </section>
+    </details>
+    {% endif %}
+</section>
 
-    <section class="panel" aria-labelledby="ver-h">
-        <div class="panel-head">
-            <h2 id="ver-h">Verifications</h2>
-            <a class="small" href="{{ url_for('verifications_list') }}">Verification log</a>
-        </div>
-        {% set rate = verifications.not_success_pct %}
-        <div class="kpi-row kpi-row-3">
-            <div class="kpi kpi-primary"><span class="kpi-value">{{ ui.figure(verifications.volume['24h'], compact=True) }}</span><span class="kpi-label">last 24 h</span></div>
-            <div class="kpi"><span class="kpi-value">{{ ui.figure(verifications.volume['7d'], compact=True) }}</span><span class="kpi-label">last 7 d</span></div>
-            <div class="kpi{% if rate is not none and rate >= 5 %} kpi-warn{% endif %}">
-                <span class="kpi-value"{% if rate is none %} title="No verifications recorded"{% endif %}>{% if rate is none %}n/a{% else %}{{ '%.1f'|format(rate) }}%{% endif %}</span>
-                <span class="kpi-label">not successful</span>
-            </div>
-        </div>
-        <p class="ops-note">
-            {%- if verifications.recent_complete %}The share, the mix and the contexts below are of all {{ verifications.recent|num }} verifications
-            {%- else %}The share, the mix and the contexts below are of the latest {{ verifications.recent|num }} verifications{% endif %}
-            {%- if verifications.recent_newest %}; the newest at <span class="mono">{{ verifications.recent_newest.strftime('%Y-%m-%d %H:%M') }}</span> UTC{% endif %}
+<section class="stand" aria-labelledby="tok-h">
+    <div class="sect-head">
+        <h2 id="tok-h">Credentials</h2>
+        <a class="note" href="{{ url_for('tokens_list') }}">All credentials</a>
+    </div>
+    {% for state, label in (('ACTIVE', 'active'), ('RESERVE', 'reserve'), ('REVOKED', 'revoked'),
+                            ('LOST', 'lost'), ('EXPIRED', 'expired'), ('DORMANT', 'dormant')) %}
+    <a class="kpi" href="{{ url_for('tokens_list', status=state) }}"><span class="kpi-value">{{ ui.figure(tokens.by_status[state], compact=True) }}</span><span class="kpi-label">{{ label }}</span></a>
+    {% endfor %}
+    <p class="note">{{ ui.figure(tokens.total, compact=True) }} in all. {{ ui.figure(tokens.expiring_30d) }} active credential{{ 's' if tokens.expiring_30d != 1 }} expire{{ 's' if tokens.expiring_30d == 1 }} within 30 days.</p>
+</section>
+</div>
+
+{# ---- The books: each closed on its shelf with its figures on the spine, opened for the detail --- #}
+<div class="shelf">
+{% set rate = verifications.not_success_pct %}
+<details class="book">
+    <summary>
+        <h2 id="ver-h">Verifications</h2>
+        <span class="spine">
+            <span class="kpi"><span class="kpi-value">{{ ui.figure(verifications.volume['24h'], compact=True) }}</span><span class="kpi-label">last 24 h</span></span>
+            <span class="kpi"><span class="kpi-value">{{ ui.figure(verifications.volume['7d'], compact=True) }}</span><span class="kpi-label">last 7 d</span></span>
+            <span class="kpi{% if rate is not none and rate >= 5 %} kpi-warn{% endif %}"><span class="kpi-value"{% if rate is none %} title="No verifications recorded"{% endif %}>{% if rate is none %}n/a{% else %}{{ '%.1f'|format(rate) }}%{% endif %}</span> <span class="kpi-label">not successful, of {{ 'all ' if verifications.recent_complete else 'the latest ' }}{{ verifications.recent|num }}</span></span>
+        </span>
+    </summary>
+    <div class="leaf">
+        <div class="leaf-margin">
+        <p><a href="{{ url_for('verifications_list') }}">Verification log</a></p>
+        <p>
+            {%- if verifications.recent_complete %}The share, the mix and the contexts are of all {{ verifications.recent|num }} verifications
+            {%- else %}The share, the mix and the contexts are of the latest {{ verifications.recent|num }} verifications{% endif %}
+            {%- if verifications.recent_newest %}; the newest at <span class="nowrap">{{ verifications.recent_newest.strftime('%Y-%m-%d %H:%M') }}</span> UTC{% endif %}
             {%- if verifications.recent_per_second and not verifications.recent_complete %}, arriving at {{ '%.1f'|format(verifications.recent_per_second) }} a second{% endif %}.</p>
-        <div class="mix">
-            <div class="mix-head">
-                <span class="mix-cap">Disclosure level</span>
-            </div>
-            <div class="mix-bar" aria-hidden="true">{% for d in verifications.disclosure %}{% if d.n %}<span class="mix-seg mix-{{ d.level|lower }}" style="width: {{ '%.2f'|format(d.pct) }}%"></span>{% endif %}{% endfor %}</div>
-            <ul class="mix-legend">
-                {% for d in verifications.disclosure %}
-                <li><i class="mix-key mix-{{ d.level|lower }}" aria-hidden="true"></i><span class="mono">{{ d.level }}</span> {{ d.n|num }} · {{ '%.0f'|format(d.pct) }}%</li>
-                {% endfor %}
-            </ul>
-            <p class="ops-note">A zero-knowledge verification stores no credential identifier; the schema refuses one (C2).</p>
         </div>
+        <div class="leaf-body leaf-pair">
+            <div class="mix">
+                <span class="mix-cap">Disclosure level</span>
+                {% set shares = [] %}{% for d in verifications.disclosure %}{% if d.n %}{% set _ = shares.append((d.level|lower, d.pct|float)) %}{% endif %}{% endfor %}
+                {{ bar(shares) }}
+                <ul class="mix-legend">
+                    {% for d in verifications.disclosure %}
+                    <li data-level="{{ d.level }}"><i class="mix-key mix-{{ d.level|lower }}" aria-hidden="true"></i><span>{{ d.level|replace('_', ' ')|capitalize }}</span> <span class="num">{{ d.n|num }}, {{ '%.0f'|format(d.pct) }}%</span></li>
+                    {% endfor %}
+                </ul>
+                <p class="note">A zero-knowledge verification stores no credential identifier; the database refuses one.</p>
+            </div>
         <div class="table-wrap">
             <table class="data compact">
                 <thead><tr><th scope="col">Context</th><th scope="col" class="num">Verifications</th><th scope="col" class="num">Not OK</th></tr></thead>
                 <tbody>
                     {% for c in verifications.by_context %}
-                    <tr><td class="mono">{{ c.context_type }}</td><td class="num">{{ c.n|num }}</td><td class="num{% if c.not_ok %} is-warn{% endif %}">{{ c.not_ok|num }}</td></tr>
+                    <tr data-context="{{ c.context_type }}"><td>{{ c.context_type|replace('_', ' ')|capitalize }}</td><td class="num">{{ c.n|num }}</td><td class="num{% if c.not_ok %} is-warn{% endif %}">{{ c.not_ok|num }}</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
-    </section>
-</div>
-
-{# ---- Cryptographic posture and the audit of record ------------------------------------------- #}
-<div class="overview-cols overview-cols-wide">
-    <section class="panel" aria-labelledby="pq-h">
-        <div class="panel-head">
-            <h2 id="pq-h">Cryptographic posture</h2>
         </div>
+    </div>
+</details>
+
+<details class="book">
+    <summary>
+        <h2 id="iss-h">Issued and revoked</h2>
+        <span class="spine">
+            <span class="kpi"><span class="kpi-value">{{ ui.figure(tokens.issued['7d']) }}</span><span class="kpi-label">issued, last 7 d</span></span>
+            <span class="kpi"><span class="kpi-value">{{ ui.figure(tokens.revoked['7d']) }}</span><span class="kpi-label">revoked, last 7 d</span></span>
+        </span>
+    </summary>
+    <div class="leaf">
+        <div class="leaf-margin"><p>By day and week, and by the authority that issued.</p></div>
+        <div class="leaf-body leaf-pair leaf-pair-narrow">
+            <div class="table-wrap">
+                <table class="data compact">
+                    <thead><tr><th scope="col">Lifecycle events</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th></tr></thead>
+                    <tbody>
+                        <tr><td>Issued</td><td class="num">{{ ui.figure(tokens.issued['24h']) }}</td><td class="num">{{ ui.figure(tokens.issued['7d']) }}</td></tr>
+                        <tr><td>Revoked</td><td class="num">{{ ui.figure(tokens.revoked['24h']) }}</td><td class="num">{{ ui.figure(tokens.revoked['7d']) }}</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="table-wrap">
+                <table class="data compact">
+                    <thead><tr><th scope="col">Issuing authority</th><th scope="col" class="num">Active</th><th scope="col" class="num">Reserve</th><th scope="col" class="num">Issued</th></tr></thead>
+                    <tbody>
+                        {% for a in tokens.by_issuer %}
+                        <tr><td>{{ a.name }} <span class="type-tag">{{ a.agency_type|capitalize }}</span></td><td class="num">{{ ui.figure(a.active) }}</td><td class="num">{{ ui.figure(a.reserve) }}</td><td class="num">{{ ui.figure(a.issued) }}</td></tr>
+                        {% else %}
+                        <tr><td colspan="4" class="empty">No credentials issued.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</details>
+
+<details class="book">
+    <summary>
+        <h2 id="pq-h">Cryptographic posture</h2>
         {% set signed = crypto.pq_active + crypto.classical_active %}
+        <span class="spine"><span>{% if crypto.pq_pct is not none and signed %}<span class="kpi"><span class="kpi-value">{{ ('%.1f'|format((crypto.pq_pct * 10)|int / 10))|replace('.0', '') }}%</span> <span class="kpi-label">of live signatures on active credentials name a post-quantum algorithm</span></span>{% else %}No active credential has a live signature{% endif %}</span></span>
+    </summary>
+    <div class="leaf">
+        <div class="leaf-margin"><p>The algorithms on record, and which authority may issue or verify with each.</p>
+        {% if not signing.real %}<p>The record names the algorithm a credential was issued under. While signing is a development placeholder, that is a name, not a signature. Real signing needs <span class="mono">POLARIS_USE_REAL_PQC=1</span> and liboqs.</p>{% endif %}</div>
+        <div class="leaf-body">
         <div class="mix">
-            <div class="mix-head">
-                <span class="mix-cap">Signatures on active credentials</span>
-                <span class="ops-note">{% if crypto.pq_pct is none %}none{% else %}{{ '%.0f'|format(crypto.pq_pct) }}% under a post-quantum algorithm{% endif %}</span>
-            </div>
-            <div class="mix-bar" aria-hidden="true">
-                {%- if crypto.pq_active %}<span class="mix-seg mix-pq" style="width: {{ '%.2f'|format(100 * crypto.pq_active / signed) }}%"></span>{% endif -%}
-                {%- if crypto.classical_active %}<span class="mix-seg mix-classical" style="width: {{ '%.2f'|format(100 * crypto.classical_active / signed) }}%"></span>{% endif -%}
-            </div>
+            <span class="mix-cap">Live signatures on active credentials, by the algorithm they name</span>
+            {{ bar([('pq', 100 * crypto.pq_active / signed), ('classical', 100 * crypto.classical_active / signed)] if signed else []) }}
             <ul class="mix-legend">
-                <li><i class="mix-key mix-pq" aria-hidden="true"></i>post-quantum {{ ui.figure(crypto.pq_active) }}</li>
-                <li><i class="mix-key mix-classical" aria-hidden="true"></i>classical {{ ui.figure(crypto.classical_active) }}</li>
+                <li><i class="mix-key mix-pq" aria-hidden="true"></i>Post-quantum <span class="num">{{ ui.figure(crypto.pq_active) }}</span></li>
+                <li><i class="mix-key mix-classical" aria-hidden="true"></i>Classical <span class="num">{{ ui.figure(crypto.classical_active) }}</span></li>
             </ul>
         </div>
         <div class="table-wrap">
-            <table class="data compact">
+            <table class="data compact rows">
                 <thead><tr><th scope="col">Algorithm</th><th scope="col" class="num">Active</th><th scope="col" class="num">Issuers</th><th scope="col" class="num">Verifiers</th><th scope="col">Deprecation</th></tr></thead>
                 <tbody>
                     {% for a in crypto.algorithms %}
                     <tr>
-                        <td class="nowrap"><span class="mono">{{ a.name }}</span>{% if a.quantum_resistant %}<span class="type-tag type-tag-pq">PQ</span>{% else %}<span class="type-tag">Classical</span>{% endif %}</td>
-                        <td class="num">{{ ui.figure(a.active_tokens) }}</td>
-                        <td class="num">{{ a.agencies_issue }}</td>
-                        <td class="num">{{ a.agencies_verify }}</td>
-                        <td class="nowrap">{% if a.deprecation_date %}<span class="mono">{{ a.deprecation_date.strftime('%Y-%m-%d') }}</span>{% else %}<span class="muted">none scheduled</span>{% endif %}</td>
+                        <td class="nowrap row-name">{{ a.name }}<span class="type-tag">{{ 'Post-quantum' if a.quantum_resistant else 'Classical' }}</span></td>
+                        <td class="num" data-label="Active">{{ ui.figure(a.active_tokens) }}</td>
+                        <td class="num" data-label="Issuers">{{ a.agencies_issue }}</td>
+                        <td class="num" data-label="Verifiers">{{ a.agencies_verify }}</td>
+                        <td class="nowrap" data-label="Deprecation">{% if a.deprecation_date %}<span>{{ a.deprecation_date.strftime('%Y-%m-%d') }}</span>{% else %}<span class="muted">none scheduled</span>{% endif %}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
         <details class="ops-details">
-            <summary>Authorization matrix: {{ agencies|length }} authorities × {{ crypto.algorithms|length }} algorithms</summary>
+            <summary>Who may use which: {{ agencies|length }} authorities, {{ crypto.algorithms|length }} algorithms</summary>
             <div class="table-wrap">
-                <table class="data compact auth-matrix">
+                <table class="data compact auth-matrix rows">
                     <thead>
-                        <tr><th scope="col">Authority</th>{% for alg in crypto.algorithms %}<th scope="col" class="mono">{{ alg.name }}</th>{% endfor %}</tr>
+                        <tr><th scope="col">Authority</th>{% for alg in crypto.algorithms %}<th scope="col">{{ alg.name }}</th>{% endfor %}</tr>
                     </thead>
                     <tbody>
                         {% for ag in agencies %}
                         <tr>
-                            <th scope="row">{{ ag.name }} <span class="type-tag">{{ ag.agency_type }}</span></th>
+                            <th scope="row" class="row-name">{{ ag.name }} <span class="type-tag">{{ ag.agency_type|capitalize }}</span></th>
                             {% for alg in crypto.algorithms %}
                             {% set grant = auth_matrix.get((ag.agency_id, alg.algorithm_id)) %}
-                            <td>{% if grant == 'BOTH' %}issue + verify{% elif grant == 'ISSUE' %}issue{% elif grant == 'VERIFY' %}verify{% else %}<span class="muted">none</span>{% endif %}</td>
+                            <td data-label="{{ alg.name }}">{% if grant == 'BOTH' %}issue + verify{% elif grant == 'ISSUE' %}issue{% elif grant == 'VERIFY' %}verify{% else %}<span class="muted">none</span>{% endif %}</td>
                             {% endfor %}
                         </tr>
                         {% endfor %}
@@ -244,53 +328,38 @@
                 </table>
             </div>
         </details>
-    </section>
-
-    <section class="panel" aria-labelledby="aud-h">
-        <div class="panel-head">
-            <h2 id="aud-h">Audit of record</h2>
         </div>
-        <dl class="kv">
-            <dt>ZK epochs</dt>
-            <dd><a href="{{ url_for('epochs_list') }}">{{ audit.epochs.closed }} closed</a>{% if audit.epochs.open %}, {{ audit.epochs.open }} open{% endif %}{% if audit.epochs.last_closed %} · last <span class="mono">{{ audit.epochs.last_closed.strftime('%Y-%m-%d') }}</span>{% endif %}</dd>
-            <dt>Anchor batches</dt>
-            <dd><a href="{{ url_for('anchors_list') }}">{{ audit.anchors.count }} batch{{ 'es' if audit.anchors.count != 1 }}</a>{% if audit.anchors.uncommitted %} · {{ audit.anchors.uncommitted }} not on a chain{% endif %}{% if audit.anchors.latest %} · last <span class="mono">{{ audit.anchors.latest.strftime('%Y-%m-%d') }}</span>{% endif %}</dd>
-            {% if privileged_view %}
-            <dt>Duress signals</dt>
-            <dd><a href="{{ url_for('duress_dashboard') }}">{{ audit.duress.total|figure_text }} on record</a>{% if audit.duress.latest %} · last <span class="mono">{{ audit.duress.latest.strftime('%Y-%m-%d %H:%M') }}</span>{% endif %}</dd>
-            {% endif %}
-            <dt>Retention in force</dt>
-            <dd>{% for r in audit.retention %}{{ r.table_class|lower|replace('_', ' ') }} {{ r.days }} d{% if not loop.last %} · {% endif %}{% endfor %}</dd>
-            <dt>Last archive purge</dt>
-            <dd>{% if audit.last_checkpoint %}<span class="mono">{{ audit.last_checkpoint.purged_at.strftime('%Y-%m-%d') }}</span> · {{ audit.last_checkpoint.rows_purged_total }} rows · {{ audit.last_checkpoint.cutoff_source|lower }} cutoff{% else %}<span class="muted">none yet</span>{% endif %}</dd>
-        </dl>
-    </section>
-</div>
+    </div>
+</details>
 
-<section class="panel" aria-labelledby="evt-h">
-    <div class="panel-head">
-        <h2 id="evt-h">Recent lifecycle events</h2>
-        <span class="ops-note">The latest ten, newest first</span>
+<details class="book">
+    <summary>
+        <h2 id="aud-h">Audit of record</h2>
+        <span class="spine"><span>{{ audit.epochs.closed }} epoch{{ 's' if audit.epochs.closed != 1 }} closed, {{ audit.anchors.count }} anchor batch{{ 'es' if audit.anchors.count != 1 }}, retention and purges</span></span>
+    </summary>
+    <div class="leaf">
+        <div class="leaf-margin"><p>What the system keeps about its own work, and for how long.</p></div>
+        <div class="leaf-body">
+    <dl class="ledger">
+        <div><dt>Zero-knowledge epochs</dt>
+        <dd><a href="{{ url_for('epochs_list') }}">{{ audit.epochs.closed }} closed</a>{% if audit.epochs.open %}, {{ audit.epochs.open }} open{% endif %}{% if audit.epochs.last_closed %}, last <span>{{ audit.epochs.last_closed.strftime('%Y-%m-%d') }}</span>{% endif %}</dd></div>
+        <div><dt>Anchor batches</dt>
+        <dd><a href="{{ url_for('anchors_list') }}">{{ audit.anchors.count }} batch{{ 'es' if audit.anchors.count != 1 }}</a>{% if audit.anchors.uncommitted %}, {{ audit.anchors.uncommitted }} not on a chain{% endif %}{% if audit.anchors.latest %}, last <span>{{ audit.anchors.latest.strftime('%Y-%m-%d') }}</span>{% endif %}</dd></div>
+        {% if privileged_view %}
+        <div><dt>Duress signals</dt>
+        <dd><a href="{{ url_for('duress_dashboard') }}">{{ audit.duress.total|figure_text }} on record</a>{% if audit.duress.latest %}, last <span>{{ audit.duress.latest.strftime('%Y-%m-%d %H:%M') }}</span>{% endif %}</dd></div>
+        {% endif %}
+        <div><dt>Retention in force</dt>
+        <dd>{% for r in audit.retention %}<span class="nowrap">{{ r.table_class|lower|replace('_', ' ') }} {{ r.days }} d</span>{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>
+        <div><dt>Last archive purge</dt>
+        <dd>{% if audit.last_checkpoint %}<span>{{ audit.last_checkpoint.purged_at.strftime('%Y-%m-%d') }}</span>, {{ audit.last_checkpoint.rows_purged_total }} rows, {{ audit.last_checkpoint.cutoff_source|lower }} cutoff{% else %}<span class="muted">none yet</span>{% endif %}</dd></div>
+        <div><dt>Accounts that may issue or administer</dt>
+        <dd>{{ operators.privileged|num }}, of which {{ operators.with_credential|num }} with a security key. <a href="{{ url_for('webauthn_settings') }}">Your security keys</a></dd></div>
+    </dl>
+        </div>
     </div>
-    <div class="table-wrap">
-        <table class="data compact">
-            <thead><tr><th scope="col">When (UTC)</th><th scope="col">Event</th><th scope="col">Credential</th><th scope="col">Actor</th><th scope="col">Reason</th></tr></thead>
-            <tbody>
-                {% for e in audit.recent_events %}
-                <tr>
-                    <td class="mono nowrap">{{ e.event_timestamp.strftime('%Y-%m-%d %H:%M') }}</td>
-                    <td><span class="pill pill-{{ e.event_type|lower }}">{{ e.event_type|replace('_', ' ') }}</span></td>
-                    <td><a class="mono" href="{{ url_for('tokens_detail', tok_id=e.token_id) }}">#{{ e.token_id }}</a></td>
-                    <td>{{ e.actor_name or absent }}</td>
-                    <td class="mono">{{ e.reason_code or absent }}</td>
-                </tr>
-                {% else %}
-                <tr><td colspan="5" class="empty">No lifecycle events recorded.</td></tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-</section>
+</details>
+</div>
 
 </div>
 {% endblock %}

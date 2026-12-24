@@ -1,7 +1,7 @@
 # 001: read a foreign issuer's revocation status
 
 **Opened 2026-09-19.** STRATEGIC-BUILD under the [operating contract](../../docs/OPERATING-CONTRACT.md).
-State: PRIMARY move. One move, not five.
+State: shipped.
 
 ---
 

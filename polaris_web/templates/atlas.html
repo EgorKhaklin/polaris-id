@@ -12,11 +12,16 @@
 {% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='atlas.css') }}?v={{ polaris_version }}">{% endblock %}
 {% block content %}
 {% import "_ui.html" as ui with context %}
+{{ ui.page_head('Atlas', lede='How much the system is used, where and with what result. The Atlas counts; it never shows a person, a credential or a single event. A count under %d is withheld and shown as •••.'|format(min_cell)) }}
 
-<section class="atlas-shell atlas-fullbleed" aria-label="Atlas analytical console" data-min-cell="{{ min_cell }}">
+<section class="atlas-shell atlas-fullbleed" aria-label="Atlas" data-min-cell="{{ min_cell }}">
 
-    {# ---- Tab bar: view switch + provenance + live ---- #}
+    {# ---- Tab bar: the views, and on the right how fresh the figures are ---- #}
     <div class="atlas-tabbar">
+        {# The page's name is off the screen when the shell takes the whole display. #}
+        <span class="atlas-fs-name">POLARIS / ATLAS</span>
+        {# The bar above the page is off the screen then too, and what it says goes along. #}
+        {% if test_system %}<span class="atlas-fs-mark"><span class="test-mark">Test system</span>{% if not signing.real %} <span>Signing is a development placeholder, not a signature</span>{% endif %}</span>{% endif %}
         <div class="atlas-tabs" role="tablist" aria-label="Atlas views">
             <button class="atlas-tab atlas-tab-active" type="button" role="tab"
                     id="atlas-tab-overview" aria-selected="true"
@@ -32,42 +37,45 @@
                     data-atlas-view-tab="map" aria-controls="atlas-panel-map">Map</button>
         </div>
         <span class="atlas-tabbar-spacer"></span>
-        {% if atlas_provenance %}<span class="atlas-tabbar-prov">{{ atlas_provenance }}</span>{% endif %}
+        {# A production system names its deployment here. Any other is marked once, in the bar above. #}
+        {% if atlas_provenance and not test_system %}<span class="atlas-tabbar-prov">{{ atlas_provenance }}</span>{% endif %}
         {% if sim_mode %}
-        {# Live simulation control (P2.14 S4): streams notional national activity
-           through the real write path so the console lights up. Dev/demo only
-           (SIM_MODE is force-off in production); rendered only when it is on. #}
+        {# Live simulation control (P2.14 S4): streams made-up activity through the real write path so
+           the console fills. Development only (SIM_MODE is force-off in production); rendered only
+           when it is on. #}
         <div class="atlas-sim" data-atlas-sim data-sim-csrf="{{ csrf_token() }}">
+            <span class="atlas-sim-count" data-atlas-sim-count hidden></span>
             <button class="atlas-sim-btn" type="button" data-atlas-sim-toggle aria-pressed="false"
-                    title="Stream notional national activity through the real verification path and watch the Atlas update live">
+                    title="Send made-up activity through the real verification path and watch the figures follow">
                 <span class="atlas-sim-dot"></span><span data-atlas-sim-label>Simulate</span>
             </button>
-            <span class="atlas-sim-count" data-atlas-sim-count hidden></span>
         </div>
         {% endif %}
-        <span class="toolbar-live"><span class="live-dot"></span>LIVE</span>
+        <span class="toolbar-live">Refreshes every minute</span>
     </div>
 
-    {# ---- Global filter bar: one query state drives Overview + Breakdown ---- #}
-    <div class="atlas-globalbar" data-atlas-globalbar aria-label="Filters">
-        <div class="chip-group" role="radiogroup" aria-label="Event stream">
-            <button class="toolbar-chip toolbar-chip-active" type="button" role="radio"
-                    aria-checked="true" data-gf-stream="verification">Verifications</button>
-            <button class="toolbar-chip" type="button" role="radio"
-                    aria-checked="false" data-gf-stream="lifecycle">Lifecycle</button>
+    {# ---- Global filter bar: one query state drives Overview, Breakdown and Trends ---- #}
+    <div class="atlas-globalbar" data-atlas-globalbar role="group" aria-label="Filters">
+        <div class="filter-line">
+            <span class="cmd-label">Count</span>
+            <div class="chip-group" role="radiogroup" aria-label="What to count">
+                <button class="toolbar-chip toolbar-chip-active" type="button" role="radio" aria-checked="true" data-gf-stream="verification">Verifications</button>
+                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-gf-stream="lifecycle">Credential changes</button>
+            </div>
         </div>
-        <span class="chip-divider" aria-hidden="true"></span>
-        <span class="cmd-label">WINDOW</span>
-        <div class="chip-group" role="radiogroup" aria-label="Time window">
-            <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-gf-window="1h">1h</button>
-            <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-gf-window="24h">24h</button>
-            <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-gf-window="7d">7d</button>
-            <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-gf-window="30d">30d</button>
-            <button class="toolbar-chip toolbar-chip-active" type="button" role="radio" aria-checked="true" data-gf-window="all">All</button>
+        <div class="filter-line">
+            <span class="cmd-label">Over</span>
+            <div class="chip-group" role="radiogroup" aria-label="Time window">
+                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-gf-window="1h">1 hour</button>
+                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-gf-window="24h">24 hours</button>
+                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-gf-window="7d">7 days</button>
+                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-gf-window="30d">30 days</button>
+                <button class="toolbar-chip toolbar-chip-active" type="button" role="radio" aria-checked="true" data-gf-window="all">All time</button>
+            </div>
         </div>
-        <span class="chip-divider" aria-hidden="true"></span>
-        <span class="cmd-label">FILTER</span>
-        <div class="gf-facets">
+        <div class="filter-line">
+            <span class="cmd-label">Only</span>
+            <div class="gf-facets">
             <details class="gf-facet" data-gf-facet="context">
                 <summary class="toolbar-chip">Context <span class="gf-facet-badge" data-gf-facet-count></span></summary>
                 <div class="gf-facet-menu" data-gf-facet-menu role="group" aria-label="Filter by context"></div>
@@ -81,58 +89,52 @@
                 <div class="gf-facet-menu" data-gf-facet-menu role="group" aria-label="Filter by disclosure"></div>
             </details>
             <details class="gf-facet gf-facet-agency" data-gf-facet="agency">
-                <summary class="toolbar-chip">Agency <span class="gf-facet-badge" data-gf-facet-count></span></summary>
-                <div class="gf-facet-menu gf-facet-agency-menu" role="group" aria-label="Filter by agency">
-                    <input type="search" class="gf-agency-input" data-gf-agency-search
-                           placeholder="Search agencies…" maxlength="60" autocomplete="off">
-                    <div class="gf-agency-results" data-gf-agency-results></div>
+                <summary class="toolbar-chip">Authority <span class="gf-facet-badge" data-gf-facet-count></span></summary>
+                <div class="gf-facet-menu gf-facet-agency-menu" role="group" aria-label="Filter by authority">
+                    <input type="search" class="gf-agency-input" data-gf-agency-search aria-label="Find an authority"
+                           placeholder="Find an authority" maxlength="60" autocomplete="off">
+                    <div data-gf-agency-results></div>
                 </div>
             </details>
+            </div>
         </div>
-        <span class="toolbar-spacer"></span>
-        <div class="gf-active" data-gf-chips aria-live="polite"></div>
-        <button class="toolbar-chip gf-clear" type="button" data-gf-clear hidden>Clear all</button>
+        <div class="gf-chosen">
+            <div class="gf-active" data-gf-chips aria-live="polite"></div>
+            <button class="toolbar-chip gf-clear" type="button" data-gf-clear hidden>Clear all</button>
+        </div>
     </div>
 
     {# ================= OVERVIEW (default) ================= #}
-    {# tabindex="0" so a keyboard-only operator can scroll this panel at all: it scrolls,
-   and nothing inside it takes focus, so there is no way to reach the scrollbar from
-   the keyboard. Only the tabindex: the element is already a tabpanel named by its
-   tab, and adding role="region" would REPLACE the correct role with a vaguer one.
-   (P6.5) #}
-            <div class="atlas-view atlas-view-overview" id="atlas-panel-overview"
-                 tabindex="0"
+    <div class="atlas-view" id="atlas-panel-overview"
          role="tabpanel" aria-labelledby="atlas-tab-overview" data-atlas-view-panel="overview"
          data-atlas-since-all="{{ health.oldest_event or '' }}">
 
-        {# Stream + window + facets live in the global filter bar above. #}
-
         <div class="ov-grid">
-            {# KPI strip. Initial values are server-rendered so the first paint is
-               not empty (and honest); atlas-console.js refreshes them per window. #}
-            <div class="ov-kpis" aria-label="Headline figures">
+            {# The headline figures. Initial values are server-rendered so the first paint is
+               not empty; atlas-console.js refreshes them per window. #}
+            <div class="ov-kpis" role="group" aria-label="Headline figures">
                 <div class="ov-kpi">
                     <span class="ov-kpi-label">Verifications</span>
                     <span class="ov-kpi-value" data-ov-kpi="volume">{{ ui.cell(health.verifications_total, min_cell) }}</span>
-                    <span class="ov-kpi-spark" data-ov-spark="volume"></span>
                     <span class="ov-kpi-sub" data-ov-kpi-sub="volume">in window</span>
+                    <span class="ov-kpi-spark" data-ov-spark="volume" aria-hidden="true"></span>
                 </div>
                 <div class="ov-kpi">
-                    <span class="ov-kpi-label">Failure rate</span>
-                    <span class="ov-kpi-value" data-ov-kpi="failure-rate">—</span>
-                    <span class="ov-kpi-spark" data-ov-spark="failure"></span>
-                    <span class="ov-kpi-sub" data-ov-kpi-sub="failure-rate">non-success outcomes</span>
+                    <span class="ov-kpi-label">Not successful</span>
+                    <span class="ov-kpi-value" data-ov-kpi="failure-rate"><span class="ov-reading">Reading&hellip;</span></span>
+                    <span class="ov-kpi-sub" data-ov-kpi-sub="failure-rate">of them</span>
+                    <span class="ov-kpi-spark" data-ov-spark="failure" aria-hidden="true"></span>
                 </div>
                 <div class="ov-kpi">
                     <span class="ov-kpi-label">Zero-knowledge</span>
                     <span class="ov-kpi-value" data-ov-kpi="zk">{{ ui.share(health.zk_pct) }}</span>
-                    <span class="ov-kpi-spark" data-ov-spark="zk"></span>
                     <span class="ov-kpi-sub">counted, never located</span>
+                    <span class="ov-kpi-spark" data-ov-spark="zk" aria-hidden="true"></span>
                 </div>
                 <div class="ov-kpi">
                     <span class="ov-kpi-label">Active credentials</span>
                     <span class="ov-kpi-value" data-ov-kpi="active">{{ ui.cell(health.tokens_active, min_cell) }}</span>
-                    <span class="ov-kpi-sub">{{ ui.cell(health.tokens_reserve, min_cell) }} reserve · {{ ui.cell(health.tokens_terminal, min_cell) }} terminal</span>
+                    <span class="ov-kpi-sub">{{ ui.cell(health.tokens_reserve, min_cell) }} in reserve, {{ ui.cell(health.tokens_terminal, min_cell) }} ended</span>
                 </div>
                 <div class="ov-kpi">
                     <span class="ov-kpi-label">Post-quantum</span>
@@ -140,6 +142,38 @@
                     <span class="ov-kpi-sub">of live signatures on active credentials</span>
                 </div>
             </div>
+
+            {# The volume time-series, all against not successful. #}
+            <section class="ov-card ov-hero">
+                <div class="ov-card-head">
+                    <h2 class="ov-card-title" data-ov-hero-title>Verifications over time</h2>
+                    <span class="ov-legend" data-ov-legend>
+                        <span class="ov-legend-item"><i class="ov-swatch"></i>all</span>
+                        <span class="ov-legend-item"><i class="ov-swatch ov-swatch-fail"></i>not successful</span>
+                    </span>
+                </div>
+                <div class="ov-hero-chart" data-ov-hero role="img"
+                     aria-label="Events over time, with the unsuccessful ones drawn over them"></div>
+            </section>
+
+            {# Breakdown panels. #}
+            <section class="ov-card" data-ov-panel="context">
+                <div class="ov-card-head"><h2 class="ov-card-title">By context</h2></div>
+                <div class="ov-bars" data-ov-breakdown="context"></div>
+            </section>
+            <section class="ov-card" data-ov-panel="agency">
+                <div class="ov-card-head"><h2 class="ov-card-title">Busiest authorities</h2></div>
+                <div class="ov-bars" data-ov-breakdown="agency"></div>
+            </section>
+            <section class="ov-card" data-ov-panel="disclosure">
+                <div class="ov-card-head"><h2 class="ov-card-title">By disclosure</h2></div>
+                <div class="ov-mix" data-ov-mix="disclosure"></div>
+                <div class="ov-bars" data-ov-breakdown="disclosure"></div>
+            </section>
+            <section class="ov-card" data-ov-panel="outcome">
+                <div class="ov-card-head"><h2 class="ov-card-title">By outcome</h2></div>
+                <div class="ov-bars" data-ov-breakdown="outcome"></div>
+            </section>
 
             {# Integrity (lab/strategy/009 A2): the system's state beside its activity. The latest
                state epoch and anchor batch, read by their keys, and the Athena board's verdict
@@ -152,323 +186,277 @@
                 </div>
                 <div class="ov-int-grid">
                     <div class="ov-int-item" data-ov-int="board">
-                        <span class="ov-int-label">Constitution</span>
-                        <span class="ov-int-value" data-ov-int-value="board">…</span>
+                        <span class="ov-int-label">Rules</span>
+                        <span class="ov-int-value" data-ov-int-value="board"><span class="ov-reading">Reading&hellip;</span></span>
                         <span class="ov-int-sub" data-ov-int-sub="board">reading this database's catalogue</span>
                     </div>
                     <div class="ov-int-item" data-ov-int="epoch">
                         <span class="ov-int-label">State epoch</span>
-                        <span class="ov-int-value" data-ov-int-value="epoch">…</span>
+                        <span class="ov-int-value" data-ov-int-value="epoch"><span class="ov-reading">Reading&hellip;</span></span>
                         <span class="ov-int-sub" data-ov-int-sub="epoch"></span>
                     </div>
                     <div class="ov-int-item" data-ov-int="anchor">
                         <span class="ov-int-label">Anchor batch</span>
-                        <span class="ov-int-value" data-ov-int-value="anchor">…</span>
+                        <span class="ov-int-value" data-ov-int-value="anchor"><span class="ov-reading">Reading&hellip;</span></span>
                         <span class="ov-int-sub" data-ov-int-sub="anchor"></span>
                     </div>
                 </div>
             </section>
-
-            {# Hero: the volume time-series, success vs failure. #}
-            <div class="ov-card ov-hero">
-                <div class="ov-card-head">
-                    <span class="ov-card-title" data-ov-hero-title>Verification volume</span>
-                    <span class="ov-legend">
-                        <span class="ov-legend-item"><i class="ov-swatch ov-swatch-total"></i>volume</span>
-                        <span class="ov-legend-item"><i class="ov-swatch ov-swatch-fail"></i>failures</span>
-                    </span>
-                </div>
-                <div class="ov-hero-chart" data-ov-hero role="img"
-                     aria-label="Time series of event volume with failures overlaid"></div>
-            </div>
-
-            {# Breakdown panels. #}
-            <div class="ov-card" data-ov-panel="context">
-                <div class="ov-card-head"><span class="ov-card-title">By context</span></div>
-                <div class="ov-bars" data-ov-breakdown="context"></div>
-            </div>
-            <div class="ov-card" data-ov-panel="agency">
-                <div class="ov-card-head"><span class="ov-card-title">Top agencies</span></div>
-                <div class="ov-bars" data-ov-breakdown="agency"></div>
-            </div>
-            <div class="ov-card" data-ov-panel="disclosure">
-                <div class="ov-card-head"><span class="ov-card-title">Disclosure mix</span></div>
-                <div class="ov-mix" data-ov-mix="disclosure"></div>
-                <div class="ov-bars ov-bars-compact" data-ov-breakdown="disclosure"></div>
-            </div>
-            <div class="ov-card" data-ov-panel="outcome">
-                <div class="ov-card-head"><span class="ov-card-title">Outcome mix</span></div>
-                <div class="ov-bars" data-ov-breakdown="outcome"></div>
-            </div>
         </div>
 
-        <div class="ov-error" data-ov-error hidden>
-            <span data-ov-error-detail>Could not load analytics.</span>
-            <button type="button" class="toolbar-chip" data-ov-retry>Retry</button>
+        <div class="ov-error" data-ov-error role="alert" hidden>
+            <span data-ov-error-detail>Could not load the figures.</span>
+            <button type="button" class="btn btn-sm" data-ov-retry>Try again</button>
         </div>
-        <p class="ov-foot">Every figure is a count from the activity rollups, by the hour or the day, never a read of an event. A count under {{ min_cell }} is withheld, shown as &bull;&bull;&bull;, and so is any figure that would give one back. Zero-knowledge verifications are counted and never located (C6).</p>
 
         {# A5, the limits panel (lab/strategy/009): what the Atlas will not show, each beside the
-           rule that withholds it, linked to that rule as the connected database holds it. #}
+           rule that withholds it, linked to that rule as the connected database holds it. A limit
+           with no link is the Atlas's own, decided in lab/strategy/009. #}
         <section class="atlas-limits" aria-labelledby="atlas-limits-h">
-            <h2 id="atlas-limits-h" class="atlas-limits-title">What the Atlas will not show</h2>
+            <h2 id="atlas-limits-h" class="ov-card-title">What the Atlas will not show</h2>
             <ul class="atlas-limits-list">
-                <li><strong>A person or a credential.</strong> No answer names one and no question selects one. One person's history is reached only through the warrant audit, which records each access.
-                    <span class="atlas-limits-rule">lab/strategy/009</span></li>
-                <li><strong>A single event.</strong> The Atlas counts; it never reads an event. One is read on the <a href="{{ url_for('verifications_list') }}">verification log</a>, which records the read.
-                    <span class="atlas-limits-rule">lab/strategy/009</span></li>
-                <li><strong>A place.</strong> Nothing is located: a region is drawn at a reference point for the jurisdiction, and a zero-knowledge verification is counted and placed nowhere.
-                    <a class="atlas-limits-rule" href="{{ url_for('athena_console') }}#rule-c6">C6</a> <a class="atlas-limits-rule" href="{{ url_for('athena_console') }}#rule-c2">C2</a></li>
-                <li><strong>A minute.</strong> The finest time the Atlas holds is the hour; a window starts at the top of an hour, or of a day past a week.
-                    <span class="atlas-limits-rule">lab/strategy/009</span></li>
-                <li><strong>A cell about too few people.</strong> A count under {{ min_cell }} is withheld, and so is any figure that would give one back. A question narrowed to fewer than {{ narrow_scope }} events is answered and recorded with who asked it. At low volume most cells read &bull;&bull;&bull; (withheld): that is the rule working, not data missing.
-                    <span class="atlas-limits-rule">lab/strategy/009</span></li>
-                <li><strong>An unbounded answer.</strong> Every list, series and map is capped.
-                    <a class="atlas-limits-rule" href="{{ url_for('athena_console') }}#rule-c8">C8</a></li>
+                <li><h3>A person or a credential</h3>
+                    <p>No answer names one and no question selects one. One person's history is read on that person's own pages, in the verification log or through the warrant audit, and each read is recorded.</p></li>
+                <li><h3>A single event</h3>
+                    <p>The Atlas counts, by the hour or the day; it never reads an event. One is read on the <a href="{{ url_for('verifications_list') }}">verification log</a>, which records the read.</p></li>
+                <li><h3>A place</h3>
+                    <p>A region is drawn at a reference point for the jurisdiction. A zero-knowledge verification is counted and placed nowhere.
+                    <a class="atlas-limits-rule" href="{{ url_for('athena_console') }}#rule-c6">Rule C6</a> <a class="atlas-limits-rule" href="{{ url_for('athena_console') }}#rule-c2">Rule C2</a></p></li>
+                <li><h3>A minute</h3>
+                    <p>The finest time the Atlas holds is the hour. A window starts at the top of an hour, or of a day past a week.</p></li>
+                <li><h3>A count about too few people</h3>
+                    <p>A count under {{ min_cell }} is withheld, shown as &bull;&bull;&bull;, and so is any figure that would give one back. A question narrowed to fewer than {{ narrow_scope }} events is answered and recorded with who asked it. At low volume most counts are withheld: that is the rule working, not data missing.</p></li>
+                <li><h3>An unbounded answer</h3>
+                    <p>Every list, series and map is capped.
+                    <a class="atlas-limits-rule" href="{{ url_for('athena_console') }}#rule-c8">Rule C8</a></p></li>
             </ul>
         </section>
     </div>
 
     {# ================= BREAKDOWN ================= #}
-    <div class="atlas-view atlas-view-overview" id="atlas-panel-breakdown"
+    <div class="atlas-view" id="atlas-panel-breakdown"
          role="tabpanel" aria-labelledby="atlas-tab-breakdown" data-atlas-view-panel="breakdown" hidden>
 
-        {# Stream + window + facets are global (above); these controls are the
-           Breakdown's own view options. #}
-        <div class="ov-controls" aria-label="Breakdown options">
-            <span class="cmd-label">SLICE BY</span>
-            <div class="chip-group" role="radiogroup" aria-label="Slice dimension" data-bd-dim-group></div>
-            <span class="toolbar-spacer"></span>
-            {# Each label wraps with its chips, never apart from them. #}
-            <span class="ov-control-pair">
-                <span class="cmd-label">SORT</span>
-                <span class="chip-group" role="radiogroup" aria-label="Sort metric">
-                    <button class="toolbar-chip toolbar-chip-active" type="button" role="radio" aria-checked="true" data-bd-metric="volume">Volume</button>
-                    <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-bd-metric="failure">Failure rate</button>
+        {# What to count, the window and the filters are global (above); these controls are the
+           Breakdown's own. #}
+        <div class="ov-controls" role="group" aria-label="Breakdown options">
+            <div class="filter-line">
+                <span class="cmd-label">By</span>
+                <div class="chip-group" role="radiogroup" aria-label="Break down by" data-bd-dim-group></div>
+            </div>
+            <div class="filter-line">
+                <span class="cmd-label">Sort</span>
+                <span class="chip-group" role="radiogroup" aria-label="Sort by">
+                    <button class="toolbar-chip toolbar-chip-active" type="button" role="radio" aria-checked="true" data-bd-metric="volume">Count</button>
+                    <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-bd-metric="failure">Not successful</button>
                     <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-bd-metric="change" hidden>Change</button>
                 </span>
-            </span>
+            </div>
             {# lab/strategy/009 A4: each count beside the window before. A change is shown only
                when both counts are, each withheld against its own window. #}
-            <span class="ov-control-pair">
-                <span class="cmd-label">COMPARE</span>
+            <div class="filter-line">
+                <span class="cmd-label">Compare</span>
                 <span class="chip-group" role="radiogroup" aria-label="Compare with" data-bd-compare-group>
-                    <button class="toolbar-chip toolbar-chip-active" type="button" role="radio" aria-checked="true" data-bd-compare="off">Off</button>
-                    <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-bd-compare="previous">Window before</button>
+                    <button class="toolbar-chip toolbar-chip-active" type="button" role="radio" aria-checked="true" data-bd-compare="off">With nothing</button>
+                    <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-bd-compare="previous">With the window before</button>
                 </span>
-            </span>
+            </div>
         </div>
 
         <div class="bd-layout">
-            <div class="ov-card bd-explorer">
+            <section class="ov-card">
                 <div class="ov-card-head">
-                    <span class="ov-card-title" data-bd-ranked-title>By agency</span>
-                    <span class="ov-legend"><span class="ov-legend-item"><i class="ov-swatch ov-swatch-total"></i>volume</span><span class="ov-legend-item"><i class="ov-swatch ov-swatch-fail"></i>failure rate</span></span>
+                    <h2 class="ov-card-title" data-bd-ranked-title>By authority</h2>
+                    <span class="ov-legend"><span class="ov-legend-item"><i class="ov-swatch"></i>all</span><span class="ov-legend-item"><i class="ov-swatch ov-swatch-fail"></i>not successful</span></span>
                 </div>
                 <div class="bd-search">
                     <input type="search" data-bd-search class="bd-search-input"
-                           placeholder="Filter…" maxlength="60" autocomplete="off"
-                           aria-label="Filter the sliced dimension">
+                           placeholder="Find by name" maxlength="60" autocomplete="off"
+                           aria-label="Find in this list by name">
                 </div>
-                <div class="bd-scroll">
-                    <div class="bd-table" data-bd-ranked></div>
+                <div class="bd-scroll" tabindex="0" role="region" aria-label="The list">
+                    <div data-bd-ranked></div>
                 </div>
                 <div class="bd-explorer-foot" data-bd-count aria-live="polite"></div>
-            </div>
+            </section>
             <div class="bd-xtabs">
-                <div class="ov-card" data-bd-xtab-card="outcome">
-                    <div class="ov-card-head"><span class="ov-card-title" data-bd-xtab-title="outcome">Profile by outcome</span>
-                        <span class="ov-card-hint">cell shaded by its share of the row</span></div>
+                <section class="ov-card" data-bd-xtab-card="outcome">
+                    <div class="ov-card-head"><h2 class="ov-card-title" data-bd-xtab-title="outcome">Against outcome</h2></div>
                     <div class="bd-matrix" data-bd-crosstab="outcome"></div>
-                </div>
-                <div class="ov-card" data-bd-xtab-card="disclosure">
-                    <div class="ov-card-head"><span class="ov-card-title" data-bd-xtab-title="disclosure">Profile by disclosure</span>
-                        <span class="ov-card-hint">cell shaded by its share of the row</span></div>
+                </section>
+                <section class="ov-card" data-bd-xtab-card="disclosure">
+                    <div class="ov-card-head"><h2 class="ov-card-title" data-bd-xtab-title="disclosure">Against disclosure</h2></div>
                     <div class="bd-matrix" data-bd-crosstab="disclosure"></div>
-                </div>
+                </section>
             </div>
         </div>
 
-        <div class="ov-error" data-bd-error hidden>
+        <div class="ov-error" data-bd-error role="alert" hidden>
             <span data-bd-error-detail>Could not load the breakdown.</span>
-            <button type="button" class="toolbar-chip" data-bd-retry>Retry</button>
+            <button type="button" class="btn btn-sm" data-bd-retry>Try again</button>
         </div>
-        <p class="ov-foot">Every figure is a bounded server-side aggregate (top-K rows, low-cardinality columns). A cross-tab cell is shaded by its share of the row, so an anomalous slice (a high failure or full-disclosure share for one agency or context) stands out. Compared with the window before, a change is shown only where both counts are, and a category is marked when its failure share at least doubled with ten or more extra failures; the row of small categories is not compared, since its members change. Zero-knowledge is counted in every tally but never located (C6).</p>
+        <p class="ov-foot">A cell is shaded by its share of its row, so a row with many failures or full disclosures stands out. Compared with the window before, a change is shown only where both counts are, and a category is marked &#9650; when its unsuccessful share at least doubled with ten or more extra failures. The row of small categories is not compared, since its members change.</p>
     </div>
 
     {# ================= TRENDS (ship 7): temporal rhythm + composition ============= #}
     <div class="atlas-view atlas-view-trends" id="atlas-panel-trends"
          role="tabpanel" aria-labelledby="atlas-tab-trends" data-atlas-view-panel="trends" hidden>
-        <div class="ov-card trends-card">
+        <section class="ov-card trends-card">
             <div class="ov-card-head">
-                <span class="ov-card-title">Temporal rhythm</span>
-                <span class="trends-sub">events by weekday x hour of day</span>
+                <h2 class="ov-card-title">Hours of the week</h2>
+                <span class="trends-sub">a stronger color is more events; an empty box is a withheld count</span>
             </div>
-            <div class="trends-heatmap" data-trends-heatmap aria-label="Weekday by hour heatmap"></div>
-            <p class="ov-foot">Bounded to 168 cells (7 x 24). Zero-knowledge verifications are counted in their cell but never located (C6).</p>
-        </div>
-        <div class="ov-card trends-card">
+            <div class="trends-heatmap" data-trends-heatmap role="group" aria-label="Events by weekday and hour of the day"></div>
+        </section>
+        <section class="ov-card trends-card">
             <div class="ov-card-head">
-                <span class="ov-card-title">Composition over time</span>
-                <div class="trends-dims" role="radiogroup" aria-label="Break out by">
+                <h2 class="ov-card-title">What was counted, over time</h2>
+            </div>
+            <div class="filter-line">
+                <span class="cmd-label">By</span>
+                <div class="chip-group" role="radiogroup" aria-label="Break out by">
                     <button class="toolbar-chip toolbar-chip-active" type="button" role="radio" aria-checked="true" data-trends-dim="context">Context</button>
                     <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-trends-dim="outcome">Outcome</button>
                     <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-trends-dim="disclosure">Disclosure</button>
                     <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-trends-dim="jurisdiction">Jurisdiction</button>
                 </div>
             </div>
-            <div class="trends-stacked" data-trends-stacked aria-label="Stacked composition over time"></div>
             <div class="trends-legend" data-trends-legend></div>
-            <p class="ov-foot">Top slices by volume; the rest folds into "Other". A stacked band widening or a context surging is visible at a glance. Bounded, non-geographic (C6/C8).</p>
-        </div>
-        <div class="ov-error" data-trends-error hidden>
-            <span data-trends-error-detail>Could not load trends.</span>
-            <button type="button" class="toolbar-chip" data-trends-retry>Retry</button>
+            <div class="trends-stacked" data-trends-stacked role="group" aria-label="Events over time, by slice"></div>
+            <p class="ov-foot">The largest slices by count; the rest are together as "Other".</p>
+        </section>
+        <div class="ov-error" data-trends-error role="alert" hidden>
+            <span data-trends-error-detail>Could not load the trends.</span>
+            <button type="button" class="btn btn-sm" data-trends-retry>Try again</button>
         </div>
     </div>
 
     {# ================= MAP (the former globe, now a tab) ================= #}
-    <div class="atlas-view atlas-view-map" id="atlas-panel-map"
+    <div class="atlas-view" id="atlas-panel-map"
          role="tabpanel" aria-labelledby="atlas-tab-map" data-atlas-view-panel="map" hidden>
 
-        {# ---- Command bar: one row, every operational control ---- #}
-        <div class="atlas-commandbar" aria-label="Atlas map filters and controls">
-            <div class="chip-group" role="radiogroup" aria-label="View mode">
-                <button class="toolbar-chip toolbar-chip-active" type="button"
-                        role="radio" aria-checked="true" data-atlas-view="verification">Verifications</button>
-                <button class="toolbar-chip" type="button"
-                        role="radio" aria-checked="false" data-atlas-view="lifecycle">Lifecycle</button>
-            </div>
-
-            <span class="chip-divider" aria-hidden="true"></span>
-
-            <span class="cmd-label">WINDOW</span>
-            <div class="chip-group" role="radiogroup" aria-label="Time window">
-                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-atlas-window="1h">1h</button>
-                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-atlas-window="24h">24h</button>
-                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-atlas-window="7d">7d</button>
-                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-atlas-window="30d">30d</button>
-                <button class="toolbar-chip toolbar-chip-active" type="button" role="radio" aria-checked="true" data-atlas-window="all">All</button>
-            </div>
-
-            <span class="chip-divider" aria-hidden="true"></span>
-
-            <div class="chip-group" aria-label="Modifiers">
-                <button class="toolbar-chip toolbar-chip-modifier" type="button"
-                        data-atlas-modifier="anomalies" aria-pressed="false"
-                        title="Show only failed verifications and full disclosures">+Anomalies</button>
-                <button class="toolbar-chip toolbar-chip-modifier" type="button"
-                        data-atlas-modifier="full" aria-pressed="false"
-                        title="Show only FULL-disclosure events">+FULL</button>
-            </div>
-
-            <details class="chip-context-picker">
-                <summary class="toolbar-chip toolbar-chip-context-summary" aria-label="Context filter">Context ▾</summary>
-                <div class="chip-context-menu" role="radiogroup" aria-label="Verification context (one at a time)">
-                    {% for ctx in ['BANKING', 'EMPLOYMENT', 'HEALTHCARE', 'TRAVEL',
-                                   'VOTING', 'MOTOR_VEHICLE', 'GOVERNMENT_BENEFITS'] %}
-                    <button class="toolbar-chip toolbar-chip-context" type="button" role="radio"
-                            data-atlas-context="{{ ctx }}" aria-checked="false">{{ ctx.replace('_', ' ') }}</button>
-                    {% endfor %}
+        <div class="atlas-commandbar" role="group" aria-label="Map filters">
+            <div class="filter-line">
+                <span class="cmd-label">Count</span>
+                <div class="chip-group" role="radiogroup" aria-label="What to count">
+                    <button class="toolbar-chip toolbar-chip-active" type="button" role="radio" aria-checked="true" data-atlas-view="verification">Verifications</button>
+                    <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-atlas-view="lifecycle">Credential changes</button>
                 </div>
-            </details>
-
-            <details class="chip-context-picker">
-                <summary class="toolbar-chip toolbar-chip-context-summary" aria-label="Agency filter">Agency ▾</summary>
-                <div class="chip-context-menu" role="radiogroup" aria-label="Requesting or acting authority (one at a time)">
-                    {% for ag in agencies %}
-                    <button class="toolbar-chip toolbar-chip-context" type="button" role="radio"
-                            data-atlas-agency="{{ ag.agency_id }}" aria-checked="false"
-                            title="{{ ag.agency_type }}">{{ ag.name }}</button>
-                    {% endfor %}
-                </div>
-            </details>
-
-            <button class="toolbar-chip toolbar-chip-modifier" type="button"
-                    data-atlas-projection aria-pressed="false" title="Toggle globe projection">◐ Globe</button>
-
-            <span class="toolbar-spacer"></span>
-
-            <div class="chip-group" aria-label="Zoom controls">
-                <button class="toolbar-chip toolbar-chip-zoom" type="button" data-atlas-zoom-out aria-label="Zoom out">−</button>
-                <button class="toolbar-chip toolbar-chip-zoom" type="button" data-atlas-zoom-in aria-label="Zoom in">+</button>
             </div>
-            <button class="toolbar-chip" type="button" data-atlas-reset>Reset</button>
-            <button class="toolbar-chip toolbar-chip-fullscreen" type="button"
-                    data-atlas-fullscreen aria-pressed="false" title="Fullscreen console (F)">⛶ Full</button>
+            <div class="filter-line">
+                <span class="cmd-label">Over</span>
+                <div class="chip-group" role="radiogroup" aria-label="Time window">
+                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-atlas-window="1h">1 hour</button>
+                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-atlas-window="24h">24 hours</button>
+                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-atlas-window="7d">7 days</button>
+                <button class="toolbar-chip" type="button" role="radio" aria-checked="false" data-atlas-window="30d">30 days</button>
+                <button class="toolbar-chip toolbar-chip-active" type="button" role="radio" aria-checked="true" data-atlas-window="all">All time</button>
+                </div>
+            </div>
+            <div class="filter-line">
+                <span class="cmd-label">Only</span>
+                <div class="chip-group" role="group" aria-label="Narrow the count">
+                    <button class="toolbar-chip" type="button"
+                            data-atlas-modifier="anomalies" aria-pressed="false"
+                            title="Only failed verifications and full disclosures">Anomalies</button>
+                    <button class="toolbar-chip" type="button"
+                            data-atlas-modifier="full" aria-pressed="false"
+                            title="Only verifications at full disclosure">Full disclosure</button>
+                    <details class="chip-context-picker">
+                        <summary class="toolbar-chip">Context</summary>
+                        <div class="chip-context-menu" role="radiogroup" aria-label="Verification context (one at a time)">
+                            {% for ctx in ['BANKING', 'EMPLOYMENT', 'HEALTHCARE', 'TRAVEL',
+                                           'VOTING', 'MOTOR_VEHICLE', 'GOVERNMENT_BENEFITS'] %}
+                            <button class="toolbar-chip toolbar-chip-context" type="button" role="radio"
+                                    data-atlas-context="{{ ctx }}" aria-checked="false">{{ ctx.replace('_', ' ')|capitalize }}</button>
+                            {% endfor %}
+                        </div>
+                    </details>
+                    <details class="chip-context-picker">
+                        <summary class="toolbar-chip">Authority</summary>
+                        <div class="chip-context-menu" role="radiogroup" aria-label="Requesting or acting authority (one at a time)">
+                            {% for ag in agencies %}
+                            <button class="toolbar-chip toolbar-chip-context" type="button" role="radio"
+                                    data-atlas-agency="{{ ag.agency_id }}" aria-checked="false"
+                                    title="{{ ag.agency_type }}">{{ ag.name }}</button>
+                            {% endfor %}
+                        </div>
+                    </details>
+                </div>
+            </div>
         </div>
 
-        {# ---- Main: the map stage. No event feed and no event detail: the Atlas shows
-             counts, and a single event is read on the verification log (lab/strategy/009). ---- #}
+        {# The figures of the window, beside the map and never on it. #}
+        <div class="ov-kpis" role="group" aria-label="Figures">
+            <div class="ov-kpi">
+                <span class="ov-kpi-label">Active credentials</span>
+                <span class="ov-kpi-value" data-atlas-active-tokens>{{ ui.cell(health.tokens_active, min_cell) }}</span>
+                <span class="ov-kpi-sub">{{ ui.cell(health.tokens_reserve, min_cell) }} in reserve, {{ ui.cell(health.tokens_terminal, min_cell) }} ended</span>
+            </div>
+            <div class="ov-kpi">
+                <span class="ov-kpi-label">Anomalies (window)</span>
+                <span class="ov-kpi-value"><span data-atlas-failures>{{ ui.cell(health.failures, min_cell) }}</span> <span class="ov-kpi-and">and</span> <span data-atlas-full-disclosures>{{ ui.cell(health.full_disclosures, min_cell) }}</span></span>
+                <span class="ov-kpi-sub">not successful, and full disclosures</span>
+            </div>
+            <div class="ov-kpi">
+                <span class="ov-kpi-label">Post-quantum</span>
+                <span class="ov-kpi-value" data-atlas-pq-pct>{{ ui.share(health.pq_pct) }}</span>
+                <span class="ov-kpi-sub">of live signatures</span>
+            </div>
+            <div class="ov-kpi">
+                <span class="ov-kpi-label">Zero-knowledge</span>
+                <span class="ov-kpi-value" data-atlas-zk-pct>{{ ui.share(health.zk_pct) }}</span>
+                <span class="ov-kpi-sub">of the window's verifications</span>
+            </div>
+        </div>
+
+        {# The map stage. No event feed and no event detail: the Atlas shows counts, and a single
+           event is read on the verification log (lab/strategy/009). The basemap is dark, so the
+           stage is dark in both themes. #}
         <div class="atlas-main">
-            <div class="globe-stage">
-                <div class="globe-hud globe-hud-tl">
-                    <div class="hud-stack">
-                        <span class="hud-label">Active Credentials</span>
-                        <span class="hud-value" data-atlas-active-tokens>{{ ui.cell(health.tokens_active, min_cell) }}</span>
-                        <span class="hud-label hud-label-tight">{{ ui.cell(health.tokens_reserve, min_cell) }} reserve · {{ ui.cell(health.tokens_terminal, min_cell) }} terminal</span>
-                    </div>
-                    <div class="hud-stack hud-stack-gap">
-                        <span class="hud-label">Anomalies (window)</span>
-                        <span class="hud-value-small">
-                            <span class="hud-anomaly-fail" data-atlas-failures>{{ ui.cell(health.failures, min_cell) }}</span>
-                            <span class="hud-anomaly-sep">·</span>
-                            <span class="hud-anomaly-full" data-atlas-full-disclosures>{{ ui.cell(health.full_disclosures, min_cell) }}</span>
-                        </span>
-                        <span class="hud-label hud-label-tight">not successful · full disclosures</span>
-                    </div>
-                </div>
-
-                <div class="globe-hud globe-hud-br">
-                    <div class="hud-stack">
-                        <span class="hud-label">Post-Quantum</span>
-                        <span class="hud-value" data-atlas-pq-pct>{{ ui.share(health.pq_pct) }}</span>
-                        <span class="hud-label hud-label-tight">of live signatures</span>
-                    </div>
-                    <div class="hud-stack hud-stack-gap">
-                        <span class="hud-label">Zero-Knowledge</span>
-                        <span class="hud-value-small" data-atlas-zk-pct>{{ ui.share(health.zk_pct) }}</span>
-                        <span class="hud-label hud-label-tight">of the window's verifications</span>
-                    </div>
-                </div>
-
+            <div class="globe-stage night">
                 <div class="atlas-globe">
                     <div id="atlas-map" class="atlas-map"
                          data-basemap-style="{{ atlas_basemap_style }}" data-min-cell="{{ min_cell }}" role="application"
                          aria-label="Map of the window's verification and lifecycle counts by jurisdiction. Drag to pan, scroll to zoom; a region is the finest thing drawn."></div>
                 </div>
 
-                <div class="globe-legend" aria-label="Map legend">
-                    {# The one layer: proportional symbols by jurisdiction, at reference points #}
-                    <div class="legend-mode">
-                        <span class="legend-item"><span class="legend-dot legend-cluster"></span>jurisdiction volume · size = count · click for its counts</span>
-                        <span class="legend-item"><span class="legend-dot legend-alert"></span>elevated failure rate</span>
-                        <span class="legend-item"><span class="legend-dot legend-withheld"></span>count withheld</span>
-                        <span class="legend-item legend-note" data-atlas-unplaceable hidden></span>
-                        <span class="legend-item legend-note">placed at a reference point for the jurisdiction; zero-knowledge events are counted, never located</span>
-                    </div>
+                <div class="map-tools" role="group" aria-label="Map view">
+                    <button class="toolbar-chip toolbar-chip-zoom" type="button" data-atlas-zoom-in aria-label="Zoom in">+</button>
+                    <button class="toolbar-chip toolbar-chip-zoom" type="button" data-atlas-zoom-out aria-label="Zoom out">−</button>
+                    <button class="toolbar-chip" type="button" data-atlas-reset>Reset</button>
+                    <button class="toolbar-chip" type="button"
+                            data-atlas-projection aria-pressed="false" title="Draw the map as a globe">Globe</button>
+                    <button class="toolbar-chip" type="button"
+                            data-atlas-fullscreen aria-pressed="false" title="Full screen (F)">Full screen</button>
                 </div>
 
-                <div class="atlas-error-chip" data-atlas-error hidden>
+                <div class="atlas-error-chip" data-atlas-error role="alert" hidden>
                     <div class="atlas-error-head">
-                        <span>ATLAS FEED INTERRUPTED</span>
-                        <button type="button" class="toolbar-chip" data-atlas-retry>Retry</button>
+                        <span>The map could not load its counts</span>
+                        <button type="button" class="btn btn-sm" data-atlas-retry>Try again</button>
                     </div>
                     <span class="atlas-error-detail" data-atlas-error-detail></span>
                 </div>
 
                 <div class="atlas-empty-chip" data-atlas-empty hidden>
-                    <span>NO JURISDICTION WITH {{ min_cell }} OR MORE IN THIS WINDOW: widen the time window or clear filters</span>
+                    <span>No jurisdiction has {{ min_cell }} or more in this window. Choose a longer one, or clear a filter.</span>
                 </div>
             </div>
-
         </div>
 
-        {# Slim status strip: classification + activity histogram + live cursor. #}
-        <div class="atlas-statusbar atlas-statusbar-slim">
-            <span class="cls-tag">POLARIS / ATLAS · MAP</span>
-            <div class="atlas-timeline-strip" data-atlas-timeline aria-label="Activity histogram for selected window"></div>
-            <span class="sb-item"><span class="sb-key">CUR</span> <span class="sb-val sb-cursor" id="atlas-hud-cursor">--</span></span>
+        <div class="globe-legend" role="group" aria-label="Map legend">
+            <span class="legend-item"><span class="legend-dot"></span>a jurisdiction: the larger, the more events; choose it for its counts</span>
+            <span class="legend-item"><span class="legend-dot legend-alert"></span>15% or more not successful</span>
+            <span class="legend-item"><span class="legend-dot legend-withheld"></span>count withheld</span>
+            <span class="legend-note">Each is placed at a reference point for the jurisdiction. Zero-knowledge events are counted, never located.</span>
+            <span class="legend-note" data-atlas-unplaceable hidden></span>
+        </div>
+
+        {# The window's volume, and where the pointer is. #}
+        <div class="atlas-statusbar">
+            <div class="atlas-timeline-strip" data-atlas-timeline role="img" aria-label="Events over the selected window"></div>
+            <span class="sb-item">Pointer at <span class="sb-cursor" id="atlas-hud-cursor">--</span></span>
         </div>
     </div>
 

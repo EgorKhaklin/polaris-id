@@ -217,7 +217,7 @@ procedures are [SECRETS.md, WebAuthn operator MFA](SECRETS.md#9-webauthn-operato
 **Enroll a credential:**
 1. Log in via `/login`
 2. Navigate to `/settings/webauthn`
-3. Press *Enroll WebAuthn credential* and follow the browser prompt
+3. Press *Register a key* and follow the browser prompt
 4. Optionally enroll a second credential as backup
 
 **Operator emergency recovery (locked-out admin):**
