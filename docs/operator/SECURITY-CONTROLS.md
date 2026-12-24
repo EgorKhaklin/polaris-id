@@ -208,7 +208,7 @@ Not covered: a compromise of a not-yet-deprecated algorithm (orderly deprecation
 The report's compulsion problem (PDF §9.5): biometric binding stops casual theft but not compelled presentation. A holder under coercion types a secondary code. The verification flow:
 
 1. Compares the input against `IdentityToken.duress_code_hash` with `werkzeug.security.check_password_hash` (scrypt, the same primitive as operator passwords).
-2. On a match, records a `DuressEvent` row through `uc12_record_duress` on a background thread by default, so the answer does not wait for the write. `POLARIS_DURESS_SYNC=1` moves it onto the request thread for tests and is refused in production (`check_prod_fail_closed`).
+2. On a match, records a `DuressEvent` row through `uc12_record_duress` on a background thread by default, begun when the answer has been sent, so the answer does not wait for the write. `POLARIS_DURESS_SYNC=1` moves it onto the request thread for tests and is refused in production (`check_prod_fail_closed`).
 3. In every branch (match, no match, no enrollment) the coercer sees the same response: the same 302, the same flash message, the same `VerificationEvent` row.
 
 `DuressEvent` is append-only. The operator `/verifications` list does not join to it; admins and auditors read `/api/duress/events` or the table directly, and the `PolarisDuressEvent` alert pages on a new row (`check_duress_alertable`). Enrollment is per token and explicit; nothing derives a duress code automatically. Tested by `DuressCodeTests`.

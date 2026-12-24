@@ -8004,11 +8004,31 @@ def test_duress_alertable_check_discriminates(tmp_path):
         "    observability.record_duress_event(individual_id=token_id)\n"
         "    _METRICS_DURESS.inc()\n"
         "\n\n"
-        "def other():\n    pass\n"
+        "def _begin_duress_record(key):\n"
         "    threading.Thread(\n        target=_record_duress_async,\n        args=(t, c, a),\n"
         "        daemon=False,\n    ).start()\n"
+        "\n\n"
+        "@atexit.register\n"
+        "def _write_waiting_duress():\n"
+        "    for key in list(_DURESS_WAITING):\n"
+        "        _record_duress_async(*_DURESS_WAITING.pop(key))\n"
+        "\n\n"
+        "def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_input):\n"
+        "    _DURESS_WAITING[key] = (token_id, context_id, requesting_agency_id)\n"
+        "\n"
+        "    @after_this_request\n"
+        "    def begin(response):\n"
+        "        response.call_on_close(lambda: _begin_duress_record(key))\n"
+        "        return response\n"
+        "\n\n"
+        "def other():\n    pass\n"
     )
-    (web / "test_app.py").write_text("def test_a_duress_record_survives_a_worker_exit(self):\n    pass\n")
+    GOOD_TESTS = "".join("def %s(self):\n    pass\n" % name for name in (
+        "test_a_duress_record_survives_a_worker_exit",
+        "test_a_sign_ins_record_begins_once_the_answer_is_sent",
+        "test_a_forms_record_begins_once_the_answer_is_sent",
+        "test_a_record_still_waiting_is_written_before_the_worker_ends"))
+    (web / "test_app.py").write_text(GOOD_TESTS)
     GOOD_ALERTS = ("- alert: PolarisDuressEvent\n"
                    "  expr: increase(polaris_duress_events_total[5m]) > 0\n")
 
@@ -8041,11 +8061,34 @@ def test_duress_alertable_check_discriminates(tmp_path):
     assert checks.check_duress_alertable(tmp_path)[0].level == "FAIL", \
         "must FAIL when the duress record is written on a daemon thread"
 
-    # 6. the effect test is gone -> FAIL.
+    # 6. an effect test is gone -> FAIL.
     write()
-    (web / "test_app.py").write_text("def unrelated():\n    pass\n")
-    assert checks.check_duress_alertable(tmp_path)[0].level == "FAIL", \
-        "must FAIL when nothing proves the record outlives the worker"
+    for name in re.findall(r"def (\w+)", GOOD_TESTS):
+        (web / "test_app.py").write_text(GOOD_TESTS.replace(name, "test_unrelated"))
+        found = checks.check_duress_alertable(tmp_path)[0]
+        assert (found.level, name in found.message) == ("FAIL", True), "must FAIL without " + name
+    (web / "test_app.py").write_text(GOOD_TESTS)
+
+    # 7. the record begins while the request still runs -> FAIL.
+    for a, b in (("    @after_this_request\n", ""),
+                 ("        response.call_on_close(lambda: _begin_duress_record(key))\n", "        _begin_duress_record(key)\n"),
+                 ("    _DURESS_WAITING[key] = (token_id, context_id, requesting_agency_id)\n",
+                  "    threading.Thread(target=_record_duress_async, daemon=False).start()\n")):
+        assert GOOD_APP.count(a) == 1
+        write(app=GOOD_APP.replace(a, b))
+        found = checks.check_duress_alertable(tmp_path)[0]
+        assert (found.level, "closes the answer" in found.message) == ("FAIL", True), \
+            "must FAIL when the record does not wait for the close: " + a
+
+    # 8. a record still waiting is abandoned at the exit -> FAIL.
+    for a, b in (("@atexit.register\n", ""), ("        _record_duress_async(*_DURESS_WAITING.pop(key))\n", "        pass\n")):
+        assert GOOD_APP.count(a) == 1
+        write(app=GOOD_APP.replace(a, b))
+        found = checks.check_duress_alertable(tmp_path)[0]
+        assert (found.level, "atexit" in found.message) == ("FAIL", True), \
+            "must FAIL when the exit writes no waiting record: " + a
+    write()
+    assert checks.check_duress_alertable(tmp_path)[0].level == "OK", "control: the fixture passes again"
 
 
 def test_prod_fail_closed_check_discriminates(tmp_path):
@@ -22908,21 +22951,47 @@ def test_duress_indistinguishable_check_discriminates(tmp_path):
               "        for refused_for in ('the trust', 'the use', 'the date'):\n"
               "            self.assertEqual(wrote_for_right, (1, 0), 'one signal')\n"
               "            self.assertEqual(right, wrong, 'the answer')\n"
-              "    def test_next(self):\n"
-              "        pass\n")
+              "    def test_a_code_beside_a_credential_that_is_not_active_is_recorded(self):\n"
+              "        for state in ('past its date', 'DORMANT', 'LOST', 'REVOKED'):\n"
+              "            self.assertEqual((a, b, wrote_for_right), (0, 0, 1))\n"
+              "            self.assertEqual((right, wrong), (none, none))\n"
+              "    def test_a_code_beside_a_credential_that_is_not_proved_is_not_read(self):\n"
+              "        self.assertEqual(with_code, without)\n"
+              "        self.assertEqual((wrote, read.call_count), (0, 0))\n")
+    STEP_UP = ("class LoginStepUpTests:\n"
+               "    def test_a_code_beside_a_login_the_holder_did_not_prove_is_not_read(self):\n"
+               "        for what in ('the party asks, no proof', 'the party asks, another key',\n"
+               "                     'the request asks, no proof', 'nobody asks, another key'):\n"
+               "            self.assertEqual(with_code, without)\n"
+               "            self.assertEqual((wrote, read.call_count), (0, 0))\n"
+               "    def test_a_code_beside_a_proved_login_is_recorded_whatever_the_credentials_state(self):\n"
+               "        for state in ('past its date', 'DORMANT', 'LOST', 'REVOKED'):\n"
+               "            self.assertEqual((a, b, wrote_for_right), (0, 0, 1))\n"
+               "            self.assertEqual((right, wrong), (none, none))\n")
+    VERIFY += STEP_UP
     APP = "if os.environ.get('POLARIS_DURESS_SYNC') == '1':\n    fail()\n"
+    LOGIN = ("def api_v1_auth_authorize():\n"
+             "    row = _possession_authenticated(token_value, presented)\n"
+             "    if row is None:\n        return jsonify(error='not_verifiable'), 400\n"
+             "    if rp['require_holder_key'] or login_proof is not None:\n"
+             "        if not _login_proof_holds(login_proof, row['token_id'], login):\n"
+             "            return jsonify(error='insufficient_assurance'), 403\n"
+             "    if presented_code:\n"
+             "        _check_and_record_duress(row['token_id'], context_id, agency, presented_code)\n"
+             "    if _effective_status(row) != 'ACTIVE':\n        return jsonify(error='forbidden'), 403\n")
     FORM = ("def verifications_new():\n"
             "    if _denied:\n        return _denied\n"
             "    _check_and_record_duress(token, context, verifier, code)\n"
             "    if refused:\n"
             "        return redirect(_back_to_the_form(token))\n")
 
-    def write(tests=None, app=None, form=None):
+    def write(tests=None, app=None, form=None, login=None):
         (tmp_path / "polaris_web").mkdir(parents=True, exist_ok=True)
         (tmp_path / "polaris_web" / "test_app.py").write_text(
             (BROKER + VERIFY) if tests is None else tests)
         (tmp_path / "polaris_web" / "app.py").write_text(APP if app is None else app)
         (tmp_path / "polaris_web" / "verification_routes.py").write_text(FORM if form is None else form)
+        (tmp_path / "polaris_web" / "rp_api.py").write_text(LOGIN if login is None else login)
 
     def level(msg_contains=None):
         out = checks.check_duress_is_indistinguishable(tmp_path)
@@ -22986,6 +23055,45 @@ def test_duress_indistinguishable_check_discriminates(tmp_path):
     write(form=FORM.replace("    _check_and_record_duress(token, context, verifier, code)\n", ""))
     assert level("refuses before it reads the duress code") == "FAIL", \
         "must FAIL when the form does not read the code"
+
+    # The sign-in: the state judged first, the code read before the credential or before the holder's
+    # proof, a proof that is not asked, another refusal between them, no step at all, and no test of
+    # either side.
+    step = ("    if presented_code:\n"
+            "        _check_and_record_duress(row['token_id'], context_id, agency, presented_code)\n")
+    judged = "    if _effective_status(row) != 'ACTIVE':\n        return jsonify(error='forbidden'), 403\n"
+    proof = "    row = _possession_authenticated(token_value, presented)\n"
+    held = ("    if rp['require_holder_key'] or login_proof is not None:\n"
+            "        if not _login_proof_holds(login_proof, row['token_id'], login):\n"
+            "            return jsonify(error='insufficient_assurance'), 403\n")
+    for wrong in (LOGIN.replace(judged, "").replace(step, judged + step),
+                  LOGIN.replace(step, "").replace(proof, step + proof),
+                  LOGIN.replace(step, "").replace(held, step + held),
+                  LOGIN.replace(held, ""),
+                  LOGIN.replace("if not _login_proof_holds(login_proof, row['token_id'], login):", "if not login_proof:"),
+                  LOGIN.replace(step, "    if not permitted:\n        return jsonify(error='forbidden'), 403\n" + step),
+                  LOGIN.replace(step, "    if not permitted:\n        return refused\n" + step),
+                  LOGIN.replace(step, "")):
+        assert wrong != LOGIN
+        write(login=wrong)
+        assert level("the sign-in reads the duress code before") == "FAIL", "must FAIL on: " + wrong
+    for name, said in (("test_a_code_beside_a_credential_that_is_not_active_is_recorded", "the code and a credential that is not ACTIVE"),
+                       ("test_a_code_beside_a_credential_that_is_not_proved_is_not_read", "that is not genuine"),
+                       ("test_a_code_beside_a_login_the_holder_did_not_prove_is_not_read", "without the holder's proof"),
+                       ("test_a_code_beside_a_proved_login_is_recorded_whatever_the_credentials_state",
+                        "the holder's proof and a credential that is not ACTIVE")):
+        write(tests=BROKER + VERIFY.replace(name, "test_something_else"))
+        assert level(said) == "FAIL", "must FAIL without " + name
+    sign_in = VERIFY[:-len(STEP_UP)]
+    for whole, whose in ((sign_in, "the sign-in's test"), (STEP_UP, "the step-up's test")):
+        for needle, said in (("'LOST', ", " does not take each state"), ("wrote_for_right), (0, 0, 1)", " does not take each state"),
+                             ("(right, wrong), (none, none)", " does not take each state"),
+                             ("with_code, without", " does not show"), ("read.call_count), (0, 0)", " does not show")):
+            assert whole.count(needle) == 1, needle
+            write(tests=BROKER + VERIFY.replace(whole, whole.replace(needle, "x")))
+            assert level(whose + said) == "FAIL", "must FAIL when %s does not compare %s" % (whose, needle)
+    write(tests=BROKER + VERIFY.replace("'nobody asks, another key'", "'x'"))
+    assert level("the step-up's test does not show") == "FAIL", "must FAIL when a proof that was only sent is not tried"
 
     # The recording moves back onto the request thread.
     write(app="nothing here\n")

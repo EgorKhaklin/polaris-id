@@ -74,7 +74,10 @@ issuer trust.
 - **Duress served identically.** A presented duress code is recorded silently through the
   same helper every verification uses, and the response is byte-for-byte the same shape as
   a normal one; the test proves both the identical response and the recorded event, for an
-  ordinary login and for a stepped-up one.
+  ordinary login and for a stepped-up one. The code is read once the login is proved, by the
+  credential and by `login_proof` where one is asked for or sent, and before the credential's state
+  is judged: a login refused because the credential is revoked, suspended or expired records it
+  too, and a code beside a login that is not proved is not read.
 - **The scope bound stays a schema CHECK**, widened deliberately from `verify` to exactly
   `verify | authenticate | verify authenticate`, so a fourth value is a constitutional
   change, not a configuration one. A verify bearer cannot reach the broker; the AC-6
@@ -94,7 +97,9 @@ shows the client id of the relying party it signs for before it signs.
 key over a `polaris-login-proof/1` statement (WIRE-SPEC 3.21), made within 300 seconds. The
 instance rebuilds the statement from the request it is answering and checks the signature under
 the credential's live holder key, with both ML-DSA implementations; the token then carries
-`acr = polaris:possession+key`. Only a key registered with the one-time code its holder was
+`acr = polaris:possession+key`. A login that does not meet it is refused with
+`insufficient_assurance` before the credential's state, its contexts and the enrollment are
+judged. Only a key registered with the one-time code its holder was
 handed in person counts, or a key rotated from one that was
 ([holder-side-keys.md](holder-side-keys.md)). A key bound without a code keeps working in
 ordinary showings and does not step a login up. `required_enrollment` demands a current

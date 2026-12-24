@@ -27,11 +27,17 @@ for a coercer who does not know duress codes exist.
 4. **The verification flow**, which accepts an optional code, checks it, and
    writes the event silently when it matches. It checks the code before it
    judges the form, so a verification refused for the trust, the
-   credential's state or date, or the use records it too.
+   credential's state or date, or the use records it too. A sign-in
+   (`POST /api/v1/auth/authorize`) takes the code as `presented_code` and
+   reads it once the login is proved, by the credential and by
+   `login_proof` where one is asked for or sent, and before the credential's
+   state is judged, so a revoked, suspended or expired credential carries
+   it too.
 
-The event is written off the request thread, so the answer does not wait for the write. That
-thread is not a daemon: a worker that stops (a deploy, a recycle) waits
-for a record still being written, up to gunicorn's 30-second graceful timeout.
+The event is written off the request thread, from the moment the answer has been sent. That
+thread is not a daemon: a worker that stops (a deploy, a recycle) waits for a record still being
+written, and writes one whose answer is still under way, within gunicorn's 30-second graceful
+timeout.
 
 ## What the coercer sees
 
@@ -50,7 +56,7 @@ checks operator passwords, chosen because it is constant-time rather than
 because it is convenient. `_check_and_record_duress` performs the hash
 comparison whether or not the token has an enrolled hash, so the work is paid on
 the negative path as well as the positive one. On a match the database write
-runs beside the request, not in it.
+begins after the answer.
 
 **That sentence used to say "whenever the token has an enrolled hash", and the
 difference was a channel.** Measured 2026-09-17

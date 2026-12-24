@@ -13,6 +13,9 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 - **Breaking**: the login step-up is a proof the holder's own registered key signs for that one login (`polaris-login-proof/1`, `acr` `polaris:possession+key`), and a first holder key is registered with a one-time code handed over in person (`polaris-holder-registration/1`, `polaris-id registration-code`). `require_holder_key` replaces `require_zk`; `zk` and `require_zk` in a login request are answered with 400, and a relying party registered with `require_zk` keeps a required step-up. When upgrading, give the login `polaris_registrar` its password and hand out codes ([SECRETS.md](docs/operator/SECRETS.md#41-the-login-that-makes-registration-codes)): until then ordinary showings work as before, and new keys and step-up logins are refused.
 - A login's subject is known to its own relying party alone: `sub` is an HMAC under a key of that one relying party, which the application role cannot read. A relying party registered before the upgrade keeps its subjects until the owner renews its key at its request, with `polaris-id rp-subject-renew <client_id> --overlap-days N`; during the overlap the token answer also carries `previous_id_token`, with the subject being replaced ([auth-broker.md](docs/design/auth-broker.md)).
+- The sign-in checks a duress code once the login is proved, by the credential and by `login_proof` where one is asked for or sent, and before it judges the credential's state, and is answered as it is for any other code.
+- A login that does not meet its step-up is refused with `insufficient_assurance` before the credential's state, its contexts and the enrollment are judged.
+- A duress record is written once the answer has been sent; a worker that ends in the ordinary ways writes what it holds.
 
 ## v1.1.0 — 2026-12-26 (security fixes, two authorities that check one another's IDs, and a card without a phone)
 

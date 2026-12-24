@@ -55,6 +55,7 @@ Test: python3 test_app.py
 ============================================================================
 """
 
+import atexit
 import os
 import functools
 import sys
@@ -64,7 +65,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import (
     Flask, render_template, request, redirect, url_for,
-    abort, session, g, jsonify, has_request_context
+    abort, session, g, jsonify, has_request_context, after_this_request
 )
 from flask.json.provider import DefaultJSONProvider
 import psycopg2
@@ -2689,11 +2690,15 @@ _DURESS_TIMING_BALLAST = (
 
 def _record_duress_async(token_id, context_id, requesting_agency_id):
     """Write the silent DuressEvent + bump the operator alert counter. Runs on a
-    background thread by default (see _check_and_record_duress), so the answer
-    does not wait for the write.
+    background thread once the answer is sent, by default (see
+    _check_and_record_duress), so the answer does not wait for the write.
     Self-contained (fresh connection, no Flask context); best-effort and never
     raises into the caller — the coercer must never see a duress recording fail."""
-    conn = get_db()
+    try:
+        conn = get_db()
+    except psycopg2.Error:
+        sys.stderr.write(f"DURESS RECORD FAILED for token_id={token_id}\n")
+        return
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -2726,6 +2731,39 @@ def _record_duress_async(token_id, context_id, requesting_agency_id):
         conn.close()
 
 
+#: The records that wait for their answer to be sent. A record begins once the answer is out
+#: (_begin_duress_record), and a worker that ends in the ordinary ways, a stop, a quick stop or the
+#: request timeout, writes what it holds (_write_waiting_duress). Each is written once.
+_DURESS_WAITING = {}
+
+
+def _begin_duress_record(key):
+    """Write one waiting record on a thread of its own; nothing if it was written already."""
+    record = _DURESS_WAITING.pop(key, None)
+    if record is None:
+        return
+    try:
+        # Not a daemon (lab record 017, phase 2b): a non-daemon thread is joined at a normal
+        # exit, bounded by gunicorn's graceful timeout, so a record still being written when a
+        # worker stops (a deploy, a recycle) is finished.
+        threading.Thread(
+            target=_record_duress_async,
+            args=record,
+            daemon=False,
+        ).start()
+    except RuntimeError:      # no thread to be had: the answer is sent, so it is written here
+        _record_duress_async(*record)
+
+
+@atexit.register
+def _write_waiting_duress():
+    """The worker ends with an answer still under way: the records that wait for it are written first."""
+    for key in list(_DURESS_WAITING):
+        record = _DURESS_WAITING.pop(key, None)
+        if record is not None:
+            _record_duress_async(*record)
+
+
 def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_input):
     """R11-5 / M2-10: compulsion-resistance check (PDF §9.5).
 
@@ -2744,8 +2782,8 @@ def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_
     "dominated by Flask overhead" understated the cost — the match branch
     opened a SECOND connection and committed (a WAL fsync), a
     deterministic added latency a coercer could measure. The recording
-    now runs off the request thread (see the match branch below), so the
-    answer does not wait for it.
+    runs off the request thread and begins when the answer has been sent
+    (see the match branch below).
 
     Returns nothing — duress is silent by design.
     """
@@ -2786,21 +2824,22 @@ def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_
     # recording opens a second connection and commits (a WAL fsync): a
     # deterministic, measurable cost, and doing it on the request thread let a
     # coercer who timed the response distinguish a duress code from a real one.
-    # On a thread of its own the answer does not wait for it. Operators who prefer the alarm to be
+    # It begins when the server closes the answer. Operators who prefer the alarm to be
     # committed before the response returns (durability over the timing property)
     # set POLARIS_DURESS_SYNC=1; tests use it for deterministic assertions.
     if os.environ.get('POLARIS_DURESS_SYNC') == '1':
         _record_duress_async(token_id, context_id, requesting_agency_id)
-    else:
-        # Not a daemon (lab record 017, phase 2b): the interpreter abandons a daemon thread at
-        # exit, so a record still being written when a worker stopped (a deploy, a recycle) was
-        # lost. A non-daemon thread is joined at a normal exit, bounded by gunicorn's graceful
-        # timeout; the request still returns after the same thread spawn either way.
-        threading.Thread(
-            target=_record_duress_async,
-            args=(token_id, context_id, requesting_agency_id),
-            daemon=False,
-        ).start()
+        return
+    key = object()
+    _DURESS_WAITING[key] = (token_id, context_id, requesting_agency_id)
+    if not has_request_context():      # no answer to wait for
+        _begin_duress_record(key)
+        return
+
+    @after_this_request
+    def _begin_when_the_answer_is_sent(response):
+        response.call_on_close(lambda: _begin_duress_record(key))
+        return response
 
 
 

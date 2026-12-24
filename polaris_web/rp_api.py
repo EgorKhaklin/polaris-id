@@ -2517,9 +2517,10 @@ def api_v1_auth_authorize():
     'S256', context_id, disclosure_level, token_value, signature_hex, presented_code?,
     require_holder_key?, login_proof? {issued_at, signature_hex}, required_enrollment?}. Possession-
     authenticated, no session. Refuses a relying party without the 'authenticate' scope
-    (uniform invalid_client), a credential that is not ACTIVE or not permitted in the context,
-    an enrollment status other than a required one, and a step-up the holder cannot meet; a
-    duress code is served identically and recorded silently. login_proof is the holder's
+    (uniform invalid_client) and a step-up the holder cannot meet, and after those a credential
+    that is not ACTIVE or not permitted in the context and an enrollment status other than a
+    required one; a duress code beside a proved login, whatever the credential's state, is served
+    identically and recorded silently. login_proof is the holder's
     registered key's signature over this login (polaris-login-proof/1), rebuilt here from the
     request it answers; it is asked for by policy or by the request, and checked whenever it is
     sent. The relying party's REGISTERED policy (require_holder_key, required_enrollment,
@@ -2581,14 +2582,30 @@ def api_v1_auth_authorize():
     row = _possession_authenticated(token_value, presented)
     if row is None:
         return jsonify(error='not_verifiable', error_description='present the genuine issued credential (token_value + signature_hex)'), 400
-    if _effective_status(row) != 'ACTIVE':
-        return jsonify(error='forbidden', error_description='the presented credential is not ACTIVE '
-                                                            '(revoked, suspended or expired)'), 403
+    # The step-up, before anything else is judged: a login refused for its proof is answered alike
+    # whatever the credential's state, its contexts and the holder's enrollment are.
+    acr = _AUTH_ACR_POSSESSION
+    login_proof = body.get('login_proof')
+    if rp['require_holder_key'] or asked_key or login_proof is not None:
+        if not _login_proof_holds(login_proof, row['token_id'], {
+                'token_value': token_value, 'client_id': rp['client_id'], 'context_id': context_id,
+                'nonce': nonce, 'code_challenge': challenge}):
+            return jsonify(error='insufficient_assurance',
+                           error_description='step-up required: send login_proof {issued_at, signature_hex}, a '
+                                             'polaris-login-proof/1 statement for this login signed within %d seconds '
+                                             'by the holder key registered with a code' % _LOGIN_PROOF_WINDOW), 403
+        acr = _AUTH_ACR_HOLDER_KEY
     # Duress: an enrolled duress code presented here is recorded silently and the flow proceeds
     # identically -- an observer, or a coercer, sees the same response either way.
+    # It is read once the login is proved, by the credential and, where the login asks for one or
+    # sends one, by the holder's proof, and before the credential's state is judged: the holder
+    # types it once, and a revoked, suspended or expired credential carries the signal too.
     presented_code = body.get('presented_code')
     if isinstance(presented_code, str) and presented_code:
         _check_and_record_duress(row['token_id'], context_id, row['issuing_agency_id'], presented_code)
+    if _effective_status(row) != 'ACTIVE':
+        return jsonify(error='forbidden', error_description='the presented credential is not ACTIVE '
+                                                            '(revoked, suspended or expired)'), 403
     # The ID token minted from this code is the issuing agency's signed statement and names this
     # context, so the credential must be permitted in it: every other statement this instance
     # signs takes its context from TokenPermission.
@@ -2605,17 +2622,6 @@ def api_v1_auth_authorize():
     for required in (rp['required_enrollment'], asked_enrollment):
         if required and enrollment != required.upper():
             return jsonify(error='insufficient_enrollment', error_description='the holder is not %s' % required.upper()), 403
-    acr = _AUTH_ACR_POSSESSION
-    login_proof = body.get('login_proof')
-    if rp['require_holder_key'] or asked_key or login_proof is not None:
-        if not _login_proof_holds(login_proof, row['token_id'], {
-                'token_value': token_value, 'client_id': rp['client_id'], 'context_id': context_id,
-                'nonce': nonce, 'code_challenge': challenge}):
-            return jsonify(error='insufficient_assurance',
-                           error_description='step-up required: send login_proof {issued_at, signature_hex}, a '
-                                             'polaris-login-proof/1 statement for this login signed within %d seconds '
-                                             'by the holder key registered with a code' % _LOGIN_PROOF_WINDOW), 403
-        acr = _AUTH_ACR_HOLDER_KEY
     from datetime import datetime, timezone
     auth_time = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
     subjects = _login_subjects(token_value, rp['client_id'])

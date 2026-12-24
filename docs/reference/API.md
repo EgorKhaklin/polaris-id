@@ -924,7 +924,10 @@ required_enrollment?}`. The relying party must hold the `authenticate` scope (un
 invalid_client` otherwise); the credential must be ACTIVE and permitted in `context_id`, the
 context the ID token names (`403 forbidden`); a wrong or unknown
 credential is the uniform `400 not_verifiable`; an unmet step-up is `403
-insufficient_assurance`; a duress code is served identically and recorded silently. The relying
+insufficient_assurance`, answered before the credential's state, its contexts and the enrollment
+are judged; a duress code beside a proved login (the genuine credential, and `login_proof` where
+one is asked for or sent), the credential ACTIVE or not, is served identically and recorded
+silently. The relying
 party's REGISTERED policy binds: its `require_holder_key`, `required_enrollment` and
 `required_context_id` apply whatever the request says, a request may only add a requirement,
 and a context other than the registered one is `403 policy_violation`. What a request adds is

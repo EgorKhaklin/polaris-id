@@ -390,7 +390,9 @@ paths:
       description: |
         Possession-authenticated; no session (P8.4). The relying party must hold the `authenticate`
         scope. The credential must be ACTIVE and permitted in `context_id`; a wrong/unknown credential
-        is the uniform not_verifiable; a duress code is served identically and recorded silently. The
+        is the uniform not_verifiable; an unmet step-up is insufficient_assurance, answered before the
+        credential's state, its contexts and the enrollment are judged; a duress code beside a proved
+        login, the credential ACTIVE or not, is served identically and recorded silently. The
         relying party's registered policy binds (require_holder_key, required_enrollment,
         required_context_id); a request may only add a requirement. The step-up is `login_proof`, the
         signature of the holder's registered key over this one login (`polaris-login-proof/1`,

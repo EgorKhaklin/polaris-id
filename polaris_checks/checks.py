@@ -3452,16 +3452,33 @@ def check_duress_alertable(root: pathlib.Path) -> list[Finding]:
         return _fail("duress_alert",
                      "the duress record must be written on a non-daemon thread (daemon=False): a "
                      "daemon thread is abandoned when a worker exits, losing a record in flight")
+    # The record begins at the close of the answer, and one whose answer is never closed at the exit.
+    m = re.search(r"def _check_and_record_duress\b.*?(?=\n\n\S|\Z)", app, re.S)
+    if not m or "@after_this_request" not in m.group(0) or ".call_on_close(" not in m.group(0) \
+            or "threading.Thread(" in m.group(0):
+        return _fail("duress_alert",
+                     "the duress record must begin when the server closes the answer (after_this_request, "
+                     "call_on_close), not while the request still runs")
+    m = re.search(r"(?m)^@atexit\.register\ndef \w+\(\):\n(?:(?: .*)?\n)*", app)
+    if not m or "_DURESS_WAITING" not in m.group(0) or "_record_duress_async(" not in m.group(0):
+        return _fail("duress_alert",
+                     "the records still waiting for their answer must be written when the process ends "
+                     "(atexit): a quick stop or the request timeout closes no answer")
     tests = _read(root, "polaris_web/test_app.py")
     if "def test_a_duress_record_survives_a_worker_exit" not in tests:
         return _fail("duress_alert",
                      "test_a_duress_record_survives_a_worker_exit must prove the record outlives the "
                      "request's worker")
+    for test in ("test_a_sign_ins_record_begins_once_the_answer_is_sent",
+                 "test_a_forms_record_begins_once_the_answer_is_sent",
+                 "test_a_record_still_waiting_is_written_before_the_worker_ends"):
+        if "def %s(" % test not in tests:
+            return _fail("duress_alert", "%s must prove when the record is written" % test)
     return _ok("duress_alert",
                "the duress signal is alertable: polaris_duress_events_total is on /metrics, incremented "
                "at the DuressEvent record site, and PolarisDuressEvent pages on it (runbook enforced by "
-               "check_alert_runbooks); the record is written on a non-daemon thread that a worker's "
-               "exit waits for")
+               "check_alert_runbooks); the record begins when the answer is closed, on a non-daemon "
+               "thread that a worker's exit waits for, and one still waiting is written at the exit")
 
 
 # ---------------------------------------------------------------------------
@@ -15320,6 +15337,14 @@ def check_duress_is_indistinguishable(root: pathlib.Path) -> list[Finding]:
          "the verification path never compares the page a coercer would see"),
         ("test_a_code_on_a_form_the_server_refuses_is_recorded",
          "no test types the code on a form the server refuses"),
+        ("test_a_code_beside_a_credential_that_is_not_active_is_recorded",
+         "no test signs in with the code and a credential that is not ACTIVE"),
+        ("test_a_code_beside_a_credential_that_is_not_proved_is_not_read",
+         "no test signs in with the code and a credential that is not genuine"),
+        ("test_a_code_beside_a_login_the_holder_did_not_prove_is_not_read",
+         "no test signs in with the code and without the holder's proof where one is asked for"),
+        ("test_a_code_beside_a_proved_login_is_recorded_whatever_the_credentials_state",
+         "no test signs in with the code, the holder's proof and a credential that is not ACTIVE"),
     ):
         if marker not in tests:
             findings.extend(_fail(name, why))
@@ -15343,6 +15368,21 @@ def check_duress_is_indistinguishable(root: pathlib.Path) -> list[Finding]:
          ("'the trust'", "'the use'", "'the date'", "assertEqual(wrote_for_right, (1, 0)",
           "assertEqual(right, wrong"),
          "the test of the refused form does not take each refusal and compare its answers"),
+        ("test_a_code_beside_a_credential_that_is_not_active_is_recorded",
+         ("'past its date'", "'DORMANT'", "'LOST'", "'REVOKED'", "wrote_for_right), (0, 0, 1)",
+          "assertEqual((right, wrong), (none, none)"),
+         "the sign-in's test does not take each state and compare its answers"),
+        ("test_a_code_beside_a_credential_that_is_not_proved_is_not_read",
+         ("assertEqual(with_code, without)", "(wrote, read.call_count), (0, 0)"),
+         "the sign-in's test does not show that a code beside an unproved credential is not read"),
+        ("test_a_code_beside_a_login_the_holder_did_not_prove_is_not_read",
+         ("'the party asks, no proof'", "'the party asks, another key'", "'the request asks, no proof'",
+          "'nobody asks, another key'", "assertEqual(with_code, without)", "(wrote, read.call_count), (0, 0)"),
+         "the step-up's test does not show that a code beside an unproved login is not read"),
+        ("test_a_code_beside_a_proved_login_is_recorded_whatever_the_credentials_state",
+         ("'past its date'", "'DORMANT'", "'LOST'", "'REVOKED'", "wrote_for_right), (0, 0, 1)",
+          "assertEqual((right, wrong), (none, none)"),
+         "the step-up's test does not take each state and compare its answers"),
     ):
         start = tests.find("def " + marker)
         end = tests.find("\n    def ", start + 1)
@@ -15362,6 +15402,22 @@ def check_duress_is_indistinguishable(root: pathlib.Path) -> list[Finding]:
         findings.extend(_fail(name, "the verification form refuses before it reads the duress code, or "
                                     "reads it for an authority the operator may not act for "
                                     "(verification_routes.py, verifications_new)"))
+
+    # The sign-in, the same way: the two refusals between the credential and the step are those of the
+    # credential and of the holder's proof, and the credential's state is judged after it.
+    login = _read(root, "polaris_web/rp_api.py")
+    login = login[login.find("def api_v1_auth_authorize("):] if "def api_v1_auth_authorize(" in login else ""
+    proof = re.search(r"(?m)^\s*row = _possession_authenticated\(", login)
+    step = re.search(r"(?m)^\s*_check_and_record_duress\(", login)
+    state = re.search(r"(?m)^\s*if _effective_status\(row\)", login)
+    if not (proof and step and state and proof.start() < step.start() < state.start()
+            and re.findall(r"(?m)^\s*return jsonify\(error='(\w+)'|^\s*return\b", login[proof.end():step.start()])
+            == ["not_verifiable", "insufficient_assurance"]
+            and "if not _login_proof_holds(" in login[proof.end():step.start()]):
+        findings.extend(_fail(name, "the sign-in reads the duress code before the login is proved, by the "
+                                    "credential and by the holder's proof where one is asked for or sent, or "
+                                    "judges the credential's state before it reads the code "
+                                    "(rp_api.py, api_v1_auth_authorize)"))
 
     if "POLARIS_DURESS_SYNC" not in _read_app(root):
         findings.extend(_fail(name, "the duress recording is no longer forced off the request "

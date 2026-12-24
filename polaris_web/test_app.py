@@ -130,6 +130,26 @@ def _owner_write(sql, args=()):
         conn.close()
 
 
+def _records_around_the_close(ask):
+    """ask() answers a request that carries the duress code; the server has not closed its answer yet.
+    (the answer, whether a record began before the close, whether one began after it, how many)."""
+    import threading as _threading
+    records, began = [], _threading.Event()
+
+    def record(*args):
+        records.append(args)
+        began.set()
+    with patch.dict(os.environ), patch.object(flask_app, '_record_duress_async', record):
+        os.environ.pop('POLARIS_DURESS_SYNC', None)
+        answer = ask()
+        answer.get_data()
+        before = began.wait(0.5)
+        answer.close()
+        after = began.wait(10)
+        answer.close()      # a second close writes no second record
+    return answer, before, after, len(records)
+
+
 def _superuser_conn():
     """Connection as postgres for snapshot/restore (needs to truncate)."""
     cfg = dict(DB_CONFIG)
@@ -1260,9 +1280,95 @@ class AuthBrokerTests(UnauthenticatedTestCase):
         self.assertEqual(sorted(r_wrong.headers.keys()), sorted(r_duress.headers.keys()))
         self.assertEqual(len(jw['code']), len(jd['code']),
                          "the code's length must not encode which path produced it")
+        r_wrong.close()
+        r_duress.close()  # as a server does once the answer is sent: the record begins here
         time.sleep(1.0)   # the duress record is written off the request thread by design
         after = flask_app.query("SELECT count(*) AS n FROM DuressEvent", fetch='one', primary=True)['n']
         self.assertEqual(after, before + 1)
+
+    REVOKE = "CALL uc8_revoke_token(%s, 2, 'ADMINISTRATIVE', 'crl://duress-code-test', 1)"
+
+    def _signals(self):
+        return flask_app.query("SELECT count(*) AS n FROM DuressEvent", fetch='one', primary=True)['n']
+
+    def _signed_in_with(self, cid, tv, sig, challenge, **code):
+        """All of an answer a caller can compare, its own reference number aside, and the signals written."""
+        before = self._signals()
+        r = self._authorize(cid, tv, sig, challenge, **code)
+        seen = r.status_code, r.get_data(), sorted((k, v) for k, v in r.headers.items() if k != 'X-Request-ID')
+        r.close()
+        return seen, self._signals() - before
+
+    def test_a_code_beside_a_credential_that_is_not_active_is_recorded(self):
+        """The holder types the code once. A sign-in refused for the credential's state records the
+        signal, and is answered byte for byte as it is for a wrong code and for none."""
+        refused = {'error': 'forbidden', 'error_description': 'the presented credential is not ACTIVE '
+                                                              '(revoked, suspended or expired)'}
+        for state, change in (
+                ('ACTIVE', None),
+                ('past its date', "UPDATE IdentityToken SET expiration_date = polaris_utc_date() - 1 WHERE token_id = %s"),
+                ('DORMANT', "UPDATE IdentityToken SET status = 'DORMANT' WHERE token_id = %s"),
+                ('LOST', "UPDATE IdentityToken SET status = 'LOST' WHERE token_id = %s"),
+                ('REVOKED', self.REVOKE)):
+            with self.subTest(state=state), patch.dict(os.environ, {'POLARIS_DURESS_SYNC': '1'}):
+                reload_sample_data()
+                flask_app.security.rate_limiter.reset()
+                cid, _secret = self._rp('authenticate')
+                tid, tv, sig = self._credential()
+                _owner_write("UPDATE IdentityToken SET duress_code_hash = %s WHERE token_id = %s",
+                             (flask_app.security.hash_password('4321'), tid))
+                if change:
+                    _owner_write(change, (tid,))
+                _v, challenge = self._pkce()
+                none, wrote_for_none = self._signed_in_with(cid, tv, sig, challenge)
+                wrong, wrote_for_wrong = self._signed_in_with(cid, tv, sig, challenge, presented_code='9999')
+                right, wrote_for_right = self._signed_in_with(cid, tv, sig, challenge, presented_code='4321')
+                self.assertEqual((wrote_for_none, wrote_for_wrong, wrote_for_right), (0, 0, 1))
+                if change:
+                    self.assertEqual((right[0], json.loads(right[1])), (403, refused))
+                    self.assertEqual((right, wrong), (none, none), 'the answer says which code was typed')
+                else:
+                    self.assertEqual((right[0], wrong[0], none[0]), (200, 200, 200), 'control: it signs in')
+
+    def test_a_code_beside_a_credential_that_is_not_proved_is_not_read(self):
+        """Nobody raises a signal in a holder's name, or has a code compared, without the genuine credential."""
+        cid, _secret = self._rp('authenticate')
+        tid, tv, sig = self._credential()
+        _owner_write("UPDATE IdentityToken SET duress_code_hash = %s WHERE token_id = %s",
+                     (flask_app.security.hash_password('4321'), tid))
+        _v, challenge = self._pkce()
+        forged = ('00' if sig[:2] != '00' else '01') + sig[2:]
+        with patch.dict(os.environ, {'POLARIS_DURESS_SYNC': '1'}), \
+                patch.object(rp_api, '_check_and_record_duress', wraps=flask_app._check_and_record_duress) as read:
+            for what, value, signature in (('another signature', tv, forged), ('no such credential', tv + '-X', sig)):
+                with self.subTest(what):
+                    without, _none = self._signed_in_with(cid, value, signature, challenge)
+                    with_code, wrote = self._signed_in_with(cid, value, signature, challenge, presented_code='4321')
+                    self.assertEqual((with_code[0], json.loads(with_code[1])['error']), (400, 'not_verifiable'))
+                    self.assertEqual(with_code, without)
+                    self.assertEqual((wrote, read.call_count), (0, 0), 'the code was read')
+            _seen, wrote = self._signed_in_with(cid, tv, sig, challenge, presented_code='4321')
+            self.assertEqual((wrote, read.call_count), (1, 1), 'control: the genuine credential')
+
+    def test_a_sign_ins_record_begins_once_the_answer_is_sent(self):
+        """Signed in, refused for the state, and failed on the way: the record begins at the close, once."""
+        cid, _secret = self._rp('authenticate')
+        tid, tv, sig = self._credential()
+        _owner_write("UPDATE IdentityToken SET duress_code_hash = %s WHERE token_id = %s",
+                     (flask_app.security.hash_password('4321'), tid))
+        _v, challenge = self._pkce()
+
+        def ask():
+            return self._authorize(cid, tv, sig, challenge, presented_code='4321')
+        r, before, after, records = _records_around_the_close(ask)
+        self.assertEqual((r.status_code, before, after, records), (200, False, True, 1))
+        with patch.dict(flask_app.app.config, PROPAGATE_EXCEPTIONS=False), \
+                patch.object(rp_api, '_login_subjects', side_effect=RuntimeError('no subject')):
+            r, before, after, records = _records_around_the_close(ask)
+        self.assertEqual((r.status_code, before, after, records), (500, False, True, 1))
+        _owner_write(self.REVOKE, (tid,))
+        r, before, after, records = _records_around_the_close(ask)
+        self.assertEqual((r.status_code, before, after, records), (403, False, True, 1))
 
 
 class PackFormatAtThePossessionRoutesTests(UnauthenticatedTestCase):
@@ -7804,6 +7910,15 @@ class DuressCodeTests(PolarisTestCase):
             _time.sleep(0.1)
         self.assertTrue(recorded, 'async duress recording must still land (durability)')
 
+    def test_a_forms_record_begins_once_the_answer_is_sent(self):
+        """The verification that is made and the one that is refused: the record begins at the close, once."""
+        for what, verifier, context in (('made', '5', '1'), ('refused for the trust', '5', '2')):
+            with self.subTest(what):
+                r, before, after, records = _records_around_the_close(lambda: self._post('/verifications/new', data={
+                    'token_id': '2', 'requesting_agency_id': verifier, 'context_id': context,
+                    'outcome': 'SUCCESS', 'disclosure_level': 'SELECTIVE', 'duress_code': self.DEMO_DURESS_CODE}))
+                self.assertEqual((r.status_code, before, after, records), (302, False, True, 1))
+
     def test_duress_increments_prometheus_counter(self):
         """v9.128 — the duress signal is ALERTABLE: a duress match bumps
         polaris_duress_events_total on /metrics, which PolarisDuressEvent pages
@@ -11027,6 +11142,53 @@ class DuressDurabilityTests(unittest.TestCase):
         self.assertTrue(os.path.exists(marker),
                         "the duress record was abandoned when the worker exited")
         self.assertGreaterEqual(_t.time() - started, 0.5)
+
+    def test_a_record_still_waiting_is_written_before_the_worker_ends(self):
+        """The worker ends with two answers under way, one made and one not: both records are written, the
+        second although the first fails."""
+        import subprocess, tempfile
+        tmp = tempfile.mkdtemp()
+        marker = os.path.join(tmp, 'recorded')
+        script = os.path.join(tmp, 'worker.py')
+        with open(script, 'w') as fh:
+            fh.write(
+                "import os, sys\n"
+                "sys.path.insert(0, os.getcwd())\n"
+                "os.environ.pop('POLARIS_DURESS_SYNC', None)\n"
+                "os.environ.pop('POLARIS_ENV', None)\n"
+                "import app\n"
+                "app.query = lambda *a, **k: {'duress_code_hash': 'enrolled'}\n"
+                "app.check_password_hash = lambda h, v: True\n"
+                "def connect(readonly=False):\n"
+                "    with open(sys.argv[1], 'a') as fh:\n"
+                "        fh.write('tried\\n')\n"
+                "    raise app.psycopg2.OperationalError('no server')\n"
+                "app.get_db = connect\n"
+                "with app.app.test_request_context('/'):\n"
+                "    app._check_and_record_duress(1, 1, 1, 'the-duress-code')\n"
+                "    answer = app.app.process_response(app.app.make_response('answer'))\n"
+                "with app.app.test_request_context('/'):\n"
+                "    app._check_and_record_duress(2, 1, 1, 'the-duress-code')\n"
+                "if os.path.exists(sys.argv[1]):\n"
+                "    sys.exit('a record began before its answer was sent')\n"
+                "sys.exit(0)\n")
+        proc = subprocess.run([sys.executable, script, marker],
+                              cwd=os.path.dirname(os.path.abspath(__file__)),
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-400:])
+        tried = open(marker).read().count('tried') if os.path.exists(marker) else 0
+        self.assertEqual(tried, 2, 'a waiting record was abandoned when the worker ended')
+        for token_id in (1, 2):
+            self.assertIn('DURESS RECORD FAILED for token_id=%d' % token_id, proc.stderr)
+
+    def test_a_record_is_written_where_no_thread_can_start(self):
+        records, key = [], object()
+        with patch.object(flask_app, '_record_duress_async', lambda *args: records.append(args)), \
+                patch.object(flask_app.threading, 'Thread', side_effect=RuntimeError("can't start new thread")):
+            flask_app._DURESS_WAITING[key] = (1, 2, 3)
+            flask_app._begin_duress_record(key)
+            flask_app._begin_duress_record(key)
+        self.assertEqual(records, [(1, 2, 3)])
 
 
 class AccessLogAndClockTests(unittest.TestCase):
@@ -21845,8 +22007,98 @@ class LoginStepUpTests(_HolderKeys, UnauthenticatedTestCase):
         self.assertEqual(a['acr'], 'polaris:possession+key')
         self.assertEqual(len(ordinary.get_data()), len(duress.get_data()))
         self.assertEqual(sorted(ordinary.headers.keys()), sorted(duress.headers.keys()))
+        ordinary.close()
+        duress.close()    # as a server does once the answer is sent: the record begins here
         time.sleep(1.0)   # the duress record is written off the request thread by design
         self.assertEqual(count(), before + 1, 'the duress code is recorded')
+
+    _signals, _signed_in_with, REVOKE = AuthBrokerTests._signals, AuthBrokerTests._signed_in_with, AuthBrokerTests.REVOKE
+
+    def _compared(self, cid, challenge, **sent):
+        flask_app.security.rate_limiter.reset()
+        return self._signed_in_with(cid, self.pack['token_value'], self.pack['signature_hex'], challenge, **sent)
+
+    def _with_a_duress_code(self):
+        _owner_write("UPDATE IdentityToken SET duress_code_hash = %s WHERE token_id = %s",
+                     (flask_app.security.hash_password('4321'), self.tid))
+
+    def test_a_code_beside_a_login_the_holder_did_not_prove_is_not_read(self):
+        """The right code with no proof, with a proof by another key and with one for another login: answered
+        as without a code, whoever asked for the proof and where one was only sent."""
+        _pk, sk = self._registered_key()
+        _other_pk, other_sk = self._real_keypair()
+        self._with_a_duress_code()
+        asks, _secret = self._rp('authenticate', require_holder_key=True)
+        asks_not, _secret = self._rp('authenticate')
+        _v, challenge = self._pkce()
+        with patch.dict(os.environ, {'POLARIS_DURESS_SYNC': '1'}), \
+                patch.object(rp_api, '_check_and_record_duress', wraps=flask_app._check_and_record_duress) as read:
+            for what, cid, sent in (
+                    ('the party asks, no proof', asks, {}),
+                    ('the party asks, another key', asks, {'login_proof': self._proof(other_sk, asks, challenge)}),
+                    ('the party asks, another login', asks,
+                     {'login_proof': self._proof(sk, asks, challenge, nonce='nonce-test-0002')}),
+                    ('the request asks, no proof', asks_not, {'require_holder_key': True}),
+                    ('nobody asks, another key', asks_not, {'login_proof': self._proof(other_sk, asks_not, challenge)})):
+                with self.subTest(what):
+                    without, _none = self._compared(cid, challenge, **sent)
+                    with_code, wrote = self._compared(cid, challenge, presented_code='4321', **sent)
+                    self.assertEqual((with_code[0], json.loads(with_code[1])['error']), (403, 'insufficient_assurance'))
+                    self.assertEqual(with_code, without)
+                    self.assertEqual((wrote, read.call_count), (0, 0), 'the code was read')
+            seen, wrote = self._compared(asks, challenge, presented_code='4321', login_proof=self._proof(sk, asks, challenge))
+            self.assertEqual((seen[0], wrote, read.call_count), (200, 1, 1), 'control: the holder proved the login')
+
+    def test_a_code_beside_a_proved_login_is_recorded_whatever_the_credentials_state(self):
+        """The holder proves the login and the credential is not ACTIVE: one record for the right code, and
+        the same bytes for the right code, another one and none."""
+        for state, change in (
+                ('ACTIVE', None),
+                ('past its date', "UPDATE IdentityToken SET expiration_date = polaris_utc_date() - 1 WHERE token_id = %s"),
+                ('DORMANT', "UPDATE IdentityToken SET status = 'DORMANT' WHERE token_id = %s"),
+                ('LOST', "UPDATE IdentityToken SET status = 'LOST' WHERE token_id = %s"),
+                ('REVOKED', self.REVOKE)):
+            with self.subTest(state=state), patch.dict(os.environ, {'POLARIS_DURESS_SYNC': '1'}):
+                reload_sample_data()
+                self.tid, tv, sig = self._credential()
+                self.pack = {'token_value': tv, 'signature_hex': sig}
+                cid, _secret = self._rp('authenticate', require_holder_key=True)
+                _pk, sk = self._registered_key()
+                self._with_a_duress_code()
+                if change:
+                    _owner_write(change, (self.tid,))
+                _v, challenge = self._pkce()
+                proof = self._proof(sk, cid, challenge)
+                none, wrote_for_none = self._compared(cid, challenge, login_proof=proof)
+                wrong, wrote_for_wrong = self._compared(cid, challenge, login_proof=proof, presented_code='9999')
+                right, wrote_for_right = self._compared(cid, challenge, login_proof=proof, presented_code='4321')
+                self.assertEqual((wrote_for_none, wrote_for_wrong, wrote_for_right), (0, 0, 1))
+                if change:
+                    self.assertEqual((right[0], json.loads(right[1])['error_description']),
+                                     (403, 'the presented credential is not ACTIVE (revoked, suspended or expired)'))
+                    self.assertEqual((right, wrong), (none, none), 'the answer says which code was typed')
+                else:
+                    self.assertEqual((right[0], wrong[0], none[0]), (200, 200, 200), 'control: it signs in')
+
+    def test_a_login_refused_for_its_proof_is_answered_alike_whatever_else_would_refuse_it(self):
+        """The state, the context and the enrollment are judged after the proof: without one the answer is that
+        of a credential nothing else speaks against, and with one each has its own refusal."""
+        cid, _secret = self._rp('authenticate', require_holder_key=True)
+        _pk, sk = self._registered_key()
+        _v, challenge = self._pkce()
+        unproved, _none = self._compared(cid, challenge)
+        self.assertEqual((unproved[0], json.loads(unproved[1])['error']), (403, 'insufficient_assurance'))
+        for what, sent, own in (('the context', {'context_id': 999}, ('forbidden', 'not permitted')),
+                                ('the enrollment', {'required_enrollment': 'EXEMPT'}, ('insufficient_enrollment', 'EXEMPT')),
+                                ('the state', {}, ('forbidden', 'not ACTIVE'))):
+            with self.subTest(what):
+                if what == 'the state':
+                    _owner_write("UPDATE IdentityToken SET status = 'LOST' WHERE token_id = %s", (self.tid,))
+                self.assertEqual(self._compared(cid, challenge, **sent)[0], unproved)
+                proof = self._proof(sk, cid, challenge, context_id=sent.get('context_id', 1))
+                status, said, _headers = self._compared(cid, challenge, login_proof=proof, **sent)[0]
+                self.assertEqual((status, json.loads(said)['error']), (403, own[0]))
+                self.assertIn(own[1], json.loads(said)['error_description'])
 
 
 class LoginSubjectTests(_HolderKeys, UnauthenticatedTestCase):
