@@ -3972,6 +3972,7 @@ class TestRetentionEngine(_CheckBase):
             (token["token_id"], ctx["context_id"], ctx["requesting_agency_id"]))
 
         # The civic record is held for five years; verification for two.
+        self.cur.execute("CALL uc_apply_retention_template('MINIMIZED', NULL, %s)", (admin["user_id"],))
         self.cur.execute(
             "CALL uc_archive_purge(%s::timestamptz, %s, %s, %s, NULL, %s::timestamptz[], NULL)",
             ("2021-01-01T00:00:00+00", "file:///tmp/pyclass.tar.gz", "d" * 64,
