@@ -1886,7 +1886,7 @@ jobs:
           rustc --version | grep -qE "nightly" || { echo "::error::pinned nightly not active"; exit 1; }
           cargo build --release --bin polaris-zk
 
-      - name: The wallet engine's JVM tests, verify_engine.py, test_end_to_end.py and test_zk_contract.py (lab/wallet/engine/run.sh)
+      - name: The wallet engine's JVM tests, verify_engine.py, test_round_trip.py, test_end_to_end.py and test_zk_contract.py (lab/wallet/engine/run.sh)
         env:
           PYTHON: python
         run: bash lab/wallet/engine/run.sh

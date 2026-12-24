@@ -105,7 +105,7 @@ class HttpsTransportTest {
         assertEquals(listOf("GET /path?x=1 HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n"), server.requests)
 
         val url = "https://$host:${server.port}"
-        val reply = transport().post(Requests.response(url, "a.b.c.d.e"))
+        val reply = transport().post(Requests.response(url, "a.b.c.d.e"), "")
         assertEquals(200 to "ok", reply.status to reply.body.decodeToString())
         assertEquals(
             "POST / HTTP/1.1\r\nHost: $host:${server.port}\r\nAccept: application/json\r\n" +
@@ -123,7 +123,7 @@ class HttpsTransportTest {
             val transport = transport(Policy()) { addresses }
             assertEquals("fetch_address", code { fetch(server, transport) })
             // ru-resolves-private: response_uri names a host that resolves to a private address.
-            assertEquals("send_address", code { transport.post(get(server.url)) })
+            assertEquals("send_address", code { transport.post(get(server.url), "") })
         }
         assertEquals("fetch_address", code { fetch(server, transport(Policy(labLocalHosts = setOf("other.test.example")))) })
         assertEquals("fetch_address", code { fetch(server, transport(Policy(labLocalHosts = setOf("test.example")))) })
@@ -138,7 +138,7 @@ class HttpsTransportTest {
     fun aCertificateForAnotherName() {
         val server = Server("other.test.example") { it.write(ok.encodeToByteArray()) }
         assertEquals("fetch_tls", code { fetch(server) })
-        assertEquals("send_tls", code { transport().post(get(server.url)) })
+        assertEquals("send_tls", code { transport().post(get(server.url), "") })
         assertEquals(emptyList<String>(), server.requests)
     }
 
@@ -247,7 +247,7 @@ class HttpsTransportTest {
             "${head}Transfer-Encoding: chunked\r\n\r\n0\r\n${"X: 1\r\n".repeat(3000)}\r\n",
         )) assertEquals("fetch_oversize", failure(reply), reply.take(80))
         val server = answering("${head}Content-Length: 16385\r\n\r\n")
-        assertEquals("send_oversize", code { transport().post(get(server.url)) })
+        assertEquals("send_oversize", code { transport().post(get(server.url), "") })
     }
 
     @Test
@@ -266,7 +266,7 @@ class HttpsTransportTest {
         }
         val started = System.nanoTime()
         assertEquals("fetch_timeout", code { fetch(server, transport(limit = 700)) })
-        assertEquals("send_timeout", code { transport(limit = 700).post(get(server.url)) })
+        assertEquals("send_timeout", code { transport(limit = 700).post(get(server.url), "") })
         val millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         assert(millis in 1_400..4_000) { "two exchanges limited to 700 ms took $millis ms" }
         assert(server.cutOff.await(5, TimeUnit.SECONDS)) { "the connection stayed open after the limit" }

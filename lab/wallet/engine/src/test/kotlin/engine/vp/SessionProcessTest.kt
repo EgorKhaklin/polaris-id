@@ -30,8 +30,8 @@ class SessionProcessTest {
         val events = stdout.map { Json.parseToJsonElement(it) as JsonObject }
     }
 
-    /** One credential for [w], unlocked, and the exchange's request opened. */
-    private fun session(w: W, exchange: Exchange): Result {
+    /** One credential for [w], unlocked, the exchange's request opened, and what is shown answered with [act]. */
+    private fun session(w: W, exchange: Exchange, act: String): Result {
         val dirs = Files.createTempDirectory("engine-session").toFile()
         val (home, tmp, streams) = listOf("home", "tmp", "streams").map { File(dirs, it).apply { mkdir() } }
         val anchors = File(streams, "anchors.pem")
@@ -65,15 +65,20 @@ class SessionProcessTest {
             op("open", "url" to exchange.launchUrl())
             while (true) {
                 val event = next() ?: break
-                if (event["event"].text() == "fetch") {
-                    val reply = exchange.fetch(
-                        HttpRequest("POST", event["url"].text()!!, emptyList(), event["body"].text()!!.fromBase64Url()),
-                    )
+                fun exchanged(name: String, send: (HttpRequest) -> HttpReply) {
+                    val reply = send(HttpRequest("POST", event["url"].text()!!, emptyList(), event["body"].text()!!.fromBase64Url()))
                     op(
-                        "fetched", "status" to reply.status, "headers" to reply.headers.map { arr(it.first, it.second) },
+                        name, "status" to reply.status, "headers" to reply.headers.map { arr(it.first, it.second) },
                         "body" to reply.body.toBase64Url(),
                     )
-                    break
+                }
+                when (event["event"].text()) {
+                    "fetch" -> exchanged("fetched", exchange::fetch)
+                    "view", "refused" -> if (act == "grant") op(act, "digest" to event["digest"].text()) else op(act)
+                    "post" -> {
+                        exchanged("posted") { exchange.post(it, event["plaintext_sha256"].text()!!) }
+                        break
+                    }
                 }
             }
         }
@@ -95,27 +100,31 @@ class SessionProcessTest {
     // M-file-log: a file is written. M-debug-left: the library's printer stays in place.
     // M-logo: the logo a verifier names is fetched for the view.
     @TestFactory
-    fun aSessionToTheView() = listOf(W1, W2).map { w ->
+    fun aSessionToTheEnd() = listOf(W1, W2).map { w ->
         DynamicTest.dynamicTest(w.name) {
             val template = if (w == W1) Templates.eudi(w) else Templates.waltid(w)
             val exchange = Exchange(template).apply {
                 set("client_metadata/logo_uri", "https://logo.test.example/logo.png")
+                posted = { Exchange.served(obj("redirect_uri" to "https://$VERIFIER_HOST/done").toString(), type = "application/json") }
             }
-            val run = session(w, exchange)
+            val run = session(w, exchange, "grant")
             assertEquals(0, run.exit, run.stderr)
-            assertEquals(listOf("holder-key", "provisioned", "fetch", "view", "done"), run.events())
+            assertEquals(listOf("holder-key", "provisioned", "fetch", "view", "post", "redirect", "done"), run.events())
+            assertEquals(listOf(exchange.url["request_uri"], exchange.claims.at("response_uri").text()), exchange.events.map { it.url })
+            val sent = openJwe(exchange.events.last().body.decodeToString().removePrefix("response="), Pki.encryption)
+            assertEquals(setOf("vp_token", "state"), (Json.parseToJsonElement(sent) as JsonObject).keys)
             run.checkQuiet()
         }
     }
 
-    // Twin aSessionToTheView.
+    // Twin aSessionToTheEnd.
     @Test
     fun aRefusedSession() {
         val exchange = Exchange(Templates.eudi(W1)).apply { set("dcql_query/credentials/0/claims/2", obj("path" to arr("not_held"))) }
-        val run = session(W1, exchange)
+        val run = session(W1, exchange, "dismiss")
         assertEquals(EXIT_REFUSED, run.exit)
-        assertEquals(listOf("holder-key", "provisioned", "fetch", "refused"), run.events())
-        val refused = run.events.last()
+        assertEquals(listOf("holder-key", "provisioned", "fetch", "refused", "post"), run.events())
+        val refused = run.events.single { it["event"] == json("refused") }
         assertEquals(setOf("event", "code", "stage", "view"), refused.keys)
         assertEquals("dq_not_met" to "consent", refused["code"].text() to refused["stage"].text())
         assertEquals(json("Test Verifier Service"), refused.at("view/verifier/common_name"))

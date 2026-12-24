@@ -167,7 +167,7 @@ object Dcql {
         /** The holder signature's `alg`, as this credential's format writes it. */
         val holderAlg: JsonPrimitive,
     ) {
-        private val asked get() = claims.flatMap { claim -> claim.selected.map { it.location } }
+        val asked get() = claims.flatMap { claim -> claim.selected.map { it.location } }
 
         /** Everything selectively disclosable that would leave, each once. */
         val leaves: List<Leaf> get() = credential.leaves(asked).distinct()

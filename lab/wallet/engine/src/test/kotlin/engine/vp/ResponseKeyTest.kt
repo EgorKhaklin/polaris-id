@@ -5,7 +5,6 @@ package engine.vp
 import engine.Refused
 import engine.vp.ResponseKey.Chosen
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -16,18 +15,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.bouncycastle.jce.ECNamedCurveTable
 import org.junit.jupiter.api.TestInstance
-import org.multipaz.cbor.Cbor
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
-import org.multipaz.crypto.EcPublicKey
-import org.multipaz.openid.vp.AuthorizationRequest
 import org.multipaz.util.toBase64Url
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ResponseKeyTest {
@@ -69,58 +62,9 @@ class ResponseKeyTest {
     private val badKid = "ek_kid"
     private val badEnc = "ek_enc"
 
-    private val query = Json.parseToJsonElement(
-        """{"credentials":[{"id":"id","format":"mso_mdoc","meta":{"doctype_value":"org.iso.18013.5.1.mDL"}}]}"""
-    )
-
-    private val clientId = "x509_hash:" + "A".repeat(43)
-    private val responseUri = "https://verifier.example/response"
-
-    private fun resolve(metadata: JsonObject): Pair<AuthorizationRequest.ResponseEncryptionParameters, ByteArray>? {
-        val request = buildJsonObject {
-            put("response_mode", "direct_post.jwt")
-            put("response_type", "vp_token")
-            put("client_id", clientId)
-            put("response_uri", responseUri)
-            put("nonce", "nonce")
-            put("dcql_query", query)
-            put("client_metadata", metadata)
-        }
-        return try {
-            val parsed = AuthorizationRequest.fromJson(request)
-            val parameters = checkNotNull(parsed.resolveResponseEncryptionParameters())
-            parameters to Cbor.encode(runBlocking { parsed.computeSessionTranscript() })
-        } catch (_: IllegalArgumentException) {
-            // Malformed metadata can fail during parsing, before the encrypted request resolves.
-            null
-        }
-    }
-
-    // Both sides see the original metadata. Specify the second result only for profile differences.
-    private fun JsonObject.checkChoice(expected: Chosen) {
-        checkMultipaz(expected)
-        assertEquals(expected, ResponseKey.choose(this, Policy()))
-        // The device signature covers the transcript, so both sides have to compute the same bytes.
-        val transcript = Transcript.sessionTranscriptBytes(clientId, "nonce", Thumbprint.ecP256(expected.jwk), responseUri)
-        assertContentEquals(resolve(this)!!.second, transcript)
-    }
-
-    private fun JsonObject.checkChoice(code: String, multipaz: Chosen? = null) {
-        checkMultipaz(multipaz)
+    private fun JsonObject.checkChoice(expected: Chosen) = assertEquals(expected, ResponseKey.choose(this, Policy()))
+    private fun JsonObject.checkChoice(code: String) =
         assertEquals(code, assertFailsWith<Refused> { ResponseKey.choose(this, Policy()) }.code)
-    }
-
-    private fun JsonObject.checkMultipaz(multipaz: Chosen?) {
-        val params = resolve(this)
-        if (multipaz == null) {
-            assertNull(params)
-        } else {
-            val chosen = assertNotNull(params).first
-            assertEquals(multipaz.jwk["kid"]?.jsonPrimitive?.content, chosen.kid)
-            assertEquals(multipaz.enc, chosen.encAlgorithm.joseAlgorithmIdentifier)
-            assertEquals(EcPublicKey.fromJwk(multipaz.jwk), chosen.publicKey)
-        }
-    }
 
     // The control is the twin for each change below. M01 prefers A128GCM when both are offered.
     @Test fun control() = control.checkChoice(chosen)
@@ -137,7 +81,7 @@ class ResponseKeyTest {
     // M05 allows an omitted kid.
     @Test fun missingKid() {
         val key = k1.without("kid")
-        keys(key).checkChoice(badKid, Chosen(key, "A256GCM"))
+        keys(key).checkChoice(badKid)
     }
 
     // M06 checks for an empty kid instead of a blank one.
@@ -147,16 +91,26 @@ class ResponseKeyTest {
     @Test fun numericKid() = keys(k1.with("kid", JsonPrimitive(1))).checkChoice(badKid)
 
     // M08 drops the uniqueness check.
-    @Test fun duplicateKids() = keys(k1, k2.with("kid", "k1")).checkChoice(badKid, chosen)
+    @Test fun duplicateKids() = keys(k1, k2.with("kid", "k1")).checkChoice(badKid)
 
     // M09 validates only the first kid.
-    @Test fun missingKidOnUnusedKey() = keys(k1, k2.with("use", "sig").without("kid")).checkChoice(badKid, chosen)
+    @Test fun missingKidOnUnusedKey() = keys(k1, k2.with("use", "sig").without("kid")).checkChoice(badKid)
 
     // M10 defaults an absent alg to ECDH-ES.
     @Test fun missingAlg() = keys(k1.without("alg")).checkChoice(noKey)
 
     // M11 accepts any present alg.
     @Test fun wrongAlg() = keys(k1.with("alg", "ECDH-ES+A128KW")).checkChoice(noKey)
+
+    @Test fun wrongKty() = keys(k1.with("kty", "OKP")).checkChoice(noKey)
+
+    @Test fun coordinateMissing() {
+        for (name in listOf("x", "y")) keys(k1.without(name), k2).checkChoice(Chosen(k2, "A256GCM"))
+    }
+
+    @Test fun coordinateNotText() {
+        for (name in listOf("x", "y")) keys(k1.with(name, 7), k2).checkChoice(Chosen(k2, "A256GCM"))
+    }
 
     // M12 reports ek_jwks when the search is exhausted.
     @Test fun rsaOnly() {
@@ -165,19 +119,19 @@ class ResponseKeyTest {
     }
 
     // M13 removes the P-256 restriction.
-    @Test fun p384Only() = keys(p384).checkChoice(noKey, Chosen(p384, "A256GCM"))
+    @Test fun p384Only() = keys(p384).checkChoice(noKey)
 
     // M14 admits every key agreement curve.
-    @Test fun x25519Only() = keys(x25519).checkChoice(noKey, Chosen(x25519, "A256GCM"))
+    @Test fun x25519Only() = keys(x25519).checkChoice(noKey)
 
-    // M15 skips OKP keys before applying the wallet profile.
-    @Test fun x25519First() = keys(x25519, k1).checkChoice(noKey, Chosen(x25519, "A256GCM"))
+    // M15 takes the first key that can agree on a secret, whatever its curve.
+    @Test fun x25519First() = keys(x25519, k1).checkChoice(chosen)
 
     // M16 reverses the two passes.
     @Test fun explicitBeforeImplicit() = keys(implicit, k2).checkChoice(Chosen(k2, "A256GCM"))
 
-    // M15 skips OKP keys before applying the wallet profile.
-    @Test fun explicitX25519BeforeImplicit() = keys(implicit, x25519).checkChoice(noKey, Chosen(x25519, "A256GCM"))
+    // M15, in the first pass.
+    @Test fun explicitX25519AfterImplicit() = keys(implicit, x25519).checkChoice(Chosen(implicit, "A256GCM"))
 
     // M17 reverses array order within a pass.
     @Test fun firstExplicit() = keys(k1, k2).checkChoice(chosen)
@@ -214,10 +168,15 @@ class ResponseKeyTest {
     @Test fun ed25519BeforeValid() = keys(key(EcCurve.ED25519, "ed"), k1).checkChoice(chosen)
 
     // M26 ignores the private member.
-    @Test fun privateMember() = keys(privateJwk).checkChoice(noKey, chosen)
+    @Test fun privateMember() = keys(privateJwk).checkChoice(noKey)
 
-    // M27 skips private candidates before selection.
-    @Test fun privateBeforeValid() = keys(privateJwk, k2).checkChoice(noKey, chosen)
+    // M27 passes over a private key. M-private-chosen-only looks for one in the chosen key alone.
+    @Test fun aPrivateKeyAnywhere() {
+        keys(privateJwk, k2).checkChoice(noKey)
+        keys(k2, privateJwk).checkChoice(noKey)
+        keys(k2, privateJwk.with("use", "sig").with("alg", "ES256")).checkChoice(noKey)
+        keys(k2, k1.with("use", "sig").with("alg", "ES256")).checkChoice(Chosen(k2, "A256GCM"))
+    }
 
     // M28 ends the search at the first parse failure.
     @Test fun offCurveBeforeValid() = keys(offCurve, k2).checkChoice(Chosen(k2, "A256GCM"))
@@ -229,11 +188,24 @@ class ResponseKeyTest {
     @Test fun paddedCoordinate() {
         for (name in listOf("x", "y")) {
             val padded = k1.with(name, k1.getValue(name).jsonPrimitive.content + "=")
-            keys(padded).checkChoice(noKey, Chosen(padded, "A256GCM"))
+            keys(padded).checkChoice(noKey)
+            keys(padded, k2).checkChoice(Chosen(k2, "A256GCM"))
         }
     }
 
-    // M45 stops at the first key on a curve this platform does not support.
+    // M47 admits a coordinate that is not 32 bytes long (RFC 7518 section 6.2.1.2). The point is the first
+    // multiple of the base point whose x starts with a zero byte.
+    @Test fun coordinateLength() {
+        val base = ECNamedCurveTable.getParameterSpec("P-256").g
+        val point = generateSequence(base) { it.add(base) }.map { it.normalize() }.first { it.affineXCoord.encoded[0] == 0.toByte() }
+        val x = point.affineXCoord.encoded
+        val whole = k1.with("x", x.toBase64Url()).with("y", point.affineYCoord.encoded.toBase64Url())
+        keys(whole).checkChoice(Chosen(whole, "A256GCM"))
+        keys(whole.with("x", x.drop(1).toByteArray().toBase64Url())).checkChoice(noKey)
+        keys(whole.with("x", (byteArrayOf(0) + x).toBase64Url())).checkChoice(noKey)
+    }
+
+    // M45 stops at the first key on a curve the engine does not use.
     @Test fun unsupportedCurveBeforeValid() {
         val point = ECNamedCurveTable.getParameterSpec("brainpoolP256r1").g.normalize()
         val brainpool = buildJsonObject {
@@ -267,11 +239,10 @@ class ResponseKeyTest {
     @Test fun emptyEnc() = control.with(encField, strings()).checkChoice(badEnc)
 
     // M34 admits A192GCM.
-    @Test fun only192() = control.with(encField, strings("A192GCM")).checkChoice(badEnc, Chosen(k1, "A192GCM"))
+    @Test fun only192() = control.with(encField, strings("A192GCM")).checkChoice(badEnc)
 
-    // M-enc-skip-a192 passes over A192GCM instead of refusing the list. only128 is the twin.
-    @Test fun a192Wins() = control.with(encField, strings("A128GCM", "A192GCM"))
-        .checkChoice(badEnc, Chosen(k1, "A192GCM"))
+    // M-enc-a192 takes A192GCM where it is listed. only192 is the twin.
+    @Test fun a192Beside() = control.with(encField, strings("A192GCM", "A128GCM")).checkChoice(Chosen(k1, "A128GCM"))
 
     // M38 refuses any list that names A192GCM.
     @Test fun a256BeforeA192() = control.with(encField, strings("A192GCM", "A256GCM")).checkChoice(chosen)
@@ -282,7 +253,7 @@ class ResponseKeyTest {
 
     // M40 admits a CBC mode.
     @Test fun onlyCbc() = control.with(encField, strings("A128CBC-HS256", "A256CBC-HS512"))
-        .checkChoice(badEnc, Chosen(k1, "A256CBC-HS512"))
+        .checkChoice(badEnc)
 
     // M35 defaults an unsupported list to A128GCM.
     @Test fun unknownEnc() = control.with(encField, strings("unknown")).checkChoice(badEnc)
@@ -299,14 +270,14 @@ class ResponseKeyTest {
     // M41 drops the bound on keys. Eight is the twin.
     @Test fun nineKeys() {
         keys(*many(8)).checkChoice(Chosen(many(1)[0], "A256GCM"))
-        keys(*many(9)).checkChoice("ek_jwks", Chosen(many(1)[0], "A256GCM"))
+        keys(*many(9)).checkChoice("ek_jwks")
     }
 
     // M42 drops the bound on enc values. Eight is the twin.
     @Test fun nineEncs() {
         val eight = Array(7) { "x$it" } + "A128GCM"
         control.with(encField, strings(*eight)).checkChoice(Chosen(k1, "A128GCM"))
-        control.with(encField, strings("x7", *eight)).checkChoice(badEnc, Chosen(k1, "A128GCM"))
+        control.with(encField, strings("x7", *eight)).checkChoice(badEnc)
     }
 
     // M43 applies HAIP's default under strict-verifier-rules. absentEnc is the twin.

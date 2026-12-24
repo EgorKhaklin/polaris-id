@@ -28,18 +28,34 @@ class Setup(
 )
 
 /** The holder's view of one request, and what stands behind it. */
-class Viewed(val request: VerifiedRequest, val matches: List<Dcql.Match>, val view: JsonObject)
+class Viewed(val request: VerifiedRequest, val matches: List<Dcql.Match>, val consented: Consented) {
+    val view get() = consented.view
+}
 
 /**
  * One run of the wallet: credentials are provisioned, the holder unlocks, and one launch URL ends
- * in a view or a refusal. Each op is a JSON object with exactly the members its row names.
+ * in a view or a refusal. The holder grants or denies the view, or dismisses the refusal, and at
+ * most one answer leaves. Each op is a JSON object with exactly the members its row names.
  */
-class Session(setup: Setup, private val store: Store, transport: Transport, private val emit: (JsonObject) -> Unit) {
+class Session(
+    private val setup: Setup, private val store: Store, private val custody: Custody, transport: Transport,
+    private val emit: (JsonObject) -> Unit,
+) {
     private val gate = RequestGate(setup.anchors, setup.policy, transport, setup.clock, setup.nanoTime)
+    private val responder = Responder(transport)
     private var locked = true
     private var opened = false
 
+    /** The view that waits for the holder, or the refusal that ends this run. */
+    private var shown: Spent.Grant? = null
+    private var stopped: Stopped? = null
+    private var dismissed = false
+    val refusal get() = stopped?.refused
+
     suspend fun handle(op: JsonObject) {
+        if (stopped != null && (dismissed || op["op"].text() != "dismiss")) {
+            throw Refused("unexpected_op", "a refusal can only be dismissed, once")
+        }
         when (val name = op["op"].text()) {
             "provision-begin" -> {
                 Ops.check(op, name, "format", "type")
@@ -61,11 +77,33 @@ class Session(setup: Setup, private val store: Store, transport: Transport, priv
             }
             "open" -> {
                 Ops.check(op, name, "url")
-                val view = open(Ops.text(op, name, "url")).view
-                event("view") {
-                    put("view", view)
-                    put("digest", Consent.digest(view))
+                val consented = try {
+                    open(Ops.text(op, name, "url")).consented
+                } catch (e: Stopped) {
+                    return report(e.refused, e)
                 }
+                event("view") {
+                    put("view", consented.view)
+                    put("digest", consented.digest)
+                }
+            }
+            "grant" -> {
+                Ops.check(op, name, "digest")
+                val spent = waiting().spend(Ops.text(op, name, "digest"))
+                val text = Assembler.envelope(spent, custody)
+                Inspector(spent.consented, setup.clock).check(text)
+                send(text, spent.consented.responseKey, spent.consented.responseUri)
+            }
+            "deny" -> {
+                Ops.check(op, name)
+                val consented = waiting().deny()
+                send(Answer("access_denied", consented.state, consented.responseUri, consented.responseKey))
+            }
+            "dismiss" -> {
+                Ops.check(op, name)
+                val refusal = stopped ?: throw Refused("unexpected_op", "there is no refusal to dismiss")
+                dismissed = true
+                refusal.answer?.let { send(it) }
             }
             else -> throw Refused("unknown_op", "the session has no such op")
         }
@@ -76,13 +114,29 @@ class Session(setup: Setup, private val store: Store, transport: Transport, priv
         if (locked) throw Refused("locked", "the wallet is locked")
         if (opened) throw Refused("unexpected_op", "this session already opened a request")
         opened = true
-        val request = gate.open(url)
-        val matches = try {
-            Dcql.select(request.query, store.read(), request.formats)
-        } catch (e: Refused) {
-            throw gate.atConsent(e, request)
+        try {
+            val request = gate.open(url)
+            val matches = try {
+                Dcql.select(request.query, store.read(), request.formats)
+            } catch (e: Refused) {
+                throw gate.atConsent(e, request)
+            }
+            val viewed = Viewed(request, matches, Consented.of(request, matches))
+            shown = Spent.Grant(viewed.consented, setup.clock, setup.nanoTime)
+            return viewed
+        } catch (e: Stopped) {
+            stopped = e
+            throw e
         }
-        return Viewed(request, matches, Consent.view(request, matches))
+    }
+
+    private fun waiting() = shown ?: throw Refused("unexpected_op", "no view waits for the holder")
+
+    private suspend fun send(answer: Answer) = send(answer.text, answer.responseKey, answer.responseUri)
+
+    /** Sends [text] and hands on where the holder goes next. */
+    private suspend fun send(text: String, key: ResponseKey.Chosen, responseUri: String) {
+        responder.send(text, key, responseUri)?.let { event("redirect") { put("uri", it) } }
     }
 
     /** Reports a refusal. Every refusal ends the session. */
@@ -119,16 +173,15 @@ class Session(setup: Setup, private val store: Store, transport: Transport, priv
                 "stdio" -> StdioTransport(nextOp, emit)
                 else -> return usage()
             }
-            val session = Session(Setup(anchors, policy), Store.create(), transport, emit)
+            val custody = Custody.create()
+            val session = Session(Setup(anchors, policy), Store(custody), custody, transport, emit)
             try {
                 while (true) session.handle(nextOp() ?: break)
-            } catch (e: Stopped) {
-                session.report(e.refused, e)
-                throw e.refused
             } catch (e: Refused) {
                 session.report(e, null)
                 throw e
             }
+            session.refusal?.let { throw it }
             session.event("done") {}
             return 0
         }

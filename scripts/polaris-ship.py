@@ -218,7 +218,7 @@ VERIFICATION = [
      "the Multipaz ML-DSA-65 probe moved (record 027): the header checks, and the probe end to end"),
     (r"^lab/wallet/engine/",
      ["bash -n lab/wallet/engine/run.sh",
-      "lab/wallet/engine/run.sh (the JVM tests, verify_engine.py, test_end_to_end.py and "
+      "lab/wallet/engine/run.sh (the JVM tests, verify_engine.py, test_round_trip.py, test_end_to_end.py and "
       "test_zk_contract.py; Docker, liboqs, a loaded database and POLARIS_ZK_BINARY)"],
      "the wallet engine moved: its JVM tests, the witnesses, the end-to-end test and the zero-knowledge contract test"),
     (r"^lab/interop/oid4vcgo/",

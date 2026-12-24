@@ -34,7 +34,7 @@ class HttpsTransport(
     private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
 ) : Transport {
     override fun fetch(request: HttpRequest) = exchange("fetch", request, Bounds.FETCH_BODY_BYTES)
-    override fun post(request: HttpRequest) = exchange("send", request, Bounds.REPLY_BODY_BYTES)
+    override fun post(request: HttpRequest, plaintextSha256: String) = exchange("send", request, Bounds.REPLY_BODY_BYTES)
 
     /**
      * One limit covers the whole exchange, from the name lookup to the last byte: a socket timeout

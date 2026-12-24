@@ -42,10 +42,30 @@ class ScanTest {
         }
     }
 
-    // Mutant: an import added to Dcql.kt.
+    // Of the library the engine uses codecs, keys, signatures, encryption and storage. It builds and checks
+    // an answer itself. Mutants in Assembler.kt: an import from another package, and a full name without an import.
+    private val packages = "cbor|cose|crypto|mdoc\\.mso|securearea(\\.software)?|storage(\\.ephemeral)?|util"
+    private val otherPackages = Regex("org\\.multipaz\\.(?!($packages)\\.([A-Z]|\\w+\\s*$))")
+
     @Test
-    fun oneFileUsesTheLibrarysProtocolCode() =
-        assertEquals(emptyList(), mainLines(Regex("org\\.multipaz\\.(openid|presentment)"), "vp/MultipazBridge.kt"))
+    fun theLibrarysPackagesAreAClosedList() {
+        assertEquals(emptyList(), mainLines(otherPackages, ""))
+        val named = listOf("import org.multipaz.cbor.Cbor", "import org.multipaz.cbor.buildCborMap", "org.multipaz.mdoc.mso.X(1)")
+        assertEquals(emptyList(), named.filter(otherPackages::containsMatchIn))
+        val others = listOf(
+            "import org.multipaz.mdoc.response.DeviceResponse", "import org.multipaz.sdjwt.SdJwt", "import org.multipaz.*",
+            "import org.multipaz.cbor.other.Name", "org.multipaz.openid.vp.Response(1)", "org.multipaz.presentment.f()",
+        )
+        assertEquals(emptyList(), others.filterNot(otherPackages::containsMatchIn))
+    }
+
+    // Mutants in Provision.kt: a SecureArea, and a SoftwareSecureArea.
+    @Test
+    fun twoFilesHoldKeys() {
+        val holders = File(property("engine.project"), "src/main/kotlin/engine").walkTopDown()
+            .filter { it.name.endsWith(".kt") && Regex("SecureArea\\b").containsMatchIn(it.readText()) }.map { it.name }
+        assertEquals(setOf("Dispatcher.kt", "Custody.kt"), holders.toSet())
+    }
 
     private val writes = Regex(
         "\\b(File(Writer|OutputStream)|RandomAccessFile|FileChannel|PrintWriter|createTemp\\w*|Files\\.\\w+|" +

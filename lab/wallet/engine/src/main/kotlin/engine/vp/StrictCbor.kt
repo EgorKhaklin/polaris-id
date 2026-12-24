@@ -19,16 +19,40 @@ object StrictCbor {
         return item
     }
 
+    /** What stands directly inside the array or map in [bytes], each as written. A map gives a name, then its value. */
+    fun inside(bytes: ByteArray): List<ByteArray> {
+        parse(bytes)
+        return Validity(bytes).inside()
+    }
+
     /** Walks the bytes of one item that has been decoded, so every length is known to fit. */
     private class Validity(private val bytes: ByteArray) {
         private var at = 0
 
-        fun item() {
-            val first = bytes[at++].toInt() and 0xff
-            val short = first and 0x1f
+        private inner class Head {
+            private val first = bytes[at++].toInt() and 0xff
+            private val short = first and 0x1f
+            val major = first shr 5
             val open = short == 31
             val number = if (short < 24 || open) short.toLong() else following(1 shl (short - 24))
-            when (first shr 5) {
+        }
+
+        fun inside(): List<ByteArray> {
+            val head = Head()
+            require(head.major == 4 || head.major == 5)
+            val items = mutableListOf<ByteArray>()
+            each(head.open, if (head.major == 5) head.number * 2 else head.number) {
+                val from = at
+                item()
+                items += bytes.copyOfRange(from, at)
+            }
+            return items
+        }
+
+        fun item() {
+            val head = Head()
+            val (open, number) = head.open to head.number
+            when (head.major) {
                 2 -> if (open) each(open, number) { item() } else at += number.toInt()
                 3 -> if (open) each(open, number) { item() } else text(number.toInt())
                 4 -> each(open, number) { item() }

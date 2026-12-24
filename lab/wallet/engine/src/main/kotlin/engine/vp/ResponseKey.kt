@@ -6,11 +6,9 @@ import engine.Refused
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPublicKey
-import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
 import org.multipaz.util.toBase64Url
+import java.util.Base64
 
 object ResponseKey {
     /** The verifier's encryption key and the content encryption the response is sealed under. */
@@ -26,75 +24,55 @@ object ResponseKey {
 
         val kids = mutableSetOf<String>()
         for (key in keys) {
-            val kid = key["kid"]?.stringValue()
+            val kid = key["kid"].text()
             if (kid.isNullOrBlank() || !kids.add(kid)) {
                 throw Refused("ek_kid", "a key in client_metadata.jwks has no kid of its own")
             }
         }
 
-        // Apply the profile only after selection. Skipping an ineligible winner here
-        // would let Multipaz encrypt to a different key from the one we approved.
-        val jwk = selectKey(keys)
-        if (jwk == null || jwk["kty"] != JsonPrimitive("EC") || jwk["crv"] != JsonPrimitive("P-256") || "d" in jwk ||
-            !isCanonical(jwk)
-        ) {
-            throw Refused("ek_no_key", "client_metadata.jwks offers no public ECDH-ES key on P-256 to encrypt to")
-        }
+        // A verifier that publishes one private key gives no reason to trust the others.
+        if (keys.any { "d" in it }) throw Refused("ek_no_key", "client_metadata.jwks has a private key in it")
+        // Other keys are passed over, as RFC 7517 section 5 asks. A key that says it is for encryption goes first.
+        val eligible = keys.filter(::isEligible)
+        val jwk = eligible.firstOrNull { "use" in it } ?: eligible.firstOrNull()
+            ?: throw Refused("ek_no_key", "client_metadata.jwks offers no public ECDH-ES key on P-256 to encrypt to")
         val enc = selectEnc(clientMetadata["encrypted_response_enc_values_supported"], policy)
             ?: throw Refused("ek_enc", "encrypted_response_enc_values_supported leads to neither A256GCM nor A128GCM")
         return Chosen(jwk, enc)
     }
 
-    // OpenID4VPClientMetadata.selectEncryptionKey in Multipaz 0.103.0.
-    private fun selectKey(keys: List<JsonObject>): JsonObject? {
-        val supported = Crypto.supportedCurves
-        for (use in listOf(JsonPrimitive("enc"), null)) {
-            for (jwk in keys) {
-                if (jwk["use"] != use) continue
-                val operations = jwk["key_ops"]
-                if (operations != null) {
-                    val ops = operations.strings() ?: continue
-                    if ("deriveKey" !in ops && "deriveBits" !in ops) continue
-                }
-                if (jwk["alg"] != JsonPrimitive("ECDH-ES")) continue
-                val type = jwk["kty"]?.stringValue()
-                if (type != "EC" && type != "OKP") continue
-                val curve = try {
-                    // fromJwk also validates the EC point on the declared curve.
-                    EcPublicKey.fromJwk(jwk).curve
-                } catch (_: IllegalArgumentException) {
-                    continue
-                }
-                if (curve.supportsKeyAgreement && curve in supported) return jwk
-            }
-        }
-        return null
+    /** HAIP 1.0 section 5 names ECDH-ES on P-256; RFC 7517 sections 4.2 and 4.3 say what use and key_ops admit. */
+    private fun isEligible(jwk: JsonObject): Boolean {
+        val operations = if ("key_ops" in jwk) jwk.getValue("key_ops").strings().orEmpty() else listOf("deriveKey")
+        return jwk["kty"].text() == "EC" && jwk["crv"].text() == "P-256" && jwk["alg"].text() == "ECDH-ES" &&
+            ("use" !in jwk || jwk["use"].text() == "enc") && operations.any { it == "deriveKey" || it == "deriveBits" } && isPoint(jwk)
     }
 
     /**
-     * Whether x and y are written as RFC 7518 section 6.2.1.2 has them, without padding. The
-     * mdoc handover hashes these strings, so another spelling of the same key is another transcript.
+     * Whether x and y are a point of the curve, each in the one spelling of RFC 7518 section
+     * 6.2.1.2. The mdoc handover hashes these strings, so another spelling is another transcript.
      */
-    private fun isCanonical(jwk: JsonObject): Boolean {
-        val key = EcPublicKey.fromJwk(jwk) as EcPublicKeyDoubleCoordinate
-        return jwk["x"].text() == key.x.toBase64Url() && jwk["y"].text() == key.y.toBase64Url()
+    private fun isPoint(jwk: JsonObject): Boolean = try {
+        val wellFormed = listOf("x", "y").all { name ->
+            val value = jwk[name].text().orEmpty()
+            Base64.getUrlDecoder().decode(value).let { it.size == 32 && it.toBase64Url() == value }
+        }
+        // The library reads a key only if its point is on the curve.
+        if (wellFormed) EcPublicKey.fromJwk(jwk)
+        wellFormed
+    } catch (_: IllegalArgumentException) {
+        false
     }
-
-    // Multipaz 0.103.0 encrypts under the first of these the verifier lists (JsonWebEncryption.kt,
-    // OpenID4VPClientMetadata.kt). The profile judges that choice and never passes over it.
-    private val encPreference =
-        listOf("A256GCM", "A192GCM", "A128GCM", "A256CBC-HS512", "A192CBC-HS384", "A128CBC-HS256")
 
     private fun selectEnc(value: JsonElement?, policy: Policy): String? {
         if (value == null) return if (policy.strictVerifierRules) null else "A128GCM"
         val enc = value.strings() ?: return null
         if (enc.size > Bounds.ENC_VALUES || enc.any { it.isBlank() }) return null
-        return encPreference.firstOrNull { it in enc }?.takeIf { it == "A256GCM" || it == "A128GCM" }
+        // HAIP 1.0 section 5: a wallet that supports both should use A256GCM.
+        return listOf("A256GCM", "A128GCM").firstOrNull { it in enc }
     }
 
-    private fun JsonElement.stringValue() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
-
     private fun JsonElement.strings(): List<String>? {
-        return (this as? JsonArray)?.map { it.stringValue() ?: return null }
+        return (this as? JsonArray)?.map { it.text() ?: return null }
     }
 }
