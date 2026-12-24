@@ -191,12 +191,13 @@ The five stages of an identity:
    `CryptographicAlgorithm` is bound and a signature row is written.
    A `TokenLifecycleEvent` row is written (C1).
 
-3. **Verification**: a relying party submits a verification request.
-   The disclosure level is one of `ZERO_KNOWLEDGE`, `SELECTIVE`, or
+3. **Verification**: an operator records a verification for a requesting
+   agency. The disclosure level is one of `ZERO_KNOWLEDGE`, `SELECTIVE`, or
    `FULL`. Server-side enforcement (C6) sets `token_id` to NULL on
    ZERO_KNOWLEDGE events and the CHECK constraint refuses anything
    else (C2). A `VerificationEvent` row is written (C1) with the
-   stated purpose of the request.
+   stated purpose of the request. A relying party's check through the
+   API, or offline, writes no such row.
 
 4. **Revocation** (`uc8_revoke_token`): the token transitions from
    `ACTIVE` to `REVOKED`. Issuer-discretion bounds apply: an agency

@@ -3972,6 +3972,7 @@ class TestRetentionEngine(_CheckBase):
             (token["token_id"], ctx["context_id"], ctx["requesting_agency_id"]))
 
         # The civic record is held for five years; verification for two.
+        self.cur.execute("CALL uc_apply_retention_template('MINIMIZED', NULL, %s)", (admin["user_id"],))
         self.cur.execute(
             "CALL uc_archive_purge(%s::timestamptz, %s, %s, %s, NULL, %s::timestamptz[], NULL)",
             ("2021-01-01T00:00:00+00", "file:///tmp/pyclass.tar.gz", "d" * 64,
@@ -4180,7 +4181,12 @@ APPEND_ONLY_FIXTURES = {
     'individualerasureevent': ('erasure_id',
         "INSERT INTO IndividualErasureEvent (individual_id, pseudonym_assigned, erased_by_user_id, "
         "reason) VALUES (1, 'PSEUDO-APPEND-ONLY-TEST', 1, 'append-only fixture') RETURNING erasure_id"),
-    'lifecyclearchivecheckpoint': ('checkpoint_id', None),
+    # Written in production only by uc_archive_purge; the fixture is the owner. A fresh load holds no
+    # purge on record, so the row is made here.
+    'lifecyclearchivecheckpoint': ('checkpoint_id',
+        "INSERT INTO LifecycleArchiveCheckpoint (cutoff_timestamp, archive_uri, archive_sha256, "
+        "actor_user_id) VALUES (now() - interval '1 day', 'file:///tmp/append-only-fixture.tar.gz', "
+        f"{_HEX64}, 1) RETURNING checkpoint_id"),
     # The referee must be proofed (trg_vouching_rules derives the level from the record), and
     # in its own statement: a CTE's insert is not visible to the trigger's read of the same one.
     'refereevouching': ('vouching_id',

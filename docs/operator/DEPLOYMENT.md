@@ -330,13 +330,15 @@ docker exec polaris-app curl -fsS http://localhost:8000/api/health | jq .status 
 ```
 
 From a development checkout (the suites need the `polaris_test` development
-database, and `08_tests.sql` rewrites sample rows; never point them at a
-production database):
+database, and the load drops its tables and makes them again; never point it at
+a production database):
 
 ```bash
-psql -d polaris_test -f polaris_sql/08_tests.sql                # SQL self-tests: 91/91 (v9.236)
-cd polaris_web && python3 -m pytest test_app.py -q              # Web: 467 passed, 12 skipped (v9.236)
-cd polaris_cli && python3 -m pytest test_cli.py -q              # CLI: 79 passed (v9.236)
+export POLARIS_DB_HOST=localhost POLARIS_DB_NAME=polaris_test POLARIS_DB_USER=postgres   # the role that owns polaris_test
+(cd polaris_sql && psql -h "$POLARIS_DB_HOST" -U "$POLARIS_DB_USER" -d polaris_test -f 00_load_all.sql) | grep 'Total: [0-9]'   # 91 tests, 91 passed, 0 failed (2026-12-23)
+./scripts/polaris-migrate.sh --up                               # the suites need the migrations
+(cd polaris_web && python3 -m pytest test_app.py -q)            # Web: 467 passed, 12 skipped (v9.236)
+(cd polaris_cli && python3 -m pytest test_cli.py -q)            # CLI: 79 passed (v9.236)
 python3 -m polaris_checks.run                                   # C1-C10 invariant layer, must end "0 fail"
 ```
 

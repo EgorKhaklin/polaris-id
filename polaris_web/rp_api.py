@@ -179,7 +179,7 @@ def api_v1_verify():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex (the presented pack) are required'), 400
-    # Per-RP rate limit (the coarse velocity bound; no per-verification record).
+    # Per-RP rate limit (the coarse velocity bound; no who-verified-whom record).
     rp_id = payload.get('rp')
     limit_row = query("SELECT rate_limit_per_min FROM RelyingParty WHERE rp_id = %s AND enabled = TRUE",
                       (rp_id,), fetch='one', primary=True)
@@ -466,8 +466,8 @@ def api_v1_epoch_leaves(epoch_id):
 
     Public by construction: the set IS the anonymity set, and a set only its issuer holds is
     not an anonymity set at all. Each entry is an opaque SHA3-256 that only the holder of the
-    matching credential can recognise as their own. Every requester receives identical bytes,
-    so fetching reveals nothing about which member is asking, and nothing is recorded about
+    matching credential can recognize as their own. Every requester receives identical bytes,
+    so fetching reveals nothing about which member is asking. The database keeps no record of
     who asked."""
     epoch = query("""
         SELECT e.epoch_id, e.merkle_root, e.committed_count, e.valid_until
@@ -793,8 +793,8 @@ def api_v1_status_assertion():
     + binding + freshness + status (authorization), with no issuer contact, so the
     issuer never learns the verification happened. Possession-authenticated (present
     the genuine credential signature, as /verify does); no bearer, so a holder can
-    refresh its own status without being a registered relying party. No personal data,
-    no who-fetched record."""
+    refresh its own status without being a registered relying party. No personal data;
+    a served request leaves no row in the database."""
     body = _json_object()
     token_value = body.get('token_value')
     presented_sig_hex = body.get('signature_hex')
@@ -870,9 +870,9 @@ def api_v1_mdoc():
     signature is pure ML-DSA over the COSE Sig_structure itself, as RFC 9964 defines -49 (and
     -50 for ML-DSA-87), so a verifier that implements RFC 9964 can check it with the issuer's key.
 
-    Read-only and derived: no new trust semantics, no new mutation path, no record of who
-    asked. Possession-authenticated exactly like the status assertion, so a holder renders
-    their own credential without being a registered relying party.
+    Read-only and derived: no new trust semantics and no new mutation path; a served request
+    leaves no row in the database. Possession-authenticated exactly like the status assertion,
+    so a holder renders their own credential without being a registered relying party.
 
     The document carries the ID token's claim vocabulary and nothing else. It never carries
     `token_value`: that is the correlation handle the presentation layer bounds (P9.4), and an
@@ -992,7 +992,7 @@ def api_v1_verifiable_credential():
     permits and which is more honest than minting a stable one.
 
     Read-only and derived: possession-authenticated like the status assertion, no new mutation
-    path, no record of who asked.
+    path; a served request leaves no row in the database.
     """
     body = _json_object()
     token_value = body.get('token_value')
@@ -1317,7 +1317,8 @@ def _revocation_feed_body(ag, now):
     """Build and sign one agency's revocation feed (P3.2b). Shared by the /revocation-feed
     endpoint and the status-bundle mirror; `now` is passed in so a bundle can stamp every
     member at one instant. A CRL of revoked leaves (SHA3-256(token_value)), NOT the active
-    population -- a leaf is derivable only by a holder. Signed with the agency's own key."""
+    population: a leaf is computed from the credential's token_value, which the feed does not
+    carry. Signed with the agency's own key."""
     from datetime import timedelta
     rows = query("""
         SELECT it.token_value
@@ -1360,8 +1361,8 @@ def api_v1_revocation_feed(agency_id):
     non-revocation against it OFFLINE, with no issuer contact (verify_revocation_feed /
     is_revoked); because RevocationList is append-only the feed is monotone, so a consumer
     that caches it detects a rollback. It is a CRL of revoked leaves, NOT the active
-    population -- a leaf is derivable only by a holder of the credential. Signed with the
-    agency's own key, short-lived."""
+    population: a leaf is computed from the credential's token_value, which the feed does not
+    carry. Signed with the agency's own key, short-lived."""
     ag = query("SELECT agency_id, name, signing_public_key_hex FROM Agency WHERE agency_id = %s",
                (agency_id,), fetch='one', primary=True)
     if not ag:
@@ -2307,10 +2308,11 @@ def api_v1_sign_holder(agency_id):
 # proof for step-up; the instance hands back a short-lived, stateless, signed authorization
 # code. The relying party exchanges the code -- authenticated by its client credentials and
 # bound by PKCE to the holder's session -- for a polaris-id-token/1 signed by the ISSUING
-# AGENCY's ML-DSA-65 key. The vocation's guards stay: the subject is the credential hash (the
-# same commitment every other artifact uses; correlatable across relying parties BY DESIGN, a
-# documented permanent property), no claim beyond the context's disclosure vocabulary, no
-# server-side record of who authenticated where (the only write is the consumed code's hash),
+# AGENCY's ML-DSA-65 key. The vocation's guards stay: the subject is
+# SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id), stable for one credential
+# at one relying party and a different value at another; it is not a person identifier. There is
+# no claim beyond the context's disclosure vocabulary, no server-side record of who
+# authenticated where (the only write is the consumed code's hash),
 # and a duress presentation is served identically. Identity never becomes a login RECORD.
 _ID_TOKEN_FORMAT = 'polaris-id-token/1'
 _ID_TOKEN_TTL = 300

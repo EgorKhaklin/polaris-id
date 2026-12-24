@@ -97,6 +97,11 @@ def main() -> int:
         return 1
 
     print("Polaris ZK mutation drill: does either witness notice being switched off?\n")
+    # A suite that is red anyway "notices" every mutation, so each has to pass first (2026-12-24).
+    for suite in dict.fromkeys(m[3] for m in MUTATIONS):
+        if suite():
+            print(f"FAIL: {suite.__name__.strip('_')} is red before anything is mutated.", file=sys.stderr)
+            return 1
     survivors = []
     with tempfile.TemporaryDirectory() as backup_dir:
         backups = {}

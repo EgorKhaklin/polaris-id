@@ -15,7 +15,7 @@ below and the deployment-scale work in [ROADMAP.md](../ROADMAP.md). Operating it
 - `polaris-oid4vp 1.0.0rc7` is OpenID Certified by Egor Khaklin to the OpenID4VP 1.0 + HAIP 1.0 Verifier profile (2026-09-24): a self-certification, not an endorsement or an independent verification.
 - The protocol layer (registry, trust list, exchange gateway and receipts, timestamp authority, document signing, auth broker, wallet presentations, algorithm versioning) passes the repository's conformance suite in both SDKs and is frozen at version 1.
 - The physical layer is a specification, an emulator and published vectors.
-- Enrollment records the evidence it rested on and derives the assurance level from it; document authenticity is the operator's attestation.
+- The proofing library (`polaris_web/proofing.py`) records the evidence behind an enrollment and derives the assurance level from it; the authority's own enrollment process calls it as the schema owner, and document authenticity is the operator's attestation.
 
 ### Cryptography
 

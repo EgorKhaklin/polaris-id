@@ -342,12 +342,12 @@ The auth broker's ID token (P8.4): the issuing agency's signed statement that a 
 credential it issued authenticated, by possession, to a named relying party.
 Signed fields: format, iss, sub, aud, nonce, context_id, disclosure_level, acr, enrollment, auth_time, iat, exp, algorithm
 
-`sub` is the SHA3-256 of the credential's token value -- the same commitment every other
-artifact uses; it is stable per credential and therefore correlatable across relying parties,
-a documented permanent property of Polaris, and it is never a person identifier. `aud` is the
-relying party's client id; `nonce` is the value the relying party's login started with; `acr`
-is `polaris:possession` or `polaris:possession+zk` (a ZK membership proof was verified and its
-nonce consumed at authorization); `enrollment` is the holder's current enrollment status;
+`sub` is `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`: stable for
+one credential at one relying party, and a different value at another. It is not a person
+identifier. `aud` is the relying party's client id; `nonce` is the value the relying party's
+login started with; `acr` is `polaris:possession` or `polaris:possession+zk` (a ZK membership
+proof was verified and its nonce consumed at authorization); `enrollment` is the holder's
+current enrollment status;
 `auth_time` the instant of the possession proof; `iat`/`exp` the token's validity window. A
 relying party MUST confirm the signature, MUST require `aud` to equal its own client id and
 `nonce` to equal the one it issued, MUST require `iat <= now < exp`, and decides issuer trust

@@ -17,10 +17,9 @@ rested on, so an assurance level can be asserted from evidence.
 
 `EnrollmentProofing` is one proofing event; `EnrollmentEvidence` is what it rested on. They are
 append-only by the same trigger guard as the audit of record (`reject_audit_modification`),
-though they are not among the fourteen canonical instances the design record names and
-`check_aor_append_only_triggers` pins; the guarantee holds because an
-assurance level rests on the evidence recorded beside it and a record of that evidence which
-can be edited afterwards is not evidence.
+and both are among the instances [audit-of-record.md](audit-of-record.md) names and
+`check_aor_append_only_triggers` pins. An assurance level rests on the evidence recorded
+beside it, and a record of that evidence which can be edited afterwards is not evidence.
 
 ## 2. The level is derived, never asserted
 
@@ -33,7 +32,7 @@ evidence actually recorded and returns the level that evidence supports.
 | **IAL2** | One SUPERIOR piece, **or** two STRONG, **or** one STRONG and two FAIR. |
 | **IAL3** | Two SUPERIOR, **or** one SUPERIOR and one STRONG, **or** two STRONG and one FAIR; **and** an in-person or supervised-remote session; **and** a live biometric. |
 
-These are the combinations from the published NIST SP 800-63A evidence table. They are a
+These are the evidence combinations of NIST SP 800-63A, revision 3. They are a
 reading of a public standard rather than an authority's policy: an authority may require more,
 never less, and the control-by-control mapping is P6.2.
 

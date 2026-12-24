@@ -9,12 +9,15 @@ route that does not exist.
 
 Polaris exposes two surfaces: the HTML routes (the server-rendered
 operator UI, listed in [ARCHITECTURE-OVERVIEW.md §XII](../ARCHITECTURE-OVERVIEW.md))
-and the JSON API under `/api/`. Every `/api/*` endpoint requires the
-session cookie established by `POST /login` except the health probes
-(`/api/health`, `/api/health/live`, `/api/health/ready`) and the two
-metrics surfaces (`/api/metrics`, `/metrics`), which are meant for
-probes and scrapers on an operator-internal network. The shipped TLS
-edges (the Caddyfile and the Helm chart's) answer all five with 404
+and the JSON API under `/api/`. The relying-party, holder and federation
+routes are under `/api/v1/`, and each one's section names its own
+authentication. Every other `/api/*` endpoint requires the session
+cookie established by `POST /login` except the launcher's two routes
+(`/api/heartbeat`, `/api/quit`), the health probes (`/api/health`,
+`/api/health/live`, `/api/health/ready`) and the two metrics surfaces
+(`/api/metrics`, `/metrics`). The probes and the metrics surfaces are
+for an operator-internal network. The shipped TLS edges (the Caddyfile
+and the Helm chart's) answer these five with 404
 unless the client address is in `POLARIS_METRICS_ALLOW`
 (`edge.metricsAllow` in Helm), which unset names no client; the probes
 and scrapers reach the app's own address. No health answer names the
@@ -580,9 +583,9 @@ credential's signatures in force returns the same uniform `{ "authentic": false,
 "reason": "not a verifiable presentation" }`, so a relying party cannot walk token
 ids or values to survey the population. `signature_hex` is hex digits and nothing else, as
 the published verifiers read it: the genuine signature with whitespace in it gets the same
-reject. `token_id` (a sequential serial) is never accepted here for exactly that reason. Per-relying-party rate limited; no
-per-verification record is kept (a who-verified-whom log would be a surveillance
-store).
+reject. `token_id` (a sequential serial) is never accepted here for exactly that reason.
+Per-relying-party rate limited; no who-verified-whom record is kept (such a log would be a
+surveillance store).
 
 ### `GET /api/v1/epoch/<epoch_id>/leaves`
 
@@ -591,9 +594,9 @@ holder prove membership on their OWN device: the set is the anonymity set, and a
 issuer holds is not one.
 
 Public and unauthenticated by design. A set a holder had to authenticate to fetch would tell
-the issuer who was about to prove; every requester receives identical bytes, each entry is an
-opaque SHA3-256 that only the holder of the matching credential can recognise, and nothing is
-recorded about who asked.
+the issuer who was about to prove; every requester receives identical bytes, and each entry is an
+opaque SHA3-256 that only the holder of the matching credential can recognize. The database keeps
+no record of who asked.
 
 `all_leaves_hex` rides outside the signed statement, committed to by `leaves_root_hex`
 (SHA3-256 over the sorted set), so any verifier checks the set without the proving library.
@@ -657,9 +660,9 @@ limited, `no-store`. See [../design/vc-format.md](../design/vc-format.md).
 ### `POST /api/v1/mdoc`
 
 Renders this credential in the ISO/IEC 18013-5 mdoc structure (P3.7). Read-only and derived:
-no new trust semantics, no new mutation path, no record of who asked. Possession-authenticated
-exactly like the status assertion, so a holder renders their own credential without being a
-registered relying party.
+no new trust semantics and no new mutation path. A served request leaves no row in the database.
+Possession-authenticated exactly like the status assertion, so a holder renders their own
+credential without being a registered relying party.
 
 **A format bridge, not a trust bridge.** A reader that speaks 18013-5 parses the document and
 verifies every disclosed element's digest against the signed Mobile Security Object, which is
@@ -699,7 +702,8 @@ credential (`token_value` + `signature_hex`, the same possession proof as
 `/verify`, and the same uniform `not_verifiable` on a bad/unknown one) — staples it
 to a presentation, and a relying party verifies it fully offline. No bearer is
 required, so a holder refreshes its own status without being a registered relying
-party; no personal data, and no record of who fetched it.
+party. The assertion carries no personal data, and a served request leaves no row in the
+database.
 
 ```json
 { "token_value": "…", "signature_hex": "…" }
@@ -790,8 +794,8 @@ equivocated. Verified offline with `scripts/polaris-verify.py`
 sorted set of revoked-credential leaves (`SHA3-256(token_value)`) for the credentials it
 issued that are now revoked, plus a commitment over them. Signed with the agency's own
 key over `SHA3-256(canonical)`, short-lived (`POLARIS_REVOCATION_FEED_TTL`, default one
-day). It is a CRL of revoked leaves, **not the active population**: a leaf is derivable
-only by a holder of the credential, and no `token_value` appears. `404` if the agency
+day). It is a CRL of revoked leaves, **not the active population**: a leaf is computed
+from the credential's `token_value`, which the feed does not carry. `404` if the agency
 does not exist or is not federated.
 
 ```jsonc
@@ -920,9 +924,11 @@ the PKCE challenge. Nothing is written to the database or to disk: the rate limi
 unexpired, issued to this client, bound to the verifier (S256), and unused -- its hash is
 consumed in the append-only `AuthCodeConsumed` register, so a replay is `400 invalid_grant`.
 Returns `{id_token, token_type: "polaris-id-token", expires_in}`: a `polaris-id-token/1`
-signed by the holder's issuing agency (`iss, sub = credential hash, aud, nonce, context_id,
-disclosure_level, acr, enrollment, auth_time, iat, exp`). Verified offline with
-`verify_id_token` (audience, nonce, freshness, issuer trust). Specified in
+signed by the holder's issuing agency (`iss, sub, aud, nonce, context_id, disclosure_level,
+acr, enrollment, auth_time, iat, exp`). `sub` is
+`SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`: stable for one credential
+at one relying party, and a different value at another. It is not a person identifier.
+Verified offline with `verify_id_token` (audience, nonce, freshness, issuer trust). Specified in
 [auth-broker.md](../design/auth-broker.md); wire spec section 3.13.
 
 ### `POST /api/v1/sign/<agency_id>`
@@ -1884,10 +1890,9 @@ unless `POLARIS_TRUST_PROXY` is set, in which case the edge's
 
 ## Versioning
 
-There is no `/api/v1/` prefix. The routes are unversioned and serve the
-operator UI; a stable relying-party contract with versioning is roadmap
-phase P3. When it lands, the current unprefixed routes alias to
-`/api/v1/...` for compatibility.
+The relying-party, holder and federation routes are versioned under
+`/api/v1/`. The other `/api/*` routes serve the operator UI, the
+launcher, probes and scrapers, and carry no version.
 
 ---
 

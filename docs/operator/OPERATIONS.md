@@ -1497,20 +1497,19 @@ the app itself is down (see [DR.md](DR.md), section 4.1).
 3. **Check append-only triggers:**
 
    ```sql
-   SELECT DISTINCT trigger_name, event_object_table
-   FROM information_schema.triggers
-   WHERE trigger_name LIKE '%append_only%'
-   ORDER BY trigger_name;
+   SELECT t.tgname AS trigger_name, c.relname AS table_name,
+          CASE WHEN t.tgenabled IN ('O', 'A') THEN 'on' ELSE 'OFF' END AS state
+   FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+   WHERE NOT t.tgisinternal
+     AND (t.tgname LIKE '%\_append\_only' OR t.tgname LIKE '%\_immutable')
+   ORDER BY trigger_name, table_name;
    ```
 
-   Expected: 11 distinct `trg_*_append_only` triggers (`DISTINCT` matters:
-   each is `BEFORE UPDATE OR DELETE`, and `information_schema.triggers` emits
-   one row per event): lifecycle, verification, enrollment event, erasure,
-   anchor batch, checkpoint, epoch leaf, duress event, auth audit (from
-   `polaris_sql/06_triggers.sql`), schema version (from
-   `polaris_sql/00_migrations_table.sql`), and audit access (from
-   `polaris_sql/migrations/2026-05-15-003-audit-access-log.up.sql`). All
-   should match those committed files.
+   Expected: every trigger named in the instances table of
+   [audit-of-record.md](../design/audit-of-record.md), on the table that row
+   names, with `state` `on` in every row. The partitions of an event table
+   repeat their parent's trigger under the same name. A trigger that is
+   missing or `OFF` means that table is not guarded.
 
 4. **Check audit-table row counts:**
 

@@ -22,8 +22,8 @@ info:
 
     **Not a login product.** A relying party authenticates *as itself* with an OAuth2
     client-credential; no endpoint returns a person's attributes, the verdict is authenticity
-    plus authorization (never identity), and no per-verification record is kept (a
-    who-verified-whom log would be a surveillance store).
+    plus authorization (never identity), and no who-verified-whom record is kept (such a log
+    would be a surveillance store).
 
     **Two ways to check.** Authenticity can be checked offline against published keys with the
     packaged `polaris-verify` and no network; this API is the online counterpart and the online
@@ -123,7 +123,7 @@ paths:
         stored one returns the same uniform reject (`authentic: false`, `decision: reject`,
         `reason: "not a verifiable presentation"`), so a caller cannot walk ids or values to
         survey the population. `signature_hex` is hex digits only. The sequential `token_id` is
-        never accepted here. Rate limited per relying party; no per-verification record is kept.
+        never accepted here. Rate limited per relying party; no who-verified-whom record is kept.
       security:
         - bearerVerify: [verify]
       requestBody:
@@ -150,8 +150,8 @@ paths:
         Possession-authenticated (no bearer): present the genuine credential, exactly as `/verify`
         does, and receive a signed assertion a holder staples to a presentation so a relying party
         can check authorization fully offline. Same uniform reject on a bad or unknown credential.
-        No record of who fetched it. Because offline verification touches no issuer, the issuer
-        never learns a verification happened.
+        A served request leaves no row in the database. Because offline verification touches no
+        issuer, the issuer never learns a verification happened.
       requestBody:
         required: true
         content:
@@ -290,8 +290,8 @@ paths:
       description: |
         Public and unauthenticated by design: a set a holder had to authenticate to fetch would
         tell the issuer who was about to prove. Every requester receives identical bytes; each
-        entry is an opaque SHA3-256 only the matching holder recognises; nothing is recorded about
-        who asked. `all_leaves_hex` rides outside the signed statement, committed to by
+        entry is an opaque SHA3-256 only the matching holder recognizes. The database keeps no
+        record of who asked. `all_leaves_hex` rides outside the signed statement, committed to by
         `leaves_root_hex`. Bounded at ten thousand members (C8).
       parameters:
         - $ref: "#/components/parameters/EpochId"
@@ -346,8 +346,8 @@ paths:
       summary: An authority's signed set of revoked-credential leaves (a CRL of leaves).
       description: |
         Public; no auth. The sorted set of `SHA3-256(token_value)` for the authority's revoked
-        credentials, plus a commitment. Not the active population: a leaf is derivable only by a
-        holder of the credential, and no `token_value` appears. Append-only, so the feed is
+        credentials, plus a commitment. Not the active population: a leaf is computed from the
+        credential's `token_value`, which the feed does not carry. Append-only, so the feed is
         monotone and a rollback is detectable. Short-lived.
       parameters:
         - $ref: "#/components/parameters/AgencyId"
