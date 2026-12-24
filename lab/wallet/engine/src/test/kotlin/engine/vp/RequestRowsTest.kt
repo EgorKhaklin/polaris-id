@@ -75,7 +75,8 @@ class RequestRowsTest {
             stopped.answer?.let {
                 assertEquals(exchange.claims.at("response_uri"), json(it.responseUri))
                 // M-answer-state-off, M-answer-state-malformed.
-                assertEquals(if (code == "ns_state") null else exchange.claims["state"].text(), it.state, "the error's state")
+                val state = exchange.claims["state"].text()?.takeIf { state -> code != "ns_state" && state.length <= 1024 }
+                assertEquals(state, it.state, "the error's state")
                 assertContentEquals(Thumbprint.ecP256(ecJwk(Pki.encryption)), Thumbprint.ecP256(it.responseKey.jwk))
             }
             // M-value-in-message: standard error and the refused event say what was wrong, never what was sent.
@@ -165,6 +166,11 @@ class RequestRowsTest {
     ) {
         rows += Row(id, twin, on, template, change, code, Stage.STORE_READ, answer, true, host) {}
     }
+
+    /** The same, where a clause calls the request itself wrong: RFC 6749's word leaves (OpenID4VP 1.0 section 8.5). */
+    private fun malformed(
+        id: String, code: String, twin: String = "c", on: List<W> = both, change: Exchange.(W) -> Unit,
+    ) = refused(id, code, "invalid_request", twin, on, change = change)
 
     /** Refused once the store was read. */
     private fun unmet(
@@ -348,7 +354,7 @@ class RequestRowsTest {
         refused("ru-not-absolute", "ru_not_absolute", answer = null, host = null) { set("response_uri", "/post") }
         refused("ru-loopback", "ru_address", answer = null, host = null) { set("response_uri", "https://127.0.0.1/post") }
         // M-host-rule-ignored, M-host-rule-default-on.
-        refused("ru-host-not-in-leaf", "ru_host", twin = "av-response-host-other", host = "other.test.example") {
+        refused("ru-host-not-in-leaf", "ru_host", answer = null, twin = "av-response-host-other", host = "other.test.example") {
             set("response_uri", "https://other.test.example/post")
             policy = Policy(responseHostRule = true)
         }
@@ -363,13 +369,15 @@ class RequestRowsTest {
         )) refused("rm-$name", "rm_response_mode", answer = null) { set("response_mode", mode) }
         refused("rm-missing", "rm_response_mode", answer = null) { remove("response_mode") }
         // M-nonce-off, M-nonce-charset, M-nonce-bound.
-        refused("ns-nonce-missing", "ns_nonce") { remove("nonce") }
-        for ((name, nonce) in listOf("empty" to "", "not-string" to 42, "charset" to "a b+c", "oversize" to "a".repeat(1025))) {
-            refused("ns-nonce-$name", "ns_nonce") { set("nonce", nonce) }
+        malformed("ns-nonce-missing", "ns_nonce") { remove("nonce") }
+        for ((name, nonce) in listOf("empty" to "", "not-string" to 42, "charset" to "a b+c", "charset-oversize" to " ".repeat(1025))) {
+            malformed("ns-nonce-$name", "ns_nonce") { set("nonce", nonce) }
         }
+        // M-bound-word: no clause has our limit, so its refusal has no clause's word.
+        refused("ns-nonce-oversize", "ns_bound", twin = "av-opaque-at-bound") { set("nonce", "a".repeat(1025)) }
         // M-state-charset, M-state-bound.
-        refused("ns-state-charset", "ns_state") { set("state", "a b\"c") }
-        refused("ns-state-oversize", "ns_state", twin = "av-opaque-at-bound") { set("state", "a".repeat(1025)) }
+        malformed("ns-state-charset", "ns_state") { set("state", "a b\"c") }
+        refused("ns-state-oversize", "ns_bound", twin = "av-opaque-at-bound") { set("state", "a".repeat(1025)) }
         shows("av-opaque-at-bound", twin = "ns-state-oversize") {
             set("state", "~".repeat(1024))
             set("nonce", "a.-_".repeat(256))
@@ -378,13 +386,13 @@ class RequestRowsTest {
         shows("av-state-absent", twin = "ns-state-charset") { remove("state") }
         // M-state-required-off.
         val unbound = "$QUERY/require_cryptographic_holder_binding"
-        refused("ns-state-missing-unbound", "ns_state_required", twin = "av-unbound-with-state", on = listOf(W1)) {
+        malformed("ns-state-missing-unbound", "ns_state_required", twin = "av-unbound-with-state", on = listOf(W1)) {
             set(unbound, false)
             remove("state")
         }
         shows("av-unbound-with-state", twin = "ns-state-missing-unbound", on = listOf(W1)) { set(unbound, false) }
         // M-unbound-first-only: only the first query is asked whether it wants holder binding.
-        refused("ns-state-missing-second-unbound", "ns_state_required", twin = "av-unbound-with-state", on = listOf(W1)) {
+        malformed("ns-state-missing-second-unbound", "ns_state_required", twin = "av-unbound-with-state", on = listOf(W1)) {
             val first = claims.at(QUERY) as JsonObject
             set("dcql_query/credentials/1", first.with("id", "other").with("require_cryptographic_holder_binding", false))
             remove("state")
@@ -399,7 +407,8 @@ class RequestRowsTest {
         }
         // M-rt-off.
         refused("rt-other", "rt_response_type") { set("response_type", "vp_token id_token") }
-        refused("rt-missing", "rt_response_type") { remove("response_type") }
+        malformed("rt-missing", "rt_missing") { remove("response_type") }
+        malformed("rt-not-string", "rt_missing") { set("response_type", 42) }
         // M-error-gate-unevaluated. The mode is judged after response_type and still decides whether an error leaves.
         refused("rt-other-and-mode-direct-post", "rt_response_type", answer = null) {
             set("response_type", "code")
@@ -408,6 +417,11 @@ class RequestRowsTest {
         refused("rt-other-and-no-key", "rt_response_type", answer = null) {
             set("response_type", "code")
             remove("$METADATA/jwks")
+        }
+        // rg-answer-state-low.
+        refused("rt-other-and-state-at-bound", "rt_response_type", twin = "av-opaque-at-bound") {
+            set("response_type", "code")
+            set("state", "~".repeat(1024))
         }
         // M-aud-off.
         refused("ro-aud-other", "ro_aud") { set("aud", "https://wallet.test.example") }
@@ -427,6 +441,20 @@ class RequestRowsTest {
             set("nbf", T0.epochSecond)
             set("iat", T0.epochSecond + 300)
         }
+        // M-host-gate-unevaluated. The host is judged after the times and still decides whether an error leaves.
+        refused("ro-exp-past-and-host-not-in-leaf", "ro_time", answer = null, twin = "av-response-host-other", host = "other.test.example") {
+            set("exp", T0.epochSecond)
+            set("response_uri", "https://other.test.example/post")
+            policy = Policy(responseHostRule = true)
+        }
+        refused("ro-exp-past-host-rule", "ro_time", twin = "av-response-host-same") {
+            set("exp", T0.epochSecond)
+            policy = Policy(responseHostRule = true)
+        }
+        refused("ro-exp-past-host-other", "ro_time", twin = "av-response-host-other", host = "other.test.example") {
+            set("exp", T0.epochSecond)
+            set("response_uri", "https://other.test.example/post")
+        }
         // M-nested-off.
         refused("rf-nested-uri", "ro_nested_request") { set("request_uri", "https://$VERIFIER_HOST/next") }
         refused("rf-nested-request", "ro_nested_request") { set("request", "a.b.c") }
@@ -440,31 +468,46 @@ class RequestRowsTest {
 
     // M-dq-*: the check a row names is removed.
     private fun query() {
-        refused("dq-missing", "dq_missing") { remove("dcql_query") }
+        malformed("dq-missing", "dq_missing") { remove("dcql_query") }
+        // M-scope-word: whether a scope value names a query is a fact about this wallet.
         refused("dq-and-scope", "dq_and_scope") { set("scope", "identity") }
-        refused("dq-presentation-definition", "dq_presentation_definition") {
+        refused("dq-scope-only", "dq_scope") {
+            remove("dcql_query")
+            set("scope", "identity")
+        }
+        // M-unknown-refused: a wallet ignores a parameter OpenID4VP 1.0 does not have (section 5).
+        shows("av-presentation-definition", twin = "dq-presentation-definition") {
+            set("presentation_definition", obj("id" to "one"))
+        }
+        malformed("dq-presentation-definition", "dq_missing", twin = "av-presentation-definition") {
             remove("dcql_query")
             set("presentation_definition", obj("id" to "one"))
         }
-        refused("dq-credentials-empty", "dq_credentials") { set("dcql_query/credentials", arr()) }
-        refused("dq-id-duplicate", "dq_id") { set("dcql_query/credentials/1", claims.at(QUERY)) }
-        refused("dq-id-charset", "dq_id") { set("$QUERY/id", "a b") }
-        refused("dq-meta-missing", "dq_meta") { remove("$QUERY/meta") }
-        refused("dq-vct-values-missing", "dq_meta", on = listOf(W1)) { remove("$QUERY/meta/vct_values") }
-        refused("dq-doctype-missing", "dq_meta", on = listOf(W2)) { remove("$QUERY/meta/doctype_value") }
-        refused("dq-mdoc-path-three", "dq_path", on = listOf(W2)) {
+        malformed("dq-credentials-empty", "dq_credentials") { set("dcql_query/credentials", arr()) }
+        malformed("dq-id-duplicate", "dq_id") { set("dcql_query/credentials/1", claims.at(QUERY)) }
+        malformed("dq-id-charset", "dq_id") { set("$QUERY/id", "a b") }
+        malformed("dq-meta-missing", "dq_meta") { remove("$QUERY/meta") }
+        malformed("dq-vct-values-missing", "dq_meta", on = listOf(W1)) { remove("$QUERY/meta/vct_values") }
+        malformed("dq-doctype-missing", "dq_meta", on = listOf(W2)) { remove("$QUERY/meta/doctype_value") }
+        malformed("dq-mdoc-path-three", "dq_path", on = listOf(W2)) {
             set("$QUERY/claims/0/path", arr(MDL_NAMESPACE, "family_name", "x"))
         }
-        refused("dq-path-empty", "dq_path") { set("$QUERY/claims/0/path", arr()) }
-        refused("dq-claim-sets-no-claims", "dq_claim_sets", twin = "av-claim-sets-first") {
+        malformed("dq-path-empty", "dq_path") { set("$QUERY/claims/0/path", arr()) }
+        malformed("dq-values-empty", "dq_values") { set("$QUERY/claims/0/values", arr()) }
+        malformed("dq-claim-sets-no-claims", "dq_claim_sets", twin = "av-claim-sets-first") {
             claimSets(listOf("a"))
             remove("$QUERY/claims")
         }
-        refused("dq-claim-id-missing", "dq_claim_id", twin = "av-claim-sets-first") { w ->
+        // M-empty-set-word: section 6.1 asks only the outer array to be non-empty.
+        refused("dq-claim-set-empty", "dq_claim_set_empty", twin = "av-claim-sets-first") { w ->
+            claims(claim(w, "family_name", "id" to "a"))
+            claimSets(listOf("a"), emptyList())
+        }
+        malformed("dq-claim-id-missing", "dq_claim_id", twin = "av-claim-sets-first") { w ->
             claims(claim(w, "family_name", "id" to "a"), claim(w, "given_name"))
             claimSets(listOf("a"))
         }
-        refused("dq-set-unknown-id", "dq_set", twin = "av-optional-set") { w ->
+        malformed("dq-set-unknown-id", "dq_set", twin = "av-optional-set") { w ->
             sets(w, "urn:example:none", listOf(id(w)) to true, listOf("nobody") to false)
         }
         refused("dq-solve-bound-sets", "dq_bound") { w ->

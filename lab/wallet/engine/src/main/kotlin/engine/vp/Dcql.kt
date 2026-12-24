@@ -80,8 +80,11 @@ object Dcql {
             .mapValues { (_, same) -> same.first().copy(intentToRetain = same.any { it.intentToRetain }) }
         val options = query["claim_sets"]?.let { value ->
             if (claims == null) throw Refused("dq_claim_sets", "claim_sets is present without claims")
+            if ((value as? JsonArray).orEmpty().any { it is JsonArray && it.isEmpty() }) {
+                throw Refused("dq_claim_set_empty", "a claim set is empty")
+            }
             val sets = idLists(value, Bounds.CLAIM_SETS, Bounds.CLAIM_SET_IDS)
-                ?: throw Refused("dq_claim_sets", "claim_sets is not a non-empty array of non-empty id arrays")
+                ?: throw Refused("dq_claim_sets", "claim_sets is not a non-empty array of id arrays")
             if (ids.size != claims.size || sets.any { set -> set.any { it !in ids } }) {
                 throw Refused("dq_claim_id", "claim_sets names an unknown claim id, or a claim has none")
             }
