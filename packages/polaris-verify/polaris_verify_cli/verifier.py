@@ -4587,8 +4587,13 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
     verify_presentation reports which of the two a given presentation gives, under
     `correlation`, rather than letting a caller assume the stronger one.
 
+    A service that trusts more than one issuer either requires the holder proof or keeps the
+    issuer beside the handle, because without the holder proof the handle is made from the
+    credential's own name, which each issuer gives by itself.
+
     Returns None on input it cannot use, because a verifier must not silently key its
-    records on the hash of an empty string, which would collide every holder into one.
+    records on the hash of an empty string, which would collide every holder into one. Text
+    that has no UTF-8 encoding (an unpaired surrogate) is such input.
     """
     if not isinstance(holder_public_key_hex, str) or not holder_public_key_hex.strip(_ASCII_WS):
         return None
@@ -4596,7 +4601,10 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
         return None
     material = "%s|%s|%s" % (_PAIRWISE_TAG, holder_public_key_hex.strip(_ASCII_WS).lower(),
                              str(verifier_scope).strip(_ASCII_WS))
-    return hashlib.sha3_256(material.encode("utf-8")).hexdigest()
+    try:
+        return hashlib.sha3_256(material.encode("utf-8")).hexdigest()
+    except UnicodeEncodeError:   # an unpaired surrogate has no UTF-8
+        return None
 
 
 def handles_link(a, b):
@@ -6181,9 +6189,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
     # P9.4: the handle this verifier should key its records by, and an honest word for the
     # correlation the presentation actually permits.
     if verifier_scope is not None:
-        zk_pi = (presentation.get("zk_proof") or {}).get("public_inputs") \
-            if isinstance(presentation.get("zk_proof"), dict) else None
-        zk_nullifier = str((zk_pi or {}).get("nullifier_hex") or "").lower() or None
+        zk_pi = presentation["zk_proof"].get("public_inputs") if v["zk_present"] else None
+        zk_nullifier = str((zk_pi.get("nullifier_hex") if isinstance(zk_pi, dict) else None) or "").lower() or None
         # "bounded" is a claim ABOUT THIS TRANSCRIPT, not about the mechanism that produced
         # it. Until now it was set whenever a nullifier was present, and never checked the
         # premise its own comment stated. Measured: a presentation carrying a nullifier AND

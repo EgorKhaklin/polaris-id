@@ -1716,7 +1716,8 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
     stronger one.
 
     Returns None on unusable input rather than the hash of an empty string, which would
-    collide every holder into one record.
+    collide every holder into one record. Text that has no UTF-8 encoding (an unpaired
+    surrogate) is unusable input.
     """
     import hashlib as _h
     if not isinstance(holder_public_key_hex, str) or not holder_public_key_hex.strip(_ASCII_WS):
@@ -1725,7 +1726,10 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
         return None
     material = "%s|%s|%s" % (_PAIRWISE_TAG, holder_public_key_hex.strip(_ASCII_WS).lower(),
                              str(verifier_scope).strip(_ASCII_WS))
-    return _h.sha3_256(material.encode("utf-8")).hexdigest()
+    try:
+        return _h.sha3_256(material.encode("utf-8")).hexdigest()
+    except UnicodeEncodeError:   # an unpaired surrogate has no UTF-8
+        return None
 
 
 def handles_link(a, b) -> bool:

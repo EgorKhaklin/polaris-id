@@ -354,6 +354,26 @@ class _Key:
         return dict(body, signature_hex=self.sign(canonical(body)))
 
 
+#: What JSON can put where a field is expected; the last is an unpaired surrogate, which has no UTF-8.
+ODD_VALUES = (None, True, 0, 7, 1.5, "", "  ", "ab", [], [1], {}, {"a": 1}, "\ud800")
+
+
+def one_field_changes(whole):
+    """(path, value, a copy of `whole` with that value there), for every field at every depth."""
+    def paths(o, at=()):
+        for k, v in o.items():
+            yield at + (k,)
+            if isinstance(v, dict):
+                yield from paths(v, at + (k,))
+
+    def put(o, path, value):
+        return dict(o, **{path[0]: value if len(path) == 1 else put(o[path[0]], path[1:], value)})
+
+    for path in paths(whole):
+        for value in ODD_VALUES:
+            yield ".".join(path), value, put(whole, path, value)
+
+
 class _TwoHolders(unittest.TestCase):
     """One issuer, two holders A and B, each with a credential, a status assertion, a binding and
     a holder key. Every signature is real, so a verdict here is the verifier's whole decision."""
@@ -388,6 +408,18 @@ class _TwoHolders(unittest.TestCase):
 
     def handle(self, value):
         return V.pairwise_handle(value, self.SCOPE)
+
+    def raised(self, whole, ask):
+        """Which one-field changes to `whole` get an exception, and not a verdict JSON can carry."""
+        out, asked = [], 0
+        for path, value, changed in one_field_changes(whole):
+            asked += 1
+            try:
+                json.dumps(ask(changed))
+            except Exception as e:   # noqa: BLE001  any exception is the finding
+                out.append("%s=%s: %s" % (path, json.dumps(value), type(e).__name__))
+        self.assertGreater(asked, 400)
+        return out
 
 
 @unittest.skipUnless(_ml_dsa(), "cryptography without ML-DSA")
@@ -478,6 +510,51 @@ class TheHandleOfAPresentationTests(_TwoHolders):
                 self.assertEqual((v["usable_offline"], v["holder"]["proved"], v["pairwise_handle"]),
                                  (False, False, self.handle(self.NAME["A"])))
 
+    def test_every_one_field_change_gets_a_verdict_with_a_scope(self):
+        """verify_presentation is total on hostile input, with a `verifier_scope` as without one."""
+        whole = self.shown("A", True, zk_proof=self.nullifier("cc" * 32), token_value=self.NAME["A"])
+        self.assertEqual(self.raised(whole, self.ask), [])
+        self.assertEqual(self.raised(whole, lambda p: self.ask({k: x for k, x in p.items() if k != "credential"})), [])
+
+    def test_public_inputs_that_are_no_object_state_no_nullifier(self):
+        for value in (True, 7, 1.5, "  ", "ab", [1], "\ud800"):
+            zk = {"proof_hex": "00", "public_inputs": value}
+            with self.subTest(public_inputs=ascii(value), credential=True):
+                self.assertEqual(self.ask(self.shown("A", zk_proof=zk)),
+                                 self.ask(self.shown("A", zk_proof=self.nullifier("cc" * 32))))
+            with self.subTest(public_inputs=ascii(value), credential=False):
+                v = self.ask({k: x for k, x in self.shown("A", zk_proof=zk).items() if k != "credential"})
+                self.assertEqual((v["usable_offline"], v["zk_present"], v["pairwise_handle"], v["correlation"]),
+                                 (False, True, None, "exposed"))
+
+    def test_a_name_that_cannot_be_encoded_has_no_handle_and_the_rest_of_the_verdict_stays(self):
+        p = self.shown("A")
+        p["credential"] = dict(p["credential"], token_value="\ud800")
+        v = self.ask(p)
+        self.assertEqual((v["credential_authentic"], v["usable_offline"], v["pairwise_handle"]), (False, False, None))
+        self.assertEqual(dict(v, correlation=None), self.ask(p, verifier_scope=None))
+
+    def test_two_issuers_each_name_their_own_credentials(self):
+        """The README's sentence on more than one issuer: one name gives one handle, two proved keys give two."""
+        second = _Key()
+
+        def by_second(held):
+            p = self.shown("B", held)
+            p["credential"] = dict(p["credential"], token_value=self.NAME["A"], public_key_hex=second.hex,
+                                   signature_hex=second.sign(self.NAME["A"].encode("utf-8")))
+            for name, canonical in (("status_assertion", V._status_assertion_canonical),
+                                    ("holder_binding", V._holder_binding_canonical)):
+                if name in p:
+                    p[name] = second.seal(dict(p[name], token_value=self.NAME["A"]), canonical)
+            return dict(p, holder_proof=self.proof("B", token_value=self.NAME["A"])) if held else p
+
+        for held in (False, True):
+            with self.subTest(held=held):
+                one, two = (self.ask(p, anchor_keys=[self.issuer.hex, second.hex], require_holder_proof=held)
+                            for p in (self.shown("A", held), by_second(held)))
+                self.assertEqual((one["usable_offline"], two["usable_offline"]), (True, True), two["note"])
+                self.assertEqual(one["pairwise_handle"] == two["pairwise_handle"], not held)
+
     def test_a_proof_by_a_key_the_issuer_did_not_bind_gives_no_handle_of_it(self):
         """The proof is genuine, about this credential and over this nonce; the binding is not the issuer's."""
         v = self.ask(self.shown("A", holder_binding=self.not_signed_by_the_issuer(),
@@ -491,12 +568,14 @@ class TheHandleOfAGrantTests(_TwoHolders):
     """An agent grant's handle is "of the bound holder key" (conformance/SPEC.md): given only when
     the grant's key is one the issuer bound to the credential, so when `principal_bound` is true."""
 
-    def decide(self, binding, grant_by="A", credential="A", **kw):
-        grant = self.key[grant_by].seal(dict({
+    def grant(self, by):
+        return self.key[by].seal(dict({
             "format": "polaris-agent-grant/1", "grant_id": "g-1", "agent_public_key_hex": "ab" * 32,
             "agent_algorithm": "ML-DSA-65", "actions": ["read"], "limits": {}, "context_id": 1}, **self.window),
             V._agent_grant_canonical)
-        v = V.verify_agent_grant(grant, binding=binding, credential=self.credential(credential), **dict({
+
+    def decide(self, binding, grant_by="A", credential="A", **kw):
+        v = V.verify_agent_grant(self.grant(grant_by), binding=binding, credential=self.credential(credential), **dict({
             "now": self.now, "anchor_keys": [self.issuer.hex], "verifier_scope": self.SCOPE}, **kw))
         self.assertIs(v["grant_authentic"], True, v["note"])
         return v
@@ -507,6 +586,17 @@ class TheHandleOfAGrantTests(_TwoHolders):
             self.assertEqual((v["principal_bound"], v["pairwise_handle"], v["correlation"]),
                              (True, self.handle(self.key[who].hex), "exposed"), v["note"])
         self.assertIsNone(self.decide(self.binding("A"), verifier_scope=None)["pairwise_handle"])
+
+    def test_every_one_field_change_gets_a_verdict_with_a_scope(self):
+        whole = {"grant": self.grant("A"), "binding": self.binding("A"), "credential": self.credential("A"),
+                 "scope": self.SCOPE}
+
+        def ask(o):
+            return V.verify_agent_grant(o["grant"], binding=o["binding"], credential=o["credential"], now=self.now,
+                                        anchor_keys=[self.issuer.hex], verifier_scope=o["scope"],
+                                        requested_action="read", expected_context=1)
+        self.assertEqual(ask(whole)["pairwise_handle"], self.handle(self.key["A"].hex))
+        self.assertEqual(self.raised(whole, ask), [])
 
     def test_a_grant_whose_key_is_not_bound_has_no_handle(self):
         unsigned = {"format": "polaris-holder-binding/1", "holder_public_key_hex": self.key["B"].hex}
@@ -521,6 +611,21 @@ class TheHandleOfAGrantTests(_TwoHolders):
                 v = self.decide(*args, **kw)
                 self.assertEqual((v["principal_bound"], v["usable"], v["pairwise_handle"], v["correlation"]),
                                  (False, False, None, "exposed"))
+
+
+class TheTextOfAHandleTests(unittest.TestCase):
+    """`pairwise_handle` hashes UTF-8, so text that has none gives no handle."""
+
+    def test_text_that_cannot_be_encoded_gives_none(self):
+        for name, scope in (("\ud800", "s"), ("a\udfffb", "s"), ("ab", "\ud800"), ("ab", "s\udc00")):
+            with self.subTest(name=ascii(name), scope=ascii(scope)):
+                self.assertIsNone(V.pairwise_handle(name, scope))
+
+    def test_the_control_text_that_can_be_encoded_is_hashed_as_it_stands(self):
+        for name, scope in (("ab" * 32, "bar.example"), ("\u00e9\u6f22", "s"), ("\U0001f600", "\ufffd")):
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(V.pairwise_handle(name, scope), hashlib.sha3_256(
+                    ("polaris-pairwise/1|%s|%s" % (name, scope)).encode("utf-8")).hexdigest())
 
 
 class HolderProofStatementTests(unittest.TestCase):
