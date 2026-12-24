@@ -10,6 +10,7 @@ around it. This is run by hand and never in CI.
 | `front.py` | The one address the engine can reach: TLS under the verifier's names, passing requests on and writing down every connection and request |
 | `rows.py` | The rows: what is changed, what the engine has to do, and what the front has to see |
 | `copies.py` | Changed copies of the engine, each sending one thing a verifier has to refuse |
+| `suite.py` | The OpenID Foundation's conformance suite as the verifier, with a row for every module of its HAIP plan for a wallet |
 | `verifiers.py` | Two verifiers written by others, as their own published images: how each is started, asked for a request and read afterwards |
 
 **The network** is internal to Docker, which gives it no way out, and isolated, so the machine Docker runs on has no
@@ -54,6 +55,16 @@ listed after the holder's no; `verifiers.py` says why. The image has to be there
 
 Such a run ends at the first answer that is accepted and had to be refused.
 
+And the OpenID Foundation's conformance suite with its HAIP plan for a wallet. `W1` is a PID as dc+sd-jwt, `W2` a mobile
+driving license as mso_mdoc. The first table runs before it. Then come two of the changed copies: the suite has to pass
+`lv-copy` and to fail `lv-nonce`. Both images it needs are named in `suite.py` and have to be there already. `RESULTS` is
+a directory outside the tree for the suite's own result files. They hold the requests, the answers and the run's keys,
+so they stay private:
+
+    export RESULTS=/abs/path/to/a/directory
+    $PYTHON lab/wallet/engine/live/driver.py suite W1
+    $PYTHON lab/wallet/engine/live/driver.py suite W2
+
 A command exits 0 only if every row came out as listed. Name rows to run only those: `driver.py rig lr-good lr-view`.
 What is printed is row names, codes, counts, one hash and a verifier's reason, without its long words and numbers.
-The requests and answers stay in memory.
+Apart from the suite's result files, the requests and answers stay in memory.
