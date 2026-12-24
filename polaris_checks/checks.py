@@ -32795,9 +32795,9 @@ _ANSWERS_THAT_MAY_STAND_IN_SQL = (
      """until [[ "$(live "SELECT coalesce(last_archived_wal, '') COLLATE \\"C\\" >= '$target' COLLATE \\"C\\" FROM pg_stat_archiver")" == t ]]; do""",
      (_RESTORE_CHECK_TARGET,), "a WAL segment's name, the server's own word"),
     ("scripts/polaris-restore-check.sh", "tbl", _RESTORE_CHECK_ROWS, _RESTORE_CHECK_TABLES,
-     "a table's name from the catalogue, quoted by quote_ident in the query that asks for it"),
+     "a table's name from the catalog, quoted by quote_ident in the query that asks for it"),
     ("scripts/polaris-restore-check.sh", "col", _RESTORE_CHECK_ROWS, _RESTORE_CHECK_TABLES,
-     "a column's name from the catalogue, quoted by quote_ident in the query that asks for it"),
+     "a column's name from the catalog, quoted by quote_ident in the query that asks for it"),
     ("scripts/polaris-restore.sh", "stale", """db_sql postgres "DROP DATABASE IF EXISTS \\"${stale}\\"" > /dev/null 2>&1 || true""",
      ("""for stale in $(db_sql postgres "SELECT datname FROM pg_database WHERE datname LIKE 'polaris\\\\_restore\\\\_privileges\\\\_%'" 2>/dev/null); do""",),
      "a database's name, and the application's role cannot create or name a database"),
@@ -32815,11 +32815,15 @@ _ANSWERS_THAT_MAY_STAND_IN_SQL = (
     ("scripts/polaris-migrate.sh", "name", "WHERE name = '${name}' AND event_type = 'applied'", _MIGRATE_NAMES,
      "a migration's name, as in the line above"),
 )
-_ASKS_THE_STACK = r"(?:(?<![\w-])|(?<=:-))(?:psql|exec[ \t]+(?:-\w+[ \t]+)*(?:app|postgres)%s)(?![\w-])"
+_ASKS_THE_STACK = (r"(?:(?<![\w-])|(?<=:-))(?:psql|(?:exec|run)[ \t]+(?:-{1,2}[\w-]+(?:=\S+|[ \t]+(?:\"[^\"\n]*\"|\S+=\S*))?[ \t]+)*"
+                   r"(?:polaris-)?(?:app|postgres)%s)(?![\w-])")
 _SQL_STATEMENT = re.compile(
     r"\bSELECT\s|\bINSERT\s+INTO\s|\bUPDATE\s+\S+\s+SET\s|\bDELETE\s+FROM\s|\bCALL\s+\w+\(|\bCOPY\s*\(|"
     r"\b(?:CREATE|ALTER|DROP|TRUNCATE)\s+(?:TABLE|ROLE|USER|DATABASE|SCHEMA|FUNCTION|TRIGGER|VIEW|INDEX)\s|"
-    # The same in lower case, where the words are also English: only with what follows them in SQL.
+    r"\bALTER\s+(?:SYSTEM|DEFAULT|SEQUENCE|PROCEDURE|ROUTINE|MATERIALIZED|POLICY)\s|"
+    r"\b(?:GRANT|REVOKE)\s[^;]*?\s(?:TO|FROM)\s|\bSET\s+(?:ROLE|SESSION|LOCAL|search_path)\b|\bDO\s+\\?\$|\bWITH\s+\w+\s+AS\s*\(|"
+    r"\bCOPY\s+\S+\s+(?:FROM|TO)\s|\b(?:ANALYZE|VACUUM|REFRESH|REINDEX|COMMENT\s+ON)\s|"
+    # The first ones in lower case, where the words are also English: only with what follows them in SQL.
     r"\bselect\s[^;]*?\sfrom\s|\bselect\s+[\w.]+\(|\binsert\s+into\s|\bupdate\s+\S+\s+set\s|\bdelete\s+from\s|\bcall\s+\w+\(|"
     r"\b(?:create|alter|drop|truncate)\s+(?:table|role|user|database|schema|function|trigger|view|index)\s")
 _SHELL_ASSIGNS = re.compile(r"(?:(?<=[\s;(!&|{])|^)([A-Za-z_]\w*)(?:\[[^\]\n]*\])?\+?=", re.M)
@@ -32971,27 +32975,31 @@ def _shell_answers_in_sql(text: str) -> list[tuple[int, str, tuple[int, ...]]]:
 
 
 def check_answers_never_become_sql(root: pathlib.Path) -> list[Finding]:
-    """No script writes what the stack answered into an SQL text (the operator's scripts, 2026-12-23).
+    """No script writes what the stack answered into an SQL text this check knows (the operator's scripts, 2026-12-23).
 
     A script an operator runs has more rights than the application. What it reads from the app's
     container, or from a column the application's role may write, is the application's text; expanded by
     the shell inside an SQL text, it is run with the script's rights. In every shell script under
     scripts/, polaris_web/ and deploy/ but the drills, which run on stacks they make themselves, a
     variable that holds an answer may not be expanded in a double-quoted string or an unquoted heredoc
-    that holds an SQL statement. The value travels as a psql variable (-v name=... and :'name'), which
-    psql quotes.
+    that holds one of the statements of _SQL_STATEMENT: SELECT, INSERT, UPDATE, DELETE, CALL, COPY, CREATE,
+    ALTER, DROP and TRUNCATE of the objects it lists, and, in capitals only, GRANT, REVOKE, SET ROLE,
+    SESSION, LOCAL and search_path, DO, WITH, ANALYZE, VACUUM, REFRESH, REINDEX and COMMENT ON. The value
+    travels as a psql variable (-v name=... and :'name'), which psql quotes.
 
-    An answer is what psql says, or a command run in the app's or the database's container, or a
-    function of the script that does either. A variable holds one when it is assigned from it ($(...) or
-    backticks), read from it (read, mapfile and readarray, alone or in a loop, from <(...), <<< or a
-    pipe), taken from it by `for`, or made in one of these ways from a variable that holds one, a copy or
-    a text around it included; and so does the argument of a function the script defines, which the
-    function's own SQL texts may not expand either.
+    An answer is what psql says, or a command that `exec` or `run` starts, on one line, in a container
+    called app or postgres (polaris-app too), or a function of the script that does either. A variable holds
+    one when it is assigned from it ($(...) or backticks), read from it (read, mapfile and readarray, alone or
+    in a loop, from <(...), <<< or a pipe), taken from it by `for`, or made in one of these ways from a
+    variable that holds one, a copy or a text around it included; and so does the argument of a function the
+    script defines, which the function's own SQL texts may not expand either.
 
-    Not followed: a value that goes through a file or an open descriptor, eval, printf -v, `shift` or
-    the redirection of a `{ ...; }` group; what a function prints of a variable it was not given; a
-    function another file defines; an expansion outside quotes beside a quoted SQL text; and a script
-    that builds SQL in another language.
+    Not seen: another statement, and psql's own \\copy; a command in a container that is written over two
+    lines, or has an option whose value follows a space without quotes or a = (-u NAME); and an answer that
+    comes over HTTP. Not followed: a value that goes through a file or an open descriptor, eval, printf -v,
+    `shift` or the redirection of a `{ ...; }` group; what a function prints of a variable it was not given; a
+    function another file defines; an expansion outside quotes beside a quoted SQL text; and a script that
+    builds SQL in another language.
 
     The answers that may stand in an SQL text are named in _ANSWERS_THAT_MAY_STAND_IN_SQL, each with its
     reason and the lines it rests on, word for word: one of them changed, or another line that gives the
@@ -33017,21 +33025,30 @@ def check_answers_never_become_sql(root: pathlib.Path) -> list[Finding]:
         return _fail(name, "an answer of a container or a database is written into an SQL text at %s: give it to "
                            "psql as a variable (-v name=\"${VALUE}\") and write :'name' in the statement"
                            % ", ".join(found))
-    return _ok(name, "in the %d shell scripts (drills aside) that ask the database or a container, no variable holding an "
-                     "answer is expanded inside a quoted SQL text, but for %d named with their reason; followed: "
+    return _ok(name, "in the %d shell scripts (drills aside) seen to ask the database or a container, no variable holding an "
+                     "answer is expanded inside a quoted SQL statement of the kinds listed, but for %d named with their reason; followed: "
                      "assignment, read, mapfile, for, pipes into a loop, copies, texts around an answer and a function's arguments"
                      % (asking, len(allowed)))
 
 
 def check_restore_queries_fix_their_path(root: pathlib.Path) -> list[Finding]:
-    """The restore's queries, and the backup's reading of the settings, name only the server's own objects.
+    """The restore's queries, and the backup's reading of the settings, run with the server's own catalog as their path.
 
     A restore runs with every right on a database that may hold what a role created in its public schema. On
     the server's default path an object there is taken before the server's own when its argument types fit
     better: an operator, a function, an aggregate. So scripts/polaris-env.sh defines POLARIS_SQL_PATH as
-    pg_catalog, temporary objects last; polaris-restore.sh calls psql in db_sql alone, which puts it before
-    every query, in both branches; and polaris-backup.sh puts it before the settings query. Read from the
-    scripts' text: a psql started through a variable, or by a program the script runs, is not seen."""
+    pg_catalog, temporary objects last; polaris-restore.sh asks through db_sql alone, which puts it before
+    every query, in both branches; and polaris-backup.sh puts it before the settings query. The restore's one
+    other psql is the session that stays in the target: it sets idle_session_timeout and tcp_keepalives_idle,
+    and is given nothing else.
+
+    Read from the scripts' text, comments and printed lines aside: the word psql, by a full path or in quotes
+    too, stands in db_sql's two calls and in the two of the session that stays, one for each branch, and nowhere
+    else in the restore's commands; the lines of the session that stays are held whole, and beside them only the
+    line that makes its pipe and the two that open descriptor 4 name either; POLARIS_SQL_PATH stands in db_sql's
+    two calls and in the backup's two readings alone, so neither script sets, unsets or shadows it; and the
+    restore names no search_path. Not seen: a psql started, or the pipe written to, through a variable or by a
+    program the script runs, and a query that names an object of public itself, or a table without its schema."""
     name = "restore_query_path"
     env, restore, backup = (_read(root, "scripts/polaris-%s.sh" % n) for n in ("env", "restore", "backup"))
     if not (env and restore and backup):
@@ -33040,22 +33057,37 @@ def check_restore_queries_fix_their_path(root: pathlib.Path) -> list[Finding]:
         return _fail(name, 'POLARIS_SQL_PATH must be set once, in scripts/polaris-env.sh, to "SET search_path = pg_catalog, '
                            'pg_temp;": on any other path an object in public can be taken before the server\'s own')
 
-    def commands(text: str) -> list[str]:
-        text = re.sub(r"(?ms)(?<!<)<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2$", r"\3", text)      # no heredoc's text
+    def commands(text: str, word: str) -> list[str]:
+        """The lines of the script that hold WORD, but for those that only print, comments and heredocs' texts."""
+        text = re.sub(r"(?ms)(?<!<)<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2$", r"\3", text)
         lines = "\n".join(_code_lines(text)).replace("\\\n", " ").split("\n")
-        return [ln for ln in lines if re.search(r"(?:^|[\s;{(|&])psql\s", ln) and not re.match(r"\s*(?:echo|printf)\b", ln)]
+        return [ln for ln in lines if re.search(r"(?<![\w.-])%s(?![\w-])" % word, ln) and not re.match(r"\s*(?:echo|printf)\b", ln)]
 
-    asked = commands(restore)
-    beside = [ln.strip()[:90] for ln in asked if not ln.endswith(' <<< "${POLARIS_SQL_PATH} $2"')]
-    if len(asked) != 2 or beside:
-        return _fail(name, "polaris-restore.sh must call psql in db_sql alone, once for the stack and once for the host, with "
-                           '<<< "${POLARIS_SQL_PATH} $2": %d calls, without it: %s' % (len(asked), beside or "none"))
-    reads = [ln for ln in commands(backup) if "${SETTINGS_QUERY}" in ln]
-    if len(reads) != 2 or any('-c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"' not in ln for ln in reads):
+    waits = [client + ' -d "${TARGET_DB}" -X -qAt -c "SET idle_session_timeout = 0; SET tcp_keepalives_idle = 60" -f - < "${WORK}/stay" > /dev/null 2>&1 3>&- &' for client in (
+        'docker compose -f "${COMPOSE_FILE}" exec -T -e PGAPPNAME="${PGAPPNAME}-stays" postgres psql -U postgres',
+        'PGAPPNAME="${PGAPPNAME}-stays" psql -U "${PGUSER:-postgres}"')]
+    asked, named = commands(restore, "psql"), commands(restore, "POLARIS_SQL_PATH")
+    stays = [ln for ln in asked if " ".join(ln.split()) in waits]
+    asked = [ln for ln in asked if ln not in stays]
+    beside = [ln.strip()[:90] for ln in asked + named if not ln.endswith(' <<< "${POLARIS_SQL_PATH} $2"')]
+    if len(asked) != 2 or asked != named or beside:
+        return _fail(name, "polaris-restore.sh must ask through psql in db_sql alone, once for the stack and once for the host, with "
+                           '<<< "${POLARIS_SQL_PATH} $2", and name neither anywhere else: %d calls, otherwise: %s' % (len(asked), beside or "none"))
+    pipe = [ln.strip() for ln in "\n".join(_code_lines(restore)).replace("\\\n", " ").split("\n")
+            if re.search(r"/stay\b|&\s*4\b|\b4[<>]|/fd/4\b", ln) and ln not in stays]
+    if [" ".join(ln.split()) for ln in stays] != waits or pipe != ['mkfifo "${WORK}/stay"', 'exec 4> "${WORK}/stay"', "exec 3>&2 4>/dev/null"]:
+        return _fail(name, "the session that stays in the target must be these two calls, and its pipe only made and opened: "
+                           "%s; there are %d, and the pipe's lines are %s" % (waits, len(stays), pipe))
+    if "search_path" in "\n".join(_code_lines(restore)):
+        return _fail(name, "polaris-restore.sh names a search_path of its own; its queries run with db_sql's, POLARIS_SQL_PATH")
+    reads = commands(backup, "POLARIS_SQL_PATH")
+    if len(reads) != 2 or [ln for ln in commands(backup, "psql") if "${SETTINGS_QUERY}" in ln] != reads \
+            or any('-c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"' not in ln for ln in reads):
         return _fail(name, "polaris-backup.sh must read the settings, from the stack and from the host, with "
-                           '-c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"')
-    return _ok(name, "polaris-restore.sh calls psql in one function, which puts search_path = pg_catalog, pg_temp before every "
-                     "query, and polaris-backup.sh reads the database's settings with the same path")
+                           '-c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}", and name POLARIS_SQL_PATH nowhere else')
+    return _ok(name, "polaris-restore.sh asks through psql in one function alone, which puts search_path = pg_catalog, pg_temp before every "
+                     "query it is given; the session that stays in the target is given no query; and polaris-backup.sh reads the "
+                     "database's settings with the same path")
 
 
 CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [

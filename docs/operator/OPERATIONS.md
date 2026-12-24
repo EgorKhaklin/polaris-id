@@ -601,7 +601,13 @@ in-band `MANIFEST.json`, then restores PostgreSQL. It fails closed without the
 backup key and refuses to clobber a non-empty target database without
 `--force`. While it runs it keeps the application out of the target: it takes
 CONNECT from `polaris_app` and PUBLIC and ends the application's sessions before
-it replaces anything, and it gives CONNECT back as it was when it ends.
+it replaces anything. If it ends before `pg_restore` has begun, it gives CONNECT
+back as it was. After that it gives CONNECT back only when every check has
+passed, and `polaris_app` then has it also when it had none before. It restores a
+target one run at a time: a run that finds another at work there changes nothing,
+and two that start together may both stop so. A run whose own session there was
+ended does not give CONNECT back, and says so. Run it as a superuser of the
+database server.
 
 ```bash
 # Standard path: restore into a fresh database
@@ -642,7 +648,19 @@ Exit codes (greppable for incident response):
 | 10 | `schema_version` diverges from `migrations/`, or cannot be read (`--verify-schema-version`) |
 | 11 | The restored privileges are not the backup's, or cannot be checked: every table, column, routine and sequence the dump holds, the public schema and the default privileges must carry the ACLs the same dump gives a new database. Also refused before anything is restored: a target with database-wide default privileges, other than those `polaris_app` set for the objects it creates itself, which are put back to PostgreSQL's built-in default and printed |
 | 12 | The restored database settings are not the backup's (`database-settings.json`), or cannot be read or applied, or the backup records none (every Polaris database carries `09_grants.sql`'s). The target's own settings are replaced by the backup's and read back. A setting a role carries in the database that cannot be set again is left out and named, and the database's own are restored all the same; `polaris-backup.sh` names such a setting when the backup is made. A backup taken before 2026-10-10 records none and leaves the target's as they are. Decided after 11: when the privileges fail too, the restore prints both failures and exits 11 |
-| 13 | The application could not be kept out of the target, so nothing was restored; or the restore is done and CONNECT could not be given back (the statements that give it back are printed) |
+| 13 | The application could not be kept out of the target, or another run of the script is at work in it, so nothing was restored; or the restore is done and CONNECT was not given back (why, and the statements that give it back, are printed) |
+
+**When the application stays out.** A restore that was stopped, or that failed,
+after `pg_restore` had begun leaves a database that may be part old and part
+backup. So the script takes CONNECT again, ends the application's sessions, and
+its last lines say that the application stays out. If it cannot do that, they
+say so: stop the application. Put right what the restore named, then run the
+same command again, with `--force`: when every check has passed, `polaris_app`
+may connect. To let the application in without that, say when only a setting a
+role carries is missing (exit 12), run the printed `GRANT` statements as the
+database's owner. A restore that was stopped may have taken CONNECT from PUBLIC
+too; the next one cannot know, so its last lines print the statement for the
+roles of yours that connect through PUBLIC.
 
 After restore:
 

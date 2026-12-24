@@ -316,8 +316,10 @@ case "$sql" in
     *information_schema.tables*) echo 0; exit 0 ;;
     *to_regclass*) echo t; exit 0 ;;
     *relacl*) printf 'relation identitytoken\trelation identitytoken\t-\n'; exit 0 ;;
-    *datacl*) printf '110\tthe acl\n'; exit 0 ;;
+    *datacl*) printf '1101\tthe acl\n'; exit 0 ;;
     *pg_terminate_backend*) echo 0; exit 0 ;;
+    *"LIKE 'polaris-restore-%'"*) echo 0; exit 0 ;;
+    *"application_name = 'polaris-restore-"*) echo 1; exit 0 ;;
     *pg_get_triggerdef*) echo 'constraint identitytoken_pkey on public.identitytoken: PRIMARY KEY (token_id)'; exit 0 ;;
 esac
 exit 0

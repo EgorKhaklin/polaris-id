@@ -44,9 +44,15 @@
 #
 # The application is kept out while the target is replaced: CONNECT on it is taken from polaris_app and
 # PUBLIC and the application's sessions are ended, before anything changes; a session that cannot be ended
-# is EXIT_CONNECTIONS=13. CONNECT is given back as it was when the script ends, or fails, or is stopped by
-# HUP, INT or TERM. An object of the backup that pg_restore did not replace, rows it did not load, or a
-# constraint, index or trigger it did not restore is EXIT_DB_RESTORE_FAIL=7.
+# is EXIT_CONNECTIONS=13. So is another restore of the target: one at a time, from a run's first step in
+# the target to its end, and a run that finds another there changes nothing. A run whose own session there
+# was ended cannot know that it is alone, and does not give CONNECT back. A run that fails or is stopped
+# before pg_restore has begun gives CONNECT back as it was. Once pg_restore has begun, CONNECT is given
+# back only when every check has passed, and polaris_app then has it also when it had none before.
+# Otherwise it is taken again and the application's sessions are ended, and the last lines say that the
+# application stays out and print the statements that give CONNECT; if that cannot be done, they say so,
+# and to stop the application. An object of the backup that pg_restore did not replace, rows it did not
+# load, or a constraint, index or trigger it did not restore is EXIT_DB_RESTORE_FAIL=7.
 #
 # Examples:
 #   ./scripts/polaris-restore.sh /var/backups/polaris-20260514T030000Z.tar.gz
@@ -73,7 +79,7 @@ EXIT_DOCKER_MISSING=9
 EXIT_SCHEMA_MISMATCH=10   # v9.23 — schema_version table vs migrations/ diverged
 EXIT_PRIVILEGE_MISMATCH=11   # the restored privileges are not the backup's, or cannot be read or made so
 EXIT_SETTINGS_MISMATCH=12    # the restored database settings are not the backup's, or cannot be read or applied
-EXIT_CONNECTIONS=13          # the application could not be kept out (nothing was restored), or its CONNECT not given back
+EXIT_CONNECTIONS=13          # the application, or another run, could not be kept out (nothing was restored), or CONNECT was not given back
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 POLARIS_ROOT="$(cd -- "${SCRIPT_DIR}/.." &> /dev/null && pwd)"
@@ -91,8 +97,8 @@ SKIP_DB=0
 VERIFY_SCHEMA=0   # v9.23 — opt-in schema_version cross-check after restore
 BACKUP_FILE=""
 
-usage() {
-    sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'
+usage() {  # the comment this file begins with, whole
+    awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"
     exit "${EXIT_USAGE}"
 }
 
@@ -136,10 +142,13 @@ BACKUP_FILE="$(cd "$(dirname "${BACKUP_FILE}")" && pwd)/$(basename "${BACKUP_FIL
 
 step() { echo "  [${1}] ${2}"; }
 
+# What this run's own sessions are called in the target, so that a stop ends pg_restore's and no other.
+export PGAPPNAME="polaris-restore-$$-${RANDOM}"
+
 run_pg_restore() {
     local dump="$1"
     if [[ "${USE_DOCKER_STACK}" -eq 1 ]]; then
-        docker compose -f "${COMPOSE_FILE}" exec -T postgres \
+        docker compose -f "${COMPOSE_FILE}" exec -T -e PGAPPNAME="${PGAPPNAME}" postgres \
             pg_restore -U postgres -d "${TARGET_DB}" --clean --if-exists < "${dump}"
     else
         LC_ALL=C pg_restore -U "${PGUSER:-postgres}" -d "${TARGET_DB}" --clean --if-exists "${dump}"
@@ -157,7 +166,7 @@ said() {  # said [N] < TEXT
 # So every query of this script runs through here, and names a table of Polaris public.NAME.
 db_sql() {  # db_sql DB SQL
     if [[ "${USE_DOCKER_STACK}" -eq 1 ]]; then
-        docker compose -f "${COMPOSE_FILE}" exec -T postgres psql -U postgres -d "$1" -X -qAt -v ON_ERROR_STOP=1 -F $'\t' <<< "${POLARIS_SQL_PATH} $2"
+        docker compose -f "${COMPOSE_FILE}" exec -T -e PGAPPNAME="${PGAPPNAME}" postgres psql -U postgres -d "$1" -X -qAt -v ON_ERROR_STOP=1 -F $'\t' <<< "${POLARIS_SQL_PATH} $2"
     else
         psql -U "${PGUSER:-postgres}" -d "$1" -X -qAt -v ON_ERROR_STOP=1 -F $'\t' <<< "${POLARIS_SQL_PATH} $2"
     fi
@@ -302,12 +311,13 @@ SELECT 'trigger: ' || pg_get_triggerdef(t.oid) || ' (' || t.tgenabled::text || '
 SQL
 )
 
-# Who may connect to the target: whether PUBLIC and polaris_app hold CONNECT, and polaris_app the right to
-# grant it, as three digits; then the database's whole ACL, which must read the same when the restore ends.
+# Who may connect to the target, as four digits: whether PUBLIC and polaris_app hold CONNECT, polaris_app the
+# right to grant it, and whether the server has that role; then the database's whole ACL, to compare.
 CONNECT_FACTS=$(cat <<'SQL'
 SELECT concat(coalesce(bool_or(x.grantee = 0), false)::int,
               coalesce(bool_or(x.grantee = to_regrole('polaris_app')), false)::int,
-              coalesce(bool_or(x.grantee = to_regrole('polaris_app') AND x.is_grantable), false)::int),
+              coalesce(bool_or(x.grantee = to_regrole('polaris_app') AND x.is_grantable), false)::int,
+              (to_regrole('polaris_app') IS NOT NULL)::int),
        (SELECT string_agg(concat_ws(' ', a.grantor, a.grantee, a.privilege_type, a.is_grantable), ',' ORDER BY a.grantor, a.grantee, a.privilege_type)
           FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
          WHERE d.datname = current_database())
@@ -329,65 +339,222 @@ END
 $take$;
 SQL
 )
-END_SESSIONS="SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = current_database() AND usename = 'polaris_app'"
-CONNECT_WAS=""       # CONNECT_FACTS as read before CONNECT was taken; empty while there is nothing to give back
+# The application's sessions in the target. The server lists a session in pg_stat_activity only once it has
+# started, and any role may make its own start slowly (post_auth_delay). Until it is listed, from before
+# CONNECT is looked at, it holds a lock on the database's own row: a process that holds one and is not listed
+# is ended too. Whose it is cannot be read; a client that is not the application's connects again.
+END_SESSIONS=$(cat <<'SQL'
+SELECT count(pg_terminate_backend(s.pid)) FROM (
+    SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND usename = 'polaris_app'
+    UNION
+    SELECT l.pid FROM pg_locks l
+     WHERE l.locktype = 'object' AND l.classid = 'pg_database'::regclass AND l.pid <> pg_backend_pid()
+       AND l.objid = (SELECT oid FROM pg_database WHERE datname = current_database())
+       AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.pid = l.pid)) s
+SQL
+)
+END_PG_RESTORE="SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
+ WHERE datname = current_database() AND application_name = '${PGAPPNAME}' AND pid <> pg_backend_pid()"
+# This run's session that stays (stay_in_the_target), and the sessions of other runs. The application's are left out of
+# both: they are not ended yet when this is asked, and any of them can take a name.
+OWN_STAY="SELECT count(*) FROM pg_stat_activity
+ WHERE datname = current_database() AND usename = current_user AND application_name = '${PGAPPNAME}-stays'"
+OTHER_RUNS="SELECT count(*) FROM pg_stat_activity
+ WHERE datname = current_database() AND usename <> 'polaris_app' AND application_name LIKE 'polaris-restore-%'
+   AND application_name NOT IN ('${PGAPPNAME}', '${PGAPPNAME}-stays')"
+# Everybody else's sessions in the target, on one line, those with a transaction open first.
+OTHER_SESSIONS="SELECT string_agg(who, '; ' ORDER BY n) FILTER (WHERE n <= 10) || CASE WHEN count(*) > 10 THEN format('; and %s more', count(*) - 10) ELSE '' END
+  FROM (SELECT row_number() OVER (ORDER BY xact_start, backend_start) AS n,
+               format('%s (%s) since %s', usename, application_name, to_char(backend_start AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS \"UTC\"'))
+               || coalesce(to_char(xact_start AT TIME ZONE 'UTC', '\", in a transaction since\" YYYY-MM-DD HH24:MI:SS \"UTC\"'), '') AS who
+          FROM pg_stat_activity
+         WHERE datname = current_database() AND backend_type = 'client backend'
+           AND application_name NOT IN ('${PGAPPNAME}', '${PGAPPNAME}-stays')) s"
 
-connect_grants() {  # connect_grants NAME: the statements that give back what CONNECT_WAS says was held
+CONNECT_WAS=""           # CONNECT_FACTS as read before CONNECT was taken
+CONNECT_TAKEN=0          # 1 while who may connect is this script's to settle
+PG_RESTORE_BEGAN=0       # 1 from just before the dump goes in: the target is no longer what it was
+PG_RESTORE_PID=""
+EVERY_CHECK_PASSED=0     # 1 when the last check of this script has passed
+
+# Whether CONNECT may be given back: here and nowhere else. pg_restore creates each routine with EXECUTE for
+# everybody and takes that back at its end, and the triggers come after the rows, so a database it did not
+# finish is not one for the application. Nor is one whose session that stays was ended while this script went on:
+# another restore of the target may have begun since.
+may_connect_again() {
+    if unfinished; then return 1; fi
+    for _ in 1 2 3; do
+        if [[ "$(db_sql "${TARGET_DB}" "${OWN_STAY}" 2>"${WORK}/connect.err")" == 1 ]]; then return 0; fi
+    done
+    return 1
+}
+unfinished() { [[ "${PG_RESTORE_BEGAN}" -eq 1 && "${EVERY_CHECK_PASSED}" -eq 0 ]]; }
+
+# One restore of a target at a time. Between its queries a run has no session in the target, so one that only
+# waits stays there from before the first look for another run until this script ends: of two runs, at whatever
+# step, the later to look sees the other. The pipe on descriptor 4 keeps it open, and nothing is written to it.
+# When this script is killed, the pg_restore it leaves at work holds the pipe, and the session with it. The server
+# does not end it for being idle, and sends a keepalive after a minute: a network may cut a silent connection.
+stay_in_the_target() {
+    mkfifo "${WORK}/stay"
+    set -m    # in a process group of its own: a Ctrl-C, or a terminal that is closed, does not end it before this script
+    if [[ "${USE_DOCKER_STACK}" -eq 1 ]]; then
+        docker compose -f "${COMPOSE_FILE}" exec -T -e PGAPPNAME="${PGAPPNAME}-stays" postgres \
+            psql -U postgres -d "${TARGET_DB}" -X -qAt -c "SET idle_session_timeout = 0; SET tcp_keepalives_idle = 60" -f - < "${WORK}/stay" > /dev/null 2>&1 3>&- &
+    else
+        PGAPPNAME="${PGAPPNAME}-stays" \
+            psql -U "${PGUSER:-postgres}" -d "${TARGET_DB}" -X -qAt -c "SET idle_session_timeout = 0; SET tcp_keepalives_idle = 60" -f - < "${WORK}/stay" > /dev/null 2>&1 3>&- &
+    fi
+    set +m
+    exec 4> "${WORK}/stay"
+}
+
+connect_grants() {  # connect_grants NAME [app]: the statements that give back what CONNECT_WAS says was held; with app, polaris_app's in any case
     case "${CONNECT_WAS}" in 1*) echo "GRANT CONNECT ON DATABASE $1 TO PUBLIC;" ;; esac
-    case "${CONNECT_WAS}" in
-        ?10*) echo "GRANT CONNECT ON DATABASE $1 TO polaris_app;" ;;
-        ?11*) echo "GRANT CONNECT ON DATABASE $1 TO polaris_app WITH GRANT OPTION;" ;;
+    case "${CONNECT_WAS}${2:+ app}" in
+        ?10*)      echo "GRANT CONNECT ON DATABASE $1 TO polaris_app;" ;;
+        ?11*)      echo "GRANT CONNECT ON DATABASE $1 TO polaris_app WITH GRANT OPTION;" ;;
+        0001*" app") echo "GRANT CONNECT ON DATABASE $1 TO polaris_app;" ;;
+    esac
+}
+
+say_grants() { connect_grants "\"${TARGET_DB}\"" app | sed 's/^/      /'; }
+
+say_public_had_none() {  # nothing when PUBLIC had CONNECT
+    case "${CONNECT_WAS}" in 0*)
+        echo "  • PUBLIC could not connect to '${TARGET_DB}' before this restore, and cannot now; a restore that was stopped leaves it so."
+        echo "    If a role of yours connects through PUBLIC, as the owner: GRANT CONNECT ON DATABASE \"${TARGET_DB}\" TO PUBLIC;" ;;
     esac
 }
 
 # A session of the application that uses a table keeps pg_restore from replacing it, and one that writes
 # writes into a database that is half the backup's. So before anything is replaced nobody new gets in, and
-# whoever is in is ended. Two readings in a row must find no session: one that was let in just before CONNECT
-# was taken shows a moment later. Sessions of other roles are an operator's own and stay.
+# whoever is in is ended. Two readings in a row must find no session: one that is changing from the one list
+# to the other while they are read shows in the next. Listed sessions of other roles are an operator's own and stay.
+# Status 1 when it cannot; NOT_OUT then says what it could not do.
+shut_out() {
+    local left=0 quiet=0 try
+    ENDED=0 NOT_OUT="the application cannot be kept from connecting to '${TARGET_DB}'"
+    db_sql "${TARGET_DB}" "${TAKE_CONNECT}" > /dev/null 2>"${WORK}/connect.err" || return 1
+    for (( try = 0; try < 20; try++ )); do
+        NOT_OUT="the application's sessions in '${TARGET_DB}' cannot be ended"
+        left=$(db_sql "${TARGET_DB}" "${END_SESSIONS}" 2>"${WORK}/connect.err") && [[ "${left}" =~ ^[0-9]+$ ]] || return 1
+        if [[ "${left}" -eq 0 ]]; then quiet=$((quiet + 1)); else quiet=0; fi
+        if [[ "${left}" -gt "${ENDED}" ]]; then ENDED="${left}"; fi
+        if [[ "${quiet}" -eq 2 ]]; then return 0; fi
+        sleep 0.5
+    done
+    NOT_OUT="${left} of the application's sessions in '${TARGET_DB}' could not be ended"
+    return 1
+}
+
+# Before pg_restore: no other run is at work in the target, who may connect is read, and the application is shut out.
 keep_the_application_out() {
-    local was left=0 ended=0 quiet=0 try facts=$'^[01][01][01]\t'
+    local was left=0 try facts=$'^[01][01][01][01]\t'
     refuse() {
         echo "  ✗ $1; nothing was restored" >&2
         said < "${WORK}/connect.err" >&2
         exit "${EXIT_CONNECTIONS}"
     }
+    # Before who may connect is read or taken, so that a run that stops here has nothing to give back. What ends
+    # just now is gone in a moment.
+    stay_in_the_target
+    for (( try = 0; try < 40; try++ )); do
+        left=$(db_sql "${TARGET_DB}" "${OWN_STAY}" 2>"${WORK}/connect.err") || left=unread
+        if [[ "${left}" == 1 ]]; then break; fi
+        sleep 0.1
+    done
+    if [[ "${left}" != 1 ]]; then
+        refuse "this run cannot keep a session of its own in '${TARGET_DB}'"
+    fi
+    for (( try = 0; try < 6; try++ )); do
+        left=$(db_sql "${TARGET_DB}" "${OTHER_RUNS}" 2>"${WORK}/connect.err") || left=unread
+        if [[ "${left}" == 0 ]]; then break; fi
+        sleep 0.5
+    done
+    if [[ "${left}" != 0 ]]; then
+        echo "  ✗ another run of this script is at work in '${TARGET_DB}' (sessions called polaris-restore-...: ${left}). One restore of a" >&2
+        echo "    target at a time; two that start together may both stop here. Run this again when no such session is left." >&2
+        refuse "another restore of '${TARGET_DB}' could not be ruled out"
+    fi
     was=$(db_sql "${TARGET_DB}" "${CONNECT_FACTS}" 2>"${WORK}/connect.err") && [[ "${was}" =~ ${facts} ]] \
         || refuse "cannot read who may connect to '${TARGET_DB}'"
     CONNECT_WAS="${was}"
-    db_sql "${TARGET_DB}" "${TAKE_CONNECT}" > /dev/null 2>"${WORK}/connect.err" \
-        || refuse "the application cannot be kept from connecting to '${TARGET_DB}'"
-    for (( try = 0; try < 20; try++ )); do
-        left=$(db_sql "${TARGET_DB}" "${END_SESSIONS}" 2>"${WORK}/connect.err") && [[ "${left}" =~ ^[0-9]+$ ]] \
-            || refuse "the application's sessions in '${TARGET_DB}' cannot be ended"
-        if [[ "${left}" -eq 0 ]]; then quiet=$((quiet + 1)); else quiet=0; fi
-        if [[ "${left}" -gt "${ended}" ]]; then ended="${left}"; fi
-        if [[ "${quiet}" -eq 2 ]]; then break; fi
-        sleep 0.5
-    done
-    if [[ "${quiet}" -lt 2 ]]; then
-        refuse "${left} of the application's sessions in '${TARGET_DB}' could not be ended (stop the application, then run this again)"
+    case "${was}" in 0001*) echo "  • polaris_app could not connect to '${TARGET_DB}' before this restore; it gets CONNECT when every check has passed" ;; esac
+    CONNECT_TAKEN=1
+    if ! shut_out; then
+        if [[ "${ENDED}" -gt 0 ]]; then NOT_OUT="${NOT_OUT} (stop the application, then run this again)"; fi
+        refuse "${NOT_OUT}"
     fi
-    echo "  ✓ polaris_app and PUBLIC may not connect until the restore ends; sessions of the application ended: ${ended}"
-    if [[ -n "$(connect_grants x)" ]]; then
-        echo "    CONNECT is given back when this script ends. If it is killed (SIGKILL) first, as the owner of '${TARGET_DB}':"
-        connect_grants "\"${TARGET_DB}\"" | sed 's/^/      /'
+    echo "  ✓ polaris_app and PUBLIC may not connect until every check has passed; sessions of the application ended: ${ENDED}"
+    if [[ -n "$(connect_grants x app)" ]]; then
+        echo "    If this script is killed (SIGKILL), run it again, with --force. To let them in without that, as the owner of '${TARGET_DB}':"
+        say_grants
     fi
 }
 
-give_connect_back() {  # status 0 when the database's ACL is again what it was, or was never changed
-    local now
-    [[ -n "${CONNECT_WAS}" ]] || return 0
-    if now=$(db_sql "${TARGET_DB}" "BEGIN; $(connect_grants ':"DBNAME"') COMMIT; ${CONNECT_FACTS}" 2>"${WORK}/connect.err") \
-            && [[ "${now}" == "${CONNECT_WAS}" ]]; then
-        CONNECT_WAS=""
-        return 0
-    fi
-    echo "  ✗ who may connect to '${TARGET_DB}' could not be put back as it was, so the application may be locked out. As its owner:" >&2
-    connect_grants "\"${TARGET_DB}\"" | sed 's/^/      /' >&2
-    said < "${WORK}/connect.err" >&2
-    CONNECT_WAS=""
+# pg_restore's session in the target. A stop ends this script, and with it neither what runs inside the
+# container nor a statement the server is at. Status 0 when it is gone: no session in two readings in a row,
+# and no process of this script's that could still open one.
+end_pg_restore() {
+    local left quiet=0 try
+    for (( try = 0; try < 20; try++ )); do
+        left=$(db_sql "${TARGET_DB}" "${END_PG_RESTORE}" 2>"${WORK}/connect.err") || left=unread
+        if [[ "${left}" == 0 ]] && ! kill -0 "${PG_RESTORE_PID}" 2>/dev/null; then quiet=$((quiet + 1)); else quiet=0; fi
+        if [[ "${quiet}" -eq 2 ]]; then return 0; fi
+        sleep 0.5
+    done
     return 1
 }
+
+# Status 0 when who may connect is again as it was; after every check has passed, polaris_app gets CONNECT also
+# when it had none, since 09_grants.sql gives it in every Polaris database. Three tries: a signal can end one.
+give_connect_back() {
+    local now app=""
+    if [[ "${EVERY_CHECK_PASSED}" -eq 1 ]]; then app=app; fi
+    for _ in 1 2 3; do
+        now=$(db_sql "${TARGET_DB}" "BEGIN; $(connect_grants ':"DBNAME"' ${app}) COMMIT; ${CONNECT_FACTS}" 2>"${WORK}/connect.err") || continue
+        case "${app}:${CONNECT_WAS}" in
+            app:0001*) [[ "${now}" == 0101* ]] || continue ;;
+            *)         [[ "${now}" == "${CONNECT_WAS}" ]] || continue ;;
+        esac
+        CONNECT_TAKEN=0
+        return 0
+    done
+    return 1
+}
+
+say_not_given() {
+    echo "  ✗ CONNECT on '${TARGET_DB}' could not be given back, so the application may be locked out. As its owner:"
+    say_grants
+    said < "${WORK}/connect.err"
+}
+
+say_kept_out() {
+    echo "  ✗ pg_restore had begun, and not every check has passed: '${TARGET_DB}' may be part what it was and part the backup."
+    echo "    The application stays out: polaris_app and PUBLIC may not connect. Run the restore again, with --force; when every"
+    echo "    check has passed, polaris_app may connect. To let them in without that, as the owner of '${TARGET_DB}':"
+    say_grants
+    say_public_had_none
+}
+
+say_not_kept_out() {
+    echo "  ✗ pg_restore had begun, and not every check has passed: '${TARGET_DB}' may be part what it was and part the backup."
+    echo "    Stop the application: it may be at work there. This script tried to keep it out again, but ${NOT_OUT}."
+    said < "${WORK}/connect.err"
+    echo "    Then run the restore again, with --force; when every check has passed, polaris_app may connect."
+}
+
+say_not_alone() {
+    echo "  ✗ this run's session in '${TARGET_DB}', which keeps another restore of it from beginning, ended before the run did, or"
+    echo "    cannot be read. So this run does not give CONNECT back: another may be at work there."
+    said < "${WORK}/connect.err"
+    echo "    When none is, and polaris_app cannot connect, run the restore again, with --force. To let them in without that, as the"
+    echo "    owner of '${TARGET_DB}':"
+    say_grants
+    say_public_had_none
+}
+
 SCRATCH_DB=""
 SETTINGS_HELPER="${SCRIPT_DIR}/polaris_db_settings.py"
 
@@ -408,24 +575,50 @@ BANNER
 # ---------------------------------------------------------------------------
 WORK=$(mktemp -d)
 cleanup() {
-    local status=$?
-    if [[ -n "${CONNECT_WAS}" ]]; then
-        if give_connect_back; then
+    local status=$? gone=1
+    set +e
+    trap '' HUP INT TERM PIPE    # another signal does not end this half way
+    exec 2>&3                    # not the file a command's errors were going to
+    echo > /dev/null             # bash 3.2 keeps a text it could not print, and would put it into the next command's
+    if unfinished; then end_pg_restore || gone=0; fi
+    if [[ "${CONNECT_TAKEN}" -eq 1 ]]; then
+        if ! may_connect_again; then
+            if [[ "${status}" -eq 0 ]]; then status="${EXIT_CONNECTIONS}"; fi
+            if [[ "${gone}" -eq 0 ]]; then
+                echo "  ✗ pg_restore may still be at work in '${TARGET_DB}': its session (${PGAPPNAME}) could not be ended" >&2
+            fi
+            # Taken again before it is said: CONNECT can have been given since. Three tries: a signal can end one.
+            if ! unfinished; then
+                say_not_alone >&2
+            elif shut_out || shut_out || shut_out; then
+                say_kept_out >&2
+            else
+                say_not_kept_out >&2
+            fi
+        elif give_connect_back; then
             echo "  • who may connect to '${TARGET_DB}' is as it was before the restore" >&2
-        elif [[ "${status}" -eq 0 ]]; then
-            status="${EXIT_CONNECTIONS}"
+            case "${EVERY_CHECK_PASSED}${CONNECT_WAS}" in
+                00001*) echo "    polaris_app could not connect then. Run the restore again; when every check has passed, it may." >&2 ;;
+                10001*) echo "    but for polaris_app, which could not connect then: it has CONNECT now, since every check has passed" >&2 ;;
+            esac
+            say_public_had_none >&2
+        else
+            if [[ "${status}" -eq 0 ]]; then status="${EXIT_CONNECTIONS}"; fi
+            say_not_given >&2
         fi
     fi
-    rm -rf "${WORK}"
     if [[ -n "${SCRATCH_DB}" ]]; then
-        db_sql postgres "DROP DATABASE IF EXISTS \"${SCRATCH_DB}\"" > /dev/null 2>&1 || true
+        db_sql postgres "DROP DATABASE IF EXISTS \"${SCRATCH_DB}\"" > /dev/null 2>&1
     fi
+    rm -rf "${WORK}"
     exit "${status}"
 }
+exec 3>&2 4>/dev/null
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 141' PIPE
 
 step "1/6" "extracting ${BACKUP_FILE} → ${WORK}…"
 # Encrypted backups (.enc, produced when POLARIS_BACKUP_KEY_FILE was set at
@@ -593,8 +786,17 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
         said < "${WORK}/objects.err" >&2
         exit "${EXIT_DB_RESTORE_FAIL}"
     fi
+    others=$(db_sql "${TARGET_DB}" "${OTHER_SESSIONS}" 2>/dev/null) || others="they cannot be read"
+    if [[ -n "${others}" ]]; then
+        echo "  • other sessions in '${TARGET_DB}', not ended by this script; a transaction open in one can make the restore wait: $(polaris_shown "${others}")"
+    fi
+    # In the background, and waited for: a signal then stops this script while pg_restore is at work, not when it has ended.
     pg_restore_rc=0
-    run_pg_restore "${EXTRACTED}/polaris.dump" 2>"${WORK}/pg_restore.err" || pg_restore_rc=$?
+    PG_RESTORE_BEGAN=1
+    run_pg_restore "${EXTRACTED}/polaris.dump" 2>"${WORK}/pg_restore.err" 3>&- &
+    PG_RESTORE_PID=$!
+    wait "${PG_RESTORE_PID}" || pg_restore_rc=$?
+    PG_RESTORE_PID=""
     # Its errors can quote a row of the backup, line breaks included: each line is shown, and marked as not ours.
     python3 "${SCRIPT_DIR}/polaris_shown.py" --lines < "${WORK}/pg_restore.err" | sed 's/^/    | /' >&2
 
@@ -625,11 +827,7 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
         echo "    ($(printf '%s\n' "${not_restored}" | grep -c .) in all; its errors above say why.) End what uses them, then run the restore again." >&2
         exit "${EXIT_DB_RESTORE_FAIL}"
     fi
-    echo "  ✓ pg_restore replaced and loaded every table, view, sequence and routine of the backup (${restored_tables} tables in public schema)"
-    if [[ "${pg_restore_rc}" -ne 0 ]]; then
-        echo "    Note: pg_restore exited ${pg_restore_rc} on the errors above. None of them kept an object of the backup"
-        echo "    from being replaced or its rows from being loaded."
-    fi
+    echo "  • pg_restore has ended (exit ${pg_restore_rc}, ${restored_tables} tables in public schema); the comparison with the backup follows"
 
     # The backup's database settings. pg_restore applies them only with --create, so until 2026-10-10
     # a restore into a new database lost them, and one into an initialised database kept that
@@ -702,8 +900,9 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
     for stale in $(db_sql postgres "SELECT datname FROM pg_database WHERE datname LIKE 'polaris\\_restore\\_privileges\\_%'" 2>/dev/null); do
         db_sql postgres "DROP DATABASE IF EXISTS \"${stale}\"" > /dev/null 2>&1 || true
     done
+    # No connection but a superuser's: what another role changed in it would read as the backup's.
     SCRATCH_DB="polaris_restore_privileges_$$"
-    if ! scratch_err=$(db_sql postgres "CREATE DATABASE \"${SCRATCH_DB}\" TEMPLATE template0" 2>&1); then
+    if ! scratch_err=$(db_sql postgres "CREATE DATABASE \"${SCRATCH_DB}\" TEMPLATE template0 CONNECTION LIMIT 0" 2>&1); then
         SCRATCH_DB=""
         echo "  ✗ cannot create a scratch database to read the backup's privileges, so the restore is unverified:" >&2
         printf '%s\n' "${scratch_err}" | sed -n '1,5p' | sed 's/^/      /' >&2
@@ -776,6 +975,12 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
         printf '%s\n' "${privilege_mismatch}" | sed -n '1,100p' | sed 's/^/      /' >&2
         privileges_fail
     fi
+    # The comparison names an object of the backup that is not there, so only now can this be said.
+    echo "  ✓ pg_restore replaced and loaded every table, view, sequence and routine of the backup"
+    if [[ "${pg_restore_rc}" -ne 0 ]]; then
+        echo "    Note: pg_restore exited ${pg_restore_rc} on the errors above. None of them kept an object of the backup"
+        echo "    from being replaced or its rows from being loaded."
+    fi
     echo "  ✓ the backup's privileges, restored: $(printf '%s\n' "${want_privileges}" | grep -c .) tables, columns, routines, sequences and defaults"
     if [[ "${settings_failed}" -eq 1 ]]; then
         echo "  ✗ the privileges are the backup's, but its database settings are not (above)" >&2
@@ -842,9 +1047,22 @@ fi
 # Step 7: Final summary
 # ---------------------------------------------------------------------------
 if [[ "${SKIP_DB}" -eq 0 ]]; then
-    step "5/6" "connections: who may connect to '${TARGET_DB}', as before the restore…"
-    give_connect_back || exit "${EXIT_CONNECTIONS}"
-    echo "  ✓ as it was"
+    EVERY_CHECK_PASSED=1
+    step "5/6" "connections: every check has passed…"
+    if ! may_connect_again; then
+        CONNECT_TAKEN=0
+        say_not_alone >&2
+        exit "${EXIT_CONNECTIONS}"
+    fi
+    if ! give_connect_back; then
+        CONNECT_TAKEN=0
+        say_not_given >&2
+        exit "${EXIT_CONNECTIONS}"
+    fi
+    case "${CONNECT_WAS}" in
+        0001*) echo "  ✓ polaris_app may connect" ;;
+        *)     echo "  ✓ who may connect is as it was" ;;
+    esac
 fi
 step "6/6" "restore complete."
 cat <<DONE
@@ -863,4 +1081,10 @@ cat <<DONE
   Operator runbook:  docs/operator/OPERATIONS.md § Backup & restore
 
 DONE
+if [[ "${SKIP_DB}" -eq 0 ]]; then
+    case "${CONNECT_WAS}" in 0001*)
+        echo "  • polaris_app could not connect to '${TARGET_DB}' before this restore. This script gave it CONNECT, as 09_grants.sql does." ;;
+    esac
+    say_public_had_none
+fi
 exit "${EXIT_OK}"
