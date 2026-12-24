@@ -21,8 +21,8 @@ append-only audit of record, enforced in the database schema rather than in
 policy. Its cryptographic posture is stated in docs/PRODUCTION-READINESS.md.
 
 Pre-pilot means it works end to end, and outside wallets and an outside
-conformance suite have exercised it. The constitution (the ten hard constraints C1 to C10 and
-the vocation) is MISSION.md.
+conformance suite have exercised it. The constitution (the vocation,
+the six rules and the ten hard constraints C1 to C10) is MISSION.md.
 
 ================================================================================
 Components and their separate notices

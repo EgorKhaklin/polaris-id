@@ -208,6 +208,14 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Changed
 - README.md is a short front page: what Polaris is, what has been tested and certified, one install line and the way to the documents. Its badges stand at the top of docs/reference/SPEC-COMPLIANCE.md, its algorithm table in docs/reference/PQC-POSTURE.md, the names of the tested wallets and libraries and the negative vectors in docs/reference/INTEROP.md, the offline check in docs/STRANGER-PATH.md and the two SDKs in docs/INTEGRATION.md; docs/assets/nav/, rule.svg and band.svg, which only it showed, are removed.
+- MISSION.md gains six rules under the vocation, by the owner's direction of 2026-12-23. C1 to C10 are unchanged. The next six lines give each rule and its cost.
+- Rule 1: one active ID per person per issuer, never per world. A person can hold an active ID from each of two installations.
+- Rule 2: nobody is forced to take an ID or to show one. The authority keeps a way open for people without one.
+- Rule 3: a failed check never cuts off food, care or school by itself. Somebody looks at the case first, which takes staff and time.
+- Rule 4: no shared biometric database. A fingerprint or a face cannot find a person who enrolled twice.
+- Rule 5: no fields for religion, race or ethnicity. No report can be split by them.
+- Rule 6: canceling an ID needs a notice, a reason and an appeal. Canceling takes longer, and the authority answers the appeals.
+- `check_no_biometric_religion_race_fields` fails the build when a table or a column is added whose name says a biometric, a person's picture, religion, race or ethnicity (MISSION.md, rules 4 and 5).
 - The project site says what Polaris is on its first screen, an identity token system, and uses shorter sentences throughout. Its film and music are gone, and the opening doors stay. The page never holds the scroll at the statue or the five windows, a visitor can turn the card by hand, and the card reader stands on the table of the scene before it. Shared links carry the same words in their title and picture.
 - The project site runs as one story, from the opening doors to the pole star. One card opens under the vault, goes through the reader and rises into the night, and scenes blend into the next without dividing lines. The question the age dial answers comes right after the opening, the five national sandboxes have a scene of their own, and phones and tablets have their own layout of each scene. The first screen leads with its question.
 - The project site's privacy notice names the two entries it keeps in session storage and the one attribute its verifier requests in the German EUDI Wallet sandbox.

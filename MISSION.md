@@ -40,6 +40,52 @@ refused on that ground.
 
 ---
 
+## The six rules
+
+These rules stand under the vocation and beside C1-C10, and loosen none of
+them. An ID here is a Polaris token. The authority is whoever runs Polaris.
+Each rule says what the software holds and what the authority must do itself.
+
+1. **One active ID per person per issuer, never per world.** An issuer here
+   is one installation of Polaris, with its own database and keys, however
+   many agencies share it.
+   - Held by the software: the database refuses a second active ID on a
+     person's record (C3).
+   - Duty of the authority: keep one record for each person, and never count
+     or match people beyond its own installation.
+
+2. **Nobody is forced to take an ID or to show one.**
+   - Duty of the authority: force nobody, keep a way open for people without
+     an ID, and give no access to an organization that forces them.
+
+3. **A failed check never cuts off food, care or school by itself.**
+   - Duty of the authority: never let a failed check alone end anyone's food,
+     care or school, and give no access to an organization that does.
+
+4. **No shared biometric database.**
+   - Held by the software: the database has no field for a person's
+     fingerprint, face or iris, or for a template made from one. It records
+     which kind was checked and the result.
+   - Duty of the authority: build no shared one beside Polaris.
+
+5. **No fields for religion, race or ethnicity.**
+   - Held by the software: the database has no field for a person's religion,
+     race or ethnicity.
+   - Duty of the authority: write none of them into another field, such as a
+     reason or a note.
+
+6. **Canceling an ID needs a notice, a reason and an appeal.**
+   - Held by the software: revoking an ID is refused without one of six listed
+     reasons (`RevocationList`).
+   - Duty of the authority: give the person notice and the reason, and hear an
+     appeal.
+
+For rules 4 and 5 the software holds an absence, as it does for C10:
+`check_no_biometric_religion_race_fields` fails the build when a table or a
+column is added whose name says one of these.
+
+---
+
 ## Why Polaris exists
 
 Polaris is a pre-pilot identity-token system: what a sovereign-grade
@@ -151,8 +197,8 @@ failed-login counter, a no-inline-scripts CSP, cryptography named in a
 registry rather than in code, bounded aggregation, and concurrency proven
 with real threads. They are load-bearing and machine-checked, but they are
 best-practice controls, not rights guarantees. The hierarchy is one line
-deep: **vocation, then constitutional constraints, then engineering
-invariants**; no deeper apparatus governs them (see v9.55).
+deep: **vocation, then the six rules and the constitutional constraints,
+then engineering invariants**; no deeper apparatus governs them (see v9.55).
 
 | # | Constraint | Tier | Where enforced |
 |---|------------|------|----------------|
@@ -192,8 +238,8 @@ the layer is provably able to catch what it claims to catch.
 `check_c1c10_objects_resolve` fails the build if the table above names
 an enforcement object the code does not define.
 
-There is no separate meta-constraint. The constitution is C1-C10 and
-the vocation, nothing else. The self-monitoring apparatus that earlier
+There is no separate meta-constraint. The constitution is the vocation,
+the six rules and C1-C10, nothing else. The self-monitoring apparatus that earlier
 versions ran in that role was removed at v9.55; the record is in
 CHANGELOG.md.
 

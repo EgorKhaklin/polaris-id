@@ -18,7 +18,7 @@ generated, so they are as current as the last reader who corrected them.
 polaris/
 │
 ├── README.md                     ← the front page
-├── MISSION.md                    ← the constitution (C1-C10 and the vocation)
+├── MISSION.md                    ← the constitution (the vocation, the six rules and C1-C10)
 ├── ROADMAP.md                    ← the inventory of what is built and the map of what would have to happen, P0 to P9, under docs/OPERATING-CONTRACT.md
 ├── CHANGELOG.md                  ← every ship, never edited retroactively
 ├── CONTRIBUTING.md / SECURITY.md ← contributor guide; vulnerability disclosure
@@ -207,7 +207,7 @@ The authority layer's institutional protocol, built on the product and verified 
 ## The constitutional spine
 
 ```
-MISSION.md                         the constitution: C1-C10 and the vocation
+MISSION.md                         the constitution: the vocation, the six rules and C1-C10
 polaris_checks/checks.py           the machine-checkable enforcement, gating CI
 docs/PRODUCTION-READINESS.md       the bound on every claim
 ROADMAP.md                         what comes next, phase by phase

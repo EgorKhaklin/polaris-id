@@ -1291,6 +1291,58 @@ def test_c10_no_money_check_fails_on_money_table(tmp_path):
     assert checks.check_c10_no_money_tables(tmp_path)[0].level == "OK", "a comment is not a column"
 
 
+def test_no_biometric_religion_race_fields_check(tmp_path):
+    mig = tmp_path / "polaris_sql" / "migrations"
+    mig.mkdir(parents=True)
+    schema, up = tmp_path / "polaris_sql" / "01_schema.sql", mig / "2026-01-01-001-x.up.sql"
+
+    def run(sql, migration=""):
+        schema.write_text(sql)
+        up.write_text(migration)
+        return checks.check_no_biometric_religion_race_fields(tmp_path)[0]
+
+    # The columns that carry such a word today, and harmless names that contain one.
+    good = ("CREATE TABLE Individual (individual_id SERIAL, legal_name VARCHAR(200));\n"
+            "CREATE TABLE EnrollmentProofing (biometric_modality VARCHAR(16) CHECK (biometric_modality IN ('FACE', 'IRIS')),\n"
+            "    biometric_quality NUMERIC(5,2), biometric_liveness_passed BOOLEAN, notes TEXT);\n"
+            "CREATE TABLE IdentityToken (biometric_binding_type VARCHAR(20), biometric_enrolled_date TIMESTAMP);\n"
+            "CREATE TABLE RecoveryRequest (biometric_verified BOOLEAN, biometric_recorded_by INTEGER);\n"
+            "CREATE TABLE VerificationContext (requires_biometric BOOLEAN);\n"
+            "CREATE TABLE DeviceBinding (device_fingerprint VARCHAR(128) UNIQUE);\n"
+            "CREATE TABLE Harmless (trace_id INTEGER, grace_until DATE, interface TEXT, surface TEXT, invoice_no TEXT);\n")
+    assert run(good).level == "OK", "must PASS on the names that exist today and on harmless neighbors"
+    assert run(good, "-- ALTER TABLE Individual ADD COLUMN religion TEXT;\n/* race TEXT */\n").level == "OK", \
+        "a comment is not a column"
+
+    # A schema that defines nothing holds nothing.
+    assert run("-- CREATE TABLE Individual (individual_id SERIAL);\n").level == "FAIL", "must FAIL on an empty schema"
+
+    def refused(name, sql, migration=""):
+        out = run(sql, migration)
+        assert out.level == "FAIL" and name in out.message, "must FAIL naming %s, got: %s" % (name, out.message)
+
+    # Rule 4: a template, a picture, or a body part; by column, by table, in any case or quoting.
+    for col in ("biometric_template BYTEA", "face_embedding BYTEA", "irisCode TEXT", "fingerprints JSONB", "portrait BYTEA",
+                "minutiae BYTEA", '"voiceprint" BYTEA', "template BYTEA", "selfie_uri TEXT"):
+        refused(col.split()[0].strip('"'), good + "CREATE TABLE Extra (extra_id SERIAL, %s);\n" % col)
+    refused("FaceGallery", good + "CREATE UNLOGGED TABLE IF NOT EXISTS public.FaceGallery (gallery_id SERIAL, body BYTEA);\n")
+    # Rule 5.
+    for col in ("religion VARCHAR(40)", "religious_affiliation TEXT", "race TEXT", "race_code CHAR(2)", "ethnicity TEXT",
+                "ethnic_group INTEGER", "faith TEXT", "caste TEXT", "tribal_id TEXT"):
+        refused(col.split()[0], good.replace("legal_name", col + ", legal_name"))
+        refused(col.split()[0], good, "alter table Individual add column if not exists %s;\n" % col)
+    # A column that carries the word today, widened into a place for a template.
+    refused("biometric_quality", good.replace("NUMERIC(5,2)", "BYTEA"))
+    refused("biometric_modality", good, "ALTER TABLE EnrollmentProofing ALTER COLUMN biometric_modality TYPE TEXT;\n")
+    # The shapes a reader of the first name alone would pass.
+    refused("religion", good, "ALTER TABLE Individual ADD COLUMN note TEXT, ADD COLUMN religion TEXT;\n")
+    refused("ethnicity", good, "ALTER TABLE Individual RENAME COLUMN note TO ethnicity;\n")
+    refused("RaceRegister", good, "ALTER TABLE Harmless RENAME TO RaceRegister;\n")
+    refused("religion", good, "DO $$ BEGIN EXECUTE 'ALTER TABLE Individual ADD COLUMN religion TEXT'; END $$;\n")
+    # A string that closes a parenthesis or holds a comment mark does not hide what follows it.
+    refused("race", good + "CREATE TABLE Extra (label TEXT DEFAULT 'a) -- b', race TEXT);\n")
+
+
 def test_open_redirect_guard_fails_on_naive_guard(tmp_path):
     (tmp_path / "polaris_web").mkdir()
     # The helper exists, but app.py still uses the naive '//'-only guard it was
