@@ -31,9 +31,9 @@ import kotlin.test.assertEquals
 private val technical = setOf("vct", "iss", "iat", "exp", "cnf", "_sd", "_sd_alg")
 
 /** The values the library's SD-JWT verifier returns for the answer [text], the technical claims left out. */
-fun readSdJwt(text: String, nonce: String = NONCE): List<JsonElement> = runBlocking {
+fun readSdJwt(text: String, nonce: String = NONCE, audience: String = CLIENT_ID): List<JsonElement> = runBlocking {
     val claims = SdJwtKb.fromCompactSerialization(text).verify(
-        EcPublicKey.fromJwk(ecJwk(Pki.sdJwtSigner.keys)), { it == nonce }, { it == CLIENT_ID }, { it.epochSeconds == T0.epochSecond },
+        EcPublicKey.fromJwk(ecJwk(Pki.sdJwtSigner.keys)), { it == nonce }, { it == audience }, { it.epochSeconds == T0.epochSecond },
     )
     claims.filterKeys { it !in technical }.values.toList()
 }

@@ -57,11 +57,11 @@ if [ "$gradle_status" -ne 0 ]; then
   echo "RESULT: FAIL, the build or its JVM tests failed (gradle exited $gradle_status)" >&2
   exit 1
 fi
-# Require all 27 test classes and all 925 tests. Missing results, a skipped test or any other
+# Require all 28 test classes and all 943 tests. Missing results, a skipped test or any other
 # count fails the run, so an ignored test or a test worker that dies before writing its class's
 # results cannot leave this green.
-JVM_CLASSES="DispatcherTest NothingAtRestTest OutsideVectorsTest ProfileAndPinTest RefusalTest ScanTest StructuralTest vp.AnswerTest vp.AssemblerTest vp.ClaimsPathTest vp.DcqlTest vp.FetchTest vp.FormTest vp.GrantTest vp.HeldTest vp.HttpsTransportTest vp.InspectorTest vp.LaunchUrlTest vp.RequestRowsTest vp.ResponseKeyTest vp.SessionProcessTest vp.SessionTest vp.StrictJsonTest vp.ThumbprintTest vp.TranscriptTest vp.ViewTest vp.X509TrustTest"
-JVM_TESTS=925
+JVM_CLASSES="DispatcherTest NothingAtRestTest OutsideVectorsTest ProfileAndPinTest RefusalTest ScanTest StructuralTest vp.AnswerTest vp.AssemblerTest vp.ClaimsPathTest vp.DcqlTest vp.FetchTest vp.FormTest vp.GrantTest vp.HeldTest vp.HttpsTransportTest vp.InspectorTest vp.LaunchUrlTest vp.PageTest vp.RequestRowsTest vp.ResponseKeyTest vp.SessionProcessTest vp.SessionTest vp.StrictJsonTest vp.ThumbprintTest vp.TranscriptTest vp.ViewTest vp.X509TrustTest"
+JVM_TESTS=943
 RESULTS=engine/build/test-results/test
 for class in $JVM_CLASSES; do
   [ -f "$RESULTS/TEST-engine.$class.xml" ] || { echo "RESULT: FAIL, no JVM test results for $class ($RESULTS)" >&2; exit 1; }
@@ -73,7 +73,7 @@ if grep -lE '<(failure|error|skipped)' "$RESULTS"/*.xml >/dev/null 2>&1; then
 fi
 jvm_tests=$(grep -ho 'tests="[0-9]*"' "$RESULTS"/*.xml | grep -o '[0-9]*' | awk '{ n += $1 } END { print n + 0 }')
 [ "$jvm_tests" = "$JVM_TESTS" ] || { echo "RESULT: FAIL, $jvm_tests JVM tests ran, not $JVM_TESTS" >&2; exit 1; }
-echo "jvm tests  $jvm_tests passed, 0 failed, 0 skipped, in 27 classes"
+echo "jvm tests  $jvm_tests passed, 0 failed, 0 skipped, in 28 classes"
 
 # 2. The emitted signatures: no network, read-only root, no capabilities, not root.
 docker run --rm --name "$(container_name)" --network none --read-only --tmpfs /tmp --cap-drop ALL \

@@ -3,6 +3,7 @@
 package engine.vp
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,16 +14,16 @@ import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.ASN1String
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x500.style.BCStyle
-import java.net.URI
 import java.security.cert.X509Certificate
 
 /**
  * What the holder is shown: who asks, where the answer goes and everything that would leave. The
- * verifier's name comes from its certificate, never from its metadata.
+ * verifier's name comes from its certificate, never from its metadata. A page that signed nothing
+ * has no name here, only the origin the platform gave.
  */
 object Consent {
     fun view(request: VerifiedRequest, matches: List<Dcql.Match>): JsonObject = buildJsonObject {
-        verifier(request.leaf, URI(request.responseUri).host)
+        verifier(Verifier.of(request))
         put("credentials", buildJsonArray {
             for (match in matches) add(buildJsonObject {
                 put("query", match.query.id)
@@ -52,7 +53,7 @@ object Consent {
     }
 
     /** The view of a refusal: who asked and where the answer would go. */
-    fun refusal(verifier: Verifier): JsonObject = buildJsonObject { verifier(verifier.leaf, verifier.responseHost) }
+    fun refusal(verifier: Verifier): JsonObject = buildJsonObject { verifier(verifier) }
 
     /** The SHA-256 of the view's bytes as the engine emits them. */
     fun digest(view: JsonObject): String = sha256(view.toString())
@@ -61,14 +62,16 @@ object Consent {
     fun dnsNames(leaf: X509Certificate): List<String> =
         leaf.subjectAlternativeNames.orEmpty().filter { it[0] == 2 }.map { it[1] as String }
 
-    private fun JsonObjectBuilder.verifier(leaf: X509Certificate, responseHost: String?) {
+    private fun JsonObjectBuilder.verifier(verifier: Verifier) {
+        put("verifier", verifier.leaf?.let(::named) ?: JsonNull)
+        if (verifier.origin != null) put("origin", verifier.origin) else put("response_host", verifier.responseHost)
+    }
+
+    private fun named(leaf: X509Certificate) = buildJsonObject {
         val subject = X500Name.getInstance(leaf.subjectX500Principal.encoded)
-        put("verifier", buildJsonObject {
-            put("organization", subject.first(BCStyle.O))
-            put("common_name", subject.first(BCStyle.CN))
-            put("dns_names", JsonArray(dnsNames(leaf).map(::JsonPrimitive)))
-        })
-        put("response_host", responseHost)
+        put("organization", subject.first(BCStyle.O))
+        put("common_name", subject.first(BCStyle.CN))
+        put("dns_names", JsonArray(dnsNames(leaf).map(::JsonPrimitive)))
     }
 
     /** The first attribute of [type]. One part of a name can carry others beside it. */

@@ -5,7 +5,7 @@ package engine.vp
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 
-/** OpenID4VP redirect handover for an mdoc, OpenID4VP 1.0 Appendix B.2.6.1. */
+/** The two handovers of an mdoc: by redirect (OpenID4VP 1.0 Appendix B.2.6.1) and through the Digital Credentials API (B.2.6.2). */
 object Transcript {
     fun handoverInfoBytes(
         clientId: String, nonce: String, jwkThumbprint: ByteArray?, responseUri: String,
@@ -20,16 +20,26 @@ object Transcript {
     fun sessionTranscriptBytes(
         clientId: String, nonce: String, jwkThumbprint: ByteArray?, responseUri: String,
     ): ByteArray {
-        val info = handoverInfoBytes(clientId, nonce, jwkThumbprint, responseUri)
-        return ByteArrayOutputStream().apply {
-            write(0x83)
-            write(0xf6)
-            write(0xf6)
-            write(0x82)
-            text("OpenID4VPHandover")
-            bytes(0x40, MessageDigest.getInstance("SHA-256").digest(info))
-        }.toByteArray()
+        return transcript("OpenID4VPHandover", handoverInfoBytes(clientId, nonce, jwkThumbprint, responseUri))
     }
+
+    /** [origin] as the platform gave it, without a prefix. */
+    fun pageTranscriptBytes(origin: String, nonce: String, jwkThumbprint: ByteArray): ByteArray =
+        transcript("OpenID4VPDCAPIHandover", ByteArrayOutputStream().apply {
+            write(0x83)
+            text(origin)
+            text(nonce)
+            bytes(0x40, jwkThumbprint)
+        }.toByteArray())
+
+    private fun transcript(handover: String, info: ByteArray): ByteArray = ByteArrayOutputStream().apply {
+        write(0x83)
+        write(0xf6)
+        write(0xf6)
+        write(0x82)
+        text(handover)
+        bytes(0x40, MessageDigest.getInstance("SHA-256").digest(info))
+    }.toByteArray()
 
     private fun ByteArrayOutputStream.text(value: String) = bytes(0x60, value.encodeToByteArray())
 

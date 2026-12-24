@@ -55,7 +55,10 @@ class Custody(private val area: SecureArea) {
         }
         val claims = buildJsonObject {
             put("iat", spent.at.epochSecond)
-            put("aud", spent.consented.clientId)
+            put("aud", when (val to = spent.consented.to) {
+                is Destination.Address -> to.clientId
+                is Destination.Page -> "origin:${to.origin}"
+            })
             put("nonce", spent.consented.nonce)
             put("sd_hash", sha256(share.sdJwt()))
         }
@@ -66,7 +69,10 @@ class Custody(private val area: SecureArea) {
     /** DeviceAuthentication, ISO/IEC 18013-5 section 9.1.3.4, signed with its payload left out. */
     private suspend fun deviceSignature(consented: Consented, share: Share, alias: String): ByteArray {
         val thumbprint = Thumbprint.ecP256(consented.responseKey.jwk)
-        val transcript = Transcript.sessionTranscriptBytes(consented.clientId, consented.nonce, thumbprint, consented.responseUri)
+        val transcript = when (val to = consented.to) {
+            is Destination.Address -> Transcript.sessionTranscriptBytes(to.clientId, consented.nonce, thumbprint, to.responseUri)
+            is Destination.Page -> Transcript.pageTranscriptBytes(to.origin, consented.nonce, thumbprint)
+        }
         val authentication = Cbor.encode(buildCborArray {
             add("DeviceAuthentication")
             add(RawCbor(transcript))

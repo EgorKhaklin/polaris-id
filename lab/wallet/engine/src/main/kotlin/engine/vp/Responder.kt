@@ -11,16 +11,16 @@ import org.multipaz.crypto.JsonWebEncryption
 import java.net.URI
 import java.net.URISyntaxException
 
-/** Seals an answer and posts it once, to the address the Request Object gave (OpenID4VP 1.0 sections 8.2 and 8.3). */
+/** Seals an answer, and posts it once to the address a Request Object gave (OpenID4VP 1.0 sections 8.2 and 8.3). */
 class Responder(private val transport: Transport) {
     /** Sends [text]. What comes back is where the holder goes next, or null. Nothing is sent a second time. */
-    suspend fun send(text: String, key: ResponseKey.Chosen, responseUri: String): String? {
-        val jwe = seal(text, key)
-        Inspector.checkSealed(jwe, key)
-        return next(transport.post(Requests.response(responseUri, jwe), sha256(text)))
-    }
+    suspend fun send(text: String, key: ResponseKey.Chosen, responseUri: String): String? =
+        next(transport.post(Requests.response(responseUri, seal(text, key)), sha256(text)))
 
-    private suspend fun seal(text: String, key: ResponseKey.Chosen): String = JsonWebEncryption.encrypt(
+    suspend fun seal(text: String, key: ResponseKey.Chosen): String =
+        encrypt(text, key).also { Inspector.checkSealed(it, key) }
+
+    private suspend fun encrypt(text: String, key: ResponseKey.Chosen): String = JsonWebEncryption.encrypt(
         claimsSet = Json.parseToJsonElement(text) as JsonObject,
         recipientPublicKey = EcPublicKey.fromJwk(key.jwk),
         encAlg = if (key.enc == "A256GCM") Algorithm.A256GCM else Algorithm.A128GCM,
