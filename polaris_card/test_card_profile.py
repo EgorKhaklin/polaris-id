@@ -189,6 +189,16 @@ class VerdictTests(unittest.TestCase):
         v = cp.verify_card(self._card(pq=True), verify_classical=lambda d, s: False,
                            verify_pq=lambda d, s: True)
         self.assertFalse(v["authentic"])
+        # A signature this reader has no check for is not one that verified.
+        for given, unchecked in (({"verify_classical": lambda d, s: True}, "an ML-DSA-65"),
+                                 ({"verify_pq": lambda d, s: True}, "a P-256")):
+            for require_pq in (False, True):
+                with self.subTest(unchecked=unchecked, require_pq=require_pq):
+                    v = cp.verify_card(self._card(pq=True), require_pq=require_pq, **given)
+                    self.assertFalse(v["authentic"])
+                    self.assertFalse(v["signatures_agree"])
+                    self.assertEqual(v["note"], "the card carries %s issuer signature and this reader "
+                                                "was given no way to check it" % unchecked)
 
     def test_a_pq_requiring_verifier_refuses_a_classical_only_card(self):
         v = cp.verify_card(self._card(), verify_classical=lambda d, s: True, require_pq=True)

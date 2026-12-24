@@ -286,7 +286,9 @@ def verify_card(blob, *, verify_classical=None, verify_pq=None, require_pq=False
 
     THE ANTI-DOWNGRADE RULE. When both signatures are present, BOTH must verify. The obvious
     alternative, accept-if-either, hands the whole scheme to whoever breaks the weaker
-    algorithm first: that is the entire reason the card carries two. And `require_pq` is what a
+    algorithm first: that is the entire reason the card carries two. A signature the card carries
+    and this call was given no check for has not verified, so the card is refused, with
+    `require_pq` and without it: hand in both checks. And `require_pq` is what a
     verifier sets once post-quantum silicon is fielded, so a classical-only card is refused by
     policy rather than quietly accepted forever."""
     v = {"parsed": False, "classical_signature": None, "post_quantum_signature": None,
@@ -315,14 +317,18 @@ def verify_card(blob, *, verify_classical=None, verify_pq=None, require_pq=False
         v["note"] = ("this verifier requires a post-quantum issuer signature and the card "
                      "carries none")
         return v
-    checked = [x for x in (v["classical_signature"], v["post_quantum_signature"])
-               if x is not None]
-    if not checked:
-        v["note"] = "no verifier was supplied for any signature the card carries"
-        return v
+    checked = (v["classical_signature"], v["post_quantum_signature"])
     if False in checked:
         v["note"] = ("a signature the card carries did not verify. Both must verify when both "
                      "are present, or breaking the weaker algorithm is enough to forge a card")
+        return v
+    if has_classical and verify_classical is None:
+        v["note"] = ("the card carries a P-256 issuer signature and this reader was given no way "
+                     "to check it")
+        return v
+    if has_pq and verify_pq is None:
+        v["note"] = ("the card carries an ML-DSA-65 issuer signature and this reader was given no "
+                     "way to check it")
         return v
     v["signatures_agree"] = True
     if now is not None:

@@ -18,6 +18,13 @@ try:
 except ImportError:                      # pragma: no cover - the flat layout
     import card_profile as cp            # type: ignore
     import verifier_device as vd         # type: ignore
+try:
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, mldsa, utils
+    _HAVE_MLDSA = True
+except ImportError:                      # pragma: no cover - a cryptography without ML-DSA
+    _HAVE_MLDSA = False
 
 
 #: What POST /api/v1/verify answers for a credential that stands, as far as the device reads it.
@@ -279,6 +286,7 @@ class TheAcceptingPathTests(unittest.TestCase):
         return self.device.decide(_presentation(self.device, card_object=self.card),
                                   verify_response=self.ok,
                                   verify_card_signature=lambda d, s: card_signature_ok,
+                                  verify_card_signature_pq=lambda d, s: card_signature_ok,
                                   now=self.NOW, **kw)
 
     def _assertion(self, authentic=True, fresh=True, status="ACTIVE", key="aa"):
@@ -428,6 +436,91 @@ class TheAcceptingPathTests(unittest.TestCase):
         for named in (ref, ref.hex()):
             with self.subTest(type(named).__name__):
                 self.assertTrue(self._decide(online_status=dict(YES, credential_ref=named))["accepted"])
+
+
+@unittest.skipUnless(_HAVE_MLDSA or os.environ.get("CI"), "needs a cryptography with ML-DSA")
+class EverySignatureOfTheCardTests(unittest.TestCase):
+    """A card object can carry a P-256 and an ML-DSA-65 issuer signature. The device takes the card as
+    authentic only when it checked every signature the card carries and each one verified, with
+    `require_pq` and without it. The signatures here are real."""
+
+    NOW = 1_800_000_000
+
+    @classmethod
+    def setUpClass(cls):
+        p256, ml_dsa = ec.generate_private_key(ec.SECP256R1()), mldsa.MLDSA65PrivateKey.generate()
+        over_digest = ec.ECDSA(utils.Prehashed(hashes.SHA256()))
+
+        def check(verify, *how):
+            def answer(digest, signature):
+                try:
+                    verify(signature, digest, *how)
+                except (InvalidSignature, ValueError):
+                    return False
+                return True
+            return answer
+        cls.p256 = staticmethod(lambda digest: p256.sign(digest, over_digest))
+        cls.ml_dsa = staticmethod(ml_dsa.sign)
+        cls.checks = {"verify_card_signature": check(p256.public_key().verify, over_digest),
+                      "verify_card_signature_pq": check(ml_dsa.public_key().verify)}
+
+    def _verdicts(self, p256, ml_dsa, given=("verify_card_signature", "verify_card_signature_pq")):
+        """What a device says about a card with these signatures: without require_pq, then with it."""
+        card = cp.build_card(
+            token_value="TOK", issuing_authority=1, activation_sequence=1,
+            issued_at=1_757_000_000, expires_at=1_914_766_400,
+            card_key_classical=bytes(cp.CLASSICAL_KEY_LEN), sign_classical=p256, sign_pq=ml_dsa)
+        said = []
+        for require_pq in (False, True):
+            device = vd.VerifierDevice("counter-1", require_pq=require_pq)
+            said.append(device.decide(
+                _presentation(device, card_object=card), verify_response=lambda b, s: True,
+                online_status=dict(YES, token_value="TOK"), now=self.NOW,
+                **{name: self.checks[name] for name in given}))
+        return said
+
+    def _refused(self, verdicts, why):
+        for require_pq, v in zip((False, True), verdicts):
+            with self.subTest(require_pq=require_pq):
+                self.assertFalse(v["accepted"])
+                self.assertIs(v["card_authentic"], False)
+                self.assertIn(why, v["note"])
+
+    def test_a_card_with_two_good_signatures_is_accepted(self):
+        for v in self._verdicts(self.p256, self.ml_dsa):
+            self.assertTrue(v["accepted"], v["note"])
+
+    def test_a_bad_ml_dsa_signature_is_refused_beside_a_good_p256_one(self):
+        for name, bad in (("junk", lambda d: bytes(3309)),
+                          ("over other bytes", lambda d: self.ml_dsa(bytes(32)))):
+            with self.subTest(name):
+                self._refused(self._verdicts(self.p256, bad), "did not verify")
+
+    def test_a_bad_p256_signature_is_refused_beside_a_good_ml_dsa_one(self):
+        for name, bad in (("junk", lambda d: bytes(71)),
+                          ("over other bytes", lambda d: self.p256(bytes(32)))):
+            with self.subTest(name):
+                self._refused(self._verdicts(bad, self.ml_dsa), "did not verify")
+
+    def test_a_signature_the_device_cannot_check_is_refused_good_or_bad(self):
+        for unchecked, given, cards in (
+                ("ML-DSA-65", "verify_card_signature",
+                 ((self.p256, self.ml_dsa), (self.p256, lambda d: bytes(3309)))),
+                ("P-256", "verify_card_signature_pq",
+                 ((self.p256, self.ml_dsa), (lambda d: bytes(71), self.ml_dsa)))):
+            for state, (p256, ml_dsa) in zip(("good", "junk"), cards):
+                with self.subTest(unchecked=unchecked, state=state):
+                    self._refused(self._verdicts(p256, ml_dsa, given=(given,)),
+                                  "%s issuer signature and this reader was given no way to check it"
+                                  % unchecked)
+
+    def test_a_card_with_only_a_p256_signature_is_accepted_unless_more_is_required(self):
+        for given in (("verify_card_signature",), ("verify_card_signature", "verify_card_signature_pq")):
+            with self.subTest(given=given):
+                plain, required = self._verdicts(self.p256, None, given=given)
+                self.assertTrue(plain["accepted"], plain["note"])
+                self.assertFalse(required["accepted"])
+                self.assertIn("requires a post-quantum issuer signature", required["note"])
 
 
 if __name__ == "__main__":
