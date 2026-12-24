@@ -32348,6 +32348,17 @@ _LOOK_KINDS = {"pg_class": ("relnamespace", "relowner"), "pg_proc": ("pronamespa
                "pg_collation": ("collnamespace", "collowner"), "pg_conversion": ("connamespace", "conowner"),
                "pg_statistic_ext": ("stxnamespace", "stxowner"), "pg_ts_config": ("cfgnamespace", "cfgowner"),
                "pg_ts_dict": ("dictnamespace", "dictowner")}
+#: What the server makes along with an object: a range type's functions, which it gives to its superuser, count as the
+#: type's owner's in both lists, and what hangs on another object is left out only where it moves with that object.
+_LOOK_MADE_ALONG = (
+    "SELECT 'pg_proc'::regclass, p.oid, p.pronamespace, t.typowner, 'ROUTINE' FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner "
+    "AND r.rolsuper JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'i' JOIN pg_type t ON "
+    "d.refclassid = 'pg_type'::regclass AND t.oid = d.refobjid UNION ALL",
+    "AND (d.deptype = 'e' OR (d.deptype IN ('a', 'i') AND m.kind = 'SEQUENCE') OR (d.deptype = 'i' AND m.kind = 'TYPE' AND "
+    "NOT EXISTS (SELECT 1 FROM pg_range g WHERE g.rngmultitypid = m.objid))))",
+    "UNION SELECT d.objid FROM pg_depend d JOIN types t ON d.refclassid = 'pg_type'::regclass AND t.oid = d.refobjid WHERE "
+    "d.classid = 'pg_proc'::regclass AND d.deptype = 'i' ), made(",
+    "SELECT 'pg_type'::regclass::oid, oid FROM types UNION ALL SELECT 'pg_proc'::regclass, oid FROM fns UNION ALL")
 
 
 #: How the restore takes the LOOK step from its file, refuses to begin without it, and runs it.
@@ -32429,7 +32440,15 @@ def check_the_schema_holds_its_owners_objects(root: pathlib.Path) -> list[Findin
                                              ("pg_policy", "polrelid", ""), ("pg_trigger", "tgrelid", " AND tgparentid = 0"),
                                              ("pg_rewrite", "ev_class", "")))):
         return _fail(name, "the look at the schema must raise where a constraint, an index, a default, a policy, a view or a "
-                           "trigger of the tables calls a function or an operator another role made")
+                           "trigger of the tables uses a function, an operator or a type another role made")
+    if not all(part in look for part in _LOOK_MADE_ALONG):
+        return _fail(name, "the look at the schema must count a range type's functions as the type's owner's, in both lists, take "
+                           "the types into the second, and leave out nothing that hangs on another object and does not move with it")
+    if ("WHERE NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = s.free) ORDER BY s.n LIMIT 1);" not in look
+            or "THEN 'CREATE SCHEMA ' || v_to || '; ' END" not in look or "SET SCHEMA %s', o.kind, v_to)" not in look
+            or "ORDER BY kind NOT IN ('OPERATOR', 'ROUTINE'), kind, identity) FILTER (WHERE how <> 'written')" not in look):
+        return _fail(name, "the statement the look names must move objects to a schema that does not exist yet, and the operators and "
+                           "routines first: their names hold types that move after them")
     if "WHERE NOT t.cloned AND (p.pronamespace <> 'public'::regnamespace OR p.proowner <> v_owner)" not in look:
         return _fail(name, "the look at the schema does not list a trigger on the tables whose function is not the owner's in public")
     if ("i.identity !~ '[^A-Za-z0-9_.,()\\[\\] ]' AS plain" not in look
@@ -33861,9 +33880,11 @@ def check_restore_queries_fix_their_path(root: pathlib.Path) -> list[Finding]:
     else in the restore's commands; the lines of the session that stays are held whole, and beside them only the
     line that makes its pipe and the two that open descriptor 4 name either; POLARIS_SQL_PATH stands in db_sql's
     two calls and in the backup's two readings alone, so neither script sets, unsets or shadows it; and the
-    restore names no search_path. One text goes in with POLARIS_LOOK_PATH, the path public, behind that: the LOOK
-    step, on the one line that runs it, as it was taken from 09_grants.sql. Not seen: a psql started, or the pipe written to, through a variable or by a
-    program the script runs, and a query that names an object of public itself, or a table without its schema."""
+    restore names no search_path. db_sql's calls end with -v ON_ERROR_STOP=1, without which a query that fails counts
+    as one that passed. One text goes in with POLARIS_LOOK_PATH, the path public, behind that: the LOOK step, on the
+    one line that runs it, as it was taken from 09_grants.sql. polaris-env.sh names either path on the line that sets
+    it and nowhere else. Not seen: a psql started, or the pipe written to, through a variable or by a program the
+    script runs, and a query that names an object of public itself, or a table without its schema."""
     name = "restore_query_path"
     env, restore, backup = (_read(root, "scripts/polaris-%s.sh" % n) for n in ("env", "restore", "backup"))
     if not (env and restore and backup):
@@ -33874,6 +33895,10 @@ def check_restore_queries_fix_their_path(root: pathlib.Path) -> list[Finding]:
 
     if re.findall(r"(?m)^\s*(?:export\s+)?POLARIS_LOOK_PATH=(.*)$", env + restore + backup) != ['"SET search_path TO public;"']:
         return _fail(name, 'POLARIS_LOOK_PATH must be set once, in scripts/polaris-env.sh, to "SET search_path TO public;"')
+    sets = [ln.strip() for ln in _code_lines(env) if re.search(r"POLARIS_(?:SQL|LOOK)_PATH", ln)]
+    if sets != ['POLARIS_SQL_PATH="SET search_path = pg_catalog, pg_temp;"', 'POLARIS_LOOK_PATH="SET search_path TO public;"']:
+        return _fail(name, "polaris-env.sh must name POLARIS_SQL_PATH and POLARIS_LOOK_PATH on the two lines that set them and on "
+                           "no other: a later one could change or unset what the scripts read; its lines are %s" % sets)
     look = [ln.strip() for ln in _code_lines(restore) if re.search(r"POLARIS_LOOK_PATH|THE_LOOK", ln)]
     if look != list(_RESTORE_LOOKS):
         return _fail(name, "polaris-restore.sh must give the path public to the LOOK step of 09_grants.sql and to nothing else: "
@@ -33891,10 +33916,11 @@ def check_restore_queries_fix_their_path(root: pathlib.Path) -> list[Finding]:
     asked, named = commands(restore, "psql"), commands(restore, "POLARIS_SQL_PATH")
     stays = [ln for ln in asked if " ".join(ln.split()) in waits]
     asked = [ln for ln in asked if ln not in stays]
-    beside = [ln.strip()[:90] for ln in asked + named if not ln.endswith(' <<< "${POLARIS_SQL_PATH} $2"')]
+    ends = """ -v ON_ERROR_STOP=1 -F $'\\t' <<< "${POLARIS_SQL_PATH} $2\""""
+    beside = [ln.strip()[:90] for ln in asked + named if not ln.endswith(ends)]
     if len(asked) != 2 or asked != named or beside:
-        return _fail(name, "polaris-restore.sh must ask through psql in db_sql alone, once for the stack and once for the host, with "
-                           '<<< "${POLARIS_SQL_PATH} $2", and name neither anywhere else: %d calls, otherwise: %s' % (len(asked), beside or "none"))
+        return _fail(name, "polaris-restore.sh must ask through psql in db_sql alone, once for the stack and once for the host, each "
+                           "call ending with%s, and name neither anywhere else: %d calls, otherwise: %s" % (ends, len(asked), beside or "none"))
     pipe = [ln.strip() for ln in "\n".join(_code_lines(restore)).replace("\\\n", " ").split("\n")
             if re.search(r"/stay\b|&\s*4\b|\b4[<>]|/fd/4\b", ln) and ln not in stays]
     if [" ".join(ln.split()) for ln in stays] != waits or pipe != ['mkfifo "${WORK}/stay"', 'exec 4> "${WORK}/stay"', "exec 3>&2 4>/dev/null"]:

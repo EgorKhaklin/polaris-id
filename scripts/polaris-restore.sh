@@ -19,7 +19,8 @@
 # Options:
 #   --target=<db_name>      Target database to restore into (default: polaris)
 #   --target=docker-stack   Restore via the running docker-compose.prod.yml
-#                           Postgres container instead of a host-level DB
+#                           Postgres container instead of a host-level DB: its
+#                           database polaris, so beside another name it is refused
 #   --force                 Allow restore over a non-empty DB (DANGEROUS)
 #   --dry-run               Verify manifest + list what would be restored,
 #                           but make no changes
@@ -56,8 +57,10 @@
 #
 # The last check is the look polaris-migrate.sh takes: everything in the schema public belongs to the owner of
 # its tables. pg_restore replaces what the backup holds and leaves the rest of the target as it was, so what
-# another role had made in public is still there. It is named, with the statement a superuser runs, and the
-# restore is not complete: EXIT_NOT_THE_OWNERS=14. What the owner made and the backup does not hold stops nothing.
+# another role had made in public is still there. It is named, with what to do about it and as which role, and the
+# restore is not complete: EXIT_NOT_THE_OWNERS=14. After that, polaris-migrate.sh --up and --sync-objects
+# look again and give polaris_app CONNECT; the last lines print both. What the owner made and the backup does not
+# hold stops nothing. A complete restore ends with a line when PUBLIC or polaris_app may create in public.
 #
 # Examples:
 #   ./scripts/polaris-restore.sh /var/backups/polaris-20260514T030000Z.tar.gz
@@ -138,6 +141,12 @@ fi
 if [[ ! -f "${BACKUP_FILE}" ]]; then
     echo "error: backup file not found: ${BACKUP_FILE}" >&2
     exit "${EXIT_BACKUP_MISSING}"
+fi
+if [[ "${USE_DOCKER_STACK}" -eq 1 && "${TARGET_DB}" != "polaris" ]]; then
+    echo "error: --target=docker-stack restores the stack's own database, polaris, and --target=${TARGET_DB} beside it names another." >&2
+    echo "       polaris-migrate.sh, which after a restore looks at who owns what and lets the application in, knows no other" >&2
+    echo "       database in the stack. Nothing was restored." >&2
+    exit "${EXIT_USAGE}"
 fi
 
 BACKUP_FILE="$(cd "$(dirname "${BACKUP_FILE}")" && pwd)/$(basename "${BACKUP_FILE}")"
@@ -424,6 +433,10 @@ connect_grants() {  # connect_grants NAME [app]: the statements that give back w
     esac
 }
 
+# Of PUBLIC and polaris_app, who may create in the schema public.
+MAY_CREATE="SELECT string_agg(w.who, ' and ' ORDER BY w.who) FROM (SELECT 'PUBLIC' AS who WHERE has_schema_privilege('public', 'public', 'CREATE')
+    UNION ALL SELECT rolname::text FROM pg_roles WHERE rolname = 'polaris_app' AND has_schema_privilege(oid, 'public', 'CREATE')) w"
+
 say_grants() { connect_grants "\"${TARGET_DB}\"" app | sed 's/^/      /'; }
 
 say_public_had_none() {  # nothing when PUBLIC had CONNECT
@@ -544,6 +557,28 @@ say_kept_out() {
     say_public_had_none
 }
 
+# polaris-migrate.sh with STEP, for the target. On the host it reads names of its own for the server and the role, so
+# the line gives both as this script had them, each value quoted for the shell.
+migrate_command() {  # migrate_command STEP
+    if [[ "${USE_DOCKER_STACK}" -eq 1 ]]; then
+        echo "./scripts/polaris-migrate.sh --target=docker-stack $1"
+    else
+        printf 'POLARIS_DB_HOST=%q POLARIS_DB_USER=%q POLARIS_DB_NAME=%q ./scripts/polaris-migrate.sh %s\n' \
+            "${PGHOST:-localhost}" "${PGUSER:-postgres}" "${TARGET_DB}" "$1"
+    fi
+}
+
+say_left_to_the_look() {
+    echo "  ✗ The application stays out of '${TARGET_DB}': polaris_app and PUBLIC may not connect. Do what the look says after HINT,"
+    echo "    as the role it names; where it printed none, it could not be read. Then run these two; each looks again before it runs"
+    echo "    a migration or an object file, and the second lets polaris_app connect:"
+    echo "      $(migrate_command --up)"
+    echo "      $(migrate_command --sync-objects)"
+    case "${CONNECT_WAS}" in 1*)
+        echo "    PUBLIC could connect before this restore, and cannot after them: give CONNECT to each role of yours that needs it." ;;
+    esac
+}
+
 say_not_kept_out() {
     echo "  ✗ pg_restore had begun, and not every check has passed: '${TARGET_DB}' may be part what it was and part the backup."
     echo "    Stop the application: it may be at work there. This script tried to keep it out again, but ${NOT_OUT}."
@@ -597,7 +632,8 @@ cleanup() {
             if ! unfinished; then
                 say_not_alone >&2
             elif shut_out || shut_out || shut_out; then
-                say_kept_out >&2
+                # Every other check has passed when the last one did not.
+                if [[ "${status}" -eq "${EXIT_NOT_THE_OWNERS}" ]]; then say_left_to_the_look >&2; else say_kept_out >&2; fi
             else
                 say_not_kept_out >&2
             fi
@@ -1109,5 +1145,9 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
         echo "  • polaris_app could not connect to '${TARGET_DB}' before this restore. This script gave it CONNECT, as 09_grants.sql does." ;;
     esac
     say_public_had_none
+    creates=$(db_sql "${TARGET_DB}" "${MAY_CREATE}" 2>/dev/null) || creates="it cannot be read whether PUBLIC or polaris_app"
+    if [[ -n "${creates}" ]]; then
+        echo "  • ${creates} may create in the schema public of '${TARGET_DB}'. This takes the right: $(migrate_command --sync-objects)"
+    fi
 fi
 exit "${EXIT_OK}"

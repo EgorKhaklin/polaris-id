@@ -456,16 +456,17 @@ database:
 - A trigger whose function stands outside `public` is dropped. Stop the
   application first and run `--sync-objects` right after: it makes the triggers of
   Polaris again, and until then the table is without that rule.
-- Any other object is moved, as it is and with the owner it has, to the schema
-  `polaris_set_aside`, which nothing searches.
+- Any other object is moved, as it is and with the owner it has, to a new schema,
+  which nothing searches: `polaris_set_aside`, or where that exists
+  `polaris_set_aside_2`, and so on.
 
 A constraint, an index, a default, a policy, a view or a trigger holds the
-functions and operators it calls by number, so one that was made beside another
-role's goes on calling it after the move. The third step stops at such a one too,
-and names it. As its owner, drop it and make it again in one transaction, with the
-search path `public` and its text from the release the database was last deployed
-from: the file in `polaris_sql/` that makes it, or the migration that did. Then
-look into how the other role's object came there.
+functions, operators and types it uses by number, so one that was made beside
+another role's goes on using it after the move. The third step stops at such a
+one too, and names it. As its owner, drop it and make it again in one
+transaction, with the search path `public` and its text from the release the
+database was last deployed from: the file in `polaris_sql/` that makes it, or the
+migration that did. Then look into how the other role's object came there.
 
 A name is shown only as far as it consists of letters, digits, blanks and
 `_ . , ( ) [ ]`. Any other character appears as `?`, and the statement then finds
@@ -713,7 +714,7 @@ Exit codes (greppable for incident response):
 | Code | Meaning |
 |---|---|
 | 0 | Restore succeeded |
-| 2 | Usage error |
+| 2 | Usage error; `--target=docker-stack` beside the name of a database other than the stack's own, `polaris`, is one |
 | 3 | Backup file not found |
 | 4 | MANIFEST.json missing inside archive |
 | 5 | Manifest hash verification failed |
@@ -725,7 +726,7 @@ Exit codes (greppable for incident response):
 | 11 | The restored privileges are not the backup's, or cannot be checked: every table, column, routine and sequence the dump holds, the public schema and the default privileges must carry the ACLs the same dump gives a new database. Also refused before anything is restored: a target with database-wide default privileges, other than those `polaris_app` set for the objects it creates itself, which are put back to PostgreSQL's built-in default and printed |
 | 12 | The restored database settings are not the backup's (`database-settings.json`), or cannot be read or applied, or the backup records none (every Polaris database carries `09_grants.sql`'s). The target's own settings are replaced by the backup's and read back. A setting a role carries in the database that cannot be set again is left out and named, and the database's own are restored all the same; `polaris-backup.sh` names such a setting when the backup is made. A backup taken before 2026-10-10 records none and leaves the target's as they are. Decided after 11: when the privileges fail too, the restore prints both failures and exits 11 |
 | 13 | The application could not be kept out of the target, or another run of the script is at work in it, so nothing was restored; or the restore is done and CONNECT was not given back (why, and the statements that give it back, are printed) |
-| 14 | Something in the restored schema `public` is not its owner's, or the look for it failed; each object is named with its owner and the statement a superuser runs. Or the script's checkout has no such look in `polaris_sql/09_grants.sql`, and nothing was restored |
+| 14 | Something in the restored schema `public` is not its owner's, or the look for it failed; it is named, and after `HINT:` what to do about it and as which role; the last lines print the two commands that let the application in after that. Or the script's checkout has no such look in `polaris_sql/09_grants.sql`, and nothing was restored |
 
 **When the application stays out.** A restore that was stopped, or that failed,
 after `pg_restore` had begun leaves a database that may be part old and part
@@ -744,11 +745,24 @@ backup holds and leaves the rest of the target as it was, so what another role
 had made in `public` is still there. The restore ends with the look
 `polaris-migrate.sh` takes (its third step, "One owner" above): it stops with exit
 code 14 at such an object, and the application stays out. What the owner made and
-the backup does not hold stops nothing. Run the statement after `HINT:`, then the
-same command again, with `--force`. If the object is in the backup itself, a
-restore brings it back: run the statement after the restore, let the application
-in with the printed `GRANT` statements, and take a new backup. Then look into how
-the object came there.
+the backup does not hold stops nothing. Every other check has passed then, so the
+way on is not another restore:
+
+1. Do what the look says after `HINT:`, as the role it names, in the restored
+   database. Where it printed none, it could not be read, and its lines say why.
+2. Run the two commands the last lines print, `polaris-migrate.sh --up` and
+   `polaris-migrate.sh --sync-objects`, with the server, the role and the database
+   of this restore. Each looks again before it runs a migration or an object file,
+   and the second gives `polaris_app` CONNECT.
+3. PUBLIC does not get CONNECT back. Give it to each role of yours that needs it,
+   by name: `GRANT CONNECT ON DATABASE polaris_restored TO your_role;`.
+4. Take a new backup: the one you restored may hold the object itself, and a
+   restore of it would bring the object back.
+5. Look into how the object came there.
+
+The privileges of the schema `public` come back as the backup has them. When they
+let PUBLIC or `polaris_app` create there, the last line of a complete restore says
+so: `polaris-migrate.sh --sync-objects` takes that right.
 
 After restore:
 

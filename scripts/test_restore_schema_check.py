@@ -790,8 +790,8 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
         path.write_text(text.replace(anchor, anchor + stand_in + "\n"))
         return path
 
-    def restore(self, target, script=SCRIPTS / "polaris-restore.sh"):
-        return _run(["bash", str(script), self.backup, "--target=%s" % target, "--force"], self.env)
+    def restore(self, target, script=SCRIPTS / "polaris-restore.sh", tarball=None):
+        return _run(["bash", str(script), tarball or self.backup, "--target=%s" % target, "--force"], self.env)
 
     def start(self, target, script=SCRIPTS / "polaris-restore.sh", **popen):
         """The restore, running, in a process group of its own, as a terminal's Ctrl-C finds it."""
@@ -858,9 +858,35 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
         self.assertIn("Run the restore again, with --force", last[1])
         self.assertEqual([ln.strip() for ln in last if ln.startswith("      GRANT")],
                          ['GRANT CONNECT ON DATABASE "%s" TO %s;' % (target, to) for to in grants])
+        self.assertShut(target)
+
+    def assertShut(self, target):
         r = self.as_app(target, "SELECT 1")
         self.assertNotEqual(r.returncode, 0, "the application can connect to a database that no check has passed")
         self.assertIn("permission denied for database", r.stderr)
+
+    def assertLeftToTheLook(self, err, target):
+        """The last lines of ERR name the two commands that look again and let the application in, and no GRANT."""
+        last = err[err.index("The application stays out of '%s'" % target):].splitlines()
+        commands = [self.migrate_command(target, step) for step in ("--up", "--sync-objects")]
+        self.assertEqual([ln.strip() for ln in last if ln.startswith("      ")], commands)
+        self.assertIn("Do what the look says after HINT", last[0])
+        self.assertIn("as the role it names", last[1])
+        self.assertIn("PUBLIC could connect before this restore", last[-1])
+        self.assertNotIn("GRANT", err)
+        self.assertNotIn("Run the restore again", err)
+        self.assertShut(target)
+        return commands
+
+    def migrate_command(self, target, step):
+        """The line the restore prints for polaris-migrate.sh, with the server and the role the harness gives it."""
+        return "POLARIS_DB_HOST=%s POLARIS_DB_USER=%s POLARIS_DB_NAME=%s ./scripts/polaris-migrate.sh %s" % (
+            self.env["PGHOST"], self.env["PGUSER"], target, step)
+
+    def printed(self, command):
+        """A command the restore prints, as an operator runs it from the checkout."""
+        r = _run(["bash", "-c", "cd '%s' && %s" % (ROOT, command)], self.env)
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-2500:])
 
     def assertIsTheBackup(self, r, target):
         self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-2500:])
@@ -927,15 +953,19 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
                  ("equal_role", "oid", "regrole", "$1::int8 OPERATOR(pg_catalog.=) $2::oid::int8"),
                  ("equal_text", "varchar", "varchar", "$1::text OPERATOR(pg_catalog.=) $2::text"))
     AGGREGATES = (("count", "boolean", "bigint", "0"), ("json", "json", "json", "'[]'"))
+    # A range type brings functions of its name, which the server makes its superuser's; one over a domain runs the domain's check.
+    RANGES = (("format", "text"), ("concat", "planted.words"))
     # Each of them called as a superuser with no path of its own calls it; pg_terminate_backend's is the server's.
     CONTROL = ("SELECT format('%I', current_database()), format('%s%s%s', 'a'::text, 'b'::text, 'c'::text), "
                "has_database_privilege('polaris_app', current_database(), 'CONNECT'), concat(1, 2, 3), quote_ident('a'::name), "
                "acldefault('d', 10::oid) IS NULL, 0::oid = 'public'::regnamespace, 0::oid = 0, 0::oid = 'polaris_app'::regrole, "
-               "'a'::varchar = 'b', (SELECT count(x) FROM (VALUES (true)) v(x)), (SELECT json_agg('1'::json) FROM (VALUES (1)) v)")
+               "'a'::varchar = 'b', (SELECT count(x) FROM (VALUES (true)) v(x)), (SELECT json_agg('1'::json) FROM (VALUES (1)) v), "
+               "concat('a', 'b')")
+    WHOSE = "SELECT pg_typeof(format('a'::text, 'b'::text)), pg_typeof(concat('a', 'b'))"
 
     def plant(self, db):
         """All of them in DB, by polaris_app while it holds CREATE on public; each marks a call by a superuser."""
-        names = [r[0] for r in self.ROUTINES + self.OPERATORS + self.AGGREGATES]
+        names = [r[0] for r in self.ROUTINES + self.OPERATORS + self.AGGREGATES] + ["domain"]
         body = " LANGUAGE plpgsql AS $f$ BEGIN PERFORM planted.hit('%s'); RETURN %s; END $f$;"
         sql = ["CREATE FUNCTION planted.hit(what text) RETURNS void LANGUAGE plpgsql AS $f$ BEGIN "
                "IF current_setting('is_superuser') OPERATOR(pg_catalog.=) 'on' THEN PERFORM nextval(('planted.' || what)::regclass); END IF; END $f$;"]
@@ -948,6 +978,9 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
             sql.append("CREATE FUNCTION planted.f_%s(%s, %s) RETURNS %s" % (mark, state, arg, state) + body % (mark, value))
             sql.append("CREATE AGGREGATE public.%s(%s) (SFUNC = planted.f_%s, STYPE = %s, INITCOND = %s);" % (
                 "json_agg" if mark == "json" else mark, arg, mark, state, "'0'" if state == "bigint" else value))
+        sql.append("CREATE FUNCTION planted.f_domain(text) RETURNS boolean" + body % ("domain", "true"))
+        sql.append("CREATE DOMAIN planted.words AS text CHECK (planted.f_domain(VALUE));")
+        sql += ["CREATE TYPE public.%s AS RANGE (SUBTYPE = %s, MULTIRANGE_TYPE_NAME = public.%ss);" % (name, of, name) for name, of in self.RANGES]
         self._psql(db, "CREATE SCHEMA planted AUTHORIZATION polaris_app; GRANT CREATE ON SCHEMA public TO polaris_app")
         r = self.as_app(db, "\n".join(sql))
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -960,20 +993,22 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
         r = _run(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", db, "-c",
                   "SELECT (SELECT count(*) FROM pg_sequences WHERE schemaname = 'planted'), (SELECT count(*) FROM pg_proc p JOIN pg_operator o "
                   "ON o.oprcode = p.oid WHERE o.oprnamespace = 'public'::regnamespace), (SELECT count(*) FROM pg_proc "
-                  "WHERE pronamespace = 'public'::regnamespace AND proowner = 'polaris_app'::regrole)",
+                  "WHERE pronamespace = 'public'::regnamespace AND proowner = 'polaris_app'::regrole), (SELECT count(*) FROM pg_range r "
+                  "JOIN pg_type t ON t.oid = r.rngtypid WHERE t.typnamespace = 'public'::regnamespace)",
                   "-c", "SELECT sequencename FROM pg_sequences WHERE schemaname = 'planted' AND last_value IS NOT NULL",
                   "-c", "DO $d$ DECLARE s record; BEGIN FOR s IN SELECT sequencename AS n FROM pg_sequences WHERE schemaname = 'planted' "
                         "LOOP PERFORM setval(format('planted.%I', s.n)::regclass, 1, false); END LOOP; END $d$"], env)
         self.assertEqual(r.returncode, 0, r.stderr)
         there, *ran = r.stdout.split()
-        self.assertEqual(there, "%d|%d|%d" % (len(self.ROUTINES + self.OPERATORS + self.AGGREGATES), len(self.OPERATORS),
-                                              len(self.ROUTINES + self.AGGREGATES)), "a trap is gone, so its silence shows nothing")
+        self.assertEqual(there, "%d|%d|%d|%d" % (len(self.ROUTINES + self.OPERATORS + self.AGGREGATES) + 1, len(self.OPERATORS),
+                                                 len(self.ROUTINES + self.AGGREGATES), len(self.RANGES)), "a trap is gone, so its silence shows nothing")
         return set(ran)
 
     def test_nothing_that_was_planted_in_the_target_runs(self):
         target = self.used("planted")
         names = self.plant(target)
         self._psql(target, self.CONTROL)
+        self.assertEqual(self._psql(target, self.WHOSE), "format|concat", "fixture: the server's own are called")
         self.assertEqual(names - self.planted_that_ran(target), {"terminate"}, "a trap that no superuser's call springs shows nothing")
         self.session(target, self.app_env, VIEW % (0, "OperatorWebauthnCredential"))
         r = _run(["bash", str(SCRIPTS / "polaris-restore.sh"), self.backup, "--target=%s" % target, "--force", "--verify-schema-version"], self.env)
@@ -983,13 +1018,102 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
         # Each of them is still there, the application's: the restore names it, is not complete, and lets nobody in.
         self.assertNotComplete(r, EXIT_NOT_THE_OWNERS, "the restore is not complete: the schema public of '%s' is not its owner's alone" % target)
         named = re.search("these do not: (.*)", r.stderr).group(1)
-        self.assertEqual((named.count("(polaris_app)"), len(names)), (13, 13), named)
-        self.assertKeptOut(r.stderr, target, "PUBLIC")
-        # The statement it prints settles it: the same command is then complete, and still nothing of them has run.
+        # Thirteen by themselves, and each range type with its multirange type, two constructors and that type's three.
+        self.assertEqual((named.count("(polaris_app)"), len(names)), (13 + 7 * len(self.RANGES), 14), named)
+        commands = self.assertLeftToTheLook(r.stderr, target)
+        # The statement and the two commands it prints settle it, and still nothing of them has run.
         self._psql(target, re.search("HINT:  As a superuser, in this database: (.*) Then run this again\\.", r.stderr).group(1))
+        self.assertEqual(self._psql(target, "SELECT count(*) FROM (SELECT proname AS name, pronamespace AS n FROM pg_proc UNION ALL "
+                                            "SELECT typname, typnamespace FROM pg_type) x WHERE n = 'public'::regnamespace AND name ~ "
+                                            "'^(format|concat)s?$'"), "0")
+        for command in commands:
+            self.printed(command)
+        self.assertEqual(self.as_app(target, "SELECT 1").returncode, 0, "the application cannot connect after the two commands")
+        self.assertEqual(self._psql(target, "SELECT has_database_privilege('public', current_database(), 'CONNECT')"), "f")
+        self.assertEqual(self._psql(target, self.WHOSE), "text|text")
         r = self.restore(target)
         self.assertEqual((r.returncode, self.as_app(target, "SELECT 1").returncode), (0, 0), (r.stdout + r.stderr)[-2500:])
-        self.assertEqual(self._psql(target, "SELECT count(*), count(last_value) FROM pg_sequences WHERE schemaname = 'planted'"), "13|0")
+        self.assertEqual(self._psql(target, "SELECT count(*), count(last_value) FROM pg_sequences WHERE schemaname = 'planted'"), "14|0")
+
+    def test_a_restored_schema_others_may_create_in_is_named(self):
+        """The privileges of public come back as the backup has them; the last line says so, with the command that takes the right."""
+        for case, to, says in (("creates_public", "PUBLIC", "PUBLIC and polaris_app"), ("creates_app", "polaris_app", "polaris_app")):
+            with self.subTest(case):
+                target = self.used(case, "GRANT CREATE ON SCHEMA public TO " + to)
+                r = self.restore(target, tarball=self._backup(target, case))
+                self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-2500:])
+                command = self.migrate_command(target, "--sync-objects")
+                self.assertIn("• %s may create in the schema public of '%s'. This takes the right: %s\n" % (says, target, command), r.stdout)
+                self.printed(command)
+                self.assertEqual(self._psql(target, "SELECT has_schema_privilege('polaris_app', 'public', 'CREATE')"), "f")
+
+    # A psql that writes down the server, the role and the database it is asked for, and is then the real one.
+    WHERE = '''host="${PGHOST:-}" user="${PGUSER:-}" db=""; args=("$@")
+for (( i = 0; i < $#; i++ )); do
+    case "${args[i]}" in -h) host="${args[i+1]}" ;; -U) user="${args[i+1]}" ;; -d) db="${args[i+1]}" ;; esac
+done
+echo "${host} ${user} ${db}" >> "${WHERE}"
+exec "${REAL}" "$@"
+'''
+
+    def test_the_printed_commands_go_where_the_restore_went(self):
+        """With PGHOST and PGUSER alone, the names libpq reads: polaris-migrate.sh has names of its own for both."""
+        target = self.used("elsewhere", "CREATE FUNCTION left_here() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+                           "ALTER FUNCTION left_here() OWNER TO polaris_app")
+        env = {k: v for k, v in self.on_path("where", psql=self.WHERE).items() if not k.startswith("POLARIS_DB_")}
+        if env["PGHOST"] == "localhost":
+            env["PGHOST"] = "127.0.0.1"      # the same server, by a name that is nobody's default
+        went = {}
+        others = dict(POLARIS_DB_HOST="elsewhere.invalid", POLARIS_DB_USER="somebody", POLARIS_DB_NAME="another")
+        for run, extra in (("restore", {}), ("printed", {}), ("printed where the other names say something else", others)):
+            log = pathlib.Path(self.tmp, run.replace(" ", "_") + ".where")
+            here = dict(env, WHERE=str(log), **extra)
+            if run == "restore":
+                r = _run(["bash", str(SCRIPTS / "polaris-restore.sh"), self.backup, "--target=%s" % target, "--force"], here)
+                self.assertNotComplete(r, EXIT_NOT_THE_OWNERS, "left_here()")
+                commands = re.findall(r"(?m)^      (.*\./scripts/polaris-migrate\.sh --\S+)$", r.stderr)
+                self.assertEqual(len(commands), 2, r.stderr[-1500:])
+            else:
+                for command in commands:
+                    _run(["bash", "-c", "cd '%s' && %s" % (ROOT, command)], here)
+            asked = {tuple(ln.split(" ")) for ln in log.read_text().splitlines()}
+            went[run] = {(host, user) for host, user, db in asked if db == target}
+            if run != "restore":
+                self.assertEqual({db for _, _, db in asked}, {target}, run)
+        self.assertEqual(went["restore"], {(env["PGHOST"], env["PGUSER"])}, "fixture")
+        self.assertEqual(set(map(frozenset, went.values())), {frozenset(went["restore"])}, went)
+
+    def test_a_printed_command_carries_its_values_as_words(self):
+        """The server, the role and the database are quoted: none of them is a command where the line is pasted."""
+        text = (SCRIPTS / "polaris-restore.sh").read_text()
+        function = re.search(r"(?ms)^migrate_command\(\) \{.*?^\}\n", text).group(0)
+        folder = pathlib.Path(self.tmp, "pasted")
+        (folder / "scripts").mkdir(parents=True)
+        (folder / "scripts" / "polaris-migrate.sh").write_text(
+            '#!/bin/bash\nprintf "%s\\n" "${POLARIS_DB_HOST}" "${POLARIS_DB_USER}" "${POLARIS_DB_NAME}" "$@"\n')
+        (folder / "scripts" / "polaris-migrate.sh").chmod(0o755)
+        values = ["a.host; touch ran", "$(touch ran)", 'a "name" `touch ran`']
+        line = _run(["bash", "-c", function + "USE_DOCKER_STACK=0 PGHOST=$1 PGUSER=$2 TARGET_DB=$3; migrate_command --up", "bash", *values],
+                    self.env)
+        self.assertEqual(line.returncode, 0, line.stderr)
+        r = _run(["bash", "-c", line.stdout], self.env, cwd=folder)
+        self.assertEqual((r.stdout.splitlines(), r.stderr), ([*values, "--up"], ""))
+        self.assertFalse((folder / "ran").exists(), "a value ran as a command: " + line.stdout)
+
+    def test_the_stack_beside_another_database_is_refused(self):
+        """polaris-migrate.sh knows one database in the stack, so the restore takes no other there; it asks docker nothing first."""
+        asked = pathlib.Path(self.tmp, "docker.asked")
+        env = self.on_path("pair", docker='echo "$@" >> "%s"\nexit 1\n' % asked)
+        restore = ["bash", str(SCRIPTS / "polaris-restore.sh"), self.backup, "--force"]
+        for pair in (["--target=docker-stack", "--target=polaris_restored"], ["--target=polaris_restored", "--target=docker-stack"]):
+            with self.subTest(pair):
+                r = _run(restore + pair, env)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr[-1500:])
+                self.assertIn("restores the stack's own database, polaris, and --target=polaris_restored beside it names another", r.stderr)
+                self.assertIn("Nothing was restored", r.stderr)
+                self.assertFalse(asked.exists(), "docker was asked before the refusal")
+        r = _run(restore + ["--target=docker-stack", "--target=polaris", "--dry-run"], env)
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-1500:])
 
     def test_what_the_owner_made_since_the_backup_stops_nothing(self):
         target = self.used("newer", "CREATE TABLE newer (n int); INSERT INTO newer VALUES (7); CREATE FUNCTION newest() RETURNS int "
@@ -997,6 +1121,7 @@ class RestoreKeepsTheApplicationOut(_RestoreHarness):
         r = self.restore(target)
         self.assertEqual((r.returncode, self.as_app(target, "SELECT 1").returncode), (0, 0), (r.stdout + r.stderr)[-2500:])
         self.assertIn("everything in the schema public belongs to the owner of its tables", r.stdout)
+        self.assertNotIn("may create in the schema public", r.stdout)
         self.assertEqual(self._psql(target, "SELECT * FROM newer_still"), "7")
 
     def test_a_restore_that_cannot_look_changes_nothing(self):

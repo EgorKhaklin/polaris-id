@@ -821,7 +821,7 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
         runs = [(" ".join(args), lambda args=args: self.migrate(db, *args, env=short))
                 for args in (("--up",), ("--down", "1"), ("--sync-objects",))]
         runs += [("the grants file", lambda: self.run_file(db, grants, env=self.owner_env, polaris__open_transactions_timeout="300ms"))]
-        for label, run in runs:
+        for (label, run), aside in zip(runs, ("", "_2", "_3", "_4")):
             self.admin(db, "GRANT CREATE ON SCHEMA public TO PUBLIC")
             with self.subTest(label), self.held(db, made) as (pid, commit):
                 before = self.admin(db, "SELECT count(*) FROM public.schema_version")
@@ -834,8 +834,8 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
                 self.assertEqual(self.admin(db, PATHLESS), PATHLESS_REVERTED, "a rule changed beside an open transaction")
                 commit()
                 _, remedy = self.stops(db, "--up")
-                self.admin(db, remedy)
-                self.admin(db, "DROP OPERATOR polaris_set_aside.= (text, text)")
+                self.assertTrue(remedy.startswith("CREATE SCHEMA polaris_set_aside%s; " % aside), remedy)
+                self.admin(db, remedy)   # the operator of the round before still stands where it was moved to
         self.admin(db, "GRANT CREATE ON SCHEMA public TO PUBLIC")
         with self.subTest("it commits while --up waits"), self.held(db, made) as (_, commit):
             up = subprocess.Popen(["bash", str(SCRIPTS / "polaris-migrate.sh"), "--up"], text=True, stdout=subprocess.PIPE,
@@ -904,15 +904,62 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
                 self.assertEqual(self.admin(db, calls), [moved])
                 self.admin(db, "DROP FUNCTION polaris_set_aside." + moved)
 
+    def test_a_range_type_goes_with_its_functions(self):
+        """The server makes a range type's functions its superuser's, and leaves them and the multirange type where
+        they are when the type is moved. The look names each as the type's owner's; after the statement nothing of
+        another role's is left, and a second time the same objects go to a schema of their own."""
+        db = self._db("ranges", self.base)
+        self.query(self.owner_env, db, "CREATE TYPE owners_span AS RANGE (SUBTYPE = text)")
+        # A type of a superuser's stops nothing either, used by a table of the owner's or not.
+        self.admin(db, "CREATE DOMAIN public.a_superusers_word AS text")
+        self.query(self.owner_env, db, "CREATE TABLE of_that_word (w a_superusers_word CHECK (w IS NOT NULL))")
+        self.passes(db, "--sync-objects")
+        whose = "SELECT pg_typeof(format('a'::text, 'b'::text)), pg_typeof(concat('a', 'b'))"
+        there = ("SELECT x.name, x.o::regrole FROM (SELECT proname AS name, proowner AS o, pronamespace AS n FROM pg_proc UNION ALL "
+                 "SELECT typname, typowner, typnamespace FROM pg_type) x WHERE x.n = 'public'::regnamespace ORDER BY 1, 2")
+        before = self.admin(db, there)
+        self.assertEqual(self.admin(db, whose), ["text|text"], "fixture")
+        ranges = (("format", "pg_catalog.text"), ("concat", "public.words"))
+        expected = ["type public.words", "materialized view public.a_view", "routine public.of_a_view(public.a_view)"]
+        for name, of in ranges:
+            expected += ["type public.%s" % name, "type public.%ss" % name, "routine public.%s(%s,%s)" % (name, of, of),
+                         "routine public.%s(%s,%s,pg_catalog.text)" % (name, of, of), "routine public.%ss()" % name,
+                         "routine public.%ss(public.%s)" % (name, name), "routine public.%ss(public.%s[])" % (name, name)]
+        # The second time a superuser has given one of the functions to a third role: it is still named once.
+        for aside, role in (("", "polaris_app"), ("_2", "polaris_console_reader")):
+            with self.subTest("polaris_set_aside" + aside):
+                self.admin(db, "GRANT CREATE ON SCHEMA public TO PUBLIC", "SET SESSION AUTHORIZATION polaris_app",
+                           "CREATE DOMAIN public.words AS text",
+                           *["CREATE TYPE public.%s AS RANGE (SUBTYPE = %s, MULTIRANGE_TYPE_NAME = public.%ss)" % (name, of, name)
+                             for name, of in ranges],
+                           "CREATE MATERIALIZED VIEW public.a_view AS SELECT 1 AS x",
+                           "CREATE FUNCTION public.of_a_view(public.a_view) RETURNS integer LANGUAGE sql AS 'SELECT 1'")
+                self.assertEqual(self.admin(db, whose), ["format|concat"], "fixture: the server's own are called")
+                self.admin(db, "ALTER FUNCTION public.format(text, text) OWNER TO " + role)
+                said, remedy = self.stops(db, "--sync-objects")
+                self.assertEqual(self.named(said), sorted((name, role if name.startswith("routine public.format(") and
+                                                                 name.count(",") == 1 else "polaris_app") for name in expected))
+                self.assertTrue(remedy.startswith("CREATE SCHEMA polaris_set_aside%s; " % aside), remedy)
+                self.query(self.env, db, remedy)   # one string, so one transaction
+                self.assertEqual(self.admin(db, there), before, "a function or a type of another role's is still there")
+                self.assertEqual(self.admin(db, whose), ["text|text"])
+                for step in ("--up", "--sync-objects"):
+                    self.passes(db, step)
+
     def test_a_constraint_that_calls_another_roles_operator_is_named(self):
-        """A constraint, an index, a trigger and a view made while another role's operator stood in public hold it by
-        number. The statement moves the operator; the look then names the four until the owner has made them again."""
+        """A constraint, an index, a trigger and a view made while another role's operator, domain or range type stood
+        in public hold it by number. The statement moves the three; the look then names what holds them until the
+        owner has made it again."""
         db = self._db("held", self.base)
         self.admin(db, "GRANT CREATE ON SCHEMA public TO PUBLIC", "SET SESSION AUTHORIZATION polaris_app",
                    "CREATE FUNCTION public.same(varchar, varchar) RETURNS boolean LANGUAGE sql IMMUTABLE AS "
                    "'SELECT $1::pg_catalog.text OPERATOR(pg_catalog.=) $2::pg_catalog.text'",
-                   "CREATE OPERATOR public.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = public.same)")
+                   "CREATE OPERATOR public.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = public.same)",
+                   "CREATE DOMAIN public.length AS varchar",
+                   "CREATE TYPE public.concat AS RANGE (SUBTYPE = text, MULTIRANGE_TYPE_NAME = public.concats)")
         make = ("ALTER TABLE Agency ADD CONSTRAINT held_rule CHECK (jurisdiction = 'X' OR agency_id > 0)",
+                "ALTER TABLE Agency ADD CONSTRAINT held_length CHECK (length(jurisdiction) IS NOT NULL)",
+                "ALTER TABLE Agency ADD CONSTRAINT held_span CHECK (concat('', jurisdiction::text) IS NOT NULL)",
                 "CREATE INDEX held_index ON Agency (agency_id) WHERE jurisdiction = 'X'",
                 "CREATE TRIGGER held_trigger BEFORE UPDATE ON Agency FOR EACH ROW WHEN (OLD.jurisdiction = 'X') "
                 "EXECUTE FUNCTION reject_checkpoint_modification()",
@@ -923,10 +970,12 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
         for args in (("--up",), ("--sync-objects",)):
             r = self.migrate(db, *args)
             self.assertNotEqual(r.returncode, 0, r.stdout[-600:])
-            self.assertIn("calls a function or an operator another role made; these do: index public.held_index, "
-                          "table constraint held_rule on public.agency, trigger held_trigger on public.agency, "
+            self.assertIn("uses a function, an operator or a type another role made; these do: index public.held_index, "
+                          "table constraint held_length on public.agency, table constraint held_rule on public.agency, "
+                          "table constraint held_span on public.agency, trigger held_trigger on public.agency, "
                           "view public.held_view\n", r.stderr)
-        self.query(self.owner_env, db, "ALTER TABLE Agency DROP CONSTRAINT held_rule", "DROP INDEX held_index",
+        self.query(self.owner_env, db, "ALTER TABLE Agency DROP CONSTRAINT held_rule, DROP CONSTRAINT held_length, "
+                   "DROP CONSTRAINT held_span", "DROP INDEX held_index",
                    "DROP TRIGGER held_trigger ON Agency", "DROP VIEW held_view", *make)
         self.passes(db, "--sync-objects")
 
@@ -965,6 +1014,8 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
             self.admin(db, *["ALTER %s OWNER TO %s_ext" % (member, self.OWNER) for member in
                              ("FUNCTION public.citext_eq(citext, citext)", "OPERATOR public.= (citext, citext)",
                               "TYPE public.citext", "AGGREGATE public.min(citext)")])
+            # What the owner makes with them stops nothing either: a column of the type, and a rule that compares it.
+            self.query(self.owner_env, db, "CREATE TABLE of_an_extension (w citext, ws citext[], CHECK (w = 'a'::citext))")
             self.assertEqual(self.admin(db, "SELECT proowner::regrole FROM pg_proc WHERE proname = 'console_read'"),
                              ["polaris_console_reader"], "fixture")
             self.passes(db, "--sync-objects")
@@ -975,6 +1026,24 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
         finally:
             _run(["dropdb", "--if-exists", "--force", db], self.env)
             self.admin("postgres", "DROP ROLE %s_ext" % self.OWNER)
+
+    def test_a_routine_of_the_console_readers_is_named_where_console_read_is_not_there_yet(self):
+        """The look leaves out that role's console_read and nothing else of its, in a database that holds no
+        console_read as well."""
+        db = self._db("reader")
+        self.assertEqual(self.admin(db, "SELECT count(*) FROM pg_proc WHERE proname = 'console_read'"), ["0"], "fixture")
+        self.admin(db, "CREATE FUNCTION public.format(text, text) RETURNS text LANGUAGE sql AS 'SELECT $1'",
+                   "ALTER FUNCTION public.format(text, text) OWNER TO polaris_console_reader")
+        text = (ROOT / "polaris_sql" / "09_grants.sql").read_text()
+        with tempfile.NamedTemporaryFile("w", suffix=".sql") as look:
+            look.write(text[text.index("-- LOOK: begin\n"):text.index("-- LOOK: end\n")])
+            look.flush()
+            r = self.run_file(db, look.name, env=self.owner_env)
+            self.assertEqual(r.returncode, 3, "the look passed: " + r.stderr)
+            self.assertEqual(self.named(r.stderr), [("routine public.format(pg_catalog.text,pg_catalog.text)", "polaris_console_reader")])
+            self.admin(db, self.REMEDY.search(r.stderr).group(1))
+            r = self.run_file(db, look.name, env=self.owner_env)
+            self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_db_init_refuses_a_database_another_role_has_made_something_in(self):
         """scripts/polaris-db-init.sh, before it writes: the same look at a database that holds no table yet,

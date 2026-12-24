@@ -27543,6 +27543,15 @@ def test_the_schema_holds_its_owners_objects_check_discriminates(tmp_path):
              ("a trigger's function anywhere", both, "         WHERE NOT t.cloned AND (p.pronamespace <> 'public'::regnamespace OR p.proowner <> v_owner)\n",
               "         WHERE FALSE\n"),
              ("a constraint that calls another role's", both, "    IF v_held IS NOT NULL THEN\n", "    IF FALSE THEN\n"),
+             ("a range type's functions their maker's", both, "p.oid, p.pronamespace, t.typowner, 'ROUTINE'", "p.oid, p.pronamespace, p.proowner, 'ROUTINE'"),
+             ("what hangs on another object left out", both, "(d.deptype = 'e' OR (d.deptype IN ('a', 'i') AND", "(d.deptype IN ('e', 'i') OR (d.deptype = 'a' AND"),
+             ("a multirange type left out", both, "AND NOT EXISTS (SELECT 1 FROM pg_range g WHERE g.rngmultitypid = m.objid)", ""),
+             ("a constraint that calls a range type's function", both, "         WHERE d.classid = 'pg_proc'::regclass AND d.deptype = 'i'\n    ), made",
+              "         WHERE FALSE\n    ), made"),
+             ("a constraint that casts to another role's type", both, "        SELECT 'pg_type'::regclass::oid, oid FROM types\n        UNION ALL\n", ""),
+             ("a schema that exists", both, "WHERE NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = s.free) ORDER", "ORDER"),
+             ("a schema nobody makes", both, "THEN 'CREATE SCHEMA ' || v_to || '; ' END", "THEN '' END"),
+             ("the relations before what names them", both, "ORDER BY kind NOT IN ('OPERATOR', 'ROUTINE'), kind, identity)", "ORDER BY kind, identity)"),
              ("constraints left out", both, "WHEN 'pg_constraint'::regclass THEN", "WHEN 'pg_opclass'::regclass THEN"),
              ("views left out", both, "THEN (SELECT ev_class FROM pg_rewrite WHERE oid = d.objid)", "THEN NULL"),
              ("conditions of triggers left out", both, "WHEN 'pg_trigger'::regclass THEN (", "WHEN 'pg_opclass'::regclass THEN ("),
@@ -28601,6 +28610,22 @@ def test_check_mutation_drill_reaches_the_trivy_gate_of_check_image_cve_scanning
         "with the gate's lines commented out, the check must fail"
 
 
+def test_check_mutation_drill_reads_past_a_text_longer_than_a_file_name(tmp_path, monkeypatch):
+    # 2026-12-24: a check came to hold a list of queries, the longest over a thousand characters, and
+    # the drill, which asks of each text in a list whether it is a file, ended with "File name too long".
+    drill = _check_mutation_drill()
+    query = "SELECT " + "a_column, " * 120 + "1"
+    (tmp_path / "polaris_checks").mkdir()
+    (tmp_path / "README.md").write_text("text\n")
+    (tmp_path / "polaris_checks" / "checks.py").write_text(
+        f"_LISTS = ({query!r}, 'README.md', 'no\\0file')\n\n\n"
+        f"def check_it(root):\n    for rel in ({query!r}, 'README.md'):\n        _read(root, rel)\n")
+    monkeypatch.setattr(drill, "ROOT", tmp_path)
+    assert drill._module_path_tuples() == {"_LISTS": ["README.md"]}
+    fn = ast.parse((tmp_path / "polaris_checks" / "checks.py").read_text()).body[1]
+    assert drill.reads_of(fn) == ["README.md"]
+
+
 def test_check_mutation_drill_follows_a_shared_core(tmp_path):
     # 2026-11-15: check_release_images_signed's body became _signed_image_release, a core it shares
     # with the polaris-oid4vp image's release check. The drill reads a check's own function, so it
@@ -29023,6 +29048,12 @@ def test_restore_queries_fix_their_path_check_discriminates(tmp_path):
             ("env", "POLARIS_SQL_PATH=", "POLARIS_SQL_WAY="),
             ("env", "SET search_path TO public;", "SET search_path TO public, pg_catalog;"),                             # the look's
             ("env", "POLARIS_LOOK_PATH=", "POLARIS_LOOK_WAY="),
+            ("env", '"SET search_path TO public;"\n', '"SET search_path TO public;"\ntrue; POLARIS_LOOK_PATH="SET search_path TO other;"\n'),
+            ("env", '"SET search_path TO public;"\n', '"SET search_path TO public;"\ndeclare POLARIS_SQL_PATH=""\n'),
+            ("env", '"SET search_path TO public;"\n', '"SET search_path TO public;"\nunset POLARIS_SQL_PATH\n'),
+            ("env", '"SET search_path TO public;"\n', '"SET search_path TO public;"\nprintf -v POLARIS_LOOK_PATH %s ""\n'),
+            ("restore", " -v ON_ERROR_STOP=1 -F", " -F"),                                                                # a failed query that counts as passed
+            ("restore", 'psql -U "${PGUSER:-postgres}" -d "$1" -X -qAt -v ON_ERROR_STOP=1 -F', 'psql -U "${PGUSER:-postgres}" -d "$1" -X -qAt -F'),
             ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\ndb_sql polaris "${POLARIS_LOOK_PATH} SELECT 1"\n'),
             ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nPOLARIS_LOOK_PATH="SET search_path TO other;"\n'),
             ("restore", '    step "4.7/6"', '    THE_LOOK="SELECT 1"\n    step "4.7/6"'),
