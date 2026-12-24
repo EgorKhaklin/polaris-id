@@ -127,6 +127,7 @@ def _module_path_constants():
         tree = ast.parse((ROOT / "polaris_checks" / "checks.py").read_text(errors="replace"))
     except Exception:
         return out
+    at_root = {p.name for p in ROOT.iterdir() if p.is_file()}   # looked up, not opened: a constant can be a sentence
     for node in tree.body:
         if not isinstance(node, ast.Assign) or len(node.targets) != 1:
             continue
@@ -134,7 +135,7 @@ def _module_path_constants():
         if isinstance(target, ast.Name) and isinstance(node.value, ast.Constant) \
                 and isinstance(node.value.value, str):
             value = node.value.value
-            if "/" in value or (value and (ROOT / value).is_file()):
+            if "/" in value or value in at_root:
                 out[target.id] = value
     return out
 

@@ -111,7 +111,6 @@ ALLOWLIST = (
     "docs/REVIEW-PACKET.md",
     "docs/SEED_DATA.md",
     "docs/STRANGER-PATH.md",
-    "docs/THESIS.md",
     "docs/assets/",
     "docs/history/",
     "docs/paper/",

@@ -1,8 +1,43 @@
 # Polaris ID
 
-> Polaris ID is an open-core identity system: a person carries the proof and anyone can check it, offline. An authority issues a credential signed with ML-DSA-65; the person holds it; anyone checks it two ways: authenticity offline, against published keys, with no database and no network; authorization online, or by a short-lived signed status assertion. Pre-pilot software. OID4VCgo has run polaris-oid4vp in its own CI since 2026-10-11, now every day, and seven outside projects have merged refusal tests taken from Polaris's negative vectors into their own CI: OID4VCgo, vouchkit, identity-common-ts, openeudi/openid4vp, Multipaz, cre8/eudi-pcaf and credo-ts. The code is under Apache-2.0.
+> Polaris ID is an open-core identity system: an authority signs an ID, a person holds it, and anyone can check the signature offline. Version 1.0.0 is out. It runs end to end, every code change is tested, and today it runs on test data.
 
-Every claim here has evidence you can run. Start with the command below; it needs Python 3 and no account.
+## In plain words
+
+**What it does**
+
+- An ID is signed with ML-DSA-65, from a post-quantum standard published by NIST, and it can move to a new algorithm; a copy in a phone wallet carries ES256, the signature outside wallets are tested with.
+- In production, two independent implementations must agree on a signature before the ID is stored.
+- It works without a phone or a connection at the counter: the card, an emulator today, opens with a PIN and locks after three wrong tries.
+- The database allows one active ID on a person's record, and the authority keeps one record for each person. If the ID is lost, the authority ends it and the person goes through recovery to receive a new one.
+- It is duress-aware: a person can hold a second code that is accepted like the first and, online, records a signal for the authority.
+
+**What it tells about a person**
+
+- A copy in a phone wallet can prove that a person is over 18 without showing the name or the birth date.
+- A private check shows the checker that an ID is on an active list the authority published, without showing which one, and the database refuses to store an ID number with it; as shipped it is for test data.
+- When an ID is checked offline or through the API, the database keeps no record of who checked whom. A check that an operator records is stored: the ID, who asked, the purpose, the time and the result, and the place and a note if the operator gives them. A private check is stored without the ID.
+- Every page that shows an operator a person's history of checks leaves a record of its own, and the application cannot change or erase it.
+- The database has no field for a fingerprint, face or iris, and none for religion, race or ethnicity; the build fails when a table or a column is added whose name says one of these.
+
+**What it was tested with**
+
+- The project tested its verifier with 16 outside implementations, among them the European Commission's reference libraries and eight wallets that ran unmodified; every run was also checked with something that had to be refused, and it was.
+- The verifier has been admitted, for testing with test data, to the test sandboxes for digital wallets in Germany, Norway, Taiwan, Denmark and Romania.
+- Polaris publishes 75 test cases, five to accept and 70 to refuse.
+
+**Who can run it, and who builds it**
+
+- An organization can run it on its own server with test data: in the project's own CI, the documented commands took a fresh Linux host to a checked ID in 6 to 10 minutes.
+- Before real people's data goes in, the authority records its decision on each point of a [written list](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/PRODUCTION-READINESS.md#decisions-only-the-operator-can-make): the legal basis and the data protection assessment, who holds the signing keys, an outside penetration test and ten more decisions.
+- Egor Khaklin and Khaklin Technologies LLC, Pennsylvania, USA, build it; the code, documents and papers are under the Apache License 2.0: use, change and share them, and give a changed version its own name. The pictures of the card and the cathedral are all rights reserved.
+
+**The principles**
+
+- No person may be compelled to renounce, transfer or surrender their identity. That is the vocation, the sentence every line of [the constitution](https://github.com/EgorKhaklin/polaris-id/blob/main/MISSION.md) serves; it says what the software holds and what the authority must do.
+- Polaris decided against payments, scoring people, a central biometric database, sorting a population by personal traits and advertising, because an ID should prove who you are and nothing more; its rules say nobody is forced to take or show one, and canceling one needs a notice, a reason and an appeal.
+
+The command below checks a published example. It needs Python 3 and no account.
 
 ## Verify a credential offline (one minute)
 
@@ -20,7 +55,7 @@ It prints a JSON verdict and exits 0. The tampered vectors beside it (`ml-dsa-65
 
 - [README](https://github.com/EgorKhaklin/polaris-id/blob/main/README.md): what it is, what it was tested with and how to install the verifier.
 - [Stranger path](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/STRANGER-PATH.md): from a clean machine to an accepted presentation, with a ten-minute version.
-- [Mission](https://github.com/EgorKhaklin/polaris-id/blob/main/MISSION.md): the constitutional constraints and what each one binds.
+- [The constitution](https://github.com/EgorKhaklin/polaris-id/blob/main/MISSION.md): the vocation, the six rules, the five guarantees and the table of the ten constraints.
 
 ## Specifications
 
@@ -33,9 +68,8 @@ It prints a JSON verdict and exits 0. The tampered vectors beside it (`ml-dsa-65
 
 - [Claims manifest](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/reference/claims.json): every badge on the README and the standards page, and the status sentences it lists, each with its evidence and how to reproduce it.
 - [Operability gate](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/PRODUCTION-READINESS.md#operability-gate): each PASS citing evidence a check resolves.
-- [Scoreboard](https://github.com/EgorKhaklin/polaris-id/blob/main/lab/EXTERNAL-NOUNS.md): what named outside parties did with Polaris, with dates.
+- [What Polaris works with](https://github.com/EgorKhaklin/polaris-id/blob/main/lab/EXTERNAL-NOUNS.md): wallets, libraries, the conformance profile, outside test corpora and test sandboxes, each with its run.
 - [Security policy](https://github.com/EgorKhaklin/polaris-id/blob/main/SECURITY.md), [threat model](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/design/threat-model.md), [red-team scope](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/RED-TEAM-SCOPE.md), [review packet](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/REVIEW-PACKET.md).
-- OID4VCgo has run polaris-oid4vp in its own CI since 2026-10-11, now every day, and seven outside projects have merged refusal tests taken from Polaris's negative vectors into their own CI: OID4VCgo, vouchkit, identity-common-ts, openeudi/openid4vp, Multipaz, cre8/eudi-pcaf and credo-ts.
 
 ## Certification, in its scope
 

@@ -1,7 +1,9 @@
 # Security Policy
 
 How to report a vulnerability, what is in scope, what to expect, and how to verify a release.
-Polaris is pre-pilot software.
+Polaris ID is an open-core identity system: an authority signs an ID, a person holds it, and anyone can
+check the signature offline. Version 1.0.0 is out. It runs end to end, every code change is tested, and
+today it runs on test data.
 Related: [security controls](docs/operator/SECURITY-CONTROLS.md) · [threat model](docs/design/threat-model.md) · [red-team scope](docs/RED-TEAM-SCOPE.md) · [review packet](docs/REVIEW-PACKET.md).
 
 ---
@@ -48,8 +50,9 @@ each row lists what older versions still carry.
 | `polaris-sdk-ts` (npm) | `1.0.0-rc.11` under `next` | `1.0.0-rc.10` and earlier: **`verifyCrossAuthority` accepts an artifact of another format, signed by the issuer's key, as the revocation feed, so a credential the feed lists as revoked is accepted** (GHSA-6r26-p2g7-89qr); **from 1.0.0-rc.4, `verifyCrossAuthority`, `verifyExchangeRequest` and `verifyExchangeReceipt` read an artifact of another format as a federation manifest** (GHSA-64cr-pr6p-qww3); `verifyTimestampAnchor` with no `logKey` reports a head any key signed as anchored (GHSA-xwmw-7956-v398); `verifySignedArtifact` takes `fresh` from fields ten formats do not sign (GHSA-r72f-j2c8-rg8j). `1.0.0-rc.9` and earlier: **the online status check sends the client secret and bearer to an `http` issuer URL in the clear**; **`verifyExchangeRequest` and `verifyExchangeReceipt` let a trust edge whose signature does not verify, or whose signing key is not an active anchor of the manifest carrying it authorize the requester**. `1.0.0-rc.7` and earlier: read a revocation feed's non-hex leaf by its spelling; accept an agent grant with no `grant_id`, which no revocation can name, and a signed document whose digest is not lowercase SHA3-256; read a status answer of `currently_authoritative: "false"` as current; round instants to the millisecond and read an offset of 24 hours; refuse a genuine artifact signed with a number like 1.5e-05 or a key outside the Basic Multilingual Plane; decide a presentation naming `credential: null` as the object itself; prove a holder chain whose signed nonce is `true` against the nonce "true"; bind a grant through a binding naming `true` to the credential "true"; read a grant action of `true` or `["x"]` as "true" or "x", and a signed key or digest held in a one-element list as that key or digest. `1.0.0-rc.6` and earlier: `verifyHolder` with no `expectedNonce` reports a holder proof made for another verifier as proved (GHSA-7g8j-6r2m-g3mp); `grantPrincipalBound` **binds a grant to a credential whose signature does not verify**; **read any artifact the timestamp log's key signed as its tree head**; **trust a federation manifest when no trust anchor is named, or one that merely lists a trusted anchor**; **prove a holder chain checked against no nonce, or with a credential whose signature does not verify**; count any key's signature on a trust edge as the attesting authority's; accept a holder proof made for another credential; count a holder binding with no window as fresh; name a receipt's responder that nothing confirmed; accept a timestamp over a SHA-1 or uppercase digest, or whose `issued_at` is not an instant; accept a revocation feed or status bundle whose signed count differs from its members; coerce an inclusion proof's index, size and path; accept a witness threshold of 0.5 or -1 as met by no cosignature; read a holder proof's instant with no offset in the machine's time zone; `verifyCrossAuthority` **raises** on any manifest set that is not a list. `1.0.0-rc.5` and earlier: accept a signature or key whose hex has a character that is not hex, which the other verifiers refuse; read a signed grant whose `limits` is a string or a number as unlimited. `1.0.0-rc.4` and earlier: read an artifact `format` that is a list as the string it coerces to. `1.0.0-rc.3` and earlier: `verifyAuthenticity` **accepts any authority-signed artifact re-wrapped as a pack**; `verifyCrossAuthority` accepts a signed or **unsigned** trust edge past, or without a readable, `valid_until`, and with **no context presented** an edge from any context. `0.1.0` (what `latest` resolves): canonicalisation and parsing divergences from the wire specification. |
 
 If you installed or pinned an older version, upgrade. The Current column is checked against
-[docs/RELEASING.md](docs/RELEASING.md) on every run. The packages are for evaluation and
-interoperability work, not for protecting anything.
+[docs/RELEASING.md](docs/RELEASING.md) on every run. Use the packages with test
+data today: what comes before real people's data is in
+[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md).
 
 Every verifier accepts a version 1 trust edge the attesting agency did not sign. In a
 cross-authority decision the relying party can refuse one: `require_signed_attestation`
@@ -213,7 +216,7 @@ your first message and it will be handled accordingly.
 
 Researchers who report Critical or High findings and coordinate disclosure are credited, with
 consent, in the release that ships the fix; anonymity is honoured on request. There is no bug
-bounty: Polaris is pre-pilot software, not a deployed service.
+bounty.
 
 ---
 

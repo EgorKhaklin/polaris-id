@@ -51,13 +51,13 @@ Polaris is federated per-authority. Concretely:
 
 The constitution forces the federated shape; it is not chosen for engineering taste.
 
-The vocation names the federation trust graph as load-bearing: identity is portable
-across attesting agencies, and "no agency holds a monopoly" (MISSION.md). A central
+The constitution says that each issuer runs its own installation, and that there is no central
+database of people (MISSION.md, rule 1). A central
 instance is a monopoly by construction: one party holds every identity and makes every
-trust decision. The constitution also states that Polaris is "NOT a surveillance
-backbone" and that Polaris is not an authority (MISSION.md). A single database of
-every person is what such a backbone is built on. The federated topology is therefore
-derived from the anti-monopoly and anti-surveillance clauses. A central instance would
+trust decision. The constitution also refuses surveillance, the matching of people between
+authorities and the central collection of their data (MISSION.md, article VI). A single
+database of every person is that collection. The federated topology is therefore
+derived from these two clauses. A central instance would
 contradict them, so it is not an available option regardless of its convenience.
 
 ## Threat-model delta

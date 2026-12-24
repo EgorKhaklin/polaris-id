@@ -16,14 +16,12 @@ polaris_cli) among them, are separate distributions under the same license.
 About this work
 ================================================================================
 
-Polaris is a pre-pilot identity-token system: ML-DSA-65 signatures under an
-audited algorithm-migration path, zero-knowledge verification, and an
-append-only audit of record, enforced in the database schema rather than in
-policy. Its cryptographic posture is stated in docs/PRODUCTION-READINESS.md.
-
-Pre-pilot means it works end to end, and outside wallets and an outside
-conformance suite have exercised it. The constitution (the vocation,
-the six rules and the ten hard constraints C1 to C10) is MISSION.md.
+Polaris ID is an open-core identity system: an authority signs an ID, a
+person holds it, and anyone can check the signature offline. Version 1.0.0 is
+out. It runs end to end, every code change is tested, and today it runs on
+test data. What comes before real people's data is in
+docs/PRODUCTION-READINESS.md. The constitution (the vocation, the six rules
+and the ten hard constraints C1 to C10) is MISSION.md.
 
 ================================================================================
 Components and their separate notices
@@ -117,9 +115,3 @@ Attribution
 If you build on Polaris, whether the code, the schema, or its patterns
 (the audit-of-record discipline above all), retain the LICENSE and NOTICE
 files and the author attribution, per Apache 2.0 section 4.
-
-The audit-of-record discipline is the project's central methodological
-contribution: state-changing decisions are recorded in the schema by
-append-only tables guarded by triggers, and on the filesystem by
-CHANGELOG.md and the git history. The same discipline applies at the
-license level: provenance is preserved.

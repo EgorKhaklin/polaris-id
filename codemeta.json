@@ -2,7 +2,7 @@
   "@context": "https://w3id.org/codemeta/3.0",
   "@type": "SoftwareSourceCode",
   "name": "Polaris ID",
-  "description": "Polaris ID: a pre-pilot, issuer-unlinkable, duress-aware identity-token system signed with ML-DSA-65 under an audited algorithm-migration path",
+  "description": "Polaris ID is an open-core identity system: an authority signs an ID, a person holds it, and anyone can check the signature offline. Version 1.0.0 is out. It runs end to end, every code change is tested, and today it runs on test data.",
   "version": "1.0.0",
   "datePublished": "2026-10-11",
   "license": "https://spdx.org/licenses/Apache-2.0",
@@ -23,5 +23,5 @@
     "ML-DSA",
     "anti-coercion"
   ],
-  "programmingLanguage": ["Python", "Shell", "PLpgSQL", "TypeScript"]
+  "programmingLanguage": ["Python", "Shell", "PLpgSQL", "TypeScript", "Rust"]
 }

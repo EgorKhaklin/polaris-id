@@ -203,8 +203,8 @@ have failed had the mechanism been commented out, had its input file been delete
 surface grown by a member lacking the property.
 
 **What it does not establish:** anything external. It is the tree agreeing with itself, which
-is why the scoreboard ([lab/EXTERNAL-NOUNS.md](../lab/EXTERNAL-NOUNS.md)) is kept separately
-and why zero is a valid entry there. It is also 96% structural assertion over source text, not
+is why the record of [what Polaris works with](../lab/EXTERNAL-NOUNS.md) is kept separately. It is
+also 96% structural assertion over source text, not
 behavioural evidence, and a green structural check says the source still looks like the thing,
 not that the thing still happens.
 

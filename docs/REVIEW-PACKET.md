@@ -30,7 +30,7 @@ not. The last column is the one worth reading.
 | Revocation | to revoke a population, as coercion or sabotage | A per-agency rolling rate bound, with a second authority required to co-sign past it: `check:abuse_controls`, `drill:scripts/polaris-pilot-winddown-drill.py` | Two colluding authorities clear the bound. The control raises the cost of coercion and does not remove it. |
 | Zero-knowledge verification | to link a ZK verification back to the person who presented | A ZK event carries `token_id = NULL`, so it joins to no individual by construction, and the Atlas cannot locate one: `check:c2_zk_token_null`, `check:c6_atlas_redacts_zk_location`, `check:scoped_nullifier` | Traffic analysis outside the database is untouched: who connected, from where, and when is a network property this schema has no opinion about. |
 | The transparency log | to show two different histories to two different observers | Append-only proofs, independent monitors, witness cosignatures over a threshold, and a non-repudiable equivocation proof: `check:transparency_log`, `check:transparency_gossip`, `check:transparency_publication` | A split view needs K witnesses to equivocate rather than one log. That raises the bar; it does not make equivocation impossible, and K is a deployment choice. |
-| Key custody | the authority's private signing key | The key never leaves the custody boundary, and the PKCS#11 path signs in-token: `check:key_custody_abstraction`, `check:signing_key_generation`, `check:secrets_lifecycle_sealed` | The default file backend is a reference convenience, and the KMS is a stand-in. |
+| Key custody | the authority's private signing key | The key never leaves the custody boundary, and the PKCS#11 path signs in-token: `check:key_custody_abstraction`, `check:signing_key_generation`, `check:secrets_lifecycle_sealed` | The default is a key in a file, which production accepts; PKCS#11 signs inside the token. For real people's data, keep the key in an HSM or a KMS. The KMS path is tested against a stand-in. |
 | Duress | to learn that a holder entered a duress code | The duress comparison is unconditional and the response has the same shape and length: `check:duress_on_card`, `check:duress_alertable`, `drill:scripts/polaris-duress-timing-drill.py` | A coercer who can observe the ALARM's downstream effects (a police response) learns what the card would not tell them. The checks compare the exchange itself: the PIN check's answer and time, and the response's length. |
 | Federation and the trust list | to impersonate another authority to a verifier | Signed trust lists, an append-only key register with honest statuses, and directional trust: `check:trust_lifecycle`, `check:federation_real`, `check:exchange_trust_directional` | A verifier that does not check the trust list gets no protection from it. This is a protocol guarantee, not an enforcement one. |
 | Enrollment proofing | a credential at a higher assurance level than the evidence supports | The IAL is DERIVED from the evidence rather than claimed, and a named set of fields is refused outright: `check:enrollment_proofing`, `check:assurance_mapping` | Nothing here validates that the evidence presented was genuine. Document authenticity is the enrolling operator's problem and this system takes their word. |
@@ -55,32 +55,12 @@ who breaks any of these has found something worth the engagement.
 | A-7 | Two verifiers with different scopes get different handles from the same card | `check:pairwise_presentation`, `check:verifier_device` | correlation of two handle-only readings, or a linkable field the pairwise derivation fails to cover |
 | A-8 | Every read of a person's history leaves a record: a page or API that returns rows of `TokenLifecycleEvent`, `VerificationEvent`, `AuthAuditLog` or `DuressEvent` writes an `AuditAccessLog` row, and the SQL console reads none of the four and no count table, since a count cell can be one event (the Atlas withholds a count below five). A count over the four that a page shows returns no one's rows and is not recorded; tables outside the four that hold one person's rows, `TokenStateEpochLeaf` (which `/epochs` returns) among them, are outside this record | `check:audited_reads_are_logged`, `check:sql_console_readonly` | a route that returns rows of one of the four -- directly, through a procedure, or through a view -- and writes no `AuditAccessLog` row, or a console query that returns one of their rows or a count cell |
 | A-9 | A published statistic does not disclose a small count | `check:transparency_program`, `drill:scripts/polaris-transparency-report-drill.py` | recovery of a withheld cell from a published report, or a series of reports whose combination recovers one |
-| A-10 | The system cannot reach a state where a holder has no verifiable credential | `check:quantum_event_readiness`, `drill:scripts/polaris-quantum-event-drill.py` | a window, however brief, in which an ACTIVE credential verifies under nothing |
+| A-10 | While an ID moves to a new algorithm, it always verifies under one of them | `check:quantum_event_readiness`, `drill:scripts/polaris-quantum-event-drill.py` | a window, however brief, in which an ACTIVE credential verifies under nothing |
 | A-11 | An offline verifier refuses a credential revoked before its epoch | `check:offline_verification`, `check:status_distribution` | acceptance of a credential whose revocation was published before the verifier's epoch |
-| A-12 | The check layer detects its own violations | `check:controls_as_attacks`, `check:attacks_run`, `drill:scripts/polaris-check-mutation-drill.py` | a check that passes against a tree where the property it names is false. Part of this is now machine-checked: the mutation drill runs three mutations, commenting out a check's own search strings, deleting the files it names, and deleting the sentences it greps for from the documents it reads. 71 of 75 checks survived the first when it was written; **none survive the first two now**, the third fails any check that cannot tell a document it names from an empty file, and the drill gates on every push. What it cannot reach it counts, by cause, every run |
+| A-12 | The check layer detects its own violations | `check:controls_as_attacks`, `check:attacks_run`, `drill:scripts/polaris-check-mutation-drill.py` | a check that passes against a tree where the property it names is false. The drill comments out what a check looks for and deletes the files it names; each check must then fail. A third mutation deletes the sentences a check looks for from the documents it reads. It runs on every push, and counts by cause what it cannot reach |
 
 A-12 is the one to start with: every other guarantee on this page is held by a check, so a check
 that passes on a broken tree is the finding worth most.
-
-Running that attack found that **71 of 75 checks passed on a tree where
-the property they name had been commented out.** The cause was one line: the helper every check
-reads files through handed them the comments along with the code, so the words survived where
-the code did not. Stripping there fixed all 71, and the 58 detection-test fixtures that carried
-their own property in a comment were repaired in the same ship -- a fixture that states its
-property in a comment is testing the thing the drill forbids.
-
-The drill gates on every push, across THREE mutations. The first comments out every line carrying a
-check's own search strings: none survive. The second deletes every file a check names and requires
-it to notice, which is what reaches the ones that compute rather than grep: none survive, and it
-found four passing vacuously when it was written, two of them constitutional. C10's money-table
-prohibition and the canonical-version rule were both perfectly true of a schema and an `app.py` that
-did not exist.
-
-The third is aimed at the gap this paragraph used to send a reviewer to. A check that computes over
-a file which is PRESENT but wrong was caught by neither of the first two, since one only removes
-lines it can name and the other removes the file entirely. For DOCUMENTS the third mutation reaches
-it: `#` in Markdown is a heading rather than a comment, so the first mutation had to skip every
-check that reads one, and the third deletes the matching sentences and leaves the file there.
 
 ---
 
@@ -100,7 +80,7 @@ they move as the tree does.
 | [trigger `--refusals`](../scripts/polaris-trigger-mutation-drill.py) | one refusal inside a trigger function, deleted | 65 | 56 | 9: masked, a later check in the same function refuses the case | every push | [36661832758](https://github.com/EgorKhaklin/polaris-id/actions/runs/36661832758) |
 | [procedure](../scripts/polaris-procedure-mutation-drill.py) | one refusal inside a stored procedure, deleted | 90 | 88 | 2: pre-lock copies whose twins under the row lock refuse | changed procedures per push; all weekly | [36269239522](https://github.com/EgorKhaklin/polaris-id/actions/runs/36269239522), the full sweep |
 | [constitution](../scripts/polaris-constitution-mutation-drill.py) | the enforcement of one of C1 to C10, deleted | 10 | 10 | 0 | every push | [36661832758](https://github.com/EgorKhaklin/polaris-id/actions/runs/36661832758) |
-| [application](../scripts/polaris-app-mutation-drill.py) | one 4xx/5xx refusal in the web application, switched off | 116 | 94 | 22: coarse rate limiters pinned structurally, gateway checks covered by the two-instance drill | weekly | a local run, 2026-09-27; the weekly sweep first runs 2026-10-01 |
+| [application](../scripts/polaris-app-mutation-drill.py) | one 4xx/5xx refusal in the web application, switched off | 116 | 94 | 22: coarse rate limiters pinned structurally, gateway checks covered by the two-instance drill | weekly | a local run, 2026-09-27 |
 | [SDK](../scripts/polaris-sdk-mutation-drill.py) | one refusal in either SDK or the detached verifier, inverted to accept | 178 | 162 | 16 | changed files per push | [36661944211](https://github.com/EgorKhaklin/polaris-id/actions/runs/36661944211) |
 | [OpenID4VP](../scripts/polaris-oid4vp-mutation-drill.py) | one refusal in the OpenID4VP verifier, inverted to accept | 107 | 102 | 5 | every push to main; pull requests that touch the package | [36666780941](https://github.com/EgorKhaklin/polaris-id/actions/runs/36666780941) |
 | [ZK](../scripts/polaris-zk-mutation-drill.py) | a ZK witness, disabled or weakened | 3 | 3 | 0 | every push | [36661832758](https://github.com/EgorKhaklin/polaris-id/actions/runs/36661832758) |
@@ -125,16 +105,14 @@ What this does and does not say:
 
 ## 4. Verified, not asserted
 
-Counts of checks, tables, routes and CI jobs are re-measured by `polaris_checks` on every run; test counts are measured per release.
+Counts of checks, tables, routes and CI jobs are re-measured by `polaris_checks` on every run.
 
-| Layer | Scale | What it proves |
-|---|---|---|
-| Product tests (live database) | 1245 | Constraints, use cases, routes, redaction, real-thread concurrency, the secret store |
-| Crypto witnesses | 126 passing of 131 collected | ML-DSA across both witnesses and a software PKCS#11 module; Rust and Python epoch roots agree |
-| Invariant checks | 344 | C1-C10 plus production posture, each with a detection test |
-| CI jobs | 23 | Below |
-
-Test counts: reference machine, v1.0.0-rc.62 (`pytest -q` per suite, 2026-09-26). The five skipped crypto tests need a PKCS#11 module or a real KMS key.
+| Layer | What it proves |
+|---|---|
+| Product tests (live database) | Constraints, use cases, routes, redaction, real-thread concurrency, the secret store |
+| Crypto witnesses | ML-DSA across both witnesses and a software PKCS#11 module; Rust and Python epoch roots agree |
+| Invariant checks | C1-C10 plus production posture, each with a detection test |
+| CI jobs | Below |
 
 On every push, CI also boots the five-service production-profile stack, round-trips backups,
 fails over the HA profile under writes, proves the post-quantum TLS handshake and real ML-DSA-65

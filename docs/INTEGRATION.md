@@ -4,8 +4,8 @@
 wallet, an issuing authority, or a peer authority. **Job:** point you at the right door and the
 self-test that proves your integration before you touch a live instance.
 
-Polaris is pre-pilot software on notional data; [PRODUCTION-READINESS.md](PRODUCTION-READINESS.md)
-is the bound on what it may be claimed to do. Two properties hold across every door: the
+Version 1.0.0 is out, and today Polaris runs on test data;
+[PRODUCTION-READINESS.md](PRODUCTION-READINESS.md) is the bound on what it may be claimed to do. Two properties hold across every door: the
 verification path returns no personal data and keeps no who-verified-whom record, and authenticity
 is checkable offline against published keys with no Polaris code.
 
@@ -79,5 +79,6 @@ a relying party then decides a foreign credential offline. The protocol is
   [reference/openapi.yaml](reference/openapi.yaml)).
 - The normative wire formats, so an implementation importing no Polaris code can interoperate:
   [reference/WIRE-SPEC.md](reference/WIRE-SPEC.md).
-- What is and is not built: [../ROADMAP.md](../ROADMAP.md). What the outside has done with Polaris:
+- What is built: [../ROADMAP.md](../ROADMAP.md). What comes before real people's data:
+  [PRODUCTION-READINESS.md](PRODUCTION-READINESS.md). What Polaris works with:
   [../lab/EXTERNAL-NOUNS.md](../lab/EXTERNAL-NOUNS.md).
