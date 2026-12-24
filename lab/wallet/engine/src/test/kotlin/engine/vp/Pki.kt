@@ -133,11 +133,11 @@ fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").d
 
 fun derBase64(certificate: X509Certificate): String = Base64.getEncoder().encodeToString(certificate.encoded)
 
-/** ES256 as JOSE and COSE write it: r and s, 32 bytes each. */
-fun es256(key: PrivateKey, input: ByteArray): ByteArray =
-    Signature.getInstance("SHA256withECDSAinP1363Format").run { initSign(key); update(input); sign() }
-
 private val bouncyCastle = BouncyCastleProvider()
+
+/** ES256 as JOSE and COSE write it: r and s, 32 bytes each. Android has no such signature of its own. */
+fun es256(key: PrivateKey, input: ByteArray): ByteArray =
+    Signature.getInstance("SHA256withPLAIN-ECDSA", bouncyCastle).run { initSign(key); update(input); sign() }
 
 fun mlDsa65Keys(): KeyPair = KeyPairGenerator.getInstance("ML-DSA-65", bouncyCastle).generateKeyPair()
 

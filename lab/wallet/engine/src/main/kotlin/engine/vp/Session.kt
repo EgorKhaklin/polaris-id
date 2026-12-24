@@ -38,10 +38,12 @@ class Viewed(val request: VerifiedRequest, val matches: List<Dcql.Match>, val co
  * dismisses the refusal, and at most one answer leaves. A page that asked through the platform gets the
  * answer or the event `cancel`, which is the same whatever the reason: there a grant that is refused is
  * a refusal like any other. Each op is a JSON object with exactly the members its row names.
+ *
+ * [picked] names the credentials the holder picked before the session began. Its request reaches no other.
  */
 class Session(
     private val setup: Setup, private val store: Store, private val custody: Custody, transport: Transport,
-    private val emit: (JsonObject) -> Unit,
+    private val picked: Set<String>? = null, private val emit: (JsonObject) -> Unit,
 ) {
     private val gate = RequestGate(setup.anchors, setup.policy, transport, setup.clock, setup.nanoTime)
     private val responder = Responder(transport)
@@ -133,7 +135,7 @@ class Session(
         try {
             request = read()
             val matches = try {
-                Dcql.select(request.query, store.read(), request.formats)
+                Dcql.select(request.query, store.read(picked), request.formats)
             } catch (e: Refused) {
                 throw gate.atConsent(e, request)
             }
@@ -230,7 +232,7 @@ class Session(
                 else -> return usage()
             }
             val custody = Custody.create()
-            val session = Session(Setup(anchors, policy), Store(custody), custody, transport, emit)
+            val session = Session(Setup(anchors, policy), Store(custody), custody, transport, emit = emit)
             try {
                 while (true) session.handle(nextOp() ?: break)
             } catch (e: Refused) {

@@ -581,6 +581,28 @@ updates:
         versions:
           - "[1.86,)"
 
+  # The wallet app compiles the engine's sources, so its Kotlin, its engine library and Bouncy Castle
+  # move with the engine's and not by a pull request of their own. No CI job builds it.
+  - package-ecosystem: gradle
+    directory: /lab/wallet/android
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    groups:
+      lab-gradle-wallet-android:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "org.bouncycastle:*"
+      - dependency-name: "org.multipaz:*"
+      - dependency-name: "org.jetbrains.kotlin*"
+
   - package-ecosystem: swift
     directories:
       - /lab/interop/eudi-ios/wallet

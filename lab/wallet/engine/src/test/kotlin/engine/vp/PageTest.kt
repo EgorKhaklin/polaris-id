@@ -8,6 +8,8 @@ import engine.vp.Kind.SIGNED
 import engine.vp.Kind.UNSIGNED
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import org.multipaz.cbor.Bstr
@@ -24,9 +26,11 @@ import kotlin.test.assertFailsWith
  * answer is bound to, and that a page learns nothing else.
  */
 class PageTest {
-    private class Run(val call: Call, val wallet: Wallet = Wallet.full(), custody: Custody = wallet.custody) {
+    private class Run(
+        val call: Call, val wallet: Wallet = Wallet.full(), custody: Custody = wallet.custody, picked: Set<String>? = null,
+    ) {
         val events = mutableListOf<JsonObject>()
-        val session = Session(call.exchange.setup, wallet.store, custody, call.exchange) { events += it }
+        val session = Session(call.exchange.setup, wallet.store, custody, call.exchange, picked) { events += it }
         val names get() = events.map { it["event"].text() }
 
         /** What the page hears. A view and a refusal are for the holder. */
@@ -95,6 +99,46 @@ class PageTest {
                     assertFails { readMdoc(bytes, other) }
                 }
             }
+        }
+    }
+
+    // On this route the phone lists the credentials and the holder picks there. The request reaches those and no others.
+    @Test
+    fun aRequestReachesOnlyWhatWasPicked() {
+        val (erika, max, license) = List(3) { "credential-${it + 1}" }
+        fun run(call: Call, picked: Set<String>?) = Run(call, picked = picked, wallet = Wallet().apply {
+            addSdJwt(PID_TYPE, PID_CLAIMS)
+            addSdJwt(PID_TYPE, PID_CLAIMS.with("given_name", "Max"))
+            addMdoc(MDL_ELEMENTS)
+        })
+        fun person() = Call(W.W1)
+        fun both() = person().apply {
+            val queries = listOf(this, Call(W.W2)).map { it.exchange.claims.at("dcql_query/credentials/0") }
+            set("dcql_query/credentials", JsonArray(queries))
+        }
+        fun JsonElement.refs() = (this as JsonArray).map { it.text() }
+
+        // Whoever picked nothing before is offered the first that fits, with the others named beside it.
+        for ((picked, shown, others) in listOf(
+            Triple(null, erika, listOf(max)), Triple(setOf(erika), erika, listOf()), Triple(setOf(max), max, listOf()),
+            Triple(setOf(max, license), max, listOf()), Triple(setOf(max, erika), erika, listOf(max)),
+        )) {
+            val run = run(person(), picked)
+            val one = (run.view!!.at("credentials") as JsonArray).single()
+            assertEquals(shown to others, one.at("credential").text() to one.at("others").refs(), "$picked")
+            run.grant()
+            val text = run.opened().at("vp_token/person/0").text()!!
+            val given = if (shown == max) "Max" else "Erika"
+            assertEquals(setOf(json(given), json("Mustermann")), readSdJwt(text, run.call.exchange.claims["nonce"].text()!!, "origin:$ORIGIN").toSet())
+        }
+        assertEquals(listOf(max, license), (run(both(), setOf(max, license)).view!!.at("credentials") as JsonArray).map { it.at("credential").text() })
+
+        // What was picked does not answer, and nothing is taken from the rest: the holder is told, and nobody else.
+        for ((call, picked) in listOf(
+            person() to setOf(license), person() to setOf(), person() to setOf("credential-9"), both() to setOf(max), both() to setOf(license),
+        )) {
+            val run = run(call, picked)
+            assertEquals("dq_not_met" to emptyList(), run.refusal to run.heard, "$picked")
         }
     }
 

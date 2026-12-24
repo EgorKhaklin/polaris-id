@@ -41,9 +41,9 @@ class Store(private val custody: Custody, private val onRead: () -> Unit = {}) {
         pending -= ref
     }
 
-    /** The one way a request reaches what is held. */
-    fun read(): List<Held> {
+    /** The one way a request reaches what is held: all of it, or [only] these, by reference. */
+    fun read(only: Set<String>? = null): List<Held> {
         onRead()
-        return held.toList()
+        return held.filter { only == null || it.ref in only }
     }
 }

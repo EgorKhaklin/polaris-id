@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Polaris Lab Wallet</string>
+
+    <string name="home_title">Your IDs</string>
+    <string name="home_empty">This phone holds no ID yet.</string>
+    <string name="home_note">Lab build. Test IDs only.</string>
+    <string name="working">Checking the request…</string>
+    <string name="sharing">Sharing…</string>
+
+    <string name="ask_title">%1$s asks for your ID</string>
+    <string name="ask_from">Proven address: %1$s</string>
+    <string name="ask_unnamed">Who runs this website is not proven.</string>
+    <string name="ask_goes_to">Your answer goes to %1$s</string>
+    <string name="ask_asked">They asked for</string>
+    <string name="ask_beside">Leaves with it</string>
+    <string name="ask_beside_note">This ID cannot be shown without these.</string>
+    <string name="ask_technical">Technical entries of the ID that leave too: %1$s</string>
+    <string name="ask_keeps">They say they will keep this.</string>
+    <string name="more">More below</string>
+    <string name="share">Share</string>
+    <string name="decline">Don\'t share</string>
+
+    <string name="unlock_title">Unlock to share</string>
+    <string name="unlock_subtitle">Your phone checks that it is you. The site does not learn how.</string>
+
+    <string name="refused_title">Request refused</string>
+    <string name="refused_safe">Nothing of your ID was shared.</string>
+    <string name="refused_from">It came from %1$s</string>
+    <string name="refused_unproven">Who sent it is not proven.</string>
+    <string name="refused_close">When you close this, the one who asked may be told no.</string>
+    <string name="refused_code">Reason code: %1$s</string>
+    <string name="refused_no_anchor">This lab build trusts no verifier yet.</string>
+    <string name="refused_not_held">This phone holds no ID that fits the request.</string>
+    <string name="refused_not_picked">What you picked does not fit the request.</string>
+    <string name="refused_caller">The request did not come from a website through a browser this wallet knows.</string>
+    <string name="refused_other_site">The request was not made for this website. Another site may have passed it on.</string>
+    <string name="refused_sender">The link does not name its sender in a way that can be checked, or the sender is another one.</string>
+    <string name="refused_link">The link is not a proper request for an ID.</string>
+    <string name="refused_fetch">The request could not be fetched.</string>
+    <string name="refused_signature">The signature on the request is wrong. It may have been changed on its way.</string>
+    <string name="refused_unknown">Nobody this wallet trusts vouches for the sender.</string>
+    <string name="refused_time">The request is out of date.</string>
+    <string name="refused_other">The wallet cannot answer the request the way it was made.</string>
+
+    <string name="over_shared">Shared</string>
+    <string name="over_shared_note">Your answer was sent, encrypted for the one who asked.</string>
+    <string name="over_declined">Not shared</string>
+    <string name="over_declined_note">The site was told no. It got nothing of your ID.</string>
+    <string name="over_declined_untold_note">Nothing of your ID was shared. The site may not have heard your no.</string>
+    <string name="over_nothing">Nothing was sent</string>
+    <string name="over_nothing_note">The answer was not finished, so nothing left this phone.</string>
+    <string name="over_late_note">Your yes came too late for this request, so nothing left this phone.</string>
+    <string name="over_wrong_note">The wallet read the finished answer again and it was not right, so nothing left this phone.</string>
+    <string name="over_unlock_note">The key was not unlocked, so nothing left this phone.</string>
+    <string name="over_uncertain">Not confirmed</string>
+    <string name="over_uncertain_note">The answer was on its way, and the site did not confirm it. It may have arrived.</string>
+    <string name="close">Close</string>
+    <string name="go_on">Continue to %1$s</string>
+</resources>
