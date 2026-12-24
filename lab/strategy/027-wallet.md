@@ -4,7 +4,8 @@
 admitted by this record and only as far as it says (steps 1 to 3 below).
 **State: OPEN.** Slice 1 of the engine is in [lab/wallet/engine](../wallet/engine/README.md), experimental: it signs
 and verifies JWS and COSE_Sign1 under ES256 and ML-DSA-65. Importing a credential, the first stage of its end-to-end
-test, is not built. The falsifier comes first, because everything else in this record is argued against it.
+test, is not built. The engine in an Android app is in [lab/wallet/android](../wallet/android/README.md), experimental, and
+has run on the emulator only. The falsifier comes first, because everything else in this record is argued against it.
 **Amended 2026-12-17:** step 3 before step 2, with an import path; Multipaz after vetting; the two
 `direct_post.jwt` profiles admitted, the `dc_api.jwt` profiles pending the owner's decision on a phone app; lab
 only. **Amended again 2026-12-17:** the owner's call admits an Android app for the two `dc_api.jwt` profiles,

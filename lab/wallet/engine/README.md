@@ -92,13 +92,17 @@ Appendix A). Selecting the claims, the view, the grant and the reading back are 
 - **Several signatures.** The first that passes every check counts, and the others are passed over. All of them sign the one
   payload. What stands in an unprotected header is not read.
 - **What is ignored.** What Appendix A.2 does not list, and in an unsigned request `client_id` and `expected_origins`.
+- **What the holder picked** in the phone's list goes to `Session` as `picked`, by reference. The request then reaches those
+  credentials and no others. The command line takes no pick.
 - **Bound to the origin.** The key binding's `aud` is `origin:` and the origin. The mdoc's session transcript carries
   `OpenID4VPDCAPIHandover` over the origin, the nonce and the key's thumbprint (Appendix B.2.6.2).
 - **The answer goes back to the system** as the event `answer`, with the request's protocol and the encrypted `response`. The
   engine opens no connection on this route.
-- **Whatever ends without an answer ends the same way.** The page gets the event `cancel` with no code and no reason, once and
+- **A no and a refusal are the same to the page.** It gets the event `cancel` with no code and no reason, once and
   only after the holder acted (section 15.9.2): after a `deny`, and after the `dismiss` of a refusal. A `grant` that comes too
-  late, or whose answer does not pass the reading back, is such a refusal here.
+  late, or whose answer does not pass the reading back, is such a refusal here. An op out of order, or on a session that was
+  not unlocked, is the caller's mistake and ends the run without an event for the page. The app unlocks the session first and
+  gives the page the same cancellation however a run ends without an answer.
 - **A request of any length** gets that end. `open-for-page` may be longer than the 2 MiB of a line if the line begins exactly
   as `{"op":"open-for-page","origin":"https://...","request":`, with no space and no escaped slash (`https:\/\/`): no more than
   the 2 MiB is kept, and the request is refused as too long. Any other line over 2 MiB is a `bad_op`, which ends the run.
@@ -132,12 +136,12 @@ at commit `62da7473b2642de75547ae3b3bfa4c593975eb5c`, unchanged, under [its lice
 
 ## What checks it
 
-The JVM suite has 943 tests in 28 classes. For a page's request the tests play the phone's system.
+The JVM suite has 944 tests in 28 classes. For a page's request the tests play the phone's system.
 
 | Where | What |
 |---|---|
 | `src/test/kotlin/engine/` | 26 tests in 7 classes cover round trips, label refusals, a retired key, three outside vectors (RFC 7515 A.3, RFC 9052 C.2.1, RFC 9964's ML-DSA-65 COSE example), the pinned versions, the refusal under Bouncy Castle 1.86 and its twin under 1.85, the profiles, a source scan and a `javap` scan for library functions that are not used, source scans for file writes, for connections outside `HttpsTransport`, for a rule on addresses other than its own, for keys outside two files and for the packages the engine uses of its library, the format interface's types read by reflection and nothing at rest |
-| [`src/test/kotlin/engine/vp/`](src/test/kotlin/engine/vp/) | 917 tests in 21 classes cover the components above, including the SessionTranscript bytes from the examples in OpenID4VP 1.0 Appendix B.2.6.1 and B.2.6.2, and the handover bytes of the first. The verifiers in the engine's library read what the engine builds |
+| [`src/test/kotlin/engine/vp/`](src/test/kotlin/engine/vp/) | 918 tests in 21 classes cover the components above, including the SessionTranscript bytes from the examples in OpenID4VP 1.0 Appendix B.2.6.1 and B.2.6.2, and the handover bytes of the first. The verifiers in the engine's library read what the engine builds |
 | `witness/test_round_trip.py` | `polaris-oid4vp`, the verifier package in this tree, makes a request, the engine answers it, and the verifier accepts the answer, once for each format. The test opens the answer itself, with `cryptography` and the package's CBOR reader: every claim and element about the person that it reads there is one the view showed, with the same value, and none is missing. The issuer's header and the mdoc's security object are held to the view by the JVM tests. The same answer is refused where another request asked. Both programs are this repository's, so this shows that they agree |
 | `witness/verify_engine.py` | Every signature the engine emits, verified by code that shares none with the engine's library: ES256 with `cryptography`; ML-DSA-65 with liboqs and with `cryptography` (OpenSSL), which must agree. Each output changed five ways is refused for its stated reason by every witness. Every case carries its twin: a change undone on the changed bytes gives back the genuine output byte for byte and is accepted, and the genuine output's twin, a signature byte flipped, is refused. Counts written by hand: 72 verdicts, 20 twin identities |
 | `witness/test_end_to_end.py` | Import, select, consent, sign, seal, independent open and verify, across four wallet profiles, six key plans and both CWT kinds: 48 parameters, each an expected failure that may fail only for a stage not yet built. The four under ES256 alone for the two profiles above run through that verifier and stop at the CWT; the other 44 stop at import. A separate test in the file signs through the engine: ML-DSA-65 outputs presented to the HAIP profile are refused by name, and ES256 outputs are read |

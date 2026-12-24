@@ -2,7 +2,7 @@
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 package engine.vp
 
-/** Where an answer goes. Its signatures are bound to this, so it is of no use anywhere else. */
+/** Where an answer goes. Its signatures are bound to this, so a verifier that checks them refuses it anywhere else. */
 sealed interface Destination {
     /** The address in a Request Object that a launch URL led to. */
     class Address(val clientId: String, val responseUri: String) : Destination

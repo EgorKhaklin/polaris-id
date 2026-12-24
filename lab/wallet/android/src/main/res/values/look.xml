@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ground">#F7F4EC</color>
+    <color name="card">#FFFFFF</color>
+    <color name="line">#DDD7C8</color>
+    <color name="ink">#121A26</color>
+    <color name="quiet">#566070</color>
+    <color name="action">#16243A</color>
+    <color name="on_action">#FFFFFF</color>
+    <color name="warn">#9A2B1F</color>
+    <bool name="light_bars">true</bool>
+
+    <item name="screen" type="id" />
+    <item name="title" type="id" />
+    <item name="share" type="id" />
+    <item name="decline" type="id" />
+    <item name="more" type="id" />
+    <item name="close" type="id" />
+    <item name="go_on" type="id" />
+
+    <style name="Wallet" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:colorAccent">@color/action</item>
+        <item name="android:windowLightStatusBar">@bool/light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/light_bars</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

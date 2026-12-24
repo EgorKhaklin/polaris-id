@@ -224,6 +224,10 @@ VERIFICATION = [
       "lab/wallet/engine/run.sh (the JVM tests, verify_engine.py, test_round_trip.py, test_end_to_end.py and "
       "test_zk_contract.py; Docker, liboqs, a loaded database and POLARIS_ZK_BINARY)"],
      "the wallet engine moved: its JVM tests, the witnesses, the end-to-end test and the zero-knowledge contract test"),
+    (r"^lab/wallet/(android/|engine/src/)",
+     ["bash -n lab/wallet/android/walk.sh",
+      "lab/wallet/android/walk.sh PICTURES (an Android SDK with the emulator and the plain arm64 image, a JDK 21, Gradle)"],
+     "the wallet app or the engine it compiles moved: its walk on the emulator, show, ask, unlock, answer and refuse"),
     (r"^lab/interop/oid4vcgo/",
      ["python3 -m unittest lab/interop/oid4vcgo/test_wallet_inputs.py",
       "bash -n lab/interop/oid4vcgo/run.sh"],
