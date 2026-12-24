@@ -24,10 +24,12 @@
 #      no TCP listener;
 #   4. the copy is this cluster (system identifier), its replay reached the switch, it carries the
 #      live schema_version history, and pg_amcheck finds its tables and B-tree indexes sound;
-#   5. every append-only table (a reject_*_modification trigger refuses its UPDATE and DELETE) with a server-assigned time
-#      holds the same rows in the copy as in the live database, counted and hashed, over the
-#      window from --window-days before the switch to --margin-minutes before it (and before any
-#      transaction still open at the switch). --full compares from the beginning.
+#   5. every append-only table of the schema (a reject_*_modification trigger refuses its UPDATE and
+#      DELETE) with a server-assigned time holds the same rows in the copy as in the live database,
+#      counted and hashed, over the window from --window-days before the run to --margin-minutes before
+#      it. The run waits --archive-timeout for the client transactions older than the window's end; one
+#      that stays open fails it, so the window compared is the one asked for. A window with no row in it
+#      is widened to the beginning, and no row at all fails the run. --full compares from the beginning.
 # Then it records a BackupEvent of kind 'restore-verified' on the live database
 # (PolarisRestoreUnverified pages when the newest is 8 days old).
 #
@@ -71,8 +73,11 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 for n in "$WINDOW_DAYS" "$MARGIN_MIN" "$ARCHIVE_TIMEOUT" "$RECOVERY_TIMEOUT"; do
-    [[ "$n" =~ ^[0-9]+$ ]] || { echo "restore-check: $n is not a whole number" >&2; exit 2; }
+    [[ "$n" =~ ^(0|[1-9][0-9]{0,8})$ ]] || { echo "restore-check: $n is not a whole number" >&2; exit 2; }
 done
+if [[ "$FULL" == 0 ]] && (( WINDOW_DAYS * 1440 <= MARGIN_MIN )); then
+    echo "restore-check: the window is empty: it ends $MARGIN_MIN minutes before the run and begins $WINDOW_DAYS days before it" >&2; exit 2
+fi
 
 say() { printf 'restore-check: %s\n' "$*"; }
 fail() {
@@ -90,8 +95,9 @@ if command -v gosu >/dev/null 2>&1; then AS_PG=(gosu postgres); else AS_PG=(su-e
 [[ "$(id -u)" == 0 ]] || { echo "restore-check: run as root (it hands pgBackRest and PostgreSQL to postgres)" >&2; exit 2; }
 [[ -r "$PWFILE" ]] || na "no password file for the live database at $PWFILE"
 PGPASSWORD="$(cat "$PWFILE")"; export PGPASSWORD
-# Both sides render rows the same way, whatever the server's defaults.
-export PGOPTIONS="-c TimeZone=UTC -c DateStyle=ISO,YMD -c IntervalStyle=postgres -c extra_float_digits=1 -c bytea_output=hex"
+# Both sides render rows the same way, whatever the server's defaults, and every name here is the
+# catalog's unless it says otherwise: a query of the superuser's calls nothing the schema public holds.
+export PGOPTIONS="-c search_path=pg_catalog -c TimeZone=UTC -c DateStyle=ISO,YMD -c IntervalStyle=postgres -c extra_float_digits=1 -c bytea_output=hex"
 
 live() { psql -X -qtA -v ON_ERROR_STOP=1 -h "$LIVE_HOST" -p "$LIVE_PORT" -U postgres -d "$DB" -c "$1"; }
 copy() { "${AS_PG[@]}" psql -X -qtA -v ON_ERROR_STOP=1 -h "$SOCKDIR" -p 5432 -U postgres -d "$DB" -c "$1"; }
@@ -101,7 +107,7 @@ copy_up() { "${AS_PG[@]}" pg_ctl -D "$DIR" status >/dev/null 2>&1; }
 prove_copy() {
     # shellcheck disable=SC1090
     . "$STATE"   # SWITCH_LSN, LO, HI (written when the probe was taken)
-    local sid_live sid_copy replayed hist_live hist_copy
+    local sid_live sid_copy replayed hist_live hist_copy history
     sid_live="$(live "SELECT system_identifier FROM pg_control_system()")"
     sid_copy="$(copy "SELECT system_identifier FROM pg_control_system()")"
     [[ -n "$sid_live" && "$sid_live" == "$sid_copy" ]] \
@@ -111,8 +117,9 @@ prove_copy() {
         grep -E 'archive-get|invalid|unable|ERROR|FATAL|WARN' "$LOG" 2>/dev/null | tail -5 >&2 || true
         fail "the copy's replay stopped at $replayed, before the WAL switch at $SWITCH_LSN: WAL the live database wrote is missing from the archive or unreadable"
     fi
-    hist_live="$(live "SELECT count(*) || ' ' || md5(coalesce(string_agg(event_id || ':' || name || ':' || event_type || ':' || file_sha256, ',' ORDER BY event_id), '')) FROM schema_version")"
-    hist_copy="$(copy "SELECT count(*) || ' ' || md5(coalesce(string_agg(event_id || ':' || name || ':' || event_type || ':' || file_sha256, ',' ORDER BY event_id), '')) FROM schema_version")"
+    history="SELECT count(*) || ' ' || md5(coalesce(string_agg(event_id || ':' || name || ':' || event_type || ':' || file_sha256, ',' ORDER BY event_id), '')) FROM public.schema_version"
+    hist_live="$(live "$history")"
+    hist_copy="$(copy "$history")"
     [[ "$hist_live" == "$hist_copy" ]] || fail "schema_version differs: live ${hist_live%% *} events, copy ${hist_copy%% *}"
     say "the copy is this cluster ($sid_live), replayed to $replayed (the switch was $SWITCH_LSN), schema history equal (${hist_live%% *} events)"
 
@@ -122,42 +129,69 @@ prove_copy() {
     fi
     say "pg_amcheck: every table and B-tree index of the copy is sound"
 
-    # The append-only tables (their reject_*_modification trigger refuses every UPDATE and DELETE; the
-    # enforce_*_immutability ones allow some changes, so a row there may differ for good reason), and
-    # for each its first column whose time the server assigns.
-    local tables
-    tables="$(live "SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname) || '|' || coalesce(quote_ident(d.attname), '')
-                     FROM pg_trigger tg
-                     JOIN pg_proc p ON p.oid = tg.tgfoid AND p.proname ~ '^reject_.*_modification$'
-                     JOIN pg_class c ON c.oid = tg.tgrelid AND c.relkind IN ('r', 'p') AND NOT c.relispartition
-                     JOIN pg_namespace n ON n.oid = c.relnamespace
-                     LEFT JOIN LATERAL (
-                         SELECT a.attname FROM pg_attribute a
-                           JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
-                          WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-                            AND a.atttypid IN ('timestamp'::regtype, 'timestamptz'::regtype)
-                            AND pg_get_expr(ad.adbin, ad.adrelid) ~* '(current_timestamp|localtimestamp|now\\(\\)|statement_timestamp\\(\\)|transaction_timestamp\\(\\)|clock_timestamp\\(\\))'
-                          ORDER BY a.attnum LIMIT 1) d ON true
-                    GROUP BY 1 ORDER BY 1")"
+    same_rows
+}
+
+# --- 5: the append-only tables ----------------------------------------------------------------
+# The tables are the schema's own: in public, and of the role that owns IdentityToken. A table another
+# role made, a session's temporary one among them, may carry a trigger of the same name and code that
+# runs when its rows are read, so none is read here. The list is numbers alone, an object id and a
+# column number (0: no such column), and a name is asked for by number when its query is built.
+APPEND_ONLY="SELECT DISTINCT c.oid || ' ' || coalesce(d.attnum, 0)
+               FROM pg_trigger tg
+               JOIN pg_proc p ON p.oid = tg.tgfoid AND p.proname ~ '^reject_.*_modification$'
+               JOIN pg_class c ON c.oid = tg.tgrelid AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+                              AND c.relowner = (SELECT relowner FROM pg_class WHERE oid = 'public.identitytoken'::regclass)
+               JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+               LEFT JOIN LATERAL (
+                   SELECT a.attnum FROM pg_attribute a
+                     JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+                    WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+                      AND a.atttypid IN ('timestamp'::regtype, 'timestamptz'::regtype)
+                      AND pg_get_expr(ad.adbin, ad.adrelid) ~* '(current_timestamp|localtimestamp|now\\(\\)|statement_timestamp\\(\\)|transaction_timestamp\\(\\)|clock_timestamp\\(\\))'
+                    ORDER BY a.attnum LIMIT 1) d ON true
+              ORDER BY 1"
+
+compare_rows() {  # compare_rows FROM -> COMPARED, ROWS, SKIPPED, DIFFER: the rows from FROM to HI, both sides
+    local tables line oid col tbl q a b
+    COMPARED=0; ROWS=0; SKIPPED=(); DIFFER=()
+    tables="$(live "$APPEND_ONLY")" || fail "the append-only tables could not be listed"
     [[ -n "$tables" ]] || fail "the live database has no append-only table; this is not a Polaris schema"
-    local compared=0 rows=0 skipped=() differ=() tbl col q a b
-    while IFS='|' read -r tbl col; do
-        if [[ -z "$col" ]]; then skipped+=("$tbl"); continue; fi
+    while IFS= read -r line; do
+        [[ "$line" =~ ^([0-9]+)\ ([0-9]+)$ ]] || fail "the list of append-only tables is not two numbers a line"
+        oid="${BASH_REMATCH[1]}"; col="${BASH_REMATCH[2]}"
+        tbl="$(live "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = $oid")" \
+            || fail "the append-only table $oid could not be named"
+        if [[ "$col" == 0 ]]; then SKIPPED+=("${tbl//[^[:print:]]/?}"); continue; fi
+        q="$(live "SELECT quote_ident(attname) FROM pg_attribute WHERE attrelid = $oid AND attnum = $col")" \
+            || fail "column $col of the append-only table $oid could not be named"
         q="SELECT count(*) || ' ' || coalesce(sum(('x' || substr(md5(t::text), 1, 15))::bit(60)::bigint::numeric), 0)
-             FROM $tbl t WHERE $col >= '$LO'::timestamptz AND $col <= '$HI'::timestamptz"
-        a="$(live "$q")"; b="$(copy "$q")"
+             FROM $tbl t WHERE t.$q >= '$1'::timestamptz AND t.$q <= '$HI'::timestamptz"
+        a="$(live "$q")" && b="$(copy "$q")" || fail "$tbl could not be read on both sides"
+        # Two whole numbers, a count and a hash, or nothing is made of them.
+        [[ "$a" =~ ^[0-9]+\ [0-9]+$ && "$b" =~ ^[0-9]+\ [0-9]+$ ]] || fail "$tbl was not answered with a count and a hash"
         if [[ "$a" != "$b" ]]; then
-            differ+=("$tbl (live ${a%% *} rows, copy ${b%% *})")
+            DIFFER+=("${tbl//[^[:print:]]/?} (live ${a%% *} rows, copy ${b%% *})")
         fi
-        compared=$((compared + 1)); rows=$((rows + ${a%% *}))
+        COMPARED=$((COMPARED + 1)); ROWS=$((ROWS + ${a%% *}))
     done <<< "$tables"
-    if [[ ${#differ[@]} -gt 0 ]]; then
-        fail "the copy differs from the live database in ${#differ[@]} append-only table(s) between $LO and $HI: ${differ[*]}"
+}
+
+same_rows() {
+    local from="$LO"
+    compare_rows "$from"
+    if [[ "$ROWS" == 0 && ${#DIFFER[@]} == 0 && "$from" != -infinity ]]; then
+        say "no append-only row is dated between $LO and $HI: comparing from the beginning"
+        from=-infinity
+        compare_rows "$from"
     fi
-    COMPARED="$compared"; ROWS="$rows"
-    say "$compared append-only tables hold the same $rows rows in the copy and the live database, $LO to $HI"
-    if [[ ${#skipped[@]} -gt 0 ]]; then
-        say "not compared (no server-assigned time to bound them by): ${skipped[*]}"
+    if [[ ${#DIFFER[@]} -gt 0 ]]; then
+        fail "the copy differs from the live database in ${#DIFFER[@]} append-only table(s) between $from and $HI: ${DIFFER[*]}"
+    fi
+    [[ "$ROWS" != 0 ]] || fail "no append-only row is dated before $HI, so there is nothing to compare, and that proves nothing; run again with a smaller --margin-minutes"
+    say "$COMPARED append-only tables hold the same $ROWS rows in the copy and the live database, $from to $HI"
+    if [[ ${#SKIPPED[@]} -gt 0 ]]; then
+        say "not compared (no server-assigned time to bound them by): ${SKIPPED[*]}"
     fi
 }
 
@@ -178,7 +212,10 @@ info="$("${AS_PG[@]}" pgbackrest --stanza="$STANZA" --repo=1 --output=json info 
 # The image has no Python: the labels, oldest first, straight from pgBackRest's compact JSON.
 label="$(printf '%s' "$info" | grep -o '"label":"[^"]*"' | tail -1 | cut -d'"' -f4 || true)"
 [[ -n "$label" ]] || na "the repository holds no backup yet"
-need_kb=$(( $(live "SELECT sum(pg_database_size(oid)) FROM pg_database") / 1024 ))
+# What comes back from a database is matched against digits before it is counted with.
+need="$(live "SELECT sum(pg_database_size(oid)) FROM pg_database")"
+[[ "$need" =~ ^[0-9]+$ ]] || fail "the live database did not give its size"
+need_kb=$(( need / 1024 ))
 parent="$(dirname "$DIR")"
 free_kb="$(df -Pk "$parent" | awk 'NR==2 {print $4}')"
 (( free_kb > need_kb + need_kb / 5 )) \
@@ -227,18 +264,38 @@ if grep -Eq '^repo2-' /etc/pgbackrest/conf.d/repo.conf 2>/dev/null; then
 fi
 
 # --- 2. the archive is current ----------------------------------------------------------------
-# The window is fixed first and ends before the oldest transaction a client still has open: such a
-# transaction's rows carry its start time and may commit after the switch. Everything committed
-# before then is in WAL before the switch, so a copy that replays past the switch holds it.
-read -r lo hi < <(live "SELECT
-        CASE WHEN $FULL = 1 THEN '-infinity' ELSE to_char((now() - make_interval(days => $WINDOW_DAYS)) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') || 'Z' END,
-        to_char((least(now() - make_interval(mins => $MARGIN_MIN),
-                       coalesce((SELECT min(xact_start) FROM pg_stat_activity
-                                  WHERE backend_type = 'client backend' AND xact_start IS NOT NULL
-                                    AND pid <> pg_backend_pid()), 'infinity'))
-                 - interval '1 microsecond') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') || 'Z'" | tr '|' ' ')
+# The window is fixed first, and it is the one that was asked for. A row carries the time its transaction
+# began, so the run waits until no client's transaction in this database is as old as the window's end, and
+# switches WAL after that: every row of the window is then committed and in WAL before the switch, and a copy
+# that replays past the switch holds it. A transaction that stays open fails the run: a shorter window would
+# leave the rows after it unread, and an empty one would leave all of them.
+fix_window() {  # -> LO, HI
+    local ts='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z' window open deadline
+    window="$(live "SELECT
+        CASE WHEN $FULL = 1 THEN '-infinity' ELSE to_char((now() - make_interval(days => $WINDOW_DAYS)) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') || 'Z' END
+        || ' ' || to_char((now() - make_interval(mins => $MARGIN_MIN)) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') || 'Z'")" \
+        || fail "the live database gave no window to compare"
+    [[ "$window" =~ ^(-infinity|$ts)\ $ts$ ]] || fail "the live database gave no window to compare"
+    LO="${window%% *}"; HI="${window##* }"
+    deadline=$(( $(date +%s) + ARCHIVE_TIMEOUT ))
+    while :; do
+        open="$(live "SELECT pid || ', open since ' || to_char(xact_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
+                        FROM pg_stat_activity
+                       WHERE backend_type = 'client backend' AND datname = current_database()
+                         AND xact_start <= '$HI'::timestamptz AND pid <> pg_backend_pid()
+                       ORDER BY xact_start LIMIT 1")" || fail "the open transactions could not be read"
+        [[ -n "$open" ]] || return 0
+        if (( $(date +%s) > deadline )); then
+            fail "the window asked for, $LO to $HI, cannot be compared: a transaction (process $open) may still commit rows of it, and did not end within ${ARCHIVE_TIMEOUT}s. Let it finish or end it, then run this again"
+        fi
+        sleep 1
+    done
+}
+fix_window
 probe="$(live "SELECT pg_switch_wal()")"
+[[ "$probe" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] || fail "the live database did not switch WAL"
 target="$(live "SELECT pg_walfile_name('$probe'::pg_lsn - 1)")"
+[[ "$target" =~ ^[0-9A-F]{24}$ ]] || fail "the live database did not name the WAL file it completed"
 deadline=$(( $(date +%s) + ARCHIVE_TIMEOUT ))
 until [[ "$(live "SELECT coalesce(last_archived_wal, '') COLLATE \"C\" >= '$target' COLLATE \"C\" FROM pg_stat_archiver")" == t ]]; do
     if (( $(date +%s) > deadline )); then
@@ -257,7 +314,7 @@ cleanup() {
 }
 trap cleanup EXIT
 install -d -o postgres -g postgres -m 0700 "$DIR"
-printf 'SWITCH_LSN=%q\nLO=%q\nHI=%q\n' "$probe" "$lo" "$hi" > "$STATE"
+printf 'SWITCH_LSN=%q\nLO=%q\nHI=%q\n' "$probe" "$LO" "$HI" > "$STATE"
 "${AS_PG[@]}" pgbackrest --stanza="$STANZA" --repo=1 --pg1-path="$DIR" --archive-mode=off --log-level-console=warn restore \
     || fail "pgBackRest could not restore $label"
 # The command line wins over the restored configuration: no archiving (pgBackRest set it off too),
@@ -281,13 +338,13 @@ say "restored $label and the archive after it, and recovery finished, in ${resto
 prove_copy
 
 # --- record -----------------------------------------------------------------------------------
-detail="restored and replayed past the switch at $probe in ${restored_s}s; system id, schema history and pg_amcheck clean; $COMPARED append-only tables equal ($ROWS rows) from $lo to $hi"
+detail="restored and replayed past the switch at $probe in ${restored_s}s; system id, schema history and pg_amcheck clean; $COMPARED append-only tables equal ($ROWS rows) from $LO to $HI"
 # First, so the 300-character record keeps it.
 detail="${OFFSITE:+$OFFSITE; }$detail"
 [[ -z "$OLDER_DAMAGE" ]] || detail="$detail; older damage in the repository: $OLDER_DAMAGE"
 psql -X -q -v ON_ERROR_STOP=1 -h "$LIVE_HOST" -p "$LIVE_PORT" -U postgres -d "$DB" \
      -v location="pgBackRest stanza $STANZA, backup $label" -v detail="${detail:0:300}" \
-     <<< "INSERT INTO BackupEvent (kind, location, detail) VALUES ('restore-verified', :'location', :'detail');" \
+     <<< "INSERT INTO public.BackupEvent (kind, location, detail) VALUES ('restore-verified', :'location', :'detail');" \
     || fail "verified, but the result could not be recorded in BackupEvent"
 say "verified, and recorded in BackupEvent (restore-verified)"
 

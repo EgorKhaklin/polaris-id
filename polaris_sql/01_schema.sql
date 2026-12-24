@@ -2477,7 +2477,8 @@ COMMENT ON TABLE LifecycleRollupDelta IS
 -- carries none. No product path reads a partition, so the
 -- application role now keeps no privilege on one at all (least privilege). This strips every
 -- privilege, on every partition that exists; the partition manager and 09_grants.sql call it after
--- they create or grant.
+-- they create or grant. The parents are the schema's own four tables (2026-12-23): the catalog lists
+-- every session's temporary tables too, and one may carry any name.
 CREATE OR REPLACE FUNCTION polaris_lock_event_partitions()
 RETURNS INTEGER
 LANGUAGE plpgsql
@@ -2494,7 +2495,8 @@ BEGIN
           FROM pg_inherits i
           JOIN pg_class c ON c.oid = i.inhrelid
           JOIN pg_class p ON p.oid = i.inhparent
-         WHERE p.relname IN ('tokenlifecycleevent', 'verificationevent',
+         WHERE p.relnamespace = 'public'::regnamespace
+           AND p.relname IN ('tokenlifecycleevent', 'verificationevent',
                              'enrollmentstatusevent', 'authauditlog')
     LOOP
         EXECUTE format('REVOKE ALL ON %I FROM polaris_app', v_part);
@@ -2555,7 +2557,8 @@ BEGIN
         FROM pg_inherits i
         JOIN pg_class child  ON child.oid  = i.inhrelid
         JOIN pg_class parent ON parent.oid = i.inhparent
-        WHERE parent.relname IN ('tokenlifecycleevent','verificationevent','enrollmentstatusevent','authauditlog')
+        WHERE parent.relnamespace = 'public'::regnamespace
+          AND parent.relname IN ('tokenlifecycleevent','verificationevent','enrollmentstatusevent','authauditlog')
           AND pg_get_expr(child.relpartbound, child.oid) <> 'DEFAULT'
     LOOP
         -- The upper bound of a monthly range partition: TO ('YYYY-MM-DD ...').

@@ -1876,7 +1876,7 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
     base_tables = ("tokenlifecycleevent verificationevent enrollmentstatusevent "
                    "anchorbatch tokenstateepochleaf duressevent authauditlog "
                    "individualerasureevent", "exchangereceiptlog", "exchangenonce", "authcodeconsumed", "authoritykeyevent", "timestamplog", "holderkeyevent", "chainanchor",
-                   "backupevent", "restorerecord")
+                   "backupevent", "restorerecord", "agencyevent", "appuserevent", "relyingpartyevent")
 
     def write(grants, mig_revoke, proc_definer, uc11_definer=True, uc10_definer=True, uc9r_definer=True,
               hk_definer=True, hk_path=True, uc9r_standing=True):
@@ -1923,6 +1923,12 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", \
         "must FAIL when the REVOKE omits an append-only table"
 
+    # 2026-12-23: each administrative record is one the REVOKE must name.
+    for left_out in ("agencyevent", "appuserevent", "relyingpartyevent"):
+        write(good_grants.replace(", " + left_out, ""), True, True)
+        r = checks.check_aor_privilege_boundary(tmp_path)[0]
+        assert r.level == "FAIL" and left_out in r.message, left_out + " left out of the REVOKE must FAIL"
+
     # 3. Grants/migration fine, but uc_archive_purge is not SECURITY DEFINER -> FAIL.
     write(good_grants, True, False)
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", \
@@ -1935,13 +1941,16 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
 
     # rc.40: the partitions and the lifecycle log.
     lock = ("CREATE OR REPLACE FUNCTION polaris_lock_event_partitions() RETURNS INTEGER AS $$\n"
-            "  WHERE p.relname IN ('tokenlifecycleevent', 'verificationevent', "
+            "  WHERE p.relnamespace = 'public'::regnamespace\n"
+            "    AND p.relname IN ('tokenlifecycleevent', 'verificationevent', "
             "'enrollmentstatusevent', 'authauditlog')\n"
             "  EXECUTE format('REVOKE ALL ON %I FROM polaris_app', v);\n$$;\n")
     detach_revoke = "        EXECUTE format('REVOKE ALL ON %I FROM polaris_app', v);\n"
     ensure = ("CREATE OR REPLACE PROCEDURE uc_ensure_event_partitions(n integer) AS $$\nBEGIN\n"
               "    PERFORM polaris_lock_event_partitions();\nEND $$;\n"
               "CREATE OR REPLACE PROCEDURE uc_detach_event_partitions_before(c timestamptz) AS $$\nBEGIN\n"
+              "  WHERE parent.relnamespace = 'public'::regnamespace\n"
+              "    AND parent.relname IN ('tokenlifecycleevent')\n"
               + detach_revoke + "END $$;\n")
     epochs = ("REVOKE INSERT, UPDATE, DELETE ON TokenStateEpoch FROM polaris_app;\n"
               "REVOKE INSERT ON TokenStateEpochLeaf FROM polaris_app;\n"
@@ -1964,13 +1973,39 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
                          "RefereeVouching", "EnrollmentProofing", "EnrollmentEvidence",
                          "IssuerDiscretionPolicy", "AgencyQuota",
                          "AppUser", "AuthorityKeyEvent", "CardPersonalization", "RetentionPolicy", "RelyingParty")))
-    full = (good_grants + "SELECT polaris_lock_event_partitions();\n"
-            "REVOKE INSERT ON TokenLifecycleEvent FROM polaris_app;\n" + epochs)
+    records = "REVOKE INSERT ON AgencyEvent, AppUserEvent, RelyingPartyEvent, EnrollmentStatusEvent FROM polaris_app;\n"
+    blanket = "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO polaris_app;\n"
+    full = (blanket + good_grants + "SELECT polaris_lock_event_partitions();\n"
+            "REVOKE INSERT ON TokenLifecycleEvent FROM polaris_app;\n" + records + epochs)
     (sql / "01_schema.sql").write_text(lock + ensure)
-    immutable = ("CREATE OR REPLACE FUNCTION enforce_attestation_immutability()\nRETURNS TRIGGER AS $$\nBEGIN\n"
-                 "  IF current_user <> (SELECT pg_get_userbyid(p.proowner) FROM pg_proc p\n"
-                 "     WHERE p.proname = 'uc10_revoke_attestation') THEN RAISE EXCEPTION 'x'; END IF;\n"
-                 "END$$;\n"
+    # 2026-12-23. The rules that admit the owner's routines, and the four recorders, which run as it.
+    owner = "(SELECT pg_get_userbyid(c.relowner) FROM pg_class c\n        WHERE c.oid = TG_RELID)"
+    purge = ("CREATE OR REPLACE FUNCTION reject_audit_modification()\nRETURNS TRIGGER AS $$\nBEGIN\n"
+             "  IF TG_OP = 'DELETE' THEN\n    v_purge_in_progress := current_setting('polaris.purge_in_progress', true);\n"
+             "    IF v_purge_in_progress = 'TRUE'\n       AND current_user = " + owner + " THEN\n      RETURN OLD;\n"
+             "    END IF;\n  END IF;\n  RAISE EXCEPTION 'x';\nEND;\n$$;\n")
+    velocity = ("CREATE OR REPLACE FUNCTION enforce_revocation_velocity_bound()\nRETURNS TRIGGER AS $$\nBEGIN\n"
+                "  IF NEW.status <> 'REVOKED' THEN RETURN NEW; END IF;\n"
+                "  IF current_setting('polaris.revoke_check_done', true) = '1'\n     AND current_user = " + owner
+                + " THEN\n    RETURN NEW;\n  END IF;\n  RAISE EXCEPTION 'x';\nEND$$;\n")
+    attested = ("CREATE OR REPLACE FUNCTION enforce_attestation_immutability()\nRETURNS TRIGGER AS $$\nBEGIN\n"
+                "  IF (NEW.revocation_date IS DISTINCT FROM OLD.revocation_date\n"
+                "      OR NEW.revocation_reason IS DISTINCT FROM OLD.revocation_reason)\n"
+                "     AND current_user IS DISTINCT FROM\n         " + owner + " THEN RAISE EXCEPTION 'x'; END IF;\n"
+                "  RETURN NEW;\nEND$$;\n")
+    event_guard = ("CREATE OR REPLACE FUNCTION enforce_event_written_by_its_recorder()\nRETURNS TRIGGER AS $$\nBEGIN\n"
+                   "  IF pg_trigger_depth() < 2\n     OR current_user IS DISTINCT FROM\n        " + owner
+                   + " THEN\n    RAISE EXCEPTION 'x';\n  END IF;\n  NEW.db_role := session_user;\n  RETURN NEW;\nEND;\n$$;\n")
+    status_guard = ("CREATE OR REPLACE FUNCTION enforce_enrollment_status_written_by_its_recorder()\nRETURNS TRIGGER AS $$\n"
+                    "BEGIN\n  IF current_user IS DISTINCT FROM\n        " + owner + "\n"
+                    "     OR (pg_trigger_depth() < 2\n         AND session_user::name <> (SELECT pg_get_userbyid(relowner)"
+                    " FROM pg_class\n           WHERE oid = 'EnrollmentStatusEvent'::regclass)) THEN\n"
+                    "    RAISE EXCEPTION 'x';\n  END IF;\n  RETURN NEW;\nEND;\n$$;\n")
+    recorders = "".join("CREATE OR REPLACE FUNCTION %s() RETURNS TRIGGER\nLANGUAGE plpgsql\nSECURITY DEFINER\n"
+                        "SET search_path = public, pg_temp\nAS $$\nBEGIN\n  RETURN NEW;\nEND$$;\n" % r
+                        for r in ("record_agency_change", "record_app_user_change", "record_relying_party_change",
+                                  "seed_default_enrollment_status"))
+    immutable = (purge + velocity + attested + event_guard + status_guard + recorders +
                  "CREATE OR REPLACE FUNCTION enforce_token_binding_owner_only()\nRETURNS TRIGGER AS $$\nBEGIN\n"
                  "  IF current_user = (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID)"
                  " THEN RETURN NEW; END IF;\n"
@@ -2047,17 +2082,90 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", \
         "must FAIL when the uc10 procedures run with the caller's rights"
     write(full, True, True)
-    (sql / "06_triggers.sql").write_text(immutable.replace("uc10_revoke_attestation", "somebody_else"))
-    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the trigger does not ask for the revocation procedure's owner"
-    (sql / "06_triggers.sql").write_text(immutable)
+
+    # 8a. 2026-12-23: a rule asks who owns the table the trigger fires on, never who owns a routine it
+    # finds by name. Each of the three in its former words, and each other way to look one up.
+    def judged(text):
+        (sql / "06_triggers.sql").write_text(text)
+        return checks.check_aor_privilege_boundary(tmp_path)[0]
+
+    def by_name(routine):
+        return "(SELECT pg_get_userbyid(p.proowner) FROM pg_proc p\n        WHERE p.proname = '%s' LIMIT 1)" % routine
+    for part, fn, routine in ((purge, "reject_audit_modification", "uc_archive_purge"),
+                              (velocity, "enforce_revocation_velocity_bound", "uc8_revoke_token"),
+                              (attested, "enforce_attestation_immutability", "uc10_revoke_attestation")):
+        r = judged(immutable.replace(part, part.replace(owner, by_name(routine))))
+        assert r.level == "FAIL" and fn in r.message and "by name" in r.message, fn + " looking its routine up must FAIL"
+        for lookup in ("'%s'::regproc" % routine, "to_regproc('%s')" % routine, "to_regprocedure('%s()')" % routine,
+                       "(SELECT 1 FROM information_schema.routines)"):
+            r = judged(immutable.replace(part, part.replace("BEGIN\n", "BEGIN\n  v := " + lookup + ";\n", 1)))
+            assert r.level == "FAIL" and "by name" in r.message, lookup + " must FAIL"
+        r = judged(immutable.replace(part, part.replace("BEGIN\n", "BEGIN\n  -- once: pg_proc.proname = 'x'\n", 1)))
+        assert r.level == "OK", "a comment is not a lookup"
+        for looser in ("(SELECT session_user)", owner.replace("TG_RELID", "'Agency'::regclass"),
+                       owner.replace("c.relowner", "10"), owner.replace("c.oid = TG_RELID", "c.relname = TG_TABLE_NAME"),
+                       owner + " OR TRUE"):
+            r = judged(immutable.replace(part, part.replace(owner, looser)))
+            assert r.level == "FAIL" and fn in r.message, (fn, looser)
+        assert judged(immutable.replace(part, "")).level == "FAIL", fn + " gone must FAIL"
+    assert judged(immutable.replace(attested, attested.replace("IS DISTINCT FROM\n         (", "= ("))).level == "FAIL", \
+        "the comparison turned round must FAIL"
+    assert judged(immutable.replace(purge, purge.replace("  RAISE EXCEPTION 'x';\nEND", "  RETURN NEW;\nEND"))).level == "FAIL", \
+        "a second way out of the append-only rule must FAIL"
+    # Another trigger function, in another file or in a migration from this one on, counts too.
+    look = ("CREATE OR REPLACE FUNCTION another_rule()\nRETURNS TRIGGER AS $$\nBEGIN\n"
+            "  IF current_user <> " + by_name("uc_x") + " THEN RAISE EXCEPTION 'x'; END IF;\n  RETURN NEW;\nEND;\n$$;\n")
+    (sql / "12_v7_constraints.sql").write_text(look)
+    assert "12_v7_constraints.sql:another_rule" in judged(immutable).message
+    (sql / "12_v7_constraints.sql").unlink()
+    (mig / "2027-01-01-001-later.up.sql").write_text(look)
+    assert "2027-01-01-001-later.up.sql:another_rule" in judged(immutable).message
+    (mig / "2027-01-01-001-later.up.sql").rename(mig / "2026-09-24-014-released.up.sql")
+    assert judged(immutable).level == "OK", "a released migration is not edited; a later copy settles it"
+    (mig / "2026-09-24-014-released.up.sql").unlink()
+
+    # 8a, the records: who may write one, who the recorder runs as, and whose name db_role is.
+    for part, was, now in ((event_guard, "\n     OR current_user IS DISTINCT FROM\n        " + owner, ""),
+                           (event_guard, "pg_trigger_depth() < 2\n     OR ", ""),
+                           (event_guard, "     OR current_user", "     AND current_user"),
+                           (event_guard, "  NEW.db_role := session_user;\n", ""),
+                           (event_guard, "NEW.db_role := session_user", "NEW.db_role := current_user"),
+                           (status_guard, "current_user IS DISTINCT FROM\n        " + owner + "\n     OR ", ""),
+                           (status_guard, "\n     OR (", "\n     AND (")):
+        assert part.count(was) == 1, was
+        assert judged(immutable.replace(part, part.replace(was, now))).level == "FAIL", (was, now)
+    for i in range(4):
+        parts = recorders.split("SECURITY DEFINER\n")
+        weak = "SECURITY DEFINER\n".join(parts[:i + 1]) + "SECURITY DEFINER\n".join([""] + parts[i + 1:])[len("SECURITY DEFINER\n"):]
+        assert weak.count("SECURITY DEFINER") == 3
+        r = judged(immutable.replace(recorders, weak))
+        assert r.level == "FAIL" and "SECURITY DEFINER" in r.message, "a recorder that runs as its caller must FAIL"
+    assert judged(immutable).level == "OK"
+    for table in ("AgencyEvent", "AppUserEvent", "RelyingPartyEvent", "EnrollmentStatusEvent"):
+        left = ", ".join(t for t in ("AgencyEvent", "AppUserEvent", "RelyingPartyEvent", "EnrollmentStatusEvent") if t != table)
+        write(full.replace(records, "REVOKE INSERT ON " + left + " FROM polaris_app;\n"), True, True)
+        r = checks.check_aor_privilege_boundary(tmp_path)[0]
+        assert r.level == "FAIL" and "REVOKE INSERT ON " + table in r.message, table
+    write(records + full.replace(records, ""), True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", "a REVOKE before the blanket grant must FAIL"
+    write(full.replace(records, "-- " + records), True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", "a REVOKE in a comment must FAIL"
+    write(full, True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK"
+    # 8a, the partition routines: the schema's own tables, not whatever carries an event table's name.
+    for text in (lock.replace("  WHERE p.relnamespace = 'public'::regnamespace\n    AND ", "  WHERE ") + ensure,
+                 lock + ensure.replace("  WHERE parent.relnamespace = 'public'::regnamespace\n    AND ", "  WHERE ")):
+        assert text != lock + ensure
+        (sql / "01_schema.sql").write_text(text)
+        assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", "a parent found by its name alone must FAIL"
+    (sql / "01_schema.sql").write_text(lock + ensure)
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK"
 
     # 8b. 1.0.0-rc.56: the credential's binding columns. The guard gone, narrowed to status
     # alone, or no longer asking for the owner: each FAILs.
     for broken in (immutable.split("CREATE OR REPLACE FUNCTION enforce_token_binding_owner_only")[0],
                    immutable.replace("BEFORE UPDATE ON IdentityToken", "BEFORE UPDATE OF status ON IdentityToken"),
-                   immutable.replace("c.relowner", "c.relname"),
+                   immutable.replace("(c.relowner) FROM pg_class c WHERE", "(c.relname) FROM pg_class c WHERE"),
                    # 1.0.0-rc.57: the register guard gone, or no longer refusing a compromised key.
                    immutable.split("CREATE OR REPLACE FUNCTION enforce_agency_key_registered")[0],
                    immutable.replace("'retired', 'compromised'", "'retired'")):
@@ -5047,8 +5155,8 @@ def test_helm_upgrade_migrates_check_discriminates(tmp_path):
            "scripts/polaris-migrate.sh /usr/local/bin/polaris-migrate.sh", "must FAIL when the runner is not beside "
            "the migrations in the image")
     broken(".dockerignore", "!scripts/polaris-migrate.sh", "", "must FAIL when the build context leaves the runner out")
-    broken("scripts/polaris-migrate.sh", "    validate_filenames\n    require_readable_registry\n\n    local pending=()",
-           "    validate_filenames\n\n    local pending=()", "must FAIL when --up plans without reading the registry")
+    broken("scripts/polaris-migrate.sh", "    validate_filenames\n    require_the_owners_schema\n    require_readable_registry\n",
+           "    validate_filenames\n    require_the_owners_schema\n", "must FAIL when --up plans without reading the registry")
     drill = "scripts/polaris-helm-upgrade-drill.sh"
     broken(drill, 'helm upgrade "${REL}" "${ROOT}/deploy/helm/polaris"', 'helm install "${REL}" "${ROOT}/deploy/helm/polaris"',
            "must FAIL when the drill does not upgrade")
@@ -16953,6 +17061,13 @@ def test_enrollment_code_check_discriminates(tmp_path):
           '       OR NEW.individual_id IS DISTINCT FROM OLD.individual_id\n', '')
     assert checks.check_enrollment_code(tmp_path)[0].level == "FAIL", \
         "a door that lets a code be re-pointed at another person must FAIL"
+    # The same with LANGUAGE after the body: the check stops at the $$ that closes it.
+    dst = tmp_path / 'polaris_sql/06_triggers.sql'
+    head, body = dst.read_text().split('CREATE OR REPLACE FUNCTION enrollment_code_one_way_door()', 1)
+    body = body.replace('LANGUAGE plpgsql\n', '', 1).replace('\n$$;', '\n$$ LANGUAGE plpgsql;', 1)
+    dst.write_text(head + 'CREATE OR REPLACE FUNCTION enrollment_code_one_way_door()' + body)
+    assert checks.check_enrollment_code(tmp_path)[0].level == "FAIL", \
+        "the same door with LANGUAGE after its body must FAIL"
 
     # A BOUND NOTHING COUNTS TOWARD.
     write('polaris_web/enrollment_code.py', 'SET    attempts = attempts + 1',
@@ -20995,6 +21110,21 @@ def test_immutability_guards_derived_check_discriminates(tmp_path):
         write()
         assert checks.check_immutability_guards_are_derived_from_the_schema(tmp_path)[0].level == "OK", \
             "must PASS when every guard is either swept or covered by a named test"
+
+        # A recorder that asks whose table it fires on refuses no edit; a guard that asks it still does.
+        asks = "BEGIN\n    " + checks._ASKS_WHOSE_TABLE.replace(" FROM (", " FROM\n       (") + "\n"
+        recorder = (guard("record_gadget").replace("BEGIN\n", asks)
+                    .replace("    RAISE EXCEPTION 'this table is append-only';\n", "    -- append-only elsewhere\n"))
+        assert "'delete'" in recorder.lower() and "append-only" in recorder and "RAISE EXCEPTION" in recorder
+        write(sql_body=sql + recorder + trigger("trg_gadget", "gadget", "record_gadget"))
+        assert checks.check_immutability_guards_are_derived_from_the_schema(tmp_path)[0].level == "OK", \
+            "must PASS on a recorder whose only refusal is of a table that is not its owner's"
+        write(sql_body=sql + guard("enforce_gadget").replace("BEGIN\n", asks)
+              + trigger("trg_gadget", "gadget", "enforce_gadget"))
+        out = checks.check_immutability_guards_are_derived_from_the_schema(tmp_path)
+        assert out[0].level == "FAIL" and "enforce_gadget" in out[0].message, \
+            "must FAIL on an unclassified guard that also asks whose table it fires on"
+        write()
 
         # The bespoke guard is not classified at all: the failure this check exists for.
         checks.BESPOKE_IMMUTABILITY_GUARDS.clear()
@@ -26974,8 +27104,445 @@ def test_definer_routines_pin_search_path_check_discriminates(tmp_path):
     f.write_text(good.replace("SET search_path = public, pg_temp\n", ""))
     r = checks.check_definer_routines_pin_search_path(tmp_path)[0]
     assert r.level == "FAIL" and "05_procedures.sql:f" in r.message, "an unpinned definer must FAIL"
+
+    # 2026-12-23: the routines a trigger function or a definer calls name the path too.
+    def helper(name, path="SET search_path = public, pg_temp\n", lang="plpgsql", body="RETURN a;", tail=""):
+        return ("CREATE OR REPLACE FUNCTION %s(a INTEGER) RETURNS INTEGER\n%s%sAS $$ BEGIN %s END; $$%s;\n"
+                % (name, "" if tail else "LANGUAGE " + lang + "\n", path, body, tail))
+    calls = good.replace("RETURN a;", "RETURN helps(a);")
+    fires = ("CREATE OR REPLACE FUNCTION t() RETURNS TRIGGER LANGUAGE plpgsql SET search_path = public, pg_temp\n"
+             "AS $$ BEGIN PERFORM helps(1); RETURN NEW; END; $$;\n")
+    triggers = tmp_path / "polaris_sql" / "06_triggers.sql"
+
+    def judged(text, elsewhere=""):
+        f.write_text(text)
+        triggers.write_text(elsewhere)
+        return checks.check_definer_routines_pin_search_path(tmp_path)[0]
+    for label, text, elsewhere in (
+            ("a named path", calls, helper("helps")),
+            ("the options after the body", calls, helper("helps", "", tail=" LANGUAGE plpgsql SET search_path = public, pg_temp")),
+            ("an sql helper", calls, helper("helps", lang="sql")),
+            ("one that reads the catalog alone", calls, helper("helps", "SET search_path = pg_catalog, pg_temp\n", lang="sql")),
+            ("a helper nobody calls", good, helper("helps", "")),
+            ("a call in a comment", good.replace("BEGIN", "BEGIN\n-- helps(1)\n"), helper("helps", ""))):
+        r = judged(text, elsewhere)
+        assert r.level == "OK", label + " must PASS: " + r.message
+    for label, text, elsewhere in (
+            ("a definer calls it", calls, helper("helps", "")),
+            ("a trigger function calls it", good + fires, helper("helps", "")),
+            ("an sql helper", calls, helper("helps", "", lang="sql")),
+            ("temporary tables first", calls, helper("helps", "SET search_path = pg_temp, public\n")),
+            ("the catalog, then temporary tables", calls, helper("helps", "SET search_path = pg_catalog, pg_temp, public\n")),
+            ("no path after the body", calls, helper("helps", "", tail=" LANGUAGE plpgsql")),
+            ("through an sql routine", calls, helper("helps", lang="sql", body="SELECT deeper(a);") + helper("deeper", ""))):
+        r = judged(text, elsewhere)
+        lacks = "deeper" if "deeper" in elsewhere else "helps"
+        assert r.level == "FAIL" and "does not name its path: " + lacks + "." in r.message, label + ": " + r.message
+    triggers.unlink()
     f.write_text("CREATE OR REPLACE FUNCTION g() RETURNS INTEGER LANGUAGE sql AS $$ SELECT 1 $$;\n")
     assert checks.check_definer_routines_pin_search_path(tmp_path)[0].level == "FAIL", "none found is vacuous"
+
+
+def test_trigger_functions_name_their_path_check_discriminates(tmp_path):
+    sql = tmp_path / "polaris_sql"
+    mig = sql / "migrations"
+    mig.mkdir(parents=True)
+    f = sql / "06_triggers.sql"
+    line = "SET search_path = public, pg_temp\n"
+
+    def fn(name, option=line, tail="", tag=""):
+        return ("CREATE OR REPLACE FUNCTION %s()\nRETURNS TRIGGER\nLANGUAGE plpgsql\n%sAS $%s$\nBEGIN\n"
+                "  RETURN NEW;\nEND;\n$%s$%s;\n" % (name, option, tag, tag, tail))
+
+    def level():
+        return checks.check_trigger_functions_name_their_path(tmp_path)[0]
+    plain = "CREATE OR REPLACE FUNCTION g() RETURNS INTEGER LANGUAGE sql AS $$ SELECT 1 $$;\n"
+    good = fn("a") + fn("b", "SET timezone = 'UTC'\n" + line) + plain
+    f.write_text(good)
+    assert level().level == "OK", "every CREATE with the line must PASS, and a plain function is not judged"
+    f.write_text(good + fn("c", "", tail=" LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp'", tag="body"))
+    assert level().level == "OK", "the line after the body, and a tagged body, must PASS"
+    for label, option in (("no line", ""), ("the line in a comment", "-- " + line), ("another setting", "SET timezone = 'UTC'\n"),
+                          ("temporary tables first", "SET search_path = pg_temp, public\n"),
+                          ("the schema alone", "SET search_path = public\n"),
+                          ("a longer path", "SET search_path = public, pg_temp, other\n"),
+                          ("one quoted name", "SET search_path = 'public, pg_temp'\n"),
+                          ("a second setting after it", line + "SET search_path = public\n")):
+        f.write_text(good + fn("c", option))
+        r = level()
+        assert r.level == "FAIL" and "06_triggers.sql:c" in r.message, label + " must FAIL and name the function"
+    f.write_text(good + fn("c", "SECURITY DEFINER\n"))
+    assert level().level == "FAIL", "a definer without the line must FAIL"
+    f.write_text(good)
+    (sql / "00_migrations_table.sql").write_text(fn("d", ""))
+    assert "00_migrations_table.sql:d" in level().message, "every schema file counts"
+    (sql / "00_migrations_table.sql").unlink()
+
+    # The migrations: judged by the state they leave, in the order they run.
+    old, new = mig / "2026-01-01-001-old.up.sql", mig / "2026-12-23-001-new.up.sql"
+    old.write_text(fn("a", ""))
+    r = level()
+    assert r.level == "FAIL" and "2026-01-01-001-old.up.sql:a" in r.message, "a migration that leaves one without must FAIL"
+    new.write_text("ALTER FUNCTION a() SET search_path = public, pg_temp;\n")
+    assert level().level == "OK", "a later migration that settles it must PASS"
+    new.write_text("DO $$ BEGIN\n  IF to_regprocedure('a()') IS NOT NULL THEN\n"
+                   "    ALTER FUNCTION a() SET search_path = public, pg_temp;\n  END IF;\nEND$$;\n")
+    assert level().level == "OK", "the same inside a DO block must PASS"
+    new.write_text("-- ALTER FUNCTION a() SET search_path = public, pg_temp;\n")
+    assert level().level == "FAIL", "a commented-out ALTER must FAIL"
+    new.write_text("ALTER FUNCTION a() SET search_path = pg_temp, public;\n")
+    assert level().level == "FAIL", "an ALTER to another path must FAIL"
+    new.write_text("ALTER FUNCTION a() SET search_path = public, pg_temp;\n" + fn("a", ""))
+    assert level().level == "FAIL", "a CREATE OR REPLACE after the ALTER drops the setting and must FAIL"
+    new.write_text(fn("a"))
+    assert level().level == "OK", "a later CREATE with the line must PASS"
+    new.write_text(fn("a") + "ALTER FUNCTION public.a() RESET ALL;\n")
+    assert level().level == "FAIL", "a RESET after it must FAIL"
+    new.write_text("DROP FUNCTION IF EXISTS a();\n")
+    assert level().level == "OK", "a function a later migration drops is not judged"
+    old.unlink()
+    new.write_text(fn("e", ""))
+    assert "2026-12-23-001-new.up.sql:e" in level().message, "a new trigger function without the line must FAIL"
+    (mig / "2026-12-23-001-new.down.sql").write_text(fn("a", ""))
+    new.write_text(fn("e"))
+    assert level().level == "OK", "a revert file is not a state the migrations leave"
+    new.unlink()
+
+    f.write_text(good + "CREATE FUNCTION h() RETURNS TRIGGER LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;';\n")
+    assert level().level == "FAIL" and "cannot read" in level().message, "a form it cannot read must FAIL"
+    # The statement the look at the schema names for a superuser is text of a HINT; the same text elsewhere is judged.
+    named = "$settle$ CREATE OR REPLACE FUNCTION %s RETURNS trigger AS %L $settle$"
+    f.write_text(good + "-- LOOK: begin\nDO $$ BEGIN v := " + named + "; END$$;\n-- LOOK: end\n")
+    assert level().level == "OK", level().message
+    f.write_text(good + "-- LOOK: begin\n-- LOOK: end\nDO $$ BEGIN EXECUTE " + named + "; END$$;\n")
+    assert level().level == "FAIL" and "cannot read" in level().message, "outside the look it must FAIL"
+    f.write_text(plain)
+    assert level().level == "FAIL", "no trigger function is vacuous"
+
+
+def test_definer_triggers_ask_for_the_table_check_discriminates(tmp_path):
+    sql = tmp_path / "polaris_sql"
+    mig = sql / "migrations"
+    mig.mkdir(parents=True)
+
+    def level():
+        return checks.check_definer_triggers_ask_for_the_table(tmp_path)[0]
+    asks = ("    IF current_user IS DISTINCT FROM\n"
+            "       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN\n"
+            "        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'\n"
+            "            USING ERRCODE = 'insufficient_privilege';\n    END IF;\n")
+    declares = ("DECLARE\n    v_kind TEXT := TG_ARGV[0];  -- 'issue' | 'revoke'\n    v_status VARCHAR(20);\n"
+                "    v_actor VARCHAR(100) := NULLIF(current_setting('polaris.actor', true), '');\n")
+    write = "    INSERT INTO Record (a) VALUES (CASE WHEN NEW.a > 1 THEN 1 ELSE 2 END);\n"
+    nested = "    BEGIN\n        " + write.strip() + "\n    EXCEPTION WHEN unique_violation THEN\n        NULL;\n    END;\n"
+
+    def fn(name="a", first=asks, runs="SECURITY DEFINER\n", declare=declares, then=write + nested, catch=""):
+        return ("CREATE OR REPLACE FUNCTION %s()\nRETURNS TRIGGER\nLANGUAGE plpgsql\n%sSET search_path = public, pg_temp\n"
+                "AS $$\n%sBEGIN\n    -- whose table\n%s%s    RETURN NEW;\n%sEND;\n$$;\n" % (name, runs, declare, first, then, catch))
+    canon = sql / "06_triggers.sql"
+    canon.write_text(fn() + fn("b", declare="") + fn("c", first="", runs=""))
+    r = level()
+    assert r.level == "OK" and "each of the 2 " in r.message, r.message
+
+    for label, text in (
+            ("no question", fn(first="")),
+            ("a comment", fn(first="".join("    -- " + ln + "\n" for ln in asks.splitlines()))),
+            ("asked by the table's name", fn(first=asks.replace("c.oid = TG_RELID", "c.relname = TG_TABLE_NAME"))),
+            ("asked by a routine's name", fn(first=asks.replace("SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID",
+                                                                "SELECT pg_get_userbyid(p.proowner) FROM pg_proc p WHERE p.proname = 'a'"))),
+            ("asked of a helper", fn(first="    PERFORM only_on_our_tables(TG_RELID);\n")),
+            ("another catalog", fn(first=asks.replace("pg_catalog.pg_class", "pg_class"))),
+            ("the session's role", fn(first=asks.replace("current_user", "session_user"))),
+            ("the comparison turned", fn(first=asks.replace("IS DISTINCT FROM", "IS NOT DISTINCT FROM"))),
+            ("a weaker condition", fn(first=asks.replace("TG_RELID) THEN", "TG_RELID) AND TG_OP = 'DELETE' THEN"))),
+            ("a warning", fn(first=asks.replace("RAISE EXCEPTION", "RAISE WARNING"))),
+            ("after the first write", fn(first=write + asks)),
+            ("after a condition", fn(first="    IF NEW.a = 1 THEN\n        RETURN NEW;\n    END IF;\n" + asks)),
+            ("a read in a declaration", fn(declare=declares + "    v_a INTEGER := (SELECT max(a) FROM Record);\n")),
+            ("a call in a declaration", fn(declare=declares + "    v_a INTEGER := next_number();\n")),
+            ("caught by its own block", fn(catch="EXCEPTION WHEN OTHERS THEN\n    RETURN NEW;\n")),
+            ("in a nested block that catches it", fn(first="    BEGIN\n" + asks + "    EXCEPTION WHEN OTHERS THEN NULL;\n    END;\n"))):
+        canon.write_text(fn("b") + text)
+        r = level()
+        assert r.level == "FAIL" and "06_triggers.sql:a" in r.message, label + " must FAIL"
+    canon.write_text(fn())
+
+    # The migrations are judged by the state they leave: a later one settles what an earlier one made.
+    (mig / "2026-01-01-001-a.up.sql").write_text(fn(first="") + fn("d", first=""))
+    assert level().level == "FAIL"
+    last = mig / "2026-01-02-001-b.up.sql"
+    last.write_text(fn())
+    r = level()
+    assert r.level == "FAIL" and "2026-01-01-001-a.up.sql:d" in r.message and ":a " not in r.message, r.message
+    last.write_text(fn() + "ALTER FUNCTION d() SECURITY INVOKER;\n")
+    assert level().level == "OK"
+    last.write_text(fn() + "DROP FUNCTION d();\n")
+    assert level().level == "OK"
+    last.write_text(fn() + "DROP FUNCTION d();\n" + fn("e", first="", runs="") + "ALTER FUNCTION e() SECURITY DEFINER;\n")
+    r = level()
+    assert r.level == "FAIL" and "2026-01-02-001-b.up.sql:e" in r.message, "one made to run as its owner later"
+    for f in mig.glob("*"):
+        f.unlink()
+    canon.write_text(fn(runs="", first=""))
+    assert level().level == "FAIL", "no SECURITY DEFINER trigger function is vacuous"
+
+
+def test_trigger_functions_are_the_owners_alone_check_discriminates(tmp_path):
+    sql = tmp_path / "polaris_sql"
+    mig = sql / "migrations"
+    mig.mkdir(parents=True)
+
+    def level():
+        return checks.check_trigger_functions_are_the_owners_alone(tmp_path)[0]
+
+    def fn(name):
+        return ("CREATE OR REPLACE FUNCTION %s()\nRETURNS TRIGGER\nLANGUAGE plpgsql\nSET search_path = public, pg_temp\n"
+                "AS $$\nBEGIN\n  RETURN NEW;\nEND;\n$$;\n" % name)
+    everyone = "    REVOKE CREATE ON SCHEMA public FROM PUBLIC;\n"
+    the_app = "    IF v_app THEN\n        REVOKE CREATE ON SCHEMA public FROM polaris_app;\n    END IF;\n"
+    revoke = everyone + the_app
+    app_reads = ("       OR (CASE WHEN v_app THEN has_schema_privilege('polaris_app', 'public', 'CREATE') "
+                 "ELSE FALSE END)\n")
+    stays = ("    IF has_schema_privilege('public', 'public', 'CREATE')\n" + app_reads
+             + "       OR NOT has_schema_privilege(v_owner, 'public', 'CREATE') THEN\n"
+             "        RAISE EXCEPTION 'only % may create in the schema public', v_owner;\n    END IF;\n")
+    path = "    SET LOCAL search_path TO pg_catalog, pg_temp;\n"
+    owner = ("    v_owner := coalesce((SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = "
+             "to_regclass('public.identitytoken')),\n                        current_user);\n")
+    there = "    v_app := to_regrole('polaris_app') IS NOT NULL;\n"
+    schema = ("DO $$\nDECLARE\n    v_owner NAME;\n    v_app   BOOLEAN;\nBEGIN\n" + path + owner + there + revoke + stays
+              + "    COMMIT;\nEND$$;\n")
+    defaults = "ALTER DEFAULT PRIVILEGES IN SCHEMA public\n    GRANT EXECUTE ON FUNCTIONS TO polaris_app;\n"
+    general = "    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;\n"
+    where = "         WHERE p.pronamespace = 'public'::regnamespace AND p.prorettype = 'trigger'::regtype\n"
+    take = "        EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, polaris_app', v_sig);\n"
+    block = ("DO $$\nDECLARE\n    v_sig TEXT;\nBEGIN\n" + general + "    FOR v_sig IN\n"
+             "        SELECT p.oid::regprocedure::text\n          FROM pg_proc p\n" + where + "    LOOP\n" + take
+             + "    END LOOP;\nEND$$;\n")
+    lend = ("DO $$\nDECLARE\n    v_sig TEXT;\nBEGIN\n    FOR v_sig IN\n        SELECT p.oid::regprocedure::text\n"
+            "          FROM pg_proc p WHERE p.prosecdef AND p.prorettype <> 'trigger'::regtype\n    LOOP\n"
+            "        EXECUTE format('REVOKE EXECUTE ON ROUTINE %s FROM PUBLIC', v_sig);\n"
+            "        EXECUTE format('GRANT EXECUTE ON ROUTINE %s TO polaris_app', v_sig);\n    END LOOP;\nEND$$;\n")
+    good = schema + defaults + block + lend
+    grants, late = sql / "09_grants.sql", sql / "12_v7_constraints.sql"
+    grants.write_text(good)
+    (sql / "00_load_all.sql").write_text("\\i 06_triggers.sql\n\\i 09_grants.sql\n\\i 10_auth.sql\n\\i 09_grants.sql\n"
+                                         "\\i 12_v7_constraints.sql\n")
+    (sql / "06_triggers.sql").write_text(fn("a"))
+    settled = fn("b") + "REVOKE EXECUTE ON FUNCTION b() FROM PUBLIC, polaris_app;\n"
+    late.write_text(settled)
+    assert level().level == "OK", level().message
+
+    for label, text in (
+            ("no block", good.replace(block, "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;\n")),
+            ("no REVOKE in the loop", good.replace(take, "        NULL;\n")),
+            ("the block in comments", good.replace(block, "".join("-- " + l + "\n" for l in block.splitlines()))),
+            ("PUBLIC keeps it", good.replace("%s FROM PUBLIC, polaris_app'", "%s FROM polaris_app'")),
+            ("polaris_app keeps it", good.replace("%s FROM PUBLIC, polaris_app'", "%s FROM PUBLIC'")),
+            ("a narrower list", good.replace(where, where.replace("\n", " AND p.prosecdef\n"))),
+            ("another schema's", good.replace("p.pronamespace = 'public'", "p.pronamespace = 'other'")),
+            ("the grant outside the block", good.replace(block, general + block.replace(general, ""))),
+            ("a second general grant after it", good + "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;\n"),
+            ("the grant after the loop", good.replace(general, "").replace("    END LOOP;\nEND$$;\nDO", "    END LOOP;\n" + general + "END$$;\nDO")),
+            ("the default privileges after it", schema + block + defaults + lend),
+            ("the definer loop lends them", good.replace(" AND p.prorettype <> 'trigger'::regtype", "")),
+            ("an early RETURN", good.replace(general, general + "    RETURN;\n")),
+            ("a condition on the REVOKE", good.replace(take, "        IF FALSE THEN\n" + take + "        END IF;\n")),
+            ("one given back by name", good + "GRANT EXECUTE ON FUNCTION a() TO polaris_app;\n"),
+            ("no REVOKE CREATE", good.replace(schema, "")),
+            ("PUBLIC still creates", good.replace(everyone, "")),
+            ("polaris_app still creates", good.replace(the_app, "")),
+            ("the REVOKE alone", good.replace(schema, revoke)),
+            ("the right not read back", good.replace(stays, "")),
+            ("read back before the REVOKE", good.replace(revoke + stays, stays + revoke)),
+            ("PUBLIC's right not read back", good.replace("has_schema_privilege('public', 'public', 'CREATE')\n       OR (CASE", "(CASE")),
+            ("polaris_app's right not read back", good.replace(app_reads, "")),
+            ("the owner's right not read back", good.replace("\n       OR NOT has_schema_privilege(v_owner, 'public', 'CREATE')", "")),
+            ("read back under the schema's path", good.replace(path, "")),
+            ("the path set after the owner is read", good.replace(path + owner, owner + path)),
+            ("another table's owner", good.replace("public.identitytoken", "identitytoken")),
+            ("a warning", good.replace("RAISE EXCEPTION 'only", "RAISE WARNING 'only")),
+            ("the error caught", good.replace(stays, stays + "EXCEPTION WHEN OTHERS THEN NULL;\n")),
+            ("CREATE given back", good + "GRANT CREATE ON SCHEMA public TO polaris_app;\n"),
+            ("CREATE given back in a list", good + "GRANT USAGE, CREATE ON SCHEMA public TO polaris_app;\n")):
+        assert text != good, label
+        grants.write_text(text)
+        assert level().level == "FAIL", label + " must FAIL"
+    grants.write_text(good + "GRANT CREATE ON SCHEMA public TO polaris_console_reader;\n")
+    assert level().level == "OK", "the console reader's own CREATE, taken back in the next statements, is not this rule's"
+    grants.write_text(good + "GRANT EXECUTE ON FUNCTION console_read(TEXT) TO polaris_app;\n")
+    assert level().level == "OK", "a function that is no trigger function may be granted by name"
+    grants.write_text(good)
+
+    # A file loaded after the grants makes its own; a migration from this one on gives none back.
+    for label, text in (("no REVOKE", fn("b")), ("PUBLIC keeps it", fn("b") + "REVOKE EXECUTE ON FUNCTION b() FROM polaris_app;\n"),
+                        ("before the CREATE", "REVOKE EXECUTE ON FUNCTION b() FROM PUBLIC, polaris_app;\n" + fn("b")),
+                        ("another function's", fn("b") + "REVOKE EXECUTE ON FUNCTION c() FROM PUBLIC, polaris_app;\n")):
+        late.write_text(text)
+        r = level()
+        assert r.level == "FAIL" and "12_v7_constraints.sql:b" in r.message, label
+    late.write_text(settled)
+    later = mig / "2027-01-01-001-later.up.sql"
+    later.write_text("GRANT EXECUTE ON FUNCTION b() TO PUBLIC;\n")
+    r = level()
+    assert r.level == "FAIL" and "2027-01-01-001-later.up.sql" in r.message
+    later.write_text(fn("c"))
+    assert level().level == "OK", "a new one is covered when the deploy runs 09_grants.sql"
+    later.unlink()
+
+    (sql / "00_load_all.sql").write_text("\\i 06_triggers.sql\n")
+    assert level().level == "FAIL", "a load order without the grants is vacuous"
+    (sql / "00_load_all.sql").write_text("\\i 09_grants.sql\n")
+    (sql / "06_triggers.sql").unlink()
+    late.unlink()
+    assert level().level == "FAIL", "no trigger function is vacuous"
+    grants.unlink()
+    assert level().level == "FAIL", "no grants file must FAIL"
+
+
+def test_the_schema_holds_its_owners_objects_check_discriminates(tmp_path):
+    """On the tree's own files, copied, and each part of the mechanism taken away in turn."""
+    import shutil
+    root = checks.pathlib.Path(checks.__file__).resolve().parents[1]
+    up = "polaris_sql/migrations/2026-12-23-020-rules-rest-on-the-schemas-own-objects.up.sql"
+    files = ("polaris_sql/09_grants.sql", up, "scripts/polaris-migrate.sh", "scripts/polaris-db-init.sh")
+    for rel in files:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(root / rel, tmp_path / rel)
+
+    def level():
+        return checks.check_the_schema_holds_its_owners_objects(tmp_path)[0]
+    assert level().level == "OK", level().message
+    grants, migration, migrate, init = files
+    both = (grants, migration)
+    first = "    SET LOCAL search_path TO pg_catalog, pg_temp;\n    IF v_schema IS DISTINCT FROM"
+    kinds = ["FROM " + cat for cat in checks._LOOK_KINDS]
+    text = (root / grants).read_text()
+    close = text[text.index("-- CLOSE: begin\n"):text.index("-- CLOSE: end\n") + len("-- CLOSE: end\n")]
+    wait = text[text.index("-- WAIT: begin\n"):text.index("-- WAIT: end\n") + len("-- WAIT: end\n")]
+    runner_takes = "    [[ \"${DRY_RUN}\" -eq 0 ]] || first=\"LOOK\"\n"
+    cases = [("no marks", both, "-- LOOK: begin\n", ""),
+             ("nobody's right taken first", (grants,), close, ""),
+             ("no wait", (grants,), wait, ""),
+             ("the wait before the right is taken", (grants,), text[text.index(close):text.index(wait) + len(wait)], wait + close),
+             ("the right taken and not committed", (grants,), "    COMMIT;\nEND$$;\n-- CLOSE: end", "END$$;\n-- CLOSE: end"),
+             ("a wait that does not raise", (grants,), "RAISE EXCEPTION 'a transaction is still open", "RAISE WARNING 'a transaction is still open"),
+             ("a wait that ends early", (grants,), "        EXIT WHEN v_left IS NULL;\n", "        EXIT;\n"),
+             ("prepared transactions left out", (grants,), "FROM pg_prepared_xacts", "FROM (SELECT 1 WHERE FALSE) n"),
+             ("a wait for the current role's alone", (grants,), "AND a.usesysid IS NOT NULL", "AND a.usename = current_user"),
+             ("a wait under the schema's path", (grants,), "    SET LOCAL search_path TO pg_catalog, pg_temp;\n    v_open", "    v_open"),
+             ("no path", both, first, first[first.index("    IF v_schema"):]),
+             ("the schema's path", both, first, first.replace("pg_catalog,", "public,")),
+             ("a session that makes its objects elsewhere", both, "IF v_schema IS DISTINCT FROM 'public' THEN", "IF v_schema IS NULL THEN"),
+             ("a look that runs what it names", both, "    IF v_others IS NOT NULL THEN\n", "    EXECUTE v_moves;\n    IF v_others IS NOT NULL THEN\n"),
+             ("a trigger's function anywhere", both, "         WHERE NOT t.cloned AND (p.pronamespace <> 'public'::regnamespace OR p.proowner <> v_owner)\n",
+              "         WHERE FALSE\n"),
+             ("a constraint that calls another role's", both, "    IF v_held IS NOT NULL THEN\n", "    IF FALSE THEN\n"),
+             ("constraints left out", both, "WHEN 'pg_constraint'::regclass THEN", "WHEN 'pg_opclass'::regclass THEN"),
+             ("views left out", both, "THEN (SELECT ev_class FROM pg_rewrite WHERE oid = d.objid)", "THEN NULL"),
+             ("conditions of triggers left out", both, "WHEN 'pg_trigger'::regclass THEN (", "WHEN 'pg_opclass'::regclass THEN ("),
+             ("a name passed on as it is", both, "i.identity !~ '[^A-Za-z0-9_.,()\\[\\] ]' AS plain", "TRUE AS plain"),
+             ("a name shown as it is", both, "regexp_replace(identity, '[^A-Za-z0-9_.,()\\[\\] ]', '?', 'g')", "identity"),
+             ("a warning", both, "RAISE EXCEPTION 'every object", "RAISE WARNING 'every object"),
+             ("the error caught", both, "    PERFORM set_config('search_path', v_path, true);\nEND$$;\n-- LOOK: end",
+              "EXCEPTION WHEN OTHERS THEN NULL;\nEND$$;\n-- LOOK: end"),
+             ("an early RETURN", both, "    IF v_others IS NOT NULL THEN\n", "    RETURN;\n    IF v_others IS NOT NULL THEN\n"),
+             ("a grant before it", (grants,), "-- LOOK: begin\n", "GRANT USAGE ON SCHEMA public TO polaris_app;\n-- LOOK: begin\n"),
+             ("the migration's own words", (migration,), "'every object in the schema", "'each object in the schema"),
+             ("a statement before it in the migration", (migration,), "-- LOOK: begin\n", "SELECT 1;\n-- LOOK: begin\n"),
+             ("a runner that takes the look alone", (migrate,), "first=\"CLOSE\"", "first=\"LOOK\""),
+             ("a dry run that writes", (migrate,), runner_takes, ""),
+             ("files under the role's own path", (migrate,), " -c \"${PATH_IS_PUBLIC}\" -f \"$1\"", " -f \"$1\""),
+             ("a runner that goes on", (migrate,), "    if ! out=$(run_psql_file \"${sql_tmp}\" 2>&1); then",
+              "    if out=$(run_psql_file \"${sql_tmp}\" 2>&1); then"),
+             ("a sync that does not look", (migrate,), "    [[ \"${DRY_RUN}\" -eq 1 ]] || require_the_owners_schema\n", ""),
+             ("an initialization that does not look", (init,), "if ! left=\"$(psql -X -v ON_ERROR_STOP=1 -qtA -c \"${look}\" 2>&1)\"; then", "if false; then"),
+             ("an initialization that does not wait", (init,), "! left=\"$(psql -X -v ON_ERROR_STOP=1 -qtA -c \"${waited}\" 2>&1)\"; then", "false; then"),
+             ("an initialization under the role's own path", (init,), "export PGOPTIONS=\"${PGOPTIONS:-} -c search_path=public\"\n", ""),
+             ("an initialization's queries under the schema's path", (init,), " -c search_path=pg_catalog", "")]
+    cases += [("no " + k, both, k, k.replace("FROM ", "FROM other_")) for k in kinds]
+    for label, where, old, new in cases:
+        for rel in where:
+            text = (root / rel).read_text()
+            assert old in text, label + ": the fixture is stale"
+            at = text.index("-- LOOK: begin\n") if old in kinds else 0
+            (tmp_path / rel).write_text(text[:at] + text[at:].replace(old, new))
+        assert level().level == "FAIL", label + " must FAIL"
+        for rel in where:
+            shutil.copy(root / rel, tmp_path / rel)
+    for fn in ("do_up", "do_down"):
+        text = (root / migrate).read_text()
+        at = text.index("\n    require_the_owners_schema\n", text.index("\n" + fn + "() {"))
+        (tmp_path / migrate).write_text(text[:at] + text[at:].replace("\n    require_the_owners_schema\n", "\n", 1))
+        assert level().level == "FAIL" and fn in level().message, fn + " that does not look must FAIL"
+    shutil.copy(root / migrate, tmp_path / migrate)
+    assert level().level == "OK", "the fixture is whole again"
+    (tmp_path / grants).unlink()
+    assert level().level == "FAIL", "no grants file must FAIL"
+
+
+def test_the_partition_query_is_the_tested_one_check_discriminates(tmp_path):
+    page = tmp_path / "docs" / "operator" / "OPERATIONS.md"
+    suite = tmp_path / "scripts" / "test_sync_objects_parity.py"
+    page.parent.mkdir(parents=True)
+    suite.parent.mkdir()
+    query = "SELECT c.oid\n  FROM pg_inherits i\n WHERE c.relowner <> p.relowner;\n"
+    text = ("```sql\nSELECT 1;\n```\n- **Who makes them.** This lists every partition with another owner:\n\n  ```sql\n"
+            + "".join("  " + ln + "\n" for ln in query.splitlines()) + "  ```\n- **Next.** More.\n")
+    code = 'class T:\n    OTHER_OWNERS = """\n' + query + '"""\n\n    def t(self):\n        run(self.OTHER_OWNERS)\n'
+
+    def level(p=text, s=code):
+        page.write_text(p)
+        suite.write_text(s)
+        return checks.check_the_partition_query_is_the_tested_one(tmp_path)[0].level
+    assert level() == "OK"
+    assert level(text.replace("partition with another", "partition\n  with another")) == "OK", "the note may wrap"
+    for label, p, s in (("another query in the document", text.replace("<> p.relowner", "= p.relowner"), code),
+                        ("another query in the suite", text, code.replace("pg_inherits", "pg_class")),
+                        ("no query under the note", text.replace("  ```sql\n  SELECT c.oid", "  ```\n  SELECT c.oid"), code),
+                        ("the query under another note", text.replace(":\n\n  ```sql", ".\n- **Other.** Here:\n\n  ```sql"), code),
+                        ("no note", text.replace("lists every partition with another owner", "lists partitions"), code),
+                        ("a query nothing runs", text, code.replace("run(self.OTHER_OWNERS)", "pass"))):
+        assert (p, s) != (text, code), label
+        assert level(p, s) == "FAIL", label + " must FAIL"
+
+
+def test_the_grants_have_one_source_check_discriminates(tmp_path):
+    root = checks.pathlib.Path(checks.__file__).resolve().parents[1]
+    setup = tmp_path / "polaris_web" / "setup.sh"
+    setup.parent.mkdir()
+    good = (root / "polaris_web" / "setup.sh").read_text()
+    other = tmp_path / "scripts" / "polaris-other.sh"
+    other.parent.mkdir()
+    other.write_text('psql -c "GRANT INSERT ON drill TO polaris_app"\n')
+
+    def level():
+        return checks.check_the_grants_have_one_source(tmp_path)[0].level
+    setup.write_text(good)
+    assert level() == "OK", checks.check_the_grants_have_one_source(tmp_path)[0].message
+    apply = 'su - postgres -c "psql -v ON_ERROR_STOP=1 -d $DB -f $GRANTS_SQL"\n'
+    for label, old, new in (
+            ("a grant of its own", apply, apply + 'psql -c "GRANT SELECT ON Agency TO polaris_app"\n'),
+            ("general grants where the file is missing", "    exit 1\nfi\nsu", "    psql <<< 'GRANT SELECT ON ALL TABLES IN SCHEMA public TO polaris_app'\nfi\nsu"),
+            ("a missing file passed over", "    exit 1\nfi\nsu", "    true\nfi\nsu"),
+            ("errors passed over", "-v ON_ERROR_STOP=1 ", ""),
+            ("another file", "polaris_sql/09_grants.sql\"", "polaris_sql/10_auth.sql\""),
+            ("the file not applied", apply, ""),
+            ("commented out", apply, "# " + apply),
+            ("a failure passed over", "\nset -e\n", "\n")):
+        assert old in good, label + ": the fixture is stale"
+        setup.write_text(good.replace(old, new))
+        assert level() == "FAIL", label + " must FAIL"
+    setup.write_text(good)
+    for text in ("GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO polaris_app;",
+                 "GRANT EXECUTE\n  ON ALL FUNCTIONS IN SCHEMA public TO PUBLIC;",
+                 "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO polaris_app;"):
+        other.write_text("psql <<EOF\n" + text + "\nEOF\n")
+        assert level() == "FAIL", text + " in another script must FAIL"
+    other.write_text("true\n")
+    assert level() == "OK"
+    setup.unlink()
+    assert level() == "FAIL", "no setup.sh must FAIL"
 
 
 def test_views_run_as_their_caller_check_discriminates(tmp_path):

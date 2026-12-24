@@ -2327,7 +2327,9 @@ CREATE OR REPLACE FUNCTION retention_days_for(
     p_jurisdiction VARCHAR(10) DEFAULT NULL
 )
 RETURNS INTEGER
-LANGUAGE sql STABLE AS $$
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
     SELECT COALESCE(
         (SELECT rp.retention_days
            FROM RetentionPolicy rp
@@ -2359,6 +2361,7 @@ CREATE OR REPLACE FUNCTION retention_cutoff(
 RETURNS TIMESTAMPTZ
 LANGUAGE sql STABLE
 SET timezone = 'UTC'
+SET search_path = public, pg_temp
 AS $$
     SELECT now() - make_interval(days => retention_days_for(p_table_class, p_jurisdiction));
 $$;

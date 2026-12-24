@@ -1266,7 +1266,8 @@ server-side regardless.
 
 Procedures run as the caller (`SECURITY INVOKER`), except the definer routines that must pass
 a gate the application role cannot; those pin their `search_path`, and `09_grants.sql` lends
-each to the application role alone. The audit trigger on `IdentityToken` reads the
+each to the application role alone. Every trigger function names its `search_path` too, whoever it
+runs as, and only the owner may execute one; it fires on every role's writes. The audit trigger on `IdentityToken` reads the
 `polaris.actor_agency_id` and `polaris.reason_code` GUCs; procedures set them via `SET LOCAL`.
 The lifecycle rows it writes carry no location (lab/strategy/009, step 4c).
 

@@ -25,31 +25,13 @@ GRANTS_SQL="$SCRIPT_DIR/../polaris_sql/09_grants.sql"
 
 echo "Creating polaris_app role on database $DB..."
 
-if [ -f "$GRANTS_SQL" ]; then
-    # Apply the canonical grants file from the SQL package
-    su - postgres -c "psql -d $DB -f $GRANTS_SQL"
-else
-    # Fallback: inline grants if the SQL package isn't co-located
-    su - postgres -c "psql -d $DB" <<EOF
-DO \$\$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='polaris_app') THEN
-        CREATE ROLE polaris_app WITH LOGIN PASSWORD '$PASSWORD';
-    END IF;
-END\$\$;
-GRANT CONNECT ON DATABASE $DB TO polaris_app;
-GRANT USAGE ON SCHEMA public TO polaris_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO polaris_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO polaris_app;
-GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO polaris_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-    GRANT USAGE, SELECT ON SEQUENCES TO polaris_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-    GRANT EXECUTE ON FUNCTIONS TO polaris_app;
-EOF
+# The role's rights are what polaris_sql/09_grants.sql leaves, revocations included, and nothing else:
+# this script grants nothing of its own, and it stops where that file is missing or does not run whole.
+if [ ! -f "$GRANTS_SQL" ]; then
+    echo "error: $GRANTS_SQL is missing; run this script from a checkout of the repository" >&2
+    exit 1
 fi
+su - postgres -c "psql -v ON_ERROR_STOP=1 -d $DB -f $GRANTS_SQL"
 
 # If the user provided a custom password, update the role
 if [ "$PASSWORD" != "polaris_dev_password" ]; then

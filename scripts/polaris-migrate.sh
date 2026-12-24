@@ -63,7 +63,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 POLARIS_ROOT="$(cd -- "${SCRIPT_DIR}/.." &> /dev/null && pwd)"
 # Run by hand (sudo resets the environment), read the configuration polaris.service runs with.
 source "${SCRIPT_DIR}/polaris-env.sh"
-MIGRATIONS_DIR="${POLARIS_ROOT}/polaris_sql/migrations"
+SQL_DIR="${POLARIS_ROOT}/polaris_sql"
+MIGRATIONS_DIR="${SQL_DIR}/migrations"
 COMPOSE_FILE="${POLARIS_ROOT}/polaris_web/docker-compose.prod.yml"
 DEV_COMPOSE_FILE="${POLARIS_ROOT}/polaris_web/docker-compose.yml"
 
@@ -132,12 +133,18 @@ fi
 # Both are SET LOCAL inside the apply/revert transaction (auto-reset at COMMIT)
 # and are overridable for long, legitimate work (e.g. a big in-transaction
 # index build: raise POLARIS_MIGRATE_STATEMENT_TIMEOUT, or 0 to disable).
+#
+# A third bounds the wait before the first of them (require_the_owners_schema): how
+# long the run waits for the transactions that are open when it starts to end. Give
+# it a unit; 0 does not wait.
 # Validated strictly because they are interpolated into the SQL.
 # ---------------------------------------------------------------------------
 MIGRATE_LOCK_TIMEOUT="${POLARIS_MIGRATE_LOCK_TIMEOUT:-3s}"
 MIGRATE_STATEMENT_TIMEOUT="${POLARIS_MIGRATE_STATEMENT_TIMEOUT:-60s}"
+MIGRATE_OPEN_TRANSACTIONS_TIMEOUT="${POLARIS_MIGRATE_OPEN_TRANSACTIONS_TIMEOUT:-60s}"
 TIMEOUT_PATTERN='^[0-9]+(ms|s|min|h)?$'
-for _pair in "lock_timeout=${MIGRATE_LOCK_TIMEOUT}" "statement_timeout=${MIGRATE_STATEMENT_TIMEOUT}"; do
+for _pair in "lock_timeout=${MIGRATE_LOCK_TIMEOUT}" "statement_timeout=${MIGRATE_STATEMENT_TIMEOUT}" \
+             "open_transactions_timeout=${MIGRATE_OPEN_TRANSACTIONS_TIMEOUT}"; do
     if ! [[ "${_pair#*=}" =~ ${TIMEOUT_PATTERN} ]]; then
         echo "error: ${_pair%%=*} must be a Postgres duration like 3s, 250ms, 5min, or 0 (got '${_pair#*=}')" >&2
         exit "${EXIT_USAGE}"
@@ -175,18 +182,21 @@ run_psql() {
     fi
 }
 
+# A file's unqualified names are the schema public's, whatever path the role or the database has set:
+# PostgreSQL's default is "$user", public, which begins with a schema named like the role where one stands.
+PATH_IS_PUBLIC="SET search_path TO public"
 run_psql_file() {
     if [[ "${USE_DOCKER_STACK}" -eq 1 ]]; then
         docker compose -f "${COMPOSE_FILE}" exec -T postgres \
-            psql -U postgres -d polaris -v ON_ERROR_STOP=1 < "$1"
+            psql -U postgres -d polaris -v ON_ERROR_STOP=1 -c "${PATH_IS_PUBLIC}" -f - < "$1"
     elif [[ "${USE_DEV_STACK}" -eq 1 ]]; then
         docker compose -f "${DEV_COMPOSE_FILE}" exec -T db \
-            psql -U postgres -d polaris_test -v ON_ERROR_STOP=1 < "$1"
+            psql -U postgres -d polaris_test -v ON_ERROR_STOP=1 -c "${PATH_IS_PUBLIC}" -f - < "$1"
     else
         psql -h "${POLARIS_DB_HOST:-localhost}" \
              -U "${POLARIS_DB_USER:-postgres}" \
              -d "${POLARIS_DB_NAME:-polaris}" \
-             -v ON_ERROR_STOP=1 -f "$1"
+             -v ON_ERROR_STOP=1 -c "${PATH_IS_PUBLIC}" -f "$1"
     fi
 }
 
@@ -198,6 +208,12 @@ sha256_of() {
     fi
 }
 
+# The registry is read with pg_catalog as the whole search path, so nothing the schema public holds is
+# called to read it.
+read_registry() {
+    run_psql -q -v ON_ERROR_STOP=1 -c "SET search_path = pg_catalog" -c "$1"
+}
+
 # Returns 0 if name is currently applied (its last event is 'applied').
 # A registry the runner cannot read is not one with nothing applied. Until 2026-10-07 a failed
 # query here answered "not applied", so an unreadable database put every migration on disk in the
@@ -205,7 +221,7 @@ sha256_of() {
 # password, as "Pending: 110" against 93 recorded. The read is checked once before any plan, and
 # each lookup's failure stops the run.
 require_readable_registry() {
-    if ! run_psql -c "SELECT count(*) FROM schema_version" > /dev/null 2>&1; then
+    if ! read_registry "SELECT count(*) FROM public.schema_version" > /dev/null 2>&1; then
         echo "  ✗ cannot read schema_version (the connection, the credentials, or the registry itself);" >&2
         echo "    nothing was planned or applied." >&2
         exit "${EXIT_DB}"
@@ -215,8 +231,8 @@ require_readable_registry() {
 is_currently_applied() {
     local name="$1"
     local last_event
-    last_event=$(run_psql -c "
-        SELECT event_type FROM schema_version
+    last_event=$(read_registry "
+        SELECT event_type FROM public.schema_version
         WHERE name = '${name}'
         ORDER BY occurred_at DESC, event_id DESC
         LIMIT 1
@@ -229,12 +245,41 @@ is_currently_applied() {
 # of the given migration name. Empty string if never applied.
 last_apply_sha() {
     local name="$1"
-    run_psql -c "
-        SELECT file_sha256 FROM schema_version
+    read_registry "
+        SELECT file_sha256 FROM public.schema_version
         WHERE name = '${name}' AND event_type = 'applied'
         ORDER BY occurred_at DESC, event_id DESC
         LIMIT 1
     " 2>/dev/null | tr -d '[:space:]'
+}
+
+# Before anything else runs as the owner, the three steps 09_grants.sql begins with, each in a transaction
+# of its own: neither PUBLIC nor polaris_app may create in the schema public; every transaction that was open
+# then has ended; and nothing stands there that belongs to another role. What stands in public is what a routine
+# that runs as the owner, or a statement of a migration or of an object file, may resolve a name to. The steps
+# read the catalog alone and call nothing the schema holds. The run stops at the first that does not pass. A
+# dry run changes nothing, so it takes the last step alone.
+require_the_owners_schema() {
+    local grants="${SQL_DIR}/09_grants.sql" first="CLOSE" sql_tmp out
+    [[ "${DRY_RUN}" -eq 0 ]] || first="LOOK"
+    sql_tmp=$(mktemp)
+    {
+        printf "SET polaris.open_transactions_timeout = '%s';\n" "${MIGRATE_OPEN_TRANSACTIONS_TIMEOUT}"
+        sed -n "/^-- ${first}: begin\$/,/^-- LOOK: end\$/p" "${grants}"
+    } > "${sql_tmp}"
+    if [[ "$(grep -cE '^-- (CLOSE|WAIT|LOOK): (begin|end)$' "${grants}")" -ne 6 ]] \
+            || ! grep -q '^-- LOOK: end$' "${sql_tmp}" || ! grep -q 'RAISE EXCEPTION' "${sql_tmp}"; then
+        rm -f "${sql_tmp}"
+        echo "  ✗ ${grants} does not hold the three steps before the first grant between their marks; nothing was run." >&2
+        exit "${EXIT_DB}"
+    fi
+    if ! out=$(run_psql_file "${sql_tmp}" 2>&1); then
+        rm -f "${sql_tmp}"
+        echo "  ✗ the schema public is not its owner's alone, or could not be read (below); no migration and no object file was run." >&2
+        echo "${out}" >&2
+        exit "${EXIT_DB}"
+    fi
+    rm -f "${sql_tmp}"
 }
 
 # List all migration names available on disk (up.sql files).
@@ -296,17 +341,17 @@ do_status() {
 
     # Total events in the registry (audit-of-record visibility)
     local total
-    total=$(run_psql -c "SELECT count(*) FROM schema_version" 2>/dev/null | tr -d '[:space:]')
+    total=$(read_registry "SELECT count(*) FROM public.schema_version" 2>/dev/null | tr -d '[:space:]')
     echo "  schema_version events (lifetime, append-only):  ${total:-0}"
 
     # Currently-applied count
     local applied_count
-    applied_count=$(run_psql -c "
+    applied_count=$(read_registry "
         SELECT count(*) FROM (
-            SELECT name FROM schema_version sv1
+            SELECT name FROM public.schema_version sv1
             WHERE event_type = 'applied'
               AND NOT EXISTS (
-                  SELECT 1 FROM schema_version sv2
+                  SELECT 1 FROM public.schema_version sv2
                   WHERE sv2.name = sv1.name
                     AND sv2.event_type = 'reverted'
                     AND sv2.occurred_at > sv1.occurred_at
@@ -326,6 +371,7 @@ do_up() {
         exit "${EXIT_OK}"
     fi
     validate_filenames
+    require_the_owners_schema
     require_readable_registry
 
     local pending=()
@@ -380,9 +426,9 @@ do_up() {
             printf "VALUES ('%s', 'applied', %s, '%s');\n" "${name}" "${ACTOR_USER_ID}" "${sha}"
             printf 'COMMIT;\n'
         } > "${sql_tmp}"
-        if ! run_psql_file "${sql_tmp}" >/dev/null 2>&1; then
-            local out
-            out=$(run_psql_file "${sql_tmp}" 2>&1 || true)
+        # One run, and its own output: a failure is reported as it happened, and its transaction is rolled back.
+        local out
+        if ! out=$(run_psql_file "${sql_tmp}" 2>&1); then
             rm -f "${sql_tmp}"
             echo "  ✗ failed: ${name}" >&2
             echo "${out}" >&2
@@ -403,16 +449,17 @@ do_down() {
         exit "${EXIT_ARG}"
     fi
     validate_filenames
+    require_the_owners_schema
     require_readable_registry
 
     # Get the N most-recently-applied (currently applied) migrations,
     # in reverse order (newest first).
     local applied_csv
-    applied_csv=$(run_psql -c "
-        SELECT name FROM schema_version sv1
+    applied_csv=$(read_registry "
+        SELECT name FROM public.schema_version sv1
         WHERE event_type = 'applied'
           AND NOT EXISTS (
-              SELECT 1 FROM schema_version sv2
+              SELECT 1 FROM public.schema_version sv2
               WHERE sv2.name = sv1.name
                 AND sv2.event_type = 'reverted'
                 AND sv2.occurred_at > sv1.occurred_at
@@ -473,9 +520,9 @@ do_down() {
             printf "VALUES ('%s', 'reverted', %s, '%s');\n" "${name}" "${ACTOR_USER_ID}" "${down_sha}"
             printf 'COMMIT;\n'
         } > "${sql_tmp}"
-        if ! run_psql_file "${sql_tmp}" >/dev/null 2>&1; then
-            local out
-            out=$(run_psql_file "${sql_tmp}" 2>&1 || true)
+        # One run, and its own output: see do_up.
+        local out
+        if ! out=$(run_psql_file "${sql_tmp}" 2>&1); then
             rm -f "${sql_tmp}"
             echo "  ✗ revert failed: ${name}" >&2
             echo "${out}" >&2
@@ -498,7 +545,6 @@ do_down() {
 # would fail. All listed files are pure CREATE OR REPLACE / GRANT and verified
 # safe to re-apply to a populated DB. The deploy runs this after --up.
 # ---------------------------------------------------------------------------
-SQL_DIR="${POLARIS_ROOT}/polaris_sql"
 OBJECT_FILES=(
     03_view.sql
     05_procedures.sql
@@ -512,6 +558,7 @@ OBJECT_FILES=(
 )
 
 do_sync_objects() {
+    [[ "${DRY_RUN}" -eq 1 ]] || require_the_owners_schema
     echo "Syncing idempotent DB objects (views, procedures, triggers, grants)…"
     local f path out
     for f in "${OBJECT_FILES[@]}"; do
@@ -524,12 +571,10 @@ do_sync_objects() {
             echo "  [dry-run] would re-apply ${f}"
             continue
         fi
-        # Execute ONCE and judge the captured result. The previous form ran the
-        # file a second time on failure just to capture the error output: the
-        # v9.153 create-operator lesson (harmless here only because these files
-        # are idempotent, but the pattern invites the same bug).
+        # Execute ONCE and judge the captured result, as do_up and do_down do.
         if out=$(run_psql_file "${path}" 2>&1); then
             echo "  ✓ ${f}"
+            grep -F 'WARNING:' <<< "${out}" >&2 || true
         else
             echo "  ✗ ${f}" >&2
             echo "${out}" | tail -3 >&2
@@ -569,19 +614,19 @@ raise_production_floor() {
         echo "  [dry-run] would raise a production anonymity floor of 1 to 20"
         return 0
     fi
-    if ! floor=$(run_psql -X -v ON_ERROR_STOP=1 -c "${FLOOR_READ}" 2>&1); then
+    if ! floor=$(run_psql -X -q -v ON_ERROR_STOP=1 -c "${PATH_IS_PUBLIC}" -c "${FLOOR_READ}" 2>&1); then
         echo "  ✗ cannot read this production database's anonymity floor (polaris.min_epoch_anonymity_set):" >&2
         echo "${floor}" | tail -3 >&2
         exit "${EXIT_DB}"
     fi
     floor="${floor//[[:space:]]/}"
     if [[ "${floor}" == "1" ]]; then
-        if ! out=$(run_psql -X -v ON_ERROR_STOP=1 -c "${FLOOR_RAISE}" 2>&1); then
+        if ! out=$(run_psql -X -q -v ON_ERROR_STOP=1 -c "${PATH_IS_PUBLIC}" -c "${FLOOR_RAISE}" 2>&1); then
             echo "  ✗ could not raise this production database's anonymity floor from the notional sample's 1 to 20:" >&2
             echo "${out}" | tail -3 >&2
             exit "${EXIT_DB}"
         fi
-        if ! floor=$(run_psql -X -v ON_ERROR_STOP=1 -c "${FLOOR_READ}" 2>&1); then
+        if ! floor=$(run_psql -X -q -v ON_ERROR_STOP=1 -c "${PATH_IS_PUBLIC}" -c "${FLOOR_READ}" 2>&1); then
             echo "  ✗ cannot read the anonymity floor back after raising it:" >&2
             echo "${floor}" | tail -3 >&2
             exit "${EXIT_DB}"

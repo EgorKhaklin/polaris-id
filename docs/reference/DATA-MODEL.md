@@ -817,7 +817,7 @@ wrote nothing anywhere. Pinned by `check_relying_party_decisions_cannot_be_silen
 and `TestRelyingPartyDecisionsAreRecorded`; migration
 `2026-09-11-018-relying-party-events`.
 
-A direct `INSERT` is refused and `db_role` is always the session's own (1.0.0-rc.38): the application role holds `INSERT` because the recorder runs as the caller, and until then could append an event nothing did.
+A direct `INSERT` is refused, the owner's included, and `db_role` is always the session's own. The recorder runs as the table's owner, and the application role holds no `INSERT`, `UPDATE` or `DELETE` on this table (migration `2026-12-23-020-rules-rest-on-the-schemas-own-objects`).
 
 ### `AgencyEvent`
 
@@ -863,7 +863,7 @@ and have its `authorization_level` raised from 3 to 5 in silence, while
 `check_authority_creation_is_recorded` and `TestAuthorityChangesAreRecorded`;
 migration `2026-09-12-002-agency-events`.
 
-A direct `INSERT` is refused and `db_role` is always the session's own (1.0.0-rc.38): the application role holds `INSERT` because the recorder runs as the caller, and until then could append an event nothing did.
+A direct `INSERT` is refused, the owner's included, and `db_role` is always the session's own. The recorder runs as the table's owner, and the application role holds no `INSERT`, `UPDATE` or `DELETE` on this table (migration `2026-12-23-020-rules-rest-on-the-schemas-own-objects`).
 
 ### `AppUserEvent`
 
@@ -929,7 +929,7 @@ Deliberately **not** a foreign key to `AppUser`, for the reason `AgencyEvent` is
 not one to `Agency`. Pinned by `check_operator_accounts_are_recorded` and
 `TestAppUserChangesAreRecorded`; migration `2026-09-12-003-app-user-events`.
 
-A direct `INSERT` is refused and `db_role` is always the session's own (1.0.0-rc.38): the application role holds `INSERT` because the recorder runs as the caller, and until then could append an event nothing did.
+A direct `INSERT` is refused, the owner's included, and `db_role` is always the session's own. The recorder runs as the table's owner, and the application role holds no `INSERT`, `UPDATE` or `DELETE` on this table (migration `2026-12-23-020-rules-rest-on-the-schemas-own-objects`).
 
 ### `AgencyQuota`
 
@@ -985,7 +985,7 @@ The companion view `IndividualCurrentEnrollment` (defined in
 returns per-jurisdiction × status counts only: per-individual
 enumeration of `NOT_ENROLLED` is deliberately not first-class.
 
-A direct `INSERT` is refused unless it comes from the seeding trigger or the table's owner (1.0.0-rc.39): a person's enrollment status is the latest row, and the application role could otherwise make anyone `ENROLLED`.
+A direct `INSERT` is refused unless it comes from the seeding trigger or the table's owner: a person's enrollment status is the latest row. The seeding trigger runs as the owner, and the application role holds no `INSERT` on this table (migration `2026-12-23-020-rules-rest-on-the-schemas-own-objects`).
 
 ### `EnrollmentProofing` and `EnrollmentEvidence` (constraint C1: append-only)
 

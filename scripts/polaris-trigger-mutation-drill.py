@@ -112,7 +112,7 @@ REFUSALS_MASKED: dict[str, str] = {
         "DELETE falls through to the unconditional refusal after it",
     "enforce_epoch_immutability#1":
         "without it the function reaches its end with no RETURN, which is itself an error",
-    "enforce_predecessor_same_individual#0":
+    "enforce_predecessor_same_individual#1":
         "identitytoken_predecessor_token_id_fkey refuses a predecessor that does not exist",
     "enforce_recovery_request_immutability#3":
         "recoveryrequest_status_check admits no status other than PENDING and the three it names",
@@ -121,7 +121,7 @@ REFUSALS_MASKED: dict[str, str] = {
 #: Refusals whose coverage lives in the application suite, which this mode does not run (the
 #: triggers they sit in are in APP_SUITE_COVERS for the same reason).
 REFUSALS_APP_SUITE: dict[str, str] = {
-    "enforce_agency_quota#0": "exceeding a quota needs the load the quota tests in test_app drive",
+    "enforce_agency_quota#1": "exceeding a quota needs the load the quota tests in test_app drive",
 }
 
 

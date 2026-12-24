@@ -215,7 +215,7 @@ mine && run_standalone "$ROOT/scripts" unittest test_verify_load test_wallet tes
                                        test_sync_objects_parity test_event_partition_migration test_database_settings \
                                        test_db_state test_db_reference test_pgbackrest_conf test_db_init \
                                        test_dev_tunnel test_tree_gate test_transparency_tools test_govulncheck_gate test_ci_installs test_caddy_vex_premise \
-                                       test_window_traffic test_helm_chart
+                                       test_window_traffic test_helm_chart test_restore_check
 # Verbose, so the log names each restore case that passed (docs/operator/SECURITY-STATE-DRILLS.md cites it).
 mine && run_standalone "$ROOT/scripts" unittest -v test_restore_schema_check
 # polaris_sim's tests import the package (from polaris_sim import ...), so they
