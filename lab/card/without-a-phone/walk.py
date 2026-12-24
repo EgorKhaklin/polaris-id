@@ -27,6 +27,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.dont_write_bytecode = True      # the walk leaves nothing behind, no compiled files either
 
 try:
     from cryptography.hazmat.primitives import hashes, serialization
