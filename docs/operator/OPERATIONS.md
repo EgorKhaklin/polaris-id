@@ -644,11 +644,13 @@ Exit codes (greppable for incident response):
 After restore:
 
 ```bash
-# Run integrity checks
+# Count what the restored database holds; both commands only read
 psql -d polaris_restored -c "SELECT count(*) FROM IdentityToken;"
-psql -d polaris_restored -f polaris_sql/08_tests.sql
-# The summary line "Total: N tests, N passed, 0 failed" must report 0 failed
+psql -d polaris_restored -c "SELECT count(*), max(event_timestamp) FROM AuthAuditLog;"
 ```
+
+Never run the SQL self-tests (`polaris_sql/08_tests.sql`) on a restored database: they write
+sample records into it. They are for a test database.
 
 If this was a real recovery (not a drill), **rotate every secret next**;
 assume the prior secrets are also compromised. `--drop-old` keeps no retired

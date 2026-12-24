@@ -44,8 +44,8 @@ A product **behaviour** change needs exactly one qualifying reason, named in the
   promises, citing both the existing promise and the failing test. No existing promise means
   it is not a CORE-BUG.
 
-- **STRATEGIC-BUILD.** Added 2026-09-19 by the owner, and the only reason here that does not
-  answer to evidence that already exists. It admits a capability nothing outside has yet asked
+- **STRATEGIC-BUILD.** Added 2026-09-19 by the owner. Like BUILD below, it does not answer to
+  evidence that already exists. It admits a capability nothing outside has yet asked
   for, when a written analysis predicts the capability materially raises Polaris's long-term
   interoperability or assurance position. It is admitted **only** with a decision record under
   [`lab/strategy/`](../lab/strategy/README.md) answering all ten of that directory's questions,
@@ -59,17 +59,30 @@ A product **behaviour** change needs exactly one qualifying reason, named in the
   cheapest time to close a gap an outside reviewer would find is before they find it. A capability
   nobody demonstrated an adversary gaining is not a THREAT-MODEL.
 
+- **BUILD.** Added 2026-12-23 by the owner, for the time before any real person's data. It admits a
+  capability that a holder, an authority or a relying party needs. The change says in one sentence
+  what it does and for whom, and no decision record is needed. It runs on test data. It admits no change
+  to [MISSION.md](../MISSION.md) or to a published format, none in how keys and signatures are
+  handled, and none that takes privacy from a person or loosens a rule of the database. It moves no
+  version, and nothing admitted by it goes out in a published package, before it has passed the full
+  review: its mutation drills, a hostile review and, where it rests on new cryptography, a reader
+  from outside the project. Everything admitted by it passes that review before any real person's
+  data.
+
 Cleanliness, completeness, elegance, architectural expansion and "a desirable new guarantee"
 still do not qualify, and a roadmap row, a paper or a competitor's feature list is not an
-analysis. Everything else goes to `lab/`. Do not invent a seventh justification.
+analysis. Everything else goes to `lab/`. Do not invent an eighth justification.
 
 **Why the count changed.** The first four reasons are all reactive: each waits for somebody
 outside to act. That is the right default for a pre-pilot system and it has a failure
 mode, which is that Polaris can only ever answer questions it has already been asked. The
 owner's judgement on 2026-09-19 was that the passivity now costs more than the discipline
-buys. The decision record is what keeps the fifth reason from swallowing the other five: it
-forces the alternatives, the cost, the thing delayed, and the falsifier to be written down
-where a reader can hold the work to them later.
+buys. The decision record is what keeps STRATEGIC-BUILD from swallowing the reasons that wait
+for evidence: it forces the alternatives, the cost, the thing delayed, and the falsifier to be
+written down where a reader can hold the work to them later. BUILD goes without that record, and
+its limits stand in its place: test data, no published package, and the full review before any
+real person's data. The owner's judgment on 2026-12-23 was that, while the system runs on test
+data, a build costs less than the record that argues for it.
 
 **Housekeeping** (documentation, dependency upgrades, refactors, CI cleanup, formatting,
 citation repairs) may not create a new product guarantee, expand behaviour, bump a product
@@ -80,8 +93,8 @@ a claim guard stays only while it protects a falsifiable technical or security p
 Did a real external user require it? Did an external reviewer find it? Does it repair an
 executable violation of an existing product promise? Is there a decision record under
 `lab/strategy/` whose falsifier is written down? Does an executable counterexample show an
-adversary the threat model names gaining a capability the design withholds? Six times no: it
-goes to `lab/`, or it is not done.
+adversary the threat model names gaining a capability the design withholds? Is it a BUILD, within
+that reason's limits? Seven times no: it goes to `lab/`, or it is not done.
 
 ## 4. Versioning
 

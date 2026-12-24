@@ -275,6 +275,26 @@ class RestoreKeepsTheBackupsPrivileges(_RestoreHarness):
         self.assertFalse([f for f in got if f.startswith("routine uc_archive_purge(")], "polaris_app may run the purge")
         self.assertSameFacts(got, "polaris_app's privileges after the restore are not the source's")
 
+    def test_the_commands_given_for_a_restored_database_only_read(self):
+        """Every psql command the script prints and OPERATIONS.md gives for after a restore runs without an
+        error in a session that may not write."""
+        target = self._createdb("after")
+        r = self.restore_into(target)
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-2500:])
+        guide = (ROOT / "docs" / "operator" / "OPERATIONS.md").read_text(encoding="utf-8")
+        block = guide.split("\nAfter restore:\n")[1].split("```bash\n")[1].split("```")[0]
+        given = {"script": r.stdout.split("restore complete.")[1],
+                 "guide": block.replace("polaris_restored", target)}
+        read_only = dict(self.env, PGOPTIONS="-c default_transaction_read_only=on")
+        for where, text in given.items():
+            commands = [x.strip() for x in text.splitlines() if x.strip().startswith("psql ")]
+            self.assertTrue(commands, "the %s gives no psql command" % where)
+            for command in commands:
+                self.assertIn(target, command)
+                ran = _run(["bash", "-c", command], read_only, cwd=ROOT)
+                self.assertEqual((ran.returncode, "ERROR" in ran.stderr), (0, False),
+                                 "%s: %s\n%s" % (where, command, ran.stderr[:600]))
+
     def test_a_privilege_the_backup_does_not_hold_is_refused(self):
         """The public schema is not recreated by the restore, so a grant the target holds on it remains."""
         target = self._initialised("widened")
