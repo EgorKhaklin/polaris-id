@@ -453,8 +453,9 @@ database:
   `--sync-objects` right after the statement. Where `--sync-objects` then names
   a trigger function that nothing has written, it is no rule of Polaris, and the
   message has the statement that drops it.
-- A trigger whose function stands outside `public` is dropped; `--sync-objects`
-  makes the triggers of Polaris again.
+- A trigger whose function stands outside `public` is dropped. Stop the
+  application first and run `--sync-objects` right after: it makes the triggers of
+  Polaris again, and until then the table is without that rule.
 - Any other object is moved, as it is and with the owner it has, to the schema
   `polaris_set_aside`, which nothing searches.
 
@@ -468,12 +469,24 @@ look into how the other role's object came there.
 
 A name is shown only as far as it consists of letters, digits, blanks and
 `_ . , ( ) [ ]`. Any other character appears as `?`, and the statement then finds
-the object by its number. Read the list before you run the statement: a routine
-of Polaris's own that another role loaded belongs in `public`, so compare it with
-`polaris_sql/` and give it to the owner of the tables instead (`ALTER ROUTINE
-<routine> OWNER TO <table_owner>`). Look at what was moved, and drop it once
-nobody needs it. Create no objects of your own in `public`: give them a schema of
-their own.
+the object by its number. Look at what was moved, and drop it once nobody needs
+it. Create no objects of your own in `public`: give them a schema of their own.
+
+Read the list before you run the statement. A routine of Polaris's own that
+another role loaded stays in `public`, and its text is written anew, never taken
+over as it stands:
+
+1. Stop the application.
+2. As a superuser, with the search path `public`, run for each such routine, in
+   one transaction: `BEGIN;`, `ALTER ROUTINE <routine> OWNER TO <table_owner>;`,
+   its whole definition, `COMMIT;`. The definition is the one in the numbered
+   files of `polaris_sql/`, not an older one in `migrations/`: the
+   `CREATE OR REPLACE` text, and for `civic_enrollment_summary` the
+   `DROP FUNCTION` before it as well. `uc_convert_event_table_to_partitioned`
+   alone has its text in `migrations/2026-09-05-003-event-table-partitioning.up.sql`.
+3. Run `--up` again. Its statement no longer names these routines. Run that
+   statement, then `--up` and `--sync-objects`.
+4. Start the application.
 
 The runner sets the search path `public` for every file. If you run one by hand,
 start `psql` with `PGOPTIONS=-csearch_path=public`, and run `09_grants.sql`
