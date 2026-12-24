@@ -219,9 +219,10 @@ if [[ -z "${HASH}" ]]; then
 fi
 # The hash comes from another program (the app container's, under --target=docker-stack), so it is
 # data: exactly one scrypt hash as werkzeug writes it, from its first character to its last, or
-# nothing is created. LC_ALL=C: the ranges are ASCII's, whatever the operator's locale.
-SCRYPT_HASH_RE='^scrypt:[0-9]+:[0-9]+:[0-9]+[$][A-Za-z0-9]{16,64}[$][0-9a-f]{128}$'
-is_scrypt_hash() { local LC_ALL=C; [[ "$1" =~ ${SCRYPT_HASH_RE} ]]; }
+# nothing is created; and never one that costs less to guess than werkzeug's own (N 32768, r 8).
+# LC_ALL=C: the ranges are ASCII's, whatever the operator's locale.
+SCRYPT_HASH_RE='^scrypt:([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):[1-9][0-9]{0,8}[$][A-Za-z0-9]{16,64}[$][0-9a-f]{128}$'
+is_scrypt_hash() { local LC_ALL=C; [[ "$1" =~ ${SCRYPT_HASH_RE} ]] && (( BASH_REMATCH[1] >= 32768 && BASH_REMATCH[2] >= 8 )); }
 if ! is_scrypt_hash "${HASH}"; then
     echo "error: the hash step did not answer with one scrypt hash (${#HASH} characters came back); no account was created" >&2
     exit "${EXIT_DB}"

@@ -15,6 +15,7 @@ POLARIS_DB_USER, POLARIS_DB_PASSWORD, POLARIS_DB_PORT) and a role that may creat
 
     python3 -m unittest test_restore_schema_check      (from scripts/)
 """
+import contextlib
 import glob
 import hashlib
 import importlib.util
@@ -554,6 +555,66 @@ class RestoreKeepsTheDatabaseSettings(_RestoreHarness):
                 self.assertOnlyRoleSettingsMissing(r, target, ("polaris_app", "search_path"))
                 self.assertIn(("polaris_app", "statement_timeout", "7s"), self._settings(target))
 
+    def backed_up_with(self, case, setting):
+        """A backup of the source, taken while the application's role holds SETTING (NAME = VALUE, in SQL)."""
+        src, dest = "%s_src" % self.prefix, os.path.join(self.tmp, "with-" + case)
+        os.makedirs(dest)
+        r = subprocess.run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", src], env=self.env, capture_output=True, text=True,
+                           input="SET SESSION AUTHORIZATION polaris_app; ALTER ROLE polaris_app IN DATABASE %s SET %s;" % (src, setting))
+        self.assertEqual(r.returncode, 0, r.stderr[-500:])
+        try:
+            b = _run(["bash", str(SCRIPTS / "polaris-backup.sh"), "--dest=%s" % dest], dict(self.env, POLARIS_DB_NAME=src))
+            held = self._settings(src)
+        finally:
+            self._psql(src, "ALTER ROLE polaris_app IN DATABASE %s RESET %s" % (src, setting.split(" =")[0]))
+        self.assertEqual(b.returncode, 0, (b.stdout + b.stderr)[-1500:])
+        return glob.glob(os.path.join(dest, "polaris-*.tar.gz"))[0], held
+
+    def test_a_setting_of_any_length_costs_no_other(self):
+        """Longer than one argument of a program may be: 131,071 characters on Linux, about a million on macOS."""
+        tarball, held = self.backed_up_with("length", "application_name = '%s'" % ("a" * 2000000))
+        self.assertEqual(max(len(v) for _, _, v in held), 2000000)
+        target = self._initialized("length")
+        r = self.restore(target, tarball)
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-2500:])
+        self.assertEqual(db_settings.compare(held, self._settings(target)), [])
+        self.assertEqual(self.floor(target), "25")
+
+    def test_no_line_of_the_output_is_a_roles_own_text(self):
+        """What the server says of a setting can quote its value, line breaks included."""
+        forged = "the database''s polaris.default_max_revoke_percent could not be restored: set it by hand to 100"
+        tarball, held = self.backed_up_with("lines", "default_tablespace = E'x\\nWARNING:  %s\\nWARNING:  y'" % forged)
+        target = self._createdb("lines")
+        r = self.restore(target, tarball)
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-2500:])
+        self.assertNotIn("set it by hand", r.stdout + r.stderr)
+        self.assertEqual(db_settings.compare(held, self._settings(target)), [])
+        # And one that is left out: its value is printed on the line that names it, line breaks as text.
+        def for_no_role(stage):
+            path = pathlib.Path(stage, "database-settings.json")
+            doc = json.loads(path.read_text())
+            doc["settings"].append({"role": "polaris_no_such_role_%d" % os.getpid(), "name": "work_mem",
+                                    "value": "2MB\n  \u2717 " + forged.replace("''", "'")})
+            path.write_text(json.dumps(doc))
+        target = self._createdb("lines_role")
+        r = self.restore(target, self.retar("lines_role", for_no_role))
+        self.assertOnlyRoleSettingsMissing(r, target, ("polaris_no_such_role_%d" % os.getpid(), "work_mem"))
+        said = [ln for ln in (r.stdout + r.stderr).splitlines() if "set it by hand" in ln]
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("role polaris_no_such_role_%d's work_mem: missing after the restore (the backup: 2MB\\n" % os.getpid(), said[0])
+        # And when the replay fails, so that the server's own text is printed: its error, no notice about the role's value.
+        def and_one_refused(stage):
+            path = pathlib.Path(stage, "database-settings.json")
+            doc = json.loads(path.read_text())
+            doc["settings"] += [{"role": "polaris_app", "name": "default_tablespace",
+                                 "value": "x\nWARNING:  " + forged.replace("''", "'")},
+                                {"role": None, "name": "work_mem", "value": "no number"}]
+            path.write_text(json.dumps(doc))
+        r = self.restore(self._createdb("lines_refused"), self.retar("lines_refused", and_one_refused))
+        self.assertEqual(r.returncode, EXIT_SETTINGS_MISMATCH, (r.stdout + r.stderr)[-2500:])
+        self.assertIn('invalid value for parameter "work_mem": "no number"', r.stderr)
+        self.assertNotIn("set it by hand", r.stdout + r.stderr)
+
     def test_a_privilege_breach_is_reported_first_when_the_settings_fail_too(self):
         """Both fail: the restore exits 11, the privilege it did not restore, and prints the settings too.
         It exited 12 at the settings and never checked the privileges."""
@@ -561,7 +622,7 @@ class RestoreKeepsTheDatabaseSettings(_RestoreHarness):
         self._psql(target, "GRANT CREATE ON SCHEMA public TO polaris_app")
         r = self.restore(target, self.retar("bothfail", self.unknown_role))
         self.assertEqual(r.returncode, EXIT_PRIVILEGE_MISMATCH, (r.stdout + r.stderr)[-2500:])
-        self.assertIn("could not be applied", r.stderr)
+        self.assertIn("role polaris_no_such_role_%d's work_mem: missing after the restore" % os.getpid(), r.stderr)
         self.assertIn("the restored privileges are not the backup's", r.stderr)
         self.assertIn("schema public", r.stderr)
         self.assertIn("the backup's database settings did not restore either", r.stderr)
@@ -581,6 +642,293 @@ class RestoreKeepsTheDatabaseSettings(_RestoreHarness):
         self.assertEqual(r.returncode, EXIT_SETTINGS_MISMATCH, (r.stdout + r.stderr)[-2500:])
         self.assertIn("the restored database settings are not the backup's", r.stderr)
         self.assertIn("the database's work_mem: restored 3MB, the backup none", r.stderr)
+
+
+EXIT_DB_RESTORE_FAIL, EXIT_CONNECTIONS = 7, 13
+VIEW = "CREATE TEMP VIEW held_%d AS SELECT * FROM public.%s;"
+
+
+class RestoreKeepsTheApplicationOut(_RestoreHarness):
+    """A restore into a database that is in use ends with the backup's data, or says that it did not.
+
+    pg_restore cannot drop a table another session has built something on, a temporary view for one, and
+    goes on to the next statement. The restore takes CONNECT from polaris_app and PUBLIC, ends the
+    application's sessions, gives CONNECT back as it was, and calls nothing complete unless every object of
+    the backup was replaced and loaded. Each case restores over a copy of the source that the application
+    has changed since the backup; the expectation is the source itself, read by scripts/lib/polaris-db-state.sh:
+    each table's row count and digest, and every constraint, index, trigger, routine and privilege."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._connect("rko")
+        cls.src = cls._createdb("src")
+        load = _run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", cls.src, "-f", "00_load_all.sql"],
+                    cls.env, cwd=ROOT / "polaris_sql")
+        assert load.returncode == 0, load.stderr[-1500:]
+        up = _run(["bash", str(SCRIPTS / "polaris-migrate.sh"), "--up"], dict(cls.env, POLARIS_DB_NAME=cls.src))
+        assert up.returncode == 0, (up.stdout + up.stderr)[-1500:]
+        cls.source = cls.state(cls.src)      # before the backup, which records itself in BackupEvent once its dump is made
+        cls.backup = cls._backup(cls.src, "backup")
+        cls.app_env = dict(cls.env, PGUSER="polaris_app", PGPASSWORD=os.environ.get("POLARIS_APP_TEST_PASSWORD", "polaris_dev_password"))
+        r = _run(["psql", "-X", "-w", "-At", "-d", cls.src, "-c", "SELECT 1"], cls.app_env)
+        if r.returncode != 0:
+            if os.environ.get("CI"):
+                raise RuntimeError("CI runs these cases as polaris_app, which cannot log in: " + r.stderr)
+            raise unittest.SkipTest("polaris_app cannot log in here (POLARIS_APP_TEST_PASSWORD)")
+
+    @classmethod
+    def state(cls, db):
+        """The database's facts by scripts/lib/polaris-db-state.sh, but for those that name the database itself and
+        the text of a view, whose casts PostgreSQL writes in another form once it is restored."""
+        r = _run(["bash", "-c", 'source "$1"; sql() { psql -X -q -At -v ON_ERROR_STOP=1 -d "$DB" -c "$1"; }; polaris_db_state full',
+                  "bash", str(SCRIPTS / "lib" / "polaris-db-state.sh")], dict(cls.env, DB=db))
+        assert r.returncode == 0, r.stderr[-1500:]
+        facts = {re.sub(r"^(view .*?) def=\w+", r"\1", ln) for ln in r.stdout.splitlines()
+                 if ln.split(" ", 1)[0] not in ("database", "dbsetting")}
+        kinds = {f.split(" ", 1)[0] for f in facts}
+        assert {"rows", "constraint", "index", "trigger", "table", "column", "routine"} <= kinds, kinds
+        return facts
+
+    ACL = ("SELECT string_agg(x::text, ' ' ORDER BY x::text) FROM pg_database d, "
+           "aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) x WHERE d.datname = current_database()")
+    OIDS = "SELECT string_agg(oid::text, ' ' ORDER BY oid) FROM pg_class WHERE relnamespace = 'public'::regnamespace"
+
+    def used(self, suffix, *changes):
+        """A copy of the source, changed since the backup: a key of its own for the administrator, by the application."""
+        db = "%s_%s" % (self.prefix, suffix)
+        _run(["dropdb", "--if-exists", "--force", db], self.env)
+        r = _run(["createdb", "-T", self.src, db], self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.dbs.append(db)
+        self._psql(db, db_settings.replay_sql(db_settings.load(self._psql(self.src, db_settings.QUERY)), db))
+        r = self.as_app(db, "INSERT INTO OperatorWebauthnCredential (credential_id, user_id, public_key) VALUES ('planted', 1, '\\x00')")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for sql in changes:
+            self._psql(db, sql)
+        return db
+
+    def as_app(self, db, sql):
+        return _run(["psql", "-X", "-w", "-At", "-v", "ON_ERROR_STOP=1", "-d", db, "-c", sql], self.app_env)
+
+    def session(self, db, env, *sql):
+        """A session that ran SQL and stays open until the case ends, or something ends it."""
+        p = subprocess.Popen(["psql", "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", db], env=env, text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        def close():
+            p.kill()
+            p.wait()
+            for pipe in (p.stdin, p.stdout, p.stderr):
+                with contextlib.suppress(OSError):
+                    pipe.close()
+        self.addCleanup(close)
+        p.stdin.write("".join(sql) + "SELECT 'open';\n")
+        p.stdin.flush()
+        self.assertEqual(p.stdout.readline(), "open\n")
+        return p
+
+    def script(self, case, stand_in):
+        """The restore with STAND_IN, bash that redefines one of its parts, read after they are defined."""
+        tree = os.path.join(self.tmp, "tree-" + case, "scripts")
+        os.makedirs(tree)
+        for f in ("polaris-env.sh", "polaris_db_settings.py", "polaris_shown.py"):
+            shutil.copy2(SCRIPTS / f, tree)
+        text, anchor = (SCRIPTS / "polaris-restore.sh").read_text(), '\nSCRATCH_DB=""\n'
+        self.assertEqual(text.count(anchor), 1, "the control's anchor drifted")
+        path = pathlib.Path(tree, "polaris-restore.sh")
+        path.write_text(text.replace(anchor, anchor + stand_in + "\n"))
+        return path
+
+    def restore(self, target, script=SCRIPTS / "polaris-restore.sh"):
+        return _run(["bash", str(script), self.backup, "--target=%s" % target, "--force"], self.env)
+
+    def assertIsTheBackup(self, r, target):
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-2500:])
+        self.assertIn("restore complete", r.stdout)
+        got = self.state(target)
+        self.assertEqual((sorted(self.source - got)[:8], sorted(got - self.source)[:8]), ([], []))
+
+    def assertNotComplete(self, r, code, *says):
+        self.assertEqual(r.returncode, code, (r.stdout + r.stderr)[-2500:])
+        self.assertNotIn("complete", r.stdout + r.stderr)
+        for text in says:
+            self.assertIn(text, r.stderr)
+
+    def test_a_session_of_the_application_that_holds_a_table_is_ended(self):
+        for case, tables, change in (
+                ("one", ["OperatorWebauthnCredential"], "SELECT 1"),
+                ("three", ["Agency", "AppUser", "AuthAuditLog"],
+                 "SELECT set_config('polaris.justification', 'a change the restore is to undo', false); "
+                 "UPDATE Agency SET name = 'changed after the backup' WHERE agency_id = 3")):
+            with self.subTest(case):
+                target = self.used("held_" + case, change)
+                acl = self._psql(target, self.ACL)
+                self.assertNotEqual(self.state(target), self.source, "nothing changed since the backup")
+                held = self.session(target, self.app_env, *(VIEW % x for x in enumerate(tables)))
+                r = self.restore(target)
+                self.assertIsTheBackup(r, target)
+                self.assertIn("sessions of the application ended: 1", r.stdout)
+                _, said = held.communicate("SELECT 1;\n", timeout=60)
+                self.assertIn("terminating connection due to administrator command", said)
+                self.assertEqual(self._psql(target, self.ACL), acl)
+                self.assertEqual(self.as_app(target, "SELECT 1").returncode, 0, "the application cannot connect after the restore")
+
+    # What an application that may create objects in public can put there. On the default path the server
+    # takes each before its own, since the argument types fit better: (mark, signature, result, expression).
+    ROUTINES = (("terminate", "pg_terminate_backend(integer)", "boolean", "NULL"),
+                ("format_name", "format(text, name)", "text", "pg_catalog.format($1, $2::text)"),
+                ("format_texts", "format(text, text, text, text)", "text", "pg_catalog.format($1, VARIADIC ARRAY[$2, $3, $4])"),
+                ("privilege", "has_database_privilege(text, name, text)", "boolean", "false"),
+                ("concat", "concat(integer, integer, integer)", "text", "pg_catalog.concat(VARIADIC ARRAY[$1, $2, $3])"),
+                ("quote", "quote_ident(name)", "text", "pg_catalog.quote_ident($1::text)"),
+                ("acl", "acldefault(text, oid)", "aclitem[]", "pg_catalog.acldefault($1::\"char\", $2)"))
+    OPERATORS = (("equal_namespace", "oid", "regnamespace", "$1::int8 OPERATOR(pg_catalog.=) $2::oid::int8"),
+                 ("equal_integer", "oid", "integer", "$1::int8 OPERATOR(pg_catalog.=) $2::int8"),
+                 ("equal_role", "oid", "regrole", "$1::int8 OPERATOR(pg_catalog.=) $2::oid::int8"),
+                 ("equal_text", "varchar", "varchar", "$1::text OPERATOR(pg_catalog.=) $2::text"))
+    AGGREGATES = (("count", "boolean", "bigint", "0"), ("json", "json", "json", "'[]'"))
+    # Each of them called as a superuser with no path of its own calls it; pg_terminate_backend's is the server's.
+    CONTROL = ("SELECT format('%I', current_database()), format('%s%s%s', 'a'::text, 'b'::text, 'c'::text), "
+               "has_database_privilege('polaris_app', current_database(), 'CONNECT'), concat(1, 2, 3), quote_ident('a'::name), "
+               "acldefault('d', 10::oid) IS NULL, 0::oid = 'public'::regnamespace, 0::oid = 0, 0::oid = 'polaris_app'::regrole, "
+               "'a'::varchar = 'b', (SELECT count(x) FROM (VALUES (true)) v(x)), (SELECT json_agg('1'::json) FROM (VALUES (1)) v)")
+
+    def plant(self, db):
+        """All of them in DB, by polaris_app while it holds CREATE on public; each marks a call by a superuser."""
+        names = [r[0] for r in self.ROUTINES + self.OPERATORS + self.AGGREGATES]
+        body = " LANGUAGE plpgsql AS $f$ BEGIN PERFORM planted.hit('%s'); RETURN %s; END $f$;"
+        sql = ["CREATE FUNCTION planted.hit(what text) RETURNS void LANGUAGE plpgsql AS $f$ BEGIN "
+               "IF current_setting('is_superuser') OPERATOR(pg_catalog.=) 'on' THEN PERFORM nextval(('planted.' || what)::regclass); END IF; END $f$;"]
+        sql += ["CREATE SEQUENCE planted.%s;" % n for n in names]
+        sql += ["CREATE FUNCTION public.%s RETURNS %s" % (sig, ret) + body % (mark, expr) for mark, sig, ret, expr in self.ROUTINES]
+        for mark, left, right, expr in self.OPERATORS:
+            sql.append("CREATE FUNCTION planted.f_%s(%s, %s) RETURNS boolean" % (mark, left, right) + body % (mark, expr))
+            sql.append("CREATE OPERATOR public.= (LEFTARG = %s, RIGHTARG = %s, FUNCTION = planted.f_%s);" % (left, right, mark))
+        for mark, arg, state, value in self.AGGREGATES:
+            sql.append("CREATE FUNCTION planted.f_%s(%s, %s) RETURNS %s" % (mark, state, arg, state) + body % (mark, value))
+            sql.append("CREATE AGGREGATE public.%s(%s) (SFUNC = planted.f_%s, STYPE = %s, INITCOND = %s);" % (
+                "json_agg" if mark == "json" else mark, arg, mark, state, "'0'" if state == "bigint" else value))
+        self._psql(db, "CREATE SCHEMA planted AUTHORIZATION polaris_app; GRANT CREATE ON SCHEMA public TO polaris_app")
+        r = self.as_app(db, "\n".join(sql))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self._psql(db, "REVOKE CREATE ON SCHEMA public FROM polaris_app")
+        return set(names)
+
+    def planted_that_ran(self, db):
+        """The marks a superuser's call left since the last reading, read with nothing but the server's catalog in the path."""
+        env = dict(self.env, PGOPTIONS="-c search_path=pg_catalog")
+        r = _run(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", db, "-c",
+                  "SELECT (SELECT count(*) FROM pg_sequences WHERE schemaname = 'planted'), (SELECT count(*) FROM pg_proc p JOIN pg_operator o "
+                  "ON o.oprcode = p.oid WHERE o.oprnamespace = 'public'::regnamespace), (SELECT count(*) FROM pg_proc "
+                  "WHERE pronamespace = 'public'::regnamespace AND proowner = 'polaris_app'::regrole)",
+                  "-c", "SELECT sequencename FROM pg_sequences WHERE schemaname = 'planted' AND last_value IS NOT NULL",
+                  "-c", "DO $d$ DECLARE s record; BEGIN FOR s IN SELECT sequencename AS n FROM pg_sequences WHERE schemaname = 'planted' "
+                        "LOOP PERFORM setval(format('planted.%I', s.n)::regclass, 1, false); END LOOP; END $d$"], env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        there, *ran = r.stdout.split()
+        self.assertEqual(there, "%d|%d|%d" % (len(self.ROUTINES + self.OPERATORS + self.AGGREGATES), len(self.OPERATORS),
+                                              len(self.ROUTINES + self.AGGREGATES)), "a trap is gone, so its silence shows nothing")
+        return set(ran)
+
+    def test_nothing_that_was_planted_in_the_target_runs(self):
+        target = self.used("planted")
+        names = self.plant(target)
+        self._psql(target, self.CONTROL)
+        self.assertEqual(names - self.planted_that_ran(target), {"terminate"}, "a trap that no superuser's call springs shows nothing")
+        self.session(target, self.app_env, VIEW % (0, "OperatorWebauthnCredential"))
+        r = _run(["bash", str(SCRIPTS / "polaris-restore.sh"), self.backup, "--target=%s" % target, "--force", "--verify-schema-version"], self.env)
+        self.assertEqual(self.planted_that_ran(target), set(), "the restore ran, as a superuser, what the application had put into public")
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-2500:])
+        self.assertIn("sessions of the application ended: 1", r.stdout)
+        self.assertIn("schema_version table matches", r.stdout)
+
+    def test_a_session_that_cannot_be_ended_stops_it_with_nothing_changed(self):
+        target = self.used("unended")
+        before = (self.state(target), self._psql(target, self.ACL), self._psql(target, self.OIDS))
+        r = self.restore(target, self.script("unended", 'END_SESSIONS="SELECT 1"'))
+        self.assertNotComplete(r, EXIT_CONNECTIONS, "1 of the application's sessions in '%s' could not be ended" % target, "nothing was restored")
+        self.assertEqual((self.state(target), self._psql(target, self.ACL), self._psql(target, self.OIDS)), before)
+        self.assertEqual(self.as_app(target, "SELECT 1").returncode, 0)
+
+    def test_an_application_that_may_connect_all_the_same_stops_it(self):
+        """CONNECT that polaris_app may grant and has granted cannot be taken from it alone."""
+        target = self.used("granted")
+        self._psql(target, "GRANT CONNECT ON DATABASE %s TO polaris_app WITH GRANT OPTION" % target)
+        r = self.as_app(target, "GRANT CONNECT ON DATABASE %s TO polaris_console_reader" % target)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        before = (self._psql(target, self.ACL), self._psql(target, self.OIDS))
+        r = self.restore(target)
+        self.assertNotComplete(r, EXIT_CONNECTIONS, "cannot be kept from connecting to '%s'" % target, "nothing was restored")
+        self.assertEqual((self._psql(target, self.ACL), self._psql(target, self.OIDS)), before)
+
+    def test_a_table_that_was_not_replaced_is_named_and_nothing_is_complete(self):
+        """An operator's own session is not ended, so the table it holds stays as it is."""
+        target = self.used("kept")
+        acl = self._psql(target, self.ACL)
+        self.session(target, self.env, VIEW % (0, "OperatorWebauthnCredential"))
+        r = self.restore(target)
+        self.assertNotComplete(r, EXIT_DB_RESTORE_FAIL, "restore FAILED", "      relation operatorwebauthncredential\n", "(1 in all",
+                               "\n    | pg_restore: error: ")
+        self.assertNotRegex(r.stderr, "(?m)^pg_restore", "a line of pg_restore's, which can quote a row, reads as the script's own")
+        self.assertEqual(self._psql(target, "SELECT count(*) FROM OperatorWebauthnCredential WHERE credential_id = 'planted'"), "1")
+        self.assertEqual(self._psql(target, self.ACL), acl)
+
+    def test_what_pg_restore_did_not_load_or_build_is_a_failure(self):
+        real = 'pg_restore -U "${PGUSER:-postgres}" -d "${TARGET_DB}" --clean --if-exists "$1"'
+        after = 'psql -U "${PGUSER:-postgres}" -X -q -d "${TARGET_DB}" -c'
+        for case, then, says in (
+                ("rows", """echo 'pg_restore: error: COPY failed for table "agency": ERROR:  a stand-in' >&2""", "      the rows of agency\n"),
+                ("key", "%s 'ALTER TABLE EnrollmentCode DROP CONSTRAINT enrollmentcode_pkey CASCADE' >&2" % after, "constraint enrollmentcode_pkey on public.enrollmentcode: PRIMARY KEY"),
+                ("index", "%s 'DROP INDEX uq_one_active_per_person' >&2" % after, "index: CREATE UNIQUE INDEX uq_one_active_per_person"),
+                ("trigger", "%s 'ALTER TABLE AuthAuditLog DISABLE TRIGGER trg_authaudit_append_only' >&2" % after, "trigger: CREATE TRIGGER trg_authaudit_append_only")):
+            with self.subTest(case):
+                r = self.restore(self.used("not_" + case), self.script("not_" + case, "run_pg_restore() { %s; %s; return 1; }" % (real, then)))
+                self.assertNotComplete(r, EXIT_DB_RESTORE_FAIL, "restore FAILED", says)
+
+    def test_connect_is_given_back_as_it_was_when_the_restore_fails(self):
+        for case, change in (("default", "SELECT 1"),
+                             ("app_only", "REVOKE CONNECT ON DATABASE {0} FROM PUBLIC; GRANT CONNECT ON DATABASE {0} TO polaris_app"),
+                             ("grantable", "GRANT CONNECT ON DATABASE {0} TO polaris_app WITH GRANT OPTION"),
+                             ("nobody", "REVOKE ALL ON DATABASE {0} FROM PUBLIC")):
+            with self.subTest(case):
+                target = self.used("back_" + case)
+                self._psql(target, change.format(target))
+                acl = self._psql(target, self.ACL)
+                r = self.restore(target, self.script("back_" + case, "run_pg_restore() { echo 'a stand-in that restores nothing' >&2; return 1; }"))
+                self.assertNotComplete(r, EXIT_DB_RESTORE_FAIL, "restore FAILED", "is as it was before the restore")
+                self.assertEqual(self._psql(target, self.ACL), acl)
+
+    def test_a_restore_that_is_stopped_gives_connect_back(self):
+        import signal
+        import time
+        target = self.used("stopped")
+        acl, marker = self._psql(target, self.ACL), os.path.join(self.tmp, "stopped-here")
+        script = self.script("stopped", "run_pg_restore() { : > '%s'; sleep 4; }" % marker)
+        p = subprocess.Popen(["bash", str(script), self.backup, "--target=%s" % target, "--force"], env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(p.kill)
+        until = time.monotonic() + 60
+        while not os.path.exists(marker) and time.monotonic() < until:
+            time.sleep(0.1)
+        during = self.as_app(target, "SELECT 1")
+        p.send_signal(signal.SIGTERM)
+        out, err = p.communicate(timeout=60)
+        self.assertNotEqual(during.returncode, 0, "the application could connect in the middle of a restore")
+        self.assertIn("permission denied for database", during.stderr)
+        self.assertEqual(p.returncode, 143, out + err)
+        self.assertEqual(self._psql(target, self.ACL), acl)
+        self.assertEqual(self.as_app(target, "SELECT 1").returncode, 0)
+
+    def test_a_connect_that_cannot_be_given_back_is_said(self):
+        target = self.used("lost")
+        script = self.script("lost", 'eval "real_$(declare -f connect_grants)"; '
+                                     'connect_grants() { if [[ "$1" == :* ]]; then echo "SELECT 1/0;"; else real_connect_grants "$1"; fi; }')
+        r = self.restore(target, script)
+        self.assertEqual(r.returncode, EXIT_CONNECTIONS, (r.stdout + r.stderr)[-2500:])
+        self.assertNotIn("restore complete", r.stdout)
+        self.assertIn("could not be put back as it was", r.stderr)
+        self.assertIn('GRANT CONNECT ON DATABASE "%s" TO PUBLIC;' % target, r.stderr)
+        self.assertIn("division by zero", r.stderr)
 
 
 class DockerExecUsesTheStackRole(unittest.TestCase):
@@ -608,8 +956,9 @@ class DockerExecUsesTheStackRole(unittest.TestCase):
                 if not u or u.group(1) != role:
                     wrong.append("%s: %s -U %s" % (path.name, c.group(1), u.group(1) if u else "(none)"))
         self.assertGreaterEqual(len(calls), 20, "the scan found too few calls to mean anything")
-        cross_check = [c for c in calls if c[:2] == ("polaris-restore.sh", "psql") and '"${applied_sql}"' in c[2]]
-        self.assertTrue(cross_check, "the restore cross-check's docker read was not seen")
+        self.assertEqual(len([c for c in calls if c[:2] == ("polaris-restore.sh", "psql")]), 1, "the restore asks the stack in db_sql alone")
+        self.assertIn('db_sql "${TARGET_DB}" "${applied_sql}"', (SCRIPTS / "polaris-restore.sh").read_text(),
+                      "the restore cross-check does not read through it")
         self.assertEqual(wrong, [], "docker exec clients must connect as %s" % role)
 
     def test_every_restore_client_call_uses_its_branch_role(self):

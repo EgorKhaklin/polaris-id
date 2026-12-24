@@ -93,15 +93,13 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
-# --cutoff-days is interpolated into an interval '...' SQL literal; require a
-# non-negative integer so a crafted value cannot break out and inject SQL.
+# --cutoff-days is a whole number of days.
 if ! [[ "${CUTOFF_DAYS}" =~ ^[0-9]+$ ]]; then
     echo "error: --cutoff-days must be a non-negative integer" >&2
     exit "${EXIT_USAGE}"
 fi
 
-# --jurisdiction reaches a SQL literal too, and the column is VARCHAR(10).
-# Restrict it to the shape a jurisdiction label actually has.
+# --jurisdiction is a jurisdiction's label: the column is VARCHAR(10).
 if [[ -n "${JURISDICTION}" ]] && ! [[ "${JURISDICTION}" =~ ^[A-Za-z0-9_-]{1,10}$ ]]; then
     echo "error: --jurisdiction must be 1-10 chars of [A-Za-z0-9_-]" >&2
     exit "${EXIT_USAGE}"

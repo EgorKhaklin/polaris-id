@@ -27982,6 +27982,7 @@ def test_answers_never_become_sql_check_discriminates(tmp_path):
     run = 'run_psql() {\n    docker compose exec -T postgres psql -U postgres "$@"\n}\n'
     app = 'HASH=$(printf \'%s\' "$PW" | docker compose -f "$F" exec -T app python -c "x")\n'
     into = "INSERT INTO AppUser (password_hash) VALUES "
+    rows = run + 'rows=$(run_psql -c "SELECT tablename FROM pg_tables")\n'
     good = {
         "a psql variable": run + app + "run_psql -v h=\"${HASH}\" <<'SQL'\n" + into + "(:'h');\nSQL\n",
         "a printed answer": run + 'N=$(run_psql -c "SELECT count(*) FROM Agency")\necho "updated: ${N}, see UPDATE in the manual"\n'
@@ -27989,6 +27990,10 @@ def test_answers_never_become_sql_check_discriminates(tmp_path):
         "the script's own value": run + 'DAYS="$1"\nrun_psql -c "SELECT now() - interval \'${DAYS} days\'"\n',
         "a question whose answer is printed": run + app + 'echo "$(run_psql -c "SELECT 1") ${HASH}"\n',
         "a commented line": run + app + '# run_psql -c "SELECT \'${HASH}\'"\n',
+        "the script's own list": run + 'for t in agency token; do\n    run_psql -c "SELECT count(*) FROM $t"\ndone\n',
+        "a function given the script's own value": 'count() {\n    psql -c "SELECT count(*) FROM $1"\n}\nN=$(count agency)\necho "$N"\n',
+        "a sentence in lower case": run + 'N=$(run_psql -c "SELECT 1")\necho "${N} rows: update the table, then delete what is left"\n',
+        "a loop that prints": run + 'run_psql -c "SELECT 1" | while read -r n; do\n    echo "$n"\ndone\n',
     }
     for why, body in good.items():
         assert result(body).level == "OK", (why, result(body).message)
@@ -28004,6 +28009,20 @@ def test_answers_never_become_sql_check_discriminates(tmp_path):
         "read from a command": run + 'read -r a b < <(run_psql -c "SELECT 1, 2")\npsql -c "DROP TABLE t_${b}"\n',
         "read in a loop": run + 'while IFS= read -r t; do\n    psql -c "DROP TABLE ${t}"\ndone < <(run_psql -c "SELECT tablename FROM pg_tables")\n',
         "nested in a string": app + 'echo "got $(psql -c "SELECT \'${HASH}\'")"\n',
+        "read in a loop from a kept answer": rows + 'while IFS= read -r t; do\n    psql -c "DROP TABLE ${t}"\ndone <<< "$rows"\n',
+        "read once from a kept answer": rows + 'IFS="|" read -r a b <<< "${rows}"\npsql -c "DROP TABLE t_${b}"\n',
+        "for over a command": run + 'for t in $(run_psql -c "SELECT 1"); do\n    psql -c "DROP TABLE $t"\ndone\n',
+        "for over a kept answer": rows + 'for t in ${rows}; do\n    psql -c "DROP TABLE $t"\ndone\n',
+        "a pipe into a loop": run + 'run_psql -c "SELECT 1" \\\n    | sort | while read -r t; do\n    psql -c "DROP TABLE $t"\ndone\n',
+        "mapfile": run + 'mapfile -t all < <(run_psql -c "SELECT 1")\npsql -c "DROP TABLE ${all[0]}"\n',
+        "backticks": 'ID=`psql -tAc "SELECT 1"`\npsql -c "DROP TABLE t_${ID}"\n',
+        "lower case": rows + 'psql -c "delete from t where id = ${rows}"\n',
+        "a value through a function": rows + 'trim() {\n    echo "${1# }"\n}\nID=$(trim "${rows}")\npsql -c "DROP TABLE t_${ID}"\n',
+        "a function's argument": rows + 'drop() {\n    psql -c "DROP TABLE $1"\n}\ndrop "${rows}"\n',
+        "all of a function's arguments": rows + 'drop() {\n    psql -c "DROP TABLE $*"\n}\ndrop t "${rows}"\n',
+        "a text around an answer": rows + 'where="id = ${rows}"\npsql -c "SELECT * FROM t WHERE ${where}"\n',
+        "a variable that names psql": 'PSQL="${POLARIS_PSQL:-psql}"\nID=$("$PSQL" -tAc "SELECT 1")\n"$PSQL" -c "DROP TABLE t_${ID}"\n',
+        "a function that calls one that asks": run + 'ask() {\n    run_psql -tA "$@"\n}\nID=$(ask -c "SELECT 1")\nask -c "DROP TABLE t_${ID}"\n',
     }
     for why, body in bad.items():
         got = result(body)
@@ -28011,8 +28030,79 @@ def test_answers_never_become_sql_check_discriminates(tmp_path):
     # a drill runs on a stack it makes; a tree whose scripts ask nothing measures nothing
     assert "nothing measures nothing" in result(bad["a heredoc"], "polaris-x-drill.sh").message
     assert result("echo hello\n").level == "FAIL"
-    # the exemptions are two variables of one script, not the script
-    probe = 'probe="$(psql -c "SELECT pg_switch_wal()")"\npsql -c "SELECT pg_walfile_name(\'$probe\')"\n'
-    assert result(probe, "polaris-restore-check.sh").level == "OK"
-    assert result(probe).level == "FAIL"
-    assert result(probe.replace("probe", "other"), "polaris-restore-check.sh").level == "FAIL"
+
+
+def test_an_answer_named_as_harmless_is_held_to_its_lines(tmp_path):
+    """Each answer that may stand in an SQL text, in the script that holds it: accepted as the script is
+    written, and a finding again when its line changes, when a line it rests on changes, when another line
+    gives the variable an answer, and in any other script."""
+    from polaris_checks import checks
+    named = checks._ANSWERS_THAT_MAY_STAND_IN_SQL
+    folder = tmp_path / "scripts"
+    folder.mkdir()
+
+    def level(text, name):
+        for old in folder.iterdir():
+            old.unlink()
+        (folder / name).write_text(text, encoding="utf-8")
+        got = checks.check_answers_never_become_sql(tmp_path)[0]
+        return got.level, got.message
+
+    def changed(text, line):
+        out = [ln + "  # x" if ln.strip() == line else ln for ln in text.split("\n")]
+        assert out != text.split("\n"), line
+        return "\n".join(out)
+
+    assert len({entry[:3] for entry in named}) == len(named) and all(entry[4] for entry in named)
+    for rel in sorted({entry[0] for entry in named}):
+        text, name = (REPO / rel).read_text(encoding="utf-8"), pathlib.Path(rel).name
+        mine = [entry for entry in named if entry[0] == rel]
+        got = level(text, name)
+        assert got[0] == "OK" and "but for %d named" % len(mine) in got[1], (rel, got)
+        assert level(text, "polaris-other.sh")[0] == "FAIL", rel
+        for _, var, line, rests, _ in mine:
+            for one in (line, *rests):
+                got = level(changed(text, one), name)
+                assert got[0] == "FAIL" and "(%s)" % var in got[1], (rel, var, one, got)
+            got = level(text + '\n%s=$(psql -c "SELECT 1")\n' % var, name)
+            assert got[0] == "FAIL" and "(%s)" % var in got[1], (rel, var, got)
+
+
+def test_restore_queries_fix_their_path_check_discriminates(tmp_path):
+    """Built from the scripts themselves: each place that puts the path before a query, taken away."""
+    from polaris_checks import checks
+    real = {n: (REPO / "scripts" / ("polaris-%s.sh" % n)).read_text(encoding="utf-8") for n in ("env", "restore", "backup")}
+    (tmp_path / "scripts").mkdir()
+
+    def result(name=None, old=None, new=None):
+        for n, text in real.items():
+            if n == name and old is not None:
+                assert old in text, old
+                text = text.replace(old, new, 1)
+            (tmp_path / "scripts" / ("polaris-%s.sh" % n)).write_text(text, encoding="utf-8")
+        return checks.check_restore_queries_fix_their_path(tmp_path)[0]
+
+    assert result().level == "OK", result().message
+    assert checks.check_restore_queries_fix_their_path(tmp_path)[0].level == "OK"
+    path, given = '"${POLARIS_SQL_PATH} $2"', ' -c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"'
+    host = real["restore"].index(path, real["restore"].index(path) + 1)
+    first, second = (real["backup"].index(given, at) for at in (0, real["backup"].index(given) + 1))
+    for name, old, new in (
+            ("restore", path, '"$2"'),                                                      # the stack's
+            ("restore", real["restore"][host - 200:host + len(path)],
+             real["restore"][host - 200:host] + '"$2"'),                                    # the host's
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\npsql -X -c "SELECT 1"\n'),   # a query beside db_sql
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nn=$(docker compose exec -T postgres \\\n    psql -c "SELECT 1")\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nPOLARIS_SQL_PATH=""\n'),
+            ("env", "= pg_catalog, pg_temp;", "= public, pg_temp;"),
+            ("env", "= pg_catalog, pg_temp;", "= pg_catalog, public;"),
+            ("env", "POLARIS_SQL_PATH=", "POLARIS_SQL_WAY="),
+            ("backup", real["backup"][first - 60:first + len(given)], real["backup"][first - 60:first] + ' -c "${SETTINGS_QUERY}"'),
+            ("backup", real["backup"][second - 60:second + len(given)], real["backup"][second - 60:second] + ' -c "${SETTINGS_QUERY}"')):
+        got = result(name, old, new)
+        assert got.level == "FAIL", (name, new[-80:], got.message)
+    assert result().level == "OK"
+    # A line that only prints a command is no query.
+    assert result("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\necho "psql -d polaris"\n').level == "OK"
+    (tmp_path / "scripts" / "polaris-backup.sh").unlink()
+    assert checks.check_restore_queries_fix_their_path(tmp_path)[0].level == "FAIL"

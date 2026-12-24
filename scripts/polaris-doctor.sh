@@ -160,13 +160,13 @@ except urllib.error.HTTPError as e:
     r = e
 print(r.read().decode())' 2> /dev/null); then
     # The answer is the app's own text: one line for each component whatever a name or a note holds,
-    # and an answer that names no component is a failure, not silence.
+    # and an answer that names no component, or leaves one without a name, is a failure, not silence.
     ROLLUP=$(printf '%s' "${HEALTH}" | python3 -c '
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from polaris_shown import shown
 checks = json.load(sys.stdin)["checks"]
-if not checks:
+if not checks or "" in checks:
     sys.exit(1)
 for name, c in sorted(checks.items()):
     c = c if isinstance(c, dict) else {"status": c}
@@ -174,7 +174,7 @@ for name, c in sorted(checks.items()):
     print("|".join(shown(v).replace("|", "/")[:160] for v in (name, c.get("status", "?"), note)))
 ' "${SCRIPT_DIR}" 2> /dev/null) || { ROLLUP=""; bad health "the app answered, but not with a health roll-up that can be read"; }
     while IFS='|' read -r comp status note; do
-        [[ -z "${comp}" ]] && continue
+        [[ -z "${comp}" ]] && continue      # no roll-up, said above
         case "${status}" in
             healthy) ok "health:${comp}" "healthy (the app's roll-up)" ;;
             degraded) warn "health:${comp}" "degraded${note:+: ${note}}" ;;

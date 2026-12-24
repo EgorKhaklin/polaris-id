@@ -42,6 +42,12 @@
 # backup taken before they were recorded leaves the target's as they are. The privileges are decided
 # first: when both fail, the restore prints both and exits 11.
 #
+# The application is kept out while the target is replaced: CONNECT on it is taken from polaris_app and
+# PUBLIC and the application's sessions are ended, before anything changes; a session that cannot be ended
+# is EXIT_CONNECTIONS=13. CONNECT is given back as it was when the script ends, or fails, or is stopped by
+# HUP, INT or TERM. An object of the backup that pg_restore did not replace, rows it did not load, or a
+# constraint, index or trigger it did not restore is EXIT_DB_RESTORE_FAIL=7.
+#
 # Examples:
 #   ./scripts/polaris-restore.sh /var/backups/polaris-20260514T030000Z.tar.gz
 #   ./scripts/polaris-restore.sh polaris-backup.tar.gz --target=polaris_restored
@@ -67,6 +73,7 @@ EXIT_DOCKER_MISSING=9
 EXIT_SCHEMA_MISMATCH=10   # v9.23 — schema_version table vs migrations/ diverged
 EXIT_PRIVILEGE_MISMATCH=11   # the restored privileges are not the backup's, or cannot be read or made so
 EXIT_SETTINGS_MISMATCH=12    # the restored database settings are not the backup's, or cannot be read or applied
+EXIT_CONNECTIONS=13          # the application could not be kept out (nothing was restored), or its CONNECT not given back
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 POLARIS_ROOT="$(cd -- "${SCRIPT_DIR}/.." &> /dev/null && pwd)"
@@ -85,7 +92,7 @@ VERIFY_SCHEMA=0   # v9.23 — opt-in schema_version cross-check after restore
 BACKUP_FILE=""
 
 usage() {
-    sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'
     exit "${EXIT_USAGE}"
 }
 
@@ -129,31 +136,30 @@ BACKUP_FILE="$(cd "$(dirname "${BACKUP_FILE}")" && pwd)/$(basename "${BACKUP_FIL
 
 step() { echo "  [${1}] ${2}"; }
 
-run_psql() {
-    if [[ "${USE_DOCKER_STACK}" -eq 1 ]]; then
-        docker compose -f "${COMPOSE_FILE}" exec -T postgres \
-            psql -U postgres "$@"
-    else
-        psql -U "${PGUSER:-postgres}" -d "${TARGET_DB}" "$@" 2>&1 || true
-    fi
-}
-
 run_pg_restore() {
     local dump="$1"
     if [[ "${USE_DOCKER_STACK}" -eq 1 ]]; then
         docker compose -f "${COMPOSE_FILE}" exec -T postgres \
             pg_restore -U postgres -d "${TARGET_DB}" --clean --if-exists < "${dump}"
     else
-        pg_restore -U "${PGUSER:-postgres}" -d "${TARGET_DB}" --clean --if-exists "${dump}"
+        LC_ALL=C pg_restore -U "${PGUSER:-postgres}" -d "${TARGET_DB}" --clean --if-exists "${dump}"
     fi
 }
 
-# psql on one database, its status psql's own, columns tab-separated.
+# What a program said, its first N lines, each as a terminal may print it.
+said() {  # said [N] < TEXT
+    sed -n "1,${1:-5}p" | python3 "${SCRIPT_DIR}/polaris_shown.py" --lines | sed 's/^/      /'
+}
+
+# psql on one database, its status psql's own, columns tab-separated. The SQL goes in on standard input:
+# the system limits the length of a program's argument, and a setting's value has no such limit. The path
+# goes before it: the target may hold objects a role created in public, and this session has every right.
+# So every query of this script runs through here, and names a table of Polaris public.NAME.
 db_sql() {  # db_sql DB SQL
     if [[ "${USE_DOCKER_STACK}" -eq 1 ]]; then
-        docker compose -f "${COMPOSE_FILE}" exec -T postgres psql -U postgres -d "$1" -X -At -v ON_ERROR_STOP=1 -F $'\t' -c "$2"
+        docker compose -f "${COMPOSE_FILE}" exec -T postgres psql -U postgres -d "$1" -X -qAt -v ON_ERROR_STOP=1 -F $'\t' <<< "${POLARIS_SQL_PATH} $2"
     else
-        psql -U "${PGUSER:-postgres}" -d "$1" -X -At -v ON_ERROR_STOP=1 -F $'\t' -c "$2"
+        psql -U "${PGUSER:-postgres}" -d "$1" -X -qAt -v ON_ERROR_STOP=1 -F $'\t' <<< "${POLARIS_SQL_PATH} $2"
     fi
 }
 
@@ -244,16 +250,18 @@ SQL
 # What the privilege check reads in either database: the ACL as stored of every table, view, sequence
 # and routine of the public schema and of every column with grants of its own, each keyed by the
 # object it belongs to; and the public schema's and the default privileges, which are always compared.
+# Everything named is of the public schema, so its name is written without it, as in OBJECT_OIDS.
 PRIVILEGE_FACTS=$(cat <<'SQL'
-SELECT 'relation ' || c.oid::regclass::text, 'relation ' || c.oid::regclass::text, coalesce(c.relacl::text, '-')
+SELECT 'relation ' || quote_ident(c.relname), 'relation ' || quote_ident(c.relname), coalesce(c.relacl::text, '-')
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
 UNION ALL
-SELECT 'relation ' || c.oid::regclass::text, 'column ' || c.oid::regclass::text || '.' || quote_ident(a.attname), a.attacl::text
+SELECT 'relation ' || quote_ident(c.relname), 'column ' || quote_ident(c.relname) || '.' || quote_ident(a.attname), a.attacl::text
   FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
 UNION ALL
-SELECT 'routine ' || p.oid::regprocedure::text, 'routine ' || p.oid::regprocedure::text, coalesce(p.proacl::text, '-')
+SELECT 'routine ' || replace(p.oid::regprocedure::text, 'public.', ''), 'routine ' || replace(p.oid::regprocedure::text, 'public.', ''),
+       coalesce(p.proacl::text, '-')
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public'
 UNION ALL
 SELECT '*', 'schema public', coalesce(nspacl::text, '-') FROM pg_namespace WHERE nspname = 'public'
@@ -264,6 +272,122 @@ SELECT '*', 'default privileges of ' || d.defaclrole::regrole::text || ' in ' ||
  ORDER BY 2
 SQL
 )
+# The tables, views, sequences and routines of the public schema, each with its oid. pg_restore --clean
+# drops and creates again each one the dump holds: one that keeps its oid was not replaced.
+TABLE_COUNT="SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
+OBJECT_OIDS="SELECT 'relation ' || quote_ident(c.relname), c.oid FROM pg_class c
+ WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+UNION ALL SELECT 'routine ' || replace(p.oid::regprocedure::text, 'public.', ''), p.oid FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace"
+
+# The names of those the dump holds, from its table of contents, as OBJECT_OIDS and PRIVILEGE_FACTS write
+# them (it lists routines with ", " between their arguments, whose types carry their schema, public's included).
+dump_objects_of() {  # dump_objects_of < TABLE-OF-CONTENTS
+    sed -n -E 's/^[0-9]+; [0-9]+ [0-9]+ (TABLE|SEQUENCE|VIEW|MATERIALIZED VIEW|FOREIGN TABLE) public ([^ ]+) [^ ]+$/relation \2/p; s/^[0-9]+; [0-9]+ [0-9]+ (FUNCTION|PROCEDURE|AGGREGATE) public (.+) [^ ]+$/routine \2/p' \
+        | sed -E '/^routine /{s/, /,/g; s/public\.//g;}' | LC_ALL=C sort -u
+}
+
+# What stands on the tables: every constraint, index and trigger, with its definition. A partition's copies
+# of its parent's are left out: the server makes them and names them.
+TABLE_PARTS=$(cat <<'SQL'
+SELECT 'constraint ' || c.conname || ' on ' || c.conrelid::regclass::text || ': ' || pg_get_constraintdef(c.oid)
+  FROM pg_constraint c WHERE c.connamespace = 'public'::regnamespace AND c.conrelid <> 0 AND c.conparentid = 0
+UNION ALL
+SELECT 'index: ' || pg_get_indexdef(i.indexrelid) || CASE WHEN i.indisvalid THEN '' ELSE ' (not valid)' END
+  FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+ WHERE c.relnamespace = 'public'::regnamespace AND NOT c.relispartition
+UNION ALL
+SELECT 'trigger: ' || pg_get_triggerdef(t.oid) || ' (' || t.tgenabled::text || ')'
+  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+ WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgparentid = 0
+SQL
+)
+
+# Who may connect to the target: whether PUBLIC and polaris_app hold CONNECT, and polaris_app the right to
+# grant it, as three digits; then the database's whole ACL, which must read the same when the restore ends.
+CONNECT_FACTS=$(cat <<'SQL'
+SELECT concat(coalesce(bool_or(x.grantee = 0), false)::int,
+              coalesce(bool_or(x.grantee = to_regrole('polaris_app')), false)::int,
+              coalesce(bool_or(x.grantee = to_regrole('polaris_app') AND x.is_grantable), false)::int),
+       (SELECT string_agg(concat_ws(' ', a.grantor, a.grantee, a.privilege_type, a.is_grantable), ',' ORDER BY a.grantor, a.grantee, a.privilege_type)
+          FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
+         WHERE d.datname = current_database())
+  FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) x
+ WHERE d.datname = current_database() AND x.privilege_type = 'CONNECT'
+SQL
+)
+TAKE_CONNECT=$(cat <<'SQL'
+DO $take$
+BEGIN
+    EXECUTE format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', current_database());
+    IF to_regrole('polaris_app') IS NOT NULL THEN
+        EXECUTE format('REVOKE CONNECT ON DATABASE %I FROM polaris_app', current_database());
+        IF has_database_privilege('polaris_app', current_database(), 'CONNECT') THEN
+            RAISE EXCEPTION 'polaris_app may connect all the same: as a superuser, as a member of another role, or by a grant of another role';
+        END IF;
+    END IF;
+END
+$take$;
+SQL
+)
+END_SESSIONS="SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = current_database() AND usename = 'polaris_app'"
+CONNECT_WAS=""       # CONNECT_FACTS as read before CONNECT was taken; empty while there is nothing to give back
+
+connect_grants() {  # connect_grants NAME: the statements that give back what CONNECT_WAS says was held
+    case "${CONNECT_WAS}" in 1*) echo "GRANT CONNECT ON DATABASE $1 TO PUBLIC;" ;; esac
+    case "${CONNECT_WAS}" in
+        ?10*) echo "GRANT CONNECT ON DATABASE $1 TO polaris_app;" ;;
+        ?11*) echo "GRANT CONNECT ON DATABASE $1 TO polaris_app WITH GRANT OPTION;" ;;
+    esac
+}
+
+# A session of the application that uses a table keeps pg_restore from replacing it, and one that writes
+# writes into a database that is half the backup's. So before anything is replaced nobody new gets in, and
+# whoever is in is ended. Two readings in a row must find no session: one that was let in just before CONNECT
+# was taken shows a moment later. Sessions of other roles are an operator's own and stay.
+keep_the_application_out() {
+    local was left=0 ended=0 quiet=0 try facts=$'^[01][01][01]\t'
+    refuse() {
+        echo "  ✗ $1; nothing was restored" >&2
+        said < "${WORK}/connect.err" >&2
+        exit "${EXIT_CONNECTIONS}"
+    }
+    was=$(db_sql "${TARGET_DB}" "${CONNECT_FACTS}" 2>"${WORK}/connect.err") && [[ "${was}" =~ ${facts} ]] \
+        || refuse "cannot read who may connect to '${TARGET_DB}'"
+    CONNECT_WAS="${was}"
+    db_sql "${TARGET_DB}" "${TAKE_CONNECT}" > /dev/null 2>"${WORK}/connect.err" \
+        || refuse "the application cannot be kept from connecting to '${TARGET_DB}'"
+    for (( try = 0; try < 20; try++ )); do
+        left=$(db_sql "${TARGET_DB}" "${END_SESSIONS}" 2>"${WORK}/connect.err") && [[ "${left}" =~ ^[0-9]+$ ]] \
+            || refuse "the application's sessions in '${TARGET_DB}' cannot be ended"
+        if [[ "${left}" -eq 0 ]]; then quiet=$((quiet + 1)); else quiet=0; fi
+        if [[ "${left}" -gt "${ended}" ]]; then ended="${left}"; fi
+        if [[ "${quiet}" -eq 2 ]]; then break; fi
+        sleep 0.5
+    done
+    if [[ "${quiet}" -lt 2 ]]; then
+        refuse "${left} of the application's sessions in '${TARGET_DB}' could not be ended (stop the application, then run this again)"
+    fi
+    echo "  ✓ polaris_app and PUBLIC may not connect until the restore ends; sessions of the application ended: ${ended}"
+    if [[ -n "$(connect_grants x)" ]]; then
+        echo "    CONNECT is given back when this script ends. If it is killed (SIGKILL) first, as the owner of '${TARGET_DB}':"
+        connect_grants "\"${TARGET_DB}\"" | sed 's/^/      /'
+    fi
+}
+
+give_connect_back() {  # status 0 when the database's ACL is again what it was, or was never changed
+    local now
+    [[ -n "${CONNECT_WAS}" ]] || return 0
+    if now=$(db_sql "${TARGET_DB}" "BEGIN; $(connect_grants ':"DBNAME"') COMMIT; ${CONNECT_FACTS}" 2>"${WORK}/connect.err") \
+            && [[ "${now}" == "${CONNECT_WAS}" ]]; then
+        CONNECT_WAS=""
+        return 0
+    fi
+    echo "  ✗ who may connect to '${TARGET_DB}' could not be put back as it was, so the application may be locked out. As its owner:" >&2
+    connect_grants "\"${TARGET_DB}\"" | sed 's/^/      /' >&2
+    said < "${WORK}/connect.err" >&2
+    CONNECT_WAS=""
+    return 1
+}
 SCRATCH_DB=""
 SETTINGS_HELPER="${SCRIPT_DIR}/polaris_db_settings.py"
 
@@ -284,12 +408,24 @@ BANNER
 # ---------------------------------------------------------------------------
 WORK=$(mktemp -d)
 cleanup() {
+    local status=$?
+    if [[ -n "${CONNECT_WAS}" ]]; then
+        if give_connect_back; then
+            echo "  • who may connect to '${TARGET_DB}' is as it was before the restore" >&2
+        elif [[ "${status}" -eq 0 ]]; then
+            status="${EXIT_CONNECTIONS}"
+        fi
+    fi
     rm -rf "${WORK}"
     if [[ -n "${SCRATCH_DB}" ]]; then
         db_sql postgres "DROP DATABASE IF EXISTS \"${SCRATCH_DB}\"" > /dev/null 2>&1 || true
     fi
+    exit "${status}"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 step "1/6" "extracting ${BACKUP_FILE} → ${WORK}…"
 # Encrypted backups (.enc, produced when POLARIS_BACKUP_KEY_FILE was set at
@@ -401,9 +537,11 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
 
     step "3/6" "pre-flight: checking target DB state…"
     # Count tables in the public schema; >0 means non-empty.
-    table_count=$(run_psql -tA -d "${TARGET_DB}" -c \
-        "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'" 2>/dev/null | tr -dc '0-9' || echo "0")
-    table_count=${table_count:-0}
+    if ! table_count=$(db_sql "${TARGET_DB}" "${TABLE_COUNT}" 2>"${WORK}/target.err") || ! [[ "${table_count}" =~ ^[0-9]+$ ]]; then
+        echo "  ✗ cannot read what '${TARGET_DB}' holds; nothing was restored:" >&2
+        said < "${WORK}/target.err" >&2
+        exit "${EXIT_DB_RESTORE_FAIL}"
+    fi
 
     if [[ "${table_count}" != "0" ]] && [[ "${FORCE}" -eq 0 ]]; then
         echo "  ✗ target DB '${TARGET_DB}' has ${table_count} tables in public schema."
@@ -429,6 +567,9 @@ fi
 # Step 5: Restore PostgreSQL
 # ---------------------------------------------------------------------------
 if [[ "${SKIP_DB}" -eq 0 ]]; then
+    step "3.5/6" "connections: the application is kept out of '${TARGET_DB}'…"
+    keep_the_application_out
+
     step "4/6" "restoring PostgreSQL → '${TARGET_DB}'…"
     # pg_restore returns non-zero for BENIGN reasons, not just real failures:
     # the --clean --if-exists DROPs of objects that do not exist yet, and
@@ -438,7 +579,8 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
     # DATA still lands. Treating that exit code as failure made a SUCCESSFUL
     # restore report "✗ pg_restore failed — DB state may be partial" and abort —
     # exactly the false alarm a DR tool must not raise. So we capture the code
-    # but judge success by VERIFYING THE OUTCOME: the core schema must be present.
+    # but judge success by VERIFYING THE OUTCOME: the core schema must be present, every object of
+    # the dump must be a new one, with its rows loaded, and (4.5) what stands on the tables the dump's.
     clear_err=""
     if ! clear_err=$(db_sql "${TARGET_DB}" "${CLEAR_DEFAULT_PRIVILEGES}" 2>&1); then
         echo "  ✗ cannot set aside ${TARGET_DB}'s default privileges, so the restore would not keep the backup's; nothing was restored:" >&2
@@ -446,24 +588,47 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
         exit "${EXIT_PRIVILEGE_MISMATCH}"
     fi
     printf '%s\n' "${clear_err}" | sed -n 's/^NOTICE:  \(cleared the default privileges .*\)$/  • \1/p'
+    if ! objects_before=$(db_sql "${TARGET_DB}" "${OBJECT_OIDS}" 2>"${WORK}/objects.err"); then
+        echo "  ✗ cannot read what '${TARGET_DB}' holds; nothing was restored:" >&2
+        said < "${WORK}/objects.err" >&2
+        exit "${EXIT_DB_RESTORE_FAIL}"
+    fi
     pg_restore_rc=0
-    run_pg_restore "${EXTRACTED}/polaris.dump" || pg_restore_rc=$?
+    run_pg_restore "${EXTRACTED}/polaris.dump" 2>"${WORK}/pg_restore.err" || pg_restore_rc=$?
+    # Its errors can quote a row of the backup, line breaks included: each line is shown, and marked as not ours.
+    python3 "${SCRIPT_DIR}/polaris_shown.py" --lines < "${WORK}/pg_restore.err" | sed 's/^/    | /' >&2
 
-    restored_tables=$(run_psql -tA -d "${TARGET_DB}" -c \
-        "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'" 2>/dev/null | tr -dc '0-9' || echo "0")
-    core_present=$(run_psql -tA -d "${TARGET_DB}" -c \
-        "SELECT to_regclass('public.identitytoken') IS NOT NULL" 2>/dev/null | tr -d '[:space:]')
+    restored_tables=$(db_sql "${TARGET_DB}" "${TABLE_COUNT}" 2>/dev/null) || restored_tables="an unknown number of"
+    core_present=$(db_sql "${TARGET_DB}" "SELECT to_regclass('public.identitytoken') IS NOT NULL" 2>/dev/null) || core_present=""
     if [[ "${core_present}" != "t" ]]; then
         echo "  ✗ restore FAILED — core table 'identitytoken' is absent after pg_restore" >&2
         echo "    (pg_restore exit=${pg_restore_rc}, ${restored_tables} tables in public schema)" >&2
         exit "${EXIT_DB_RESTORE_FAIL}"
     fi
+    # What the dump holds and pg_restore did not replace (the same oid before and after) or did not load. When
+    # the dump's contents cannot be listed, every object that was not replaced counts as one of them.
+    if ! objects_after=$(db_sql "${TARGET_DB}" "${OBJECT_OIDS}" 2>"${WORK}/objects.err"); then
+        echo "  ✗ cannot read what '${TARGET_DB}' holds after pg_restore, so the restore is unverified:" >&2
+        said < "${WORK}/objects.err" >&2
+        exit "${EXIT_DB_RESTORE_FAIL}"
+    fi
+    not_restored=$(LC_ALL=C comm -12 <(printf '%s\n' "${objects_before}" | LC_ALL=C sort) \
+                       <(printf '%s\n' "${objects_after}" | LC_ALL=C sort) | cut -f1 | LC_ALL=C sort -u | sed '/^$/d')
+    if [[ -n "${not_restored}" ]] && dump_toc=$(dump_contents "${EXTRACTED}/polaris.dump" 2>/dev/null); then
+        not_restored=$(LC_ALL=C comm -12 <(printf '%s\n' "${not_restored}") <(printf '%s\n' "${dump_toc}" | dump_objects_of))
+    fi
+    not_loaded=$(sed -n 's/^pg_restore: error: COPY failed for table "\([^"]*\)".*/the rows of \1/p' "${WORK}/pg_restore.err")
+    not_restored=$(printf '%s\n' "${not_restored}" "${not_loaded}" | sed '/^$/d')
+    if [[ -n "${not_restored}" ]]; then
+        echo "  ✗ restore FAILED: '${TARGET_DB}' is not the backup. pg_restore (exit ${pg_restore_rc}) did not replace or load:" >&2
+        printf '%s\n' "${not_restored}" | said 20 >&2
+        echo "    ($(printf '%s\n' "${not_restored}" | grep -c .) in all; its errors above say why.) End what uses them, then run the restore again." >&2
+        exit "${EXIT_DB_RESTORE_FAIL}"
+    fi
+    echo "  ✓ pg_restore replaced and loaded every table, view, sequence and routine of the backup (${restored_tables} tables in public schema)"
     if [[ "${pg_restore_rc}" -ne 0 ]]; then
-        echo "  ✓ restore complete (${restored_tables} tables; core schema verified present)."
-        echo "    Note: pg_restore exited ${pg_restore_rc} on benign warnings (ignored DROPs or a"
-        echo "    newer-dump SET directive). The data restored; no action needed."
-    else
-        echo "  ✓ pg_restore complete (${restored_tables} tables in public schema)"
+        echo "    Note: pg_restore exited ${pg_restore_rc} on the errors above. None of them kept an object of the backup"
+        echo "    from being replaced or its rows from being loaded."
     fi
 
     # The backup's database settings. pg_restore applies them only with --create, so until 2026-10-10
@@ -497,14 +662,11 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
             fi
             if ! settings_err=$(db_sql "${TARGET_DB}" "${settings_sql}" 2>&1); then
                 echo "  ✗ the backup's database settings could not be applied to '${TARGET_DB}', which keeps its own:" >&2
-                printf '%s\n' "${settings_err}" | sed -n '1,5p' | sed 's/^/      /' >&2
+                printf '%s\n' "${settings_err}" | said >&2
                 return 1
             fi
-            if [[ "${settings_err}" == *WARNING:* ]]; then
-                echo "  ✗ settings of a role that were left out:" >&2
-                printf '%s\n' "${settings_err}" | sed -n 's/^WARNING:  *//p' \
-                    | while IFS= read -r left_out; do printf '      %s\n' "$(polaris_shown "${left_out}")"; done >&2
-            fi
+            # What was left out is named by the comparison below, never by the server's text, which can
+            # quote a role's value.
             if ! restored_settings=$(db_sql "${TARGET_DB}" "${settings_query}" 2>"${WORK}/settings.err"); then
                 echo "  ✗ cannot read '${TARGET_DB}'s database settings, so the restore is unverified:" >&2
                 sed -n '1,5p' "${WORK}/settings.err" | sed 's/^/      /' >&2
@@ -528,12 +690,13 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
     # this restore's, but the public schema's and the default privileges are compared both ways. A
     # check that cannot run is an unverified restore, never a passed one.
     step "4.5/6" "privileges: the restored database's against the backup's…"
-    privileges_fail() {   # exit 11; when the database settings failed too, say so: 11 is reported first
+    stop_with() {   # exit CODE; when the database settings failed too, say so: CODE is reported first
         if [[ "${settings_failed}" -eq 1 ]]; then
-            echo "    the backup's database settings did not restore either (above); exit 11 is reported first" >&2
+            echo "    the backup's database settings did not restore either (above); exit $1 is reported first" >&2
         fi
-        exit "${EXIT_PRIVILEGE_MISMATCH}"
+        exit "$1"
     }
+    privileges_fail() { stop_with "${EXIT_PRIVILEGE_MISMATCH}"; }
     # A scratch database a killed run left behind (only SIGKILL skips the trap). A run beside this one
     # keeps its own: its DROP fails while that run is connected, and at worst that run exits 11.
     for stale in $(db_sql postgres "SELECT datname FROM pg_database WHERE datname LIKE 'polaris\\_restore\\_privileges\\_%'" 2>/dev/null); do
@@ -547,6 +710,19 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
         privileges_fail
     fi
     scratch_schema_restore "${SCRATCH_DB}" "${EXTRACTED}/polaris.dump" > /dev/null 2>&1 || true   # benign errors, as above
+    # The scratch database holds the dump's schema, so it also says what must stand on the tables.
+    if ! want_parts=$(db_sql "${SCRATCH_DB}" "${TABLE_PARTS}" 2>"${WORK}/parts.err") || [[ -z "${want_parts}" ]] \
+            || ! restored_parts=$(db_sql "${TARGET_DB}" "${TABLE_PARTS}" 2>>"${WORK}/parts.err"); then
+        echo "  ✗ cannot read the constraints, indexes and triggers of the backup or of '${TARGET_DB}', so the restore is unverified:" >&2
+        said < "${WORK}/parts.err" >&2
+        stop_with "${EXIT_DB_RESTORE_FAIL}"
+    fi
+    missing_parts=$(LC_ALL=C comm -23 <(printf '%s\n' "${want_parts}" | LC_ALL=C sort) <(printf '%s\n' "${restored_parts}" | LC_ALL=C sort))
+    if [[ -n "${missing_parts}" ]]; then
+        echo "  ✗ restore FAILED: '${TARGET_DB}' lacks constraints, indexes or triggers of the backup ($(printf '%s\n' "${missing_parts}" | grep -c .)):" >&2
+        printf '%s\n' "${missing_parts}" | said 20 >&2
+        stop_with "${EXIT_DB_RESTORE_FAIL}"
+    fi
     if ! want_privileges=$(db_sql "${SCRATCH_DB}" "${PRIVILEGE_FACTS}" 2>"${WORK}/privileges.err"); then
         echo "  ✗ cannot read the backup's privileges from a scratch database, so the restore is unverified:" >&2
         sed -n '1,5p' "${WORK}/privileges.err" | sed 's/^/      /' >&2
@@ -554,16 +730,13 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
     fi
     # The reference must hold every table, sequence, view and routine the dump holds: an object that did
     # not restore into the scratch database would go uncompared, and the check would pass where it could
-    # not read. The dump's own table of contents names them (its routines with schema-qualified argument
-    # types and ", " between them, as regprocedure writes neither).
+    # not read. The dump's own table of contents names them.
     if ! dump_toc=$(dump_contents "${EXTRACTED}/polaris.dump" 2>"${WORK}/privileges.err"); then
         echo "  ✗ cannot list the backup's contents, so the restore is unverified:" >&2
         sed -n '1,5p' "${WORK}/privileges.err" | sed 's/^/      /' >&2
         privileges_fail
     fi
-    dump_objects=$(printf '%s\n' "${dump_toc}" \
-        | sed -n -E 's/^[0-9]+; [0-9]+ [0-9]+ (TABLE|SEQUENCE|VIEW|MATERIALIZED VIEW|FOREIGN TABLE) public ([^ ]+) [^ ]+$/relation \2/p; s/^[0-9]+; [0-9]+ [0-9]+ (FUNCTION|PROCEDURE|AGGREGATE) public (.+) [^ ]+$/routine \2/p' \
-        | sed -E '/^routine /{s/, /,/g; s/public\.//g;}' | LC_ALL=C sort -u) || dump_objects=""
+    dump_objects=$(printf '%s\n' "${dump_toc}" | dump_objects_of) || dump_objects=""
     listed=$(grep -c -E '^[0-9]+; [0-9]+ [0-9]+ (TABLE|SEQUENCE|VIEW|MATERIALIZED VIEW|FOREIGN TABLE|FUNCTION|PROCEDURE|AGGREGATE) public ' \
                  <<< "${dump_toc}" || true)
     if ! grep -qx 'relation identitytoken' <<< "${dump_objects}" \
@@ -632,17 +805,11 @@ if [[ "${VERIFY_SCHEMA}" -eq 1 && "${SKIP_DB}" -eq 0 ]]; then
         # revert is a new row. A read that fails is a failed check, never an empty list. Until
         # 2026-10-10 this selected a column the table does not have and discarded the error, so
         # every good restore exited 10 with every migration reported missing.
-        applied_sql="SELECT name FROM (SELECT DISTINCT ON (name) name, event_type FROM schema_version"
+        applied_sql="SELECT name FROM (SELECT DISTINCT ON (name) name, event_type FROM public.schema_version"
         applied_sql+=" ORDER BY name, occurred_at DESC, event_id DESC) latest"
         applied_sql+=" WHERE event_type = 'applied' ORDER BY name"
         sv_err=$(mktemp)
-        if [[ "${USE_DOCKER_STACK}" -eq 1 ]]; then
-            sv_read() { docker compose -f "${COMPOSE_FILE}" exec -T postgres \
-                psql -U postgres -d "${TARGET_DB}" -X -At -v ON_ERROR_STOP=1 -c "${applied_sql}"; }
-        else
-            sv_read() { psql -U "${PGUSER:-postgres}" -d "${TARGET_DB}" -X -At -v ON_ERROR_STOP=1 -c "${applied_sql}"; }
-        fi
-        if ! actual_raw=$(sv_read 2>"${sv_err}"); then
+        if ! actual_raw=$(db_sql "${TARGET_DB}" "${applied_sql}" 2>"${sv_err}"); then
             echo "  ✗ cannot read schema_version in ${TARGET_DB}, so the restore is unverified:"
             sed 's/^/      /' "${sv_err}" | sed -n 1,5p
             rm -f "${sv_err}"
@@ -674,6 +841,11 @@ fi
 # ---------------------------------------------------------------------------
 # Step 7: Final summary
 # ---------------------------------------------------------------------------
+if [[ "${SKIP_DB}" -eq 0 ]]; then
+    step "5/6" "connections: who may connect to '${TARGET_DB}', as before the restore…"
+    give_connect_back || exit "${EXIT_CONNECTIONS}"
+    echo "  ✓ as it was"
+fi
 step "6/6" "restore complete."
 cat <<DONE
 

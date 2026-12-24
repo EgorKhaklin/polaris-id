@@ -210,12 +210,12 @@ if [[ -s "${STAGE}/polaris.dump" ]]; then
     SETTINGS_QUERY=$(python3 "${SCRIPT_DIR}/polaris_db_settings.py" query)
     if grep -qx postgres <<<"$RUNNING_SERVICES"; then
         read_settings() {
-            docker compose -f "${COMPOSE_FILE}" exec -T postgres psql -X -At -v ON_ERROR_STOP=1 -U postgres -d polaris -c "${SETTINGS_QUERY}"
+            docker compose -f "${COMPOSE_FILE}" exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d polaris -c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"
         }
     else
         read_settings() {
-            psql -X -At -v ON_ERROR_STOP=1 -h "${POLARIS_DB_HOST:-localhost}" -U "${POLARIS_DB_USER:-postgres}" \
-                -d "${POLARIS_DB_NAME:-polaris}" -c "${SETTINGS_QUERY}"
+            psql -X -qAt -v ON_ERROR_STOP=1 -h "${POLARIS_DB_HOST:-localhost}" -U "${POLARIS_DB_USER:-postgres}" \
+                -d "${POLARIS_DB_NAME:-polaris}" -c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"
         }
     fi
     if ! settings_raw=$(read_settings 2>"${WORK}/settings.err") \

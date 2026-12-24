@@ -125,7 +125,8 @@ class DoctorTests(unittest.TestCase):
             self.assertNotIn(mark, r.stdout + r.stderr)
 
     def test_an_answer_that_cannot_be_read_is_a_failure(self):
-        for answer in ("not json", "[]", '{"checks": {}}', '{"checks": "healthy"}', '{"status": "healthy"}', ""):
+        for answer in ("not json", "[]", '{"checks": {}}', '{"checks": "healthy"}', '{"status": "healthy"}', "",
+                       '{"checks": {"": {"status": "unhealthy"}, "database": {"status": "healthy"}}}'):
             with self.subTest(answer):
                 self.assertEqual(self.health_lines(answer),
                                  ["  FAIL  health             the app answered, but not with a health roll-up that can be read"])

@@ -599,7 +599,9 @@ Retention policy:
 `polaris-backup.sh`. It verifies every component's SHA-256 hash against the
 in-band `MANIFEST.json`, then restores PostgreSQL. It fails closed without the
 backup key and refuses to clobber a non-empty target database without
-`--force`.
+`--force`. While it runs it keeps the application out of the target: it takes
+CONNECT from `polaris_app` and PUBLIC and ends the application's sessions before
+it replaces anything, and it gives CONNECT back as it was when it ends.
 
 ```bash
 # Standard path: restore into a fresh database
@@ -634,12 +636,13 @@ Exit codes (greppable for incident response):
 | 4 | MANIFEST.json missing inside archive |
 | 5 | Manifest hash verification failed |
 | 6 | Target DB not empty; `--force` required |
-| 7 | `pg_restore` failed (state may be partial) |
+| 7 | The target is not the backup (state may be partial): `pg_restore` failed, did not replace a table, view, sequence or routine of the backup, did not load a table's rows, or did not restore a constraint, index or trigger. Or the target could not be read, and nothing was restored |
 | 8 | Filesystem audit-of-record restore failed |
 | 9 | `docker` not available (when `--target=docker-stack`) |
 | 10 | `schema_version` diverges from `migrations/`, or cannot be read (`--verify-schema-version`) |
 | 11 | The restored privileges are not the backup's, or cannot be checked: every table, column, routine and sequence the dump holds, the public schema and the default privileges must carry the ACLs the same dump gives a new database. Also refused before anything is restored: a target with database-wide default privileges, other than those `polaris_app` set for the objects it creates itself, which are put back to PostgreSQL's built-in default and printed |
 | 12 | The restored database settings are not the backup's (`database-settings.json`), or cannot be read or applied, or the backup records none (every Polaris database carries `09_grants.sql`'s). The target's own settings are replaced by the backup's and read back. A setting a role carries in the database that cannot be set again is left out and named, and the database's own are restored all the same; `polaris-backup.sh` names such a setting when the backup is made. A backup taken before 2026-10-10 records none and leaves the target's as they are. Decided after 11: when the privileges fail too, the restore prints both failures and exits 11 |
+| 13 | The application could not be kept out of the target, so nothing was restored; or the restore is done and CONNECT could not be given back (the statements that give it back are printed) |
 
 After restore:
 

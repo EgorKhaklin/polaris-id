@@ -32776,17 +32776,59 @@ def check_negative_vectors_readme_counts(root: pathlib.Path) -> list[Finding]:
 # What an operator's script asks of the stack comes back as text the application may have written: an
 # answer of the app's container, or a column the application's role may write. Written into an SQL text,
 # it is SQL, run with the rights of the script. psql quotes a value itself when it is given as a variable.
-# The WAL position and segment name polaris-restore-check.sh asks for are the server's own words.
-_SERVERS_OWN_WORDS = {("scripts/polaris-restore-check.sh", "probe"), ("scripts/polaris-restore-check.sh", "target")}
-_ASKS_THE_STACK = r"(?<![\w-])(?:psql|exec[ \t]+(?:-\w+[ \t]+)*(?:app|postgres)%s)(?![\w-])"
+#
+# The answers that do stand in one: the script, the variable, the line that expands it, the lines that make
+# it harmless, and why. Each line is held as it is written, and the variable is given an answer on those lines
+# and nowhere else: a change to one of them, or another line that gives it one, is judged again.
+_RESTORE_CHECK_PROBE = """probe="$(live "SELECT pg_switch_wal()")\""""
+_RESTORE_CHECK_TARGET = """target="$(live "SELECT pg_walfile_name('$probe'::pg_lsn - 1)")\""""
+_RESTORE_CHECK_ROWS = """FROM $tbl t WHERE $col >= '$LO'::timestamptz AND $col <= '$HI'::timestamptz\""""
+_RESTORE_CHECK_TABLES = (
+    """tables="$(live "SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname) || '|' || coalesce(quote_ident(d.attname), '')""",
+    """while IFS='|' read -r tbl col; do""", """done <<< "$tables\"""")
+_MIGRATE_NAMES = ("SELECT name FROM schema_version sv1", """done <<< "${applied_csv}\"""", """local name="${pending[$i]}\"""",
+                  """local name="$1\"""")
+_ANSWERS_THAT_MAY_STAND_IN_SQL = (
+    ("scripts/polaris-restore-check.sh", "probe", _RESTORE_CHECK_TARGET, (_RESTORE_CHECK_PROBE,),
+     "a WAL position, the server's own word"),
+    ("scripts/polaris-restore-check.sh", "target",
+     """until [[ "$(live "SELECT coalesce(last_archived_wal, '') COLLATE \\"C\\" >= '$target' COLLATE \\"C\\" FROM pg_stat_archiver")" == t ]]; do""",
+     (_RESTORE_CHECK_TARGET,), "a WAL segment's name, the server's own word"),
+    ("scripts/polaris-restore-check.sh", "tbl", _RESTORE_CHECK_ROWS, _RESTORE_CHECK_TABLES,
+     "a table's name from the catalogue, quoted by quote_ident in the query that asks for it"),
+    ("scripts/polaris-restore-check.sh", "col", _RESTORE_CHECK_ROWS, _RESTORE_CHECK_TABLES,
+     "a column's name from the catalogue, quoted by quote_ident in the query that asks for it"),
+    ("scripts/polaris-restore.sh", "stale", """db_sql postgres "DROP DATABASE IF EXISTS \\"${stale}\\"" > /dev/null 2>&1 || true""",
+     ("""for stale in $(db_sql postgres "SELECT datname FROM pg_database WHERE datname LIKE 'polaris\\\\_restore\\\\_privileges\\\\_%'" 2>/dev/null); do""",),
+     "a database's name, and the application's role cannot create or name a database"),
+    ("scripts/polaris-set-webauthn-deadline.sh", "SAFE_NAME",
+     """REMAINING_Q="SELECT EXTRACT(EPOCH FROM (webauthn_required_after - NOW())) / 86400 FROM AppUser WHERE username = '${SAFE_NAME}'\"""",
+     ("""SAFE_NAME=$(sqlq "${u_name}")""", "sqlq() {", """local s="$1\"""", """local q="'\"""", """echo "${s//${q}/${q}${q}}\""""),
+     "a user's name between single quotes, each quote in it doubled by sqlq"),
+    ("scripts/polaris-deploy.sh", "repo",
+     """pg_sql -c "INSERT INTO BackupEvent (kind, location, detail) VALUES ('pgbackrest', 'pgBackRest repo${repo}, stanza polaris', """
+     """'full, the first, by polaris-deploy.sh')" > /dev/null \\""",
+     ("""| sed -nE 's/^repo([0-9]+)-(path|type)=.*/\\1/p' | sort -un)" || pgbr_repos=\"\"""", "pgbr_repos=1", "for repo in ${pgbr_repos}; do"),
+     "a repository's number: sed lets nothing but digits through"),
+    ("scripts/polaris-migrate.sh", "name", "WHERE name = '${name}'", _MIGRATE_NAMES,
+     "a migration's name: the application's role cannot write schema_version, whose CHECK holds a name to letters, digits, - and _"),
+    ("scripts/polaris-migrate.sh", "name", "WHERE name = '${name}' AND event_type = 'applied'", _MIGRATE_NAMES,
+     "a migration's name, as in the line above"),
+)
+_ASKS_THE_STACK = r"(?:(?<![\w-])|(?<=:-))(?:psql|exec[ \t]+(?:-\w+[ \t]+)*(?:app|postgres)%s)(?![\w-])"
 _SQL_STATEMENT = re.compile(
     r"\bSELECT\s|\bINSERT\s+INTO\s|\bUPDATE\s+\S+\s+SET\s|\bDELETE\s+FROM\s|\bCALL\s+\w+\(|\bCOPY\s*\(|"
-    r"\b(?:CREATE|ALTER|DROP|TRUNCATE)\s+(?:TABLE|ROLE|USER|DATABASE|SCHEMA|FUNCTION|TRIGGER|VIEW|INDEX)\s")
-_SHELL_ASSIGNS_AN_ANSWER = re.compile(r"(?:(?<=[\s;(!&|])|^)([A-Za-z_]\w*)=\"?\$\(", re.M)
-_SHELL_READS_INTO = re.compile(r"\bread\b(?:[ \t]+-[a-z]+(?:[ \t]+'')?)*((?:[ \t]+[A-Za-z_]\w*)+)")
-_SHELL_READS_FROM = r"[ \t]*(?:<[ \t]*<\(|<<<[ \t]*\"?\$\()"
-_SHELL_COPIES = re.compile(r"^[ \t]*([A-Za-z_]\w*)=\"?\$\{?([A-Za-z_]\w*)\}?\"?[ \t]*$", re.M)
-_SHELL_EXPANDS = re.compile(r"(?<!\\)\$(?:\{!?([A-Za-z_]\w*)[^}]*\}|([A-Za-z_]\w*))")
+    r"\b(?:CREATE|ALTER|DROP|TRUNCATE)\s+(?:TABLE|ROLE|USER|DATABASE|SCHEMA|FUNCTION|TRIGGER|VIEW|INDEX)\s|"
+    # The same in lower case, where the words are also English: only with what follows them in SQL.
+    r"\bselect\s[^;]*?\sfrom\s|\bselect\s+[\w.]+\(|\binsert\s+into\s|\bupdate\s+\S+\s+set\s|\bdelete\s+from\s|\bcall\s+\w+\(|"
+    r"\b(?:create|alter|drop|truncate)\s+(?:table|role|user|database|schema|function|trigger|view|index)\s")
+_SHELL_ASSIGNS = re.compile(r"(?:(?<=[\s;(!&|{])|^)([A-Za-z_]\w*)(?:\[[^\]\n]*\])?\+?=", re.M)
+_SHELL_READS_INTO = re.compile(r"\b(?:read|mapfile|readarray)\b(?:[ \t]+-\w+(?:[ \t]+(?:\$?'[^'\n]*'|\"[^\"\n]*\"|\d+))?)*((?:[ \t]+[A-Za-z_]\w*)+)")
+_SHELL_REDIRECTS_FROM = re.compile(r"[ \t]*(?:<[ \t]*(?=<\()|<<<[ \t]*)")
+_SHELL_LOOPS = re.compile(r"(?:^|[;&|({]|\b(?:do|then|else)\b)[ \t]*(?:(while|until|for)|(done))\b", re.M)
+_SHELL_FOR_EACH = re.compile(r"\bfor[ \t]+([A-Za-z_]\w*)[ \t]+in[ \t]+")
+_SHELL_FUNCTIONS = re.compile(r"^([ \t]*)([A-Za-z_]\w*)[ \t]*\(\)[ \t]*[{(]", re.M)
+_SHELL_EXPANDS = re.compile(r"(?<!\\)\$(?:\{!?([A-Za-z_]\w*|[0-9@*])[^}]*\}|([A-Za-z_]\w*|[0-9@*]))")
 
 
 def _shell_quoted_texts(text: str) -> list[tuple[int, str]]:
@@ -32803,46 +32845,129 @@ def _shell_quoted_texts(text: str) -> list[tuple[int, str]]:
         if c == '"' and stack and stack[-1] is not None:
             at, chars = stack.pop()
             texts.append((at, "".join(chars)))
-        elif c == '"':
-            stack.append([i + 1, []])
-        elif c == "(":
-            stack.append(None)
+        elif c == "(" or c == '"':
+            stack.append(None if c == "(" else [i + 1, []])
         elif c == ")" and stack and stack[-1] is None:
             stack.pop()
-        elif stack and stack[-1] is not None:
-            stack[-1][1].append(code[i])
+        for n, string in enumerate(stack):      # every open string keeps its length, so an offset in it holds
+            if string is not None and i >= string[0]:
+                own = n == len(stack) - 1 and c not in '"()'
+                string[1].append(code[i] if own or code[i] == "\n" else " ")
     return texts
 
 
-def _shell_answers_in_sql(text: str) -> list[tuple[int, str]]:
-    """(line, variable) for each SQL text of the script `text` that expands a variable holding what
-    psql, or a command run in the app's or the database's container, answered."""
-    mask, code = _shell_code_mask(text), _shell_code_mask(text, keep_literals=True)
+def _shell_answers_in_sql(text: str) -> list[tuple[int, str, tuple[int, ...]]]:
+    """(line, variable, the lines that give it an answer) for each SQL text of the script `text` that expands
+    a variable holding what psql, or a command run in the app's or the database's container, answered."""
+    code = _shell_code_mask(text, keep_literals=True)
+    # Offsets are those of `text` everywhere. An escaped character, a line's continuation too, is blank.
+    mask = re.sub(r"\\(?s:.)", "  ", _shell_code_mask(text))
 
-    def command(at: int) -> str:
-        """The code from the `(` at `at` to the `)` that closes it."""
-        depth = 0
+    def end_of(at: int, stops: str = " \t\n;&|<>)") -> int:
+        """Where the shell word at `at` ends (or, with other `stops`, the words): its quoted parts and
+        its parentheses are read whole."""
+        inside: list[str] = []
         for i in range(at, len(mask)):
-            depth += {"(": 1, ")": -1}.get(mask[i], 0)
-            if depth == 0:
-                return code[at:i]
-        return code[at:]
+            if inside and mask[i] == inside[-1]:
+                inside.pop()
+            elif mask[i] in "\"'`(":
+                inside.append(")" if mask[i] == "(" else mask[i])
+            elif not inside and mask[i] in stops:
+                return i
+        return len(mask)
 
-    # A function of the script that asks is a way of asking: run_psql and its like.
-    askers = [f for f in re.findall(r"^([A-Za-z_]\w*)[ \t]*\(\)[ \t]*\{", mask, re.M)
-              if re.search(_ASKS_THE_STACK % "", _sh_function_body(code, f))]
-    asks = re.compile(_ASKS_THE_STACK % "".join("|" + f for f in askers))
-    answers = {m.group(1) for m in _SHELL_ASSIGNS_AN_ANSWER.finditer(mask) if asks.search(command(m.end() - 1))}
-    for m in _SHELL_READS_INTO.finditer(mask):      # read A B < <(...), and while read A B; do ... done < <(...)
-        source = re.compile(_SHELL_READS_FROM).match(mask, m.end()) or \
-            re.compile(r"^[ \t]*done" + _SHELL_READS_FROM, re.M).search(mask, m.end())
-        if source and asks.search(command(source.end() - 1)):
-            answers.update(m.group(1).split())
-    copies = _SHELL_COPIES.findall(code)
-    while new := {to for to, of in copies if of in answers} - answers:
+    functions = {}                  # a function's name: where its body begins and ends
+    for m in _SHELL_FUNCTIONS.finditer(mask):
+        line = mask.find("\n", m.end())
+        closed = re.compile(r"^%s[})]" % m.group(1), re.M).search(mask, m.end())
+        functions[m.group(2)] = (m.end(), line if mask[m.end():line].rstrip().endswith(("}", ")"))
+                                 else closed.start() if closed else len(mask))
+
+    # What asks: psql, a variable that names it, and a function of the script that does either.
+    ways = "".join(r"|\$\{?%s" % m.group(1) for m in _SHELL_ASSIGNS.finditer(mask)
+                   if re.match(r"[\"'(]*(?:\$\{\w+:-)?psql\b", code[m.end():end_of(m.end())]))
+    asks = re.compile(_ASKS_THE_STACK % ways)
+    while (more := re.compile(_ASKS_THE_STACK % (ways + "".join(
+            "|" + f for f, (a, b) in functions.items() if asks.search(code[a:b]))))) != asks:
+        asks = more
+
+    def expands(at: int, body: str) -> list[tuple[int, str]]:
+        """(offset, variable) for each expansion in `body`, which stands at `at`. $1 is the function's own."""
+        found = []
+        for m in _SHELL_EXPANDS.finditer(body):
+            var, here = m.group(1) or m.group(2), at + m.start()
+            if not var[0].isalpha() and var[0] != "_":
+                var = next((f for f, (a, b) in functions.items() if a <= here < b), "") + ":" + var
+            found.append((here, var))
+        return found
+
+    gets: list[tuple[list[str], int, int, bool]] = []       # variables, and the code their value comes from
+
+    def pipe_into(at: int, names: list[str]) -> None:
+        """`names` are read from the pipe, if one ends at `at`."""
+        end = len(mask[:at].rstrip())
+        if mask[end - 1:end] != "|" or mask[end - 2:end] == "||":
+            return
+        start = end
+        while start:
+            start = mask.rfind("\n", 0, start - 1) + 1 if start > 1 else 0
+            line, before = mask[start:end], mask[:start].rstrip()
+            if line.count('"') % 2 == 0 and line.count(")") <= line.count("(") and before[-1:] != "|":
+                break
+        gets.append((names, start, end, True))
+
+    def redirect_into(at: int, names: list[str]) -> bool:
+        """`names` are read from the < <(...) or <<< at `at`, if one stands there."""
+        m = _SHELL_REDIRECTS_FROM.match(mask, at)
+        if m:
+            command = mask[m.end():m.end() + 1] == "<"
+            gets.append((names, m.end(), end_of(m.end() + command), False))
+        return bool(m)
+
+    for m in _SHELL_ASSIGNS.finditer(mask):
+        gets.append(([m.group(1)], m.end(), end_of(m.end()), False))
+    for m in _SHELL_FOR_EACH.finditer(mask):
+        gets.append(([m.group(1)], m.end(), end_of(m.end(), "\n;"), False))
+    loops, opened = [], []
+    for m in _SHELL_LOOPS.finditer(mask):
+        if m.group(1):
+            opened.append(m.start(1))
+        elif opened:
+            loops.append((opened.pop(), m.end()))
+    for m in _SHELL_READS_INTO.finditer(mask):
+        names = m.group(1).split()
+        if not redirect_into(m.end(), names):
+            pipe_into(m.start(), names)
+            for start, end in loops:
+                if start <= m.start() < end:
+                    redirect_into(end, names)
+                    pipe_into(start, names)
+    for f in functions:
+        for m in re.finditer(r"(?<![\w$./-])%s(?=[ \t])(?![ \t]*\()" % f, mask):
+            at, n = m.end(), 0
+            while (at := at + len(mask[at:]) - len(mask[at:].lstrip(" \t"))) < len(mask) and mask[at] not in "\n;&|<>)":
+                n, end = n + 1, end_of(at)
+                gets.append((["%s:%d" % (f, n), f + ":@", f + ":*"], at, end, False))
+                at = end
+
+    def asked(a: int, b: int, whole: bool) -> bool:
+        """Whether what is run in that code asks: the code itself, or a $(...), <(...) or `...` in it."""
+        return bool(whole and asks.search(code[a:b])
+                    or any(asks.search(code[m.end():end_of(m.end() - 1)]) for m in re.compile(r"[$<]\(").finditer(mask, a, b))
+                    or any(asks.search(ticks) for ticks in re.findall(r"`([^`]*)`", code[a:b])))
+
+    made_of = [(names, a, {var for _, var in expands(a, code[a:b])} | ({""} if asked(a, b, whole) else set()))
+               for names, a, b, whole in gets]
+    answers = {""}                  # the empty name stands for the stack itself
+    while new := {n for names, _, of in made_of if of & answers for n in names} - answers:
         answers |= new
-    return sorted({(text.count("\n", 0, at) + 1, a or b) for at, body in _shell_quoted_texts(text)
-                   if _SQL_STATEMENT.search(body) for a, b in _SHELL_EXPANDS.findall(body) if (a or b) in answers})
+
+    def line(at: int) -> int:
+        return text.count("\n", 0, at) + 1
+    return sorted({(line(here), var.split(":")[-1],
+                    tuple(sorted({line(a) for names, a, of in made_of if var in names and of & answers})))
+                   for at, body in _shell_quoted_texts(text) if _SQL_STATEMENT.search(body)
+                   for here, var in expands(at, body) if var in answers})
 
 
 def check_answers_never_become_sql(root: pathlib.Path) -> list[Finding]:
@@ -32852,25 +32977,39 @@ def check_answers_never_become_sql(root: pathlib.Path) -> list[Finding]:
     container, or from a column the application's role may write, is the application's text; expanded by
     the shell inside an SQL text, it is run with the script's rights. In every shell script under
     scripts/, polaris_web/ and deploy/ but the drills, which run on stacks they make themselves, a
-    variable assigned from psql, from a command run in the app's or the database's container, or from a
-    function of the script that does either, and a plain copy of one, may not be expanded in a
-    double-quoted string or an unquoted heredoc that holds an SQL statement. The value travels as a psql
-    variable (-v name=... and :'name'), which psql quotes.
+    variable that holds an answer may not be expanded in a double-quoted string or an unquoted heredoc
+    that holds an SQL statement. The value travels as a psql variable (-v name=... and :'name'), which
+    psql quotes.
 
-    Read by name: a variable built from such a one with other text around it, and a script that builds
-    SQL in another language, are outside it."""
+    An answer is what psql says, or a command run in the app's or the database's container, or a
+    function of the script that does either. A variable holds one when it is assigned from it ($(...) or
+    backticks), read from it (read, mapfile and readarray, alone or in a loop, from <(...), <<< or a
+    pipe), taken from it by `for`, or made in one of these ways from a variable that holds one, a copy or
+    a text around it included; and so does the argument of a function the script defines, which the
+    function's own SQL texts may not expand either.
+
+    Not followed: a value that goes through a file or an open descriptor, eval, printf -v, `shift` or
+    the redirection of a `{ ...; }` group; what a function prints of a variable it was not given; a
+    function another file defines; an expansion outside quotes beside a quoted SQL text; and a script
+    that builds SQL in another language.
+
+    The answers that may stand in an SQL text are named in _ANSWERS_THAT_MAY_STAND_IN_SQL, each with its
+    reason and the lines it rests on, word for word: one of them changed, or another line that gives the
+    variable an answer, is a finding again."""
     name = "answers_never_become_sql"
     scripts = [p for d in ("scripts", "polaris_web", "deploy") for p in _tree_rglob(root / d, "*.sh")
                if "node_modules" not in p.parts and not p.name.endswith("-drill.sh")]
-    asking, found = 0, []
+    asking, found, allowed = 0, [], set()
     for path in sorted(scripts):
         text = path.read_text(encoding="utf-8", errors="replace")
-        if not re.search(_ASKS_THE_STACK % "", text):
-            continue
-        asking += 1
-        rel = path.relative_to(root).as_posix()
-        found += ["%s:%d (%s)" % (rel, line, var) for line, var in _shell_answers_in_sql(text)
-                  if (rel, var) not in _SERVERS_OWN_WORDS]
+        asking += bool(re.search(_ASKS_THE_STACK % "", text))
+        rel, lines = path.relative_to(root).as_posix(), [ln.strip() for ln in text.split("\n")]
+        for line, var, given in _shell_answers_in_sql(text):
+            may = [x for x in _ANSWERS_THAT_MAY_STAND_IN_SQL if x[:3] == (rel, var, lines[line - 1])
+                   and set(x[3]) <= set(lines) and {lines[n - 1] for n in given} <= set(x[3])]
+            allowed.update(may)
+            if not may:
+                found.append("%s:%d (%s)" % (rel, line, var))
     if not asking:
         return _fail(name, "no shell script in the tree asks the database or the app anything; a search "
                            "that finds nothing measures nothing")
@@ -32879,7 +33018,44 @@ def check_answers_never_become_sql(root: pathlib.Path) -> list[Finding]:
                            "psql as a variable (-v name=\"${VALUE}\") and write :'name' in the statement"
                            % ", ".join(found))
     return _ok(name, "in the %d shell scripts (drills aside) that ask the database or a container, no variable holding an "
-                     "answer is expanded inside an SQL text; values travel as psql variables" % asking)
+                     "answer is expanded inside a quoted SQL text, but for %d named with their reason; followed: "
+                     "assignment, read, mapfile, for, pipes into a loop, copies, texts around an answer and a function's arguments"
+                     % (asking, len(allowed)))
+
+
+def check_restore_queries_fix_their_path(root: pathlib.Path) -> list[Finding]:
+    """The restore's queries, and the backup's reading of the settings, name only the server's own objects.
+
+    A restore runs with every right on a database that may hold what a role created in its public schema. On
+    the server's default path an object there is taken before the server's own when its argument types fit
+    better: an operator, a function, an aggregate. So scripts/polaris-env.sh defines POLARIS_SQL_PATH as
+    pg_catalog, temporary objects last; polaris-restore.sh calls psql in db_sql alone, which puts it before
+    every query, in both branches; and polaris-backup.sh puts it before the settings query. Read from the
+    scripts' text: a psql started through a variable, or by a program the script runs, is not seen."""
+    name = "restore_query_path"
+    env, restore, backup = (_read(root, "scripts/polaris-%s.sh" % n) for n in ("env", "restore", "backup"))
+    if not (env and restore and backup):
+        return _fail(name, "scripts/polaris-env.sh, polaris-restore.sh or polaris-backup.sh is missing")
+    if re.findall(r"(?m)^\s*(?:export\s+)?POLARIS_SQL_PATH=(.*)$", env + restore + backup) != ['"SET search_path = pg_catalog, pg_temp;"']:
+        return _fail(name, 'POLARIS_SQL_PATH must be set once, in scripts/polaris-env.sh, to "SET search_path = pg_catalog, '
+                           'pg_temp;": on any other path an object in public can be taken before the server\'s own')
+
+    def commands(text: str) -> list[str]:
+        text = re.sub(r"(?ms)(?<!<)<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2$", r"\3", text)      # no heredoc's text
+        lines = "\n".join(_code_lines(text)).replace("\\\n", " ").split("\n")
+        return [ln for ln in lines if re.search(r"(?:^|[\s;{(|&])psql\s", ln) and not re.match(r"\s*(?:echo|printf)\b", ln)]
+
+    asked = commands(restore)
+    beside = [ln.strip()[:90] for ln in asked if not ln.endswith(' <<< "${POLARIS_SQL_PATH} $2"')]
+    if len(asked) != 2 or beside:
+        return _fail(name, "polaris-restore.sh must call psql in db_sql alone, once for the stack and once for the host, with "
+                           '<<< "${POLARIS_SQL_PATH} $2": %d calls, without it: %s' % (len(asked), beside or "none"))
+    reads = [ln for ln in commands(backup) if "${SETTINGS_QUERY}" in ln]
+    if len(reads) != 2 or any('-c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"' not in ln for ln in reads):
+        return _fail(name, "polaris-backup.sh must read the settings, from the stack and from the host, with "
+                           '-c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"')
+    return _ok(name, "polaris-restore.sh calls psql in one function, which puts search_path = pg_catalog, pg_temp before every "
+                     "query, and polaris-backup.sh reads the database's settings with the same path")
 
 
 CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
@@ -33281,6 +33457,7 @@ CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_interop_page_matches_the_count,
     check_negative_vectors_readme_counts,
     check_answers_never_become_sql,
+    check_restore_queries_fix_their_path,
 ]
 
 

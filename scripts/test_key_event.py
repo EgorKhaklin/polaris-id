@@ -223,7 +223,7 @@ class RelyingPartyTests(_Base):
 
     def test_an_answer_whose_last_line_is_not_one_hash_registers_nothing(self):
         good = "scrypt:32768:8:1$" + "s" * 16 + "$" + "0" * 128
-        for answer in ("scrypt:32768:8:1$salt$" + "0" * 16, good + "\nSELECT 1;", good + "'); --", "x" + good, ""):
+        for answer in ("scrypt:32768:8:1$salt$" + "0" * 16, good.replace("32768:8", "2:1"), good + "\nSELECT 1;", good + "'); --", "x" + good, ""):
             with self.subTest(answer):
                 r = self.run_script(RP_REGISTER, "First Bank", "--justification", self.WHY, STUB_HASH=answer)
                 self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)

@@ -12,7 +12,8 @@ The operator scripts print through this, in bash by polaris_shown() of polaris-e
 installs on its own and carries the same function; scripts/test_operator_data.py holds the two equal.
 Machine-readable output (JSON) is not passed through it: JSON has its own escapes.
 
-    python3 polaris_shown.py < VALUE       the value on stdin, shown, on one line of stdout
+    python3 polaris_shown.py < VALUE           the value on stdin, shown, on one line of stdout
+    python3 polaris_shown.py --lines < TEXT    a program's output: each of its lines, shown
 """
 import re
 import sys
@@ -33,4 +34,9 @@ def shown(value):
 
 if __name__ == "__main__":
     # Bytes that are not UTF-8 are shown as \xNN too, and the output does not depend on the locale.
-    sys.stdout.buffer.write(shown(sys.stdin.buffer.read().decode("utf-8", "backslashreplace")).encode("utf-8") + b"\n")
+    text = sys.stdin.buffer.read().decode("utf-8", "backslashreplace")
+    if sys.argv[1:] == ["--lines"]:
+        out = "".join(shown(line) + "\n" for line in text.split("\n")[:-1 if text.endswith("\n") or not text else None])
+    else:
+        out = shown(text) + "\n"
+    sys.stdout.buffer.write(out.encode("utf-8"))

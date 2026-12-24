@@ -433,7 +433,8 @@ refuse_uncovered() {  # refuse_uncovered SESSION-OUTPUT: exits when the session 
     sed -n 's/^mismatch|\(..*\)$/  ✗ \1/p' <<< "$1" >&2
     echo "  ✗ refusing to purge: what would be deleted is not what the archive holds, so the" >&2
     echo "    deleted rows could not be reconstituted, and nothing was deleted. Re-archive at" >&2
-    echo "    this cutoff against this database, then purge with the new archive." >&2
+    echo "    this cutoff against this database, then purge with the new archive. If rows dated before the" >&2
+    echo "    cutoff keep arriving, stop the application until the purge is done." >&2
     exit "${EXIT_ARCHIVE}"
 }
 

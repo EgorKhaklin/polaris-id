@@ -43,7 +43,8 @@ USAGE = """usage: polaris_db_settings.py query
 
 # This database's rows of pg_db_role_setting, the database's own (role NULL) and each role's in it.
 # A role setting whose role cannot be named (impossible: DROP ROLE removes its settings) reads as an
-# empty name, which load() refuses rather than take for a database setting.
+# empty name, which load() refuses rather than take for a database setting. The two scripts put
+# POLARIS_SQL_PATH (polaris-env.sh) before it, as before the replay.
 QUERY = """SELECT json_build_object(
          'format', '%s',
          'database', current_database(),
@@ -76,6 +77,11 @@ BEGIN
     END LOOP;
 END
 $reset$;"""
+
+# The replay is one transaction. What the server says of a role's setting can quote its value, so only an
+# error reaches the caller, and the statements that can raise one of those catch it.
+BEGIN = "BEGIN;\nSET LOCAL client_min_messages TO error;\n"
+COMMIT = "COMMIT;\n"
 
 # The settings PostgreSQL stores as a list of quoted elements (GUC_LIST_QUOTE); pg_dump's
 # variable_is_guc_list_quote() names the same six. Each element is replayed as a literal of its own.
@@ -216,10 +222,10 @@ def unreplayable(settings):
 
 
 def replay_sql(settings, target):
-    """One script, one transaction under psql -c: the target's settings reset, the database's own set,
-    then each role's, every one in a block of its own: one the server refuses is a warning that names it,
-    and one SET cannot write is left to the comparison to name. The database's own are all or nothing."""
-    lines, left_out = [RESET], {(role, name) for role, name, _ in unreplayable(settings) if role is not None}
+    """One script, one transaction: the target's settings reset, the database's own set, then each role's,
+    every one in a block of its own. One the server refuses, or SET cannot write, is left out, and the
+    comparison afterwards names it. The database's own are all or nothing."""
+    lines, left_out = [BEGIN + RESET], {(role, name) for role, name, _ in unreplayable(settings) if role is not None}
     for role, name, value in settings:
         if (role, name) in left_out:
             continue
@@ -228,10 +234,15 @@ def replay_sql(settings, target):
         stmt = "ALTER %s SET %s TO %s;" % (scope, ident(name), value_sql(name, value))
         if role is not None:
             # Quoted as a literal at each level, never dollar-quoted: the value is the role's own text.
-            stmt = "DO %s;" % literal("BEGIN EXECUTE %s; EXCEPTION WHEN OTHERS THEN RAISE WARNING '%%', %s || SQLERRM; END"
-                                      % (literal(stmt), literal(shown(describe(role, name)) + " could not be applied: ")))
+            stmt = "DO %s;" % literal("BEGIN EXECUTE %s; EXCEPTION WHEN OTHERS THEN NULL; END" % literal(stmt))
         lines.append(stmt)
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" + COMMIT
+
+
+def line(text):
+    """TEXT for a terminal, on one line; a value of any length does not fill the screen."""
+    text = shown(text)
+    return text if len(text) <= 400 else "%s... (%d characters)" % (text[:400], len(text))
 
 
 def compare(recorded, restored):
@@ -271,7 +282,7 @@ def main(argv):
         elif cmd == "unreplayable" and len(argv) == 3:
             left_out = unreplayable(load(_read(argv[2])))
             for role, name, why in left_out:
-                print(shown("%s: %s" % (describe(role, name), why)))
+                print(line("%s: %s" % (describe(role, name), why)))
             return 1 if left_out else 0
         elif cmd == "replay" and len(argv) == 4:
             if not argv[3]:
@@ -285,13 +296,13 @@ def main(argv):
                 raise SettingsError("the restored database's settings could not be read: %s" % e)
             diffs = compare(recorded, restored)
             for d in diffs:
-                print(shown(d))
+                print(line(d))
             return 1 if diffs else 0
         else:
             sys.stderr.write(USAGE)
             return 2
     except (SettingsError, ValueError, OSError) as e:
-        sys.stderr.write("polaris_db_settings: %s\n" % e)
+        sys.stderr.write("polaris_db_settings: %s\n" % line(e))
         return 1
     return 0
 

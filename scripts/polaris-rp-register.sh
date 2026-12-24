@@ -75,8 +75,8 @@ HASH=$(printf '%s' "${CLIENT_SECRET}" | compose exec -T app python -c \
     || { echo "error: could not hash the secret in the app container (is the stack up?)" >&2; exit 1; }
 # The hash comes from the app's container, so it is data: one scrypt hash as werkzeug writes it, from
 # its first character to its last (the rule polaris-create-operator.sh applies), or nothing is registered.
-SCRYPT_HASH_RE='^scrypt:[0-9]+:[0-9]+:[0-9]+[$][A-Za-z0-9]{16,64}[$][0-9a-f]{128}$'
-is_scrypt_hash() { local LC_ALL=C; [[ "$1" =~ ${SCRYPT_HASH_RE} ]]; }
+SCRYPT_HASH_RE='^scrypt:([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):[1-9][0-9]{0,8}[$][A-Za-z0-9]{16,64}[$][0-9a-f]{128}$'
+is_scrypt_hash() { local LC_ALL=C; [[ "$1" =~ ${SCRYPT_HASH_RE} ]] && (( BASH_REMATCH[1] >= 32768 && BASH_REMATCH[2] >= 8 )); }
 is_scrypt_hash "${HASH}" || { echo "error: the app container did not return a scrypt hash" >&2; exit 1; }
 ACTOR="${SUDO_USER:-$(id -un)}"
 

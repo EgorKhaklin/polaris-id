@@ -84,8 +84,9 @@ def role_statement(do):
     do = do.strip()
     assert do.startswith("DO "), do
     body = pg_literal(do[len("DO "):])
-    assert body.startswith("BEGIN EXECUTE ") and body.endswith(" || SQLERRM; END"), body
-    return pg_literal(body[len("BEGIN EXECUTE "):body.index("; EXCEPTION WHEN OTHERS THEN RAISE WARNING '%', ")])
+    end = "; EXCEPTION WHEN OTHERS THEN NULL; END"
+    assert body.startswith("BEGIN EXECUTE ") and body.endswith(end), body
+    return pg_literal(body[len("BEGIN EXECUTE "):-len(end)])
 
 
 class TheFile(unittest.TestCase):
@@ -144,8 +145,9 @@ class TheReplay(unittest.TestCase):
 
     def statements(self, entries, target="polaris"):
         sql = settings.replay_sql(entries, target)
-        self.assertTrue(sql.startswith(settings.RESET), "the target's own settings must be reset first")
-        return [line for line in sql[len(settings.RESET):].split(";\n") if line.strip()]
+        self.assertTrue(sql.startswith(settings.BEGIN + settings.RESET), "the target's own settings must be reset first")
+        self.assertTrue(sql.endswith(settings.COMMIT), "the replay must be one transaction")
+        return [line for line in sql[len(settings.BEGIN + settings.RESET):-len(settings.COMMIT)].split(";\n") if line.strip()]
 
     def test_each_scope_has_its_statement(self):
         got = self.statements(SOURCE, target="polaris_restored")
@@ -174,7 +176,8 @@ class TheReplay(unittest.TestCase):
                 lit = stmt.split(" TO ", 1)[1]
                 self.assertEqual(pg_literal(lit), v)
                 # A role's own value, three literals deep, and none of it outside them.
-                sql = settings.replay_sql([("polaris_app", "polaris.x", v)], "polaris")[len(settings.RESET) + 1:-2]
+                sql = settings.replay_sql([("polaris_app", "polaris.x", v)], "polaris")
+                sql = sql[len(settings.BEGIN + settings.RESET) + 1:-len(settings.COMMIT) - 2]
                 self.assertEqual(pg_literal(role_statement(sql).split(" TO ", 1)[1][:-1]), v)
 
     def test_a_list_setting_is_replayed_element_by_element(self):
@@ -260,6 +263,18 @@ class TheComparison(unittest.TestCase):
             self.assertEqual(unreadable.returncode, 1)
             self.assertIn("could not be read", unreadable.stderr)
 
+    def test_a_long_value_does_not_fill_the_screen(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d, "database-settings.json")
+            f.write_text(record(SOURCE + [("polaris_app", "polaris.note", "a\nb" + "x" * 5000)]))
+            r = subprocess.run([sys.executable, str(HELPER), "compare", str(f)], input=record(SOURCE),
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertEqual(len(r.stdout.splitlines()), 1)
+            self.assertTrue(r.stdout.startswith("role polaris_app's polaris.note: missing after the restore (the backup: a\\nbxxx"))
+            self.assertLess(len(r.stdout), 450)
+            self.assertRegex(r.stdout, r"x\.\.\. \(5\d\d\d characters\)\n$")
+
     def test_a_usage_error_is_named_even_without_docstrings(self):
         """python -OO drops the module docstring; the usage must not depend on it."""
         for flags in ([], ["-OO"]):
@@ -272,19 +287,20 @@ class TheComparison(unittest.TestCase):
         self.assertEqual(r.returncode, 1, "a replay without a target must be refused")
 
 
-# A stand-in psql for the restore and the backup. It reads -d and -c as psql does, answers the
+# A stand-in psql for the restore and the backup. It reads -d and -c, or its input, as psql does, answers the
 # queries those scripts send, and keeps the target's settings in $STUB/state.json: a replay applies
 # $STUB/recorded.json (or $STUB/wrong.json, or fails), a read of the settings returns the state.
 PSQL = r"""#!/bin/sh
-db=""; sql=""
+db=""; sql=""; given=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -d) db="$2"; shift ;;
-        -c) sql="$2"; shift ;;
+        -c) sql="$2"; given=1; shift ;;
     esac
     shift
 done
-printf '%s\t%s\n' "$db" "$(printf '%s' "$sql" | tr '\n\t' '  ' | cut -c1-80)" >> "$STUB/psql.log"
+[ -n "$given" ] || sql=$(cat)
+printf '%s\t%s\n' "$db" "$(printf '%s' "$sql" | tr '\n\t' '  ' | cut -c1-200)" >> "$STUB/psql.log"
 case "$sql" in
     *'DO $reset$'*)
         printf '%s' "$sql" > "$STUB/replay.sql"
@@ -300,6 +316,9 @@ case "$sql" in
     *information_schema.tables*) echo 0; exit 0 ;;
     *to_regclass*) echo t; exit 0 ;;
     *relacl*) printf 'relation identitytoken\trelation identitytoken\t-\n'; exit 0 ;;
+    *datacl*) printf '110\tthe acl\n'; exit 0 ;;
+    *pg_terminate_backend*) echo 0; exit 0 ;;
+    *pg_get_triggerdef*) echo 'constraint identitytoken_pkey on public.identitytoken: PRIMARY KEY (token_id)'; exit 0 ;;
 esac
 exit 0
 """
@@ -371,7 +390,7 @@ class TheRestore(_Stubbed):
         replay = self.log("replay.sql")
         self.assertIn("ALTER DATABASE \"polaris_t\" SET \"polaris.min_epoch_anonymity_set\" TO '25';", replay)
         self.assertIn("ALTER ROLE \"polaris_app\" IN DATABASE \"polaris_t\" SET \"statement_timeout\" TO \'\'\'\'7s\'\'\'\';", replay)
-        self.assertIn("polaris_t\tDO $reset$", self.log("psql.log"), "the replay ran on another database")
+        self.assertRegex(self.log("psql.log"), r"polaris_t\tSET search_path = pg_catalog, pg_temp; BEGIN;[^\n]*DO \$reset\$", "the replay ran on another database")
         self.assertEqual(settings.load((self.stub / "state.json").read_text()), SOURCE)
         self.assertIn("the backup's privileges, restored", r.stdout, "the privilege check must still run after")
         self.assertLess(r.stdout.index("4.2/6"), r.stdout.index("4.5/6"))

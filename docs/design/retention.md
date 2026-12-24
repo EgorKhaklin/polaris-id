@@ -71,8 +71,8 @@ verification, enrollment, auth audit. The coverage pre-check compares, per class
 at that class's own cutoff, the rows the procedure would delete with the rows the
 archive holds, by id and timestamp. The comparison and the deletion are one
 transaction, committed only when each table lost exactly as many rows as were
-compared. A row the archive does not hold, whatever its date, stops the purge,
-which prints the table, the counts and the first ids.
+compared. A row the procedure would delete and the archive does not hold stops
+the purge, which prints the table, the counts and the first ids.
 
 The procedure does not resolve the cutoffs itself, and the reason matters:
 `retention_cutoff()` is relative to `now()`, so re-resolving at purge time

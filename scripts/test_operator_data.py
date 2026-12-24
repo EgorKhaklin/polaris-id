@@ -11,6 +11,7 @@ the script runs as the schema's owner, and the case asserts what the database ho
   AWithdrawalComesBackWhateverTheDates  polaris-reconcile-restore.py
   APurgeDeletesWhatTheArchiveHolds      polaris-archive.sh, polaris-purge.sh
   ThePilotReportSaysWhatItRead          polaris-pilot.sh
+  TheDeployShowsTheKeyItNames           polaris-deploy.sh
   AValueIsShownNotActedOn               polaris_shown.py, polaris-env.sh, polaris_cli
 
 Needs PostgreSQL (POLARIS_DB_HOST, POLARIS_DB_USER, POLARIS_DB_PASSWORD, POLARIS_DB_PORT) and a role
@@ -162,6 +163,8 @@ class AnAccountIsWhatWasAskedFor(_Operator):
                 ("a first line", "a banner\n" + HASH + "\n"),
                 ("no hash", "scrypt:32768:8:1$salt$abcdef\n"),
                 ("another method", HASH.replace("scrypt:32768:8:1", "plain") + "\n"),
+                ("a hash that costs nothing to guess", HASH.replace("scrypt:32768:8:1", "scrypt:2:1:1") + "\n"),
+                ("half the cost", HASH.replace("scrypt:32768:8:1", "scrypt:16384:8:1") + "\n"),
                 ("upper case", HASH.upper() + "\n"),
                 ("nothing", "")):
             with self.subTest(case):
@@ -589,6 +592,33 @@ class ThePilotReportSaysWhatItRead(_Operator):
                 self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
                 self.assertIn("refused: the pilot report and the wind-down are run as the owner", r.stderr)
         self.assertEqual(self._psql(self.db, live), before)
+
+
+class TheDeployShowsTheKeyItNames(_Operator):
+    """A credential's signing key is written by the application: the deploy's closing lines, taken from the
+    script and run against the case's database, print the characters of one and obey none."""
+
+    def closing_lines(self, db):
+        lines = (SCRIPTS / "polaris-deploy.sh").read_text(encoding="utf-8").split("\n")
+        compose = [ln for ln in lines if ln.startswith("compose() {")]
+        first = [n for n, ln in enumerate(lines) if ln.startswith("KEYQ=$(")]
+        self.assertEqual((len(compose), len(first)), (1, 1))
+        text = "\n".join(["set -euo pipefail", 'SCRIPT_DIR="%s"' % SCRIPTS, 'POLARIS_ROOT="%s"' % ROOT, "COMPOSE_EXTRA=()",
+                          'source "${SCRIPT_DIR}/polaris-env.sh"', compose[0], *lines[first[0]:]])
+        return _run(["bash", self.file("closing-lines.sh", text)], dict(self.env, STUB_DB=db), cwd=self.tmp)
+
+    def test_a_key_nobody_registered_is_named_and_shown(self):
+        db = self.copy("deploy")
+        self._psql(db, "INSERT INTO AuthorityKeyEvent (agency_id, public_key_hex, event) VALUES (2, repeat('a1', 1952), 'registered')")
+        for n, (key, named) in enumerate((("B2" * 1952, "2:" + "b2" * 8),
+                                          (ESC + "[8mhid" + RLO + "den-and-more", "2:\\x1b[8mhid\\u202eden-and"))):
+            self.app(db, "SELECT uc1_issue_and_activate('Case %d', '1990-06-15', 'US-PA', 2, 1, 'IRIS', 2, 'MULTI_MODAL', "
+                         "'TKN-DEPLOY-%d', 'SN-DEPLOY-%d', 'TitanQ-3', ARRAY[1], 'x', '%s')" % (n, n, n, key))
+            r = self.closing_lines(db)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+            self.assertIn("agency 2 holds credentials under a key it had not registered", r.stdout)
+            self.assertIn(named, r.stdout)
+            self.assertEqual([c for c in r.stdout if c != "\n" and not c.isprintable()], [], repr(r.stdout))
 
 
 class AValueIsShownNotActedOn(unittest.TestCase):
