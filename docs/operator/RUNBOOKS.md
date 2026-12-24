@@ -676,7 +676,8 @@ proves the copy against the live database:
 - replay past a WAL switch it made at the start;
 - the same schema history;
 - `pg_amcheck` clean;
-- the append-only tables row for row over the last week.
+- the append-only tables row for row over the last week, or from the beginning
+  where the last week holds no row.
 
 It runs weekly by timer on a host install, and the deploy runs it once after a
 stack's first full backup. A deployment that takes no pgBackRest backups never
@@ -686,6 +687,9 @@ fires.
 `journalctl -u polaris-restore-verify.service -n 80`. A run that failed says
 which proof failed:
 - **the repository verification:** a damaged file in the repository;
+- **the window:** a client's transaction older than the end of the compared
+  window stayed open; the message names its process and start. Let it finish or
+  end it (`SELECT pg_terminate_backend(<pid>)`), then run the check again;
 - **the archive wait:** WAL archiving is failing (PolarisArchiveFailing);
 - **the replay:** the archive is missing WAL;
 - **pg_amcheck, or a table that differs:** the backup does not hold what the

@@ -410,13 +410,59 @@ function-owner's privileges.
 **Affected:** trigger functions in `06_triggers.sql`
 
 **Controls:**
-- Four trigger functions run as `SECURITY DEFINER` (the lifecycle
-  audit and the quota, revocation-status and predecessor guards), so
+- Nineteen trigger functions run as `SECURITY DEFINER` (the lifecycle
+  audit, the recorders of changes to agencies, operators, relying
+  parties and enrollment, the maintained totals, and the quota,
+  verification, revocation-status and predecessor guards), so
   they read and write with the owner's rights whatever the caller holds;
-  so do the use-case procedures. Every definer pins `search_path`
-  and is executable by `polaris_app` alone, except the retention
-  routines, which only the schema owner may run
+  so do the use-case procedures. Every definer pins `search_path`.
+  The procedures are executable by `polaris_app` alone, except the
+  retention routines and the three `uc_rebuild_*` recounts, which only
+  the schema owner may run. The routines they and the trigger functions
+  call name a path too, plpgsql and SQL alike
   (`check_definer_routines_pin_search_path`)
+- Each of the nineteen asks first who owns the table it fires on, by the
+  table's OID, and refuses unless that is the role it runs as: it works
+  for the schema's own tables and for no other
+  (`check_definer_triggers_ask_for_the_table`;
+  `TestARuleFiresOnlyOnTheSchemasOwnTables` attaches each of them, with
+  every event it is used for, to a temporary and to a permanent table of
+  `polaris_app`'s, and requires the refusal and no write)
+- What stands in the schema `public` belongs to the owner of its tables
+  or to an extension, `console_read` apart, and only that owner creates
+  there. The migration runner lists the rest from the catalog, with
+  `pg_catalog` as its search path, before it runs a migration or an
+  object file, and stops with the statement that settles it; so do the
+  migration before it changes anything, `09_grants.sql` before it grants
+  anything and `polaris-db-init.sh` before it writes. A superuser's
+  objects are listed only where a rule compares their owner
+  (`check_the_schema_holds_its_owners_objects`,
+  `scripts/test_sync_objects_parity.py`)
+- No role but the owner may execute a trigger function, definer or not.
+  PostgreSQL asks for that right when a trigger is created, not when it
+  fires, so the application's writes meet every rule and it can attach
+  none of them to a table of its own. `09_grants.sql` takes the list from
+  the catalog on every deploy
+  (`check_trigger_functions_are_the_owners_alone`)
+- A rule that admits the owner's procedures (the purge, a revocation, the
+  end of an attestation) compares the current role with the owner of the
+  table it fires on, by the table's OID, and looks up no routine by name
+  (`check_aor_privilege_boundary`). For a partition that is the owner of
+  the partition, so migration 2026-12-23-020 stops where a partition or a
+  trigger function does not belong to the owner of its table
+  (`scripts/test_sync_objects_parity.py`)
+- Every trigger function, definer or not, names the path
+  `public, pg_temp` in its `CREATE` text: PostgreSQL then looks in
+  `pg_catalog` first, in the schema second and in the session's temporary
+  tables last, so a rule reads the schema's tables whatever tables the
+  session holds. `check_trigger_functions_name_their_path` reads the files
+  and the state the migrations leave;
+  `scripts/test_sync_objects_parity.py` reads the catalog of a fresh and of
+  an upgraded database, and again after a deploy's `--sync-objects`; and
+  `TestRulesReadTheDeclaredTables` asks eight rules for their answer
+  as `polaris_app` while the session holds a table of the same name.
+  `TestRulesAskForTheTableOwner` does the same with routines, triggers and
+  partitioned tables of the session's own
 - The residual is the actor, not the context: the other governance
   procedures take the acting user as a parameter, so a compromised
   application can act as any admin through them, within their rules

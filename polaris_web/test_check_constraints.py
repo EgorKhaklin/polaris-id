@@ -655,6 +655,47 @@ class TestRecoveryRequestChecks(_CheckBase):
         self._expect_refusal("UPDATE RecoveryRequest SET status = 'EXPIRED' WHERE recovery_id = %s",
                              (rid,), "is terminal at REJECTED")
 
+    def _decided_request(self, cur, status):
+        """A request whose biometric check and sworn statement were recorded by the product's procedure, then
+        decided. Returns its id and the account that recorded them."""
+        rid = self._open_request(cur)
+        cur.execute("SELECT user_id FROM AppUser WHERE is_active AND role IN ('admin', 'operator') AND user_id <> "
+                    "(SELECT requesting_user_id FROM RecoveryRequest WHERE recovery_id = %s) ORDER BY user_id LIMIT 1", (rid,))
+        recorder = cur.fetchone()["user_id"]
+        cur.execute("CALL uc9_record_recovery_channel(%s, %s, 'BIOMETRIC', NULL)", (rid, recorder))
+        cur.execute("CALL uc9_record_recovery_channel(%s, %s, 'SWORN', %s)", (rid, recorder, "ab" * 32))
+        if status == "APPROVED":
+            cur.execute("SELECT set_config('polaris.justification', 'a witness account for the recovery test', true)")
+            cur.execute("INSERT INTO AppUser (username, password_hash, role, agency_id) VALUES ('rr-witness', 'x', 'operator', 2) "
+                        "RETURNING user_id")
+            cur.execute("UPDATE RecoveryRequest SET witness_agency_id = 2, witness_co_sign_user_id = %s WHERE recovery_id = %s",
+                        (cur.fetchone()["user_id"], rid))
+        cur.execute("UPDATE RecoveryRequest SET status = %s, decided_at = cooldown_expires_at, decided_by_user_id = %s "
+                    "WHERE recovery_id = %s", (status, None if status == "EXPIRED" else recorder, rid))
+        cur.execute("SELECT status, biometric_verified, sworn_statement_hash, biometric_recorded_by, sworn_recorded_by "
+                    "FROM RecoveryRequest WHERE recovery_id = %s", (rid,))
+        self.assertEqual(tuple(cur.fetchone().values()), (status, True, "ab" * 32, recorder, recorder),
+                         "the ordinary path records both, and the decision keeps them")
+        return rid
+
+    def _who_recorded_it_stays(self, column):
+        for status in ("APPROVED", "REJECTED", "EXPIRED"):
+            for label, value in (("another account", "(SELECT MIN(user_id) FROM AppUser)"), ("no account", "NULL")):
+                with self.subTest(status=status, to=label):
+                    try:
+                        with self.conn.cursor() as cur:
+                            rid = self._decided_request(cur, status)
+                        self._expect_refusal("UPDATE RecoveryRequest SET %s = %s WHERE recovery_id = %%s" % (column, value),
+                                             (rid,), "cannot be rewritten after a decision is recorded")
+                    finally:
+                        self.conn.rollback()
+
+    def test_who_recorded_the_biometric_check_stays_after_the_decision(self):
+        self._who_recorded_it_stays("biometric_recorded_by")
+
+    def test_who_recorded_the_sworn_statement_stays_after_the_decision(self):
+        self._who_recorded_it_stays("sworn_recorded_by")
+
     def test_the_sanctioned_envelope_still_writes(self):
         """The paths uc9_complete_recovery uses are exactly the ones the trigger permits."""
         with self.conn.cursor() as cur:
@@ -1544,6 +1585,9 @@ class TestC1PrivilegeBoundary(unittest.TestCase):
         # Lab record 017 (2026-10-07): the record of reconciliations after a restore, written
         # only by scripts/polaris-reconcile-restore.py.
         "RestoreRecord",
+        # 2026-12-23: the records of changes to authorities, accounts and relying parties, written
+        # only by their recorders.
+        "AgencyEvent", "AppUserEvent", "RelyingPartyEvent",
     )
 
     def _app_conn(self):
@@ -1600,13 +1644,17 @@ class TestC1PrivilegeBoundary(unittest.TestCase):
             # migration 2026-10-01-003, the holder key register only by uc_record_holder_key_event;
             # since 2026-10-04 the chain anchors only by the schema owner; and since 2026-10-07 the
             # backup record only by the backup scripts and the record of reconciliations after a
-            # restore only by its script, as the schema owner.
+            # restore only by its script, as the schema owner; and since 2026-12-23 the records of
+            # changes to authorities, accounts and relying parties, and a person's enrollment
+            # status, only by their recorders.
             self.assertEqual(bool(row["ins"]),
                              tbl.lower() not in ("tokenlifecycleevent", "tokenstateepochleaf",
                                                  "anchorbatch", "duressevent", "authoritykeyevent",
                                                  "cardpersonalization", "retentionpolicy",
                                                  "credentialcopy", "holderkeyevent", "chainanchor",
-                                                 "backupevent", "restorerecord"),
+                                                 "backupevent", "restorerecord", "agencyevent",
+                                                 "appuserevent", "relyingpartyevent",
+                                                 "enrollmentstatusevent"),
                              f"append-only is insert-allowed except the lifecycle log, the epoch "
                              f"leaves, the anchor batches and the owner's registers: {tbl}")
             conn.rollback()
@@ -2621,9 +2669,9 @@ class TestC1PrivilegeBoundary(unittest.TestCase):
         conn.rollback()
 
     def test_the_change_records_accept_only_what_their_recorders_write(self):
-        """1.0.0-rc.38. polaris_app holds INSERT on the three change records because the
-        recorders run as the caller, and until then that let it append an event nothing did,
-        attributed to any db_role it named. Measured: a rename of authority 1 'by' postgres."""
+        """The three change records are written by their recorders, which run as the tables' owner:
+        the application role holds no INSERT, so a row it states itself is refused, whatever
+        db_role it names. (TestRulesAskForTheTableOwner asks the rule on the tables themselves.)"""
         conn = self._app_conn()
         forged = [
             "INSERT INTO AgencyEvent (agency_id, name, event_type, field, old_value, new_value, "
@@ -2638,7 +2686,7 @@ class TestC1PrivilegeBoundary(unittest.TestCase):
             with conn.cursor() as cur:
                 with self.assertRaises(pg_errors.InsufficientPrivilege, msg=sql[:30]) as ctx:
                     cur.execute(sql)
-                self.assertIn("written only by the trigger", str(ctx.exception))
+                self.assertIn("permission denied for table", str(ctx.exception))
             conn.rollback()
         # The recorder still writes, and the attribution is the session's, not the writer's.
         with conn.cursor() as cur:
@@ -2650,16 +2698,16 @@ class TestC1PrivilegeBoundary(unittest.TestCase):
         conn.rollback()
 
     def test_the_application_cannot_set_a_persons_enrollment_status(self):
-        """1.0.0-rc.39. Enrollment status is the latest EnrollmentStatusEvent, and a relying
-        party's required_enrollment is decided on it at sign-in. Measured on rc.38: as
-        polaris_app, one INSERT made a LAPSED person ENROLLED."""
+        """Enrollment status is the latest EnrollmentStatusEvent, and a relying party's
+        required_enrollment is decided on it at sign-in. The application role holds no INSERT
+        there; the recorder writes a new person's first status as the table's owner."""
         conn = self._app_conn()
         with conn.cursor() as cur:
             with self.assertRaises(pg_errors.InsufficientPrivilege) as ctx:
                 cur.execute("INSERT INTO EnrollmentStatusEvent (individual_id, status, "
                             "transition_reason, recorded_by_agency_id) "
                             "VALUES (5, 'ENROLLED', 'forged', 1)")
-            self.assertIn("written only by the trigger", str(ctx.exception))
+            self.assertIn("permission denied for table", str(ctx.exception))
         conn.rollback()
         # The recorder still writes: a person created by the application is seeded NOT_ENROLLED.
         with conn.cursor() as cur:
@@ -2798,14 +2846,17 @@ class TestC1PrivilegeBoundary(unittest.TestCase):
         the acting admin as a parameter and are the owner's alone (2026-10-01, review F2), the
         population recount, which SHARE-locks the credential tables (lab/strategy/008), the
         enrolment rebuild, which SHARE-locks Individual and its enrolment events (step 4), and the
-        activity recount, which SHARE-locks both event tables (lab/strategy/009, step 4)."""
+        activity recount, which SHARE-locks both event tables (lab/strategy/009, step 4). A trigger
+        function is the owner's too (2026-12-23): it fires without EXECUTE."""
         owner = psycopg2.connect(**DB_CONFIG)
         try:
             with owner.cursor() as cur:
-                cur.execute("SELECT p.oid::regprocedure::text FROM pg_proc p "
+                cur.execute("SELECT p.oid::regprocedure::text, p.prorettype = 'trigger'::regtype FROM pg_proc p "
                             "WHERE p.prosecdef AND p.pronamespace = 'public'::regnamespace")
-                routines = [r[0] for r in cur.fetchall()]
+                rows = cur.fetchall()
+                routines, fires = [r[0] for r in rows], {r[0] for r in rows if r[1]}
                 self.assertGreaterEqual(len(routines), 9)
+                self.assertGreaterEqual(len(fires), 15, "the definer trigger functions must exist too")
                 owner_only = {"uc_archive_purge", "uc_set_retention_policy", "uc_apply_retention_template",
                               "uc_rebuild_population_counts", "uc_rebuild_enrollment_counts",
                               "uc_rebuild_activity_rollups"}
@@ -2815,7 +2866,7 @@ class TestC1PrivilegeBoundary(unittest.TestCase):
                     cur.execute("SELECT has_function_privilege('polaris_app', %s, 'EXECUTE'), "
                                 "       has_function_privilege('public', %s, 'EXECUTE')", (sig, sig))
                     app, public = cur.fetchone()
-                    if sig.split("(")[0] in owner_only:
+                    if sig in fires or sig.split("(")[0] in owner_only:
                         self.assertFalse(app, "the application role can call " + sig + ", the owner's alone")
                     else:
                         self.assertTrue(app, "the application must still call " + sig)
@@ -3162,6 +3213,721 @@ class TestC1PrivilegeBoundary(unittest.TestCase):
         finally:
             owner.rollback()
             owner.close()
+
+
+class TestRulesReadTheDeclaredTables(unittest.TestCase):
+    """2026-12-23. Every trigger function names the search path `public, pg_temp`, so a rule reads the
+    schema's tables and the catalog whatever tables the session holds.
+
+    Each test connects as polaris_app, gives the session a temporary table with the name of a table
+    the rule reads, shows that the bare name now means that table in the session, and asks for the
+    rule's answer again: a refusal stays a refusal, a record stays in the schema's own table, and
+    what the rule admits is still admitted. The first statement of each is the same one in a
+    session with no table of its own."""
+
+    PATH = "search_path=public, pg_temp"
+
+    #: Rows a session's own copy of a catalog table holds: every table or routine the rules ask
+    #: about, owned by the application role.
+    OWN_CLASS = ("CREATE TEMPORARY TABLE pg_class AS SELECT c.oid, c.relname, r.oid AS relowner "
+                 "FROM pg_catalog.pg_class c, pg_catalog.pg_roles r "
+                 "WHERE c.relnamespace = 'public'::pg_catalog.regnamespace AND r.rolname = 'polaris_app'")
+    OWN_PROC = ("CREATE TEMPORARY TABLE pg_proc AS SELECT p.oid, p.proname, r.oid AS proowner "
+                "FROM pg_catalog.pg_proc p, pg_catalog.pg_roles r "
+                "WHERE p.pronamespace = 'public'::pg_catalog.regnamespace AND r.rolname = 'polaris_app'")
+
+    def setUp(self):
+        self.conn = TestC1PrivilegeBoundary._app_conn(self)
+        self.cur = self.conn.cursor()
+        self.addCleanup(self.conn.rollback)   # runs before the close _app_conn registered
+
+    def _own(self, table, create, cur=None):
+        """The session's own TABLE, first on its path: the bare name must now mean it."""
+        cur = cur or self.cur
+        cur.execute(create)
+        if table.startswith("pg_"):
+            cur.execute("SET LOCAL search_path = pg_temp, pg_catalog, public")
+        cur.execute("SELECT relnamespace = pg_catalog.pg_my_temp_schema() AS own FROM pg_catalog.pg_class "
+                    "WHERE oid = pg_catalog.to_regclass(%s)", (table,))
+        self.assertTrue(cur.fetchone()["own"], "fixture: %s does not mean the session's own table" % table)
+
+    def _refused(self, says, sql, args=(), cur=None):
+        """SQL is refused by the rule that says SAYS, and nothing of it is kept."""
+        cur = cur or self.cur
+        cur.execute("SAVEPOINT attempt")
+        try:
+            cur.execute(sql, args or None)
+        except pg_errors.InsufficientPrivilege as exc:
+            self.assertIn(says, str(exc))
+        else:
+            self.fail("accepted, %d row(s): %s" % (cur.rowcount, sql))
+        finally:
+            cur.execute("ROLLBACK TO SAVEPOINT attempt")
+
+    def _one(self, sql, args=()):
+        self.cur.execute(sql, args or None)
+        return self.cur.fetchone()
+
+    def test_every_trigger_function_names_its_path(self):
+        """Read from the catalog, so a function in any file, or made by any migration, counts."""
+        self.cur.execute(
+            "SELECT p.oid::regprocedure::text AS f, coalesce(p.proconfig, '{}') AS config "
+            "  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+            " WHERE p.prorettype = 'trigger'::regtype AND n.nspname !~ '^(pg_|information_schema$)' "
+            " ORDER BY 1")
+        rows = self.cur.fetchall()
+        self.assertGreaterEqual(len(rows), 44, "the catalog holds fewer trigger functions than the schema makes")
+        self.assertEqual([r["f"] for r in rows if self.PATH not in r["config"]], [],
+                         "trigger functions that do not name the path public, pg_temp")
+
+    def test_a_credential_keeps_its_person_value_issuer_and_expiry(self):
+        token = self._one("SELECT token_id FROM IdentityToken WHERE status = 'ACTIVE' ORDER BY 1 LIMIT 1")["token_id"]
+        other = self._one("SELECT min(individual_id) AS i FROM Individual WHERE individual_id <> "
+                          "(SELECT individual_id FROM IdentityToken WHERE token_id = %s)", (token,))["i"]
+        agency = self._one("SELECT min(agency_id) AS a FROM Agency WHERE agency_id <> "
+                           "(SELECT issuing_agency_id FROM IdentityToken WHERE token_id = %s)", (token,))["a"]
+        changes = (("individual_id", other), ("token_value", "ANOTHER-VALUE"),
+                   ("issuing_agency_id", agency), ("expiration_date", "2099-01-01"))
+        for own in (False, True):
+            if own:
+                self._own("pg_class", self.OWN_CLASS)
+            for column, value in changes:
+                with self.subTest(column=column, own_table=own):
+                    self._refused("only its status may be changed",
+                                  "UPDATE public.IdentityToken SET " + column + " = %s WHERE token_id = %s",
+                                  (value, token))
+        self.cur.execute("UPDATE public.IdentityToken SET status = 'LOST' WHERE token_id = %s", (token,))
+        self.assertEqual(self.cur.rowcount, 1, "a legal status change is still the application's to make")
+
+    def test_an_authority_key_changes_only_to_a_registered_key(self):
+        """The owner of the table, then the key register: each is read where the schema keeps it."""
+        key = "7e" * 1952
+        update = "UPDATE public.Agency SET signing_public_key_hex = %s WHERE agency_id = 1"
+        says = "changes only to a key registered in AuthorityKeyEvent"
+        own_register = "CREATE TEMPORARY TABLE authoritykeyevent (agency_id int, public_key_hex text, event text)"
+        self._refused(says, update, (key,))
+        self._own("pg_class", self.OWN_CLASS)
+        with self.subTest("the table's owner"):
+            self._refused(says, update, (key,))
+        self.conn.rollback()
+        self._own("authoritykeyevent", own_register)
+        self.cur.execute("INSERT INTO pg_temp.authoritykeyevent VALUES (1, %s, 'registered')", (key,))
+        with self.subTest("the key register"):
+            self._refused(says, update, (key,))
+        # A key the register holds is accepted, beside an empty table of that name. The register is
+        # the owner's to append to, so the owner writes the row in the same transaction.
+        owner = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
+        self.addCleanup(owner.close)
+        with self.subTest("a registered key"), owner.cursor() as cur:
+            cur.execute("INSERT INTO AuthorityKeyEvent (agency_id, public_key_hex, event) "
+                        "VALUES (1, %s, 'registered')", (key,))
+            cur.execute("SET LOCAL ROLE polaris_app")
+            self._own("authoritykeyevent", own_register, cur)
+            cur.execute(update, (key,))
+            self.assertEqual(cur.rowcount, 1)
+        owner.rollback()
+
+    def test_a_revocation_goes_through_its_procedure(self):
+        row = self._one("SELECT t.token_id, t.issuing_agency_id, a.agency_id AS cosigner FROM IdentityToken t "
+                        "JOIN AgencyAlgorithmAuth a ON a.algorithm_id = t.algorithm_id "
+                        " AND a.authorization_type = 'BOTH' AND a.agency_id <> t.issuing_agency_id "
+                        "WHERE t.status = 'ACTIVE' ORDER BY 1, 3 LIMIT 1")
+        token = row["token_id"]
+        update = "UPDATE public.IdentityToken SET status = 'REVOKED' WHERE token_id = %s"
+        self.cur.execute("SELECT set_config('polaris.revoke_check_done', '1', true)")
+        self._refused("Use uc8_revoke_token()", update, (token,))
+        for table, create in (("pg_proc", self.OWN_PROC), ("pg_class", self.OWN_CLASS)):
+            self._own(table, create)
+            self._refused("Use uc8_revoke_token()", update, (token,))
+        self.cur.execute("SELECT set_config('polaris.revoke_check_done', '', true)")
+        self.cur.execute("CALL public.uc8_revoke_token(%s, %s, 'COMPROMISED', 'https://crl.example/x', %s)",
+                         (token, row["issuing_agency_id"], row["cosigner"]))
+        self.assertEqual(self._one("SELECT status FROM public.IdentityToken WHERE token_id = %s", (token,))["status"],
+                         "REVOKED", "the procedure still revokes")
+
+    def test_the_records_of_administrative_changes_cannot_be_deleted(self):
+        """AgencyEvent, AppUserEvent, RelyingPartyEvent: refused to the application role, and refused
+        by the append-only rule itself to a role that holds DELETE."""
+        for table in ("AgencyEvent", "AppUserEvent", "RelyingPartyEvent"):
+            with self.subTest(table=table, holds_delete=False):
+                self.cur.execute("SELECT set_config('polaris.purge_in_progress', 'TRUE', true)")
+                self._refused("", "DELETE FROM public." + table)
+                self._own("pg_proc", self.OWN_PROC)
+                self._refused("", "DELETE FROM public." + table)
+            self.conn.rollback()
+        owner = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
+        self.addCleanup(owner.close)
+        for table in ("AgencyEvent", "AppUserEvent", "RelyingPartyEvent"):
+            with self.subTest(table=table, holds_delete=True), owner.cursor() as cur:
+                if table == "RelyingPartyEvent":   # the sample holds no relying party
+                    cur.execute("SELECT set_config('polaris.justification', "
+                                "'a relying party for this test alone', true)")
+                    cur.execute("INSERT INTO RelyingParty (client_id, client_secret_hash, org_name) "
+                                "VALUES ('rp_declaredtables0001', 'x', 'Declared Tables')")
+                cur.execute("SELECT count(*) AS n FROM " + table)
+                self.assertGreater(cur.fetchone()["n"], 0, "fixture: %s holds no row to delete" % table)
+                cur.execute("GRANT DELETE ON " + table + " TO polaris_app")
+                cur.execute("SET LOCAL ROLE polaris_app")
+                cur.execute("SELECT set_config('polaris.purge_in_progress', 'TRUE', true)")
+                self._refused("append-only", "DELETE FROM public." + table, cur=cur)
+                for own, create in (("pg_proc", self.OWN_PROC), ("pg_class", self.OWN_CLASS)):
+                    self._own(own, create, cur)
+                    self._refused("append-only", "DELETE FROM public." + table, cur=cur)
+            owner.rollback()
+
+    def test_a_change_to_an_authority_is_recorded(self):
+        def renames():
+            return self._one("SELECT count(*) AS n FROM public.AgencyEvent "
+                             "WHERE agency_id = 1 AND event_type = 'RENAMED'")["n"]
+        before = renames()
+        self.cur.execute("UPDATE public.Agency SET name = name || ' (first)' WHERE agency_id = 1")
+        self.assertEqual(renames(), before + 1)
+        self._own("agencyevent", "CREATE TEMPORARY TABLE agencyevent (LIKE public.AgencyEvent INCLUDING DEFAULTS)")
+        self.cur.execute("UPDATE public.Agency SET name = name || ' (second)' WHERE agency_id = 1")
+        self.assertEqual(renames(), before + 2, "the change is not in the schema's AgencyEvent")
+        self.assertEqual(self._one("SELECT count(*) AS n FROM pg_temp.agencyevent")["n"], 0)
+
+    def test_a_new_person_gets_a_first_status(self):
+        def add(name):
+            return self._one("INSERT INTO public.Individual (legal_name, date_of_birth, jurisdiction) "
+                             "VALUES (%s, '1990-01-01', 'US') RETURNING individual_id", (name,))["individual_id"]
+
+        def statuses(person):
+            self.cur.execute("SELECT status FROM public.EnrollmentStatusEvent WHERE individual_id = %s", (person,))
+            return [r["status"] for r in self.cur.fetchall()]
+        self.assertEqual(statuses(add("First Person")), ["NOT_ENROLLED"])
+        self._own("enrollmentstatusevent", "CREATE TEMPORARY TABLE enrollmentstatusevent "
+                                           "(LIKE public.EnrollmentStatusEvent INCLUDING DEFAULTS)")
+        self.assertEqual(statuses(add("Second Person")), ["NOT_ENROLLED"],
+                         "the first status is not in the schema's EnrollmentStatusEvent")
+        self.assertEqual(self._one("SELECT count(*) AS n FROM pg_temp.enrollmentstatusevent")["n"], 0)
+
+    def test_an_attestation_is_withdrawn_through_its_procedure(self):
+        edge = self._one("SELECT min(attestation_id) AS a FROM AgencyTrustAttestation "
+                         "WHERE revocation_date IS NULL")["a"]
+        admin = self._one("SELECT user_id FROM AppUser WHERE username = 'admin'")["user_id"]
+        update = ("UPDATE public.AgencyTrustAttestation SET revocation_date = now(), "
+                  "revocation_reason = 'withdrawn by an update' WHERE attestation_id = %s")
+        self._refused("only through uc10_revoke_attestation", update, (edge,))
+        for table, create in (("pg_proc", self.OWN_PROC), ("pg_class", self.OWN_CLASS)):
+            self._own(table, create)
+            self._refused("only through uc10_revoke_attestation", update, (edge,))
+        self.cur.execute("CALL public.uc10_revoke_attestation(%s, 'withdrawn by its procedure', %s)", (edge, admin))
+        self.assertTrue(self._one("SELECT revocation_date IS NOT NULL AS gone FROM public.AgencyTrustAttestation "
+                                  "WHERE attestation_id = %s", (edge,))["gone"], "the procedure still withdraws it")
+
+    def test_an_enrollment_status_is_written_only_by_its_recorder(self):
+        insert = ("INSERT INTO public.EnrollmentStatusEvent (individual_id, status, transition_reason, "
+                  "recorded_by_agency_id) VALUES (5, 'ENROLLED', 'STATED_BY_THE_CALLER', 1)")
+        says = "written only by the trigger that records an enrollment"
+        self._refused("permission denied for table", insert)
+        # Asked of a role that holds INSERT, so the rule answers and not the grant.
+        owner = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
+        self.addCleanup(owner.close)
+        with owner.cursor() as cur:
+            cur.execute("GRANT INSERT ON EnrollmentStatusEvent TO polaris_app")
+            cur.execute("SET LOCAL SESSION AUTHORIZATION polaris_app")
+            self._refused(says, insert, cur=cur)
+            self._own("pg_class", self.OWN_CLASS, cur)
+            self._refused(says, insert, cur=cur)
+        owner.rollback()
+
+
+class TestRulesAskForTheTableOwner(unittest.TestCase):
+    """2026-12-23. What decides a rule, and who may set it to work.
+
+    A rule that admits the schema owner's routines compares current_user with the owner of the table
+    the trigger fires on (TG_RELID). A trigger function is executable by its owner alone, and fires for
+    everyone's writes. The four records their recorders write (AgencyEvent, AppUserEvent,
+    RelyingPartyEvent, EnrollmentStatusEvent) accept a row only from the table's owner, which is what
+    the recorders run as, and the application role holds no INSERT on them. The routines that lock and
+    detach the event partitions act on the schema's own tables. Only the owner creates in the schema
+    public.
+
+    The tests connect as polaris_app and give the session routines, tables and triggers of its own in
+    its temporary schema; everything is rolled back."""
+
+    #: The four records: an INSERT with values the table's own CHECKs accept.
+    RECORDS = {
+        "AgencyEvent": "INSERT INTO public.AgencyEvent (agency_id, name, event_type, field, old_value, new_value, "
+                       "widened) VALUES (1, 'x', 'RENAMED', 'name', 'a', 'b', false)",
+        "AppUserEvent": "INSERT INTO public.AppUserEvent (user_id, username, event_type, field) "
+                        "VALUES (1, 'admin', 'RENAMED', 'username')",
+        "RelyingPartyEvent": "INSERT INTO public.RelyingPartyEvent (rp_id, client_id, event_type) "
+                             "VALUES (1, 'rp_x', 'REGISTERED')",
+        "EnrollmentStatusEvent": "INSERT INTO public.EnrollmentStatusEvent (individual_id, status, "
+                                 "transition_reason, recorded_by_agency_id) VALUES (5, 'ENROLLED', 'STATED', 1)",
+    }
+    RECORDERS = ("record_agency_change", "record_app_user_change", "record_relying_party_change",
+                 "seed_default_enrollment_status")
+    TRIGGER_FUNCTIONS = ("SELECT p.oid, p.oid::regprocedure::text AS f, p.proowner::regrole::text AS owner "
+                         "  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                         " WHERE p.prorettype = 'trigger'::regtype AND n.nspname !~ '^(pg_|information_schema$)' "
+                         " ORDER BY 2")
+
+    def setUp(self):
+        self.conn = self._app()
+        self.cur = self.conn.cursor()
+
+    def _app(self):
+        conn = TestC1PrivilegeBoundary._app_conn(self)
+        self.addCleanup(conn.rollback)   # runs before the close _app_conn registered
+        return conn
+
+    def _owner(self):
+        conn = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
+        self.addCleanup(conn.close)
+        self.addCleanup(conn.rollback)
+        return conn.cursor()
+
+    def _one(self, sql, args=(), cur=None):
+        cur = cur or self.cur
+        cur.execute(sql, args or None)
+        return cur.fetchone()
+
+    def _refused(self, says, sql, args=(), cur=None):
+        """SQL is refused with SAYS in the message, and nothing of it is kept."""
+        cur = cur or self.cur
+        cur.execute("SAVEPOINT attempt")
+        try:
+            cur.execute(sql, args or None)
+        except pg_errors.InsufficientPrivilege as exc:
+            self.assertIn(says, str(exc))
+        else:
+            self.fail("accepted, %d row(s): %s" % (cur.rowcount, sql))
+        finally:
+            cur.execute("ROLLBACK TO SAVEPOINT attempt")
+
+    def _routine(self, name, cur=None):
+        """The session's own routine NAME, in its temporary schema."""
+        cur = cur or self.cur
+        cur.execute("CREATE FUNCTION pg_temp." + name + "() RETURNS integer LANGUAGE sql AS 'SELECT 1'")
+        found = self._one("SELECT count(*) AS n FROM pg_catalog.pg_proc WHERE proname = %s "
+                          "AND pronamespace = pg_catalog.pg_my_temp_schema()", (name,), cur)["n"]
+        self.assertEqual(found, 1, "fixture: the session does not hold a routine named " + name)
+
+    # -- the comparison with the owner ------------------------------------------------------------
+
+    def test_a_revocation_asks_for_the_tables_owner(self):
+        token = self._one("SELECT min(token_id) AS t FROM IdentityToken WHERE status = 'ACTIVE'")["t"]
+        update = "UPDATE public.IdentityToken SET status = 'REVOKED' WHERE token_id = %s"
+        self.cur.execute("SELECT set_config('polaris.revoke_check_done', '1', true)")
+        self._refused("Use uc8_revoke_token()", update, (token,))
+        self._routine("uc8_revoke_token")
+        self._refused("Use uc8_revoke_token()", update, (token,))
+
+    def test_an_attestations_end_asks_for_the_tables_owner(self):
+        edge = self._one("SELECT min(attestation_id) AS a FROM AgencyTrustAttestation "
+                         "WHERE revocation_date IS NULL")["a"]
+        update = ("UPDATE public.AgencyTrustAttestation SET revocation_date = now(), "
+                  "revocation_reason = 'withdrawn by an update' WHERE attestation_id = %s")
+        self._refused("only through uc10_revoke_attestation", update, (edge,))
+        self._routine("uc10_revoke_attestation")
+        self._refused("only through uc10_revoke_attestation", update, (edge,))
+
+    def test_the_purge_exception_asks_for_the_tables_owner(self):
+        """Asked of a role that holds DELETE, so the rule answers and not the grant."""
+        cur = self._owner()
+        self.assertGreater(self._one("SELECT count(*) AS n FROM AgencyEvent", cur=cur)["n"], 0, "fixture")
+        cur.execute("GRANT DELETE ON AgencyEvent TO polaris_app")
+        cur.execute("SET LOCAL ROLE polaris_app")
+        cur.execute("SELECT set_config('polaris.purge_in_progress', 'TRUE', true)")
+        self._refused("append-only", "DELETE FROM public.AgencyEvent", cur=cur)
+        self._routine("uc_archive_purge", cur)
+        self._refused("append-only", "DELETE FROM public.AgencyEvent", cur=cur)
+
+    def test_the_owners_procedures_work_beside_another_sessions_routines(self):
+        """The three procedures, while another session holds a routine of each name, committed."""
+        for name in ("uc10_revoke_attestation", "uc8_revoke_token", "uc_archive_purge"):
+            self._routine(name)
+        self.conn.commit()
+        try:
+            cur = self._owner()
+            admin = self._one("SELECT user_id FROM AppUser WHERE username = 'admin'", cur=cur)["user_id"]
+            with self.subTest("uc10_revoke_attestation"):
+                edge = self._one("SELECT min(attestation_id) AS a FROM AgencyTrustAttestation "
+                                 "WHERE revocation_date IS NULL", cur=cur)["a"]
+                cur.execute("CALL uc10_revoke_attestation(%s, 'ended by its procedure', %s)", (edge, admin))
+                self.assertTrue(self._one("SELECT revocation_date IS NOT NULL AS ended FROM AgencyTrustAttestation "
+                                          "WHERE attestation_id = %s", (edge,), cur)["ended"])
+            cur.connection.rollback()
+            with self.subTest("uc8_revoke_token"):
+                row = self._one("SELECT t.token_id, t.issuing_agency_id, a.agency_id AS cosigner FROM IdentityToken t "
+                                "JOIN AgencyAlgorithmAuth a ON a.algorithm_id = t.algorithm_id "
+                                " AND a.authorization_type = 'BOTH' AND a.agency_id <> t.issuing_agency_id "
+                                "WHERE t.status = 'ACTIVE' ORDER BY 1, 3 LIMIT 1", cur=cur)
+                cur.execute("CALL uc8_revoke_token(%s, %s, 'COMPROMISED', 'https://crl.example/x', %s)",
+                            (row["token_id"], row["issuing_agency_id"], row["cosigner"]))
+                self.assertEqual(self._one("SELECT status FROM IdentityToken WHERE token_id = %s",
+                                           (row["token_id"],), cur)["status"], "REVOKED")
+            cur.connection.rollback()
+            with self.subTest("uc_archive_purge"):
+                cur.execute("INSERT INTO TokenLifecycleEvent (token_id, event_type, event_timestamp, reason_code) "
+                            "VALUES (1, 'ISSUED', now() - INTERVAL '2200 days', 'OWNER_PURGE_TEST')")
+                cur.execute("CALL uc_archive_purge((now() - INTERVAL '2000 days')::timestamptz, "
+                            "'s3://polaris-archive/owner-test.tar.zst', %s, %s, NULL, NULL)", ("a" * 64, admin))
+                self.assertEqual(self._one("SELECT count(*) AS n FROM TokenLifecycleEvent "
+                                           "WHERE reason_code = 'OWNER_PURGE_TEST'", cur=cur)["n"], 0)
+        finally:
+            for name in ("uc10_revoke_attestation", "uc8_revoke_token", "uc_archive_purge"):
+                self.cur.execute("DROP FUNCTION pg_temp." + name + "()")
+            self.conn.commit()
+
+    def test_the_tables_and_the_owners_routines_have_one_owner(self):
+        """What the comparison rests on: every table and partition of the schema, and every routine that
+        runs as its owner, belong to one role. console_read belongs to its reader and writes no table."""
+        self.cur.execute(
+            "SELECT 'table' AS kind, c.oid::regclass::text AS name, c.relowner::regrole::text AS owner FROM pg_class c "
+            " WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') UNION ALL "
+            "SELECT 'routine', p.oid::regprocedure::text, p.proowner::regrole::text FROM pg_proc p "
+            " WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef AND p.proname <> 'console_read'")
+        rows = self.cur.fetchall()
+        self.assertGreater(sum(r["kind"] == "table" for r in rows), 60)
+        self.assertGreater(sum(r["kind"] == "routine" for r in rows), 30)
+        owner = next(r["owner"] for r in rows if r["name"] == "identitytoken")
+        self.assertEqual([r for r in rows if r["owner"] != owner], [])
+
+    # -- the trigger functions --------------------------------------------------------------------
+
+    def test_only_its_owner_may_execute_a_trigger_function(self):
+        """Read from the catalog: every trigger function outside the system schemas, whatever file or
+        migration made it, and every grantee in its access list."""
+        self.cur.execute(self.TRIGGER_FUNCTIONS)
+        rows = self.cur.fetchall()
+        self.assertGreaterEqual(len(rows), 44, "the catalog holds fewer trigger functions than the schema makes")
+        self.cur.execute(
+            "SELECT p.oid::regprocedure::text AS f, CASE WHEN a.grantee = 0 THEN 'PUBLIC' "
+            "       ELSE a.grantee::regrole::text END AS grantee "
+            "  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+            " CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a "
+            " WHERE p.prorettype = 'trigger'::regtype AND n.nspname !~ '^(pg_|information_schema$)' "
+            "   AND a.grantee <> p.proowner ORDER BY 1, 2")
+        self.assertEqual([(r["f"], r["grantee"]) for r in self.cur.fetchall()], [],
+                         "trigger functions a role other than their owner may execute")
+
+    def test_what_a_rule_calls_names_its_path(self):
+        """plpgsql resolves the types a routine declares at its first call in a session, under the path in
+        force at that call, and keeps them; a LANGUAGE sql body is read under the path of the call. So every
+        routine that a trigger function or an owner-run routine calls names the path too. Read from the
+        catalog, the bodies followed from call to call."""
+        self.cur.execute(
+            "SELECT p.oid::regprocedure::text AS f, p.proname AS name, l.lanname AS lang, coalesce(p.prosrc, '') AS body, "
+            "       p.prosecdef OR p.prorettype = 'trigger'::regtype AS starts, "
+            "       coalesce(p.proconfig && ARRAY['search_path=public, pg_temp', 'search_path=pg_catalog, pg_temp'], false) AS path "
+            "  FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang WHERE p.pronamespace = 'public'::regnamespace")
+        routines = {}
+        for r in self.cur.fetchall():
+            routines.setdefault(r["name"], []).append(r)
+        reached, follow = set(), [n for n, rs in routines.items() if any(r["starts"] for r in rs)]
+        self.assertGreater(len(follow), 60, "the catalog holds fewer rules and owner-run routines than the schema makes")
+        while follow:
+            name = follow.pop()
+            if name in reached:
+                continue
+            reached.add(name)
+            for r in routines[name]:
+                code = re.sub(r"--[^\n]*|/\*.*?\*/", " ", r["body"], flags=re.S)
+                follow += [w for w in (w.lower() for w in re.findall(r"(\w+)\s*\(", code)) if w in routines]
+        self.assertIn("_rp_weakens", reached, "fixture: the bodies were not followed")
+        self.assertIn("retention_days_for", reached, "fixture: a LANGUAGE sql body was not followed")
+        self.assertEqual(sorted(r["f"] for n in reached for r in routines[n] if r["lang"] in ("plpgsql", "sql") and not r["path"]),
+                         [], "routines a rule or an owner-run routine calls that name neither the schema's path nor the catalog's")
+
+    def test_the_application_attaches_no_trigger_function_of_the_schema(self):
+        self.cur.execute(self.TRIGGER_FUNCTIONS)
+        functions = [r["f"] for r in self.cur.fetchall()]
+        self.cur.execute("CREATE TEMPORARY TABLE own_table (token_id integer, status text)")
+        for f in functions:
+            with self.subTest(f):
+                self._refused("permission denied for function",
+                              "CREATE TRIGGER own_trigger AFTER UPDATE ON pg_temp.own_table "
+                              "FOR EACH ROW EXECUTE FUNCTION public." + f)
+
+    def _tolerant(self, *statements):
+        """The statements in turn, each refused or not: the test then reads what they left."""
+        for sql in statements:
+            self.cur.execute("SAVEPOINT step")
+            try:
+                self.cur.execute(sql)
+            except psycopg2.Error:
+                self.cur.execute("ROLLBACK TO SAVEPOINT step")
+
+    def test_a_write_to_the_sessions_own_table_leaves_no_lifecycle_event(self):
+        token = self._one("SELECT min(token_id) AS t FROM IdentityToken WHERE status = 'ACTIVE'")["t"]
+        count = "SELECT count(*) AS n FROM public.TokenLifecycleEvent WHERE token_id = %s"
+        before = self._one(count, (token,))["n"]
+        self.cur.execute("CREATE TEMPORARY TABLE own_table AS SELECT %s AS token_id, 'ACTIVE'::text AS status", (token,))
+        self._tolerant("CREATE TRIGGER own_trigger AFTER UPDATE ON pg_temp.own_table FOR EACH ROW "
+                       "EXECUTE FUNCTION public.audit_token_state_change()",
+                       "UPDATE pg_temp.own_table SET status = 'REVOKED'")
+        self.assertEqual(self._one("SELECT status FROM pg_temp.own_table")["status"], "REVOKED", "fixture")
+        self.assertEqual(self._one(count, (token,))["n"], before, "an event for a credential whose status did not change")
+
+    def test_a_truncate_of_the_sessions_own_table_keeps_the_counts(self):
+        counts = "SELECT count(*) AS n, coalesce(sum(n), 0) AS total FROM public.PopulationCount"
+        before = self._one(counts)
+        self.assertGreater(before["n"], 0, "fixture: no population count to keep")
+        self._tolerant("CREATE TEMPORARY TABLE identitytoken (token_id integer)",
+                       "CREATE TRIGGER own_trigger AFTER TRUNCATE ON pg_temp.identitytoken FOR EACH STATEMENT "
+                       "EXECUTE FUNCTION public.population_count_truncated()",
+                       "TRUNCATE pg_temp.identitytoken")
+        self.assertEqual(self._one(counts), before)
+
+    def test_ordinary_writes_still_fire_the_triggers(self):
+        """PostgreSQL asks for EXECUTE when a trigger is created, not when it fires."""
+        token = self._one("SELECT min(token_id) AS t FROM IdentityToken WHERE status = 'ACTIVE'")["t"]
+        events = "SELECT count(*) AS n FROM TokenLifecycleEvent WHERE token_id = %s AND event_type = 'LOST'"
+        before = self._one(events, (token,))["n"]
+        self.cur.execute("UPDATE IdentityToken SET status = 'LOST' WHERE token_id = %s", (token,))
+        self.assertEqual(self.cur.rowcount, 1)
+        self.assertEqual(self._one(events, (token,))["n"], before + 1, "the status change is recorded")
+        with self.assertRaises(psycopg2.Error) as ctx:
+            self.cur.execute("UPDATE IdentityToken SET status = 'ACTIVE' WHERE token_id = %s", (token,))
+        self.assertIn("Illegal token state transition", str(ctx.exception))
+
+    def test_the_triggers_fire_on_a_partition_made_later(self):
+        """The partition manager, as the owner, clones the triggers onto each partition it makes; the
+        application's rows there meet the same rules. In one transaction, rolled back, with the
+        session's own identity moved to polaris_app, because the rule on a SUCCESS asks for it."""
+        cur = self._owner()
+        cur.execute("CREATE TEMPORARY TABLE before_it AS SELECT inhrelid FROM pg_inherits")
+        cur.execute("CALL uc_ensure_event_partitions(8)")
+        part = self._one("SELECT c.relname, substring(pg_get_expr(c.relpartbound, c.oid) FROM $$FROM \\('([^']+)'$$) AS lo "
+                         "  FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+                         " WHERE i.inhparent = 'verificationevent'::regclass "
+                         "   AND i.inhrelid NOT IN (SELECT inhrelid FROM before_it) ORDER BY 1 LIMIT 1", cur=cur)
+        self.assertIsNotNone(part, "fixture: no partition was made")
+        revoked = self._one("SELECT min(token_id) AS t FROM IdentityToken WHERE status = 'REVOKED'", cur=cur)["t"]
+        insert = ("INSERT INTO VerificationEvent (token_id, requesting_agency_id, context_id, outcome, "
+                  "disclosure_level, event_timestamp) VALUES (%s, 1, 1, 'SUCCESS', %s, %s::timestamp + interval '1 day') "
+                  "RETURNING tableoid::regclass::text AS part")
+        cur.execute("SET LOCAL SESSION AUTHORIZATION polaris_app")
+        self.assertEqual(self._one(insert, (None, "ZERO_KNOWLEDGE", part["lo"]), cur)["part"], part["relname"])
+        cur.execute("SAVEPOINT attempt")
+        with self.assertRaises(pg_errors.CheckViolation) as ctx:
+            cur.execute(insert, (revoked, "FULL", part["lo"]))
+        self.assertIn("cannot have succeeded", str(ctx.exception))
+        cur.execute("ROLLBACK TO SAVEPOINT attempt")
+        cur.execute("RESET SESSION AUTHORIZATION")
+        self._refused("append-only", "DELETE FROM " + part["relname"], cur=cur)
+
+    # -- the four records -------------------------------------------------------------------------
+
+    def _writer_of(self, sql, cur):
+        """The session's own trigger, on its own table, that runs SQL: how deep a trigger stands is
+        then no longer what refuses."""
+        cur.execute("CREATE TEMPORARY TABLE IF NOT EXISTS own_table (x integer)")
+        cur.execute("CREATE OR REPLACE FUNCTION pg_temp.own_writer() RETURNS trigger LANGUAGE plpgsql AS "
+                    "$own$BEGIN " + sql + "; RETURN NEW; END$own$")
+        cur.execute("DROP TRIGGER IF EXISTS own_trigger ON pg_temp.own_table")
+        cur.execute("CREATE TRIGGER own_trigger AFTER INSERT ON pg_temp.own_table FOR EACH ROW "
+                    "EXECUTE FUNCTION pg_temp.own_writer()")
+
+    def test_a_record_is_not_the_applications_to_write(self):
+        """Refused by the grant, directly and from a trigger; and by the rule on the table itself to a
+        role that holds INSERT."""
+        for table, insert in self.RECORDS.items():
+            with self.subTest(table, holds_insert=False):
+                self._refused("permission denied for table", insert)
+                self._writer_of(insert, self.cur)
+                self._refused("permission denied for table", "INSERT INTO pg_temp.own_table VALUES (1)")
+        cur = self._owner()
+        for table, insert in self.RECORDS.items():
+            with self.subTest(table, holds_insert=True):
+                cur.execute("GRANT INSERT ON " + table + " TO polaris_app")
+                cur.execute("SET LOCAL ROLE polaris_app")
+                self._refused("written only by the trigger", insert, cur=cur)
+                self._writer_of(insert, cur)
+                self._refused("written only by the trigger", "INSERT INTO pg_temp.own_table VALUES (1)", cur=cur)
+            cur.connection.rollback()
+
+    def test_a_routine_that_runs_as_the_owner_states_no_record(self):
+        """The owner's name is not enough: a row must come from inside a trigger. A routine that runs as
+        the owner and inserts the row itself is refused in the application's session."""
+        cur = self._owner()
+        for table, insert in self.RECORDS.items():
+            cur.execute("CREATE FUNCTION pg_temp.states_" + table + "() RETURNS void LANGUAGE plpgsql "
+                        "SECURITY DEFINER SET search_path = public, pg_temp AS $own$BEGIN " + insert + "; END$own$")
+        cur.execute("SET LOCAL SESSION AUTHORIZATION polaris_app")
+        for table in self.RECORDS:
+            with self.subTest(table):
+                self._refused("written only by the trigger", "SELECT pg_temp.states_" + table + "()", cur=cur)
+
+    def test_the_recorders_write_as_the_owner_and_name_the_session(self):
+        """db_role is session_user, which SECURITY DEFINER does not change: the row the application's
+        change leaves names the application, whoever the recorder runs as."""
+        self.cur.execute("SELECT proname FROM pg_proc WHERE proname = ANY (%s) AND prosecdef "
+                         "AND pronamespace = 'public'::regnamespace", (list(self.RECORDERS),))
+        self.assertEqual(sorted(r["proname"] for r in self.cur.fetchall()), sorted(self.RECORDERS))
+        self.cur.execute("UPDATE Agency SET name = name || ' (renamed)' WHERE agency_id = 1")
+        row = self._one("SELECT event_type, db_role FROM AgencyEvent WHERE agency_id = 1 ORDER BY event_id DESC LIMIT 1")
+        self.assertEqual((row["event_type"], row["db_role"]), ("RENAMED", "polaris_app"))
+        person = self._one("INSERT INTO Individual (legal_name, date_of_birth, jurisdiction) "
+                           "VALUES ('Recorder Test', '1990-01-01', 'US') RETURNING individual_id")["individual_id"]
+        self.assertEqual(self._one("SELECT status FROM EnrollmentStatusEvent WHERE individual_id = %s",
+                                   (person,))["status"], "NOT_ENROLLED")
+        cur = self._owner()
+        me = self._one("SELECT session_user::text AS me", cur=cur)["me"]
+        cur.execute("SELECT set_config('polaris.justification', 'a record this test makes and rolls back', true)")
+        cur.execute("INSERT INTO AppUser (username, password_hash, role) VALUES ('recorder.test', 'x', 'auditor')")
+        cur.execute("INSERT INTO RelyingParty (client_id, client_secret_hash, org_name) "
+                    "VALUES ('rp_recordertest00001', 'x', 'Recorder Test')")
+        for table, key, value in (("AppUserEvent", "username", "recorder.test"),
+                                  ("RelyingPartyEvent", "client_id", "rp_recordertest00001")):
+            row = self._one("SELECT count(*) AS n, min(db_role) AS by FROM " + table + " WHERE " + key + " = %s",
+                            (value,), cur)
+            self.assertEqual((row["n"], row["by"]), (1, me), table)
+        # The rule on the table says it, not only the column's default: a trigger of the owner's that
+        # names another role leaves the session's.
+        self._writer_of("INSERT INTO public.AgencyEvent (agency_id, name, event_type, field, old_value, new_value, "
+                        "widened, db_role) VALUES (1, 'x', 'RENAMED', 'name', 'a', 'b', false, 'another_role')", cur)
+        cur.execute("INSERT INTO pg_temp.own_table VALUES (1)")
+        self.assertEqual(self._one("SELECT db_role FROM AgencyEvent ORDER BY event_id DESC LIMIT 1", cur=cur)["db_role"], me)
+
+    def test_the_owners_own_insert_table_by_table(self):
+        """A direct INSERT by the owner: refused on the three records of changes, accepted on
+        EnrollmentStatusEvent (the sample load)."""
+        cur = self._owner()
+        for table, insert in self.RECORDS.items():
+            with self.subTest(table):
+                if table == "EnrollmentStatusEvent":
+                    cur.execute(insert)
+                    self.assertEqual(cur.rowcount, 1)
+                else:
+                    self._refused("written only by the trigger", insert, cur=cur)
+
+    # -- the partition routines -------------------------------------------------------------------
+
+    def test_the_partition_routines_act_on_the_schemas_own_tables(self):
+        """The lock and the detach find the event partitions in the catalog, which lists every
+        session's temporary tables beside the schema's. A partitioned table another session holds,
+        with an event table's name, and its partitions, named as tables of the schema, are left out."""
+        parents = ("SELECT count(*) AS n FROM pg_inherits WHERE inhparent IN ('public.tokenlifecycleevent'::regclass, "
+                   "'public.verificationevent'::regclass, 'public.enrollmentstatusevent'::regclass, "
+                   "'public.authauditlog'::regclass)")
+        part = self._one("SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+                         "WHERE i.inhparent = 'public.verificationevent'::regclass "
+                         "AND pg_get_expr(c.relpartbound, c.oid) <> 'DEFAULT' ORDER BY 1 LIMIT 1")["relname"]
+        for parent, name in (("authauditlog", "agency"), ("verificationevent", part)):
+            self.cur.execute("CREATE TEMPORARY TABLE " + parent + " (x timestamp) PARTITION BY RANGE (x)")
+            self.cur.execute("CREATE TEMPORARY TABLE " + name + " PARTITION OF pg_temp." + parent
+                             + " FOR VALUES FROM ('2020-01-01') TO ('2020-02-01')")
+        self.conn.commit()
+        try:
+            cur = self._owner()
+            with self.subTest("the lock"):
+                self.assertEqual(self._one("SELECT polaris_lock_event_partitions() AS n", cur=cur)["n"],
+                                 self._one(parents, cur=cur)["n"])
+                self.assertTrue(self._one("SELECT has_table_privilege('polaris_app', 'public.agency', 'SELECT') AS r",
+                                          cur=cur)["r"], "the lock took a right on a table that is no partition")
+            cur.connection.rollback()
+            with self.subTest("the detach"):
+                self.assertEqual(self._one("CALL uc_detach_event_partitions_before('2020-06-01'::timestamptz)",
+                                           cur=cur)["p_detached"], [])
+                self.assertEqual(self._one("SELECT count(*) AS n FROM pg_inherits WHERE inhrelid = %s::regclass",
+                                           ("public." + part,), cur)["n"], 1, "a current partition was detached")
+        finally:
+            self.cur.execute("DROP TABLE pg_temp.authauditlog, pg_temp.verificationevent")
+            self.conn.commit()
+
+    # -- the schema -------------------------------------------------------------------------------
+
+    def test_only_the_owner_creates_in_the_schema(self):
+        self.cur.execute("SELECT r.rolname FROM pg_roles r WHERE has_schema_privilege(r.oid, 'public', 'CREATE') "
+                         "AND r.rolname ~ '^polaris_'")
+        self.assertEqual(self.cur.fetchall(), [])
+        self.assertFalse(self._one("SELECT has_schema_privilege('public', 'public', 'CREATE') AS c")["c"],
+                         "PUBLIC may create in the schema public")
+        self._refused("permission denied for schema public", "CREATE TABLE public.own_table (x integer)")
+        self.cur.execute("CREATE TEMPORARY TABLE own_staging (x integer)")   # bulk-enroll stages its file in one
+
+
+class TestARuleFiresOnlyOnTheSchemasOwnTables(unittest.TestCase):
+    """2026-12-23. A trigger function that runs as its owner works for its owner's tables and for no other.
+
+    PostgreSQL asks for EXECUTE when a trigger is created, not when it fires, so the function asks itself,
+    first, whose table it fires on. Here each of them is attached, with every event the schema's own
+    triggers use it for, to a table that belongs to polaris_app: a temporary one, then a permanent one in
+    the schema public. polaris_app then writes to its own table: the write is refused in the function's
+    words and no table of the schema is touched. The list is the catalog's. One transaction, rolled back."""
+
+    SAYS = "this rule fires only on the schema's own tables"
+    USES = ("SELECT p.proname AS f, c.oid AS table_oid, c.relname AS table, pg_get_triggerdef(t.oid) AS made "
+            "  FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_class c ON c.oid = t.tgrelid "
+            " WHERE p.prosecdef AND NOT t.tgisinternal AND t.tgparentid = 0 "
+            "   AND p.pronamespace = 'public'::regnamespace ORDER BY 1, 3, 4")
+    #: Rows written so far in this transaction to any table of the schema but %s, undone writes included.
+    WRITTEN = ("SELECT coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0) AS n FROM pg_stat_xact_user_tables "
+               " WHERE schemaname = 'public' AND relid <> %s")
+    WRITES = {"INSERT": "INSERT INTO {0} SELECT * FROM {0} LIMIT 1", "UPDATE": "UPDATE {0} SET {1} = {1}",
+              "DELETE": "DELETE FROM {0}", "TRUNCATE": "TRUNCATE {0}"}
+
+    def setUp(self):
+        conn = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
+        self.addCleanup(conn.close)
+        self.addCleanup(conn.rollback)
+        self.cur = conn.cursor()
+
+    def _all(self, sql, args=()):
+        self.cur.execute(sql, args or None)
+        return self.cur.fetchall()
+
+    def _attach(self, use, table):
+        """TABLE, with rows of the table USE stands on, belongs to polaris_app and carries USE's trigger."""
+        self.cur.execute("CREATE TABLE %s AS SELECT * FROM public.%s" % (table, use["table"]))
+        if not self._all("SELECT count(*) AS n FROM " + table)[0]["n"]:
+            self.cur.execute("INSERT INTO %s DEFAULT VALUES" % table)   # a row trigger needs a row to fire for
+        self.cur.execute("ALTER TABLE %s OWNER TO polaris_app" % table)
+        # Without its condition and its columns: every write of the kind sets it off.
+        made = re.sub(r" WHEN \(.*\) EXECUTE ", " EXECUTE ", re.sub(r" UPDATE OF [\w, ]+? ON ", " UPDATE ON ", use["made"]))
+        made, n = re.subn(r"^CREATE TRIGGER \S+ (.*?) ON public\.\S+ ", r"CREATE TRIGGER own_trigger \1 ON " + table + " ", made)
+        self.assertEqual(n, 1, "fixture: the trigger's definition was not read: " + use["made"])
+        self.cur.execute(made)
+        return re.search(r" (?:BEFORE|AFTER) (.*?) ON ", made).group(1).split(" OR ")
+
+    def test_every_owner_run_trigger_function_refuses_a_table_that_is_not_its_owners(self):
+        functions = [r["f"] for r in self._all(
+            "SELECT proname AS f FROM pg_proc WHERE prorettype = 'trigger'::regtype AND prosecdef "
+            "AND pronamespace = 'public'::regnamespace ORDER BY 1")]
+        self.assertGreaterEqual(len(functions), 19, "the catalog holds fewer than the schema makes")
+        uses = self._all(self.USES)
+        self.assertEqual(sorted({u["f"] for u in uses}), functions, "a function no trigger uses was not tried")
+        for table in ("pg_temp.kept", "public.kept"):
+            for use in uses:
+                self.cur.execute("SAVEPOINT use")
+                try:
+                    events = self._attach(use, table)
+                    mine = self._all("SELECT %s::regclass::oid AS o, (SELECT attname FROM pg_attribute WHERE attrelid = %s::regclass "
+                                     "AND attnum = 1) AS c", (table, table))[0]
+                    self.cur.execute("SET LOCAL SESSION AUTHORIZATION polaris_app")
+                    for event in events:
+                        with self.subTest(function=use["f"], table=table, of=use["table"], event=event):
+                            before = self._all(self.WRITTEN, (mine["o"],))[0]["n"]
+                            self.cur.execute("SAVEPOINT write")
+                            try:
+                                self.cur.execute(self.WRITES[event].format(table, mine["c"]))
+                                said = "accepted"
+                            except psycopg2.Error as exc:
+                                said = str(exc)
+                            self.cur.execute("ROLLBACK TO SAVEPOINT write")
+                            self.assertIn(self.SAYS, said)
+                            self.assertEqual(self._all(self.WRITTEN, (mine["o"],))[0]["n"], before,
+                                             "a table of the schema was written")
+                finally:
+                    self.cur.execute("ROLLBACK TO SAVEPOINT use")
+
+    def test_the_same_functions_work_for_the_owners_table(self):
+        """The question is whose table it is, and nothing else: the same trigger on a table of the owner's
+        writes. A status changed there leaves its event, as on the credential table itself."""
+        use = next(u for u in self._all(self.USES) if u["f"] == "audit_token_state_change")
+        self._attach(use, "public.kept")
+        self.cur.execute("ALTER TABLE public.kept OWNER TO CURRENT_USER")
+        count = "SELECT count(*) AS n FROM public.TokenLifecycleEvent"
+        before = self._all(count)[0]["n"]
+        self.cur.execute("UPDATE public.kept SET status = 'LOST' WHERE token_id = "
+                         "(SELECT min(token_id) FROM public.kept WHERE status = 'ACTIVE')")
+        self.assertEqual(self.cur.rowcount, 1, "fixture")
+        self.assertEqual(self._all(count)[0]["n"], before + 1)
 
 
 class TestChainAnchorRecord(unittest.TestCase):

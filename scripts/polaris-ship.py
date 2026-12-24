@@ -493,7 +493,7 @@ UNSHARDED_SUITES = {
                 "test_oid4vp_conformance_drill", "test_sdk_drill", "test_app_drill",
                 "test_mdoc_drill",
                 "test_ci_changes", "test_ci_gate", "test_compose_parse", "test_operator_env", "test_key_event",
-                "test_doctor", "test_evaluate", "test_restore_schema_check", "test_sync_objects_parity",
+                "test_doctor", "test_evaluate", "test_restore_schema_check", "test_restore_check", "test_sync_objects_parity",
                 "test_event_partition_migration", "test_database_settings", "test_db_state", "test_db_reference",
                 "test_pgbackrest_conf", "test_db_init", "test_dev_tunnel", "test_tree_gate",
                 "test_transparency_tools", "test_govulncheck_gate", "test_window_traffic", "test_ci_installs",

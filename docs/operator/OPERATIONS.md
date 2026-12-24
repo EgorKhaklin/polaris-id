@@ -418,9 +418,27 @@ problem; do not edit history.
 | 2    | usage error |
 | 3    | migrations directory missing/empty (only an issue for `--up`/`--down`) |
 | 4    | filename validation error (must match `YYYY-MM-DD-NNN-slug`) |
-| 5    | database call failed (migration content or psql error) |
+| 5    | database call failed (migration content or psql error), or the schema `public` holds an object that is not its owner's |
 | 6    | SHA-256 mismatch on revert: file edited post-apply, refusing |
 | 7    | invalid argument (e.g., `--down 0`) |
+
+**One owner.** The database's routines and rules look their tables, functions,
+operators and types up in the schema `public`, so everything in it belongs to
+the role that owns the tables, or to an extension. `--up`, `--down` and
+`--sync-objects` (every deploy) list what does not before they run anything
+else, and stop with exit code 5; `polaris-db-init.sh` refuses such a database
+the same way. (A superuser that deploys to another owner's schema makes some
+views and plain routines of its own there; those stop nothing.) The message
+names each object with its owner, and after `HINT:` the statement a superuser
+runs in that database: a partition, a trigger function of the tables that runs
+as its caller, or an object of a superuser's is given to the owner of the
+tables; any other is moved, as it is and with the owner it has, to the schema
+`polaris_set_aside`, which nothing searches. Read the list before you run the
+statement: a routine of Polaris's own that another role loaded belongs in
+`public`, so compare it with `polaris_sql/` and give it to the owner of the
+tables instead (`ALTER ROUTINE <routine> OWNER TO <table_owner>`). Look at what
+was moved, and drop it once nobody needs it. Create no objects of your own in
+`public`: give them a schema of their own.
 
 **Backups + migrations.** Take a backup BEFORE applying a migration on
 production. Polaris does not pause writes during the migration's transaction;
@@ -978,6 +996,25 @@ the application changes.
   partition) but forfeits fast detach-based purge for that month, so keep the
   timer running. Run it by hand against the stack with
   `scripts/polaris-partition-maintenance.sh`.
+- **Who makes them.** The role that owns the event tables. A partition belongs
+  to the role that makes it, and the rules compare the current role with the
+  partition's owner: in a month whose partition of `EnrollmentStatusEvent`
+  belongs to another role no person can be added, in one whose partition of
+  `VerificationEvent` does no verification can be recorded, and the purge of
+  the rows in such a partition is refused. The script above and the timer run
+  as `postgres`, which owns the tables of the shipped stack; on a database
+  with another owner, call the manager as that owner. This lists every
+  partition with another owner and should return nothing; a deploy stops at
+  one and names the statement a superuser runs,
+  `ALTER TABLE <partition> OWNER TO <table_owner>`:
+
+  ```sql
+  SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::regrole AS table_owner
+    FROM pg_inherits i
+    JOIN pg_class c ON c.oid = i.inhrelid
+    JOIN pg_class p ON p.oid = i.inhparent
+   WHERE p.relkind = 'p' AND p.relnamespace = 'public'::regnamespace AND c.relowner <> p.relowner;
+  ```
 - **Fast purge.** `uc_detach_event_partitions_before(cutoff)` detaches every
   whole month at or below the cutoff in O(1) (metadata only) and re-adds the
   append-only trigger to each detached table, which stays immutable until you

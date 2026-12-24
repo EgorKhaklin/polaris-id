@@ -63,7 +63,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 POLARIS_ROOT="$(cd -- "${SCRIPT_DIR}/.." &> /dev/null && pwd)"
 # Run by hand (sudo resets the environment), read the configuration polaris.service runs with.
 source "${SCRIPT_DIR}/polaris-env.sh"
-MIGRATIONS_DIR="${POLARIS_ROOT}/polaris_sql/migrations"
+SQL_DIR="${POLARIS_ROOT}/polaris_sql"
+MIGRATIONS_DIR="${SQL_DIR}/migrations"
 COMPOSE_FILE="${POLARIS_ROOT}/polaris_web/docker-compose.prod.yml"
 DEV_COMPOSE_FILE="${POLARIS_ROOT}/polaris_web/docker-compose.yml"
 
@@ -198,6 +199,12 @@ sha256_of() {
     fi
 }
 
+# The registry is read with pg_catalog as the whole search path, so nothing the schema public holds is
+# called to read it.
+read_registry() {
+    run_psql -q -v ON_ERROR_STOP=1 -c "SET search_path = pg_catalog" -c "$1"
+}
+
 # Returns 0 if name is currently applied (its last event is 'applied').
 # A registry the runner cannot read is not one with nothing applied. Until 2026-10-07 a failed
 # query here answered "not applied", so an unreadable database put every migration on disk in the
@@ -205,7 +212,7 @@ sha256_of() {
 # password, as "Pending: 110" against 93 recorded. The read is checked once before any plan, and
 # each lookup's failure stops the run.
 require_readable_registry() {
-    if ! run_psql -c "SELECT count(*) FROM schema_version" > /dev/null 2>&1; then
+    if ! read_registry "SELECT count(*) FROM public.schema_version" > /dev/null 2>&1; then
         echo "  ✗ cannot read schema_version (the connection, the credentials, or the registry itself);" >&2
         echo "    nothing was planned or applied." >&2
         exit "${EXIT_DB}"
@@ -215,8 +222,8 @@ require_readable_registry() {
 is_currently_applied() {
     local name="$1"
     local last_event
-    last_event=$(run_psql -c "
-        SELECT event_type FROM schema_version
+    last_event=$(read_registry "
+        SELECT event_type FROM public.schema_version
         WHERE name = '${name}'
         ORDER BY occurred_at DESC, event_id DESC
         LIMIT 1
@@ -229,12 +236,34 @@ is_currently_applied() {
 # of the given migration name. Empty string if never applied.
 last_apply_sha() {
     local name="$1"
-    run_psql -c "
-        SELECT file_sha256 FROM schema_version
+    read_registry "
+        SELECT file_sha256 FROM public.schema_version
         WHERE name = '${name}' AND event_type = 'applied'
         ORDER BY occurred_at DESC, event_id DESC
         LIMIT 1
     " 2>/dev/null | tr -d '[:space:]'
+}
+
+# What stands in the schema public is what a routine that runs as the owner, or a statement of a
+# migration or of an object file, may resolve a name to. So before the first of them runs, the block
+# 09_grants.sql keeps between its two marks lists what belongs to another role, and the run stops at one.
+# It reads the catalog alone and calls nothing the schema holds.
+require_the_owners_schema() {
+    local grants="${SQL_DIR}/09_grants.sql" sql_tmp out
+    sql_tmp=$(mktemp)
+    sed -n '/^-- LOOK: begin$/,/^-- LOOK: end$/p' "${grants}" > "${sql_tmp}"
+    if ! grep -q '^-- LOOK: end$' "${sql_tmp}" || ! grep -q 'RAISE EXCEPTION' "${sql_tmp}"; then
+        rm -f "${sql_tmp}"
+        echo "  ✗ ${grants} does not hold the look at the schema between its two marks; nothing was run." >&2
+        exit "${EXIT_DB}"
+    fi
+    if ! out=$(run_psql_file "${sql_tmp}" 2>&1); then
+        rm -f "${sql_tmp}"
+        echo "  ✗ the schema public holds what is not its owner's, or it could not be read; nothing was run." >&2
+        echo "${out}" >&2
+        exit "${EXIT_DB}"
+    fi
+    rm -f "${sql_tmp}"
 }
 
 # List all migration names available on disk (up.sql files).
@@ -296,17 +325,17 @@ do_status() {
 
     # Total events in the registry (audit-of-record visibility)
     local total
-    total=$(run_psql -c "SELECT count(*) FROM schema_version" 2>/dev/null | tr -d '[:space:]')
+    total=$(read_registry "SELECT count(*) FROM public.schema_version" 2>/dev/null | tr -d '[:space:]')
     echo "  schema_version events (lifetime, append-only):  ${total:-0}"
 
     # Currently-applied count
     local applied_count
-    applied_count=$(run_psql -c "
+    applied_count=$(read_registry "
         SELECT count(*) FROM (
-            SELECT name FROM schema_version sv1
+            SELECT name FROM public.schema_version sv1
             WHERE event_type = 'applied'
               AND NOT EXISTS (
-                  SELECT 1 FROM schema_version sv2
+                  SELECT 1 FROM public.schema_version sv2
                   WHERE sv2.name = sv1.name
                     AND sv2.event_type = 'reverted'
                     AND sv2.occurred_at > sv1.occurred_at
@@ -327,6 +356,7 @@ do_up() {
     fi
     validate_filenames
     require_readable_registry
+    require_the_owners_schema
 
     local pending=()
     while IFS= read -r name; do
@@ -380,9 +410,9 @@ do_up() {
             printf "VALUES ('%s', 'applied', %s, '%s');\n" "${name}" "${ACTOR_USER_ID}" "${sha}"
             printf 'COMMIT;\n'
         } > "${sql_tmp}"
-        if ! run_psql_file "${sql_tmp}" >/dev/null 2>&1; then
-            local out
-            out=$(run_psql_file "${sql_tmp}" 2>&1 || true)
+        # One run, and its own output: a failure is reported as it happened, and its transaction is rolled back.
+        local out
+        if ! out=$(run_psql_file "${sql_tmp}" 2>&1); then
             rm -f "${sql_tmp}"
             echo "  ✗ failed: ${name}" >&2
             echo "${out}" >&2
@@ -404,15 +434,16 @@ do_down() {
     fi
     validate_filenames
     require_readable_registry
+    require_the_owners_schema
 
     # Get the N most-recently-applied (currently applied) migrations,
     # in reverse order (newest first).
     local applied_csv
-    applied_csv=$(run_psql -c "
-        SELECT name FROM schema_version sv1
+    applied_csv=$(read_registry "
+        SELECT name FROM public.schema_version sv1
         WHERE event_type = 'applied'
           AND NOT EXISTS (
-              SELECT 1 FROM schema_version sv2
+              SELECT 1 FROM public.schema_version sv2
               WHERE sv2.name = sv1.name
                 AND sv2.event_type = 'reverted'
                 AND sv2.occurred_at > sv1.occurred_at
@@ -473,9 +504,9 @@ do_down() {
             printf "VALUES ('%s', 'reverted', %s, '%s');\n" "${name}" "${ACTOR_USER_ID}" "${down_sha}"
             printf 'COMMIT;\n'
         } > "${sql_tmp}"
-        if ! run_psql_file "${sql_tmp}" >/dev/null 2>&1; then
-            local out
-            out=$(run_psql_file "${sql_tmp}" 2>&1 || true)
+        # One run, and its own output: see do_up.
+        local out
+        if ! out=$(run_psql_file "${sql_tmp}" 2>&1); then
             rm -f "${sql_tmp}"
             echo "  ✗ revert failed: ${name}" >&2
             echo "${out}" >&2
@@ -498,7 +529,6 @@ do_down() {
 # would fail. All listed files are pure CREATE OR REPLACE / GRANT and verified
 # safe to re-apply to a populated DB. The deploy runs this after --up.
 # ---------------------------------------------------------------------------
-SQL_DIR="${POLARIS_ROOT}/polaris_sql"
 OBJECT_FILES=(
     03_view.sql
     05_procedures.sql
@@ -512,6 +542,7 @@ OBJECT_FILES=(
 )
 
 do_sync_objects() {
+    [[ "${DRY_RUN}" -eq 1 ]] || require_the_owners_schema
     echo "Syncing idempotent DB objects (views, procedures, triggers, grants)…"
     local f path out
     for f in "${OBJECT_FILES[@]}"; do
@@ -524,10 +555,7 @@ do_sync_objects() {
             echo "  [dry-run] would re-apply ${f}"
             continue
         fi
-        # Execute ONCE and judge the captured result. The previous form ran the
-        # file a second time on failure just to capture the error output: the
-        # v9.153 create-operator lesson (harmless here only because these files
-        # are idempotent, but the pattern invites the same bug).
+        # Execute ONCE and judge the captured result, as do_up and do_down do.
         if out=$(run_psql_file "${path}" 2>&1); then
             echo "  ✓ ${f}"
         else

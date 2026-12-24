@@ -16,6 +16,27 @@
 -- realizing NFR-4 ("the lifecycle table is append-only by convention and
 -- tooling, not by storage engine") at the tooling layer.
 -- ============================================================================
+--
+-- EVERY TRIGGER FUNCTION NAMES ITS PATH (2026-12-23): SET search_path = public, pg_temp in its CREATE
+-- text, whether or not it reads a table today. pg_catalog is then searched first, the schema second
+-- and the session's temporary tables last, so a rule reads the schema's own tables. The line belongs
+-- in the text, not only in an ALTER FUNCTION: every deploy applies this file again, and CREATE OR
+-- REPLACE keeps no setting the text does not name. check_trigger_functions_name_their_path holds
+-- every file and migration to it, and TestRulesReadTheDeclaredTables reads the catalog.
+--
+-- WHO A RULE ADMITS, AND WHO SETS IT TO WORK (2026-12-23). A rule that admits the schema owner's
+-- routines compares current_user with the owner of the table the trigger fires on, which it finds by
+-- TG_RELID, never by looking a table or a routine up by name. A SECURITY DEFINER trigger function asks
+-- the same as its first statement, in the same words in all nineteen, and refuses where the table is not
+-- its owner's: it works for the schema's own tables and for no other. For a row, TG_RELID is the
+-- partition it lands in, so a partition belongs to its table's owner (09_grants.sql stops where one does
+-- not). check_definer_triggers_ask_for_the_table holds the files and the migrations to it. Every trigger
+-- function is executable by its owner alone (09_grants.sql): PostgreSQL asks for EXECUTE when a trigger
+-- is created, not when it fires, so every role's writes still meet the rules, and only the owner attaches
+-- one to a table. A recorder (record_*_change, seed_default_enrollment_status) is SECURITY DEFINER, so
+-- its record accepts a row only from the table's owner. check_aor_privilege_boundary holds the files to
+-- it, and TestRulesAskForTheTableOwner and TestARuleFiresOnlyOnTheSchemasOwnTables read the catalog.
+-- ============================================================================
 
 -- ----------------------------------------------------------------------------
 -- State-machine enforcement on IdentityToken.status
@@ -35,6 +56,7 @@
 CREATE OR REPLACE FUNCTION enforce_token_state_machine()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
     -- No status change: nothing to validate.
@@ -103,6 +125,7 @@ COMMENT ON FUNCTION enforce_token_state_machine IS
 CREATE OR REPLACE FUNCTION enforce_token_binding_owner_only()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
     IF current_user = (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID) THEN
@@ -151,6 +174,7 @@ COMMENT ON FUNCTION enforce_token_binding_owner_only IS
 CREATE OR REPLACE FUNCTION enforce_agency_key_registered()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
     IF NEW.signing_public_key_hex IS NOT DISTINCT FROM OLD.signing_public_key_hex
@@ -195,6 +219,7 @@ COMMENT ON FUNCTION enforce_agency_key_registered IS
 CREATE OR REPLACE FUNCTION reject_audit_modification()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 DECLARE
     v_purge_in_progress TEXT;
@@ -211,7 +236,7 @@ BEGIN
     --     the procedure.
     --   - The procedure also writes a LifecycleArchiveCheckpoint row in
     --     the same transaction. If the row is missing for a DELETE that
-    --     was committed, the audit chain is broken — but with the
+    --     was committed, the audit chain is broken, but with the
     --     append-only checkpoint trigger + the v8.87 deferred-constraint
     --     setup, this is observable.
     --
@@ -221,15 +246,13 @@ BEGIN
     -- path through.
     IF TG_OP = 'DELETE' THEN
         v_purge_in_progress := current_setting('polaris.purge_in_progress', true);
-        -- 2026-09-24 (after rc.40): the setting alone opened the carve-out, and ANY role can
-        -- set a custom setting, so the append-only guarantee was only as strong as the grants
-        -- beside it; rc.40 found a partition where they did not reach. The carve-out now also
-        -- requires the role to be the owner of uc_archive_purge, which is what the purge runs
-        -- as (SECURITY DEFINER), exactly as rc.19 did for the revocation gate. A role holding
-        -- DELETE by mistake, now or on a table added later, still cannot delete here.
+        -- The setting is a statement, not a permission: any role can set a custom setting. The
+        -- carve-out also requires the current role to own the table the trigger fires on
+        -- (TG_RELID, the partition where there is one), which is what uc_archive_purge runs as
+        -- (SECURITY DEFINER). A role holding DELETE by mistake, now or on a table added later,
+        -- still cannot delete here.
         IF v_purge_in_progress = 'TRUE'
-           AND current_user = (SELECT pg_get_userbyid(p.proowner) FROM pg_proc p
-                                WHERE p.proname = 'uc_archive_purge' LIMIT 1) THEN
+           AND current_user = (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID) THEN
             RETURN OLD;
         END IF;
     END IF;
@@ -329,6 +352,7 @@ CREATE TRIGGER trg_anchor_batch_append_only
 CREATE OR REPLACE FUNCTION reject_checkpoint_modification()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
     -- No carve-out. Checkpoints are the audit-of-record for the carve-out
@@ -362,6 +386,7 @@ COMMENT ON FUNCTION reject_checkpoint_modification IS
 CREATE OR REPLACE FUNCTION reject_receipt_log_modification()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
     RAISE EXCEPTION
@@ -389,6 +414,7 @@ COMMENT ON FUNCTION reject_receipt_log_modification IS
 CREATE OR REPLACE FUNCTION reject_exchange_nonce_modification()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
     RAISE EXCEPTION
@@ -408,6 +434,7 @@ CREATE TRIGGER trg_exchange_nonce_append_only
 CREATE OR REPLACE FUNCTION reject_auth_code_modification()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
     RAISE EXCEPTION
@@ -460,6 +487,7 @@ CREATE TRIGGER trg_restore_record_append_only
 CREATE OR REPLACE FUNCTION reject_authority_key_event_modification()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
     RAISE EXCEPTION
@@ -518,6 +546,11 @@ DECLARE
     v_actor         INTEGER;
     v_reason        VARCHAR(60);
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     -- No status change: nothing to audit.
     IF OLD.status = NEW.status THEN
         RETURN NEW;
@@ -599,7 +632,9 @@ COMMENT ON FUNCTION audit_token_state_change IS
 -- the only entry point.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_revocation_velocity_bound()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 BEGIN
     -- Only fire on NEW transitions INTO 'REVOKED'.
     IF NEW.status <> 'REVOKED' OR OLD.status = 'REVOKED' THEN
@@ -609,14 +644,12 @@ BEGIN
     -- Procedure path sets this GUC. If absent, the UPDATE bypassed
     -- uc8_revoke_token and the bound has not been checked.
     --
-    -- 1.0.0-rc.19: the GUC alone is not a gate, because any session can set it; a
-    -- polaris_app session did, and revoked with a plain UPDATE. It is honoured only
-    -- when the CURRENT ROLE owns the revocation procedure, which is true inside the
-    -- SECURITY DEFINER procedures and for the schema owner (who could drop this
+    -- The GUC alone is not a gate, because any session can set it. It is honored only
+    -- when the CURRENT ROLE owns the table the trigger fires on (TG_RELID), which is true
+    -- inside the SECURITY DEFINER procedures and for the schema owner (who could drop this
     -- trigger anyway), and never for the application role.
     IF current_setting('polaris.revoke_check_done', true) = '1'
-       AND current_user = (SELECT pg_get_userbyid(p.proowner) FROM pg_proc p
-                            WHERE p.proname = 'uc8_revoke_token' LIMIT 1) THEN
+       AND current_user = (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID) THEN
         RETURN NEW;
     END IF;
 
@@ -653,10 +686,21 @@ COMMENT ON FUNCTION enforce_revocation_velocity_bound IS
 -- recorded_by_agency_id is NULL because this is a SYSTEM event, not an
 -- agency-driven transition. transition_reason 'INDIVIDUAL_ROW_CREATED'
 -- documents the provenance.
+--
+-- SECURITY DEFINER (2026-12-23): it writes the event as the table's owner, the one role
+-- EnrollmentStatusEvent accepts, so the role that adds a person needs no INSERT there.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION seed_default_enrollment_status()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     INSERT INTO EnrollmentStatusEvent
         (individual_id, status, transition_reason, recorded_by_agency_id)
     VALUES
@@ -698,7 +742,9 @@ COMMENT ON FUNCTION seed_default_enrollment_status IS
 -- deprecation_date marker, and tokens never end up signature-less.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_token_has_active_signature()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 DECLARE
     v_token_id INTEGER;
     n_active   INTEGER;
@@ -732,7 +778,9 @@ COMMENT ON FUNCTION enforce_token_has_active_signature IS
 -- DISTINCT FROM (a plain <> with NULL yields NULL, not TRUE, and would let a change through). The body
 -- is byte for byte what the migrations install, so a deploy's --sync-objects rewrites nothing.
 CREATE OR REPLACE FUNCTION enforce_token_signature_immutability()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION
@@ -787,7 +835,9 @@ COMMENT ON FUNCTION enforce_token_signature_immutability IS
 -- Mirrors enforce_token_signature_immutability shape. R11-3 / M2-8.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_attestation_immutability()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION
@@ -837,12 +887,12 @@ BEGIN
     -- 2026-09-25: revoking a trust edge is uc10_revoke_attestation's, which checks the signer is
     -- an active admin. The application role keeps UPDATE to attach the edge's signature, and
     -- with it could set revocation_date itself; so a change to the revocation columns is
-    -- admitted only when the current role owns that procedure, which is what it runs as
-    -- (SECURITY DEFINER), exactly as rc.19 did for token revocation.
+    -- admitted only when the current role owns the table (TG_RELID), which is what that
+    -- procedure runs as (SECURITY DEFINER), as for token revocation.
     IF (NEW.revocation_date IS DISTINCT FROM OLD.revocation_date
         OR NEW.revocation_reason IS DISTINCT FROM OLD.revocation_reason)
-       AND current_user <> (SELECT pg_get_userbyid(p.proowner) FROM pg_proc p
-                             WHERE p.proname = 'uc10_revoke_attestation' LIMIT 1) THEN
+       AND current_user IS DISTINCT FROM
+           (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID) THEN
         RAISE EXCEPTION
             'a trust attestation is revoked only through uc10_revoke_attestation'
             USING ERRCODE = 'insufficient_privilege';
@@ -872,7 +922,9 @@ COMMENT ON FUNCTION enforce_attestation_immutability IS
 -- R10-1 / M2-1.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_epoch_immutability()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION
@@ -969,6 +1021,11 @@ DECLARE
     v_window    INTERVAL;
     v_count     INTEGER;
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     IF v_kind = 'verify' THEN
         v_agency_id := NEW.requesting_agency_id;
     ELSE
@@ -1086,6 +1143,11 @@ DECLARE
     v_expires  DATE;
     v_issuer   INTEGER;
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     IF NEW.outcome IS DISTINCT FROM 'SUCCESS' OR NEW.token_id IS NULL THEN
         RETURN NEW;
     END IF;
@@ -1164,7 +1226,9 @@ COMMENT ON FUNCTION enforce_verification_success_rules IS
 -- and editing it in place erases the thing it exists to prove.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_agency_quota_immutability()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION
@@ -1220,9 +1284,16 @@ CREATE TRIGGER trg_agency_quota_immutable
 -- available. A rate-limit increase counts: how much an outside party may ask is part
 -- of what it must satisfy. A secret rotation and a rename do not: neither changes
 -- what the party can learn.
+--
+-- It names its path (2026-12-23) because a recorder that runs as the owner calls it. plpgsql
+-- resolves the types a routine declares at its first call in a session, under the path in force
+-- at that call, and any role may be the one that calls it first.
+-- check_definer_routines_pin_search_path holds every plpgsql routine a rule calls to it.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION _rp_weakens(p_field TEXT, p_old RelyingParty, p_new RelyingParty)
-RETURNS BOOLEAN LANGUAGE plpgsql IMMUTABLE AS $$
+RETURNS BOOLEAN LANGUAGE plpgsql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
 BEGIN
     IF p_old IS NULL THEN                       -- an INSERT: standing where there was none
         RETURN TRUE;
@@ -1287,13 +1358,24 @@ $$;
 -- last_used_at is deliberately not audited: the application writes it on every
 -- API call, it is not a decision anybody made, and recording it would bury the
 -- five rows a year that matter under a million that do not.
+--
+-- SECURITY DEFINER (2026-12-23): it writes as the table's owner, the one role
+-- RelyingPartyEvent accepts. db_role stays the session's own (session_user).
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION record_relying_party_change() RETURNS TRIGGER
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
 DECLARE
     v_actor  VARCHAR(100) := NULLIF(current_setting('polaris.actor', true), '');
     v_why    VARCHAR(500) := NULLIF(current_setting('polaris.justification', true), '');
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     -- A weakening must say why, through whichever door it comes.
     --
     -- This is the half that makes the record worth keeping. An event row saying
@@ -1436,7 +1518,9 @@ CREATE TRIGGER trg_rp_event_append_only
 -- the thing it exists to prove.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_discretion_policy_immutability() RETURNS TRIGGER
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION
@@ -1479,15 +1563,26 @@ CREATE TRIGGER trg_discretion_policy_immutable
 
 -- ----------------------------------------------------------------------------
 -- record_agency_change: the writer, and the DELETE refusal.
+--
+-- SECURITY DEFINER (2026-12-23): it writes as the table's owner, the one role AgencyEvent
+-- accepts. db_role stays the session's own (session_user).
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION record_agency_change() RETURNS TRIGGER
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
 DECLARE
     v_actor VARCHAR(100) := NULLIF(current_setting('polaris.actor', true), '');
     v_why   VARCHAR(500) := NULLIF(current_setting('polaris.justification', true), '');
     v_wide  BOOLEAN;
     v_scope BOOLEAN;
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION
             'Agency is append-only: DELETE is refused. An authority that existed is '
@@ -1617,7 +1712,9 @@ CREATE TRIGGER trg_agency_event_append_only
 -- uc_apply_retention_template does.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_retention_policy_immutability()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION
@@ -1675,6 +1772,7 @@ COMMENT ON FUNCTION enforce_retention_policy_immutability IS
 CREATE OR REPLACE FUNCTION reject_timestamp_log_modification()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
     RAISE EXCEPTION
@@ -1714,7 +1812,9 @@ COMMENT ON TRIGGER trg_timestamp_log_append_only ON TimestampLog IS
 --   - DELETE is refused outright.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_recovery_request_immutability()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION
@@ -1748,13 +1848,15 @@ BEGIN
         END IF;
     END IF;
 
-    -- The out-of-band channels are recorded before a decision, never after it,
-    -- and a verified biometric channel never becomes unverified.
+    -- The out-of-band channels, and who recorded each, are written before a decision, never after
+    -- it, and a verified biometric channel never becomes unverified.
     IF OLD.status <> 'PENDING' THEN
         IF NEW.biometric_verified      IS DISTINCT FROM OLD.biometric_verified
            OR NEW.sworn_statement_hash    IS DISTINCT FROM OLD.sworn_statement_hash
            OR NEW.witness_agency_id       IS DISTINCT FROM OLD.witness_agency_id
-           OR NEW.witness_co_sign_user_id IS DISTINCT FROM OLD.witness_co_sign_user_id THEN
+           OR NEW.witness_co_sign_user_id IS DISTINCT FROM OLD.witness_co_sign_user_id
+           OR NEW.biometric_recorded_by   IS DISTINCT FROM OLD.biometric_recorded_by
+           OR NEW.sworn_recorded_by       IS DISTINCT FROM OLD.sworn_recorded_by THEN
             RAISE EXCEPTION
                 'the out-of-band channels cannot be rewritten after a decision is recorded'
                 USING ERRCODE = 'insufficient_privilege';
@@ -1846,6 +1948,7 @@ CREATE OR REPLACE FUNCTION enforce_vouching_rules()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SET timezone = 'UTC'
+SET search_path = public, pg_temp
 AS $$
 DECLARE
     v_referee_level  VARCHAR(6);
@@ -1913,7 +2016,10 @@ CREATE TRIGGER trg_vouching_rules
 -- that has passed, or quietly resetting an attempt counter that is about to lock.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enrollment_code_one_way_door()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 BEGIN
     IF NEW.code_hash IS DISTINCT FROM OLD.code_hash
        OR NEW.individual_id IS DISTINCT FROM OLD.individual_id
@@ -1947,7 +2053,7 @@ BEGIN
 
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 DROP TRIGGER IF EXISTS trg_enrollment_code_one_way_door ON EnrollmentCode;
 CREATE TRIGGER trg_enrollment_code_one_way_door
@@ -1972,7 +2078,9 @@ CREATE TRIGGER trg_card_personalization_append_only
 -- AuthAuditLog is where the sign-ins live.
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION _app_user_role_rank(p_role TEXT) RETURNS INTEGER
-LANGUAGE sql IMMUTABLE AS $$
+LANGUAGE sql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
     -- The one place the role ladder is written down. An auditor reads, an operator
     -- acts, an admin changes who may do either.
     SELECT CASE p_role WHEN 'auditor' THEN 1 WHEN 'operator' THEN 2
@@ -1983,7 +2091,9 @@ $$;
 -- the gate and the recorder cannot drift apart: both ask this one function. The shape
 -- _rp_weakens established in v9.425.
 CREATE OR REPLACE FUNCTION _app_user_widens(p_op TEXT, p_old AppUser, p_new AppUser)
-RETURNS BOOLEAN LANGUAGE sql IMMUTABLE AS $$
+RETURNS BOOLEAN LANGUAGE sql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
     SELECT p_op = 'INSERT'
            OR _app_user_role_rank(p_new.role) > _app_user_role_rank(p_old.role)
            OR (p_new.is_active AND NOT p_old.is_active)
@@ -1999,13 +2109,17 @@ $$;
 -- bounds what an operator can see, and no ordering puts one authority above another, so
 -- the database refuses it without a reason and records it as NULL rather than guessing.
 CREATE OR REPLACE FUNCTION _app_user_rescopes(p_op TEXT, p_old AppUser, p_new AppUser)
-RETURNS BOOLEAN LANGUAGE sql IMMUTABLE AS $$
+RETURNS BOOLEAN LANGUAGE sql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
     SELECT p_op = 'UPDATE' AND p_new.agency_id IS DISTINCT FROM p_old.agency_id;
 $$;
 
 -- The gate. BEFORE, because a refusal has to happen before the write.
 CREATE OR REPLACE FUNCTION guard_app_user_change() RETURNS TRIGGER
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 DECLARE
     v_why VARCHAR(500) := NULLIF(current_setting('polaris.justification', true), '');
 BEGIN
@@ -2038,13 +2152,24 @@ $$;
 -- recorder therefore writes a CREATED event for a row that already existed, and its
 -- write is not rolled back. Five callers in this tree use that form. AFTER INSERT fires
 -- only when an insert actually happened, so the record says what occurred.
+--
+-- SECURITY DEFINER (2026-12-23): it writes as the table's owner, the one role AppUserEvent
+-- accepts. db_role stays the session's own (session_user).
 CREATE OR REPLACE FUNCTION record_app_user_change() RETURNS TRIGGER
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
 DECLARE
     v_actor VARCHAR(100) := NULLIF(current_setting('polaris.actor', true), '');
     v_why   VARCHAR(500) := NULLIF(current_setting('polaris.justification', true), '');
     v_dead  BOOLEAN;
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     IF TG_OP = 'DELETE' THEN
         -- Recorded, not refused, which is the deliberate difference from Agency
         -- (v9.440). An authority that issued credentials cannot be unmade; an account
@@ -2152,27 +2277,29 @@ CREATE TRIGGER trg_app_user_event_append_only
     FOR EACH ROW EXECUTE FUNCTION reject_audit_modification();
 
 -- ----------------------------------------------------------------------------
--- 1.0.0-rc.38. The three change records are written by their recording triggers and by
--- nothing else. AgencyEvent, AppUserEvent and RelyingPartyEvent refused an UPDATE or DELETE,
--- but polaris_app holds INSERT on them (the recorders run as the caller, so it must), and
--- that grant let the application role APPEND an event nothing did: a rename that never
--- happened, attributed to db_role 'postgres' or any other role it cared to name. A record of
--- changes that accepts invented ones is not a record, and a compromised application is
--- exactly the threat this layer exists for.
+-- The three change records, AgencyEvent, AppUserEvent and RelyingPartyEvent, are written by
+-- their recording triggers and by nothing else. A record of changes that accepts invented
+-- ones is not a record, and a compromised application is exactly the threat this layer
+-- exists for. The application role holds no INSERT on them (09_grants.sql), and the tables
+-- ask for themselves, so a grant made by mistake opens nothing.
 --
--- Two rules, in a BEFORE INSERT trigger on each table. The row must arrive from inside a
--- trigger (pg_trigger_depth() >= 2: this guard is one level, the recorder that fired it the
--- other), so a direct INSERT at any privilege is refused. And db_role is the session's own,
--- whatever the INSERT said, so attribution cannot be chosen by the writer. The sample-data
+-- Three rules, in a BEFORE INSERT trigger on each table. The row must arrive as the table's
+-- owner (TG_RELID), which is what a recorder runs as (SECURITY DEFINER). It must arrive from
+-- inside a trigger (pg_trigger_depth() >= 2: this guard is one level, the recorder that fired
+-- it the other), so a direct INSERT is refused to the owner too. And db_role is the session's
+-- own, whatever the INSERT said, so attribution cannot be chosen by the writer. The sample-data
 -- and migration backfills write only where an event is missing (NOT EXISTS) and run before
 -- this guard is installed, so a load or re-load inserts nothing here directly.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_event_written_by_its_recorder()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
-    IF pg_trigger_depth() < 2 THEN
+    IF pg_trigger_depth() < 2
+       OR current_user IS DISTINCT FROM
+          (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID) THEN
         RAISE EXCEPTION '% is written only by the trigger that records the change; a direct '
                         'INSERT would put an event in the record that nothing did', TG_TABLE_NAME
             USING ERRCODE = 'insufficient_privilege';
@@ -2196,24 +2323,26 @@ CREATE TRIGGER trg_relying_party_event_by_recorder
     FOR EACH ROW EXECUTE FUNCTION enforce_event_written_by_its_recorder();
 
 -- ----------------------------------------------------------------------------
--- 1.0.0-rc.39. A person's enrollment status is the latest EnrollmentStatusEvent, and a
--- relying party's required_enrollment is decided on it at sign-in. Nothing in the product
--- writes one except seed_default_enrollment_status (NOT_ENROLLED, when a person is created);
--- the sample data is loaded by the owner. But polaris_app holds INSERT, because that seeding
--- trigger runs as the caller, and so the application role could append ENROLLED for anyone.
--- Measured on rc.38: person 5, LAPSED, made ENROLLED by one INSERT, which is the status a
--- relying party requiring enrollment then admits. A direct INSERT is now refused unless it
--- comes from inside a trigger or from the table's owner (the sample load, an operator at the
--- console). The rule is on the partitioned parent, so a partition written directly obeys it.
+-- A person's enrollment status is the latest EnrollmentStatusEvent, and a relying party's
+-- required_enrollment is decided on it at sign-in. Nothing in the product writes one except
+-- seed_default_enrollment_status (NOT_ENROLLED, when a person is created); the sample data is
+-- loaded by the owner. The application role holds no INSERT (09_grants.sql), and the table asks
+-- for itself: the row must arrive as the table's owner (TG_RELID, the partition where there is
+-- one), which is what the seeding trigger runs as (SECURITY DEFINER), and from inside a trigger
+-- unless the session is the owner's own (the sample load, an operator at the console). The rule
+-- is on the partitioned parent, so a partition written directly obeys it.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_enrollment_status_written_by_its_recorder()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
-    IF pg_trigger_depth() < 2
-       AND session_user::name <> (SELECT pg_get_userbyid(relowner) FROM pg_class
-                                   WHERE oid = 'EnrollmentStatusEvent'::regclass) THEN
+    IF current_user IS DISTINCT FROM
+          (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID)
+       OR (pg_trigger_depth() < 2
+           AND session_user::name <> (SELECT pg_get_userbyid(relowner) FROM pg_class
+                                       WHERE oid = 'EnrollmentStatusEvent'::regclass)) THEN
         RAISE EXCEPTION 'EnrollmentStatusEvent is written only by the trigger that records an '
                         'enrollment, or by the owner; a direct INSERT would set a person''s '
                         'enrollment status that nothing established'
@@ -2244,6 +2373,11 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     -- Each branch names only the transition tables its event has.
     IF TG_OP = 'INSERT' THEN
         INSERT INTO PopulationCountDelta (facet, agency_id, item, n)
@@ -2302,6 +2436,11 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     -- A live signature (no deprecation date) on an ACTIVE credential, by the credential's
     -- authority and the signature's algorithm.
     IF TG_OP = 'INSERT' THEN
@@ -2351,6 +2490,11 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     IF TG_TABLE_NAME = 'identitytoken' THEN
         DELETE FROM PopulationCountDelta;
         DELETE FROM PopulationCount;
@@ -2415,6 +2559,11 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     -- The latest event wins, in the view's order: a late arrival with an earlier stamp is history,
     -- not the person's status. The jurisdiction is read only for a person's first row; after that
     -- the jurisdiction trigger keeps it.
@@ -2441,6 +2590,11 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     UPDATE EnrollmentCurrent SET jurisdiction = NEW.jurisdiction
      WHERE individual_id = NEW.individual_id;
     RETURN NULL;
@@ -2462,6 +2616,11 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     IF TG_OP = 'INSERT' THEN
         INSERT INTO EnrollmentCountDelta (jurisdiction, status, n)
         VALUES (NEW.jurisdiction, NEW.status, 1);
@@ -2497,6 +2656,11 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     DELETE FROM EnrollmentCountDelta;
     DELETE FROM EnrollmentCount;
     RETURN NULL;
@@ -2525,6 +2689,11 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     -- The credential's algorithm as the verification is recorded; one that named no credential
     -- (zero-knowledge) counts under 0. No other property of the credential is read.
     INSERT INTO VerificationRollupDelta
@@ -2555,6 +2724,11 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     -- A transition no authority made (NULL actor: the system's, or the holder's device) counts
     -- under 0, which no authority is.
     INSERT INTO LifecycleRollupDelta (bucket, actor_agency_id, event_type, n)
@@ -2580,6 +2754,11 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     IF TG_TABLE_NAME = 'verificationevent' THEN
         DELETE FROM VerificationRollupDelta;
         DELETE FROM VerificationRollup;

@@ -793,6 +793,31 @@ def check_aor_append_only_triggers(root: pathlib.Path) -> list[Finding]:
 # uc_archive_purge, must be SECURITY DEFINER so it runs the purge with the
 # owner's rights inside its admin-gated, checkpoint-writing transaction.
 # ---------------------------------------------------------------------------
+#: A lookup of a routine by its name, in any of the forms SQL has for one.
+_ROUTINE_BY_NAME = re.compile(r"\b(?:pg_proc|proname|proowner|to_regproc(?:edure)?|regproc(?:edure)?"
+                              r"|information_schema\s*\.\s*routines)\b", re.I)
+#: The owner of the table the trigger fires on, white space folded.
+_TABLE_OWNER = (r"\( ?SELECT (?:pg_catalog\.)?pg_get_userbyid\((\w+)\.relowner\) FROM (?:pg_catalog\.)?pg_class \1 "
+                r"WHERE \1\.oid = TG_RELID ?\)")
+#: The rules that admit the owner's routines, and the two that admit a recorder: what each compares,
+#: and what stands on either side of it.
+_ASKS_THE_TABLE_OWNER = {
+    "reject_audit_modification":
+        r"IF TG_OP = 'DELETE' THEN .*\bIF v_purge_in_progress = 'TRUE' AND current_user = OWNER THEN RETURN OLD;",
+    "enforce_revocation_velocity_bound":
+        r"IF current_setting\('polaris\.revoke_check_done', true\) = '1' AND current_user = OWNER THEN RETURN NEW;",
+    "enforce_attestation_immutability":
+        r"IF \(NEW\.revocation_date IS DISTINCT FROM OLD\.revocation_date OR NEW\.revocation_reason IS DISTINCT "
+        r"FROM OLD\.revocation_reason\) AND current_user IS DISTINCT FROM OWNER THEN RAISE EXCEPTION",
+    "enforce_event_written_by_its_recorder":
+        r"BEGIN IF pg_trigger_depth\(\) < 2 OR current_user IS DISTINCT FROM OWNER THEN RAISE EXCEPTION"
+        r".*NEW\.db_role := session_user;",
+    "enforce_enrollment_status_written_by_its_recorder":
+        r"BEGIN IF current_user IS DISTINCT FROM OWNER OR \(pg_trigger_depth\(\) < 2 AND session_user\b.*\)\) THEN "
+        r"RAISE EXCEPTION",
+}
+
+
 def check_aor_privilege_boundary(root: pathlib.Path) -> list[Finding]:
     grants = _read(root, "polaris_sql/09_grants.sql")
     # The append-only tables whose trigger honors the purge_in_progress GUC.
@@ -819,6 +844,8 @@ def check_aor_privilege_boundary(root: pathlib.Path) -> list[Finding]:
         # Lab record 017 (2026-10-07): the backup record and the record of reconciliations
         # after a restore.
         "backupevent", "restorerecord",
+        # 2026-12-23: the records of changes to authorities, accounts and relying parties.
+        "agencyevent", "appuserevent", "relyingpartyevent",
     ]
     if not re.search(r"REVOKE\s+UPDATE\s*,\s*DELETE", grants, re.I):
         return _fail("c1_aor_priv",
@@ -862,10 +889,21 @@ def check_aor_privilege_boundary(root: pathlib.Path) -> list[Finding]:
                                     "all four event tables from polaris_app (a partition read directly "
                                     "carries no authority policy); missing: "
                                     + (", ".join(unlocked) or "the REVOKE ALL") + " (C1)")
+    # 2026-12-23. The catalog lists every session's temporary tables beside the schema's, and one may
+    # carry an event table's name: both routines ask which schema the parent is in.
+    in_schema = r"\b%s\.relnamespace\s*=\s*'public'::regnamespace\s+AND\s+%s\.relname\s+IN\b"
+    if not re.search(in_schema % ("p", "p"), _strip_sql_comments(lock.group(0)), re.I):
+        return _fail("c1_aor_priv", "polaris_lock_event_partitions must take the partitions of the schema's "
+                                    "own tables (p.relnamespace = 'public'::regnamespace AND p.relname IN "
+                                    "...): it acts on their names, and a name alone may be any session's (C1)")
     detach = re.search(r"PROCEDURE\s+uc_detach_event_partitions_before\b.*?END\s*\$\$;", schema, re.I | re.S)
     if not detach or not re.search(r"REVOKE\s+ALL\s+ON\s+%I\s+FROM\s+polaris_app", detach.group(0), re.I):
         return _fail("c1_aor_priv", "uc_detach_event_partitions_before must REVOKE ALL from polaris_app on "
                                     "the table it detaches, as the lock does on a partition (C1)")
+    if not re.search(in_schema % ("parent", "parent"), _strip_sql_comments(detach.group(0)), re.I):
+        return _fail("c1_aor_priv", "uc_detach_event_partitions_before must take the partitions of the "
+                                    "schema's own tables (parent.relnamespace = 'public'::regnamespace AND "
+                                    "parent.relname IN ...), as the lock does (C1)")
     if not re.search(r"^\s*SELECT\s+polaris_lock_event_partitions\(\)", grants, re.I | re.M):
         return _fail("c1_aor_priv", "09_grants.sql must call polaris_lock_event_partitions() after "
                                     "its blanket GRANT, or every partition keeps UPDATE and DELETE (C1)")
@@ -977,11 +1015,49 @@ def check_aor_privilege_boundary(root: pathlib.Path) -> list[Finding]:
         return _fail("c1_aor_priv", "uc_pseudonymize_individual must be SECURITY DEFINER: it is the "
                                     "erasure log's only writer (C1)")
     triggers = _read(root, "polaris_sql/06_triggers.sql")
-    imm = re.search(r"FUNCTION\s+enforce_attestation_immutability\b.*?END\$\$;", triggers, re.I | re.S)
-    if not imm or "uc10_revoke_attestation" not in imm.group(0) or "proowner" not in imm.group(0):
-        return _fail("c1_aor_priv", "enforce_attestation_immutability must admit a revocation only "
-                                    "from the owner of uc10_revoke_attestation, or the application "
-                                    "role revokes trust with a plain UPDATE (C1)")
+    # 2026-12-23. A rule that admits the owner's routines compares current_user with the owner of the
+    # table the trigger fires on, by TG_RELID. No trigger function looks a routine up by name, in the
+    # schema files or in a migration from this one on: a name is not one routine, and any session may
+    # hold another. The four recorders write as the owner, and the two rules on who writes a record
+    # ask for it, so the application role needs no INSERT there and holds none.
+    rules = {}
+    for f in (sorted((root / "polaris_sql").glob("*.sql"))
+              + [m for m in sorted((root / "polaris_sql" / "migrations").glob("*.up.sql"))
+                 if m.name >= "2026-12-23-020"]):
+        for m in _TRIGGER_FN.finditer(_strip_sql_comments(_read_path(f))):
+            body = re.sub(r"\s+", " ", m.group(4))
+            by_name = _ROUTINE_BY_NAME.search(body)
+            if by_name:
+                return _fail("c1_aor_priv", "%s:%s looks a routine up by name (%s): ask who owns the table the "
+                                            "trigger fires on, by TG_RELID (C1)"
+                                            % (f.name, m.group(1), by_name.group(0)))
+            if f.name == "06_triggers.sql":
+                rules[m.group(1).lower()] = (m.group(2) + " " + m.group(5), body)
+    for fn, asks in _ASKS_THE_TABLE_OWNER.items():
+        if fn not in rules or not re.search(asks.replace("OWNER", _TABLE_OWNER), rules[fn][1], re.I):
+            return _fail("c1_aor_priv", fn + " must compare current_user with the owner of the table the "
+                                        "trigger fires on (SELECT pg_get_userbyid(c.relowner) FROM pg_class c "
+                                        "WHERE c.oid = TG_RELID), where it admits the owner's routines or its "
+                                        "recorder and nowhere looser (C1)")
+    if len(re.findall(r"\bRETURN\b", rules["reject_audit_modification"][1], re.I)) != 1:
+        return _fail("c1_aor_priv", "reject_audit_modification must have one way out, the purge's DELETE (C1)")
+    sql_grants = _strip_sql_comments(grants)
+    blanket = max([m.end() for m in re.finditer(r"\bGRANT\b[^;]*\bON\s+ALL\s+TABLES\b[^;]*;", sql_grants, re.I)]
+                  or [0])
+    no_insert = {t.strip().lower()
+                 for m in re.finditer(r"\bREVOKE\s+([A-Z,\s]*?)\s+ON\s+([\w,\s]+?)\s+FROM\s+polaris_app\s*;",
+                                      sql_grants, re.I)
+                 if m.start() >= blanket and re.search(r"\bINSERT\b", m.group(1), re.I)
+                 for t in m.group(2).split(",")}
+    for recorder, table in (("record_agency_change", "AgencyEvent"), ("record_app_user_change", "AppUserEvent"),
+                            ("record_relying_party_change", "RelyingPartyEvent"),
+                            ("seed_default_enrollment_status", "EnrollmentStatusEvent")):
+        if recorder not in rules or not re.search(r"\bSECURITY\s+DEFINER\b", rules[recorder][0], re.I):
+            return _fail("c1_aor_priv", recorder + " must be SECURITY DEFINER: " + table + " accepts a row only "
+                                        "from its owner, and the role whose write is recorded is not it (C1)")
+        if table.lower() not in no_insert:
+            return _fail("c1_aor_priv", "09_grants.sql must REVOKE INSERT ON " + table + " after the blanket "
+                                        "grant: " + recorder + " is its only writer, and it runs as the owner (C1)")
     # 1.0.0-rc.56: IdentityToken keeps UPDATE for status changes, so the rest of the row (holder,
     # issuer, value, expiry, duress code) is held by a trigger that admits only the owner.
     bind = re.search(r"FUNCTION\s+enforce_token_binding_owner_only\b.*?END;\s*\$\$;", triggers, re.I | re.S)
@@ -1007,8 +1083,10 @@ def check_aor_privilege_boundary(root: pathlib.Path) -> list[Finding]:
                "append-only tables revoke UPDATE/DELETE from polaris_app, which holds no privilege on "
                "any partition of the four event tables; the lifecycle log and the ZK epoch tables refuse "
                "the application's INSERT, and so do the trust graph, revoked only from its "
-               "procedure, and the holder key register; uc_archive_purge, uc11_close_epoch, uc10 "
-               "and uc_record_holder_key_event are SECURITY DEFINER (C1)")
+               "procedure, the holder key register and the four records their recorders write; "
+               "uc_archive_purge, uc11_close_epoch, uc10, uc_record_holder_key_event and the "
+               "recorders are SECURITY DEFINER; the rules that admit them ask for the owner of the "
+               "table by TG_RELID, and no trigger function looks a routine up by name (C1)")
 
 
 # ---------------------------------------------------------------------------
@@ -11687,8 +11765,17 @@ _RESTORE_VERIFY_NEEDLES = (
     ("scripts/polaris-restore-check.sh", "pg_amcheck -h \"$SOCKDIR\"", "run pg_amcheck on the copy"),
     ("scripts/polaris-restore-check.sh", "p.proname ~ '^reject_.*_modification$'",
      "find the append-only tables by the triggers that refuse their changes"),
+    ("scripts/polaris-restore-check.sh", "AND c.relowner = (SELECT relowner FROM pg_class WHERE oid = 'public.identitytoken'::regclass)",
+     "compare the tables of the schema's owner and no other role's"),
+    ("scripts/polaris-restore-check.sh", "ON n.oid = c.relnamespace AND n.nspname = 'public'",
+     "compare the tables of the schema public"),
+    ("scripts/polaris-restore-check.sh", 'export PGOPTIONS="-c search_path=pg_catalog ',
+     "run its queries with pg_catalog as their search path"),
+    ("scripts/polaris-restore-check.sh", '[[ "$a" =~ ^[0-9]+\\ [0-9]+$ && "$b" =~ ^[0-9]+\\ [0-9]+$ ]] || fail',
+     "match what a database answered against digits before it counts with it"),
     ("scripts/polaris-restore-check.sh", "backend_type = 'client backend'",
-     "end the compared window before any transaction a client holds open"),
+     "wait for the transactions a client holds open before it switches WAL"),
+    ("scripts/polaris-restore-check.sh", '[[ "$ROWS" != 0 ]] || fail', "refuse a comparison that read no row"),
     ("scripts/polaris-restore-verify.sh", "/opt/polaris/scripts/polaris-restore-check.sh",
      "run the check the postgres image carries"),
     ("polaris_web/Dockerfile.postgres",
@@ -13221,12 +13308,14 @@ class _NoMatch:
 
 
 def _trigger_functions(sql: str) -> dict:
-    """name -> body, for every `RETURNS TRIGGER` function defined in sql."""
+    """name -> body, for every `RETURNS TRIGGER` function defined in sql, without the question of whose
+    table it fires on (_ASKS_WHOSE_TABLE): that refusal is about the table's owner, not about an edit."""
     out = {}
+    asks = re.compile(r"\s+".join(re.escape(word) for word in _ASKS_WHOSE_TABLE.split()))
     for m in re.finditer(
             r"CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(\w+)\s*\(\s*\)\s*"
             r"RETURNS\s+TRIGGER\b(.*?)\$\$\s*;", sql, re.I | re.S):
-        out[m.group(1).lower()] = m.group(2)
+        out[m.group(1).lower()] = asks.sub("", m.group(2))
     return out
 
 
@@ -23418,7 +23507,9 @@ def check_enrollment_code(root: pathlib.Path) -> list[Finding]:
                      "EnrollmentCode is under an append-only trigger, which makes redemption "
                      "itself impossible. It is live state and needs a door, not a wall")
     door = triggers[triggers.index("enrollment_code_one_way_door"):]
-    door = door[:door.index("$$ LANGUAGE plpgsql;")] if "$$ LANGUAGE plpgsql;" in door else door
+    # To the $$ that closes the body, whichever side of it LANGUAGE stands on: read past it, the
+    # names below are found in the functions that follow.
+    door = door.split("\n$$", 1)[0]
     for immutable in ("code_hash", "individual_id", "channel", "expires_at"):
         if immutable not in door:
             return _fail(name,
@@ -31706,10 +31797,42 @@ def check_algorithm_columns_are_constrained(root: pathlib.Path) -> list[Finding]
 # tenth to it.
 _ROUTINE_HEAD = re.compile(r"CREATE\s+OR\s+REPLACE\s+(FUNCTION|PROCEDURE)\s+(\w+)\s*\((.*?)\bAS\s*\$\$",
                            re.I | re.S)
+#: A routine whole, comments stripped: its name, what stands before the body, the body, what follows it.
+_ROUTINE_WHOLE = re.compile(r'CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\s+(?:public\s*\.\s*)?"?(\w+)"?\s*\('
+                            r"((?:(?!\bCREATE\b).)*?)\bAS\s*(\$\w*\$)(.*?)\3([^;]*);", re.I | re.S)
+
+
+def _pathless_helpers(sources: list[str]) -> tuple[int, list[str]]:
+    """The plpgsql and LANGUAGE sql routines a trigger function or a SECURITY DEFINER routine of SOURCES
+    reaches, call by call, being neither themselves: how many there are, and the ones that name neither
+    `public, pg_temp` nor `pg_catalog, pg_temp`, the path of one that reads the catalog and nothing else."""
+    routines: dict[str, list[tuple[str, str]]] = {}
+    for sql in sources:
+        for m in _ROUTINE_WHOLE.finditer(sql):
+            routines.setdefault(m.group(1).lower(), []).append((m.group(2) + " " + m.group(5), m.group(4)))
+
+    def starts(options: str) -> bool:
+        return re.search(r"\bSECURITY\s+DEFINER\b|\bRETURNS\s+TRIGGER\b", options, re.I) is not None
+    follow = [n for n, made in routines.items() if any(starts(options) for options, _ in made)]
+    reached: set[str] = set()
+    while follow:
+        fn = follow.pop()
+        if fn in reached:
+            continue
+        reached.add(fn)
+        for _, body in routines[fn]:
+            follow += [w for w in (w.lower() for w in re.findall(r"(\w+)\s*\(", body)) if w in routines]
+    def named(options: str) -> bool:
+        return _names_the_trigger_path(re.sub(r"(\bSET\s+search_path\s*(?:=|\bTO\b)\s*)pg_catalog(?=\s*,)",
+                                              r"\1public", options, flags=re.I))
+    helpers = {(fn, named(options)) for fn in reached for options, _ in routines[fn]
+               if re.search(r"\bLANGUAGE\s+'?(?:plpgsql|sql)\b", options, re.I) and not starts(options)}
+    return len({fn for fn, _ in helpers}), sorted(fn for fn, ok in helpers if not ok)
 
 
 def check_definer_routines_pin_search_path(root: pathlib.Path) -> list[Finding]:
-    """Every SECURITY DEFINER routine in the schema sources sets its own search_path."""
+    """Every SECURITY DEFINER routine in the schema sources sets its own search_path, and so does every
+    plpgsql or LANGUAGE sql routine that one of them or a trigger function calls."""
     name = "definer_routines_pin_search_path"
     found, offenders = 0, []
     for f in sorted((root / "polaris_sql").glob("*.sql")):
@@ -31726,6 +31849,17 @@ def check_definer_routines_pin_search_path(root: pathlib.Path) -> list[Finding]:
     if offenders:
         return _fail(name, "a SECURITY DEFINER routine resolves names through its caller's "
                            "search_path: " + ", ".join(offenders) +
+                           ". Add SET search_path = public, pg_temp")
+    # 2026-12-23: and what they call. plpgsql resolves the types a routine declares at its first call in
+    # a session, under the path in force at that call, and keeps them: a helper without its own path
+    # carries the path of whoever called it first into the routine that runs as the owner. A LANGUAGE sql
+    # body is read under the path in force at the call, and the same routine is called by sessions directly,
+    # so it names the path too: what it reads is then the same for every caller.
+    helpers, pathless = _pathless_helpers([_strip_sql_comments(_read_path(f))
+                                           for f in sorted((root / "polaris_sql").glob("*.sql"))])
+    if pathless:
+        return _fail(name, "a routine that a trigger function or a SECURITY DEFINER routine calls does "
+                           "not name its path: " + ", ".join(pathless) +
                            ". Add SET search_path = public, pg_temp")
     # 2026-09-25: and none is callable by PUBLIC, which PostgreSQL grants by default. The loop
     # in 09_grants.sql walks the catalog, so the file must carry it.
@@ -31754,8 +31888,387 @@ def check_definer_routines_pin_search_path(root: pathlib.Path) -> list[Finding]:
                            "polaris_app after the loop that lends it every definer routine: they "
                            "take the acting admin as a parameter (missing: " + ", ".join(missing) + ")")
     return _ok(name, f"all {found} SECURITY DEFINER routines pin their own search_path, "
+                     f"the routines they and the trigger functions call ({helpers}) name theirs, "
                      "09_grants.sql takes PUBLIC's EXECUTE off every one, and the retention "
                      "routines are the owner's alone")
+
+
+# 2026-12-23. Every trigger function names `public, pg_temp`, definer or not, whether or not it reads
+# a table today, so a rule reads the schema's own tables whatever tables the session holds. The line
+# stands in the CREATE text, because every deploy applies the schema files again and CREATE OR REPLACE
+# keeps no setting its text does not name. A migration may set it with ALTER FUNCTION, so the
+# migrations are read in the order they run and judged by the state they leave: a released one that
+# made a function without the line is not edited, and a later one settles it.
+_TRIGGER_FN = re.compile(r'CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\s*\.\s*)?"?(\w+)"?\s*\(\s*\)'
+                         r'((?:(?!\bAS\b|\bCREATE\b).)*?\bRETURNS\s+TRIGGER\b(?:(?!\bAS\b).)*)'
+                         r"\bAS\s+(\$\w*\$)(.*?)\3([^;]*);", re.I | re.S)
+_FN_CHANGED = re.compile(r'(ALTER|DROP)\s+(?:FUNCTION|ROUTINE)\s+(?:IF\s+EXISTS\s+)?(?:public\s*\.\s*)?"?(\w+)"?'
+                         r"\s*(?:\(\s*\))?\s*([^;]*);", re.I | re.S)
+_PATH_SET = re.compile(r"\bSET\s+search_path\b", re.I)
+_PATH_NAMED = re.compile(r"""\bSET\s+search_path\s*(?:=|\bTO\b)\s*(?:public|'public'|"public")\s*,"""
+                         r"""\s*(?:pg_temp|'pg_temp'|"pg_temp")(?=\s*(?:;|$|[A-Za-z]))""", re.I)
+
+
+def _names_the_trigger_path(options: str) -> bool:
+    """OPTIONS set search_path, and every time to exactly `public, pg_temp`."""
+    return bool(_PATH_SET.search(options)) and len(_PATH_SET.findall(options)) == len(_PATH_NAMED.findall(options))
+
+
+def check_trigger_functions_name_their_path(root: pathlib.Path) -> list[Finding]:
+    """Every trigger function's CREATE text in the schema files sets search_path = public, pg_temp,
+    and so does the state the migrations leave each one in."""
+    name = "trigger_functions_name_their_path"
+    sql = root / "polaris_sql"
+    base, state, offenders, unread = {}, {}, [], []
+
+    def created(path: pathlib.Path) -> tuple[str, list]:
+        code = _strip_sql_comments(path.read_text(encoding="utf-8", errors="replace"))
+        found = list(_TRIGGER_FN.finditer(code))
+        if len(found) != len(re.findall(r"\bRETURNS\s+TRIGGER\b", code, re.I)):
+            unread.append(path.name)
+        return code, found
+
+    for f in sorted(sql.glob("*.sql")):
+        for m in created(f)[1]:
+            base[m.group(1).lower()] = f.name
+            if not _names_the_trigger_path(m.group(2) + " " + m.group(5)):
+                offenders.append(f"{f.name}:{m.group(1)}")
+    state.update({fn: (True, where) for fn, where in base.items()})
+    for f in sorted((sql / "migrations").glob("*.up.sql")):
+        code, found = created(f)
+        events = [(m.start(), "CREATE", m.group(1), m.group(2) + " " + m.group(5)) for m in found]
+        events += [(m.start(), m.group(1).upper(), m.group(2), m.group(3)) for m in _FN_CHANGED.finditer(code)]
+        for _, verb, fn, rest in sorted(events):
+            fn = fn.lower()
+            if verb == "CREATE":
+                state[fn] = (_names_the_trigger_path(rest), f.name)
+            elif fn not in state:
+                continue
+            elif verb == "DROP":
+                del state[fn]
+            elif re.search(r"\bRESET\s+(?:search_path|ALL)\b", rest, re.I) or _PATH_SET.search(rest):
+                state[fn] = (_names_the_trigger_path(rest), f.name)
+    offenders += [f"{where}:{fn}" for fn, (named, where) in sorted(state.items()) if not named]
+    if unread:
+        return _fail(name, "a trigger function is written in a form this check cannot read (name(), "
+                           "RETURNS TRIGGER, a dollar-quoted body): " + ", ".join(unread))
+    if not base or not state:
+        return _fail(name, "no trigger function was found in polaris_sql/*.sql; the check would pass "
+                           "vacuously")
+    if offenders:
+        return _fail(name, "a trigger function resolves its tables through the path of the session that "
+                           "wrote: " + ", ".join(offenders[:8])
+                           + (" (+%d more)" % (len(offenders) - 8) if len(offenders) > 8 else "")
+                           + ". Add SET search_path = public, pg_temp to its CREATE text")
+    return _ok(name, f"all {len(base)} trigger functions in the schema files name the path public, pg_temp "
+                     f"in their CREATE text, and the migrations leave each of the {len(state)} with it")
+
+
+# 2026-12-23. A SECURITY DEFINER trigger function writes and reads as its owner for whoever set it off, so
+# its first statement asks whose table it fires on: the table TG_RELID names must belong to current_user,
+# the function's owner. EXECUTE decides who may attach one, and PostgreSQL asks for it once, when the
+# trigger is created; this question is asked each time one fires, so a trigger made at any time, on any
+# table, permanent or temporary, obeys it. The words are the same in every one: the owner is read by the
+# table's number and pg_catalog's names, never by a name a caller could answer for. Nothing stands
+# before it (a declaration may only read a setting or an argument), and no handler of the outermost
+# block catches it. The migrations are read in the order they run and judged by the state they leave.
+_ASKS_WHOSE_TABLE = (
+    "IF current_user IS DISTINCT FROM (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c "
+    "WHERE c.oid = TG_RELID) THEN RAISE EXCEPTION 'this rule fires only on the schema''s own tables' "
+    "USING ERRCODE = 'insufficient_privilege'; END IF;")
+_DECLARES_WITH = {"current_setting", "nullif", "coalesce", "varchar", "char", "numeric"}
+
+
+def _asks_whose_table_first(body: str) -> str:
+    """"" when BODY, comments stripped, opens with _ASKS_WHOSE_TABLE and nothing catches it, else why not."""
+    body = re.sub(r"\s+", " ", body).strip()
+    head = re.match(r"(?:DECLARE\b((?:(?!\bBEGIN\b).)*))?BEGIN ", body)
+    if not head or not body.startswith(_ASKS_WHOSE_TABLE, head.end()):
+        return "does not ask first whose table it fires on"
+    declared = head.group(1) or ""
+    if (re.search(r"\b(?:SELECT|INSERT|UPDATE|DELETE|CALL|EXECUTE)\b", declared, re.I)
+            or {w.lower() for w in re.findall(r"(\w+) ?\(", declared)} - _DECLARES_WITH):
+        return "runs something in a declaration, before it asks"
+    # The outermost block's own handler would catch the refusal. CASE closes with END too.
+    open_blocks: list[str] = []
+    for m in re.finditer(r"'(?:[^']|'')*'|\bEND (?:IF|LOOP)\b|\bEND CASE\b|\b(BEGIN|CASE|END|EXCEPTION WHEN)\b", body, re.I):
+        word = (m.group(1) or m.group(0)).upper()
+        if word in ("BEGIN", "CASE"):
+            open_blocks.append(word)
+        elif word in ("END", "END CASE") and open_blocks:
+            open_blocks.pop()
+        elif word == "EXCEPTION WHEN" and len(open_blocks) == 1:
+            return "catches its own refusal"
+    return ""
+
+
+def check_definer_triggers_ask_for_the_table(root: pathlib.Path) -> list[Finding]:
+    """Every SECURITY DEFINER trigger function in the schema files, and in the state the migrations leave,
+    refuses, as its first statement, on a table that does not belong to its owner."""
+    name = "definer_triggers_ask_for_the_table"
+    sql = root / "polaris_sql"
+    definer = re.compile(r"\bSECURITY\s+DEFINER\b", re.I)
+    files, state = {}, {}
+    for f in sorted(sql.glob("*.sql")):
+        for m in _TRIGGER_FN.finditer(_strip_sql_comments(_read_path(f))):
+            files[m.group(1).lower()] = (bool(definer.search(m.group(2) + " " + m.group(5))),
+                                         _asks_whose_table_first(m.group(4)), f.name)
+    state.update(files)
+    for f in sorted((sql / "migrations").glob("*.up.sql")):
+        code = _strip_sql_comments(_read_path(f))
+        events = [(m.start(), "CREATE", m.group(1), m) for m in _TRIGGER_FN.finditer(code)]
+        events += [(m.start(), m.group(1).upper(), m.group(2), m) for m in _FN_CHANGED.finditer(code)]
+        for _, verb, fn, m in sorted(events, key=lambda e: e[0]):
+            fn = fn.lower()
+            if verb == "CREATE":
+                state[fn] = (bool(definer.search(m.group(2) + " " + m.group(5))),
+                             _asks_whose_table_first(m.group(4)), f.name)
+            elif fn in state and verb == "DROP":
+                del state[fn]
+            elif fn in state and re.search(r"\bSECURITY\s+(?:DEFINER|INVOKER)\b", m.group(3), re.I):
+                state[fn] = (bool(definer.search(m.group(3))),) + state[fn][1:2] + (f.name,)
+    if not any(runs for runs, _, _ in files.values()):
+        return _fail(name, "no SECURITY DEFINER trigger function was found in polaris_sql/*.sql; the check would "
+                           "pass vacuously")
+    offenders = sorted({f"{where}:{fn} {why}" for found in (files, state)
+                        for fn, (runs, why, where) in found.items() if runs and why})
+    if offenders:
+        return _fail(name, "a trigger function that runs as its owner works for a table that is not its owner's: "
+                     + "; ".join(offenders[:6]) + (" (+%d more)" % (len(offenders) - 6) if len(offenders) > 6 else "")
+                     + ". Its first statement is: " + _ASKS_WHOSE_TABLE)
+    return _ok(name, "each of the %d SECURITY DEFINER trigger functions in the schema files, and of the %d the "
+                     "migrations leave, first compares current_user with the owner of the table TG_RELID names, "
+                     "and refuses where they differ"
+                     % (sum(runs for runs, _, _ in files.values()), sum(runs for runs, _, _ in state.values())))
+
+
+# 2026-12-23. PostgreSQL asks for EXECUTE on a trigger function when a trigger is created, not when it
+# fires. A rule or a recorder is the owner's to attach to a table, so no other role holds EXECUTE on
+# one, and the writes of every role still meet it. 09_grants.sql takes the list from the catalog, after
+# the default privileges, which hand each new function to polaris_app; the general grant stands in the
+# same DO block, so no session sees the one without the other.
+def check_trigger_functions_are_the_owners_alone(root: pathlib.Path) -> list[Finding]:
+    """09_grants.sql leaves EXECUTE on every trigger function to its owner, a file loaded after it does
+    so for each one it makes, and nothing gives one back; only the owner creates in the schema."""
+    name = "trigger_functions_are_the_owners_alone"
+    sql = root / "polaris_sql"
+    code = _strip_sql_comments(_read(root, "polaris_sql/09_grants.sql"))
+    if not code:
+        return _fail(name, "polaris_sql/09_grants.sql is missing")
+    block = None
+    for m in re.finditer(r"\bDO\s+\$\$(.*?)\bEND\s*\$\$\s*;", code, re.I | re.S):
+        body = re.sub(r"\s+", " ", m.group(1))
+        if (re.search(r"GRANT EXECUTE ON ALL (?:FUNCTIONS|ROUTINES) IN SCHEMA public TO polaris_app ?;.*"
+                      r"FOR \w+ IN SELECT \w+\.oid::regprocedure(?:::text)? FROM pg_proc (\w+) WHERE "
+                      r"\1\.pronamespace = 'public'::regnamespace AND \1\.prorettype = 'trigger'::regtype LOOP "
+                      r"EXECUTE format\('REVOKE (?:EXECUTE|ALL) ON FUNCTION %s FROM PUBLIC, polaris_app', \w+\); "
+                      r"END LOOP;", body, re.I)
+                and not re.search(r"\bEXCEPTION\b|\bIF\b|\bRETURN\b", body, re.I)):
+            block = m
+    if not block:
+        return _fail(name, "09_grants.sql must hold one DO block that grants EXECUTE ON ALL FUNCTIONS to "
+                           "polaris_app and then, for every pg_proc of the schema whose prorettype is trigger, "
+                           "revokes EXECUTE from PUBLIC and polaris_app: a role that may execute a trigger "
+                           "function may attach it to a table of its own")
+    outside = code[:block.start()] + " " * (block.end() - block.start()) + code[block.end():]
+    defaults = [m.end() for m in re.finditer(r"ALTER\s+DEFAULT\s+PRIVILEGES\b[^;]*;", code, re.I)]
+    if (re.search(r"\bGRANT\b[^;]*\bON\s+ALL\s+(?:FUNCTIONS|ROUTINES)\b", outside, re.I)
+            or (defaults and max(defaults) > block.start())):
+        return _fail(name, "in 09_grants.sql the general grant of EXECUTE belongs in the block that takes the "
+                           "trigger functions back, and the default privileges before it")
+    for m in re.finditer(r"\bFOR\s+\w+\s+IN\b((?:(?!\bLOOP\b).)*)\bLOOP\b((?:(?!\bEND\s+LOOP\b).)*)", outside,
+                         re.I | re.S):
+        if (re.search(r"\bGRANT\s+(?:EXECUTE|ALL)\s+ON\s+(?:ROUTINE|FUNCTION)\b", m.group(2), re.I)
+                and not re.search(r"prorettype\s*<>\s*'trigger'::regtype", m.group(1), re.I)):
+            return _fail(name, "a loop in 09_grants.sql grants EXECUTE on routines and does not leave the "
+                               "trigger functions out (prorettype <> 'trigger'::regtype)")
+    made, late = {}, []
+    order = re.findall(r"^\\i\s+(\S+)", _read(root, "polaris_sql/00_load_all.sql"), re.M)
+    after = set(order[len(order) - order[::-1].index("09_grants.sql"):]) if "09_grants.sql" in order else set()
+    migrations = sorted((sql / "migrations").glob("*.up.sql"))
+    for f in sorted(sql.glob("*.sql")) + migrations:
+        text = _strip_sql_comments(_read_path(f))
+        for m in _TRIGGER_FN.finditer(text):
+            made[m.group(1).lower()] = f.name
+            if f.name in after and not re.search(
+                    r"\bREVOKE\s+(?:EXECUTE|ALL)\s+ON\s+FUNCTION\s+%s\s*\(\s*\)\s+FROM\s+PUBLIC\s*,\s*polaris_app\s*;"
+                    % re.escape(m.group(1)), text[m.end():], re.I):
+                late.append(f.name + ":" + m.group(1))
+    if not made or not after:
+        return _fail(name, "no trigger function, or no load order naming 09_grants.sql, was found in "
+                           "polaris_sql/; the check would pass vacuously")
+    if late:
+        return _fail(name, "a file 00_load_all.sql runs after 09_grants.sql makes a trigger function and does "
+                           "not REVOKE EXECUTE on it FROM PUBLIC, polaris_app: " + ", ".join(late))
+    for f in sorted(sql.glob("*.sql")) + [m for m in migrations if m.name >= "2026-12-23-020"]:
+        for m in re.finditer(r"\bGRANT\s+(?:EXECUTE|ALL)(?:\s+PRIVILEGES)?\s+ON\s+(?:FUNCTION|ROUTINE)\s+([^;]*?)\s+TO\b",
+                             _strip_sql_comments(_read_path(f)), re.I | re.S):
+            back = sorted({w.lower() for w in re.findall(r"\w+", m.group(1))} & set(made))
+            if back:
+                return _fail(name, f.name + " grants EXECUTE on a trigger function: " + ", ".join(back))
+    # Where the schema belongs to another role, PostgreSQL answers the REVOKE with a warning: the block
+    # that takes the right reads it back and stops. It catches nothing, and nothing leaves it early.
+    settled = [body for body in (re.sub(r"\s+", " ", m.group(1)) for m in
+                                 re.finditer(r"\bDO\s+\$\$(.*?)\bEND\s*\$\$\s*;", code, re.I | re.S))
+               if re.search(r"BEGIN v_path := pg_catalog\.current_setting\('search_path'\); "
+                             r"SET LOCAL search_path TO pg_catalog, pg_temp; "
+                             r"v_owner := \(SELECT pg_get_userbyid\(relowner\) FROM pg_class "
+                             r"WHERE oid = 'public\.identitytoken'::regclass\); "
+                             r"REVOKE CREATE ON SCHEMA public FROM PUBLIC, ?polaris_app ?; "
+                            r"IF has_schema_privilege\('public', 'public', 'CREATE'\) "
+                            r"OR has_schema_privilege\('polaris_app', 'public', 'CREATE'\) "
+                            r"OR NOT has_schema_privilege\(v_owner, 'public', 'CREATE'\) THEN RAISE EXCEPTION '", body, re.I)
+               and not re.search(r"\bEXCEPTION WHEN\b|\bRETURN\b", body, re.I)]
+    if (not settled
+            or re.search(r"\bGRANT\b[^;]*\b(?:CREATE|ALL)\b[^;]*\bON\s+SCHEMA\s+public\s+TO\s+[^;]*\b(?:PUBLIC|polaris_app)\b",
+                         code, re.I)):
+        return _fail(name, "09_grants.sql must REVOKE CREATE ON SCHEMA public FROM PUBLIC, polaris_app in a DO "
+                           "block that names pg_catalog as its path first and then reads the right back and raises where one of them keeps it or the tables' "
+                           "owner lacks it (PostgreSQL answers a REVOKE by a role that does not own the schema with a "
+                           "warning), and give it back to neither: a role that creates in the schema puts its own "
+                           "objects where the rules look")
+    return _ok(name, "09_grants.sql grants EXECUTE on the functions and takes it back from PUBLIC and polaris_app "
+                     "on every trigger function the catalog holds, in one statement; the files loaded after it "
+                     "do so for the ones they make (%d trigger functions in the files and migrations), and it "
+                     "stops unless only the owner creates in the schema" % len(made))
+
+
+#: The two marks around the look at the schema in 09_grants.sql, and what reads each kind of object from the
+#: catalog: PostgreSQL gives an owner to these eleven kinds of object that stand in a schema.
+_LOOK_MARKS = ("-- LOOK: begin\n", "-- LOOK: end\n")
+_LOOK_OPENS = ("BEGIN v_path := pg_catalog.current_setting('search_path'); "
+               "SET LOCAL search_path TO pg_catalog, pg_temp; ")
+_LOOK_KINDS = {"pg_class": ("relnamespace", "relowner"), "pg_proc": ("pronamespace", "proowner"),
+               "pg_operator": ("oprnamespace", "oprowner"), "pg_type": ("typnamespace", "typowner"),
+               "pg_opclass": ("opcnamespace", "opcowner"), "pg_opfamily": ("opfnamespace", "opfowner"),
+               "pg_collation": ("collnamespace", "collowner"), "pg_conversion": ("connamespace", "conowner"),
+               "pg_statistic_ext": ("stxnamespace", "stxowner"), "pg_ts_config": ("cfgnamespace", "cfgowner"),
+               "pg_ts_dict": ("dictnamespace", "dictowner")}
+
+
+def _the_look(text: str) -> str:
+    """What stands between the two marks in TEXT, "" unless each stands there once and in order."""
+    begin, end = _LOOK_MARKS
+    if text.count(begin) != 1 or text.count(end) != 1 or text.index(begin) > text.index(end):
+        return ""
+    return text[text.index(begin) + len(begin):text.index(end)]
+
+
+def _shell_function(text: str, fn: str) -> str:
+    """The body of the shell function FN, its comment lines blanked, "" where there is none."""
+    m = re.search(r"^%s\(\) \{\n(.*?)^\}" % re.escape(fn), text, re.S | re.M)
+    return re.sub(r"^\s*#[^\n]*", "", m.group(1), flags=re.M) if m else ""
+
+
+def check_the_schema_holds_its_owners_objects(root: pathlib.Path) -> list[Finding]:
+    """Every deploy, upgrade and initialization lists what another role owns in the schema public before it
+    runs anything else as the owner, from the catalog alone, and stops where the list is not empty."""
+    name = "the_schema_holds_its_owners_objects"
+    grants = _read_raw(root, "polaris_sql/09_grants.sql")   # the marks are comments; the code between them is judged
+    look = _the_look(grants)
+    code = re.sub(r"\s+", " ", _strip_sql_comments(look)).strip()
+    if not re.fullmatch(r"DO \$\$ DECLARE (?:(?!BEGIN).)*BEGIN .* END ?\$\$;", code):
+        return _fail(name, "polaris_sql/09_grants.sql must hold one DO block between the marks `-- LOOK: begin` and "
+                           "`-- LOOK: end`")
+    if _LOOK_OPENS not in code.replace(code[:code.index("BEGIN ")], "", 1)[:len(_LOOK_OPENS)]:
+        return _fail(name, "the look at the schema must set its search path to pg_catalog before anything else: a "
+                           "comparison under the path public, pg_temp may be an operator that stands in public")
+    unread = [cat for cat, (schema, owner) in _LOOK_KINDS.items()
+              if not re.search(r"SELECT '%s'::regclass(?:::oid)?, oid, %s, %s, (?:(?!SELECT|UNION).)*\bFROM %s\b"
+                               % (cat, schema, owner, cat), code)]
+    if unread:
+        return _fail(name, "the look at the schema does not read who owns the objects in " + ", ".join(unread))
+    if (not re.search(r"\bRAISE EXCEPTION '", code) or re.search(r"\bEXCEPTION WHEN\b|\bRETURN\b", code, re.I)
+            or not re.search(r"IF v_others IS NOT NULL THEN RAISE EXCEPTION '", code)):
+        return _fail(name, "the look at the schema must raise where its list is not empty, and catch nothing")
+    before = _strip_sql_comments(grants[:grants.index(_LOOK_MARKS[0])])
+    if re.search(r"\bGRANT\b|\bCREATE\s+OR\s+REPLACE\b", re.sub(r"'[^']*'", "", before), re.I):
+        return _fail(name, "09_grants.sql grants or makes something before it has looked at the schema")
+    texts = {f.name: f.read_text(errors="replace")
+             for f in sorted((root / "polaris_sql" / "migrations").glob("*.up.sql"))}
+    ups = [n for n, text in texts.items() if _LOOK_MARKS[0] in text]
+    if not ups:
+        return _fail(name, "no migration looks at the schema before it changes the rules")
+    for f in ups:
+        text = texts[f]
+        if _the_look(text) != look:
+            return _fail(name, f + " does not carry the look of 09_grants.sql word for word")
+        if _strip_sql_comments(text[:text.index(_LOOK_MARKS[0])]).strip():
+            return _fail(name, f + " runs a statement before it has looked at the schema")
+    migrate = _read(root, "scripts/polaris-migrate.sh")
+    run = _shell_function(migrate, "require_the_owners_schema")
+    if ("-- LOOK: begin" not in run or "09_grants.sql" not in run or run.count('exit "${EXIT_DB}"') < 2
+            or not re.search(r"if ! out=\$\(run_psql_file ", run)):
+        return _fail(name, "scripts/polaris-migrate.sh must take the look from 09_grants.sql, run it, and stop where it "
+                           "is missing or raises")
+    for fn in ("do_up", "do_down", "do_sync_objects"):
+        body = _shell_function(migrate, fn)
+        at = re.search(r"^ *(?:\[\[ \"\$\{DRY_RUN\}\" -eq 1 \]\] \|\| )?require_the_owners_schema$", body, re.M)
+        runs = re.search(r"\brun_psql(?:_file)?\b|\bapply_\w+\b", body)
+        if not at or (runs and runs.start() < at.start()):
+            return _fail(name, "scripts/polaris-migrate.sh: %s must look at the schema before it runs any other SQL that "
+                               "changes the database" % fn)
+    init = re.sub(r"^\s*#[^\n]*", "", _read(root, "scripts/polaris-db-init.sh"), flags=re.M)
+    took = re.search(r'if ! left="\$\(q "\$\{look\}" 2>&1\)"; then\n\s*refusals\+=', init)
+    judged = init.find("if (( ${#refusals[@]} )); then")
+    if (not took or "-- LOOK: begin" not in init or judged < took.start()
+            or not re.search(r"^q\(\) \{ PGOPTIONS=\"[^\"\n]*-c search_path=pg_catalog\" psql ", init, re.M)):
+        return _fail(name, "scripts/polaris-db-init.sh must run the look of 09_grants.sql, with pg_catalog as the path of "
+                           "its queries, and refuse with what it says before it writes")
+    return _ok(name, "09_grants.sql, before it grants, lists what another role owns in the schema public in %d kinds of "
+                     "object, from the catalog alone, and stops where there is any; %s opens with the same block, and "
+                     "polaris-migrate.sh (--up, --down, --sync-objects) and polaris-db-init.sh run it first"
+                     % (len(_LOOK_KINDS), ", ".join(ups)))
+
+
+def check_the_partition_query_is_the_tested_one(root: pathlib.Path) -> list[Finding]:
+    """The query OPERATIONS.md gives for a partition with another owner is the one the suite runs."""
+    name = "the_partition_query_is_the_tested_one"
+    page = _read_raw(root, "docs/operator/OPERATIONS.md")
+    suite = _read(root, "scripts/test_sync_objects_parity.py")
+    tested = re.search(r'^    OTHER_OWNERS = """\n(.*?)"""', suite, re.S | re.M)
+    if not tested or len(re.findall(r"\bself\.OTHER_OWNERS\b", suite)) < 1:
+        return _fail(name, "scripts/test_sync_objects_parity.py no longer holds and runs OTHER_OWNERS")
+
+    def flat(sql: str) -> str:
+        return re.sub(r"\s+", " ", sql).strip()
+    note = re.search(r"lists\s+every\s+partition\s+with\s+another\s+owner((?:(?!\n- \*\*).)*?)```sql\n(.*?)```", page, re.S)
+    if not note or flat(note.group(2)) != flat(tested.group(1)):
+        return _fail(name, "docs/operator/OPERATIONS.md must give, in the note on who makes the partitions, the query "
+                           "scripts/test_sync_objects_parity.py runs (OTHER_OWNERS), word for word")
+    return _ok(name, "the query OPERATIONS.md gives for partitions with another owner is the one "
+                     "test_sync_objects_parity.py runs on a database that holds some")
+
+
+#: Every place that gives the application role its rights applies 09_grants.sql. GRANT ... ON ALL in a
+#: script would give back what that file takes away after its own general grant.
+_GRANT_ON_ALL = re.compile(r"\bGRANT\b[^;]*\bON\s+ALL\s+(?:TABLES|SEQUENCES|FUNCTIONS|PROCEDURES|ROUTINES)\b[^;]*"
+                           r"\bTO\s+[^;]*\b(?:polaris_app|PUBLIC)\b|\bALTER\s+DEFAULT\s+PRIVILEGES\b[^;]*\bGRANT\b", re.I)
+
+
+def check_the_grants_have_one_source(root: pathlib.Path) -> list[Finding]:
+    """polaris_web/setup.sh gives the application role what 09_grants.sql leaves it, whole or not at all, and
+    no shell script carries general grants of its own."""
+    name = "the_grants_have_one_source"
+    setup = _read(root, "polaris_web/setup.sh")
+    if not setup:
+        return _fail(name, "polaris_web/setup.sh is missing")
+    if re.search(r"\bGRANT\b", setup):
+        return _fail(name, "polaris_web/setup.sh grants rights itself; it must apply polaris_sql/09_grants.sql, which "
+                           "also takes back what the application role may not hold")
+    missing = re.search(r'if \[ ! -f "\$GRANTS_SQL" \]; then\n(?:(?!\bfi\b).)*\bexit 1\n', setup, re.S)
+    apply = setup.find('psql -v ON_ERROR_STOP=1 -d $DB -f $GRANTS_SQL')
+    if ('GRANTS_SQL="$SCRIPT_DIR/../polaris_sql/09_grants.sql"' not in setup or not missing
+            or apply < missing.end() or not re.search(r"^set -e", setup, re.M)):
+        return _fail(name, "polaris_web/setup.sh must stop where polaris_sql/09_grants.sql is missing, and apply it "
+                           "with ON_ERROR_STOP=1 so that it runs whole or the script stops")
+    scripts = [f for d in ("scripts", "polaris_web", "polaris_sql", "deploy") for f in _tree_rglob(root / d, "*.sh")]
+    offenders = sorted(str(f.relative_to(root)) for f in scripts if _GRANT_ON_ALL.search(_read_path(f)))
+    if offenders:
+        return _fail(name, "a script carries general grants to the application role of its own: " + ", ".join(offenders)
+                     + ". Apply polaris_sql/09_grants.sql")
+    return _ok(name, "setup.sh applies 09_grants.sql whole or stops, and none of the %d shell scripts grants on all "
+                     "objects of a schema itself" % len(scripts))
 
 
 # 2026-09-25. Operator isolation is row-level security, and a view is evaluated with its OWNER's
@@ -33147,6 +33660,12 @@ CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_no_local_date,
     check_algorithm_columns_are_constrained,
     check_definer_routines_pin_search_path,
+    check_trigger_functions_name_their_path,
+    check_definer_triggers_ask_for_the_table,
+    check_the_schema_holds_its_owners_objects,
+    check_the_grants_have_one_source,
+    check_the_partition_query_is_the_tested_one,
+    check_trigger_functions_are_the_owners_alone,
     check_views_run_as_their_caller,
     check_rule_routines_see_past_the_binding,
     check_security_suite_refuses_skips_in_ci,

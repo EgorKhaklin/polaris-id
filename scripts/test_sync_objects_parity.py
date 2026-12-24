@@ -11,13 +11,20 @@ the migrations had installed. The database is built as production builds it (00_
 polaris-migrate.sh --up); one sync must then change no view (or its options: CREATE OR REPLACE VIEW
 replaces them, so a view that lost security_invoker would bypass row-level security), trigger (or whether it is enabled), routine
 (its definition, settings, SECURITY DEFINER or owner), privilege of any role on any table, column,
-sequence, routine or the public schema, default privilege, or database setting (09_grants.sql sets some). Needs PostgreSQL (POLARIS_DB_HOST,
-POLARIS_DB_USER, POLARIS_DB_PASSWORD, POLARIS_DB_PORT) and a role that may create databases.
+sequence, routine or the public schema, default privilege, or database setting (09_grants.sql sets some). And every trigger function names its
+search path and is its owner's alone to execute, the records are their recorders' to write, and only the
+owner creates in the schema: in the fresh database, in an upgraded one, and after a sync of either. A database
+whose owner is no superuser is upgraded and synced too: at what that role cannot settle, the migration and
+the sync stop and name the statement a superuser runs. So they do at an object in the schema that belongs
+to another role, and polaris-db-init.sh with them. Needs PostgreSQL (POLARIS_DB_HOST, POLARIS_DB_USER,
+POLARIS_DB_PASSWORD, POLARIS_DB_PORT) and a role that may create databases.
 
     python3 -m unittest test_sync_objects_parity      (from scripts/)
 """
 import os
 import pathlib
+import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -76,6 +83,36 @@ SELECT 'dbsetting ' || coalesce(r.rolname, '-') || ' ' || array_to_string(s.setc
 """
 
 
+# 2026-12-23. The trigger functions the .down.sql of 2026-12-23-020 leaves without a path of their own.
+PATHLESS_REVERTED = """
+enforce_agency_key_registered enforce_agency_quota_immutability enforce_attestation_immutability
+enforce_discretion_policy_immutability enforce_enrollment_status_written_by_its_recorder
+enforce_epoch_immutability enforce_event_written_by_its_recorder enforce_recovery_request_immutability
+enforce_retention_policy_immutability enforce_revocation_velocity_bound enforce_token_binding_owner_only
+enforce_token_has_active_signature enforce_token_signature_immutability enforce_token_state_machine
+enforce_vouching_rules enrollment_code_one_way_door guard_app_user_change record_agency_change
+record_app_user_change record_relying_party_change reject_audit_modification reject_auth_code_modification
+reject_authority_key_event_modification reject_checkpoint_modification reject_exchange_nonce_modification
+reject_receipt_log_modification reject_schema_version_modification reject_timestamp_log_modification
+seed_default_enrollment_status
+""".split()
+PATHLESS = ("SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+            "WHERE p.prorettype = 'trigger'::regtype AND n.nspname !~ '^(pg_|information_schema$)' "
+            "AND NOT coalesce('search_path=public, pg_temp' = ANY (p.proconfig), false) ORDER BY 1")
+TRIGGER_FUNCTIONS = "SELECT count(*) FROM pg_proc WHERE prorettype = 'trigger'::regtype AND pronamespace = 'public'::regnamespace"
+# What the application role may do to the four records their recorders write.
+RECORDS = ("SELECT count(*) FROM unnest(ARRAY['agencyevent', 'appuserevent', 'relyingpartyevent', "
+           "'enrollmentstatusevent']) t, unnest(ARRAY['INSERT', 'UPDATE', 'DELETE']) priv "
+           "WHERE has_table_privilege('polaris_app', t, priv)")
+# Who but the owner may execute a trigger function: one row for each role and function.
+EXECUTABLE = ("SELECT count(*) FROM pg_proc p, (VALUES ('polaris_app'), ('polaris_console_reader'), ('public')) r(role) "
+              "WHERE p.prorettype = 'trigger'::regtype AND p.pronamespace = 'public'::regnamespace "
+              "AND has_function_privilege(r.role, p.oid, 'EXECUTE')")
+CREATORS = ("SELECT r.role FROM (VALUES ('polaris_app'), ('polaris_console_reader'), ('public')) r(role) "
+            "WHERE has_schema_privilege(r.role, 'public', 'CREATE') ORDER BY 1")
+RULES_MIGRATION = "2026-12-23-020-rules-rest-on-the-schemas-own-objects"
+
+
 def _env():
     env = dict(os.environ)
     env.setdefault("POLARIS_DB_HOST", "localhost")
@@ -106,6 +143,11 @@ class OneSyncChangesNothing(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix="polaris-syncparity-")
         cls.addClassCleanup(cls._drop)
         cls.db = cls._migrated("main")
+        fresh = _run(["psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-d", cls.db, "-c", PATHLESS], cls.env)
+        assert fresh.returncode == 0, fresh.stderr
+        cls.fresh_pathless = fresh.stdout.split()
+        cls.path_db = cls._copied("path")
+        cls.path_control_db = cls._copied("pathcontrol")
         cls.view_db = cls._migrated("view")
         cls.grant_db = cls._migrated("grant")
 
@@ -122,6 +164,19 @@ class OneSyncChangesNothing(unittest.TestCase):
         assert load.returncode == 0, load.stderr[-1500:]
         up = _run(["bash", str(SCRIPTS / "polaris-migrate.sh"), "--up"], dict(cls.env, POLARIS_DB_NAME=db))
         assert up.returncode == 0, (up.stdout + up.stderr)[-1500:]
+        return db
+
+    @classmethod
+    def _copied(cls, suffix):
+        """A copy of the first database, before any test touches it. CREATE DATABASE copies no database
+        setting, so one sync puts them back."""
+        db = "polaris_syncparity_%d_%s" % (os.getpid(), suffix)
+        _run(["dropdb", "--if-exists", "--force", db], cls.env)
+        r = _run(["createdb", "-T", cls.db, db], cls.env)
+        assert r.returncode == 0, r.stderr
+        cls.dbs.append(db)
+        sync = _run(["bash", str(SCRIPTS / "polaris-migrate.sh"), "--sync-objects"], dict(cls.env, POLARIS_DB_NAME=db))
+        assert sync.returncode == 0, (sync.stdout + sync.stderr)[-1500:]
         return db
 
     @classmethod
@@ -183,6 +238,428 @@ class OneSyncChangesNothing(unittest.TestCase):
         changed = self.sync_from_a_copy(self.grant_db, "polaris_sql/09_grants.sql",
                                         "REVOKE DELETE ON EnrollmentCode FROM polaris_app;\n", "")
         self.assertEqual(changed, ["+ table polaris_app enrollmentcode DELETE"])
+
+    def psql(self, db, sql):
+        r = _run(["psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-d", db, "-c", sql], self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split()
+
+    def migrate(self, db, *args):
+        r = _run(["bash", str(SCRIPTS / "polaris-migrate.sh"), *args], dict(self.env, POLARIS_DB_NAME=db))
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-1500:])
+
+    def test_the_rules_rest_on_the_schemas_own_objects_fresh_upgraded_and_after_a_deploy(self):
+        """A database made from the files, and one that is upgraded: the .down.sql leaves the state the
+        migration starts from, and PUBLIC is given CREATE on the schema, as a server initialized before
+        PostgreSQL 15 has it. The migration settles each part, a deploy's --sync-objects keeps it, and the
+        upgraded database then holds exactly what the fresh one does."""
+        db = self.path_db
+        self.assertGreaterEqual(int(self.psql(db, TRIGGER_FUNCTIONS)[0]), 44)
+        self.assertEqual(self.fresh_pathless, [], "fresh")
+        self.assertEqual(self.psql(db, PATHLESS), [], "fresh, then a deploy")
+        self.assertEqual(self.psql(db, EXECUTABLE), ["0"], "fresh, then a deploy")
+        self.assertEqual(self.psql(db, CREATORS), [], "fresh, then a deploy")
+        fresh = self.facts(db)
+        ups = sorted(p.name[:-len(".up.sql")] for p in (ROOT / "polaris_sql" / "migrations").glob("*.up.sql"))
+        self.migrate(db, "--down", str(len(ups) - ups.index(RULES_MIGRATION)))
+        self.psql(db, "GRANT CREATE ON SCHEMA public TO PUBLIC")
+        self.assertEqual(self.psql(db, PATHLESS), PATHLESS_REVERTED, "fixture: the state the migration starts from")
+        self.assertEqual(self.psql(db, RECORDS), ["10"], "fixture: the state the migration starts from")
+        # polaris_app on all forty-four, PUBLIC (and so the console's reader) on the twenty-nine that ran
+        # as their caller.
+        self.assertEqual(self.psql(db, EXECUTABLE), ["102"], "fixture: the state the migration starts from")
+        self.assertEqual(self.psql(db, CREATORS), ["polaris_app", "polaris_console_reader", "public"], "fixture")
+        self.migrate(db, "--up")
+        for when in ("upgraded", "upgraded, then a deploy"):
+            self.assertEqual(self.psql(db, PATHLESS), [], when)
+            self.assertEqual(self.psql(db, RECORDS), ["0"], when + ": the role holds a privilege on a record")
+            self.assertEqual(self.psql(db, EXECUTABLE), ["0"], when + ": a role may execute a trigger function")
+            self.assertEqual(self.psql(db, CREATORS), [], when + ": a role may create in the schema")
+            self.migrate(db, "--sync-objects")
+        self.assertEqual(sorted(fresh ^ self.facts(db)), [], "the fresh and the upgraded database differ")
+
+    def test_a_trigger_function_made_later_is_the_owners_after_the_next_deploy(self):
+        """The default privileges and PostgreSQL hand a new function to polaris_app and to PUBLIC; the next
+        deploy takes a trigger function back from both, and leaves another function with polaris_app. So
+        with CREATE on the schema, however it came back."""
+        db = self.path_control_db
+        self.psql(db, "CREATE FUNCTION a_later_rule() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp "
+                      "AS 'BEGIN RETURN NEW; END'; CREATE FUNCTION a_later_function() RETURNS integer LANGUAGE sql "
+                      "AS 'SELECT 1'; GRANT CREATE ON SCHEMA public TO PUBLIC, polaris_app")
+        try:
+            self.assertEqual(self.psql(db, EXECUTABLE), ["3"], "fixture: the new function is not handed out")
+            self.assertEqual(self.psql(db, CREATORS), ["polaris_app", "polaris_console_reader", "public"], "fixture")
+            self.migrate(db, "--sync-objects")
+            self.assertEqual(self.psql(db, EXECUTABLE), ["0"])
+            self.assertEqual(self.psql(db, CREATORS), [])
+            self.assertEqual(self.psql(db, "SELECT has_function_privilege('polaris_app', 'a_later_function()', 'EXECUTE')"),
+                             ["t"], "a function that is no trigger function stays the application's to call")
+        finally:
+            self.psql(db, "DROP FUNCTION a_later_rule(), a_later_function()")
+
+    def test_a_deploy_from_a_file_without_the_line_is_seen(self):
+        """CREATE OR REPLACE keeps no setting its text does not name, so a sync from a file whose
+        function lost the line leaves that function, and no other, without its path."""
+        head = "CREATE OR REPLACE FUNCTION enforce_token_binding_owner_only()\nRETURNS TRIGGER\nLANGUAGE plpgsql\n"
+        changed = self.sync_from_a_copy(self.path_control_db, "polaris_sql/06_triggers.sql",
+                                        head + "SET search_path = public, pg_temp\n", head)
+        self.assertEqual({f.split()[2] for f in changed}, {"enforce_token_binding_owner_only()"}, changed[:6])
+        self.assertEqual(self.psql(self.path_control_db, PATHLESS), ["enforce_token_binding_owner_only"])
+
+
+class TheOwnerIsNoSuperuser(unittest.TestCase):
+    """A database made the way scripts/polaris-db-init.sh makes one: its owner loads it, migrates it and syncs
+    it, and is no superuser. Where a partition or a trigger function has another owner, or the schema belongs
+    to another role that lets PUBLIC create in it, that role cannot settle it. The migration and the sync then
+    stop and name the statement a superuser runs; after that statement, both pass."""
+
+    OWNER = "polaris_syncparity_owner_%d" % os.getpid()
+    SETTINGS = "polaris.min_epoch_anonymity_set, polaris.default_max_revoke_percent, polaris.default_window_days"
+    REMEDY = re.compile(r"HINT:  As a superuser, in this database: (.*;) Then run this again\.")
+    # The partitions that belong to another role than their table does. The operator's runbook gives this query.
+    OTHER_OWNERS = """
+SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::regrole AS table_owner
+  FROM pg_inherits i
+  JOIN pg_class c ON c.oid = i.inhrelid
+  JOIN pg_class p ON p.oid = i.inhparent
+ WHERE p.relkind = 'p' AND p.relnamespace = 'public'::regnamespace AND c.relowner <> p.relowner;
+"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.env = _env()
+        if _run(["psql", "-X", "-At", "-d", "postgres", "-c", "SELECT 1"], cls.env).returncode != 0:
+            if os.environ.get("CI"):
+                raise RuntimeError("CI runs this suite against PostgreSQL, and none is reachable")
+            raise unittest.SkipTest("no PostgreSQL reachable as POLARIS_DB_USER at POLARIS_DB_HOST")
+        cls.dbs = []
+        password = secrets.token_hex(16)
+        cls.owner_env = dict(cls.env, PGUSER=cls.OWNER, PGPASSWORD=password, POLARIS_DB_USER=cls.OWNER,
+                             POLARIS_DB_PASSWORD=password)
+        cls.admin("postgres", "DO $$ BEGIN "
+                  "IF to_regrole('polaris_app') IS NULL THEN CREATE ROLE polaris_app LOGIN PASSWORD 'polaris_dev_password'; END IF; "
+                  "IF to_regrole('polaris_console_reader') IS NULL THEN CREATE ROLE polaris_console_reader NOLOGIN NOINHERIT; END IF; "
+                  "END $$",
+                  "CREATE ROLE %s LOGIN NOSUPERUSER PASSWORD '%s'" % (cls.OWNER, password))
+        cls.addClassCleanup(cls._drop)
+        cls.admin("postgres", "GRANT polaris_console_reader TO %s WITH INHERIT TRUE, SET TRUE" % cls.OWNER,
+                  "GRANT SET ON PARAMETER %s TO %s" % (cls.SETTINGS, cls.OWNER))
+        cls.base = cls._db("base")
+        load = _run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", cls.base, "-f", "00_load_all.sql"],
+                    cls.owner_env, cwd=ROOT / "polaris_sql")
+        assert load.returncode == 0, load.stderr[-1500:]
+        up = cls.migrate(cls.base, "--up")
+        assert up.returncode == 0, (up.stdout + up.stderr)[-1500:]
+
+    @classmethod
+    def _db(cls, suffix, template="template0"):
+        db = "polaris_syncparity_%d_owner_%s" % (os.getpid(), suffix)
+        _run(["dropdb", "--if-exists", "--force", db], cls.env)
+        r = _run(["createdb", "-T", template, "-O", cls.OWNER, db], cls.env)
+        assert r.returncode == 0, r.stderr
+        cls.dbs.append(db)
+        return db
+
+    @classmethod
+    def _drop(cls):
+        failed = [db for db in cls.dbs if _run(["dropdb", "--if-exists", "--force", db], cls.env).returncode != 0]
+        r = _run(["psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-d", "postgres",
+                  "-c", "REVOKE SET ON PARAMETER %s FROM %s" % (cls.SETTINGS, cls.OWNER),
+                  "-c", "DROP ROLE %s" % cls.OWNER], cls.env)
+        assert not failed and r.returncode == 0, "left behind: %s %s" % (failed, r.stderr)
+
+    @classmethod
+    def query(cls, env, db, *statements):
+        r = _run(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", db]
+                 + [a for s in statements for a in ("-c", s)], env)
+        assert r.returncode == 0, r.stderr
+        return r.stdout.splitlines()
+
+    @classmethod
+    def admin(cls, db, *statements):
+        return cls.query(cls.env, db, *statements)
+
+    @classmethod
+    def migrate(cls, db, *args, env=None):
+        return _run(["bash", str(SCRIPTS / "polaris-migrate.sh"), *args], dict(env or cls.owner_env, POLARIS_DB_NAME=db))
+
+    def passes(self, db, *args, env=None):
+        r = self.migrate(db, *args, env=env)
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-1500:])
+
+    def stops(self, db, *args, env=None):
+        """The run fails and says why; the statement its HINT gives a superuser is returned."""
+        r = self.migrate(db, *args, env=env)
+        said = r.stdout + r.stderr
+        self.assertNotEqual(r.returncode, 0, "reported success: " + said[-600:])
+        remedy = self.REMEDY.search(said)
+        self.assertIsNotNone(remedy, "no statement to run was named: " + said[-1500:])
+        return said, remedy.group(1)
+
+    def reverted(self, suffix):
+        """A copy of the database in the state 2026-12-23-020 starts from."""
+        db = self._db(suffix, self.base)
+        ups = sorted(p.name[:-len(".up.sql")] for p in (ROOT / "polaris_sql" / "migrations").glob("*.up.sql"))
+        self.passes(db, "--down", str(len(ups) - ups.index(RULES_MIGRATION)))
+        self.assertEqual(self.admin(db, PATHLESS), PATHLESS_REVERTED, "fixture")
+        return db
+
+    def add_a_person(self, db):
+        return _run(["psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-d", db, "-c", "SET SESSION AUTHORIZATION polaris_app",
+                     "-c", "INSERT INTO Individual (legal_name, date_of_birth, jurisdiction) "
+                           "VALUES ('A Person', '1990-01-01', 'US')"], self.env)
+
+    def other_owners(self, db):
+        return sorted(ln.split("|")[0] for ln in self.query(self.owner_env, db, self.OTHER_OWNERS))
+
+    def test_an_upgrade_names_a_partition_and_a_trigger_function_of_another_owner(self):
+        """The partition manager, run by a superuser, makes partitions that belong to that superuser. A rule
+        asks for the owner of the partition the row lands in, so the upgrade stops before it changes one."""
+        db = self.reverted("parts")
+        month = self.admin(db, "SELECT to_char(now(), 'YYYY_MM')")[0]
+        children = "SELECT inhrelid::regclass::text FROM pg_inherits JOIN pg_class c ON c.oid = inhrelid AND c.relkind = 'r'"
+        self.admin(db, "DROP TABLE enrollmentstatusevent_" + month)
+        before = set(self.admin(db, children))
+        self.admin(db, "CALL uc_ensure_event_partitions(4)")
+        made = sorted(set(self.admin(db, children)) - before)
+        self.assertEqual(len(made), 5, "fixture: this month's enrollment partition, and one more month of the four tables")
+        self.admin(db, "ALTER FUNCTION reject_checkpoint_modification() OWNER TO polaris_console_reader")
+        said, remedy = self.stops(db, "--up")
+        for name in made + ["reject_checkpoint_modification()"]:
+            self.assertIn(name, said)
+        self.assertEqual(remedy.count("OWNER TO " + self.OWNER + ";"), 6, remedy)
+        self.assertEqual(self.admin(db, PATHLESS), PATHLESS_REVERTED, "the upgrade that stopped changed a rule")
+        self.assertEqual(self.add_a_person(db).returncode, 0, "the upgrade that stopped left the writes as they were")
+        self.assertEqual(self.other_owners(db), made)
+        self.admin(db, remedy)
+        self.passes(db, "--up")
+        self.assertEqual(self.other_owners(db), [])
+        self.assertEqual(self.add_a_person(db).returncode, 0)
+        # What it stops before: the month's partition with another owner takes no person's first status.
+        self.admin(db, "ALTER TABLE enrollmentstatusevent_%s OWNER TO polaris_console_reader" % month)
+        self.assertIn("EnrollmentStatusEvent is written only by the trigger", self.add_a_person(db).stderr)
+        self.assertEqual(self.other_owners(db), ["enrollmentstatusevent_" + month])
+        _, remedy = self.stops(db, "--sync-objects")
+        self.assertEqual(remedy, "ALTER TABLE public.enrollmentstatusevent_%s OWNER TO %s;" % (month, self.OWNER))
+        self.admin(db, remedy)
+        self.passes(db, "--sync-objects")
+        self.assertEqual(self.add_a_person(db).returncode, 0)
+
+    # What another role can make in a schema it may create in, one of each kind PostgreSQL gives an owner:
+    # how the look names it, and the statement that makes it. %(note)s records a call by anyone but the
+    # application role; a name with a character a terminal or a shell would act on is shown with a `?`.
+    LEFT = {
+        "table public.left_table": "CREATE TABLE public.left_table (x int, s serial, g int GENERATED ALWAYS AS IDENTITY, "
+                                   "PRIMARY KEY (s))",
+        'table public."left ""name"': 'CREATE TABLE public."left ""name" (x int)',
+        'table public."left ?[1m"': 'CREATE TABLE public."left \x1b[1m" (x int)',
+        'table public."left $(name)"': 'CREATE TABLE public."left $(name)" (x int)',
+        "view public.left_view": "CREATE VIEW public.left_view AS SELECT 1 AS x",
+        "materialized view public.left_rows": "CREATE MATERIALIZED VIEW public.left_rows AS SELECT 1 AS x",
+        "routine public.same(character varying,character varying)":
+            "CREATE FUNCTION public.same(varchar, varchar) RETURNS boolean LANGUAGE plpgsql AS "
+            "$f$BEGIN %(note)s RETURN $1::text = $2::text; END$f$",
+        "operator public.=(character varying,character varying)":
+            "CREATE OPERATOR public.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = public.same)",
+        "routine public.format(pg_catalog.text,pg_catalog.name)":
+            "CREATE FUNCTION public.format(text, name) RETURNS text LANGUAGE plpgsql AS "
+            "$f$BEGIN %(note)s RETURN pg_catalog.format($1, $2); END$f$",
+        "routine public.format(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.name)":
+            "CREATE FUNCTION public.format(text, text, text, name) RETURNS text LANGUAGE plpgsql AS "
+            "$f$BEGIN %(note)s RETURN pg_catalog.format($1, $2, $3, $4); END$f$",
+        "routine public.has_schema_privilege(pg_catalog.text,pg_catalog.text,pg_catalog.text)":
+            "CREATE FUNCTION public.has_schema_privilege(text, text, text) RETURNS boolean LANGUAGE plpgsql AS "
+            "$f$BEGIN %(note)s RETURN pg_catalog.has_schema_privilege($1::name, $2, $3); END$f$",
+        "routine public.left_rule()": "CREATE FUNCTION public.left_rule() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER "
+                                      "SET search_path = public, pg_temp AS $f$BEGIN %(note)s RETURN NEW; END$f$",
+        "routine public.left_steps()": "CREATE PROCEDURE public.left_steps() LANGUAGE sql AS 'SELECT 1'",
+        "routine public.left_sum(integer)": "CREATE AGGREGATE public.left_sum(int) (SFUNC = int4pl, STYPE = int)",
+        "type public.left_word": "CREATE TYPE public.left_word AS ENUM ('a')",
+        "type public.left_row": "CREATE TYPE public.left_row AS (a int)",
+        "type public.left_domain": "CREATE DOMAIN public.left_domain AS int",
+        "collation public.left_order": 'CREATE COLLATION public.left_order FROM "C"',
+        "conversion public.left_bytes": "CREATE CONVERSION public.left_bytes FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
+        "statistics public.left_statistics": "CREATE STATISTICS public.left_statistics ON (x + 1) FROM public.left_table",
+        "text search configuration public.left_words": "CREATE TEXT SEARCH CONFIGURATION public.left_words (COPY = simple)",
+        "text search dictionary public.left_list": "CREATE TEXT SEARCH DICTIONARY public.left_list (TEMPLATE = simple)",
+    }
+    # PostgreSQL lets a superuser alone make these two; another role may still own them.
+    LEFT_BY_A_SUPERUSER = {
+        "operator family public.left_family USING btree":
+            "CREATE OPERATOR FAMILY public.left_family USING btree; "
+            "ALTER OPERATOR FAMILY public.left_family USING btree OWNER TO polaris_app",
+        "operator class public.left_class USING btree":
+            "CREATE OPERATOR CLASS public.left_class FOR TYPE int4 USING btree FAMILY public.left_family AS "
+            "OPERATOR 1 <, FUNCTION 1 btint4cmp(int4, int4); "
+            "ALTER OPERATOR CLASS public.left_class USING btree OWNER TO polaris_app",
+    }
+
+    def leave(self, db):
+        """What polaris_app makes in the schema where it may: one of each kind. Returns the names the look
+        gives them, and the number of times one of the routines ran for another role than polaris_app."""
+        note = "sequence public.left_calls"
+        self.admin(db, "GRANT CREATE ON SCHEMA public TO PUBLIC", "SET SESSION AUTHORIZATION polaris_app",
+                   "CREATE SEQUENCE public.left_calls")
+        calls = self.admin(db, "SELECT 'public.left_calls'::regclass::oid")[0]
+        body = ("IF current_user <> 'polaris_app' THEN PERFORM pg_catalog.nextval(%s::pg_catalog.oid::pg_catalog.regclass); END IF;"
+                % calls)
+        self.admin(db, "SET SESSION AUTHORIZATION polaris_app", *[sql.replace("%(note)s", body) for sql in self.LEFT.values()])
+        self.admin(db, *self.LEFT_BY_A_SUPERUSER.values(), "CREATE TRIGGER left_rule BEFORE UPDATE ON public.agencyquota "
+                   "FOR EACH ROW EXECUTE FUNCTION public.left_rule()")
+
+        def ran():
+            return int(self.admin(db, "SELECT pg_catalog.coalesce(pg_catalog.pg_sequence_last_value(%s::pg_catalog.oid), 0)"
+                                      .replace("pg_catalog.coalesce", "coalesce") % calls)[0])
+        self.assertEqual(ran(), 0, "fixture")
+        self.admin(db, "SELECT 'a'::varchar = 'b'::varchar, format('%I', current_database()), format('%s%s%s', 'a', 'b', current_user), "
+                       "has_schema_privilege('public', 'public', 'CREATE')")
+        self.assertEqual(ran(), 4, "fixture: an ordinary query of the superuser's does not reach the four")
+        return sorted([note, *self.LEFT, *self.LEFT_BY_A_SUPERUSER]), ran
+
+    def named(self, said):
+        """The objects a look that stopped names, with their owners."""
+        line = re.search(r"these do not: (.*)", said)
+        self.assertIsNotNone(line, said[-1500:])
+        return sorted(re.findall(r"(?:^|, )(.+?) \((\w+)\)(?=, |$)", line.group(1)))
+
+    def run_file(self, db, path):
+        return _run(["psql", "-X", "-q", "-1", "-v", "ON_ERROR_STOP=1", "-d", db, "-f", str(path)], self.env)
+
+    def test_what_another_role_left_in_the_schema_stops_an_upgrade_and_a_deploy(self):
+        """A server that let another role create in the schema: what the role made there is still there. The
+        migration, the grants file and the migration runner each name every object before anything else runs,
+        and none of the objects is called meanwhile. After the statement they name, the upgrade and the deploy
+        pass, and each object stands, with its owner, in a schema nothing searches."""
+        db = self.reverted("left")
+        left, ran = self.leave(db)
+        # A superuser's view is no way in and is left where it is; a routine that runs as its owner is compared
+        # with the owner of the tables, so it is given to that role.
+        self.admin(db, "CREATE VIEW public.a_superusers_view AS SELECT 1 AS x",
+                   "CREATE FUNCTION public.a_superusers_routine() RETURNS integer LANGUAGE sql SECURITY DEFINER "
+                   "SET search_path = public, pg_temp AS 'SELECT 1'")
+        me = self.admin(db, "SELECT current_user")[0]
+        expected = sorted([(name, "polaris_app") for name in left] + [("routine public.a_superusers_routine()", me)])
+        sql = ROOT / "polaris_sql"
+        remedies = set()
+        for label, run in (("the migration", lambda: self.run_file(db, sql / "migrations" / (RULES_MIGRATION + ".up.sql"))),
+                           ("the grants file", lambda: self.run_file(db, sql / "09_grants.sql")),
+                           ("--up", lambda: self.migrate(db, "--up", env=self.env)),
+                           ("--down", lambda: self.migrate(db, "--down", "1", env=self.env)),
+                           ("--sync-objects", lambda: self.migrate(db, "--sync-objects", env=self.env))):
+            with self.subTest(label):
+                r = run()
+                said = r.stdout + r.stderr
+                self.assertNotEqual(r.returncode, 0, said[-600:])
+                self.assertEqual(self.named(said), expected)
+                self.assertEqual(ran(), 4, "an object another role made was called")
+                self.assertEqual(self.admin(db, PATHLESS), PATHLESS_REVERTED, "the run that stopped changed a rule")
+                remedies.add(self.REMEDY.search(said).group(1))
+        with self.subTest("a report of the state calls none of them either"):
+            self.passes(db, "--status", env=self.env)
+            self.assertEqual(ran(), 4)
+        self.assertEqual(len(remedies), 1, remedies)
+        remedy = remedies.pop()
+        self.assertRegex(remedy, r"\A[ -~]+\Z")
+        self.assertNotIn("$(", remedy)
+        self.assertEqual(remedy.count(" OWNER TO %s;" % self.OWNER), 1, "a superuser's own routine goes to the owner")
+        self.admin(db, remedy)
+        self.assertEqual(ran(), 4, "the statement called an object another role made")
+        self.passes(db, "--up", env=self.env)
+        for _ in range(2):   # a superuser's deploy to this owner's schema, and the next one after it
+            self.passes(db, "--sync-objects", env=self.env)
+        self.assertEqual(ran(), 4, "an object another role made was called")
+        kept = self.admin(db, "SET search_path = pg_catalog", "SELECT count(*) FROM pg_shdepend d, LATERAL "
+                              "pg_identify_object(d.classid, d.objid, 0) o WHERE o.schema = 'polaris_set_aside' AND d.deptype = 'o' "
+                              "AND d.refobjid = 'polaris_app'::regrole AND d.dbid = (SELECT oid FROM pg_database WHERE datname = "
+                              "current_database()) AND NOT EXISTS (SELECT 1 FROM pg_depend p WHERE p.classid = d.classid AND "
+                              "p.objid = d.objid AND p.deptype IN ('a', 'i') AND p.refclassid = 'pg_class'::regclass AND "
+                              "o.type = 'sequence')")
+        self.assertEqual(int(kept[0]), len(left), "an object is gone, or has another owner")
+
+    def test_an_extension_and_the_readers_own_function_stop_nothing(self):
+        """What the look leaves out: the members of an extension, whoever installed it, and console_read,
+        which belongs to its reader. A second function of that role is another matter."""
+        db = self._db("extension", self.base)
+        self.admin(db, "CREATE ROLE %s_ext" % self.OWNER, "GRANT CREATE ON SCHEMA public TO %s_ext" % self.OWNER,
+                   "GRANT CREATE ON DATABASE %s TO %s_ext" % (db, self.OWNER))
+        try:
+            self.admin(db, "SET SESSION AUTHORIZATION %s_ext" % self.OWNER, "CREATE EXTENSION citext SCHEMA public")
+            # PostgreSQL gives a trusted extension's members to its superuser; the look asks for membership, not
+            # for that owner.
+            self.admin(db, *["ALTER %s OWNER TO %s_ext" % (member, self.OWNER) for member in
+                             ("FUNCTION public.citext_eq(citext, citext)", "OPERATOR public.= (citext, citext)",
+                              "TYPE public.citext", "AGGREGATE public.min(citext)")])
+            self.assertEqual(self.admin(db, "SELECT proowner::regrole FROM pg_proc WHERE proname = 'console_read'"),
+                             ["polaris_console_reader"], "fixture")
+            self.passes(db, "--sync-objects")
+            self.admin(db, "CREATE FUNCTION public.console_read(text) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+                       "ALTER FUNCTION public.console_read(text) OWNER TO polaris_console_reader")
+            said, _ = self.stops(db, "--sync-objects")
+            self.assertEqual(self.named(said), [("routine public.console_read(pg_catalog.text)", "polaris_console_reader")])
+        finally:
+            _run(["dropdb", "--if-exists", "--force", db], self.env)
+            self.admin("postgres", "DROP ROLE %s_ext" % self.OWNER)
+
+    def test_db_init_refuses_a_database_another_role_has_made_something_in(self):
+        """scripts/polaris-db-init.sh, before it writes: the same look at a database that holds no table yet,
+        and the right to create in it. polaris_app exists here, so the script refuses in any case and the
+        test never initializes anything."""
+        db = self._db("init")
+        self.admin(db, "GRANT CREATE ON SCHEMA public TO PUBLIC", "SET SESSION AUTHORIZATION polaris_app",
+                   "CREATE OPERATOR public.= (LEFTARG = text, RIGHTARG = name, FUNCTION = pg_catalog.texteqname)")
+        with tempfile.NamedTemporaryFile("w", suffix=".pw") as password:
+            password.write(secrets.token_hex(16))
+            password.flush()
+            env = dict(self.owner_env, POLARIS_DB_OWNER=self.OWNER, POLARIS_DB_NAME=db, PGSSLMODE="disable",
+                       POLARIS_APP_PASSWORD_FILE=password.name)
+            env.pop("POLARIS_DB_INIT_REUSE_APP_ROLE", None)
+
+            def init():
+                r = _run(["bash", str(SCRIPTS / "polaris-db-init.sh")], env)
+                self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+                self.assertIn("nothing was written", r.stderr)
+                self.assertIn("polaris_app already exists", r.stderr, "fixture")
+                return r.stderr
+            said = init()
+            self.assertNotIn("the database is not empty", said, "fixture: the count of tables sees it")
+            self.assertEqual(self.named(said), [("operator public.=(pg_catalog.text,pg_catalog.name)", "polaris_app")])
+            self.assertIn("REVOKE CREATE ON SCHEMA public FROM PUBLIC, polaris_app;", said)
+            self.admin(db, self.REMEDY.search(said).group(1), "REVOKE CREATE ON SCHEMA public FROM PUBLIC, polaris_app")
+            said = init()
+            self.assertNotIn("these do not", said)
+            self.assertNotIn("create in the schema public", said)
+
+    def test_a_right_to_create_in_the_schema_that_stays_is_named(self):
+        """The schema belongs to the server's superuser and PUBLIC may create in it, as on a server initialized
+        before PostgreSQL 15. PostgreSQL answers the owner's REVOKE with a warning and keeps the right."""
+        db = self.reverted("schema")
+        me = self.admin(db, "SELECT current_user")[0]
+        kept = ('ALTER SCHEMA public OWNER TO "%s"' % me, "GRANT CREATE ON SCHEMA public TO PUBLIC")
+        everyone = ["polaris_app", "polaris_console_reader", "public"]
+        self.admin(db, *kept)
+        said, remedy = self.stops(db, "--up")
+        self.assertIn("create in the schema public", said)
+        self.assertEqual(self.admin(db, PATHLESS), PATHLESS_REVERTED, "the upgrade that stopped changed a rule")
+        with self.subTest("a superuser runs it, and the owner would lose the right it holds through PUBLIC"):
+            self.assertEqual(self.stops(db, "--up", env=self.env)[1], remedy)
+            self.assertEqual(self.admin(db, CREATORS), everyone, "the upgrade that stopped changed the schema's rights")
+        self.admin(db, remedy)
+        self.passes(db, "--up")
+        self.assertEqual(self.admin(db, CREATORS), [])
+        self.passes(db, "--sync-objects")
+        self.admin(db, *kept)
+        with self.subTest("a deploy's sync"):
+            said, remedy = self.stops(db, "--sync-objects")
+            self.assertIn("09_grants.sql", said)
+            self.assertEqual(self.admin(db, CREATORS), everyone)
+        self.admin(db, remedy)
+        self.passes(db, "--sync-objects")
+        self.assertEqual(self.admin(db, CREATORS), [])
+        partitions = "SELECT count(*) FROM pg_inherits WHERE inhparent = 'verificationevent'::regclass"
+        before = int(self.admin(db, partitions)[0])
+        self.query(self.owner_env, db, "CALL uc_ensure_event_partitions(5)")
+        self.assertGreater(int(self.admin(db, partitions)[0]), before, "the owner no longer makes partitions")
+
 
 if __name__ == "__main__":
     unittest.main()

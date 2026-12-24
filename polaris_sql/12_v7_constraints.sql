@@ -31,6 +31,11 @@ AS $$
 DECLARE
     v_predecessor_individual INTEGER;
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     IF NEW.predecessor_token_id IS NULL THEN
         RETURN NEW;
     END IF;
@@ -57,6 +62,10 @@ CREATE TRIGGER trg_predecessor_same_individual
     FOR EACH ROW
     EXECUTE FUNCTION enforce_predecessor_same_individual();
 
+-- 2026-12-23. On a first load this file runs after 09_grants.sql, whose loop leaves every trigger
+-- function to its owner; the two this file makes are left to it here.
+REVOKE EXECUTE ON FUNCTION enforce_predecessor_same_individual() FROM PUBLIC, polaris_app;
+
 COMMENT ON FUNCTION enforce_predecessor_same_individual IS
   'Enforces that predecessor_token_id references a token belonging to the '
   'same individual_id. Closes a loophole in the FK-only constraint.';
@@ -80,6 +89,11 @@ AS $$
 DECLARE
     v_status VARCHAR(20);
 BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     SELECT status INTO v_status FROM IdentityToken WHERE token_id = NEW.token_id;
     -- NULL (no such token) is refused too: `NULL NOT IN (...)` is NULL, which an IF reads as
     -- false, and that is how a hidden row passed this check.
@@ -98,6 +112,8 @@ CREATE TRIGGER trg_revocation_status
     BEFORE INSERT OR UPDATE OF token_id ON RevocationList
     FOR EACH ROW
     EXECUTE FUNCTION enforce_revocation_status();
+
+REVOKE EXECUTE ON FUNCTION enforce_revocation_status() FROM PUBLIC, polaris_app;
 
 COMMENT ON FUNCTION enforce_revocation_status IS
   'Prevents an ACTIVE/RESERVE/DORMANT token from appearing in the public '

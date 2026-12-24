@@ -11,6 +11,10 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Security
 
+- The database's rules rest on the schema's own objects: every trigger function names its search path, only its owner may execute it, and one that runs as its owner fires only on the schema's own tables (migration 2026-12-23-020).
+- The records of changes to agencies, operators and relying parties and the enrollment log are written by their recorders, as the owner; the application role holds no INSERT, UPDATE or DELETE on them.
+- Once a recovery request is decided, the accounts recorded for its biometric check and its sworn statement stay as they are.
+- Only the owner of the tables creates in the schema `public`, and what stands there is that role's: an upgrade, a deploy and `polaris-db-init.sh` stop, and name the statement that settles it, where another role may create in the schema or owns an object there that a rule could meet.
 - The package publishing tools use docutils 0.23.1, which fixes GHSA-c3cf-rq9c-2hg9 and GHSA-v94f-35v7-v735.
 - The release workflows install cosign 3.1.6, the release GHSA-8984-84r5-8mvx names as patched (`cosign verify` did not require an attestation with the predicate type `cosign sign` generates): each sigstore/cosign-installer step, still pinned to 881c63bd, passes `cosign-release: v3.1.6` (its default is 3.1.5). The verification instructions (docs/operator/VERIFY-RELEASE.md, the polaris-oid4vp image README) ask for cosign 3.1.6 or later.
 - The HA profile's etcd image (`polaris-etcd`) builds etcd 3.6.18, which fixes an RBAC authorization bypass: a request whose range_end was non-nil and zero-length was treated as an open-ended range, though the user was authorized for a single key (etcd-io/etcd#22867).
@@ -78,6 +82,9 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp: a Token Status List that states neither `ttl` nor `exp`, judged with no caller bound, is not `fresh`, so `require_status` refuses it as `status_required` and names it unbounded; a list signed long ago and served again by the status host, its cache or the network was accepted as fresh. `serve` and `verdict` take `--status-max-age SECONDS`, the bound `make_resolver` passes as `max_age_seconds`, and under `require_status` a resolver's answer that does not state `fresh` true is refused.
 
 ### Fixed
+- `polaris-restore-verify.sh` compares the schema's own append-only tables over the whole window it was asked for: it waits for the transactions older than the window's end, and it fails when one stays open or when no row was read.
+- `polaris_web/setup.sh` applies `09_grants.sql` whole or stops.
+- `polaris-migrate.sh` runs each migration file once and reports that run: where it says that a migration or a revert failed, the database is as it was and nothing is recorded.
 - The project site's header keeps its height when the pointer reaches a link, and the navigation has its own room on an upright tablet. A browser that takes the graphics away no longer moves the page under a reader or leaves the card's place empty.
 - Refreshing the project site puts back what was on the screen, in the same place, without a flash of older artwork. Smoke behind the pointer drifts out through a click or a drag, and a shared link shows one preview picture.
 - The algorithm registry and documentation now name FIPS 206 as in development, as NIST's standardization page does; migration 2026-12-18-001.

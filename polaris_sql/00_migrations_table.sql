@@ -86,6 +86,7 @@ COMMENT ON TABLE schema_version IS
 CREATE OR REPLACE FUNCTION reject_schema_version_modification()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
     -- No carve-out. Migration audit trail must be complete.

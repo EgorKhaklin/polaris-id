@@ -1,17 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 """The migration runner refuses a database whose registry it cannot read, and raises a production
-database's anonymity floor from the notional sample's one.
+database's anonymity floor from the notional sample's one. It looks at what stands in the schema first.
 
 Until 2026-10-07 polaris-migrate.sh answered "not applied" when its query of schema_version failed,
 so an unreachable database, a wrong password or an unreadable registry put every migration on disk
 in the pending list and --up set out to apply them all (the Helm upgrade drill met it as
 "Pending: 110" against 93 recorded). These tests point the runner at a port nothing listens on and
-require it to stop with EXIT_DB, planning nothing. They need no database.
+require it to stop with EXIT_DB, planning nothing.
 
 A production database initialised before 2026-10-08 kept the sample's polaris.min_epoch_anonymity_set
 of 1 through every upgrade, so uc11_close_epoch could close epochs smaller than 20; --sync-objects raises
 exactly that 1 under POLARIS_ENV=production. Those tests run the runner with a stand-in psql.
+
+Before a migration or an object file runs, the block 09_grants.sql keeps between its two marks lists what
+another role owns in the schema public, and the run stops at one; test_sync_objects_parity.py holds that
+against PostgreSQL, and the order is held here.
+
+A file runs once: what the runner reports, its exit code and its message, is that run's. That test needs
+PostgreSQL (POLARIS_DB_HOST, POLARIS_DB_USER, POLARIS_DB_PASSWORD, POLARIS_DB_PORT) and a role that may
+create a database; the others need none.
 
     python3 -m unittest test_migrate_runner      (from scripts/)
 """
@@ -60,6 +68,7 @@ class RunnerRefusesAnUnreadableRegistry(unittest.TestCase):
 
 # A stand-in psql: an object file (-f) applies; the floor is read from $STUB/floor; the raise sets a
 # floor that reads 1 to 20, as its SQL does, unless STUB_STUCK is set; STUB_READ=fail fails the reads.
+# The look at the schema finds nothing, or says STUB_LEFT and fails; no migration is recorded as applied.
 FLOOR_PSQL = r"""#!/bin/sh
 sql=""; file=""
 while [ $# -gt 0 ]; do
@@ -69,7 +78,14 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-if [ -n "$file" ]; then echo "file $(basename "$file")" >> "$STUB/psql.log"; exit 0; fi
+if [ -n "$file" ]; then
+    if [ "$(sed -n 1p "$file")" = "-- LOOK: begin" ]; then
+        echo "the look" >> "$STUB/psql.log"
+        if [ -n "${STUB_LEFT:-}" ]; then echo "$STUB_LEFT" >&2; exit 3; fi
+        exit 0
+    fi
+    echo "file $(basename "$file")" >> "$STUB/psql.log"; exit 0
+fi
 echo "sql $(printf '%s' "$sql" | tr '\n' ' ')" >> "$STUB/psql.log"
 case "$sql" in
     *"ALTER DATABASE"*)
@@ -156,11 +172,131 @@ class AProductionDatabaseLosesTheSamplesFloor(unittest.TestCase):
         self.assertIn("would raise a production anonymity floor of 1 to 20", r.stdout)
         self.assertEqual(log, "")
 
+    def test_the_look_at_the_schema_comes_first_and_stops_the_run(self):
+        """Nothing runs as the owner before the look, and nothing after one that found something."""
+        for args, runs in ((("--up", "1"), "file tmp."), (("--sync-objects",), "file 03_view.sql")):
+            with self.subTest(args=args):
+                (self.tmp / "psql.log").unlink(missing_ok=True)
+                r, _, log = self.sync("20", *args)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                did = [ln for ln in log.splitlines() if not ln.startswith("sql ") or "schema_version" not in ln]
+                self.assertEqual(did[0], "the look", log)
+                self.assertTrue(did[1].startswith(runs), log)
+        said = "ERROR:  every object in the schema public belongs to the owner of its tables, a; these do not: b"
+        for args in (("--up",), ("--up", "1"), ("--down", "1"), ("--sync-objects",)):
+            with self.subTest(args=args, found=True):
+                (self.tmp / "psql.log").unlink(missing_ok=True)
+                r, _, log = self.sync("20", *args, STUB_LEFT=said)
+                self.assertEqual(r.returncode, EXIT_DB, r.stdout + r.stderr)
+                self.assertIn(said, r.stderr)
+                self.assertNotIn("file ", log, "something ran after a look that found an object")
+
+    def test_a_grants_file_without_the_look_stops_the_run(self):
+        tree = self.tmp / "tree"
+        (tree / "scripts").mkdir(parents=True)
+        shutil.copytree(ROOT / "polaris_sql", tree / "polaris_sql")
+        for f in ("polaris-migrate.sh", "polaris-env.sh"):
+            shutil.copy2(ROOT / "scripts" / f, tree / "scripts" / f)
+        grants = tree / "polaris_sql" / "09_grants.sql"
+        self.assertEqual(grants.read_text().count("-- LOOK: end\n"), 1)
+        grants.write_text(grants.read_text().replace("-- LOOK: end\n", ""))
+        env = {"PATH": "%s:/usr/bin:/bin" % self.tmp, "HOME": str(self.tmp), "STUB": str(self.tmp), "POLARIS_ENV_FILE": ""}
+        r = subprocess.run(["bash", str(tree / "scripts" / "polaris-migrate.sh"), "--sync-objects"], env=env,
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, EXIT_DB, r.stdout + r.stderr)
+        self.assertIn("does not hold the look", r.stderr)
+        self.assertFalse((self.tmp / "psql.log").exists(), "something ran without the look")
+
+    def test_the_registry_is_read_with_nothing_of_the_schema_on_the_path(self):
+        r, _, log = self.sync("20", "--up")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = RUNNER.read_text()
+        self.assertIn('-c "SET search_path = pg_catalog" -c "$1"', text)
+        self.assertNotRegex(text, r"(?m)^[^#\n]*(?:FROM|JOIN)\s+schema_version\b")
+        self.assertIn("FROM public.schema_version", log)
+
     def test_the_raise_is_the_statement_production_init_runs(self):
         stmt = "EXECUTE format('ALTER DATABASE %I SET polaris.min_epoch_anonymity_set = 20', current_database());"
         init = (ROOT / "polaris_web" / "docker-init.sh").read_text()
         self.assertIn(stmt, init, "docker-init.sh's production statement changed; keep the two the same")
         self.assertEqual(RUNNER.read_text().count(stmt), 1)
+
+
+class AFileRunsOnce(unittest.TestCase):
+    """--up and --down of a file that fails at its first attempt and would pass at a second one: the attempts
+    are counted by a sequence, which a rollback leaves as it is. The runner reports the failure, the database
+    is as it was, and nothing is recorded."""
+
+    NAME = "2026-01-01-001-one-table"
+    COUNTED = "SELECT 1 / (nextval('attempts') - 1);\n"
+
+    def setUp(self):
+        self.env = dict(os.environ, POLARIS_ENV_FILE="", PGHOST=os.environ.get("POLARIS_DB_HOST", "localhost"),
+                        PGUSER=os.environ.get("POLARIS_DB_USER", "postgres"))
+        for ours, theirs in (("POLARIS_DB_PASSWORD", "PGPASSWORD"), ("POLARIS_DB_PORT", "PGPORT")):
+            if os.environ.get(ours):
+                self.env[theirs] = os.environ[ours]
+        self.db = "polaris_migraterunner_%d" % os.getpid()
+        self.env.update(POLARIS_DB_HOST=self.env["PGHOST"], POLARIS_DB_USER=self.env["PGUSER"], POLARIS_DB_NAME=self.db)
+        if self.psql("postgres", "-c", "SELECT 1").returncode != 0:
+            if os.environ.get("CI"):
+                raise RuntimeError("CI runs this suite against PostgreSQL, and none is reachable")
+            self.skipTest("no PostgreSQL reachable as POLARIS_DB_USER at POLARIS_DB_HOST")
+        self.addCleanup(self.command, "dropdb", "--if-exists", "--force", self.db)
+        for cmd in (("dropdb", "--if-exists", "--force", self.db), ("createdb", "-T", "template0", self.db)):
+            r = self.command(*cmd)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.tree = pathlib.Path(tempfile.mkdtemp(prefix="polaris-once-"))
+        self.addCleanup(shutil.rmtree, self.tree, True)
+        (self.tree / "scripts").mkdir()
+        self.migrations = self.tree / "polaris_sql" / "migrations"
+        self.migrations.mkdir(parents=True)
+        for f in ("scripts/polaris-migrate.sh", "scripts/polaris-env.sh", "polaris_sql/09_grants.sql"):
+            shutil.copy2(ROOT / f, self.tree / f)
+        r = self.psql(self.db, "-f", str(ROOT / "polaris_sql" / "00_migrations_table.sql"), "-c", "CREATE SEQUENCE attempts")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def command(self, *cmd):
+        return subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=120)
+
+    def psql(self, db, *args):
+        return self.command("psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-d", db, *args)
+
+    def write(self, up="", down=""):
+        (self.migrations / (self.NAME + ".up.sql")).write_text(up + "CREATE TABLE made (x int);\n")
+        (self.migrations / (self.NAME + ".down.sql")).write_text(down + "DROP TABLE made;\n")
+
+    def migrate(self, *args):
+        return self.command("bash", str(self.tree / "scripts" / "polaris-migrate.sh"), *args)
+
+    def state(self):
+        """Whether the migration's table stands, what the registry records, and how often the file was attempted."""
+        r = self.psql(self.db, "-c", "SELECT to_regclass('made') IS NOT NULL, (SELECT string_agg(event_type, ' ' ORDER BY event_id) "
+                                     "FROM schema_version), (SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM attempts)")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        made, events, attempts = r.stdout.strip().split("|")
+        return made == "t", events, int(attempts)
+
+    def fails_once(self, args, before, after):
+        self.assertEqual(self.state(), (*before, 0), "fixture")
+        r = self.migrate(*args)
+        self.assertEqual(self.state(), (*before, 1), "after a run reported with exit %d: %s" % (r.returncode, r.stderr))
+        self.assertEqual(r.returncode, EXIT_DB, r.stdout + r.stderr)
+        self.assertIn("failed: " + self.NAME, r.stderr)
+        self.assertIn("division by zero", r.stderr, "the error of the run that happened is not shown")
+        r = self.migrate(*args)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state(), (*after, 2), "the next run, asked for, passes and is recorded")
+
+    def test_up(self):
+        self.write(up=self.COUNTED)
+        self.fails_once(("--up",), (False, ""), (True, "applied"))
+
+    def test_down(self):
+        self.write(down=self.COUNTED)
+        r = self.migrate("--up")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.fails_once(("--down", "1"), (True, "applied"), (False, "applied reverted"))
 
 
 if __name__ == "__main__":

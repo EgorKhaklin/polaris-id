@@ -130,6 +130,11 @@ by being read alone, and an entity table needs its event log to answer it.
 | `AppUser` | `AppUserEvent` | `trg_app_user_audited` does the same, and holds no secret |
 | `RelyingParty` | `RelyingPartyEvent` | `trg_relying_party_audited` does the same, and refuses a weakening with no stated reason |
 
+The application role holds no `INSERT`, `UPDATE` or `DELETE` on these three
+histories. Their recorders run as the owner of the tables (`SECURITY DEFINER`),
+name their search path, so the event lands in the schema's table, and write the
+session's own role into `db_role`.
+
 The check requires each paired table to be an instance itself, so an entry
 here cannot be an excuse: declaring that a history lives somewhere is only
 accepted if that somewhere is append-only.
