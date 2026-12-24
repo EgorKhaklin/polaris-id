@@ -67,6 +67,20 @@ class HeldTest : CborByHand() {
 
     // M-item-more takes an item with a member more, M-item-fewer one with a member fewer. M-item-digest-id and
     // M-item-random take anything under those two names, M-item-digest-sign a number below zero.
+    /** Each name a query can use, in its place, and nothing of what stands there. */
+    @Test
+    fun namesCarryNoValue() {
+        val (id, license) = Wallet().apply { addSdJwt(PID_TYPE, PID_CLAIMS); addMdoc(MDL_ELEMENTS) }.store.read()
+        val place = listOf("locality", "region", "country").map { listOf("place_of_birth", it) }
+        val plain = (PID_CLAIMS.keys - "place_of_birth").map(::listOf)
+        assertEquals((plain + place).toSet(), id.names.filter { it.first() in PID_CLAIMS }.toSet())
+        assertEquals(setOf("iss", "vct", "cnf", "iat", "exp"), id.names.map { it.first() }.toSet() - PID_CLAIMS.keys)
+        assertEquals(MDL_ELEMENTS.keys.map { listOf(MDL_NAMESPACE, it) }.toSet(), license.names.toSet())
+        for (held in listOf(id, license)) for (path in held.names) {
+            assertEquals(1, held.select(arr(*path.toTypedArray()))?.size, "$path selects one value")
+        }
+    }
+
     @Test
     fun anItemHasItsFourMembers() {
         val four = members(text("Mustermann"))

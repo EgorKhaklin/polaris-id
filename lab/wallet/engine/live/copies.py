@@ -24,9 +24,9 @@ import zipfile
 
 SOURCES = "src/main/kotlin/engine/vp/"
 INSTALL = "build/install/polaris-wallet-engine"
-UNINSPECTED = ("Session.kt", "                Inspector(spent.consented, setup.clock).check(text)\n", "")
+UNINSPECTED = ("Session.kt", "        Inspector(spent.consented, setup.clock).check(text)\n", "")
 OTHER_CLIENT = '"x509_san_dns:other.example"'
-TRANSCRIPT = "Transcript.sessionTranscriptBytes(consented.clientId, consented.nonce, "
+TRANSCRIPT = "Transcript.sessionTranscriptBytes(to.clientId, consented.nonce, "
 B64 = "java.util.Base64"
 
 # name: (file, what stands there, what stands there in the copy), the first for dc+sd-jwt and the last for mso_mdoc
@@ -42,8 +42,8 @@ CHANGES = {
          "area.sign(alias, input).toCoseEncoded().also { it[it.size - 1] = (it.last().toInt() xor 1).toByte() }"),
     ],
     "lv-aud": [
-        ("Custody.kt", 'put("aud", spent.consented.clientId)', 'put("aud", %s)' % OTHER_CLIENT),
-        ("Custody.kt", TRANSCRIPT, TRANSCRIPT.replace("consented.clientId", OTHER_CLIENT)),
+        ("Custody.kt", "is Destination.Address -> to.clientId\n", "is Destination.Address -> %s\n" % OTHER_CLIENT),
+        ("Custody.kt", TRANSCRIPT, TRANSCRIPT.replace("to.clientId", OTHER_CLIENT)),
     ],
     # The given name and the date of birth, changed before the holder signs.
     "lv-value": [

@@ -7,7 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
-/** Redirect handover and SessionTranscript, OpenID4VP 1.0 Appendix B.2.6.1. */
+/** Both handovers and their SessionTranscript, OpenID4VP 1.0 Appendix B.2.6.1 and B.2.6.2. */
 class TranscriptTest {
     private val clientId = "x509_san_dns:example.com"
     private val nonce = "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA"
@@ -49,6 +49,18 @@ class TranscriptTest {
                     "048bc053c00442af9b8eed494cefdd9d95240d254b046b11b68013722aad38ac"
             ),
             Transcript.sessionTranscriptBytes(clientId, nonce, digest, uri),
+        )
+    }
+
+    // The example of Appendix B.2.6.2, whose key is the one above.
+    @Test
+    fun pageTranscriptMatchesVp() {
+        assertContentEquals(
+            hex.parseHex(
+                "83f6f682764f70656e4944345650444341504948616e646f7665725820" +
+                    "fbece366f4212f9762c74cfdbf83b8c69e371d5d68cea09cb4c48ca6daab761a"
+            ),
+            Transcript.pageTranscriptBytes("https://example.com", nonce, thumbprint),
         )
     }
 
