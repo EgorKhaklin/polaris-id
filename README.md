@@ -12,7 +12,7 @@ An authority signs it. You hold it.<br>Anyone can check the signature offline.
 
 ML-DSA-65, from a post-quantum standard<br>published by NIST. A credential can<br>[move to a new algorithm](docs/design/multi-sig-migration.md).
 
-<h3 align="center"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/private-light-6c4820b3.svg"><img src="docs/assets/private-dark-90600a76.svg" width="119" alt="Private"></picture></h3>
+<h3 align="center"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/private-light-6c4820b3.svg"><img src="docs/assets/private-dark-e864bdb0.svg" width="119" alt="Private"></picture></h3>
 
 A private check shows that your credential<br>is on the active list, without showing which<br>one it is. The check stores no credential ID.
 
