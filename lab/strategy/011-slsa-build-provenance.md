@@ -110,3 +110,4 @@ Any one of these, written before the build:
 - ninety days after the first release that carries it, no one outside the repository (a relying
   party, a reviewer, an auditor) has verified it or asked about it, as
   [EXTERNAL-NOUNS.md](../EXTERNAL-NOUNS.md) would record.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*

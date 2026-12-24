@@ -65,7 +65,8 @@ fire); a witness and we disagree with the fault ours, twice (1 of 2: one more cl
 named outsider asks within 60 days of a release (not started); a maintained Python verifier appears (not fired). This
 record's five close the milestones they name: the origin binding cannot be held (5); no named wallet answers
 `openid4vp-v1-signed` by 2027-01-31 (6); none answers `org-iso-mdoc` by 2027-03-12 (7); "nothing stored" is found
-false (8); nobody uses the browser path within 60 days of its release (9).
+false (8); nobody uses the browser path within 60 days of its release (9). *3 and 9 were withdrawn on 2026-12-24:
+[README](README.md#tests-withdrawn-on-2026-12-24).*
 
 **Gates and owner items.** M1b before any M2 code. M7 before any public sentence; when M2 merges, README's "supports
 neither" becomes the smallest true sentence. No `cryptography` floor raise in M2. The owner's: a phone and a Google
@@ -1098,6 +1099,7 @@ decided on 2026-12-17 before any code and recorded here with the change.
 - **Kill criterion.** Wrong if, by 2027-03-12, no named relying party or outsider running the page presents an mDL whose
   MSO names a list, or asks for revocation on an age check. The flag then goes in the next release, and this amendment
   says so.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 - Rows added: `AgePageTests.test_with_a_status_resolver_a_named_list_is_read`,
   `NothingLeavesTests.test_with_mdoc_status_the_one_connection_is_the_list_get` and its control,
   `AgeServeCommandTests.test_with_mdoc_status_the_page_reads_the_lists_through_the_shipped_fetch`; seven named mutants
@@ -1225,6 +1227,7 @@ before any DC API code; each closes the milestones it names.
 3. **No outsider asks** (plan 025). Within 60 days of a release that carries the mdoc path, no named outsider uses or
    asks for it (plan 025 named a dual-format relying party on France's EUDI wallet playground, an age-verification
    integrator and a user of the OpenID Foundation's suite). *Clock not started.*
+   *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 4. **Someone else builds it in Python** (plan 025). A maintained Python verifier with device authentication and the
    OpenID4VP handover appears (pymdoccbor adding both, for example): then interoperate and drop ours. *Not fired:*
    pymdoccbor's newest release is still 1.4.0.
@@ -1243,6 +1246,7 @@ before any DC API code; each closes the milestones it names.
 9. **Nobody uses the browser path.** If within 60 days of the release carrying M3 or M4 no named outsider (relying
    party, integrator, wallet project or suite) uses or asks for it, M5 and M6 are not built and the path stays
    experimental and off by default.
+   *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 
 Any build that accepts a presentation bound to another origin, nonce or request is withdrawn at once. That is a defect
 rule, not a falsifier.

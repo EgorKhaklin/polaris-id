@@ -101,6 +101,7 @@ check an operator's audit history without trusting the operator or the witnesses
    does not hold, the design fails.
 3. **An outsider, or it stays in the lab.** If no party other than the author verifies a published
    Polaris anchor by 2027-01-04, the product wiring is frozen and the capability returns to lab/.
+   *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 4. **No new door.** If the new table breaks an audit-of-record invariant or gives the application role
    a write it lacked, stop.
 
