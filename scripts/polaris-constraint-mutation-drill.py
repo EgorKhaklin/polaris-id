@@ -112,11 +112,15 @@ def _catalog(cur, fragment: str) -> list[tuple[str, str, str]]:
     return [tuple(r) for r in cur.fetchall()]
 
 
-def _run_tests(tests: list[str], env: dict[str, str]) -> bool:
-    """True when the named tests all PASS."""
+def _run_tests(tests: list[str], env: dict[str, str], show: bool = False) -> bool:
+    """True when the named tests all PASS; with SHOW, a red run is printed with its tests' names."""
     proc = polaris_bounded_run.run(
         [sys.executable, "-m", "unittest"] + [f"test_check_constraints.{t}" for t in tests],
         cwd=str(ROOT / "polaris_web"), env=env, capture_output=True, text=True)
+    if show and proc.returncode != 0:
+        named = [ln for ln in proc.stderr.splitlines() if ln.startswith(("FAIL:", "ERROR:"))]
+        print("\n".join("  " + ln for ln in named[:30] + ["last lines:"] + proc.stderr.splitlines()[-25:]),
+              file=sys.stderr)
     return proc.returncode == 0
 
 
@@ -209,6 +213,14 @@ def main() -> int:
     broken_restores: list[str] = []
     print(f"Polaris constraint mutation drill: {len(named)} named constraints, database {dbname}")
     print()
+
+    # A test that is red anyway "notices" the constraint it names being dropped, so all of them have
+    # to pass first. The control below asks about one test alone (2026-12-24).
+    if not _run_tests(sorted({t for tests in named.values() for t in tests}
+                             | {CONTROL_UNRELATED_TEST, "TestC1PrivilegeBoundary"}), env, show=True):
+        print("FAIL: a test this drill relies on is red before anything is dropped.", file=sys.stderr)
+        conn.close()
+        return 1
 
     with conn.cursor() as cur:
         control_rows = _catalog(cur, CONTROL_CONSTRAINT)
