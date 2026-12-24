@@ -37,7 +37,7 @@ import os
 import re
 import sys
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import psycopg2
 from psycopg2 import errors as pg_errors
@@ -4785,12 +4785,13 @@ class TestRetentionEngine(_CheckBase):
 
         # The civic record is held for five years; verification for two.
         self.cur.execute("CALL uc_apply_retention_template('MINIMIZED', NULL, %s)", (admin["user_id"],))
+        # Past the two years, and later than the two rows above on whatever day this runs.
+        two_years = (datetime.now(timezone.utc) - timedelta(days=1000)).isoformat()
         self.cur.execute(
             "CALL uc_archive_purge(%s::timestamptz, %s, %s, %s, NULL, %s::timestamptz[], NULL)",
             ("2021-01-01T00:00:00+00", "file:///tmp/pyclass.tar.gz", "d" * 64,
              admin["user_id"],
-             ["2021-01-01T00:00:00+00", "2024-01-01T00:00:00+00",
-              "2021-01-01T00:00:00+00", "2024-01-01T00:00:00+00"]))
+             ["2021-01-01T00:00:00+00", two_years, "2021-01-01T00:00:00+00", two_years]))
 
         self.cur.execute(
             "SELECT count(*) AS n FROM TokenLifecycleEvent WHERE reason_code = 'PYDRILL'")

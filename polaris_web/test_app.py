@@ -5329,6 +5329,97 @@ class AnchorBatchTests(PolarisTestCase):
 
 
 # ============================================================================
+# THE SAMPLE DATA'S END DATES
+# ============================================================================
+
+class SampleDataEndsTests(PolarisTestCase):
+    """The sample data does not run out while somebody uses it: on the day it is loaded, every end
+    date in it is at least a year ahead. Read from every table the two seed files write, so an end
+    in a new table counts without being named here."""
+
+    DEFAULT_ROLE = None     # no sign-in, so the tables hold what the seed wrote and nothing else
+
+    #: What the schema calls an end. In any other date column, a value still to come is one too.
+    END = re.compile(r'until|expir|deprecat|_end$')
+
+    #: Not the sample's to choose, or past on purpose.
+    LEFT_OUT = {
+        ('cryptographicalgorithm', 'deprecation_date'),     # ECDSA-P256's own date
+        ('recoveryrequest', 'cooldown_expires_at'),         # past, so the request can be completed
+    }
+
+    @staticmethod
+    def _seeded():
+        """The tables the seed writes. A reload empties them; it leaves some others alone."""
+        tables = set()
+        for name in ('04_data.sql', '10_auth.sql'):
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'polaris_sql', name)
+            with open(path, encoding='utf-8') as fh:
+                tables |= {t.lower() for t in re.findall(r'(?m)^ *INSERT INTO (\w+)', fh.read())}
+        return sorted(tables)
+
+    def _ends(self, cur):
+        """(the end columns that hold a value, [(table, column, earliest value too near)])."""
+        cur.execute("""
+            SELECT t.relname, a.attname
+              FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid
+             WHERE t.relnamespace = 'public'::regnamespace AND t.relname = ANY(%s)
+               AND a.attnum > 0 AND NOT a.attisdropped
+               AND a.atttypid IN ('date'::regtype, 'timestamp'::regtype, 'timestamptz'::regtype)
+             ORDER BY 1, 2""", (self._seeded(),))
+        held, near = set(), []
+        for table, column in cur.fetchall():
+            if (table, column) in self.LEFT_OUT:
+                continue
+            named = bool(self.END.search(column))
+            cur.execute('SELECT count("{0}"), min("{0}") FILTER (WHERE "{0}" < now() + INTERVAL \'1 year\' '
+                        'AND (%s OR "{0}" > now()))::text FROM "{1}"'.format(column, table), (named,))
+            rows, earliest = cur.fetchone()
+            if named and rows:
+                held.add((table, column))
+            if earliest:
+                near.append((table, column, earliest))
+        return held, near
+
+    def test_every_end_date_in_the_sample_is_a_year_ahead_or_more(self):
+        with closing(psycopg2.connect(**_OWNER_DB_CONFIG)) as conn, conn.cursor() as cur:
+            held, near = self._ends(cur)
+        self.assertLessEqual({('agencytrustattestation', 'valid_until'), ('devicebinding', 'expires_date'),
+                              ('identitytoken', 'expiration_date'), ('tokenstateepoch', 'valid_until')},
+                             held, 'control: the ends the sample holds were read')
+        self.assertEqual(near, [], 'the sample would run out within a year of being loaded: move '
+                         'these dates in polaris_sql/04_data.sql or 10_auth.sql further ahead')
+
+    def test_an_end_date_less_than_a_year_ahead_is_found(self):
+        """The rule above, on dates that break it and one that does not."""
+        cases = (
+            ('agencytrustattestation', 'valid_until',
+             "INSERT INTO AgencyTrustAttestation (attesting_agency_id, attested_agency_id, context_id, "
+             "attested_date, valid_until, signed_by) SELECT 6, 2, 3, '2020-01-01', {}, min(user_id) FROM AppUser"),
+            ('devicebinding', 'expires_date', "UPDATE DeviceBinding SET expires_date = {} WHERE binding_id = 1"),
+            ('identitytoken', 'expiration_date',
+             "UPDATE IdentityToken SET expiration_date = {} WHERE token_id = 1"),
+            ('tokenstateepoch', 'valid_until',
+             "INSERT INTO TokenStateEpoch (merkle_root, valid_from, valid_until, committed_count, closed_by_user_id) "
+             "SELECT 'ab', '2020-01-01', {}, 1, min(user_id) FROM AppUser"),
+        )
+        with closing(psycopg2.connect(**_OWNER_DB_CONFIG)) as conn, conn.cursor() as cur:
+            self.assertEqual(self._ends(cur)[1], [], 'control: the sample as loaded breaks no rule')
+            for table, column, change in cases:
+                for days, found in ((-1, True), (364, True), (367, False)):
+                    with self.subTest(table=table, days=days):
+                        cur.execute(change.format("now() + INTERVAL '%d days'" % days))
+                        self.assertEqual(cur.rowcount, 1, 'control: the date was written')
+                        self.assertEqual([(t, c) for t, c, _ in self._ends(cur)[1]],
+                                         [(table, column)] if found else [])
+                    conn.rollback()
+            # A date still to come in a column whose name does not say an end.
+            cur.execute("UPDATE DeviceBinding SET authorized_date = now() + INTERVAL '20 days' WHERE binding_id = 1")
+            self.assertEqual([(t, c) for t, c, _ in self._ends(cur)[1]], [('devicebinding', 'authorized_date')])
+            conn.rollback()
+
+
+# ============================================================================
 # v8.22 / R11-3 / M2-8 — ISSUER FEDERATION (PDF §9.2)
 # ============================================================================
 
@@ -6301,7 +6392,7 @@ class IssuerFederationTests(PolarisTestCase):
         r = self.client.post(
             '/api/federation/attest',
             json={'attesting_agency_id': 4, 'attested_agency_id': 1,
-                  'context_id': 4, 'valid_until': '2027-01-15'},
+                  'context_id': 4, 'valid_until': '2035-01-15'},
             headers={'X-CSRFToken': csrf})
         self.assertIn(r.status_code, (302, 403))
 
@@ -6337,7 +6428,7 @@ class IssuerFederationTests(PolarisTestCase):
         csrf = self._csrf_token_from('/verifications/new')
         for literal in ('Infinity', '-Infinity', 'NaN', '1e400'):
             body = ('{"attesting_agency_id": %s, "attested_agency_id": 1, '
-                    '"context_id": 4, "valid_until": "2027-01-15"}' % literal)
+                    '"context_id": 4, "valid_until": "2035-01-15"}' % literal)
             r = self.client.post('/api/federation/attest', data=body,
                                  content_type='application/json',
                                  headers={'X-CSRFToken': csrf})
@@ -22737,7 +22828,7 @@ class BoundOperatorActsOnlyAsItsAuthorityTests(PolarisTestCase):
                                  'published_location': 'https://crl.test/y'}),
         ('/uc9/initiate-recovery', 'form', {'individual_id': '5', 'requesting_agency_id': '{A}'}),
         ('/api/federation/attest', 'json', {'attesting_agency_id': '{A}', 'attested_agency_id': 5,
-                                            'context_id': 1, 'valid_until': '2027-01-15'}),
+                                            'context_id': 1, 'valid_until': '2035-01-15'}),
         ('/verifications/new', 'form', {'disclosure_level': 'FULL', 'token_id': '3',
                                         'requesting_agency_id': '{A}', 'context_id': '1',
                                         'outcome': 'FAILURE'}),
@@ -24687,7 +24778,6 @@ class MigrationChainPropertyTests(PolarisTestCase):
         self.assertIn('ML-DSA-87', signable, 'control: there is somewhere to migrate to')
         self.assertTrue(set(algos) - signable, 'control: there are targets that must be refused')
         cid = self._register_rp('chain-secret-1', suffix='0301')
-        auth = self._bearer(cid, 'chain-secret-1')
         tag = os.urandom(3).hex()
         sequences = int(os.environ.get('POLARIS_MIGRATION_SEQUENCES', '6'))
         steps = int(os.environ.get('POLARIS_MIGRATION_STEPS', '8'))
@@ -24741,6 +24831,8 @@ class MigrationChainPropertyTests(PolarisTestCase):
                                             % (r['name'], where, answer))
 
         for seed in range(sequences):
+            # A token of its own for each sequence: one lives 300 seconds, and check() reads it.
+            auth = self._bearer(cid, 'chain-secret-1')
             rnd = random.Random(seed)
             creds, trace = [], []
             for k in range(2):

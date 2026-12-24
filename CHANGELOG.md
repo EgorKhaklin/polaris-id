@@ -114,6 +114,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 ### Fixed
 - The laptop stack's database no longer archives its log to a program its image does not have, which kept every segment on the disk.
 - `/api/health` records the time of its database probe in the latency histogram the database objective in docs/operator/SLOS.md reads.
+- The sample data's trust attestations, device bindings and zero-knowledge epoch end in 2035; they ended in January and February 2027. A sample database loaded earlier keeps its dates until it is loaded again.
 - The trace dashboard lists its traces, and docs/operator/RUNBOOKS.md sends pages to PagerDuty, Slack and Teams through Alertmanager's own blocks.
 - The restore guide and `polaris-restore.sh` no longer tell you to run the SQL self-tests on the restored database: they write sample records and purge old audit records. If you ran them on a restored database, the backup still holds the purged records; restoring it again drops what was written since.
 - A new database allowed verification and operator sign-in records to be purged after 730 days, not the 1825 that docs/design/retention.md gives a fresh database: a self-test in the schema load left its own rule in force. `polaris-id retention-show` shows the rule of an existing database; if nobody chose 730 days, `polaris-id retention-set --actor-user-id=ID --template=STANDARD-5Y` sets the shipped one.

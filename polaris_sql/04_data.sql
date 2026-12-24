@@ -24,6 +24,10 @@
 -- legal_name='Adrian Vasquez' returns no rows because that token (T1) is
 -- in RESERVE state and has produced no verification events yet; this is
 -- intentional and demonstrates the schema's strictness.
+--
+-- Every end date here and in 10_auth.sql is in 2035 or later, so the sample does not run out while
+-- somebody uses it. SampleDataEndsTests (polaris_web/test_app.py) fails when one is less than a
+-- year ahead. The one nearer date is ECDSA-P256's own deprecation date.
 -- ============================================================================
 
 -- Wipe before insert. Order matters: junctions first, then records, then the
@@ -266,15 +270,15 @@ INSERT INTO DeviceBinding
      authorized_date, expires_date, status)
 VALUES
     (2, 'PHONE',  'SE-AAPL-A18-7e3f9a4b1d27c08e9a7e1ae3b8bc5e4c', 'SECURE_ENCLAVE',
-     '2026-01-23 10:00:00', '2027-01-23 10:00:00', 'ACTIVE'),
+     '2026-01-23 10:00:00', '2035-01-23 10:00:00', 'ACTIVE'),
     (2, 'WATCH',  'SE-AAPL-S10-9f2e8d4c1b7a3e5f9c8b2d1a4e7f6c3b', 'SECURE_ENCLAVE',
-     '2026-01-25 14:30:00', '2027-01-25 14:30:00', 'ACTIVE'),
+     '2026-01-25 14:30:00', '2035-01-25 14:30:00', 'ACTIVE'),
     (3, 'PHONE',  'SE-GOOG-T8-a7b2c5d8e1f4a7b2c5d8e1f4a7b2c5d8',  'TITAN_SECURITY',
-     '2026-02-04 09:15:00', '2027-02-04 09:15:00', 'ACTIVE'),
+     '2026-02-04 09:15:00', '2035-02-04 09:15:00', 'ACTIVE'),
     (3, 'TABLET', 'SE-MSFT-S10-d4e7a1c8b5f2e9d6a3c0b7e4f1d8a5c2', 'TRUSTED_PLATFORM_MODULE',
-     '2026-02-05 16:45:00', '2027-02-05 16:45:00', 'ACTIVE'),
+     '2026-02-05 16:45:00', '2035-02-05 16:45:00', 'ACTIVE'),
     (4, 'PHONE',  'SE-AAPL-A19-c8b5f2e9d6a3c0b7e4f1d8a5c2e9d6a3', 'SECURE_ENCLAVE',
-     '2026-02-11 12:00:00', '2027-02-11 12:00:00', 'ACTIVE');
+     '2026-02-11 12:00:00', '2035-02-11 12:00:00', 'ACTIVE');
 
 -- ============================================================================
 -- BLOCKCHAIN ANCHORS (2 rows)

@@ -147,8 +147,10 @@ class AProductionDatabaseLosesTheSamplesFloor(unittest.TestCase):
         full = {"PATH": "%s:/usr/bin:/bin" % self.tmp, "HOME": str(self.tmp), "STUB": str(self.tmp),
                 "POLARIS_ENV_FILE": ""}
         full.update(env)
+        # The limit ends a hang. --up walks every migration with a process or more for each: 47 seconds on a
+        # busy machine, and longer with each one that is added.
         r = subprocess.run(["bash", str(RUNNER), *(args or ("--sync-objects",))], env=full,
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=600)
         log = (self.tmp / "psql.log").read_text() if (self.tmp / "psql.log").exists() else ""
         return r, (self.tmp / "floor").read_text().strip(), log
 

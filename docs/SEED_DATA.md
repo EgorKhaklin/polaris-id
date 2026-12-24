@@ -99,7 +99,7 @@ revocation entry, for T5.
 
 ## Trust attestations (8)
 
-Each is dated 2026-01-15, valid until 2027-01-15, and covers one context. Trust is not transitive.
+Each is dated 2026-01-15, valid until 2035-01-15, and covers one context. Trust is not transitive.
 
 | Attesting agency | Trusts tokens from | Context |
 |---|---|---|
@@ -112,7 +112,7 @@ Each is dated 2026-01-15, valid until 2027-01-15, and covers one context. Trust 
 
 - **Anchors (2):** T2 on `ALGORAND_PQ` and T4 on `HYPERLEDGER_INDY`, each in a batch of one.
   Neither batch is committed to a chain.
-- **Zero-knowledge epoch (1):** three leaves (T2, T3, T4), valid 2026-02-10 to 2027-02-10, closed
+- **Zero-knowledge epoch (1):** three leaves (T2, T3, T4), valid 2026-02-10 to 2035-02-10, closed
   by `admin`.
 - **Recovery request (1):** `PENDING` for David Okafor, filed by `operator` 50 hours before the
   load, with the 48-hour cool-down past. It records a biometric check, a sworn statement and a
