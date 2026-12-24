@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import secretstore as ss
@@ -123,10 +124,82 @@ class _Common:
             fh.write(b"new-password\n")
         m = ss.seal(self.backend, self.plain, sealed, only="polaris_db_password")
         self.assertEqual(set(m["files"]), set(self.files), "other entries untouched")
-        self.assertTrue(os.path.exists(os.path.join(sealed, "polaris_db_password" + self.backend.ext + ".prev")))
+        blob = os.path.join(sealed, "polaris_db_password" + self.backend.ext)
+        with open(blob + ".prev", "rb") as fh:
+            self.assertEqual(self.backend.unseal_bytes("polaris_db_password", fh.read()), self.files["polaris_db_password"][0])
         files = ss.unseal_to_memory(self.backend, sealed)
         self.assertEqual(files["polaris_db_password"][0], b"new-password\n")
         self.assertEqual(files["polaris_secret_key"][0], self.files["polaris_secret_key"][0])
+        os.replace(blob + ".prev", blob)                    # the value before, put back under the secret's name
+        with self.assertRaises(ss.SecretStoreError):
+            ss.unseal_to_memory(self.backend, sealed)
+
+    def test_a_sealing_that_fails_changes_nothing_in_the_store(self):
+        sealed = os.path.join(self.root, "sealed")
+        ss.seal(self.backend, self.plain, sealed)
+
+        def store():
+            return {n: open(os.path.join(sealed, n), "rb").read() for n in os.listdir(sealed)}
+        before = store()
+        for name in ("polaris_db_password", "polaris_signing_key"):
+            with open(os.path.join(self.plain, name), "wb") as fh:
+                fh.write(b"new\n")
+            for only in (name, None):                       # one secret, and all of them with the second one failing
+                no = ss.SecretStoreError("sealing failed")
+                with mock.patch.object(self.backend, "seal_bytes", side_effect=no if only else [b"sealed", no]):
+                    with self.assertRaises(ss.SecretStoreError):
+                        ss.seal(self.backend, self.plain, sealed, only=only)
+                self.assertEqual(store(), before)
+
+    def test_the_store_unseals_after_a_stop_at_any_moment(self):
+        """`seal --only` stopped before each of its renames, and the run after it stopped in the same way."""
+        kept, sealed, name = os.path.join(self.root, "kept"), os.path.join(self.root, "sealed"), "polaris_db_password"
+        ss.seal(self.backend, self.plain, kept)
+        old, real, renames = self.files[name][0], os.replace, 10
+
+        class Stop(Exception):
+            pass
+
+        def seal(value, count):
+            """Seal `value`, stopped before rename number `count`; True if it came to its end."""
+            left = [count]
+
+            def replace(a, b):
+                if not left[0]:
+                    raise Stop
+                left[0] -= 1
+                real(a, b)
+            with open(os.path.join(self.plain, name), "wb") as fh:
+                fh.write(value)
+            with mock.patch.object(os, "replace", replace):
+                try:
+                    ss.seal(self.backend, self.plain, sealed, only=name)
+                except Stop:
+                    return False
+            return True
+
+        def held(*allowed):
+            files = ss.unseal_to_memory(self.backend, sealed)
+            self.assertIn(files.pop(name)[0], allowed)
+            self.assertEqual({n: f[0] for n, f in files.items()}, {n: d for n, (d, _) in self.files.items() if n != name})
+
+        stops = 0
+        for first in range(renames):
+            for second in range(renames):
+                with self.subTest(first=first, second=second):
+                    shutil.rmtree(sealed, True)
+                    shutil.copytree(kept, sealed)
+                    ended = seal(b"second\n", first)
+                    held(*([b"second\n"] if ended else [old, b"second\n"]))
+                    stops += not ended
+                    again = seal(b"third\n", second)
+                    held(*([b"third\n"] if again else [b"second\n", b"third\n"] if ended else [old, b"second\n", b"third\n"]))
+                if again:
+                    break
+            if ended:
+                break
+        self.assertTrue(ended and again)
+        self.assertGreaterEqual(stops, 3)
 
     def test_rotate_wrapping_changes_the_key_not_the_secrets(self):
         sealed = os.path.join(self.root, "sealed")

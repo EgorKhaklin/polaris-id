@@ -69,6 +69,10 @@ VERIFICATION = [
       "every drill CI runs (the schema sits under all of them)"],
      "the schema moved"),
     (r"^polaris_web/app\.py$", ["python3 scripts/polaris-ship.py run"], "the app moved"),
+    (r"^scripts/polaris-(rotate-secret|generate-secrets|key-event|secrets|env|host-lock)\.sh$"
+     r"|^docs/operator/KEY-CEREMONY\.md$|^lab/strategy/006/rotate\.sh$",
+     ["cd scripts && python3 -m unittest test_key_replacement"],
+     "the replacement of a signing key in a file, the scripts it runs or the drill its order comes from moved"),
     (r"^polaris_web/(custody|pqc_signing|kms_standin|secretstore)\.py$",
      ["cd polaris_web && python3 -m unittest test_custody test_pqc_signing test_secretstore", "python3 scripts/polaris-verifier-fuzz.py (ML-DSA-65 and ML-DSA-87)",
       "python3 scripts/polaris-federation-instances-drill.py with POLARIS_DRILL_ALGORITHM_A set (mixed algorithms)"], "signing, custody or secrets moved"),
@@ -505,6 +509,7 @@ UNSHARDED_SUITES = {
                 "test_oid4vp_conformance_drill", "test_sdk_drill", "test_app_drill",
                 "test_mdoc_drill",
                 "test_ci_changes", "test_ci_gate", "test_compose_parse", "test_operator_env", "test_key_event",
+                "test_key_replacement",
                 "test_doctor", "test_evaluate", "test_restore_schema_check", "test_sync_objects_parity",
                 "test_event_partition_migration", "test_database_settings", "test_db_state", "test_db_reference",
                 "test_pgbackrest_conf", "test_db_init", "test_dev_tunnel", "test_tree_gate",

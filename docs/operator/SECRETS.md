@@ -34,7 +34,7 @@ mounts each file through `${POLARIS_SECRETS_DIR:-./secrets}/<name>`.
 | `polaris_replicator_password` | random hex | 0644 | `docker-init.sh` as the postgres user; creates the `polaris_replicator` role for a standby ([FAILOVER.md](FAILOVER.md)) | by hand; not covered by the rotation script |
 | `polaris_redis_password` | 32 random bytes as 64 hex chars | 0644 | the app, via `POLARIS_REDIS_PASSWORD_FILE`, as the Redis user `polaris` (production refuses a Redis URL without it, or with a password in the URL) | `polaris-rotate-secret.sh` |
 | `redis_users.acl` | the Redis users: `default` off, `health` limited to PING, `polaris` limited to the rate limiter's commands on its own keys; only the SHA-256 of `polaris_redis_password` | 0644 | Redis, via `--aclfile` | rewritten from the password by the generator and the rotation script |
-| `polaris_signing_key` | the private ML-DSA-65 keypair JSON; its public key is the anchor | 0644 | the app, via `POLARIS_PQC_SIGNING_KEY_FILE` | the key ceremony ([KEY-CEREMONY.md](KEY-CEREMONY.md)) |
+| `polaris_signing_key` | the private ML-DSA-65 keypair JSON; its public key is the anchor | 0644 | the app, via `POLARIS_PQC_SIGNING_KEY_FILE` | `polaris-rotate-secret.sh`, inside the procedure in [KEY-CEREMONY.md](KEY-CEREMONY.md#replacing-a-key-that-lies-in-a-file) |
 | `postgres_server.crt` / `.key` | self-signed TLS cert, CN=postgres, 825 days | 0644 | the postgres container copies them into its data dir at init | regenerate with `polaris-generate-secrets.sh` after deleting the pair, or supply a CA-issued pair |
 | `pgbouncer_server.crt` / `.key` | self-signed TLS cert, 825 days; the app pins it with `sslmode=verify-ca` | 0644 | pgbouncer and the app | same as the postgres pair |
 | `pgbackrest_repo_creds.conf` | S3 key pair and cipher passphrase (`repo2-cipher-pass`) for the offsite backup repo; ships as an empty template | 0644 | pgBackRest as the postgres user | the key pair at the object-store provider, then rewrite the file; the passphrase only with a new repository ([DR.md, section 5](DR.md#5-wal-archiving-and-the-offsite-repo-pgbackrest)) |
@@ -130,7 +130,7 @@ there.
 ## 4. Rotation
 
 [`scripts/polaris-rotate-secret.sh`](../../scripts/polaris-rotate-secret.sh)
-rotates one secret at a time and accepts exactly four names:
+rotates one secret at a time and accepts exactly five names, these four and `polaris_signing_key`:
 
 ```bash
 ./scripts/polaris-rotate-secret.sh polaris_secret_key
@@ -138,6 +138,9 @@ rotates one secret at a time and accepts exactly four names:
 ./scripts/polaris-rotate-secret.sh polaris_db_root_password
 ./scripts/polaris-rotate-secret.sh polaris_redis_password
 ```
+
+The issuer's signing key is replaced in two steps, with its public half registered between them:
+[KEY-CEREMONY.md](KEY-CEREMONY.md#replacing-a-key-that-lies-in-a-file) has the whole procedure.
 
 Common steps, in order:
 
@@ -193,8 +196,7 @@ new value and the file the old one. The script never prints a secret, so recover
 archived one: `ALTER USER` the role back to the value in `.archive/<name>.<timestamp>`, then
 retry.
 
-Secrets the script does not cover: the signing key follows the ceremony in
-[KEY-CEREMONY.md](KEY-CEREMONY.md#rotation); the replicator password and the
+Secrets the script does not cover: the replicator password and the
 pgBackRest S3 credentials are rotated by hand (change the credential at its
 source, rewrite the file, recreate the postgres container). Caddy renews its
 certificates itself; check the served certificate's expiry and Caddy's ACME
@@ -301,7 +303,10 @@ copy, updates the database role, recreates the affected container, and writes
 through to the sealed store, keeping the previous blob as `<name>.age.prev`
 (or `.kms.prev`). The store never lags the running stack, so a reboot
 re-unseals the new value. `polaris-secrets.sh verify` asserts that invariant
-(sealed == materialized).
+(sealed == materialized). The value is sealed before the store is changed: if
+that fails, the store is as it was and the script exits with an error. If the run
+is stopped on the way, the next start finds the previous value or the new one
+under the secret's name.
 
 **The wrapping key** (a new age identity, or a new KMS key), without changing
 any secret's value:

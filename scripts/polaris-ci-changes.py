@@ -422,6 +422,7 @@ ALWAYS_RUN_ONLY = {
     "scripts/test_compose_parse.py": "the invariant checks job and the coverage shards",
     "scripts/test_operator_env.py": "the coverage shards",
     "scripts/test_helm_chart.py": "the coverage shards",
+    "scripts/test_key_replacement.py": "the coverage shards",
     "scripts/test_ship_tool.py": "the coverage shards",
     "scripts/test_db_reference.py": "the coverage shards",
     "scripts/test_doctor.py": "the coverage shards",

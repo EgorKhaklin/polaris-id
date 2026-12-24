@@ -8,6 +8,13 @@
 # docker-compose stack expects under polaris_web/secrets/. Refuses to
 # overwrite existing files (rotation lives in polaris-rotate-secret.sh).
 #
+# Usage:
+#     ./scripts/polaris-generate-secrets.sh
+#     ./scripts/polaris-generate-secrets.sh --signing-key-only DIR
+#
+# The second form writes polaris_signing_key into DIR, if DIR has none, and nothing else:
+# polaris-rotate-secret.sh polaris_signing_key --prepare makes the next key with it.
+#
 # Files generated (most are mode 0644 inside the 0700 secrets dir: non-root
 # containers cannot read host-owned 0600 bind-mounts on Linux, so the dir,
 # not the file mode, is the host-side boundary; see v9.140 notes below):
@@ -35,6 +42,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 POLARIS_ROOT="$(cd -- "${SCRIPT_DIR}/.." &> /dev/null && pwd)"
 SECRETS_DIR="${POLARIS_ROOT}/polaris_web/secrets"
+KEY_ONLY=0
+if [[ $# -eq 2 && "$1" == --signing-key-only && -n "$2" ]]; then
+    KEY_ONLY=1
+    SECRETS_DIR="$2"
+elif [[ $# -ne 0 ]]; then
+    echo "usage: $(basename "$0") [--signing-key-only DIR]" >&2
+    exit 2
+fi
 
 mkdir -p "${SECRETS_DIR}"
 chmod 0700 "${SECRETS_DIR}"
@@ -93,7 +108,12 @@ write_secret_if_missing() {
     # regenerated, not treated as a real secret. An -e guard silently shipped an
     # empty secret (found v9.139).
     if [[ -s "${target}" ]]; then
-        echo "  ✓ ${name}  (exists; not overwriting — use polaris-rotate-secret.sh to rotate)"
+        # polaris-rotate-secret.sh is named only for the secrets it takes by name.
+        case "${name}" in
+            polaris_secret_key|polaris_db_password|polaris_db_root_password|polaris_redis_password)
+                echo "  ✓ ${name}  (exists; not overwriting; to rotate it: polaris-rotate-secret.sh ${name})" ;;
+            *)  echo "  ✓ ${name}  (exists; not overwriting)" ;;
+        esac
         return 0
     fi
 
@@ -153,7 +173,7 @@ write_signing_key_if_missing() {
     local target="${SECRETS_DIR}/${name}"
     refuse_directory "${target}" || return 1
     if [[ -s "${target}" ]]; then
-        echo "  ✓ ${name}  (exists; not overwriting — use polaris-rotate-secret.sh to rotate)"
+        echo "  ✓ ${name}  (exists; not overwriting; to replace it: docs/operator/KEY-CEREMONY.md, \"Replacing a key that lies in a file\")"
         return 0
     fi
     # The keypair JSON must be the ONLY thing on stdout. liboqs-python prints a
@@ -299,6 +319,11 @@ write_pgbouncer_cert_if_missing() {
     chmod 0644 "${key}"   # readable by the non-root pgbouncer user; 0700 dir gates host access
     echo "  ✓ pgbouncer_server.crt/.key  (self-signed TLS cert generated; in the 0700 secrets dir)"
 }
+
+if [[ "${KEY_ONLY}" == 1 ]]; then
+    write_signing_key_if_missing
+    exit
+fi
 
 cat <<'BANNER'
 
