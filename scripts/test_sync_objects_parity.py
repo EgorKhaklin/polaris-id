@@ -605,6 +605,40 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
         self.passes(db, "--sync-objects")
         self.assertEqual(self.add_a_person(db).returncode, 0)
 
+    def readers(self, db):
+        """What the console's reader may do in the schema, and whose function console_read is."""
+        return {f for f in self.admin(db, FACTS) if f.split()[1] == "polaris_console_reader" or f.startswith("routine console_read(")}
+
+    def test_a_stop_after_any_of_the_console_readers_steps_leaves_its_rights_as_they_were(self):
+        """09_grants.sql lends the console's reader CREATE on the schema, gives it console_read, takes CREATE back and
+        lets it read its tables. In a database where it holds none of that, the file ends in an error after each of
+        these statements: the reader then holds what it held before, and the whole file, run next, gives it the rest."""
+        db, text = self._db("reader", self.base), (ROOT / "polaris_sql" / "09_grants.sql").read_text()
+        lent = "GRANT CREATE ON SCHEMA public TO polaris_console_reader;"
+        steps = re.findall(r"^(?:GRANT|ALTER|REVOKE)\b[^;]*;$", text[text.index(lent):], re.M)
+        self.assertEqual([steps[0], steps[2], len(steps) >= 7, {text.count(s) for s in steps}],
+                         [lent, "REVOKE CREATE ON SCHEMA public FROM polaris_console_reader;", True, {1}], "the test's anchors drifted")
+        self.passes(db, "--sync-objects")
+        whole = self.readers(db)
+        read = "console_read(TEXT, INTEGER, BOOLEAN)"
+        without = ("ALTER FUNCTION %s OWNER TO %s" % (read, self.OWNER), "GRANT EXECUTE ON FUNCTION %s TO PUBLIC" % read,
+                   "REVOKE ALL ON SCHEMA public FROM polaris_console_reader",
+                   "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM polaris_console_reader")
+        self.admin(db, *without)
+        before = self.readers(db)
+        self.assertEqual([f for f in before if f.startswith("table ") or f.endswith(" CREATE")], [], "fixture")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "stopped.sql"
+            for step in steps:
+                with self.subTest(step):
+                    self.admin(db, *without)
+                    path.write_text(text.replace(step, step + "\nSELECT 1 / 0;"))
+                    r = self.run_file(db, path, env=self.owner_env)
+                    self.assertEqual((r.returncode, "division by zero" in r.stderr), (3, True), "fixture: " + r.stderr[-600:])
+                    self.assertEqual(sorted(before ^ self.readers(db)), [], "the file that stopped left other rights than it found")
+        self.passes(db, "--sync-objects")
+        self.assertEqual(sorted(whole ^ self.readers(db)), [])
+
     # What another role can make in a schema it may create in, one of each kind PostgreSQL gives an owner:
     # how the look names it, and the statement that makes it. %(note)s records a call by anyone but the
     # application role. A character other than a letter, a digit, a blank or one of `_ . , ( ) [ ]` is shown as `?`.

@@ -2251,20 +2251,33 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
                   "GRANT SELECT, INSERT (signing_public_key_hex) ON Individual, Agency TO polaris_app;\n"):
         write(full.replace(good_grants, again + good_grants), True, True)
         refused(again, "a second time")
-    write(full + "GRANT INSERT ON AgencyNote TO polaris_app;\nGRANT SELECT ON Agency TO polaris_app;\n", True, True)
+    write(full.replace(good_grants, good_grants + "GRANT INSERT ON AgencyNote TO polaris_app;\nGRANT SELECT ON Agency TO polaris_app;\n"),
+          True, True)
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK", "another table's grant, or a read, is not this one"
-    # The rights change in one transaction: from the grant on all tables to the last REVOKE, whatever makes it.
+    # The file gives its rights, and narrows them, in one transaction: from the first grant to the last line, whoever's they are.
     assert full.count("BEGIN;\n") == 1 and full.count("\nCOMMIT;\n") == 1 and full.index(routines) > full.index(epochs)
     middle, last = good_grants, "\nCOMMIT;\n"
+    reader = ("GRANT CREATE ON SCHEMA public TO polaris_console_reader;\n",
+              "ALTER FUNCTION console_read(TEXT) OWNER TO polaris_console_reader;\n",
+              "REVOKE CREATE ON SCHEMA public FROM polaris_console_reader;\n")
+    lending = full.replace(last, "\n" + "".join(reader) + "COMMIT;\n-- The last line.\n")
+    write(lending, True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK", "the console reader's steps before the COMMIT"
     for why, text, said in (
             ("no BEGIN", full.replace("BEGIN;\n", ""), "it holds COMMIT;"),
             ("neither", full.replace("BEGIN;\n", "").replace(last, "\n"), "it holds neither"),
             ("no COMMIT", full.replace(last, "\n"), "it holds BEGIN;"),
             ("COMMIT too early", full.replace(last, "\n").replace(epochs, "COMMIT;\n" + epochs), "stands REVOKE INSERT, UPDATE, DELETE ON TokenStateEpoch"),
             ("COMMIT before the block that takes the routines back", full.replace(last, "\n").replace(routines, "COMMIT;\n" + routines),
-             "stands REVOKE EXECUTE ON ROUTINE %s"),
+             "after COMMIT; stands DO $$"),
             ("COMMIT before the partitions", full.replace(last, "\n").replace("SELECT polaris_lock", "COMMIT;\nSELECT polaris_lock"),
-             "stands polaris_lock_event_partitions("),
+             "after COMMIT; stands SELECT polaris_lock_event_partitions("),
+            *[("COMMIT before the reader's step: " + step, lending.replace("COMMIT;\n", "").replace(step, "COMMIT;\n" + step),
+               "after COMMIT; stands " + step.split(";")[0]) for step in reader],
+            ("a read granted after the COMMIT", full + "GRANT SELECT ON Agency TO polaris_console_reader;\n",
+             "after COMMIT; stands GRANT SELECT ON Agency"),
+            ("a block after the COMMIT", full + "DO $$ BEGIN PERFORM 1; END $$;\n", "after COMMIT; stands DO $$"),
+            ("the reader's loan before the BEGIN", full.replace("BEGIN;\n", reader[0] + "BEGIN;\n"), "before BEGIN; stands GRANT CREATE ON SCHEMA public"),
             ("a second COMMIT in the middle", full.replace(middle, middle + "COMMIT;\n"), "it holds BEGIN; COMMIT; COMMIT;"),
             ("a COMMIT and a new BEGIN in the middle", full.replace(middle, middle + "COMMIT; BEGIN;\n"), "it holds BEGIN; COMMIT; BEGIN; COMMIT;"),
             ("a REVOKE after the COMMIT", full + "REVOKE SELECT ON EnrollmentCurrent FROM polaris_app;\n", "stands REVOKE SELECT ON EnrollmentCurrent"),

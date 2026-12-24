@@ -834,9 +834,9 @@ def _column_names(text: str) -> set[str]:
 
 
 def _outside_one_transaction(sql: str) -> str:
-    """What in SQL, comments stripped, keeps the application role's rights from changing in one transaction; "" where
-    nothing does. A deploy re-runs the file on a database in use: a grant on all tables that commits before the last
-    REVOKE is the role's until that REVOKE commits too."""
+    """What in SQL, comments stripped, keeps the rights it gives and narrows from changing in one transaction; "" where
+    nothing does. A deploy re-runs the file on a database in use: a grant that commits before the REVOKE that narrows
+    it stands until that REVOKE commits too. So the first grant follows BEGIN; and nothing at all follows COMMIT;."""
     # What stands in dollar quotes or in a string is no statement of the file's own: a block's BEGIN opens no transaction.
     outline = re.sub(r"\$(\w*)\$.*?\$\1\$|'[^']*'", lambda m: re.sub(r"[^\n]", " ", m.group(0)), sql, flags=re.S)
     ends = [(m.start(1), " ".join(m.group(1).upper().split()) + ";") for m in
@@ -849,10 +849,11 @@ def _outside_one_transaction(sql: str) -> str:
     left = re.search(r"\\\w*", outline[begin:commit]) or re.search(r"\b(?:COMMIT|ROLLBACK)\b", sql[begin:commit], re.I)
     if left:
         return "between BEGIN; and COMMIT; stands " + left.group(0)
-    early = re.search(r"\bGRANT\s[^;]*?\bTO\s[^;]*?\bpolaris_app\b", sql[:begin], re.I)
-    changed = ([early] if early else []) + [m for m in _RIGHTS_CHANGED.finditer(sql) if not begin < m.start() < commit]
-    outside = [" ".join(m.group(0).split()) for m in changed]
-    return "outside BEGIN; and COMMIT; stands " + outside[0] if outside else ""
+    after = sql[commit + len("COMMIT;"):].strip()
+    if after:
+        return "after COMMIT; stands " + " ".join(after.split(";")[0].split())
+    early = re.search(r"\bGRANT\s[^;]*?\bTO\s[^;]*", sql[:begin], re.I) or _RIGHTS_CHANGED.search(sql[:begin])
+    return "before BEGIN; stands " + " ".join(early.group(0).split()) if early else ""
 
 
 def _inserts_lent(sql: str, table: str) -> list[tuple[int, set[str] | None]]:
@@ -1147,12 +1148,13 @@ def check_aor_privilege_boundary(root: pathlib.Path) -> list[Finding]:
                                     "other column the application role creates an authority that holds a key (C1)")
     if len(lent) != 2:
         return _fail("c1_aor_priv", "09_grants.sql grants INSERT on Agency, or on all tables, a second time (C1)")
-    # 2026-12-24: the file grants on all tables first and takes back what the role may not have, in one transaction.
+    # 2026-12-24: the file grants on all tables first and takes back what the role may not have, and lends the console
+    # reader CREATE on the schema, in one transaction that ends on its last line.
     apart = _outside_one_transaction(sql_grants)
     if apart:
-        return _fail("c1_aor_priv", "09_grants.sql must change the application role's rights in one transaction, from the "
-                                    "first grant to polaris_app to the last REVOKE from it: " + apart + ". Until the REVOKE "
-                                    "commits, a deploy leaves the role what the grant gave it (C1)")
+        return _fail("c1_aor_priv", "09_grants.sql must give its rights, and narrow them, in one transaction, from its "
+                                    "first grant to COMMIT; on its last line: " + apart + ". A step outside it "
+                                    "stands by itself where the file stops (C1)")
     migrations = [m for m in sorted((root / "polaris_sql" / "migrations").glob("*.up.sql")) if m.name >= _AGENCY_MIGRATION]
     step = re.search(_AGENCY_NARROWED, _strip_sql_comments(_read(root, "polaris_sql/migrations/" + _AGENCY_MIGRATION)), re.I)
     if not step or _column_names(step.group(1)) != product:
@@ -1167,8 +1169,8 @@ def check_aor_privilege_boundary(root: pathlib.Path) -> list[Finding]:
                "any partition of the four event tables; the lifecycle log and the ZK epoch tables refuse "
                "the application's INSERT, and so do the trust graph, revoked only from its "
                "procedure, the holder key register and the four records their recorders write; an authority "
-               "is created with the columns the product writes and no key; the grants file changes the "
-               "role's rights in one transaction; "
+               "is created with the columns the product writes and no key; the grants file gives "
+               "its rights in one transaction, which ends on its last line; "
                "uc_archive_purge, uc11_close_epoch, uc10, uc_record_holder_key_event and the "
                "recorders are SECURITY DEFINER; the rules that admit them ask for the owner of the "
                "table by TG_RELID, and no trigger function looks a routine up by name (C1)")

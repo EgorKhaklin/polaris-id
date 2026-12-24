@@ -310,9 +310,10 @@ BEGIN
     END IF;
 END$$;
 
--- 2026-12-24. The role's rights change in one transaction. The grants on all tables and all functions are wider than
--- what the role keeps, and a deploy runs this file on a database in use: until the COMMIT below, which stands after
--- the last right taken back, every other session sees the rights as they were. Where a statement fails, they stay so.
+-- 2026-12-24. From here to its last line the file is one transaction. The grants on all tables and all functions are
+-- wider than what polaris_app keeps, polaris_console_reader is lent CREATE on the schema, and a deploy runs this file on
+-- a database in use: until the COMMIT every other session sees the rights as they were. Where a statement fails, they
+-- stay so.
 BEGIN;
 
 -- Grant CONNECT on the CURRENT database, not a hardcoded name. This file loads
@@ -829,9 +830,6 @@ BEGIN
     END IF;
 END$$;
 
--- The last right taken back from polaris_app stands above this line; a new one goes above it too.
-COMMIT;
-
 -- 2026-09-25: the minimum anonymity set for a zero-knowledge epoch, 20 unless something already
 -- set it (the notional sample data sets 1, and says why). uc11_close_epoch refuses to close an
 -- epoch below it and the verifier refuses a proof against one.
@@ -880,7 +878,7 @@ BEGIN
 END$$;
 
 -- The new owner of a routine needs CREATE on its schema unless a superuser moves it; the reader
--- holds it for this statement only.
+-- is lent it for this statement, and the loan never commits.
 GRANT CREATE ON SCHEMA public TO polaris_console_reader;
 ALTER FUNCTION console_read(TEXT, INTEGER, BOOLEAN) OWNER TO polaris_console_reader;
 REVOKE CREATE ON SCHEMA public FROM polaris_console_reader;
@@ -897,3 +895,6 @@ GRANT EXECUTE ON FUNCTION console_read(TEXT, INTEGER, BOOLEAN) TO polaris_app;
 GRANT USAGE ON SCHEMA public TO polaris_console_reader;
 GRANT SELECT ON Agency, AgencyAlgorithmAuth, CryptographicAlgorithm, VerificationContext
     TO polaris_console_reader;
+
+-- Nothing stands after this line: a right given or taken there would be a step of its own.
+COMMIT;
