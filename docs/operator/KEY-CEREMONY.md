@@ -243,20 +243,20 @@ registered, and not yet retired or compromised, when it signed) and `issuer_key_
 signature carries its public key, so a credential signed under a retired key keeps verifying.
 
 1. Perform a ceremony for the NEW key (new file, new token label, or a new KMS key). Keep the
-   old one.
+   old one. On the Docker stack with the key in a file,
+   [the section below](#replacing-a-key-that-lies-in-a-file) has the commands for every step.
 2. Register the new key: `polaris key-register <agency> <new public key hex>`, or on the Docker
    stack `scripts/polaris-key-event.sh register <agency> <new public key hex>`. It becomes the
    agency's current key, and issuance for that agency refuses any other key's signature, so do
    this and step 3 together.
 3. Switch the driver configuration to the new key and restart the application (on the Docker
-   stack: replace `polaris_web/secrets/polaris_signing_key`, then recreate the `app` service).
+   stack with the key in a file: `scripts/polaris-rotate-secret.sh polaris_signing_key`).
 4. Retire the old key: `polaris key-retire <agency> <old public key hex>` (or
    `polaris-key-event.sh retire ...`). What it signed before the retirement stays authorized at
-   signing; it signs nothing new. Publish both public keys to verifiers that check offline
-   (`polaris-verify --issuer-anchor`), or point them at the trust list.
-5. Once every credential under the old key has expired or been re-issued, stop publishing it and
-   destroy the old key material (shred the file; delete the token object; schedule KMS deletion
-   with the waiting period).
+   signing; it signs nothing new, so destroy the old private key (shred the file; delete the
+   token object; schedule KMS deletion with the waiting period). Publish both public keys to
+   verifiers that check offline (`polaris-verify --issuer-anchor`), or point them at the trust list.
+5. Once every credential under the old key has expired or been re-issued, stop publishing it.
 
 Compromise: rotate at once, then `polaris key-compromise <agency> <old public key hex>
 --effective-at <the earliest instant someone else may have used it>`. Credentials it signed from
@@ -269,6 +269,157 @@ application and with `polaris-verify` from PyPI against both published keys; wit
 published, the other credential is refused; the signed trust list says retired and active; and
 after the old key is declared compromised from before the first credential, that credential is
 no longer authorized at signing while the second is untouched.
+
+### Replacing a key that lies in a file
+
+These are the commands for the Docker stack in `/opt/polaris` ([LINUX-SERVER.md](LINUX-SERVER.md)),
+with the signing key in the file `polaris_signing_key`. Run them in one shell, one block at a time,
+and stop at the first one that reports an error.
+
+One key signs for every authority of an install, except an authority that has a key file of its own in
+`POLARIS_AGENCY_KEYS_DIR` ([Per-agency signing keys](#per-agency-signing-keys-federation)). These
+commands do not touch such a file: replace that key by the five steps at the top of
+[Rotation](#rotation), where step 3 is to write the new key over it. Below, `1` is the authority's
+number: repeat steps 2 and 4 for each authority that issues under the install's key.
+
+**Step 1. Make the new key beside the old one.**
+
+```bash
+cd /opt/polaris
+sudo scripts/polaris-rotate-secret.sh polaris_signing_key --prepare
+KEYS=$(sudo bash -c '. scripts/polaris-env.sh && polaris_secrets_dir')
+OLD=$(sudo cat "$KEYS/.next/old-public-key.hex")
+NEW=$(sudo cat "$KEYS/.next/new-public-key.hex")
+```
+
+The stack goes on signing with the old key. `OLD` and `NEW` now hold the two public keys. The new
+private key is `$KEYS/.next/polaris_signing_key`: back it up sealed, as [above](#file). In a new shell,
+set the variables again with the same lines, but without the one that ends in `--prepare`: after step 3
+that one begins another replacement.
+
+**Step 2. Register the new key.**
+
+```bash
+sudo scripts/polaris-key-event.sh register 1 "$NEW"
+```
+
+It is now the authority's current key, and nothing can be issued for the authority until step 3 is
+done, so do the two together.
+
+**Step 3. Switch the app to the new key.**
+
+```bash
+sudo scripts/polaris-rotate-secret.sh polaris_signing_key
+```
+
+It refuses while an authority still has the old key as its current one. Then it puts the new key in
+place, recreates the app and asks the running app which key it signs with. If it ends with an error, fix
+the cause and run it again: it goes on from where it stopped. Do not go on to step 4 before it ends
+without one.
+
+**Step 4. Retire the old key.**
+
+```bash
+sudo scripts/polaris-key-event.sh retire 1 "$OLD"
+```
+
+This cannot be taken back: the script never registers an ended key again.
+
+**Step 5. Destroy the old private key.** Nothing uses it any more; its public half is enough to
+check what it signed.
+
+```bash
+sudo bash -c "shred -u '$KEYS'/.archive/polaris_signing_key.*"
+```
+
+That is the copy step 3 kept. The sealed backup of the old key, made when that key was
+([above](#file)), is another: destroy it in both of its locations.
+
+#### A planned change
+
+The old key stays honored for what it signed. Give both public keys to everyone who checks offline;
+this writes them as the file `polaris-verify --issuer-anchor` reads:
+
+```bash
+printf '{"public_keys_hex": ["%s", "%s"]}\n' "$NEW" "$OLD" > ~/issuer-keys.json
+```
+
+A credential the old key signed is then accepted as before by a relying party that asks online
+(`POST /api/v1/verify`) and by an offline checker that holds both keys. Status assertions and
+revocation feeds are signed with the authority's current key, and an offline check takes them only
+from the key that signed the credential. An offline check of a credential the old key signed therefore
+says that it is genuine; whether it is still in force is asked online.
+
+This lists the credentials that still rest on the old key:
+
+```bash
+sudo docker exec polaris-postgres psql -U postgres -d polaris -c "SELECT t.token_id, t.issuing_agency_id, t.expiration_date FROM IdentityToken t JOIN TokenSignature s ON s.token_id = t.token_id WHERE t.status IN ('ACTIVE', 'RESERVE') AND lower(s.signing_public_key_hex) = '$OLD' ORDER BY t.token_id"
+```
+
+Do not revoke a credential because the key changed. Keep publishing both keys until the last date in
+the list has passed. Then publish the new key alone, and ask everyone who holds the old one to remove it.
+
+#### The old key may be known to somebody else
+
+First close the way it may have become known: a new key made on a host that somebody else can read is
+known to them too. Do steps 1 to 5 at once, then declare the old key compromised from the earliest
+time somebody else may have had it, in UTC, and write the file of public keys with the new key alone:
+
+```bash
+SINCE='YYYY-MM-DDTHH:MM:SS'
+sudo scripts/polaris-key-event.sh compromise 1 "$OLD" --effective-at "$SINCE"
+printf '{"public_keys_hex": ["%s"]}\n' "$NEW" > ~/issuer-keys.json
+```
+
+- **Online,** every credential the old key signed at that time or later is refused, the ones you
+  issued included. A credential it signed earlier is still accepted.
+- **The signed trust list** (`/api/v1/trust-list/1`) says `compromised`, and a checker that uses it
+  refuses every credential the old key signed, whatever its date.
+- **Everyone who checks offline against a copy of the old key has to remove it.** Until they do,
+  their checker accepts whatever that key signs. Send them the new file, and ask each one to confirm
+  that the old key is gone.
+- **A checker that has removed the old key refuses every credential it signed,** the ones signed before
+  that time too. The list above names them, and each holder needs a new one. Revoke the old credential
+  (reason `COMPROMISED`), then issue the next one to the same person through the
+  [recovery ceremony](../design/recovery-ceremony.md).
+  The ceremony takes at least 48 hours and needs a witness from another authority, and the person has no
+  credential in force until it ends. Revoke person by person, when the ceremony can start, and not the
+  whole list at once.
+  [Per-agency quotas and velocity alerts](OPERATIONS.md#per-agency-quotas-and-velocity-alerts) holds the
+  bound on revocations.
+
+#### Authorities that vouch for this one
+
+An authority that has signed a trust statement about this one holds the old key in its own register.
+Send it the new public key and let it compare the fingerprint
+(`sudo docker exec polaris-app python custody.py describe` prints yours). It then registers the new
+key for its record of this authority, retires the old one or declares it compromised, revokes its
+statement and signs a new one (`/api/federation/revoke`, `/api/federation/attest`).
+
+#### Sealed secrets
+
+With `POLARIS_SECRETS_BACKEND=age` or `awskms` the commands are the same. `$KEYS` is then the
+directory in memory that the store is unsealed into: the new key is made there, never on the disk,
+and step 3 seals it into the store. A reboot empties that directory, so do steps 1 to 3 without one
+in between. Do not use `polaris-generate-secrets.sh` for this: it writes to `polaris_web/secrets` in
+plaintext, and there it makes every secret anew.
+
+After step 3, check that the store holds what the stack runs on, then delete the sealed copy of the
+old private key:
+
+```bash
+sudo scripts/polaris-secrets.sh verify
+sudo bash -c "rm -f polaris_web/secrets.sealed/polaris_signing_key.*.prev"
+```
+
+#### A key in a PKCS#11 token or a KMS
+
+There is no file to replace, and `--prepare` refuses. Make the new key where it will live
+([pkcs11](#pkcs11), step 2, with a new label, or [awskms](#awskms), step 1), then follow the five
+steps at the top of [Rotation](#rotation).
+
+`scripts/test_key_replacement.py` runs the commands of this section, in this order, against the real
+scripts with stand-ins for Docker and the database, and holds the order to `rotate.sh`'s.
 
 ## How this is tested
 

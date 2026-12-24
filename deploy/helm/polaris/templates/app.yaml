@@ -67,7 +67,9 @@ spec:
             - {name: WEB_CONCURRENCY, value: {{ .Values.app.webConcurrency | quote }}}
             - {name: POLARIS_DB_POOL_SIZE, value: {{ .Values.app.dbPoolSize | quote }}}
             - {name: POLARIS_USE_REAL_PQC, value: {{ ternary "1" "0" .Values.app.realPqc | quote }}}
+            {{- if include "polaris.fileCustody" . }}
             - {name: POLARIS_PQC_SIGNING_KEY_FILE, value: /run/secrets/polaris_signing_key}
+            {{- end }}
             - {name: POLARIS_TRUST_PROXY, value: "1"}
             {{- range .Values.app.extraEnv }}
             - {name: {{ .name | quote }}, value: {{ .value | quote }}}
@@ -89,6 +91,9 @@ spec:
               mountPath: /tmp
             - name: logs
               mountPath: /var/log/polaris
+            {{- with .Values.app.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           startupProbe:
             httpGet: {path: /api/health/live, port: http}
             periodSeconds: 5
@@ -117,18 +122,23 @@ spec:
                     - {key: polaris_db_password, path: polaris_db_password}
                     - {key: polaris_redis_password, path: polaris_redis_password}
                     - {key: pgbouncer_server.crt, path: pgbouncer_server.crt}
+              {{- if include "polaris.fileCustody" . }}
               # The chart cannot mint an ML-DSA-65 key: the operator adds it (values.yaml, secrets).
               - secret:
                   name: {{ include "polaris.secretName" . }}
                   optional: true
                   items:
                     - {key: polaris_signing_key, path: polaris_signing_key}
+              {{- end }}
         - name: state
           emptyDir: {}
         - name: tmp
           emptyDir: {}
         - name: logs
           emptyDir: {}
+        {{- with .Values.app.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

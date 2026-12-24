@@ -223,7 +223,12 @@ def backend_from_env(env: Optional[Dict[str, str]] = None):
 # ---------------------------------------------------------------------------
 def seal(backend, src: str, dst: str, only: Optional[str] = None) -> dict:
     """Plaintext dir -> sealed dir. `only` re-seals one file (rotation write-
-    through) and keeps the previous sealed blob as <name><ext>.prev."""
+    through) and keeps the previous sealed blob as <name><ext>.prev.
+
+    Every value is sealed before the store is touched, so a sealing that fails changes
+    nothing. With `only`, the file under the secret's name unseals wherever the run is
+    stopped: it is replaced in one rename, and from before that rename until after it the
+    manifest takes the value it had (`replaces`) as well as the new one."""
     os.makedirs(dst, mode=0o700, exist_ok=True)
     manifest_path = os.path.join(dst, MANIFEST)
     if only:
@@ -237,6 +242,11 @@ def seal(backend, src: str, dst: str, only: Optional[str] = None) -> dict:
         manifest = {"v": 1, "files": {}}
     manifest.update(backend.describe())
     manifest["sealed_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+    def write_manifest() -> None:
+        _write_private(manifest_path, json.dumps(manifest, indent=2, sort_keys=True).encode() + b"\n", "0600")
+
+    blobs = []
     for name in names:
         path = os.path.join(src, name)
         try:
@@ -244,12 +254,20 @@ def seal(backend, src: str, dst: str, only: Optional[str] = None) -> dict:
                 data = fh.read()
         except OSError as exc:
             raise SecretStoreError(f"seal: cannot read {path}: {exc}") from exc
+        meta = {"sha256": _sha256(data), "mode": _mode_of(path), "size": len(data)}
+        blobs.append((name, meta, backend.seal_bytes(name, data)))
+    for name, meta, blob in blobs:
         out = os.path.join(dst, name + backend.ext)
         if only and os.path.exists(out):
-            os.replace(out, out + ".prev")
-        _write_private(out, backend.seal_bytes(name, data), "0600")
-        manifest["files"][name] = {"sha256": _sha256(data), "mode": _mode_of(path), "size": len(data)}
-    _write_private(manifest_path, json.dumps(manifest, indent=2, sort_keys=True).encode() + b"\n", "0600")
+            with open(out, "rb") as fh:
+                _write_private(out + ".prev", fh.read(), "0600")
+            if name in manifest["files"]:
+                had = manifest["files"][name]
+                manifest["files"][name] = dict(meta, replaces=[had["sha256"], *had.get("replaces", [])])
+                write_manifest()
+        _write_private(out, blob, "0600")
+        manifest["files"][name] = meta
+    write_manifest()
     return manifest
 
 
@@ -289,7 +307,7 @@ def unseal_to_memory(backend, sealed: str) -> Dict[str, tuple]:
         except OSError as exc:
             raise SecretStoreError(f"unseal: {path} missing: {exc}") from exc
         data = backend.unseal_bytes(name, blob)
-        if _sha256(data) != meta["sha256"]:
+        if _sha256(data) not in (meta["sha256"], *meta.get("replaces", [])):
             raise SecretStoreError(f"unseal: {name} does not match its manifest sha256 (tampered or stale)")
         out[name] = (data, meta.get("mode", "0600"))
     return out

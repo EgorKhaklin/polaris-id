@@ -14,6 +14,8 @@
 #     ./scripts/polaris-rotate-secret.sh polaris_db_password
 #     ./scripts/polaris-rotate-secret.sh polaris_db_root_password
 #     ./scripts/polaris-rotate-secret.sh polaris_redis_password
+#     ./scripts/polaris-rotate-secret.sh polaris_signing_key --prepare
+#     ./scripts/polaris-rotate-secret.sh polaris_signing_key
 #
 # Effects per secret:
 #   polaris_secret_key           — keeps the retired key in polaris_secret_key_fallbacks, so
@@ -24,6 +26,15 @@
 #   polaris_db_root_password     — rotates postgres superuser password, recreates postgres
 #   polaris_redis_password       — rewrites redis_users.acl to accept old and new, recreates
 #                                  redis, then the app, then drops the old (no refused moment)
+#   polaris_signing_key          : two steps, because the new key is registered between them:
+#                                  --prepare mints it into <secrets dir>/.next and writes both
+#                                  public halves there, and the running stack keeps the old one;
+#                                  then, without --prepare, the prepared key takes the old one's
+#                                  place, the app is recreated, and the script requires every app
+#                                  container to report the new key. The prepared key stays in
+#                                  .next until they all have, so after an error the same command
+#                                  goes on from where it stopped. The whole procedure:
+#                                  docs/operator/KEY-CEREMONY.md
 #
 # Cadence + threat model: docs/operator/SECRETS.md
 # ============================================================================
@@ -40,19 +51,24 @@ source "${SCRIPT_DIR}/polaris-env.sh"
 SECRETS_DIR=$(polaris_secrets_dir) || exit 1
 ARCHIVE_DIR="${SECRETS_DIR}/.archive"
 DROP_OLD=0
+PREPARE=0
 if [[ $# -eq 2 && "$1" == polaris_secret_key && "$2" == --drop-old ]]; then
     DROP_OLD=1
     set -- "$1"
+elif [[ $# -eq 2 && "$1" == polaris_signing_key && "$2" == --prepare ]]; then
+    PREPARE=1
+    set -- "$1"
 fi
 if [[ $# -ne 1 ]]; then
-    echo "usage: $(basename "$0") <secret-name>   (polaris_secret_key also takes --drop-old)" >&2
+    echo "usage: $(basename "$0") <secret-name>   (polaris_secret_key also takes --drop-old, polaris_signing_key --prepare)" >&2
     echo "       valid names: polaris_secret_key | polaris_db_password | polaris_db_root_password | polaris_redis_password" >&2
+    echo "                    polaris_signing_key" >&2
     exit 2
 fi
 SECRET="$1"
 
 case "${SECRET}" in
-    polaris_secret_key|polaris_db_password|polaris_db_root_password|polaris_redis_password) ;;
+    polaris_secret_key|polaris_db_password|polaris_db_root_password|polaris_redis_password|polaris_signing_key) ;;
     *)
         echo "error: unknown secret '${SECRET}'" >&2
         exit 2
@@ -69,9 +85,10 @@ read -r -a COMPOSE_EXTRA <<< "${POLARIS_COMPOSE_EXTRA:-}"
 # From polaris_web, as polaris.service runs it: an overlay polaris.env names is relative to that
 # directory. (The guarded array form: an empty array under set -u is an error in bash before 4.4.)
 compose() { (cd "${POLARIS_ROOT}/polaris_web" && docker compose -f docker-compose.prod.yml ${COMPOSE_EXTRA[@]+"${COMPOSE_EXTRA[@]}"} "$@"); }
+app_services() { compose config --services 2>/dev/null | grep -E '^app(-green)?$' | sort -r; }
 recreate_apps() {
     local svc cid
-    for svc in $(compose config --services 2>/dev/null | grep -E '^app(-green)?$' | sort -r); do
+    for svc in $(app_services); do
         compose up -d --no-deps --force-recreate "${svc}"
         for _ in $(seq 1 60); do
             cid=$(compose ps -q "${svc}" 2>/dev/null | sed -n 1p)
@@ -87,15 +104,75 @@ if [[ ! -f "${TARGET}" ]]; then
     exit 1
 fi
 
+# The issuer's signing key, in two steps (the header says which): the next key waits in .next, a
+# directory the sealed store neither seals nor clears.
+NEXT_DIR="${SECRETS_DIR}/.next"
+public_half() {  # FILE: the public half of a signing key file, as hex
+    python3 -I -c 'import json, re, sys
+key = json.load(open(sys.argv[1]))
+public = key["public_key_hex"].lower()
+assert key["algorithm"] == "ML-DSA-65" and key["secret_key_hex"] and re.fullmatch("[0-9a-f]{3904}", public)
+print(public)' "$1" 2>/dev/null || { echo "error: $1 is not an ML-DSA-65 signing key file" >&2; return 1; }
+}
+app_signs_with() {  # SERVICE: the public half of the key that app container signs with, as hex
+    compose exec -T "$1" python custody.py public-key < /dev/null 2>/dev/null | tail -n 1 | tr 'A-F' 'a-f'
+}
+IN_PLACE=0       # 1: an earlier run put the prepared key in place and did not come to its end
+if [[ "${SECRET}" == polaris_signing_key ]]; then
+    FILE_PUBLIC=$(public_half "${TARGET}")
+    NEW_PUBLIC=""
+    [[ ! -s "${NEXT_DIR}/${SECRET}" ]] || NEW_PUBLIC=$(public_half "${NEXT_DIR}/${SECRET}")
+    [[ "${NEW_PUBLIC}" != "${FILE_PUBLIC}" ]] || IN_PLACE=1
+    if [[ "${PREPARE}" == 1 ]]; then
+        if [[ "${IN_PLACE}" == 1 ]]; then
+            echo "error: the prepared key is in place already, and the switch to it has not come to its end. Run" >&2
+            echo "       $(basename "$0") ${SECRET} to finish it. Nothing was changed." >&2
+            exit 1
+        fi
+        OLD_PUBLIC="${FILE_PUBLIC}"
+        if [[ "$(app_signs_with app)" != "${OLD_PUBLIC}" ]]; then
+            echo "error: the running app does not report the key in ${TARGET}. Either the stack is not running, or" >&2
+            echo "       the key it signs with is in a PKCS#11 token or a KMS (docs/operator/KEY-CEREMONY.md)." >&2
+            echo "       Nothing was changed." >&2
+            exit 1
+        fi
+        "${SCRIPT_DIR}/polaris-generate-secrets.sh" --signing-key-only "${NEXT_DIR}"
+        [[ -s "${NEXT_DIR}/${SECRET}" ]] || { echo "error: no new key was made; nothing was changed" >&2; exit 1; }
+        NEW_PUBLIC=$(public_half "${NEXT_DIR}/${SECRET}")
+        printf '%s\n' "${OLD_PUBLIC}" > "${NEXT_DIR}/old-public-key.hex"
+        printf '%s\n' "${NEW_PUBLIC}" > "${NEXT_DIR}/new-public-key.hex"
+        echo "  ✓ the next signing key is ready (${NEW_PUBLIC:0:16}...); the app still signs with ${OLD_PUBLIC:0:16}..."
+        echo "    Both public halves: ${NEXT_DIR}/old-public-key.hex and new-public-key.hex"
+        echo "    Next: register the new one (docs/operator/KEY-CEREMONY.md), then run this again without --prepare"
+        exit 0
+    fi
+    if [[ -z "${NEW_PUBLIC}" ]]; then
+        echo "error: no new signing key is prepared. Run $(basename "$0") ${SECRET} --prepare, register its public" >&2
+        echo "       half, then run this again (docs/operator/KEY-CEREMONY.md). Nothing was changed." >&2
+        exit 1
+    fi
+    # From --prepare's record: once the switch has begun, the key file holds the new key.
+    OLD_PUBLIC=$(grep -xE '[0-9a-f]+' "${NEXT_DIR}/old-public-key.hex") || OLD_PUBLIC=""
+    if [[ "${IN_PLACE}" != 1 && "${FILE_PUBLIC}" != "${OLD_PUBLIC}" ]]; then
+        echo "error: ${TARGET} holds neither the prepared key nor the one it held when that was prepared." >&2
+        echo "       Run $(basename "$0") ${SECRET} --prepare again: it keeps the prepared key. Nothing was changed." >&2
+        exit 1
+    fi
+fi
+
 mkdir -p "${ARCHIVE_DIR}"
 chmod 0700 "${ARCHIVE_DIR}"
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 ARCHIVE_PATH="${ARCHIVE_DIR}/${SECRET}.${TS}"
 
-# Archive the prior secret (mode 0600).
-cp "${TARGET}" "${ARCHIVE_PATH}"
-chmod 0600 "${ARCHIVE_PATH}"
+# Archive the prior secret (mode 0600). A switch that goes on has done it already.
+if [[ "${IN_PLACE}" != 1 ]]; then
+    cp "${TARGET}" "${ARCHIVE_PATH}"
+    chmod 0600 "${ARCHIVE_PATH}"
+else
+    ARCHIVE_PATH="${ARCHIVE_DIR}/${SECRET}.*"
+fi
 
 # Generate replacement (32 random bytes -> 64 hex chars).
 gen_hex() {
@@ -106,6 +183,7 @@ gen_hex() {
     fi
 }
 NEW_VALUE=$(gen_hex)
+[[ "${SECRET}" == polaris_signing_key ]] && NEW_VALUE=$(< "${NEXT_DIR}/${SECRET}")
 
 # Is the stack up? Asked BEFORE anything changes, and asked more than once: on 2026-09-23
 # `compose ps` answered empty seconds after the stack had served a request (CI run
@@ -146,6 +224,23 @@ case "${SECRET}" in
             echo "  → updating postgres superuser password…"
             compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1 \
                 -c "ALTER USER postgres WITH PASSWORD '${NEW_VALUE}';"
+        fi
+        ;;
+    polaris_signing_key)
+        # Issuance for an authority refuses a signature by any key but its current one, so the new
+        # key is registered first, for every authority the old one is current for. The answer is
+        # "<how many authorities hold the new key>|<the ones still on the old key>".
+        REGISTERED=$(compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1 -qtA -c "
+            SELECT count(*) FILTER (WHERE lower(signing_public_key_hex) = '${NEW_PUBLIC}') || '|' ||
+                   coalesce(string_agg(agency_id::text, ' ' ORDER BY agency_id)
+                            FILTER (WHERE lower(signing_public_key_hex) = '${OLD_PUBLIC}'), '')
+              FROM Agency" < /dev/null) || REGISTERED=""
+        if [[ "${RUNNING}" != 1 || ! "${REGISTERED}" =~ ^[1-9][0-9]*\|$ ]]; then
+            [[ "${IN_PLACE}" == 1 ]] || rm -f "${ARCHIVE_PATH}"
+            echo "error: the stack has to be running, and the new key has to be the current key of every authority" >&2
+            echo "       the old one signs for. Authorities still on the old key: ${REGISTERED#*|}" >&2
+            echo "       Register it first (docs/operator/KEY-CEREMONY.md). Nothing was changed." >&2
+            exit 1
         fi
         ;;
 esac
@@ -214,27 +309,35 @@ if [[ "${SECRET}" == polaris_secret_key ]]; then
     fi
 fi
 
-if stat --version >/dev/null 2>&1; then
-    CUR_MODE=$(stat -c '%a' "${TARGET}")          # GNU coreutils
+if [[ "${IN_PLACE}" == 1 ]]; then
+    echo "  • the new key is in place since an earlier run; going on from there"
 else
-    CUR_MODE=$(stat -f '%Lp' "${TARGET}")         # BSD / macOS
+    if stat --version >/dev/null 2>&1; then
+        CUR_MODE=$(stat -c '%a' "${TARGET}")          # GNU coreutils
+    else
+        CUR_MODE=$(stat -f '%Lp' "${TARGET}")         # BSD / macOS
+    fi
+    [[ "${CUR_MODE}" =~ ^[0-7]{3,4}$ ]] || { echo "error: could not read the mode of ${TARGET} (got '${CUR_MODE}')" >&2; exit 1; }
+    ( umask 0177 && printf '%s\n' "${NEW_VALUE}" > "${TARGET}.new" )
+    chmod "0${CUR_MODE#0}" "${TARGET}.new"
+    mv "${TARGET}.new" "${TARGET}"
+    echo "  ✓ rotated ${SECRET} (previous archived at ${ARCHIVE_PATH})"
 fi
-[[ "${CUR_MODE}" =~ ^[0-7]{3,4}$ ]] || { echo "error: could not read the mode of ${TARGET} (got '${CUR_MODE}')" >&2; exit 1; }
-( umask 0177 && printf '%s\n' "${NEW_VALUE}" > "${TARGET}.new" )
-chmod "0${CUR_MODE#0}" "${TARGET}.new"
-mv "${TARGET}.new" "${TARGET}"
-
-echo "  ✓ rotated ${SECRET} (previous archived at ${ARCHIVE_PATH})"
 if [[ "${POLARIS_SECRETS_BACKEND:-file}" != "file" ]]; then
     # Write-through: the sealed store is the source of truth and must never
     # lag the running stack (a reboot would resurrect the old secret).
-    POLARIS_SECRETS_PLAIN_DIR="${SECRETS_DIR}" "${SCRIPT_DIR}/polaris-secrets.sh" seal --only "${SECRET}" >/dev/null
+    if ! POLARIS_SECRETS_PLAIN_DIR="${SECRETS_DIR}" "${SCRIPT_DIR}/polaris-secrets.sh" seal --only "${SECRET}" >/dev/null; then
+        echo "error: sealing the new ${SECRET} into the store failed." >&2
+        [[ "${SECRET}" != polaris_signing_key ]] ||
+            echo "       Do not end the old key yet: fix the cause, then run this again. It goes on from here." >&2
+        exit 1
+    fi
     echo "  ✓ sealed store updated (${POLARIS_SECRETS_BACKEND}); previous blob kept as .prev"
 fi
 
 # Apply the rotation to the running stack.
 if [[ "${RUNNING}" != 1 ]]; then
-    # Only polaris_secret_key reaches here: it lives in the file alone.
+    # Only polaris_secret_key and polaris_redis_password reach here: no database holds them.
     echo "  • stack not running; ${SECRET} takes effect when the stack next starts"
     exit 0
 fi
@@ -277,6 +380,27 @@ case "${SECRET}" in
         write_redis_acl "${NEW_HASH}"
         echo "  → recreating redis (the new password only)…"
         compose up -d --no-deps --force-recreate redis
+        ;;
+
+    polaris_signing_key)
+        echo "  → recreating app container (the new signing key)…"
+        recreate_apps
+        # Retiring the old key cannot be taken back, so the operator does it only once every app
+        # container reports the new one.
+        APPS=$(app_services) || APPS=""
+        [[ -n "${APPS}" ]] || { echo "error: could not list the app containers. Do not end the old key yet: run this again" >&2; exit 1; }
+        for svc in ${APPS}; do
+            if [[ "$(app_signs_with "${svc}")" != "${NEW_PUBLIC}" ]]; then
+                echo "error: ${svc} does not report the new signing key. Do not end the old key yet: look at the" >&2
+                echo "       app's log, fix the cause, then run this again: it goes on from here." >&2
+                echo "       The previous key file is at ${ARCHIVE_PATH}" >&2
+                exit 1
+            fi
+            echo "  ✓ ${svc} signs with the new key (${NEW_PUBLIC:0:16}...)"
+        done
+        # Every app has it from its place, and the sealed store holds it if there is one: one copy is enough.
+        rm -f "${NEXT_DIR}/${SECRET}"
+        echo "    Next: retire the old key, or declare it compromised (docs/operator/KEY-CEREMONY.md)"
         ;;
 esac
 

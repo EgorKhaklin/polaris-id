@@ -15,11 +15,13 @@ database, no Docker and no systemd.
 import json
 import os
 import pathlib
+import re
 import shutil
 import sys
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -939,6 +941,130 @@ class GeneratorRefusesADirectoryWhereASecretBelongs(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         for name in ALL_SECRETS:
             self.assertTrue((secrets / name).is_file() and (secrets / name).stat().st_size > 0, name)
+
+
+class TheSigningKeyReachesOnlyTheGenerator(unittest.TestCase):
+    """On a host without liboqs the generator makes the signing key in a container of the app's image and
+    reads it from the container's standard output. With the log driver `none` the script is the only
+    reader of what the container prints. The stand-in Docker writes down the driver the container names,
+    and the test fails when the container names another driver or none."""
+
+    DOCKER = r"""#!/bin/bash
+[ "$1 $2" = "image inspect" ] && exit 0
+[ "$1" = run ] || exit 99
+shift
+driver="no driver" image=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --log-driver)   driver=$2; shift ;;
+        --log-driver=*) driver=${1#*=} ;;
+        -*)             ;;
+        *)              image=$1; break ;;
+    esac
+    shift
+done
+[ "$image" = polaris-app:prod ] || exit 98
+key='{"algorithm": "ML-DSA-65", "secret_key_hex": "5ec2e7", "public_key_hex": "9b11c0"}'
+echo "$driver" > "NAMED"
+echo "$key"
+"""
+
+    def test_the_key_file_is_written_and_the_container_names_the_driver(self):
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="polaris-gen-key-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for d in ("scripts", "polaris_web", "bin", "no-oqs"):
+            (tmp / d).mkdir()
+        shutil.copy(ROOT / "scripts" / "polaris-generate-secrets.sh", tmp / "scripts")
+        named = tmp / "log-driver"
+        (tmp / "bin" / "docker").write_text(self.DOCKER.replace("NAMED", str(named)))
+        (tmp / "bin" / "docker").chmod(0o755)
+        # Whatever this machine has installed, the script finds no liboqs of its own.
+        (tmp / "no-oqs" / "oqs.py").write_text("raise ImportError('none in this test')\n")
+        r = subprocess.run(["bash", str(tmp / "scripts" / "polaris-generate-secrets.sh")], capture_output=True,
+                           text=True, timeout=120,
+                           env={"PATH": "%s:/usr/bin:/bin:/usr/sbin:/sbin" % (tmp / "bin"), "HOME": str(tmp),
+                                "PYTHONPATH": str(tmp / "no-oqs")})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        key = json.loads((tmp / "polaris_web" / "secrets" / "polaris_signing_key").read_text())
+        self.assertEqual((key["algorithm"], key["secret_key_hex"]), ("ML-DSA-65", "5ec2e7"))
+        self.assertNotIn("5ec2e7", r.stdout + r.stderr)
+        self.assertEqual(named.read_text(), "none\n", "the container names another log driver or none")
+
+    #: A container's start in a shell line (its continuation lines joined) or in a Python list, to its end or a backtick.
+    START = re.compile(r"""\bdocker(?:\s+container)?\s+run\b[^`\n]*|\bdocker\s+compose\b[^`\n]*\srun\s[^`\n]*"""
+                       r"""|["']docker["'],\s*(?:["']container["'],\s*)?["']run["'][^]]*""")
+    #: The ways to print a key it is read for: the app's generator, openssl's two, and `cat` of a key or a .pem.
+    WAY = r"generate_keypair|\bgen(?:pkey|rsa)\b|\bcat\b[^|;&]*(?:key|\.pem)\b"
+    #: Read by hand: starts that match and print no key.
+    PRINT_NO_KEY = {
+        "lab/interop/protocolsoup/run.sh": "joins certificates into a file inside the container",
+        "polaris_checks/test_checks.py": "fixtures of the generator's check, never run",
+        "scripts/test_operator_env.py": "this test",
+    }
+
+    @staticmethod
+    def own_git():
+        """A hook hands its own index to what it runs; Git started here reads and writes only the folder it is given."""
+        return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def starts_that_print_a_key(self, root):
+        """{file: [start]} over every tracked text file under `root`: the starts that hold one of the ways
+        above, themselves or in a quoted variable the same file sets. What a container reads from a
+        here-document or from a mounted script is not looked at."""
+        listed = subprocess.run(["git", "-C", str(root), "grep", "-zlI", "docker"], env=self.own_git(),
+                                capture_output=True, text=True, check=True)
+        found = {}
+        for name in filter(None, listed.stdout.split("\0")):
+            text = (root / name).read_text(encoding="utf-8").replace("\\\n", " ")
+            held = [v for v, quoted in re.findall(r"""\b(\w+)=('[^']*'|"[^"]*")""", text) if re.search(self.WAY, quoted)]
+            ways = "|".join([self.WAY] + [r"\$\{?%s\b" % v for v in held])
+            starts = [start for start in self.START.findall(text) if re.search(ways, start)]
+            if starts:
+                found[name] = starts
+        return found
+
+    def test_every_start_that_prints_a_key_names_the_driver(self):
+        found = self.starts_that_print_a_key(ROOT)
+        self.assertLessEqual(set(self.PRINT_NO_KEY), set(found))      # an entry that matches nothing goes
+        found = {name: starts for name, starts in found.items() if name not in self.PRINT_NO_KEY}
+        self.assertLessEqual({"scripts/polaris-generate-secrets.sh", "lab/strategy/006/rotate.sh",
+                              "lab/interop/eudi-dev/run.sh"}, set(found))
+        # This one runs a tool whose name says nothing about the signed proof of possession it prints.
+        found["lab/interop/swiyu/common.sh"] = self.START.findall((ROOT / "lab/interop/swiyu/common.sh").read_text().replace("\\\n", " "))
+        self.assertTrue(found["lab/interop/swiyu/common.sh"])
+        for name, starts in found.items():
+            for start in starts:
+                self.assertRegex(start, r"""--log-driver[\s="',]+none\b""", name)
+
+    def test_the_starts_are_found_wherever_they_are_written(self):
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="polaris-starts-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        printing = {
+            "scripts/a.sh": 'K=$(docker run --rm app:prod python -c "import p; print(p.generate_keypair())")\n',
+            "polaris_web/b.sh": "docker run --rm app:prod \\\n    python -c 'print(p.generate_keypair())'\n",
+            "c.sh": "MAKE='import p\nprint(p.generate_keypair())'\ndocker container run app:prod python -c \"${MAKE}\"\n",
+            "lab/d.py": 'subprocess.run(["docker", "run", "--rm",\n    "app:prod", "cat", "/keys/issuer.pem"])\n',
+            "docs/e.md": "```bash\ndocker run --rm alpine openssl genpkey -algorithm ed25519\n```\n",
+            "deploy/f.yml": "run: docker compose -f x.yml run --rm app cat /run/secrets/polaris_signing_key\n",
+            "Makefile": "key:\n\tdocker run --rm alpine openssl genrsa 2048\n",
+        }
+        other = {
+            "scripts/g.sh": "openssl genpkey -out key.pem\ndocker run -d --name db postgres:16\n",
+            "docs/h.md": "`docker run` starts a container; `generate_keypair` makes a key.\n",
+        }
+        for name, text in {**printing, **other}.items():
+            (tmp / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / name).write_text(text)
+        # As from a hook that is committing something else: its index keeps its bytes, and is not what is read.
+        index = tmp / ".git" / "a-hooks-index"
+        subprocess.run(["git", "init", "-q", str(tmp)], env=self.own_git(), check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(tmp), "read-tree", "--empty"], env=dict(self.own_git(), GIT_INDEX_FILE=str(index)), check=True)
+        kept = index.read_bytes()
+        with mock.patch.dict(os.environ, GIT_INDEX_FILE=str(index)):
+            subprocess.run(["git", "-C", str(tmp), "add", "-A"], env=self.own_git(), check=True, capture_output=True)
+            found = self.starts_that_print_a_key(tmp)
+        self.assertEqual(index.read_bytes(), kept)
+        self.assertEqual(set(found), set(printing))
 
 
 HELPER = ROOT / "scripts" / "polaris-host-lock.sh"

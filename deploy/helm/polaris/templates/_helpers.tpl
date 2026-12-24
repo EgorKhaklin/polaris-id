@@ -10,6 +10,15 @@ app.kubernetes.io/name: polaris
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- define "polaris.secretName" -}}{{ default (printf "%s-secrets" (include "polaris.fullname" .)) .Values.secrets.existingSecret }}{{- end -}}
+{{/* "true" when the issuer's key is the Secret's file: unless app.extraEnv sets POLARIS_CUSTODY_DRIVER to
+     pkcs11 or awskms, read as the application reads it (the last entry wins, trimmed, any case). */}}
+{{- define "polaris.fileCustody" -}}
+{{- $driver := "" -}}
+{{- range .Values.app.extraEnv -}}
+{{- if eq (toString .name) "POLARIS_CUSTODY_DRIVER" -}}{{- $driver = .value | toString | trim | lower -}}{{- end -}}
+{{- end -}}
+{{- if not (has $driver (list "pkcs11" "awskms")) -}}true{{- end -}}
+{{- end -}}
 {{/* restricted Pod Security Standard, pod level */}}
 {{- define "polaris.podSecurity" -}}
 runAsNonRoot: true

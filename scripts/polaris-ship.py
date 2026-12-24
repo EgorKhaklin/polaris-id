@@ -69,6 +69,10 @@ VERIFICATION = [
       "every drill CI runs (the schema sits under all of them)"],
      "the schema moved"),
     (r"^polaris_web/app\.py$", ["python3 scripts/polaris-ship.py run"], "the app moved"),
+    (r"^scripts/polaris-(rotate-secret|generate-secrets|key-event|secrets|env|host-lock)\.sh$"
+     r"|^docs/operator/KEY-CEREMONY\.md$|^lab/strategy/006/rotate\.sh$",
+     ["cd scripts && python3 -m unittest test_key_replacement"],
+     "the replacement of a signing key in a file, the scripts it runs or the drill its order comes from moved"),
     (r"^polaris_web/(custody|pqc_signing|kms_standin|secretstore)\.py$",
      ["cd polaris_web && python3 -m unittest test_custody test_pqc_signing test_secretstore", "python3 scripts/polaris-verifier-fuzz.py (ML-DSA-65 and ML-DSA-87)",
       "python3 scripts/polaris-federation-instances-drill.py with POLARIS_DRILL_ALGORITHM_A set (mixed algorithms)"], "signing, custody or secrets moved"),
@@ -148,6 +152,7 @@ VERIFICATION = [
       "test_serve test_cli test_conformance_capture test_status test_mdoc test_annex_c "
       "test_age_page",
       "python3 -m unittest lab/strategy/007/test_gate.py",
+      "python3 -m unittest lab/strategy/030/test_030.py",
       "python3 -m unittest lab/interop/eudi-dev/capture/test_capture.py",
       "python3 -m unittest lab/interop/negative-vectors/test_vectors.py",
       "python3 -m unittest lab/interop/swiyu/test_swiyu.py",
@@ -156,6 +161,12 @@ VERIFICATION = [
     (r"^lab/strategy/007/",
      ["python3 -m unittest lab/strategy/007/test_gate.py"],
      "the access gate moved (lab, record 007): its OIDC flow over the verifier"),
+    (r"^lab/strategy/030/",
+     ["python3 -m unittest lab/strategy/030/test_030.py"],
+     "the holder's photo moved (lab, record 030): the two requests and the drawing rule, each rule removed in a copy"),
+    (r"^(lab/federation/two-authorities/|scripts/polaris-(host-lock|env|key-event|create-operator)\.sh$)",
+     ["python3 -m unittest lab/federation/two-authorities/test_two_authorities.py"],
+     "the two-authority demonstration (lab), or a script it is built on, moved"),
     (r"^lab/interop/eudi-dev/",
      ["python3 -m unittest lab/interop/eudi-dev/capture/test_capture.py",
       "python3 -m unittest lab/interop/eudi-dev/test_walk.py",
@@ -233,7 +244,8 @@ VERIFICATION = [
      ["python3 scripts/polaris-compat-suite.py",
       "python3 conformance/run_conformance.py --self",
       "python3 scripts/polaris-product-boundary-drill.py",
-      "python3 scripts/polaris-hostile-agreement-drill.py (and --prove-control)"],
+      "python3 scripts/polaris-hostile-agreement-drill.py (and --prove-control)",
+      "python3 -m unittest lab/federation/two-authorities/test_two_authorities.py"],
      "the detached verifier moved: it promises no socket and no dependencies"),
     # 2026-09-23. The mutation drill that inverts a surface's refusals was named for neither
     # of the two packages: a change to the detached verifier never named the SDK mutation
@@ -261,6 +273,10 @@ VERIFICATION = [
     (r"^scripts/ci-install-age\.sh$|^\.github/workflows/|^polaris_web/test_secretstore\.py$",
      ["cd scripts && python3 -m unittest test_ci_installs"],
      "a workflow's installs, the age installer or the suite that requires age moved"),
+    (r"^deploy/helm/polaris/|^docs/operator/KUBERNETES\.md$|^scripts/polaris-helm-upgrade-drill\.sh$"
+     r"|^scripts/test_helm_chart\.py$|^polaris_web/(config_schema|custody)\.py$",
+     ["cd scripts && POLARIS_REQUIRE_HELM=1 python3 -m unittest test_helm_chart   (needs helm)"],
+     "the chart, its guide, or the contract the app holds it to moved"),
     (r"^deploy/|^polaris_web/Dockerfile|^\.github/workflows/", ["the deploy jobs in CI (helm, rolling, failover drills); nothing runs locally"], "deployment moved"),
 ]
 #: What counts as a product path. "packages/" was missing until 2026-09-19, which meant
@@ -493,11 +509,12 @@ UNSHARDED_SUITES = {
                 "test_oid4vp_conformance_drill", "test_sdk_drill", "test_app_drill",
                 "test_mdoc_drill",
                 "test_ci_changes", "test_ci_gate", "test_compose_parse", "test_operator_env", "test_key_event",
+                "test_key_replacement",
                 "test_doctor", "test_evaluate", "test_restore_schema_check", "test_sync_objects_parity",
                 "test_event_partition_migration", "test_database_settings", "test_db_state", "test_db_reference",
                 "test_pgbackrest_conf", "test_db_init", "test_dev_tunnel", "test_tree_gate",
                 "test_transparency_tools", "test_govulncheck_gate", "test_window_traffic", "test_ci_installs",
-                "test_caddy_vex_premise"],
+                "test_caddy_vex_premise", "test_helm_chart"],
     # The standalone packages. 2026-09-17: none of these was named here, and
     # `check_local_gate_covers_ci` did not notice because it compared this list against
     # `polaris-coverage.sh` instead of against the workflow that gates the push. Nine
@@ -510,6 +527,8 @@ UNSHARDED_SUITES = {
                                 "test_cli", "test_conformance_capture", "test_status", "test_mdoc",
                                 "test_mdoc_status", "test_annex_c", "test_age_page"],
     "lab/strategy/007": ["test_gate"],
+    "lab/strategy/030": ["test_030"],
+    "lab/federation/two-authorities": ["test_two_authorities"],
     "lab/interop/eudi-dev/capture": ["test_capture"],
     "lab/interop/eudi-dev": ["test_walk"],
     "lab/interop/negative-vectors": ["test_vectors"],
@@ -557,6 +576,8 @@ UNSHARDED_RUNNERS = {
     "sdk/python":               ("preflight", None),
     "packages/polaris-oid4vp":  ("preflight", None),
     "lab/strategy/007":         ("unittest", None),
+    "lab/strategy/030":         ("unittest", None),
+    "lab/federation/two-authorities": ("unittest", None),
     "lab/interop/eudi-dev/capture": ("unittest", None),
     "lab/interop/eudi-dev":     ("unittest", None),
     "lab/interop/negative-vectors": ("unittest", None),
