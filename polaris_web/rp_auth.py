@@ -15,8 +15,8 @@ scope is 'verify' (the only scope the RelyingParty schema permits), so this
 path never becomes a login RECORD (the vocation): with the P8.4 'authenticate'
 scope a relying party may use the auth broker, but the ID token carries no PII
 beyond the context's disclosure and nothing records who logged in where. No token is
-stored server-side and no per-verification record is kept: bounding is rate
-limit + aggregate metrics, never a who-verified-whom log.
+stored server-side and no who-verified-whom record is kept: bounding is rate
+limit + aggregate metrics.
 
 Pure functions only (no Flask, no DB): the route does the DB lookup and the
 constant-time secret check; this module signs, validates, and parses.

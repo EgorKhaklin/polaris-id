@@ -24,7 +24,7 @@ sitting behind the first. Forbidden fields are refused BY NAME, as everywhere el
 tree, because a vocabulary that happens not to include a field stops excluding it the day
 somebody adds one.
 
-The strength and combination rules implement the published NIST SP 800-63A evidence table. They
+The strength and combination rules implement those of NIST SP 800-63A, revision 3. They
 are a reading of a public standard rather than an authority's policy: an authority may require
 more, never less, and the full control-by-control mapping is P6.2. Where 800-63A speaks of
 "identity evidence", this module records only its classification.

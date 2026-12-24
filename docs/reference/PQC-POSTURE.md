@@ -26,10 +26,10 @@ certificate signatures, or for the OPERATOR-AUTH that gates the console. This
 document separates those layers without softening either side.
 
 The reference standards are NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), and FIPS
-205 (SLH-DSA), all final as of 2024-08-13, and the NIST IR 8547 transition draft
-(deprecate classical public-key after 2030, disallow after 2035). CNSA 2.0 is NSA
-policy for National Security Systems and is reference context only; Polaris is a
-civilian, pre-pilot system.
+205 (SLH-DSA), all final as of 2024-08-13, and NIST IR 8547, final since October
+2026 (deprecate quantum-vulnerable public-key cryptography after 2030, disallow it
+after 2035). CNSA 2.0 is NSA policy for National Security Systems and is reference
+context only; Polaris is a civilian, pre-pilot system.
 
 ## The algorithms, as the schema holds them
 
@@ -67,12 +67,9 @@ post-quantum or post-quantum-acceptable.
   signature. A hash retains roughly half its bit-length against Grover, so
   SHA3-256 keeps about 128-bit quantum preimage security. No quantum deprecation
   deadline applies.
-- **Anchor and Merkle hashing: SHA3-256 and SHA3-512.** Blockchain-anchor batch
-  attestation hashes the Merkle tree with SHA3-256 or SHA3-512 (`anchoring.py`).
-  The `BLAKE3-256` label is accepted at the API but currently maps to SHA3-256 as
-  a fallback, because no BLAKE3 dependency is installed; it is honest to call the
-  implemented anchor hash SHA3, not BLAKE3. Both are post-quantum acceptable
-  hashes.
+- **Anchor and Merkle hashing: SHA3-256.** Blockchain-anchor batch attestation
+  hashes the Merkle tree with SHA3-256. The module (`anchoring.py`) also supports
+  SHA3-512 and refuses any other name. Both are post-quantum acceptable hashes.
 - **Zero-knowledge inclusion proof: Plonky2 over Goldilocks with Poseidon.** The
   proof system is a PLONK protocol with a FRI-based polynomial commitment, which
   is hash-based and transparent (no trusted setup). Its soundness reduces to
@@ -194,7 +191,7 @@ Status maps to the NIST IR 8547 timeline (deprecate classical public-key after
 | Falcon-padded-1024 (FN-DSA family, experimental signer) | signing | EXPERIMENTAL_SIGNER | 1.0.0-rc.71: round-3 Falcon-1024 with fixed-length signatures, the scheme FN-DSA (FIPS 206, in development) is derived from: 1,280-byte signatures, 2.6 times smaller than ML-DSA-65's. Verified by the detached verifier and both SDKs (liboqs here, @noble/post-quantum in TypeScript, bound by conformance vectors both agreed on); Falcon-512 is refused below the floor. Signed only where POLARIS_EXPERIMENTAL_SIGNERS names it, never under POLARIS_ENV=production, and two-witnessed like ML-DSA (liboqs, then @noble/post-quantum under Node; a missing witness refuses). It stays experimental while FIPS 206 is in development. Lab record 015's native timing test found no dependence of signing time on the secret key on Apple M3 and Linux x86_64 at a 100 ns control, and the message signal its Python-level step had measured did not reproduce natively (step 4); that is a first-order test on two platforms, not a constant-time proof. |
 | SLH-DSA-128s / SLH-DSA-256s (algorithm registry rows) | signing | REGISTERED_NOT_WIRED | FIPS 205 hash-based parameter sets are rows in `CryptographicAlgorithm`, so a rotation away from lattices is a row update (C7). No SLH-DSA signer is wired: `pqc_signing.py` signs ML-DSA-65 or ML-DSA-87 (v9.329), so the seed token filed under SLH-DSA-128s cannot be re-signed (every seed signature row is a placeholder; real signatures appear at issuance). Wiring one is not yet scheduled; it would sit behind the same custody interface as ML-DSA-65. |
 | SHA3-256 (token binding digest) | hashing | PQ_SECURE | FIPS 202; ~128-bit quantum preimage resistance. No deadline. |
-| SHA3-256/512 (blockchain anchor Merkle) | hashing | PQ_SECURE | Server-computed Merkle hashing; the BLAKE3-256 label falls back to SHA3-256. Grover quadratic only. No migration. |
+| SHA3-256/512 (blockchain anchor Merkle) | hashing | PQ_SECURE | Server-computed Merkle hashing. A batch uses SHA3-256; a hash name other than SHA3-256 or SHA3-512 is refused. Grover quadratic only. No migration. |
 | Plonky2 + Poseidon (ZK proof) | zk | PQ_SECURE | Plausibly PQ: PLONK with a FRI (hash-based) commitment; soundness reduces to hash collision-resistance, no number-theoretic assumption. NOT NIST-certified; the claim is the reduction, not a certification. |
 | scrypt (operator password) | password | PQ_SECURE | Memory-hard KDF; unaffected in practice. No deadline. |
 | secrets.token_* (session/CSRF/nonce RNG) | session | PQ_SECURE | CSPRNG, 256/64-bit entropy. Symmetric; acceptable. |

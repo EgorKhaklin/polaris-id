@@ -103,9 +103,10 @@ named policy it rests on.
 [`wallet-canary.yml`](../../.github/workflows/wallet-canary.yml) runs the walk of every implementation in the Measured table but Axle and the swiyu Sandbox Wallet (for the Yivi app, the walk of irmago, the library under it),
 at the versions it pins (for some also at their newest release), against the newest
 `polaris-oid4vp` on PyPI, with the OpenID Foundation conformance suite.
-Each job installs the package from PyPI, presents, then runs that walk's controls. Its latest
-scheduled run, [48111449610](https://github.com/EgorKhaklin/polaris-id/actions/runs/48111449610)
-on 2026-12-08, passed 22 of 22 jobs.
+Each job installs the package from PyPI, presents, then runs that walk's controls. Its
+scheduled run of 2026-12-08,
+[48111449610](https://github.com/EgorKhaklin/polaris-id/actions/runs/48111449610), passed 22 of
+22 jobs.
 
 ## Reported upstream
 

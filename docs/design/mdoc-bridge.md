@@ -71,10 +71,10 @@ bridge buys.
 
 ## Read-only, and derived
 
-No new trust semantics, no new mutation path, no record of who asked. The route is
-possession-authenticated exactly like a status assertion, so a holder renders their own
-credential without being a registered relying party, and the response is `no-store` because the
-document names one credential's facts.
+No new trust semantics and no new mutation path; a served request leaves no row in the
+database. The route is possession-authenticated exactly like a status assertion, so a holder
+renders their own credential without being a registered relying party, and the response is
+`no-store` because the document names one credential's facts.
 
 ## Two implementation notes for whoever reads the bytes
 

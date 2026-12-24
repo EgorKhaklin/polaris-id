@@ -164,6 +164,8 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp: `status.decide` refuses a `max_age_seconds` that is not None or a whole number of seconds above 0 as `misconfigured`, and `make_resolver` raises `ValueError` for one; NaN and infinity bounded nothing, so a list stating neither `ttl` nor `exp` read as `fresh` at any age.
 - README.md, ROADMAP.md, docs/RELEASING.md, docs/OPERATING-CONTRACT.md, the scoreboard, the package README and site/llms.txt said OID4VCgo's CI runs `polaris-oid4vp` on each of its releases; its CI runs it on a schedule and on its merge requests, and the text now says daily. OID4VCgo's links point at its home, gitlab.com/idfoundry/oid4vcgo, and its CI jobs there.
 - README.md, ROADMAP.md, docs/RELEASING.md, the scoreboard, the package README and site/llms.txt said OID4VCgo's CI has run `polaris-oid4vp` daily since 2026-10-11; they now say since 2026-10-11, now every day, the sentence its run history supports.
+- docs/reference/WIRE-SPEC.md (3.13) and docs/reference/API.md give the formula of the ID token's `sub`: `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`, stable for one credential at one relying party and a different value at another.
+- docs/operator/OPERATIONS.md's trigger check reads `pg_trigger` and shows whether each trigger is on; docs/operator/SECRETS.md reads Caddy's logs from the container's output; docs/reference/API.md says which routes need a session and which are versioned; docs/reference/PQC-POSTURE.md names NIST IR 8547 as final; docs/reference/NIST-800-63-MAPPING.md reads the IAL3 session against SP 800-63A-4.
 
 ### Added
 

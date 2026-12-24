@@ -205,11 +205,11 @@ log with:
 ```bash
 openssl s_client -connect "$POLARIS_DOMAIN:443" -servername "$POLARIS_DOMAIN" </dev/null 2>/dev/null \
     | openssl x509 -noout -enddate
-docker compose -f polaris_web/docker-compose.prod.yml exec caddy \
-    grep -i -E 'certificate|acme' /var/log/caddy/caddy.log
+docker compose -f polaris_web/docker-compose.prod.yml logs caddy \
+    | grep -i -E 'certificate|acme'
 ```
 
-`caddy validate --config /etc/caddy/Caddyfile` (run the same way through
+`caddy validate --config /etc/caddy/Caddyfile` (run through
 `exec caddy`) checks the config syntax only; it says nothing about renewal.
 If renewal fails, confirm outbound 80/443 and that the DNS record still
 points at this host.
@@ -375,8 +375,9 @@ the only response.
 
 ### 6.2 Logs
 
-- Caddy writes a JSON access log to `/var/log/caddy/access.log` (request
-  metadata; no bodies) and its own log to `/var/log/caddy/caddy.log`.
+- Caddy writes its access log (request metadata with the client address, no
+  bodies) and its own log as JSON to the container's output; read both with
+  `docker compose -f polaris_web/docker-compose.prod.yml logs caddy`.
 - The app emits structured log lines through `observability.structured_log`;
   request bodies and secrets are not fields of those events.
 - Postgres: if statement logging is on, keep `log_statement = 'mod'` rather

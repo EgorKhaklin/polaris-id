@@ -64,7 +64,7 @@ guide describes how a wallet-held credential can serve as identity evidence.
 | The assurance level is derived from the evidence, never entered | MET | `check:enrollment_proofing` |
 | A claimed level above what the evidence supports is refused | MET | `drill:scripts/polaris-enrollment-proofing-drill.py` |
 | IAL2 evidence combinations | MET | `drill:scripts/polaris-enrollment-proofing-drill.py` |
-| IAL3 requires in-person or supervised-remote and a live biometric | MET | `schema:ial3_needs_session_and_biometric` |
+| IAL3 requires in-person or supervised-remote and a live biometric | PARTIAL | The level needs an in-person or supervised-remote session and a live biometric (`schema:ial3_needs_session_and_biometric`). SP 800-63A-4 accepts a remote agent only through a kiosk or device the authority controls, and the record does not say whose device was used. |
 | A biometric that failed liveness does not raise the level | MET | `check:enrollment_proofing` |
 | The proofing record is append-only | MET | `schema:trg_enrollment_proofing_append_only` |
 | Minimisation: the record cannot reconstruct the applicant's documents | MET | `check:enrollment_proofing` |

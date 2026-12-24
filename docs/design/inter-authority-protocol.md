@@ -141,9 +141,9 @@ the authority issued that are now revoked, plus a commitment over them.
   genuine feed only grows and its `as_of` only advances. `check_revocation_progression`
   compares two feeds from one issuer and flags a **rollback**: a newer feed that drops a
   previously-published revocation, or moves `as_of` backward, is equivocation.
-- **Privacy.** The feed is a CRL of revoked leaves, not the active population: a leaf is
-  `SHA3-256(token_value)`, derivable only by a holder of the credential, and the feed
-  carries no `token_value` and no personal data.
+- **Privacy.** The feed is a CRL of revoked leaves, not the active population: a leaf,
+  `SHA3-256(token_value)`, is computed from the credential's `token_value`, which the feed
+  does not carry. The feed carries no personal data.
 
 ## How this is tested
 

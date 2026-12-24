@@ -212,10 +212,10 @@ verification.
 **Controls:**
 - Append-only `VerificationEvent` (constraint C1) records the event
   immutably
-- For `FULL` disclosure events, the holder is logged by name; for
-  `SELECTIVE`, by attribute set; for `ZERO_KNOWLEDGE`, the system
-  records the verification but cannot identify the holder (this is
-  intentional: privacy by design)
+- A `FULL` event carries the credential's id, through which the
+  authority can find the holder; a `SELECTIVE` event carries it or
+  not; a `ZERO_KNOWLEDGE` event carries none, so the row does not
+  identify the holder (this is intentional: privacy by design)
 
 **Residual risk:** ZK events ARE inherently repudiable for the
 holder. This is the privacy/repudiability tradeoff that
