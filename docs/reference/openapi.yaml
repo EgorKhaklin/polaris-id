@@ -1375,7 +1375,10 @@ components:
       type: object
       required: [id_token, token_type, expires_in]
       properties:
-        id_token: { type: string, description: A polaris-id-token/1 signed by the issuing agency. }
+        id_token: { type: object, description: A polaris-id-token/1 signed by the issuing agency. }
+        previous_id_token:
+          type: object
+          description: During the overlap of a renewed subject only. The same ID token with the subject being replaced.
         token_type: { type: string, const: polaris-id-token }
         expires_in: { type: integer }
     SignDocumentRequest:

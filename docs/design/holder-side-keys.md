@@ -107,11 +107,12 @@ ledger should be keyed by (its scope, epoch) and should not outlive the epoch.
 
 ## The pairwise handle (P9.4)
 
-The login token's subject and the presentation handle are derived under the relying party's
-own scope: `SHA3-256("polaris-pairwise/1|" || value || "|" || scope)`. Stable where an account needs
-it, unrecognisable at the next verifier. A handle with no scope is refused rather than
+A verifier derives the presentation handle by itself, under its own scope:
+`SHA3-256("polaris-pairwise/1|" || value || "|" || scope)`. Stable where an account needs
+it, unrecognizable at the next verifier. A handle with no scope is refused rather than
 derived from the holder key alone, which would be a global identifier wearing the word
-pairwise.
+pairwise. The login token's subject is another value, made by the issuer under a key of the one
+relying party ([auth-broker.md](auth-broker.md)).
 
 In a presentation the `value` comes from what the verifier checked: the holder key when the
 holder proof is `proved` (the issuer's binding of that key is authentic and about the credential

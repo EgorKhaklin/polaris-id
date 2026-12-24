@@ -7,12 +7,13 @@ holds and which invariant guards it. **Job:** every table in the schema
 and its migrations, grouped, with the constraint that makes each
 guarantee true.
 
-The Polaris schema is **61 tables** in `01_schema.sql` (v9.443; the 46th, CredentialCopy, 2026-09-28; the 47th
+The Polaris schema is **62 tables** in `01_schema.sql` (v9.443; the 46th, CredentialCopy, 2026-09-28; the 47th
 and 48th, PopulationCount and PopulationCountDelta, 2026-10-01; the 49th to 51st, EnrollmentCurrent,
 EnrollmentCount and EnrollmentCountDelta, 2026-10-02; the 52nd to 57th, the activity rollups,
 2026-10-02; the 58th, ChainAnchor, 2026-10-04; the 59th, BackupEvent, 2026-10-07; the 60th,
-RestoreRecord, 2026-10-07; the 61st, HolderRegistrationCode, 2026-12-24), organized
-into six functional groups; the list below names the main tables of each. A migrated deployment holds **68 tables**: those,
+RestoreRecord, 2026-10-07; the 61st and 62nd, HolderRegistrationCode and
+RelyingPartySubjectKey, 2026-12-24), organized into six functional groups; the list below names the
+main tables of each. A migrated deployment holds **69 tables**: those,
 the `schema_version` migration registry that `00_migrations_table.sql`
 creates, the three tables the migrations under `polaris_sql/migrations/`
 add to a running database (`OperatorWebauthnCredential`, `OperatorSession`,
@@ -787,6 +788,23 @@ destroyed the baseline, who set it, when, and the stated reason, while this page
 and `SECURITY-CONTROLS.md` both said any loosening was auditable. Set with
 `polaris-id discretion-set`, read with `discretion-show --history`; migration
 `2026-09-12-001-discretion-policy-history`.
+
+### `RelyingPartySubjectKey`
+
+Migration `2026-12-24-015`. The key each relying party's login subjects are made with
+([auth-broker.md](../design/auth-broker.md)): `rp_id`, `version`, `key` (32 random bytes the
+database makes itself) and `ends_at`, empty on the current one (`uq_rp_subject_key_current`).
+`trg_relying_party_subject_key` writes version 1 with the relying party's own row, so every way of
+registering one gives it a key. A relying party that was there before the table has an empty key,
+allowed in version 1 alone (`chk_rp_subject_key_present`): its subject is the unkeyed
+`polaris-pairwise/1` one until its owner renews it.
+
+`uc_renew_login_subject`, the owner's (`polaris-id rp-subject-renew`), adds the next version and dates
+the end of the one before it, 0 to 366 days on; `trg_login_subject_renewed` refuses a renewal without a
+20-character justification and records it in `RelyingPartyEvent` as `SECRET_ROTATED` on
+`login_subject_key`, by its versions and that date. The application role holds no right on the table.
+It runs `uc_login_subjects`, which answers with the finished subjects of one credential at one relying
+party. The planner keeps no sample of the keys.
 
 ### `RelyingPartyEvent`
 

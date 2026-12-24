@@ -13968,7 +13968,8 @@ def test_auth_broker_check_discriminates(tmp_path):
         "def api_v1_auth_authorize():\n"
         "    rp_auth.SCOPE_AUTHENTICATE; row = _possession_authenticated(token_value, presented)\n"
         "    _check_and_record_duress(row['token_id'], c, a, code); _login_proof_holds(1, 2, 3)\n"
-        "    code = {'sub': _pairwise_subject(token_value, rp['client_id'])}\n"
+        "    subjects = _login_subjects(token_value, rp['client_id'])\n"
+        "    code = {'sub': subjects[0]}\n"
         "@app.route('/api/v1/auth/token', methods=['POST'])\n"
         "def api_v1_auth_token():\n"
         "    _pkce_challenge(verifier); query('INSERT INTO AuthCodeConsumed (code_hash) VALUES (%s)')\n"
@@ -14026,10 +14027,10 @@ def test_auth_broker_check_discriminates(tmp_path):
     # v9.353 (P9.4): the subject must be derived PER RELYING PARTY. The raw token value is
     # the obvious break; the subtler one is a global hash, which looks like a hash and is
     # still one identifier handed to everybody.
-    write({'polaris_web/app.py': APP.replace("_pairwise_subject(token_value, rp['client_id'])", "token_value")})
+    write({'polaris_web/app.py': APP.replace("'sub': subjects[0]", "'sub': token_value")})
     assert checks.check_auth_broker(tmp_path)[0].level == "FAIL", "must FAIL if the subject is the raw token value"
-    write({'polaris_web/app.py': APP.replace("_pairwise_subject(token_value, rp['client_id'])",
-                                             "hashlib.sha3_256(token_value.encode()).hexdigest()")})
+    write({'polaris_web/app.py': APP.replace("_login_subjects(token_value, rp['client_id'])",
+                                             "[hashlib.sha3_256(token_value.encode()).hexdigest()]")})
     assert checks.check_auth_broker(tmp_path)[0].level == "FAIL", \
         "must FAIL if the subject is a GLOBAL hash: the same value at every relying party"
     write({'polaris_web/app.py': APP.replace("def api_v1_auth_authorize():\n", "def api_v1_auth_authorize():\n    query('INSERT INTO LoginLog (sub, rp) VALUES (1, 2)')\n")})
@@ -16245,9 +16246,34 @@ def test_pairwise_presentation_check_discriminates(tmp_path):
         '    if zk: v["correlation"] = "bounded"\n'
         '    else: v["correlation"] = "exposed"\n'
         "    return v\n")
+    APP = ("def _pairwise_subject(token_value, client_id):\n    return ''\n"
+           "def _login_subjects(token_value, client_id):\n"
+           "    rows = query('SELECT subject FROM uc_login_subjects(%s, %s)', (client_id, token_value))\n"
+           "    return [r['subject'] or _pairwise_subject(token_value, client_id) for r in rows]\n"
+           "def authorize():\n"
+           "    subjects = _login_subjects(token_value, rp['client_id'])\n"
+           "    code = {'sub': subjects[0]}\n")
+    UNSAMPLED = "ALTER TABLE RelyingPartySubjectKey ALTER COLUMN key SET STATISTICS 0;\n"
+    ROUTINE = ("CREATE OR REPLACE FUNCTION uc_login_subjects(p_client_id TEXT, p_token_value TEXT)\n"
+               "LANGUAGE plpgsql STABLE\nSECURITY DEFINER\nSET debug_print_parse = off\n"
+               "SET debug_print_rewritten = off\nSET debug_print_plan = off\nAS $$\nBEGIN\n"
+               "    subject := encode(polaris_hmac_sha256(v_key.key, convert_to(\n"
+               "        'polaris-login-subject/2|' || p_token_value || '|' || p_client_id, 'UTF8')), 'hex');\nEND$$;\n")
+    REVOKES = ("REVOKE ALL ON RelyingPartySubjectKey FROM PUBLIC, polaris_app;\n"
+               "REVOKE ALL ON FUNCTION uc_renew_login_subject(TEXT, INTEGER) FROM PUBLIC, polaris_app;\n"
+               "REVOKE ALL ON FUNCTION uc_login_subjects(TEXT, TEXT) FROM PUBLIC;\n"
+               "GRANT EXECUTE ON FUNCTION uc_login_subjects(TEXT, TEXT) TO polaris_app;\n")
+    MIGRATION = checks._REGISTRATION_MIGRATION
     good = {
-        'polaris_web/app.py': ("def _pairwise_subject(token_value, client_id):\n    return ''\n"
-                               "code = {'sub': _pairwise_subject(token_value, rp['client_id'])}\n"),
+        'polaris_web/app.py': APP,
+        'polaris_sql/01_schema.sql': ("CREATE TABLE RelyingPartySubjectKey (\n    rp_id INTEGER NOT NULL,\n"
+                                      "    key BYTEA DEFAULT sha256(uuid_send(gen_random_uuid()))\n);\n" + UNSAMPLED),
+        'polaris_sql/05_procedures.sql': ROUTINE,
+        'polaris_sql/06_triggers.sql': ("CREATE TRIGGER trg_relying_party_subject_key\n    AFTER INSERT ON RelyingParty\n"
+                                        "    FOR EACH ROW EXECUTE FUNCTION give_relying_party_a_subject_key();\n"),
+        'polaris_sql/09_grants.sql': REVOKES,
+        MIGRATION: UNSAMPLED + ROUTINE + REVOKES,
+        'polaris_cli/polaris.py': "COMMANDS = {\n    'rp-subject-renew': cmd_rp_subject_renew,\n}\n",
         'packages/polaris-verify/polaris_verify_cli/verifier.py': good_verify,
         'sdk/python/polaris_verify/__init__.py': "def pairwise_handle(k, s):\n    return None\n",
         'sdk/typescript/src/index.ts': "export function pairwiseHandle(k, s) { return null; }\n",
@@ -16264,17 +16290,39 @@ def test_pairwise_presentation_check_discriminates(tmp_path):
     write()
     assert checks.check_pairwise_presentation(tmp_path)[0].level == "OK", "the well-formed tree must PASS"
 
-    # The global subject returns: one identifier handed to every relying party.
-    write({'polaris_web/app.py': ("def _pairwise_subject(token_value, client_id):\n    return ''\n"
-                                  "code = {'sub': hashlib.sha3_256(token_value.encode()).hexdigest()}\n")})
-    assert checks.check_pairwise_presentation(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the login subject is derived from the token value alone"
+    def refuses(rel, old, new, why):
+        assert old in good[rel], old
+        write({rel: good[rel].replace(old, new)})
+        assert checks.check_pairwise_presentation(tmp_path)[0].level == "FAIL", "must FAIL when " + why
 
-    # The subject stops being scoped to the relying party.
-    write({'polaris_web/app.py': ("def _pairwise_subject(token_value, client_id):\n    return ''\n"
-                                  "code = {'sub': _pairwise_subject(token_value, 'polaris')}\n")})
-    assert checks.check_pairwise_presentation(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the subject is not scoped to the relying party's client_id"
+    web, grants, routines = 'polaris_web/app.py', 'polaris_sql/09_grants.sql', 'polaris_sql/05_procedures.sql'
+    refuses(web, "subjects[0]", "hashlib.sha3_256(token_value.encode()).hexdigest()",
+            "the login subject is derived from the token value alone")
+    refuses(web, "_login_subjects(token_value, rp['client_id'])", "_login_subjects(token_value, 'polaris')",
+            "the subject is not asked for at the relying party's own client_id")
+    refuses(web, "r['subject'] or _pairwise_subject(", "_pairwise_subject(",
+            "every relying party gets the subject anyone who saw the credential can compute")
+    refuses(web, "    code = {", "    x = _pairwise_subject(token_value, 'rp')\n    code = {",
+            "the unkeyed subject has a second caller")
+    refuses(web, "    code = {", "    query('SELECT key FROM RelyingPartySubjectKey')\n    code = {",
+            "the application reads a key")
+    refuses('polaris_sql/01_schema.sql', " DEFAULT sha256(uuid_send(gen_random_uuid()))", "",
+            "the key is left to whoever writes the row")
+    refuses('polaris_sql/06_triggers.sql', "trg_relying_party_subject_key", "trg_something_else",
+            "a relying party can be registered without a key")
+    for rel in (grants, MIGRATION):
+        for line in REVOKES.splitlines()[:3]:
+            refuses(rel, line, "", "%s leaves out `%s`" % (rel, line))
+    refuses(grants, "GRANT EXECUTE", "GRANT SELECT ON RelyingPartySubjectKey TO polaris_app;\nGRANT EXECUTE",
+            "a later line grants the keys back")
+    for rel in ('polaris_sql/01_schema.sql', MIGRATION):
+        refuses(rel, UNSAMPLED, "", "the planner samples the keys")
+    for rel in (routines, MIGRATION):
+        refuses(rel, "SECURITY DEFINER\n", "", "the routine cannot read the key for the application")
+        refuses(rel, "SET debug_print_plan = off\n", "", "a session can have the routine's plans printed")
+        refuses(rel, "v_key.key, ", "'polaris', ", "the subject is not made with the relying party's key")
+        refuses(rel, "|| p_client_id", "|| 'polaris'", "the subject does not name the relying party")
+    refuses('polaris_cli/polaris.py', "rp-subject-renew", "rp-something", "the owner cannot renew a key")
 
     # THE SPECIFICATION LOSES THE DELIMITERS, which is what happened on 2026-09-18 in four
     # places at once: two design records, the roadmap row and this check's own docstring. The

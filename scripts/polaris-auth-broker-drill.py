@@ -90,7 +90,7 @@ def main():
         ("the ID token is authentic (two witnesses)", v["token_authentic"], True),
         ("it was issued to THIS relying party and carries ITS nonce", (v["audience_matches"], v["nonce_matches"]), (True, True)),
         ("it is fresh and the issuer is trusted", (v["fresh"], v["issuer_trusted"]), (True, True)),
-        ("the subject is a credential hash, never a token or a person",
+        ("the subject is an opaque value, never a token or a person",
          (len(v["sub"]) == 64 and all(c in "0123456789abcdef" for c in v["sub"]), "TKN-HOLDER-1" not in json.dumps(tok)), (True, True)),
         ("a token for ANOTHER relying party is refused (audience)", V.verify_id_token(tok, audience="rp_other_client_000000001")["audience_matches"], False),
         ("a token with another login's nonce is refused (nonce)", V.verify_id_token(tok, nonce="nonce-other")["nonce_matches"], False),
@@ -109,7 +109,7 @@ def main():
         print("  %-72s %-10s %-10s %s" % (label, str(got), str(expected), "OK" if ok else "WRONG"))
     if ok_all:
         print("\nOK: a relying party verifies an ID token offline under real ML-DSA-65 -- signature, audience, nonce, "
-              "freshness, issuer trust -- with a subject that is a credential hash and never a token; wrong audience, "
+              "freshness, issuer trust -- with a subject that is an opaque value and never a token; wrong audience, "
               "wrong nonce, expiry, tampering, an untrusted issuer and hostile input are all refused.")
         return 0
     print("\nFAIL: an ID-token verdict was wrong.", file=sys.stderr)

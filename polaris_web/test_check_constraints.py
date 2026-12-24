@@ -2489,6 +2489,41 @@ class TestC1PrivilegeBoundary(unittest.TestCase):
                                             "status", "token_id"], "the dates and nothing else")
         owner.rollback()
 
+    def test_the_app_role_reads_changes_and_renews_no_login_subject_key(self):
+        """The keys of the login subjects are the owner's. The application asks uc_login_subjects for
+        the finished value (the control), so what it can hand out is a subject and never the means
+        to compute the next one."""
+        cid = "rp_subject_key_probe_0001"
+        owner = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
+        self.addCleanup(owner.close)
+        with owner.cursor() as cur:
+            cur.execute("SELECT set_config('polaris.justification', 'a relying party for this test alone', true)")
+            cur.execute("INSERT INTO RelyingParty (client_id, client_secret_hash, org_name) "
+                        "VALUES (%s, repeat('a', 64), 'Subject Key Probe') RETURNING rp_id", (cid,))
+            rp = cur.fetchone()["rp_id"]
+            cur.execute("SET LOCAL ROLE polaris_app")
+            cur.execute("SELECT version, subject FROM uc_login_subjects(%s, 'TKN-PROBE')", (cid,))
+            row = cur.fetchone()
+            self.assertEqual(row["version"], 1)
+            self.assertRegex(row["subject"], r"\A[0-9a-f]{64}\Z")
+            cur.execute("SAVEPOINT s")
+            for label, sql, params in (
+                    ("read one", "SELECT key FROM RelyingPartySubjectKey WHERE rp_id = %s", (rp,)),
+                    ("read when one ends", "SELECT ends_at FROM RelyingPartySubjectKey WHERE rp_id = %s", (rp,)),
+                    ("change one", "UPDATE RelyingPartySubjectKey SET key = %s WHERE rp_id = %s", (b"\x07" * 32, rp)),
+                    ("empty one", "UPDATE RelyingPartySubjectKey SET key = NULL WHERE rp_id = %s", (rp,)),
+                    ("write one", "INSERT INTO RelyingPartySubjectKey (rp_id, version, key) VALUES (%s, 2, %s)",
+                     (rp, b"\x07" * 32)),
+                    ("delete one", "DELETE FROM RelyingPartySubjectKey WHERE rp_id = %s", (rp,)),
+                    ("empty the table", "TRUNCATE RelyingPartySubjectKey", ()),
+                    ("renew one", "SELECT uc_renew_login_subject(%s, 0)", (cid,)),
+                    ("run the database's own HMAC", "SELECT polaris_hmac_sha256('a'::bytea, 'b'::bytea)", ())):
+                with self.subTest(label):
+                    with self.assertRaises(pg_errors.InsufficientPrivilege):
+                        cur.execute(sql, params)
+                cur.execute("ROLLBACK TO SAVEPOINT s")
+        owner.rollback()
+
     def test_a_printed_plan_shows_the_application_no_code_key(self):
         """A session may have the server print the plans it makes, a constant in them by its value,
         and that reaches into a routine that runs with the owner's rights. uc_register_holder turns
@@ -4638,6 +4673,25 @@ class TestTheDatabaseClockIsUtc(unittest.TestCase):
                 self._on_utc(utc, row["spent_at"], "spent_at", zone)
                 self._on_utc(utc, row["effective_at"], "effective_at", zone)
 
+    def test_a_renewed_login_subjects_overlap_is_judged_on_the_utc_clock(self):
+        """The days a renewal promises, from a session in every zone: the date it sets, and whether
+        the old subject is answered an hour before that date and an hour after it."""
+        cid = "rp_subject_clock_probe_01"
+        for zone in self.ZONES:
+            with self.subTest(zone=zone), self._owner() as cur:
+                cur.execute("SELECT set_config('polaris.justification', 'a relying party for this test alone', true)")
+                cur.execute("INSERT INTO RelyingParty (client_id, client_secret_hash, org_name) "
+                            "VALUES (%s, repeat('a', 64), 'Subject Clock Probe')", (cid,))
+                utc = self._zone(cur, zone)
+                cur.execute("SELECT previous_until FROM uc_renew_login_subject(%s, 1)", (cid,))
+                self._on_utc(utc, cur.fetchone()["previous_until"] - timedelta(days=1), "previous_until", zone)
+                for hours, versions in ((1, [2, 1]), (-1, [2])):
+                    cur.execute("UPDATE RelyingPartySubjectKey SET ends_at = (now() AT TIME ZONE 'UTC') "
+                                "+ make_interval(hours => %s) WHERE version = 1 AND rp_id = "
+                                "(SELECT rp_id FROM RelyingParty WHERE client_id = %s)", (hours, cid))
+                    cur.execute("SELECT version FROM uc_login_subjects(%s, 'TKN-PROBE')", (cid,))
+                    self.assertEqual([r["version"] for r in cur.fetchall()], versions)
+
     def test_a_recovery_cool_down_is_judged_on_the_utc_clock(self):
         """The schema owner records a recovery as uc9_initiate_recovery would have 47 hours ago, so
         its cool-down ends an hour from now in UTC, with all three out-of-band channels. As
@@ -5697,6 +5751,7 @@ class TestRelyingPartyDecisionsAreRecorded(_CheckBase):
         erase the record, so RelyingPartyEvent deliberately has neither."""
         self._reason(); self._actor()
         rp_id = self._register()
+        self.cur.execute("DELETE FROM RelyingPartySubjectKey WHERE rp_id = %s", (rp_id,))
         self.cur.execute("DELETE FROM RelyingParty WHERE rp_id = %s", (rp_id,))
         self.assertEqual(len(self._events(rp_id)), 1,
                          "the record went with the party it was about")
@@ -6579,7 +6634,200 @@ UNIQUE_RULE_FIXTURES = {
         "VALUES (1, TIMESTAMP '2026-01-01', TIMESTAMP '2026-01-31', TIMESTAMP '2026-01-02') RETURNING code_id) "
         "INSERT INTO HolderKeyEvent (token_id, public_key_hex, event, code_id) "
         "SELECT 1, repeat('a1', 40), 'bound', code_id FROM c", {}),
+    # 2026-12-24: one current login-subject key per relying party. The copy takes the next version, so
+    # the primary key (the relying party and the version) is not what refuses it.
+    'uq_rp_subject_key_current': (
+        "INSERT INTO RelyingParty (client_id, client_secret_hash, org_name) "
+        "VALUES ('rp_uniqueness_probe_0002', repeat('7', 64), 'Uniqueness Probe')",
+        {'rp_id': '"rp_id"', 'version': '"version" + 1'}),
 }
+
+
+class TestLoginSubjectKeys(_CheckBase):
+    """The keys the login subjects are made with, as the schema holds them for every writer: each
+    relying party has one from its registration on, a renewal adds the next and ends the one before,
+    and both are the database's own acts."""
+
+    WHY = 'the relying party asked for its next subjects'
+    MIGRATION = "2026-12-24-015-login-step-up-by-the-holders-key"
+
+    def setUp(self):
+        super().setUp()
+        self.cur = self.conn.cursor()
+        self.addCleanup(self.cur.close)
+        self._because(self.WHY)
+
+    def _because(self, why):
+        self.cur.execute("SELECT set_config('polaris.justification', %s, true)", (why,))
+
+    def _party(self, cid="rp_subject_probe_00001"):
+        self.cur.execute("INSERT INTO RelyingParty (client_id, client_secret_hash, org_name) "
+                         "VALUES (%s, repeat('a', 64), 'Subject Probe') RETURNING rp_id", (cid,))
+        return cid, self.cur.fetchone()["rp_id"]
+
+    def _keys(self, rp):
+        self.cur.execute("SELECT version, key, ends_at FROM RelyingPartySubjectKey WHERE rp_id = %s ORDER BY version", (rp,))
+        return [(r["version"], None if r["key"] is None else bytes(r["key"]), r["ends_at"]) for r in self.cur.fetchall()]
+
+    def _subjects(self, cid, value="TKN-PROBE"):
+        self.cur.execute("SELECT version, subject FROM uc_login_subjects(%s, %s)", (cid, value))
+        return [(r["version"], r["subject"]) for r in self.cur.fetchall()]
+
+    def _renew(self, cid, days=30):
+        self.cur.execute("SELECT version, previous_until FROM uc_renew_login_subject(%s, %s)", (cid, days))
+        return self.cur.fetchone()
+
+    def _refuses(self, sql, params, message, error=pg_errors.CheckViolation):
+        self.cur.execute("SAVEPOINT s")
+        with self.assertRaisesRegex(error, message):
+            self.cur.execute(sql, params)
+        self.cur.execute("ROLLBACK TO SAVEPOINT s")
+
+    def test_a_relying_partys_row_goes_after_its_keys(self):
+        """No statement takes the keys along unsaid: the row stays while a key names it."""
+        _, rp = self._party()
+        self._refuses("DELETE FROM RelyingParty WHERE rp_id = %s", (rp,), "relyingpartysubjectkey",
+                      pg_errors.ForeignKeyViolation)
+        self.cur.execute("DELETE FROM RelyingPartySubjectKey WHERE rp_id = %s", (rp,))
+        self.cur.execute("DELETE FROM RelyingParty WHERE rp_id = %s", (rp,))
+        self.assertEqual(self.cur.rowcount, 1)
+
+    def test_every_relying_party_has_a_key_of_its_own_from_its_registration(self):
+        (one, first), (two, second) = self._party(), self._party("rp_subject_probe_00002")
+        [(v1, k1, e1)], [(v2, k2, e2)] = self._keys(first), self._keys(second)
+        self.assertEqual((v1, e1, len(k1), v2, e2, len(k2)), (1, None, 32, 1, None, 32))
+        self.assertNotEqual(k1, k2)
+        for cid, key in ((one, k1), (two, k2)):
+            want = hmac.new(key, ("polaris-login-subject/2|TKN-PROBE|" + cid).encode(), hashlib.sha256).hexdigest()
+            self.assertEqual(self._subjects(cid), [(1, want)])
+        self.assertEqual(self._subjects("rp_nobody_has_this_id"), [])
+        self._refuses("SELECT * FROM uc_login_subjects(%s, NULL)", (one,), "needs a credential",
+                      pg_errors.InvalidParameterValue)
+
+    def test_a_key_is_thirty_two_bytes_and_empty_in_the_first_version_alone(self):
+        _cid, rp = self._party()
+        self.cur.execute("UPDATE RelyingPartySubjectKey SET ends_at = now() WHERE rp_id = %s", (rp,))
+        row = "INSERT INTO RelyingPartySubjectKey (rp_id, version, key) VALUES (%s, %s, %s)"
+        for version, key, constraint in ((2, b"\x07" * 31, 'chk_rp_subject_key_length'),
+                                         (2, None, 'chk_rp_subject_key_present'),
+                                         (0, b"\x07" * 32, 'chk_rp_subject_key_version')):
+            self.cur.execute("SAVEPOINT s")
+            with self.subTest(constraint):
+                self._expect_check_violation(row, (rp, version, key), constraint_name=constraint)
+            self.cur.execute("ROLLBACK TO SAVEPOINT s")
+        self.cur.execute(row, (rp, 2, b"\x07" * 32))                                   # control
+        self.cur.execute("UPDATE RelyingPartySubjectKey SET key = NULL WHERE rp_id = %s AND version = 1", (rp,))
+
+    def test_a_renewal_adds_a_key_and_answers_the_one_before_it_for_its_days(self):
+        cid, rp = self._party()
+        [(_v, old, _e)], [(_one, before)] = self._keys(rp), self._subjects(cid)
+        row = self._renew(cid, 30)
+        self.assertEqual(row["version"], 2)
+        [(_, kept, ends), (_, new, current)] = self._keys(rp)
+        self.assertEqual((kept, ends, current), (old, row["previous_until"], None))
+        self.assertNotIn(new, (old, None))
+        [(v2, subject), (v1, previous)] = self._subjects(cid)
+        self.assertEqual((v2, v1, previous), (2, 1, before))
+        self.assertNotEqual(subject, before)
+        self._refuses("SELECT uc_renew_login_subject(%s, 0)", (cid,), "still running")
+        self.cur.execute("UPDATE RelyingPartySubjectKey SET ends_at = (now() AT TIME ZONE 'UTC') - interval '1 second' "
+                         "WHERE rp_id = %s AND version = 1", (rp,))
+        self.assertEqual(self._subjects(cid), [(2, subject)])
+        self.assertEqual(self._renew(cid, 0)["version"], 3)                             # with no overlap: one subject
+        self.assertEqual([v for v, _s in self._subjects(cid)], [3])
+
+    def test_a_renewal_is_refused_outside_its_bounds(self):
+        cid, _rp = self._party()
+        for days in (-1, 367, None):
+            self._refuses("SELECT uc_renew_login_subject(%s, %s)", (cid, days), "0 to 366 days")
+        self._refuses("SELECT uc_renew_login_subject(%s, 30)", ("rp_nobody_has_this_id",), "no relying party",
+                      pg_errors.NoDataFound)
+        self.assertEqual(self._renew(cid, 366)["version"], 2)                           # control: the longest
+
+    def test_a_renewal_says_why_and_is_recorded_without_a_key(self):
+        cid, rp = self._party()
+        for why in ("", "too short a reason"):
+            self._because(why)
+            self._refuses("SELECT uc_renew_login_subject(%s, 30)", (cid,), "justification", pg_errors.InsufficientPrivilege)
+        self._because(self.WHY)
+        self.cur.execute("SELECT set_config('polaris.actor', 'the-owner', true)")
+        until = self._renew(cid, 30)["previous_until"]
+        self.cur.execute("SELECT event_type, old_value, new_value, weakened, actor, justification FROM RelyingPartyEvent "
+                         "WHERE rp_id = %s AND field = 'login_subject_key'", (rp,))
+        [event] = self.cur.fetchall()
+        self.assertEqual(tuple(event.values()), (
+            "SECRET_ROTATED", "version 1, answered until %s" % until.strftime("%Y-%m-%d %H:%M"), "version 2", False,
+            "the-owner", self.WHY))
+        self.cur.execute("SELECT count(*) AS n FROM RelyingPartyEvent e, RelyingPartySubjectKey k WHERE k.rp_id = %s "
+                         "AND strpos(e::text, encode(k.key, 'hex')) > 0", (rp,))
+        self.assertEqual(self.cur.fetchone()["n"], 0, "no key stands in the record")
+
+    def test_the_migration_leaves_a_relying_party_its_subject(self):
+        """A party the migration finds gets an empty key, which stands for the subject it has; one
+        registered after it gets a key; and the migration run again changes neither."""
+        folder = pathlib.Path(__file__).resolve().parents[1] / "polaris_sql" / "migrations"
+        up, down = ((folder / (self.MIGRATION + suffix)).read_text(encoding="utf-8") for suffix in (".up.sql", ".down.sql"))
+        self.cur.execute("SET LOCAL lock_timeout = '30s'")
+        self.cur.execute(down)
+        old, old_rp = self._party()
+        self.cur.execute(up)
+        new, new_rp = self._party("rp_subject_probe_00002")
+        self.assertEqual((self._keys(old_rp), self._subjects(old)), ([(1, None, None)], [(1, None)]))
+        [(_v, key, _e)], subjects = self._keys(new_rp), self._subjects(new)
+        self.assertEqual(len(key), 32)
+        self.cur.execute(up)
+        self.assertEqual((self._keys(old_rp), self._subjects(new)), ([(1, None, None)], subjects))
+        self.assertEqual(self._renew(old, 30)["version"], 2)
+        [(_two, subject), (one, unkeyed)] = self._subjects(old)
+        self.assertEqual((one, unkeyed), (1, None), "during the overlap the unkeyed subject is the previous one")
+        self.assertRegex(subject, r"\A[0-9a-f]{64}\Z")
+
+    def test_the_planner_keeps_no_sample_of_the_subject_keys(self):
+        """ANALYZE keeps a sample of a column's values, and the planner's estimates, which any session is
+        shown, are worked out from it. In a table of the test's own the same keys are sampled."""
+        for n in range(3):
+            self._party("rp_subject_probe_1000%d" % n)
+        self.cur.execute("CREATE TEMP TABLE sampled ON COMMIT DROP AS SELECT key FROM RelyingPartySubjectKey")
+        self.cur.execute("ANALYZE RelyingPartySubjectKey, sampled")
+        self.cur.execute("SELECT s.starelid::regclass::text AS relation, a.attname FROM pg_statistic s "
+                         "JOIN pg_attribute a ON a.attrelid = s.starelid AND a.attnum = s.staattnum "
+                         "WHERE s.starelid IN ('relyingpartysubjectkey'::regclass, 'sampled'::regclass)")
+        kept = {(r["relation"], r["attname"]) for r in self.cur.fetchall()}
+        self.assertLessEqual({("relyingpartysubjectkey", "rp_id"), ("sampled", "key")}, kept, "control: both were read")
+        self.assertNotIn(("relyingpartysubjectkey", "key"), kept)
+
+    def test_a_printed_plan_shows_the_application_no_subject_key(self):
+        """A session may have the server print the plans it makes, the constants in them included.
+        uc_login_subjects turns that off for itself, and the key is in none of its plans, so with the
+        setting taken away (the second round) there is still nothing to read."""
+        key, value = b"\x07\x91" * 16, "TKN-" + "P" * 28
+        printing = ("debug_print_parse", "debug_print_rewritten", "debug_print_plan")
+        cid, rp = self._party()
+        self.cur.execute("UPDATE RelyingPartySubjectKey SET key = %s WHERE rp_id = %s", (key, rp))
+        want = hmac.new(key, ("polaris-login-subject/2|%s|%s" % (value, cid)).encode(), hashlib.sha256).hexdigest()
+        self.conn.notices = collections.deque()          # the driver's own list keeps the last fifty
+        for mode in ("auto", "force_custom_plan"):
+            for off_in_the_routine in (True, False):
+                self.cur.execute("SAVEPOINT s")
+                if not off_in_the_routine:
+                    for name in printing:
+                        self.cur.execute("ALTER FUNCTION uc_login_subjects(TEXT, TEXT) RESET " + name)
+                self.cur.execute("SET LOCAL ROLE polaris_app")
+                for name, to in [("client_min_messages", "log"), ("debug_pretty_print", "off"), ("plan_cache_mode", mode),
+                                 *((name, "on") for name in printing)]:
+                    self.cur.execute("SELECT set_config(%s, %s, true)", (name, to))
+                self.conn.notices.clear()
+                subjects = self._subjects(cid, value)
+                printed = " ".join("".join(self.conn.notices).split())
+                self.cur.execute("ROLLBACK TO SAVEPOINT s")
+                constants = {bytes(int(n) & 255 for n in found.split())[-32:]
+                             for found in re.findall(r":constvalue \d+ \[ ([-0-9 ]+) \]", printed)}
+                with self.subTest(plan_cache_mode=mode, off_in_the_routine=off_in_the_routine):
+                    self.assertEqual(subjects, [(1, want)])
+                    self.assertIn(value.encode(), constants, "control: a value of this length is printed, and read here")
+                    self.assertNotIn(key, constants, "the relying party's key")
+                    self.assertEqual('"ends_at"' in printed, not off_in_the_routine,
+                                     "the plans of the routine's own statements")
 
 
 class TestHolderRegistrationCode(_CheckBase):
@@ -6718,11 +6966,12 @@ class TestEveryUniqueRuleRefusesADuplicate(_CheckBase):
             SELECT a.attname FROM pg_attribute a
              WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped
                AND a.attidentity = ''
-               AND NOT EXISTS (SELECT 1 FROM pg_index i
-                                WHERE i.indrelid = a.attrelid AND i.indisprimary
-                                  AND a.attnum = ANY(i.indkey))
+               AND (a.attname = ANY(%s)              -- a key column the fixture says how to change
+                    OR NOT EXISTS (SELECT 1 FROM pg_index i
+                                    WHERE i.indrelid = a.attrelid AND i.indisprimary
+                                      AND a.attnum = ANY(i.indkey)))
              ORDER BY a.attnum
-        """, (table,))
+        """, (table, list(perturb)))
         cols = [r['attname'] for r in cur.fetchall()]
         select = ", ".join(perturb.get(c, f'"{c}"') for c in cols)
         target = ", ".join(f'"{c}"' for c in cols)

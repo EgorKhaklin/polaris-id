@@ -1,10 +1,19 @@
 -- Reverts 2026-12-24-015: a first holder key is again bound by possession of the credential, and the
 -- register keeps every event recorded meanwhile, without the code that bound it. The registration
 -- codes are dropped with their table. RelyingParty.require_zk holds each relying party's step-up as
--- it stands. polaris_registrar goes where no other database on the server still holds a privilege
+-- it stands. The subject keys are dropped with their table: a relying party whose key is empty keeps
+-- its subjects, and one with a key knows every holder by another subject from then on, so keep a copy
+-- of RelyingPartySubjectKey where one has a key. polaris_registrar goes where no other database on the server still holds a privilege
 -- of it and the role that runs this may drop it. Put the previous release back first, then run this: on the reverted database this
 -- release's code answers every login with an error and registers no key, because the columns and
 -- the routine it calls are gone.
+
+DROP TRIGGER IF EXISTS trg_relying_party_subject_key ON RelyingParty;
+DROP FUNCTION IF EXISTS give_relying_party_a_subject_key();
+DROP FUNCTION IF EXISTS uc_login_subjects(TEXT, TEXT);
+DROP FUNCTION IF EXISTS uc_renew_login_subject(TEXT, INTEGER);
+DROP TABLE IF EXISTS RelyingPartySubjectKey;
+DROP FUNCTION IF EXISTS record_login_subject_renewal();
 
 DROP TRIGGER IF EXISTS trg_relying_party_step_up_mirror ON RelyingParty;
 DROP FUNCTION IF EXISTS mirror_relying_party_step_up();

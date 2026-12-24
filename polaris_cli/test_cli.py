@@ -20,6 +20,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import subprocess
 import tempfile
@@ -1209,7 +1210,8 @@ class GovernanceCommandsRefuseTheAppRole(unittest.TestCase):
         self.assertEqual(reg.returncode, 0, reg.stdout + reg.stderr)
         cid = re.search(r"client_id:\s+(rp_\S+)", reg.stdout).group(1)
         for args in (('rp-register', 'Forged RP', '--justification', why),
-                     ('rp-policy', cid, '--no-require-holder-key', '--justification', why)):
+                     ('rp-policy', cid, '--no-require-holder-key', '--justification', why),
+                     ('rp-subject-renew', cid, '--overlap-days', '30', '--justification', why)):
             with self.subTest(args[0]):
                 r = self._as_app(*args)
                 self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
@@ -1531,6 +1533,67 @@ class RelyingPartyDecisionTests(CLIBaseTestCase):
         self.assertTrue(row['weakened'], 'granting standing is a weakening')
         self.assertTrue(row['actor'], 'the CLI must declare who is acting')
         self.assertIn('eastern district', row['justification'])
+
+    def _subject_keys(self, org_name):
+        return self._one("SELECT count(*) AS n, count(k.key) AS made, min(octet_length(k.key)) AS bytes, max(k.version) AS v "
+                         "FROM RelyingPartySubjectKey k JOIN RelyingParty r USING (rp_id) WHERE r.org_name = %s", (org_name,))
+
+    def test_each_way_of_registering_gives_the_party_a_subject_key(self):
+        """The command, and the Docker stack's script run whole against this database: a stand-in
+        `docker` hands the script's own psql call, arguments and statements, to the local psql."""
+        self._register('CLI Keyed Bank')
+        with tempfile.TemporaryDirectory(prefix='polaris-rp-register-') as tmp:
+            stub = os.path.join(tmp, 'docker')
+            with open(stub, 'w') as f:
+                f.write('#!%s\nimport os, sys\nargs = sys.argv[1:]\n'
+                        'if "psql" in args:\n'
+                        '    psql = os.environ["REAL_PSQL"]\n'
+                        '    given = args[args.index("psql") + 1:]\n'
+                        '    for name in ("-U", "-d"):\n'
+                        '        del given[given.index(name):given.index(name) + 2]\n'
+                        '    os.execv(psql, [psql, "-X"] + given)\n'
+                        'print("scrypt:32768:8:1$salt$" + "0" * 16)\n' % sys.executable)
+            with open(os.path.join(tmp, 'systemctl'), 'w') as f:
+                f.write('#!/bin/sh\nexit 0\n')
+            for name in os.listdir(tmp):
+                os.chmod(os.path.join(tmp, name), 0o755)
+            env = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % tmp, 'HOME': tmp, 'POLARIS_ENV_FILE': '',
+                   'REAL_PSQL': shutil.which('psql'), 'PGHOST': DB_CONFIG['host'], 'PGDATABASE': DB_CONFIG['database'],
+                   'PGUSER': DB_CONFIG['user'], 'PGPASSWORD': DB_CONFIG['password'] or ''}
+            script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'scripts',
+                                  'polaris-rp-register.sh')
+            r = subprocess.run(['bash', script, 'Stack Keyed Bank', '--justification', self.WHY], env=env,
+                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for org in ('CLI Keyed Bank', 'Stack Keyed Bank'):
+            with self.subTest(org):
+                self.assertEqual(dict(self._subject_keys(org)), {'n': 1, 'made': 1, 'bytes': 32, 'v': 1})
+
+    def test_renewing_a_subject_says_until_when_both_are_answered(self):
+        self._register('CLI Renewing Bank')
+        cid = self._client_id('CLI Renewing Bank')
+        why = ('--justification', 'the bank asked for its next subjects by letter')
+        for args, said in (((cid, '--overlap-days', '30'), '20 characters'),
+                           ((cid, '--overlap-days', '30', '--justification', 'too short'), '20 characters'),
+                           ((cid, '--overlap-days', '367', *why), '0 to 366 days'),
+                           (('rp_doesnotexist00000000', '--overlap-days', '30', *why), 'no relying party')):
+            with self.subTest(args=args):
+                r = run_cli('rp-subject-renew', *args, expect_success=False)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(said, r.stderr)
+        self.assertEqual(self._subject_keys('CLI Renewing Bank')['v'], 1, 'a refused renewal changes nothing')
+        r = run_cli('rp-subject-renew', cid, '--overlap-days', '30', *why)
+        until = self._one("SELECT k.ends_at FROM RelyingPartySubjectKey k JOIN RelyingParty r USING (rp_id) "
+                          "WHERE r.client_id = %s AND k.version = 1", (cid,))['ends_at']
+        self.assertIn('version 2', r.stdout)
+        self.assertIn('Until %s UTC' % until.strftime('%Y-%m-%d %H:%M'), r.stdout)
+        event = self._event(cid, 'login_subject_key')
+        self.assertEqual((event['event_type'], event['new_value'], event['weakened'], event['justification']),
+                         ('SECRET_ROTATED', 'version 2', False, why[1]))
+        self.assertIn('login_subject_key', run_cli('rp-history', cid).stdout)
+        r = run_cli('rp-subject-renew', cid, '--overlap-days', '0', *why, expect_success=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('still running', r.stderr)
 
     def test_register_without_a_reason_is_refused_before_the_database(self):
         r = self._register('CLI No Reason Bank', why=False, expect_success=False)

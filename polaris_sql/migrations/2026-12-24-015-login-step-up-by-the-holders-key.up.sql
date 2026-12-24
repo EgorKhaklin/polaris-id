@@ -17,6 +17,12 @@
 --   uc_create_registration_code       makes a code: polaris_registrar, a login of its own.
 --   uc_register_holder                binds a key with a code: the application role.
 --   uc_record_holder_key_event        refuses 'bound'; rotations and revocations as before.
+--   RelyingPartySubjectKey            the key each relying party's login subjects are made with,
+--                                     given by the statement that registers the party. A party this
+--                                     migration finds gets an empty one: its subjects stay as they
+--                                     are until its owner renews them.
+--   uc_login_subjects                 the finished subjects: the application role.
+--   uc_renew_login_subject            the next key, with an overlap: the owner.
 --
 -- After it: a key bound before it keeps working where a holder proof is asked, and steps no login
 -- up until its holder registers with a code. A migrating role that is not a superuser needs
@@ -24,7 +30,8 @@
 -- it says so and goes on (docs/operator/SECRETS.md has the statement for the server's superuser).
 --
 -- phase: expand. REVERSIBLE: the .down.sql drops the codes and the column that names them, and
--- require_zk still holds every relying party's step-up. Idempotent.
+-- require_zk still holds every relying party's step-up. It drops the subject keys too, and says
+-- what that means for a party whose key is not empty. Idempotent.
 
 -- The tables, routines and rules below are made as the owner of the tables, so they are that role's when
 -- a superuser runs this too: a routine that runs as its owner, and a rule that asks for the table's
@@ -569,6 +576,154 @@ COMMENT ON FUNCTION uc_record_holder_key_event(INTEGER, TEXT, VARCHAR, VARCHAR, 
   'key); p_signer_public_key_hex is that key, and a rotation or revocation is refused unless it is still '
   'the live key under the per-token lock, which closes the read-before-lock rotation race (review S1).';
 
+CREATE TABLE IF NOT EXISTS RelyingPartySubjectKey (
+    rp_id       INTEGER    NOT NULL REFERENCES RelyingParty(rp_id),
+    version     INTEGER    NOT NULL
+        CONSTRAINT chk_rp_subject_key_version CHECK (version >= 1),
+    -- 366 random bits from the server's own strong source, folded into the 32 bytes of the key.
+    key         BYTEA      DEFAULT sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())
+                                          || uuid_send(gen_random_uuid()))
+        CONSTRAINT chk_rp_subject_key_length CHECK (octet_length(key) = 32),
+    ends_at     TIMESTAMP,
+    PRIMARY KEY (rp_id, version),
+    CONSTRAINT chk_rp_subject_key_present CHECK (key IS NOT NULL OR version = 1)
+);
+
+-- One current key per relying party.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_rp_subject_key_current ON RelyingPartySubjectKey (rp_id) WHERE ends_at IS NULL;
+
+-- The planner keeps no sample of the keys: ANALYZE passes this column over.
+ALTER TABLE RelyingPartySubjectKey ALTER COLUMN key SET STATISTICS 0;
+
+COMMENT ON TABLE RelyingPartySubjectKey IS
+  'The key each relying party''s login subjects are made with, by version; ends_at is empty on the '
+  'current one. An empty key (version 1 only) stands for the unkeyed subject. The owner''s table: '
+  'the application asks uc_login_subjects for the finished values.';
+
+CREATE OR REPLACE FUNCTION give_relying_party_a_subject_key() RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    INSERT INTO RelyingPartySubjectKey (rp_id, version) VALUES (NEW.rp_id, 1);
+    RETURN NEW;
+END$$;
+
+DROP TRIGGER IF EXISTS trg_relying_party_subject_key ON RelyingParty;
+CREATE TRIGGER trg_relying_party_subject_key
+    AFTER INSERT ON RelyingParty
+    FOR EACH ROW EXECUTE FUNCTION give_relying_party_a_subject_key();
+
+CREATE OR REPLACE FUNCTION record_login_subject_renewal() RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_why  VARCHAR(500) := NULLIF(current_setting('polaris.justification', true), '');
+BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF v_why IS NULL OR length(trim(v_why)) < 20 THEN
+        RAISE EXCEPTION 'renewing a login subject needs a justification of at least 20 characters: set '
+                        'polaris.justification (polaris rp-subject-renew --justification)'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    INSERT INTO RelyingPartyEvent (rp_id, client_id, event_type, field, old_value, new_value,
+                                   weakened, actor, justification)
+    SELECT r.rp_id, r.client_id, 'SECRET_ROTATED', 'login_subject_key',
+           format('version %s, answered until %s', k.version, to_char(k.ends_at, 'YYYY-MM-DD HH24:MI')),
+           format('version %s', NEW.version), FALSE,
+           NULLIF(current_setting('polaris.actor', true), ''), v_why
+      FROM RelyingParty r JOIN RelyingPartySubjectKey k ON k.rp_id = r.rp_id AND k.version = NEW.version - 1
+     WHERE r.rp_id = NEW.rp_id;
+    RETURN NEW;
+END$$;
+
+DROP TRIGGER IF EXISTS trg_login_subject_renewed ON RelyingPartySubjectKey;
+CREATE TRIGGER trg_login_subject_renewed
+    AFTER INSERT ON RelyingPartySubjectKey
+    FOR EACH ROW WHEN (NEW.version > 1) EXECUTE FUNCTION record_login_subject_renewal();
+
+-- The parties registered before the keys, after the trigger above holds the table: none is missed.
+INSERT INTO RelyingPartySubjectKey (rp_id, version, key)
+SELECT r.rp_id, 1, NULL FROM RelyingParty r
+ WHERE NOT EXISTS (SELECT 1 FROM RelyingPartySubjectKey k WHERE k.rp_id = r.rp_id);
+
+CREATE OR REPLACE FUNCTION uc_login_subjects(p_client_id TEXT, p_token_value TEXT)
+RETURNS TABLE (version INTEGER, subject TEXT)
+LANGUAGE plpgsql STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET timezone = 'UTC'
+SET debug_print_parse = off
+SET debug_print_rewritten = off
+SET debug_print_plan = off
+AS $$
+DECLARE
+    v_key  RECORD;
+BEGIN
+    IF p_token_value IS NULL THEN
+        RAISE EXCEPTION 'a login subject needs a credential' USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    FOR v_key IN
+        SELECT k.version, k.key
+          FROM RelyingPartySubjectKey k JOIN RelyingParty r ON r.rp_id = k.rp_id
+         WHERE r.client_id = p_client_id
+           AND (k.ends_at IS NULL OR k.ends_at > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
+         ORDER BY k.version DESC
+    LOOP
+        version := v_key.version;
+        subject := encode(polaris_hmac_sha256(v_key.key, convert_to(
+            'polaris-login-subject/2|' || p_token_value || '|' || p_client_id, 'UTF8')), 'hex');
+        RETURN NEXT;
+    END LOOP;
+END$$;
+COMMENT ON FUNCTION uc_login_subjects(TEXT, TEXT) IS
+  'What one relying party knows a credential by: HMAC-SHA256 under that party''s own key, the current '
+  'one first, then the one a renewal is ending while its overlap lasts. NULL for an empty key. The '
+  'application role runs it and cannot read a key.';
+
+CREATE OR REPLACE FUNCTION uc_renew_login_subject(p_client_id TEXT, p_overlap_days INTEGER)
+RETURNS TABLE (version INTEGER, previous_until TIMESTAMP)
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+SET timezone = 'UTC'
+AS $$
+DECLARE
+    v_rp_id  INTEGER;
+    v_now    TIMESTAMP := CURRENT_TIMESTAMP AT TIME ZONE 'UTC';
+BEGIN
+    IF p_overlap_days IS NULL OR p_overlap_days NOT BETWEEN 0 AND 366 THEN
+        RAISE EXCEPTION 'the overlap is 0 to 366 days' USING ERRCODE = 'check_violation';
+    END IF;
+    -- One renewal at a time: a second one waits here, and then sees the overlap the first one began.
+    SELECT r.rp_id INTO v_rp_id FROM RelyingParty r WHERE r.client_id = p_client_id FOR NO KEY UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no relying party has that client id' USING ERRCODE = 'no_data_found';
+    END IF;
+    IF EXISTS (SELECT 1 FROM RelyingPartySubjectKey k WHERE k.rp_id = v_rp_id AND k.ends_at > v_now) THEN
+        RAISE EXCEPTION 'the overlap of the last renewal is still running' USING ERRCODE = 'check_violation';
+    END IF;
+    UPDATE RelyingPartySubjectKey k SET ends_at = v_now + make_interval(days => p_overlap_days)
+     WHERE k.rp_id = v_rp_id AND k.ends_at IS NULL
+    RETURNING k.version + 1, k.ends_at INTO version, previous_until;
+    INSERT INTO RelyingPartySubjectKey (rp_id, version) VALUES (v_rp_id, uc_renew_login_subject.version);
+    RETURN NEXT;
+END$$;
+COMMENT ON FUNCTION uc_renew_login_subject(TEXT, INTEGER) IS
+  'Gives a relying party a new subject key, and answers the subject under the one before it too for '
+  '0 to 366 days. One renewal at a time. The owner''s; trg_login_subject_renewed records it.';
+
 -- The application role is given every new table and function by default privilege; the rest of this
 -- file is what it, and the counter's login, may do.
 REVOKE ALL ON HolderRegistrationCode, HolderRegistrationCodeStatus FROM PUBLIC, polaris_app;
@@ -581,6 +736,11 @@ REVOKE ALL ON FUNCTION polaris_hmac_sha256(BYTEA, BYTEA) FROM PUBLIC, polaris_ap
 REVOKE ALL ON FUNCTION mirror_relying_party_step_up(), enforce_registration_code_end() FROM PUBLIC, polaris_app;
 REVOKE ALL ON FUNCTION uc_register_holder(TEXT, BYTEA) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION uc_register_holder(TEXT, BYTEA) TO polaris_app;
+REVOKE ALL ON RelyingPartySubjectKey FROM PUBLIC, polaris_app;
+REVOKE ALL ON FUNCTION uc_renew_login_subject(TEXT, INTEGER) FROM PUBLIC, polaris_app;
+REVOKE ALL ON FUNCTION uc_login_subjects(TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION uc_login_subjects(TEXT, TEXT) TO polaris_app;
+REVOKE ALL ON FUNCTION give_relying_party_a_subject_key(), record_login_subject_renewal() FROM PUBLIC, polaris_app;
 
 -- A role is the server's: the role that runs this makes it.
 RESET ROLE;

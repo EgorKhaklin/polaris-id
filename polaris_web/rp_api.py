@@ -2447,11 +2447,10 @@ def api_v1_sign_holder(agency_id):
 # holder's own registered key over this one login; the instance hands back a short-lived, stateless, signed authorization
 # code. The relying party exchanges the code -- authenticated by its client credentials and
 # bound by PKCE to the holder's session -- for a polaris-id-token/1 signed by the ISSUING
-# AGENCY's ML-DSA-65 key. The vocation's guards stay: the subject is
-# SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id), stable for one credential
-# at one relying party and a different value at another; it is not a person identifier. There is
-# no claim beyond the context's disclosure vocabulary, no server-side record of who
-# authenticated where (the only write is the consumed code's hash),
+# AGENCY's ML-DSA-65 key. The vocation's guards stay: the subject is made under a key of that one
+# relying party (_login_subjects), stable for one credential there and computable by no other; it
+# is not a person identifier. There is no claim beyond the context's disclosure vocabulary, no
+# server-side record of who authenticated where (the only write is the consumed code's hash),
 # and a duress presentation is served identically. Identity never becomes a login RECORD.
 _ID_TOKEN_FORMAT = 'polaris-id-token/1'
 _ID_TOKEN_TTL = 300
@@ -2463,29 +2462,34 @@ _PAIRWISE_TAG = 'polaris-pairwise/1'
 
 
 def _pairwise_subject(token_value, client_id):
-    """P9.4: the login token's subject, DIFFERENT at every relying party.
-
-    `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`.
-
-    Before P9.4 the subject was `SHA3-256(token_value)`, identical everywhere. Two relying
-    parties comparing their user tables matched people exactly, forever, without either
-    doing anything wrong: the identifier they were handed was a global one. That is the
-    correlation handle that matters most in practice, because the subject is the value a
-    relying party WRITES DOWN, and stored values are what get pooled, sold, subpoenaed and
-    breached.
-
-    Keyed on `client_id` rather than the `rp_id` serial: the client id is the relying
-    party's own registered identity and survives a restore, while a serial need not. The
-    consequence is the standard one for pairwise subjects and is worth stating plainly: a
-    relying party that loses its registration and re-registers gets a new client id, and
-    every one of its accounts becomes a stranger. That is the cost of not handing out a
-    global identifier, and it is the right side of the trade.
-
-    The issuer's own records are untouched. This changes what a relying party is TOLD, not
-    what the issuer knows.
-    """
+    """`SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`: the subject at a relying
+    party whose subject key is empty (_login_subjects). It needs no key, so whoever has seen the
+    credential can compute it for any client id."""
     material = '%s|%s|%s' % (_PAIRWISE_TAG, token_value, client_id)
     return hashlib.sha3_256(material.encode('utf-8')).hexdigest()
+
+
+def _login_subjects(token_value, client_id):
+    """P9.4: what this relying party knows this credential by, the current subject first.
+
+    HMAC-SHA256 over `polaris-login-subject/2|token_value|client_id`, under a random key of this one
+    relying party that the database holds and this role cannot read (uc_login_subjects). So the
+    subject is stable at one relying party, and nobody else can compute it: not another relying
+    party, and not one that was shown the whole credential. It is the value a relying party writes
+    down, and written-down values are the ones that get pooled and breached.
+
+    After the owner renews the key (rp-subject-renew) there are two while the overlap lasts, the new
+    one and the one it replaces, so the relying party can move its accounts. A NULL is an empty key,
+    which a party registered before the keys has until its first renewal: _pairwise_subject.
+
+    Bound to `client_id` rather than the `rp_id` serial: the client id is the relying party's own
+    registered identity and survives a restore. A relying party that re-registers gets a new client
+    id and a new key, and each of its accounts becomes a stranger."""
+    rows = query("SELECT subject FROM uc_login_subjects(%s, %s) ORDER BY version DESC",
+                 (client_id, token_value), primary=True)
+    if not rows:
+        raise RuntimeError('a relying party has no login-subject key')
+    return [r['subject'] or _pairwise_subject(token_value, client_id) for r in rows]
 
 
 def _id_token_statement(body):
@@ -2614,11 +2618,15 @@ def api_v1_auth_authorize():
         acr = _AUTH_ACR_HOLDER_KEY
     from datetime import datetime, timezone
     auth_time = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
-    code = rp_auth.issue_auth_code(rp_auth.keys_of(app), {
-        'rp': int(rp['rp_id']), 'cid': rp['client_id'], 'sub': _pairwise_subject(token_value, rp['client_id']),
+    subjects = _login_subjects(token_value, rp['client_id'])
+    payload = {
+        'rp': int(rp['rp_id']), 'cid': rp['client_id'], 'sub': subjects[0],
         'ag': int(row['issuing_agency_id']), 'ctx': context_id, 'dl': disclosure_level, 'acr': acr,
         'enr': enrollment, 'nonce': nonce, 'cc': challenge, 'at': auth_time,
-    })
+    }
+    if len(subjects) > 1:                    # a renewal's overlap: the subject it replaces
+        payload['psub'] = subjects[1]
+    code = rp_auth.issue_auth_code(rp_auth.keys_of(app), payload)
     return jsonify(code=code, expires_in=rp_auth.CODE_TTL, acr=acr)
 
 
@@ -2628,8 +2636,9 @@ def api_v1_auth_token():
     7636). Form: grant_type=authorization_code, code, code_verifier; client credentials by HTTP
     Basic or form. The code must be ours, unexpired, issued to THIS client, bound to the
     verifier, and unused (its hash is consumed in the append-only register; a replay is
-    invalid_grant). Mints a polaris-id-token/1 signed by the ISSUING AGENCY's key. Only the
-    code hash is written: no record of who authenticated where."""
+    invalid_grant). Mints a polaris-id-token/1 signed by the ISSUING AGENCY's key; during the
+    overlap of a renewed login subject, a second one, `previous_id_token`, alike but for the
+    subject it replaces. Only the code hash is written: no record of who authenticated where."""
     if request.form.get('grant_type') != 'authorization_code':
         return jsonify(error='unsupported_grant_type'), 400
     rp, client_id, err = _rp_authenticate_client(request)
@@ -2655,23 +2664,31 @@ def api_v1_auth_token():
     agency = query("SELECT agency_id, name FROM Agency WHERE agency_id = %s", (payload['ag'],), fetch='one', primary=True)
     from datetime import datetime, timezone, timedelta
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    tok = {
-        'format': _ID_TOKEN_FORMAT,
-        'iss': {'agency_id': agency['agency_id'], 'name': agency['name']},
-        'sub': payload['sub'], 'aud': client_id, 'nonce': payload['nonce'],
-        'context_id': payload['ctx'], 'disclosure_level': payload['dl'], 'acr': payload['acr'],
-        'enrollment': payload['enr'], 'auth_time': payload['at'],
-        'iat': now.isoformat().replace('+00:00', 'Z'),
-        'exp': (now + timedelta(seconds=_ID_TOKEN_TTL)).isoformat().replace('+00:00', 'Z'),
-        'algorithm': _signing_algorithm(agency['agency_id']),
-    }
-    sig_bytes, alg, pub = pqc_signing.signature_over_message(_id_token_statement(tok), agency_id=agency['agency_id'])
-    tok['algorithm'] = alg
-    tok['signature_hex'] = sig_bytes.hex()
-    tok['public_key_hex'] = pub
-    tok['digest_construction'] = ('SHA3-256(canonical statement: sorted-keys compact JSON of the '
-                                  'token minus signature_hex and public_key_hex)')
-    return jsonify(id_token=tok, token_type='polaris-id-token', expires_in=_ID_TOKEN_TTL)
+
+    def id_token(subject):
+        tok = {
+            'format': _ID_TOKEN_FORMAT,
+            'iss': {'agency_id': agency['agency_id'], 'name': agency['name']},
+            'sub': subject, 'aud': client_id, 'nonce': payload['nonce'],
+            'context_id': payload['ctx'], 'disclosure_level': payload['dl'], 'acr': payload['acr'],
+            'enrollment': payload['enr'], 'auth_time': payload['at'],
+            'iat': now.isoformat().replace('+00:00', 'Z'),
+            'exp': (now + timedelta(seconds=_ID_TOKEN_TTL)).isoformat().replace('+00:00', 'Z'),
+            'algorithm': _signing_algorithm(agency['agency_id']),
+        }
+        sig_bytes, alg, pub = pqc_signing.signature_over_message(_id_token_statement(tok), agency_id=agency['agency_id'])
+        tok['algorithm'] = alg
+        tok['signature_hex'] = sig_bytes.hex()
+        tok['public_key_hex'] = pub
+        tok['digest_construction'] = ('SHA3-256(canonical statement: sorted-keys compact JSON of the '
+                                      'token minus signature_hex and public_key_hex)')
+        return tok
+
+    answer = {'id_token': id_token(payload['sub']), 'token_type': 'polaris-id-token', 'expires_in': _ID_TOKEN_TTL}
+    if payload.get('psub'):
+        # A token of its own, never a second subject in one: the signed field list is fixed.
+        answer['previous_id_token'] = id_token(payload['psub'])
+    return jsonify(answer)
 
 
 @app.route('/api/v1/trust-list/<int:agency_id>')

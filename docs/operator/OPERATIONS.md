@@ -1382,6 +1382,28 @@ justification, so it is refused through psql as well. A tightening needs none. T
 written by `trg_relying_party_audited` rather than by this CLI, so a change made any other
 way appears in `rp-history` on the same terms.
 
+**A relying party's login subjects.** What a relying party knows each holder by is made under a key of
+its own. When it asks for the next one:
+
+```bash
+polaris-id rp-subject-renew <client_id> --overlap-days 90 \
+    --justification "the bank asked for new subjects, letter of 3 March; it moves its accounts by June"
+```
+
+For those days a login gives the bank both subjects, and it moves each account it finds under the old
+one ([auth-broker.md](../design/auth-broker.md)). The bank picks the length (0 to 366 days), because an
+account whose holder does not log in by then is a new one afterwards. Renew once every application
+process runs this release. On the Docker stack, as the schema owner:
+
+```bash
+cd polaris_web && docker compose -f docker-compose.prod.yml exec -T postgres psql -U postgres -d polaris -1 \
+    -c "SET LOCAL polaris.actor = '<you>'" -c "SET LOCAL polaris.justification = '<why, at least 20 characters>'" \
+    -c "SELECT * FROM uc_renew_login_subject('<client_id>', 90)"
+```
+
+To delete a relying party's row, delete its rows of `RelyingPartySubjectKey` first: the database refuses
+the other order.
+
 **Registration codes.** A holder registers a first key with a one-time code, made at the counter once
 the person is identified and shown there once, to go on the slip they take home:
 

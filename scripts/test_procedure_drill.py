@@ -27,7 +27,7 @@ drill = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(drill)
 
 #: Refusals per procedure as CI measured them on 2026-10-10 (103 across 21 procedures), and the
-#: registration code's two, counted the same way on 2026-12-23.
+#: registration code's two and the login subject's two, counted the same way.
 CI_COUNTS = {
     "close_anchor_batch": 3, "uc_apply_retention_template": 4, "uc_archive_purge": 10,
     "uc_bulk_issue": 6, "uc_ensure_event_partitions": 1, "uc_issue_credential_copy": 6,
@@ -37,6 +37,7 @@ CI_COUNTS = {
     "uc6_migrate_algorithm": 2, "uc8_revoke_token": 5, "uc9_complete_recovery": 10,
     "uc9_initiate_recovery": 2, "uc9_record_recovery_channel": 11,
     "uc_create_registration_code": 3, "uc_register_holder": 5,
+    "uc_login_subjects": 1, "uc_renew_login_subject": 3,
 }
 SHARD_COUNTS = (1, 2, 3, 5, 6)      # 6 is what CI runs
 
@@ -66,7 +67,7 @@ class PartitionTests(unittest.TestCase):
 
     def test_the_shards_cover_the_ci_set_exactly_once(self):
         cases = _cases(CI_COUNTS)
-        self.assertEqual(len(cases), 111)
+        self.assertEqual(len(cases), 115)
         for n in SHARD_COUNTS:
             with self.subTest(n=n):
                 self.assert_partition(cases, n)

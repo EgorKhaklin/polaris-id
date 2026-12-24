@@ -106,6 +106,7 @@ DROP TABLE IF EXISTS AuthAuditLog           CASCADE;
 DROP TABLE IF EXISTS AgencyEvent            CASCADE;
 DROP TABLE IF EXISTS AppUserEvent           CASCADE;
 DROP TABLE IF EXISTS RelyingPartyEvent      CASCADE;
+DROP TABLE IF EXISTS RelyingPartySubjectKey CASCADE;
 DROP TABLE IF EXISTS RelyingParty           CASCADE;
 DROP TABLE IF EXISTS ExchangeReceiptLog     CASCADE;
 DROP TABLE IF EXISTS CredentialCopy         CASCADE;
@@ -320,6 +321,37 @@ COMMENT ON TABLE RelyingParty IS
   'secret). No who-verified-whom log is kept; bounding is rate limit + metrics.';
 
 CREATE INDEX idx_relyingparty_client_id ON RelyingParty(client_id);
+
+-- The key a relying party's login subjects are made with (docs/design/auth-broker.md): `sub` is an
+-- HMAC under it, so the value one relying party knows a holder by is one no other can compute. The
+-- row is written with the relying party's own (trg_relying_party_subject_key), so a backup holds
+-- both or neither and no way of registering a party can leave it out. uc_renew_login_subject adds
+-- the next version and says until when the one before it is answered too (ends_at). An empty key is
+-- the unkeyed subject of a party registered before the keys: its subjects stay as they are until
+-- its owner renews them. The application role holds no right here.
+CREATE TABLE RelyingPartySubjectKey (
+    rp_id       INTEGER    NOT NULL REFERENCES RelyingParty(rp_id),
+    version     INTEGER    NOT NULL
+        CONSTRAINT chk_rp_subject_key_version CHECK (version >= 1),
+    -- 366 random bits from the server's own strong source, folded into the 32 bytes of the key.
+    key         BYTEA      DEFAULT sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())
+                                          || uuid_send(gen_random_uuid()))
+        CONSTRAINT chk_rp_subject_key_length CHECK (octet_length(key) = 32),
+    ends_at     TIMESTAMP,
+    PRIMARY KEY (rp_id, version),
+    CONSTRAINT chk_rp_subject_key_present CHECK (key IS NOT NULL OR version = 1)
+);
+
+-- One current key per relying party.
+CREATE UNIQUE INDEX uq_rp_subject_key_current ON RelyingPartySubjectKey (rp_id) WHERE ends_at IS NULL;
+
+-- The planner keeps no sample of the keys: ANALYZE passes this column over.
+ALTER TABLE RelyingPartySubjectKey ALTER COLUMN key SET STATISTICS 0;
+
+COMMENT ON TABLE RelyingPartySubjectKey IS
+  'The key each relying party''s login subjects are made with, by version; ends_at is empty on the '
+  'current one. An empty key (version 1 only) stands for the unkeyed subject. The owner''s table: '
+  'the application asks uc_login_subjects for the finished values.';
 
 -- v9.440: every decision about an AUTHORITY, recorded. Creating one wrote nothing:
 -- verified by running the insert /agencies/new makes, with every audit table unchanged

@@ -157,7 +157,8 @@ everything using it computes the same function. Measured by
 [lab/linkability/pairwise_constructions.py](../lab/linkability/pairwise_constructions.py):
 
 ```
-polaris_web/app.py            SHA3-256("polaris-pairwise/1|" || value || "|" || scope)
+polaris_web/rp_api.py         SHA3-256("polaris-pairwise/1|" || value || "|" || scope), for a relying
+                              party with an empty subject key alone (docs/design/auth-broker.md)
 packages/polaris-verify       the same, delimited
 sdk/python, sdk/typescript    the same, delimited
 polaris_card/card_profile.py  SHA3-256("polaris-pairwise/1"  || card_secret || reader_scope)

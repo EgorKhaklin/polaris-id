@@ -20027,11 +20027,11 @@ def check_auth_broker(root: pathlib.Path) -> list[Finding]:
                      ("polaris-id-token/1", "the ID token format"),
                      ("rp_auth.SCOPE_AUTHENTICATE", "the 'authenticate' scope gate"),
                      ("_possession_authenticated(token_value, presented)", "possession authentication of the holder"),
-                     ("'sub': _pairwise_subject(token_value, rp['client_id'])",
-                      "the subject is PER RELYING PARTY (P9.4). Until v9.353 this check pinned "
-                      "`sha3_256(token_value)`, which was the same value everywhere: it was "
-                      "pinning the defect. A global subject lets two relying parties join their "
-                      "user tables exactly, forever, without either doing anything wrong"),
+                     ("_login_subjects(token_value, rp['client_id'])",
+                      "the subject is PER RELYING PARTY (P9.4), made under that party's own key "
+                      "(check_pairwise_presentation holds the key). A global subject lets two relying "
+                      "parties join their user tables exactly, forever, without either doing anything wrong"),
+                     ("'sub': subjects[0]", "the ID token's subject is the current one"),
                      ("_pkce_challenge(verifier)", "PKCE binding"),
                      ("INSERT INTO AuthCodeConsumed (code_hash)", "single-use codes via the consumed-code register"),
                      ("_check_and_record_duress(row['token_id']", "duress served identically and recorded silently"),
@@ -20097,7 +20097,7 @@ def check_auth_broker(root: pathlib.Path) -> list[Finding]:
         return _fail("auth_broker", "the holder wallet must be able to drive the authorize step (polaris-wallet.py login)")
     return _ok("auth_broker",
                "a holder authenticates to a relying party through Polaris by possession (authorization code + PKCE), "
-               "receiving an issuing-agency-signed ID token whose subject is a credential hash, with a step-up signed "
+               "receiving an issuing-agency-signed ID token whose subject is that relying party's own, with a step-up signed "
                "by the holder's own registered key over the relying party, its nonce and its PKCE challenge, "
                "duress served identically, no record of who authenticated where (only consumed code hashes), a "
                "verify bearer unable to reach the broker, and the flow proven over HTTP across two instances")
@@ -21589,17 +21589,19 @@ def check_scoped_nullifier(root: pathlib.Path) -> list[Finding]:
 def check_pairwise_presentation(root: pathlib.Path) -> list[Finding]:
     """No value a relying party keys its records by is stable across relying parties (P9.4).
 
-    The login token's subject used to be `SHA3-256(token_value)`: the same sixty-four
-    characters at every relying party in the system. Two of them comparing user tables
-    matched people exactly, forever, and neither had to do anything wrong, because the
-    identifier they were handed was a global one. The subject is the value a relying party
-    WRITES DOWN, and written-down values are the ones that get pooled, sold, subpoenaed and
-    breached, so this was the correlation handle that mattered most in practice.
+    The login token's subject is the value a relying party WRITES DOWN, and written-down
+    values are the ones that get pooled, sold, subpoenaed and breached, so it is the
+    correlation handle that matters most in practice. It is an HMAC under a random key of
+    that one relying party, over the token value and the client id: stable at one relying
+    party, so an account works, and at the next a value nobody who saw the credential can
+    compute. The key is a row of the owner's table RelyingPartySubjectKey, written by the
+    statement that registers the party. This check holds that the application role can
+    neither read nor renew a key, that it asks uc_login_subjects for the finished value, that
+    the unkeyed `polaris-pairwise/1` subject is used only where that routine answers NULL (a
+    party with an empty key), and that the owner has the command that renews one.
 
-    It is now `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`: stable at one
-    relying party, so an account still works, and unrecognisable at the next. The same
-    derivation gives the presentation layer its handle, from the holder key rather than the
-    token value.
+    The presentation layer's handle is another thing: the verifier computes it by itself,
+    `SHA3-256("polaris-pairwise/1|" || value || "|" || scope)`, from the holder key.
 
     Two things this check refuses to let slide, because both would turn the guarantee back
     into a claim:
@@ -21625,10 +21627,57 @@ def check_pairwise_presentation(root: pathlib.Path) -> list[Finding]:
                      "the login subject is derived from the token value ALONE again; that is one "
                      "global identifier handed to every relying party, and two of them comparing "
                      "user tables match people exactly and forever")
-    if "_pairwise_subject(token_value, rp['client_id'])" not in app:
+    if "_login_subjects(token_value, rp['client_id'])" not in app or "'sub': subjects[0]" not in app:
         return _fail(name,
-                     "the subject must be scoped to the relying party's own client_id; a subject "
-                     "with no relying party in it is a global identifier whatever it is called")
+                     "the subject must be asked for at the relying party's own client_id "
+                     "(_login_subjects); a subject with no relying party in it is a global "
+                     "identifier whatever it is called")
+    asks = _fn_body(app, "_login_subjects")
+    if "FROM uc_login_subjects(%s, %s)" not in asks or "r['subject'] or _pairwise_subject(" not in asks:
+        return _fail(name, "_login_subjects must take the finished subject from uc_login_subjects, and use the "
+                           "unkeyed one only where that answers NULL")
+    if len(re.findall(r"(?<!def )\b_pairwise_subject\(", app)) != 1:
+        return _fail(name, "the unkeyed subject (_pairwise_subject) is for a relying party with an empty key, "
+                           "inside _login_subjects, and nothing else may call it")
+    if re.search(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:public\.)?RelyingPartySubjectKey\b", app, re.I):
+        return _fail(name, "no statement of the application's may name RelyingPartySubjectKey: it asks for finished subjects")
+
+    # The key: made by the database for every relying party, and no one's but the owner's.
+    schema = " ".join(_strip_sql_comments(_read(root, "polaris_sql/01_schema.sql")).split())
+    if not re.search(r"CREATE TABLE RelyingPartySubjectKey \((?:(?!\); ).)*\bkey BYTEA DEFAULT sha256\(", schema):
+        return _fail(name, "01_schema.sql must carry RelyingPartySubjectKey, whose key the database itself makes")
+    if not _trigger_created(_read(root, "polaris_sql/06_triggers.sql"), "trg_relying_party_subject_key"):
+        return _fail(name, "trg_relying_party_subject_key must give every relying party its key as it is registered; "
+                           "a command that had to remember it could forget it")
+    for rel in ("polaris_sql/01_schema.sql", _REGISTRATION_MIGRATION):
+        if "ALTER TABLE RelyingPartySubjectKey ALTER COLUMN key SET STATISTICS 0;" not in " ".join(
+                _strip_sql_comments(_read(root, rel)).split()):
+            return _fail(name, f"{rel} must keep the subject keys out of the planner's sample (SET STATISTICS 0)")
+    for rel in ("polaris_sql/09_grants.sql", _REGISTRATION_MIGRATION):
+        sql = " ".join(_strip_sql_comments(_read(root, rel)).split())
+        for needle in ("REVOKE ALL ON RelyingPartySubjectKey FROM PUBLIC, polaris_app;",
+                       "REVOKE ALL ON FUNCTION uc_renew_login_subject(TEXT, INTEGER) FROM PUBLIC, polaris_app;",
+                       "REVOKE ALL ON FUNCTION uc_login_subjects(TEXT, TEXT) FROM PUBLIC;"):
+            if needle not in sql:
+                return _fail(name, f"{rel} must carry `{needle}`: default privileges give the application every new object")
+    for path in sorted((root / "polaris_sql").rglob("*.sql")):
+        sql = " ".join(_strip_sql_comments(_read_path(path)).split())
+        if re.search(r"GRANT (?:(?!GRANT |;).)*? ON (?:TABLE |FUNCTION )?(?:RelyingPartySubjectKey|uc_renew_login_subject)\b",
+                     sql, re.I):
+            return _fail(name, f"{path.relative_to(root)} grants a right on the subject keys; they are the owner's alone")
+    for rel in ("polaris_sql/05_procedures.sql", _REGISTRATION_MIGRATION):
+        sql = " ".join(_strip_sql_comments(_read(root, rel)).split())
+        routine = re.search(r"CREATE OR REPLACE FUNCTION uc_login_subjects\(.*?\bEND\$\$;", sql)
+        head, _, body = (routine.group(0) if routine else "").partition("AS $$")
+        if "SECURITY DEFINER" not in head or any(
+                f"SET debug_print_{part} = off" not in head for part in ("parse", "rewritten", "plan")):
+            return _fail(name, f"{rel}: uc_login_subjects must run as the owner and print none of its plans")
+        if ("subject := encode(polaris_hmac_sha256(v_key.key, convert_to( 'polaris-login-subject/2|' || p_token_value "
+                "|| '|' || p_client_id, 'UTF8')), 'hex');") not in body:
+            return _fail(name, f"{rel}: uc_login_subjects must make the subject as the HMAC, under that party's key, of "
+                               "`polaris-login-subject/2|token_value|client_id`, in an assignment of its own")
+    if "'rp-subject-renew': cmd_rp_subject_renew" not in _read(root, "polaris_cli/polaris.py"):
+        return _fail(name, "the owner must be able to renew a relying party's subject key (polaris rp-subject-renew)")
 
     verifier = _read(root, _VERIFIER_REL)
     for needed, why in (("def pairwise_handle", "the detached verifier must derive the handle"),
@@ -21723,8 +21772,9 @@ def check_pairwise_presentation(root: pathlib.Path) -> list[Finding]:
 
     return _ok(name,
                "no value a relying party keys its records by is stable across relying parties: the "
-               "login subject and the presentation handle are both derived under the relying "
-               "party's own scope, a handle with no scope is refused rather than globalised, both "
+               "login subject is made under a key of that one relying party, which the application "
+               "cannot read, the presentation handle is derived under the verifier's own scope, a "
+               "handle with no scope is refused rather than globalized, both "
                "SDKs derive it identically, and the verdict states honestly whether the "
                "correlation it bounds is exposed (a plain credential) or bounded (the "
                "zero-knowledge form, whose handle is the scoped nullifier)")

@@ -138,6 +138,9 @@ UPDATE AppUser SET locked_until = LOCALTIMESTAMP + interval '2 hours' WHERE user
 UPDATE OperatorSession SET revoked_at = now(), revoke_reason = 'logout' WHERE session_id = repeat('5e', 32);
 DELETE FROM OperatorWebauthnCredential WHERE credential_id = 'drill-hw-1';
 UPDATE RelyingParty SET enabled = false, client_secret_hash = 'secret-rotated' WHERE client_id = 'rp_pitrdrillreconcile';
+SET polaris.justification = 'the PITR drill: a login subject renewed after the target';
+SELECT uc_renew_login_subject('rp_pitrdrillreconcile', 30);
+RESET polaris.justification;
 UPDATE Agency SET authorization_level = 2 WHERE agency_id = 6;
 UPDATE CryptographicAlgorithm SET deprecation_date = '2026-12-31' WHERE algorithm_id = 3;
 UPDATE VerificationContext SET min_security_level = 256 WHERE context_id = 3;
@@ -152,6 +155,7 @@ SELECT 'credential', token_id, status FROM IdentityToken ORDER BY 2;
 SELECT 'holder-key', token_id, event FROM (SELECT DISTINCT ON (token_id) token_id, event FROM HolderKeyEvent ORDER BY token_id, event_id DESC) k ORDER BY 2;
 SELECT 'registration-code-ended', code_id FROM HolderRegistrationCode WHERE mac_key IS NULL ORDER BY 2;
 SELECT 'authority-key', agency_id, left(public_key_hex, 8), event FROM (SELECT DISTINCT ON (agency_id, public_key_hex) agency_id, public_key_hex, event FROM AuthorityKeyEvent ORDER BY agency_id, public_key_hex, event_id DESC) k ORDER BY 2, 3;
+SELECT 'login-subject', rp_id, version, encode(key, 'hex'), ends_at FROM RelyingPartySubjectKey ORDER BY 2, 3;
 SELECT 'attestation-revoked', attestation_id FROM AgencyTrustAttestation WHERE revocation_date IS NOT NULL ORDER BY 2;
 SELECT 'erased', individual_id FROM IndividualErasureEvent ORDER BY 2;
 SELECT 'nonce', nonce FROM ExchangeNonce ORDER BY 2;

@@ -402,10 +402,17 @@ The auth broker's ID token (P8.4): the issuing agency's signed statement that a 
 credential it issued authenticated, by possession, to a named relying party.
 Signed fields: format, iss, sub, aud, nonce, context_id, disclosure_level, acr, enrollment, auth_time, iat, exp, algorithm
 
-`sub` is `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`: stable for
-one credential at one relying party, and a different value at another. It is not a person
-identifier. `aud` is the relying party's client id; `nonce` is the value the relying party's
-login started with; `acr` is `polaris:possession` or `polaris:possession+key` (the holder's
+`sub` is 64 lowercase hex characters, stable for one credential at one relying party and a different
+value at another. It is an HMAC-SHA256 over `polaris-login-subject/2|token_value|client_id` under a
+key the issuer keeps for that relying party, so no one else can compute it, or, at a relying party
+whose key is empty, `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`
+([auth-broker.md](../design/auth-broker.md)). A relying party compares it and does not compute it. It
+is not a person identifier. While the issuer renews that key, the answer that carries this token
+carries a second `polaris-id-token/1`, `previous_id_token`, alike but for `sub`, which is the subject
+being replaced; a relying party MUST verify it as it verifies the first.
+
+`aud` is the relying party's client id; `nonce` is the value the relying party's login started with;
+`acr` is `polaris:possession` or `polaris:possession+key` (the holder's
 registered key signed this login, section 3.21), and no other value is issued; `enrollment` is
 the holder's current enrollment status;
 `auth_time` the instant of the possession proof; `iat`/`exp` the token's validity window. A
@@ -522,7 +529,8 @@ proves there. The issuer is never told which index was used.
 ### 3.17 `polaris-agent-grant/1`, `polaris-grant-revocation/1` and `polaris-agent-proof/1` (delegation)
 
 Three artifacts that let a person authorize an agent for named actions without handing over
-the holder key. None is signed by the issuer, which is not in this loop and never learns a
+the holder key. The service also checks the credential, so whoever brings the chain to it carries
+the credential too. None is signed by the issuer, which is not in this loop and never learns a
 grant exists.
 
 `polaris-agent-grant/1` is signed by the HOLDER key.

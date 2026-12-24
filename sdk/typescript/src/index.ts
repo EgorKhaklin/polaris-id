@@ -630,7 +630,7 @@ export type IdTokenVerdict = {
  * signature, and whether that agency is one you trust (`issuerTrusted`, answered only against
  * the agency keys you pass as `anchors`; null without them), that it was issued to THIS
  * audience, that it carries the login's nonce, and freshness (iat <= now < exp). The subject
- * is a credential hash, never a person. */
+ * is an opaque value, never a person. */
 export function verifyIdToken(tok: any, audience?: string | null, nonce?: string | null,
                               now?: string | null, anchors?: string[] | null): IdTokenVerdict {
   const t = tok ?? {};

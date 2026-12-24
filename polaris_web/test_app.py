@@ -35,6 +35,7 @@ import re
 import sys
 import unittest
 import hashlib
+import hmac
 from unittest.mock import patch
 from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
@@ -885,7 +886,7 @@ class DocumentSigningTests(UnauthenticatedTestCase):
 class AuthBrokerTests(UnauthenticatedTestCase):
     """P8.4: the authorization-code + PKCE flow under the test profile (placeholder signatures):
     a relying party with the 'authenticate' scope, a holder authorizing by possession, a code
-    exchanged once for an ID token whose subject is the credential hash, replay and a wrong
+    exchanged once for an ID token whose subject is that relying party's own, replay and a wrong
     verifier refused, a verify-only relying party refused, and DURESS served identically while
     recorded silently. Real-ML-DSA verification of the token runs in the drills."""
 
@@ -985,13 +986,14 @@ class AuthBrokerTests(UnauthenticatedTestCase):
         self.assertEqual(idt['format'], 'polaris-id-token/1')
         self.assertEqual(idt['aud'], cid)
         self.assertEqual(idt['nonce'], 'nonce-test-0001')
-        # P9.4: the subject is derived PER RELYING PARTY. Before v9.353 it was
-        # sha3_256(token_value), the same value at every relying party, so two of them
-        # comparing user tables matched people exactly and forever.
-        self.assertEqual(idt['sub'],
-                         hashlib.sha3_256(('polaris-pairwise/1|%s|%s' % (tv, cid)).encode()).hexdigest())
-        self.assertNotEqual(idt['sub'], hashlib.sha3_256(tv.encode()).hexdigest(),
-                            'the global subject must not come back')
+        # P9.4: the subject is made under a key of this one relying party. LoginSubjectTests has the rest.
+        with closing(psycopg2.connect(**_OWNER_DB_CONFIG)) as conn, conn.cursor() as cur:
+            cur.execute("SELECT k.key FROM RelyingPartySubjectKey k JOIN RelyingParty r USING (rp_id) "
+                        "WHERE r.client_id = %s", (cid,))
+            key = bytes(cur.fetchone()[0])
+        self.assertEqual(idt['sub'], hmac.new(
+            key, ('polaris-login-subject/2|%s|%s' % (tv, cid)).encode(), hashlib.sha256).hexdigest())
+        self.assertNotIn('previous_id_token', t.get_json())
         self.assertEqual(idt['acr'], 'polaris:possession')
         self.assertNotIn(tv, json.dumps(idt))
         replay = self.client.post('/api/v1/auth/token', headers=self._basic(cid, secret),
@@ -12580,6 +12582,57 @@ class ConcurrencyTests(PolarisTestCase):
                 first.execute("SELECT uc_create_registration_code(%s, %s)", (value, psycopg2.Binary(b'\x07' * 32)))
             early.rollback()
 
+    def test_two_renewals_of_one_relying_partys_subject_serialize(self):
+        """The second renewal waits for the first and then sees its overlap, so no renewal cuts
+        short the days another one promised. Two relying parties do not wait for each other."""
+        parties = ['rp_c9_subject_' + os.urandom(6).hex() for _ in range(2)]
+        with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT set_config('polaris.justification', 'test fixture: two renewals at once', true)")
+            for cid in parties:
+                cur.execute("INSERT INTO RelyingParty (client_id, client_secret_hash, org_name) "
+                            "VALUES (%s, repeat('a', 64), 'Renewal Probe')", (cid,))
+            conn.commit()
+
+        def renew(cid):
+            return lambda cur: cur.execute(
+                "SELECT set_config('polaris.justification', 'test fixture: two renewals at once', true); "
+                "SELECT uc_renew_login_subject(%s, 30)", (cid,))
+
+        self.assertDoesNotContend(renew(parties[0]), renew(parties[1]), 'Renewals for two relying parties')
+        told = []
+
+        def second(cid):
+            conn = self._new_conn()
+            try:
+                with conn.cursor() as cur:
+                    renew(cid)(cur)
+                conn.commit()
+                told.append('renewed')
+            except psycopg2.Error as exc:
+                conn.rollback()
+                told.append(exc.diag.message_primary)
+            finally:
+                conn.close()
+
+        cid = 'rp_c9_subject_' + os.urandom(6).hex()
+        first = self._new_conn()
+        try:
+            with first.cursor() as cur:
+                cur.execute("SELECT set_config('polaris.justification', 'test fixture: two renewals at once', true)")
+                cur.execute("INSERT INTO RelyingParty (client_id, client_secret_hash, org_name) "
+                            "VALUES (%s, repeat('a', 64), 'Renewal Probe')", (cid,))
+                first.commit()
+                renew(cid)(cur)
+            waiting = threading.Thread(target=second, args=(cid,))
+            waiting.start()
+            waiting.join(timeout=0.5)
+            self.assertEqual((waiting.is_alive(), told), (True, []), 'the second renewal waits for the first')
+            first.commit()
+            waiting.join(timeout=30)
+        finally:
+            first.close()
+        self.assertEqual(told, ['the overlap of the last renewal is still running'])
+
     def test_two_devices_with_one_code_register_once(self):
         """One code, two devices, twelve times over: a barrier lets both go at the same moment, and
         exactly one key is registered. The other gets the refusal every dead code gets."""
@@ -19742,6 +19795,8 @@ class RelyingPartyApiTests(PolarisTestCase):
     def tearDown(self):
         if getattr(self, '_rp_client_ids', None):
             with self._new_conn() as conn, conn.cursor() as cur:
+                cur.execute("DELETE FROM RelyingPartySubjectKey WHERE rp_id IN "
+                            "(SELECT rp_id FROM RelyingParty WHERE client_id = ANY(%s))", (self._rp_client_ids,))
                 cur.execute("DELETE FROM RelyingParty WHERE client_id = ANY(%s)", (self._rp_client_ids,))
                 conn.commit()
         super().tearDown()
@@ -19749,6 +19804,8 @@ class RelyingPartyApiTests(PolarisTestCase):
     def _register_rp(self, secret, enabled=True, rate=120, suffix='0001'):
         client_id = 'rp_test_%s_%s' % (suffix, 'x' * 8)
         with self._new_conn() as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM RelyingPartySubjectKey WHERE rp_id IN "
+                        "(SELECT rp_id FROM RelyingParty WHERE client_id = %s)", (client_id,))
             cur.execute("DELETE FROM RelyingParty WHERE client_id = %s", (client_id,))
             cur.execute("SELECT set_config('polaris.justification', %s, true)",
                         ("test fixture: a relying party registered for this test only",))
@@ -21501,6 +21558,100 @@ class LoginStepUpTests(_HolderKeys, UnauthenticatedTestCase):
         self.assertEqual(sorted(ordinary.headers.keys()), sorted(duress.headers.keys()))
         time.sleep(1.0)   # the duress record is written off the request thread by design
         self.assertEqual(count(), before + 1, 'the duress code is recorded')
+
+
+class LoginSubjectTests(_HolderKeys, UnauthenticatedTestCase):
+    """What a relying party knows a holder by is known to that relying party alone, and a renewal
+    answers the old subject beside the new one for as long as was promised (docs/design/auth-broker.md).
+    The ID tokens are signed and verified with real ML-DSA-65."""
+
+    _rp, _credential, _pkce = AuthBrokerTests._rp, AuthBrokerTests._credential, AuthBrokerTests._pkce
+    _authorize, _basic = AuthBrokerTests._authorize, AuthBrokerTests._basic
+
+    def setUp(self):
+        self._sign_for_real()
+        super().setUp()
+        _tid, self.tv, self.sig = self._credential()
+
+    def _answer(self, cid, secret):
+        """The token route's answer to one login, start to end."""
+        flask_app.security.rate_limiter.reset()
+        verifier, challenge = self._pkce()
+        r = self._authorize(cid, self.tv, self.sig, challenge)
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(sorted(r.get_json()), ['acr', 'code', 'expires_in'], 'the holder is shown no subject')
+        t = self.client.post('/api/v1/auth/token', headers=self._basic(cid, secret),
+                             data={'grant_type': 'authorization_code', 'code': r.get_json()['code'],
+                                   'code_verifier': verifier})
+        self.assertEqual(t.status_code, 200, t.get_data(as_text=True))
+        return t.get_json()
+
+    def _sub(self, cid, secret):
+        answer = self._answer(cid, secret)
+        self.assertNotIn('previous_id_token', answer)
+        return answer['id_token']['sub']
+
+    def _empty_key(self, cid):
+        """The state the migration gives a relying party that was there before the keys."""
+        _owner_query("UPDATE RelyingPartySubjectKey SET key = NULL WHERE version = 1 AND rp_id = "
+                     "(SELECT rp_id FROM RelyingParty WHERE client_id = %s)", (cid,))
+
+    def _unkeyed(self, cid):
+        return hashlib.sha3_256(('polaris-pairwise/1|%s|%s' % (self.tv, cid)).encode()).hexdigest()
+
+    def test_no_other_relying_party_can_compute_a_subject(self):
+        """The first relying party has all that a full showing and its own registration give it, and
+        tries it for the subject at the second. With the second one's key empty, the same search
+        finds the subject: that is the control on the search."""
+        (first, first_secret), (second, second_secret) = self._rp('authenticate'), self._rp('authenticate')
+        own, other = self._sub(first, first_secret), self._sub(second, second_secret)
+        self.assertRegex(other, r'\A[0-9a-f]{64}\Z')
+        self.assertNotEqual(own, other)
+        self.assertEqual(other, self._sub(second, second_secret), 'the account works at the next visit')
+        known = [self.tv, self.sig, own, first, first_secret, second]
+        messages = ['%s%s%s%s%s' % (tag, sep, value, sep, second) for value in (self.tv, self.sig, own)
+                    for tag in ('polaris-login-subject/2', 'polaris-pairwise/1', '') for sep in ('|', '')] + known
+        guesses = {h(m.encode()).hexdigest() for m in messages for h in (hashlib.sha256, hashlib.sha3_256)}
+        for k in known:
+            for key in (k.encode(), hashlib.sha256(k.encode()).digest(), hashlib.sha3_256(k.encode()).digest()):
+                guesses |= {hmac.new(key, m.encode(), hashlib.sha256).hexdigest() for m in messages}
+        self.assertNotIn(other, guesses)
+        self._empty_key(second)
+        self.assertIn(self._sub(second, second_secret), guesses, 'control: the search finds a subject made without a key')
+
+    def test_a_relying_party_with_an_empty_key_keeps_its_subject(self):
+        """The upgrade changes no subject: an empty key stands for the unkeyed one.
+        TestLoginSubjectKeys has the migration's half."""
+        cid, secret = self._rp('authenticate')
+        keyed = self._sub(cid, secret)
+        self._empty_key(cid)
+        self.assertEqual(self._sub(cid, secret), self._unkeyed(cid))
+        self.assertNotEqual(keyed, self._unkeyed(cid), 'control: a party registered now has a subject under a key')
+
+    def test_a_renewal_answers_both_subjects_until_its_date_and_then_one(self):
+        V = _repo_tool('polaris_verify_for_subjects', 'scripts', 'polaris-verify.py')
+        for empty in (False, True):
+            with self.subTest('from an empty key' if empty else 'from one key to the next'):
+                cid, secret = self._rp('authenticate')
+                if empty:
+                    self._empty_key(cid)
+                before = self._sub(cid, secret)
+                _owner_query("SELECT set_config('polaris.justification', 'test fixture: the relying party asked', true); "
+                             "SELECT uc_renew_login_subject(%s, 30)", (cid,))
+                answer = self._answer(cid, secret)
+                current, previous = answer['id_token'], answer['previous_id_token']
+                for token in (current, previous):
+                    v = V.verify_id_token(token, audience=cid, nonce='nonce-test-0001',
+                                          trusted_anchors=[current['public_key_hex']])
+                    self.assertEqual((v['token_authentic'], v['audience_matches'], v['nonce_matches'], v['fresh'],
+                                      v['issuer_trusted']), (True,) * 5, v)
+                self.assertEqual(previous['sub'], before)
+                self.assertNotIn(current['sub'], (before, self._unkeyed(cid)))
+                self.assertEqual({k for k in current if current[k] != previous.get(k)}, {'sub', 'signature_hex'},
+                                 'the two differ in the subject alone')
+                _owner_query("UPDATE RelyingPartySubjectKey SET ends_at = (now() AT TIME ZONE 'UTC') - interval '1 second' "
+                             "WHERE version = 1 AND rp_id = (SELECT rp_id FROM RelyingParty WHERE client_id = %s)", (cid,))
+                self.assertEqual(self._sub(cid, secret), current['sub'], 'after the date: one token, the new subject')
 
 
 class OfflineStatusAssertionTests(PolarisTestCase):
@@ -25554,6 +25705,8 @@ class MigrationChainPropertyTests(PolarisTestCase):
 
     def tearDown(self):
         if getattr(self, '_rp_client_ids', None):
+            _sql("DELETE FROM RelyingPartySubjectKey WHERE rp_id IN "
+                 "(SELECT rp_id FROM RelyingParty WHERE client_id = ANY(%s))", (self._rp_client_ids,), fetch='none')
             _sql("DELETE FROM RelyingParty WHERE client_id = ANY(%s)", (self._rp_client_ids,),
                  fetch='none')
         super().tearDown()

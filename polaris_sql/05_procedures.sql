@@ -2958,6 +2958,84 @@ COMMENT ON FUNCTION uc_register_holder(TEXT, BYTEA) IS
   'its key, revokes a live key bound without a code, and gives one refusal whatever the reason.';
 
 -- ============================================================================
+-- The login subject (docs/design/auth-broker.md): what a relying party knows a holder by.
+-- ============================================================================
+
+-- The finished subjects of one credential at one relying party, for the application, which cannot
+-- read a key. The current one first; during a renewal's overlap the one it ends comes second. An
+-- empty key gives NULL: that party's subject is `polaris-pairwise/1`, a SHA3-256, which this server
+-- has no function for and which needs no key, so the caller computes it. A client id nobody has gives
+-- no row. As in uc_register_holder, no plan is printed and the key is used in an assignment, outside
+-- any query.
+CREATE OR REPLACE FUNCTION uc_login_subjects(p_client_id TEXT, p_token_value TEXT)
+RETURNS TABLE (version INTEGER, subject TEXT)
+LANGUAGE plpgsql STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET timezone = 'UTC'
+SET debug_print_parse = off
+SET debug_print_rewritten = off
+SET debug_print_plan = off
+AS $$
+DECLARE
+    v_key  RECORD;
+BEGIN
+    IF p_token_value IS NULL THEN
+        RAISE EXCEPTION 'a login subject needs a credential' USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    FOR v_key IN
+        SELECT k.version, k.key
+          FROM RelyingPartySubjectKey k JOIN RelyingParty r ON r.rp_id = k.rp_id
+         WHERE r.client_id = p_client_id
+           AND (k.ends_at IS NULL OR k.ends_at > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
+         ORDER BY k.version DESC
+    LOOP
+        version := v_key.version;
+        subject := encode(polaris_hmac_sha256(v_key.key, convert_to(
+            'polaris-login-subject/2|' || p_token_value || '|' || p_client_id, 'UTF8')), 'hex');
+        RETURN NEXT;
+    END LOOP;
+END$$;
+COMMENT ON FUNCTION uc_login_subjects(TEXT, TEXT) IS
+  'What one relying party knows a credential by: HMAC-SHA256 under that party''s own key, the current '
+  'one first, then the one a renewal is ending while its overlap lasts. NULL for an empty key. The '
+  'application role runs it and cannot read a key.';
+
+-- The next key for a relying party, at its request: an account it wrote down under the old subject is
+-- found again only while both are answered, so the party picks the length. The owner's act, with a
+-- reason (polaris.justification).
+CREATE OR REPLACE FUNCTION uc_renew_login_subject(p_client_id TEXT, p_overlap_days INTEGER)
+RETURNS TABLE (version INTEGER, previous_until TIMESTAMP)
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+SET timezone = 'UTC'
+AS $$
+DECLARE
+    v_rp_id  INTEGER;
+    v_now    TIMESTAMP := CURRENT_TIMESTAMP AT TIME ZONE 'UTC';
+BEGIN
+    IF p_overlap_days IS NULL OR p_overlap_days NOT BETWEEN 0 AND 366 THEN
+        RAISE EXCEPTION 'the overlap is 0 to 366 days' USING ERRCODE = 'check_violation';
+    END IF;
+    -- One renewal at a time: a second one waits here, and then sees the overlap the first one began.
+    SELECT r.rp_id INTO v_rp_id FROM RelyingParty r WHERE r.client_id = p_client_id FOR NO KEY UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no relying party has that client id' USING ERRCODE = 'no_data_found';
+    END IF;
+    IF EXISTS (SELECT 1 FROM RelyingPartySubjectKey k WHERE k.rp_id = v_rp_id AND k.ends_at > v_now) THEN
+        RAISE EXCEPTION 'the overlap of the last renewal is still running' USING ERRCODE = 'check_violation';
+    END IF;
+    UPDATE RelyingPartySubjectKey k SET ends_at = v_now + make_interval(days => p_overlap_days)
+     WHERE k.rp_id = v_rp_id AND k.ends_at IS NULL
+    RETURNING k.version + 1, k.ends_at INTO version, previous_until;
+    INSERT INTO RelyingPartySubjectKey (rp_id, version) VALUES (v_rp_id, uc_renew_login_subject.version);
+    RETURN NEXT;
+END$$;
+COMMENT ON FUNCTION uc_renew_login_subject(TEXT, INTEGER) IS
+  'Gives a relying party a new subject key, and answers the subject under the one before it too for '
+  '0 to 366 days. One renewal at a time. The owner''s; trg_login_subject_renewed records it.';
+
+-- ============================================================================
 -- uc_record_holder_key_event (2026-10-01, review S2): the holder key register's writer for a
 -- rotation and a revocation. A first binding is uc_register_holder's (above).
 --

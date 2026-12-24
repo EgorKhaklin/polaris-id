@@ -295,6 +295,7 @@ BOUNDED = {
     "VerificationContext": "one row per verification context an authority defines",
     "AppUser": "one row per operator account",
     "RelyingParty": "one row per registered relying party",
+    "RelyingPartySubjectKey": "one row per registered relying party, and one more per renewal",
     "AgencyEvent": "changes to authorities, an administrative rate",
     "AppUserEvent": "changes to operator accounts, an administrative rate",
     "RelyingPartyEvent": "changes to relying parties, an administrative rate",

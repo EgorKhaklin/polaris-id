@@ -870,6 +870,14 @@ END$$;
 GRANT USAGE ON SCHEMA public TO polaris_registrar;
 GRANT EXECUTE ON FUNCTION uc_create_registration_code(TEXT, BYTEA, INTEGER) TO polaris_registrar;
 
+-- 2026-12-24. The keys of the login subjects (docs/design/auth-broker.md) are the owner's: the
+-- application role asks uc_login_subjects for one credential's finished subjects at one relying
+-- party, and neither reads, writes nor renews a key.
+REVOKE ALL ON RelyingPartySubjectKey FROM PUBLIC, polaris_app;
+REVOKE ALL ON FUNCTION uc_renew_login_subject(TEXT, INTEGER) FROM PUBLIC, polaris_app;
+REVOKE ALL ON FUNCTION uc_login_subjects(TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION uc_login_subjects(TEXT, TEXT) TO polaris_app;
+
 -- 2026-10-02 (lab/strategy/009, step 4). The activity rollups the Atlas reads, likewise: written only
 -- by the owner's triggers and routines; the application role reads them and may fold. Recounting
 -- them SHARE-locks both event tables, and is the owner's.

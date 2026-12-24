@@ -23,24 +23,40 @@ issuer trust.
 
 ## The guards that make it not a login product
 
-- **The subject is derived per relying party.** `sub` is
-  `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`; never a person identifier,
-  never a token. Stable at one relying party, so an account works across visits, and
-  unrecognisable at the next.
+- **The subject is the relying party's own.** `sub` is HMAC-SHA256, in hex, over
+  `polaris-login-subject/2|token_value|client_id`, under a random key of that one relying party.
+  Stable at one relying party, so an account works across visits, and unrecognizable at the next:
+  without that key nobody can compute it, a relying party that was shown the whole credential
+  included. It is never a person identifier and never a token. The subject is the value a relying
+  party *writes down*, and written-down values are the ones that get pooled, sold, subpoenaed and
+  breached.
 
-  Until v9.353 it was the bare `SHA3-256(token_value)`: the same sixty-four characters at
-  every relying party in the system. Two of them comparing user tables matched people
-  exactly, forever, and neither had to do anything wrong, because the identifier they had
-  been handed was a global one. The subject is the value a relying party *writes down*, and
-  written-down values are the ones that get pooled, sold, subpoenaed and breached, which is
-  why this was the correlation handle that mattered most in practice.
+  The key is a row of `RelyingPartySubjectKey`, written by the statement that registers the relying
+  party, so a backup holds both or neither. It is the schema owner's: the application asks
+  `uc_login_subjects` for the finished subjects and can neither read nor change a key. A relying
+  party that was there before the table has an empty key, and its subjects stay as they are,
+  `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`, until its key is renewed.
+
+  **Renewing a key** is the owner's act, at the relying party's request:
+  `polaris-id rp-subject-renew <client_id> --overlap-days N --justification "..."`, with an overlap of
+  0 to 366 days, one renewal at a time. During the overlap the token answer carries two ID tokens
+  that differ in `sub` alone: `id_token` with the new subject and `previous_id_token` with the one it
+  replaces. The relying party verifies both and looks up the new subject; if it has no such account,
+  it looks up the old one and writes the new one into it. An account whose holder does not log in
+  during the overlap is a new one afterwards, so the relying party picks the length.
+  `RelyingPartyEvent` records who renewed it, why, and until when both are answered.
 
   The cost is the standard one for pairwise subjects and is worth stating: a relying party
-  that loses its registration and re-registers gets a new client id, and every one of its
-  accounts becomes a stranger. That is the price of not handing out a global identifier.
+  that loses its registration and re-registers gets a new client id and a new key, and every one
+  of its accounts becomes a stranger. That is the price of not handing out a global identifier.
   Note also what this does not do: a full-credential presentation still shows a verifier a
   stable `token_value`, so cross-verifier correlation is bounded, not eliminated. See
   [holder-side-keys.md](holder-side-keys.md).
+- **What the issuer's service sees and keeps.** At each login it sees which credential logs in to
+  which relying party, because the holder names both in the request, and it keeps the hash of the
+  used code with its instant, its servers' access lines (the route, the instant, the caller's address
+  and user agent), for about a minute the rate limiter's counters described below, and, when a duress
+  code was given, the duress event, which names the credential and no relying party.
 - **No claim beyond the vocabulary.** The token carries the context, the disclosure level,
   the assurance reached (`acr`: possession, or possession plus a proof by the holder's
   registered key), the holder's enrollment status, and the instants. No name, no attribute,
@@ -108,7 +124,7 @@ date any context was signed. The token still reports the
 assurance actually reached (`acr`, `enrollment`), so a relying party can also inspect it.
 
 The authorization code is encrypted, not merely signed (Fernet under a key derived from the
-instance secret and a code-only salt): its payload names the subject hash, the relying party,
+instance secret and a code-only salt): its payload names the subject, the relying party,
 the context, the assurance and the instant, none of which a bearer needs to read, and before
 this flow is ever used through a browser rather than the wallet, an opaque code is the floor.
 

@@ -947,11 +947,14 @@ the PKCE challenge. The rate limiter's counters, keyed by the credential-hash pr
 `grant_type=authorization_code`, `code`, `code_verifier`. The code must be this instance's,
 unexpired, issued to this client, bound to the verifier (S256), and unused -- its hash is
 consumed in the append-only `AuthCodeConsumed` register, so a replay is `400 invalid_grant`.
-Returns `{id_token, token_type: "polaris-id-token", expires_in}`: a `polaris-id-token/1`
-signed by the holder's issuing agency (`iss, sub, aud, nonce, context_id, disclosure_level,
-acr, enrollment, auth_time, iat, exp`). `sub` is
-`SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`: stable for one credential
-at one relying party, and a different value at another. It is not a person identifier.
+Returns `{id_token, token_type: "polaris-id-token", expires_in, previous_id_token?}`: a
+`polaris-id-token/1` signed by the holder's issuing agency (`iss, sub, aud, nonce, context_id,
+disclosure_level, acr, enrollment, auth_time, iat, exp`). `sub` is what this relying party knows the
+credential by: stable for one credential at one relying party, and a different value at another. It is
+not a person identifier, and a relying party compares it and does not compute it. `previous_id_token`
+is there only during the overlap of a renewed subject: a second `polaris-id-token/1`, alike but for
+`sub`, which is the subject being replaced. Verify both; look up the new `sub`, and if no account has
+it, look up the old one and write the new one into that account.
 Verified offline with `verify_id_token` (audience, nonce, freshness, issuer trust). Specified in
 [auth-broker.md](../design/auth-broker.md); wire spec section 3.13.
 

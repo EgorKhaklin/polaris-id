@@ -1659,6 +1659,64 @@ CREATE TRIGGER trg_relying_party_audited
     AFTER INSERT OR UPDATE ON RelyingParty
     FOR EACH ROW EXECUTE FUNCTION record_relying_party_change();
 
+-- Whatever registers a relying party, it has the key of its login subjects from that statement on. As
+-- the owner, like the recorder above, because no other role holds a right on the keys.
+CREATE OR REPLACE FUNCTION give_relying_party_a_subject_key() RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    INSERT INTO RelyingPartySubjectKey (rp_id, version) VALUES (NEW.rp_id, 1);
+    RETURN NEW;
+END$$;
+
+DROP TRIGGER IF EXISTS trg_relying_party_subject_key ON RelyingParty;
+CREATE TRIGGER trg_relying_party_subject_key
+    AFTER INSERT ON RelyingParty
+    FOR EACH ROW EXECUTE FUNCTION give_relying_party_a_subject_key();
+
+-- A renewed login subject is a decision about the relying party: it says why, and stands in the same
+-- record, by its versions and its end date, never by a key.
+CREATE OR REPLACE FUNCTION record_login_subject_renewal() RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_why  VARCHAR(500) := NULLIF(current_setting('polaris.justification', true), '');
+BEGIN
+    IF current_user IS DISTINCT FROM
+       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF v_why IS NULL OR length(trim(v_why)) < 20 THEN
+        RAISE EXCEPTION 'renewing a login subject needs a justification of at least 20 characters: set '
+                        'polaris.justification (polaris rp-subject-renew --justification)'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    INSERT INTO RelyingPartyEvent (rp_id, client_id, event_type, field, old_value, new_value,
+                                   weakened, actor, justification)
+    SELECT r.rp_id, r.client_id, 'SECRET_ROTATED', 'login_subject_key',
+           format('version %s, answered until %s', k.version, to_char(k.ends_at, 'YYYY-MM-DD HH24:MI')),
+           format('version %s', NEW.version), FALSE,
+           NULLIF(current_setting('polaris.actor', true), ''), v_why
+      FROM RelyingParty r JOIN RelyingPartySubjectKey k ON k.rp_id = r.rp_id AND k.version = NEW.version - 1
+     WHERE r.rp_id = NEW.rp_id;
+    RETURN NEW;
+END$$;
+
+DROP TRIGGER IF EXISTS trg_login_subject_renewed ON RelyingPartySubjectKey;
+CREATE TRIGGER trg_login_subject_renewed
+    AFTER INSERT ON RelyingPartySubjectKey
+    FOR EACH ROW WHEN (NEW.version > 1) EXECUTE FUNCTION record_login_subject_renewal();
+
 -- The record itself is an audit of record.
 DROP TRIGGER IF EXISTS trg_rp_event_append_only ON RelyingPartyEvent;
 CREATE TRIGGER trg_rp_event_append_only

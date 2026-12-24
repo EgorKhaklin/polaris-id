@@ -781,7 +781,9 @@ def main(argv=None):
     p.add_argument("--out", help="write the proof to a file instead of stdout")
     p.set_defaults(fn=cmd_prove_membership)
 
-    p = sub.add_parser("grant", help="authorize an agent for named actions without handing over the holder key (P9.8)")
+    p = sub.add_parser("grant", help="authorize an agent for named actions without handing over the holder key; the "
+                                     "service also checks the credential, so whoever brings the chain to it carries "
+                                     "the credential too (P9.8)")
     p.add_argument("--agent-key", required=True, help="the agent's PUBLIC key hex; it proves possession of the private half to act")
     p.add_argument("--agent-algorithm", default="ML-DSA-65", help="the agent key's algorithm")
     p.add_argument("--action", action="append", required=True,

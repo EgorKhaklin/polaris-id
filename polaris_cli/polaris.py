@@ -47,6 +47,7 @@ drift from what the program accepts):
     rp-register          Register a relying-party org for the /api/v1 verification API
     rp-history           Every recorded decision about a relying party, and by whom
     rp-policy            Set a relying party's registered auth-broker policy (step-up, enrollment, context)
+    rp-subject-renew     Give a relying party a new login-subject key, with an overlap for its accounts
     registration-code    Make the one-time code a holder registers their key with, at the counter
     key-register         Register an authority signing key (P8.7b): it becomes the agency's current key
     key-retire           Retire an authority key: an orderly rotation, effective from an instant
@@ -2692,6 +2693,16 @@ def build_parser():
                        help='Why the policy is changing; recorded on the event, and required '
                             'when the change weakens the policy')
 
+    # rp-subject-renew: the next key of a relying party's login subjects
+    p_rps = sub.add_parser('rp-subject-renew',
+                           help="Give a relying party a new login-subject key, with an overlap for its accounts")
+    p_rps.add_argument('client_id', help='The relying party client_id')
+    p_rps.add_argument('--overlap-days', type=int, required=True, metavar='N',
+                       help='Days in which a login gives the old subject beside the new one (0 to 366). The '
+                            'relying party finds an account under its old subject only in these days')
+    p_rps.add_argument('--justification', default=None,
+                       help='Why (at least 20 characters). Recorded with the change')
+
     # rp-history (v9.425): what has been decided about a relying party, and by whom
     p_rph = sub.add_parser('rp-history',
                            help='Every recorded decision about a relying party (registration, '
@@ -2958,9 +2969,9 @@ def cmd_anchor_list(args):
         conn.close()
 
 
-_RP_OWNER_ONLY = ("Refused: registering a relying party or setting its policy is a governance decision "
-                  "the application's database role cannot make. Run it as the schema owner (set "
-                  "POLARIS_DB_USER).\n")
+_RP_OWNER_ONLY = ("Refused: registering a relying party, setting its policy or renewing its login subject "
+                  "is a governance decision the application's database role cannot make. Run it as the "
+                  "schema owner (set POLARIS_DB_USER).\n")
 
 
 def cmd_rp_policy(args):
@@ -3021,6 +3032,43 @@ def cmd_rp_policy(args):
         conn.rollback(); sys.stderr.write(red(_RP_OWNER_ONLY)); return 3
     except Exception as e:
         conn.rollback(); print(red(f"rp-policy failed: {e}")); return 1
+    finally:
+        conn.close()
+
+
+def cmd_rp_subject_renew(args):
+    """Give a relying party the next key for its login subjects (docs/design/auth-broker.md), at its
+    request. Every holder gets a new `sub` there. For --overlap-days a login also carries
+    `previous_id_token` with the old one, and the relying party moves each account it finds under
+    that; an account whose holder does not log in by then is a stranger afterwards. One renewal at
+    a time. The database makes the key and records the renewal; no key is ever shown."""
+    if len((args.justification or '').strip()) < 20:
+        sys.stderr.write(red("--justification must be at least 20 characters: a renewed login subject changes "
+                             "what the relying party knows every holder by, and the reason is recorded with it.\n"))
+        return 1
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            _declare_actor(cur, args.justification)
+            cur.execute("SELECT version, previous_until FROM uc_renew_login_subject(%s, %s)",
+                        (args.client_id, args.overlap_days))
+            row = cur.fetchone()
+            conn.commit()
+        print(green(f"\u2713 Login subject of {args.client_id}: version {row['version']}"))
+        if args.overlap_days:
+            print(f"  Until {row['previous_until']:%Y-%m-%d %H:%M} UTC each login also carries previous_id_token, "
+                  "with the subject before it.")
+        else:
+            print("  No overlap: from now on every holder is a new account at this relying party.")
+        return 0
+    except psycopg2.errors.InsufficientPrivilege:
+        conn.rollback()
+        sys.stderr.write(red(_RP_OWNER_ONLY))
+        return 3
+    except psycopg2.Error as e:
+        conn.rollback()
+        sys.stderr.write(red(f"rp-subject-renew failed: {db_error_message(e)}\n"))
+        return 1
     finally:
         conn.close()
 
@@ -3265,6 +3313,7 @@ HANDLERS = {
     'audit-log':        cmd_audit_log,
     'rp-register':      cmd_rp_register,
     'rp-policy':        cmd_rp_policy,
+    'rp-subject-renew': cmd_rp_subject_renew,
     'rp-history':       cmd_rp_history,
     'registration-code': cmd_registration_code,
     'key-register':     cmd_key_register,
