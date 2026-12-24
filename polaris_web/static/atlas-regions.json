@@ -1,5 +1,5 @@
 {
- "_about": "Where the Atlas places a jurisdiction on its map (lab/strategy/009, step 4): one reference point per ISO 3166-2 code, the region's approximate centre, taken from polaris_sim/reference.py. The map never places anything from where a verification happened. A jurisdiction missing here is counted and not placed; an operator adds its own jurisdictions here.",
+ "_about": "Where the Atlas places a jurisdiction on its map (lab/strategy/009, step 4): one reference point per ISO 3166-2 code, the region's approximate center. The map never places anything from where a verification happened. A jurisdiction missing here is counted and not placed; an operator adds its own jurisdictions here.",
  "regions": {
   "US": {
    "name": "United States",

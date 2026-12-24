@@ -60,7 +60,6 @@ import functools
 import sys
 import time
 import math
-import pathlib
 from datetime import datetime, timedelta, timezone
 
 from flask import (
@@ -447,12 +446,6 @@ def _env_flag(name, default):
 DEMO_MODE = _env_flag('POLARIS_DEMO_MODE', not _PRODUCTION) and not _PRODUCTION
 if _PRODUCTION and _env_flag('POLARIS_DEMO_MODE', False):
     print("[boot] POLARIS_DEMO_MODE is ignored under POLARIS_ENV=production", file=sys.stderr)
-
-# LAUNCHER_WATCH: the macOS launcher's browser-presence beacon and its two
-# control routes. Off unless the launcher (or the dev compose it drives) says
-# so, so a server deployment renders no beacon script and answers 404 on the
-# launcher routes.
-LAUNCHER_WATCH = _env_flag('POLARIS_LAUNCHER_WATCH', False)
 
 # SIM_MODE: the Atlas live-simulation control (v9.261, roadmap P2.14 S4). A
 # dev/demo instrument that streams NOTIONAL national activity through the real
@@ -1332,11 +1325,8 @@ def _security_before_request():
                             detail=f"login from {security.client_ip()}")
             abort(429)
 
-    # Rate-limit all state-changing requests (per IP) — but exempt the
-    # heartbeat / quit endpoints, which fire every 10s by design and are
-    # not user-initiated state changes.
-    launcher_beacon = LAUNCHER_WATCH and request.path.startswith(('/api/heartbeat', '/api/quit'))
-    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and not launcher_beacon:
+    # Rate-limit all state-changing requests (per IP)
+    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
         if not security.rate_limiter.allow(
             f"write:{security.client_ip()}",
             security.RATE_LIMIT_WRITE_MAX,
@@ -1530,7 +1520,6 @@ def _inject_security_context():
         # served polaris.css?v= with an empty query.
         'polaris_version': POLARIS_VERSION,
         'demo_mode': DEMO_MODE,
-        'launcher_watch': LAUNCHER_WATCH,
         'sim_mode': SIM_MODE,
         'atlas_provenance': atlas_provenance(),
         # The error page shows this so an operator can quote one string that
@@ -1541,69 +1530,6 @@ def _inject_security_context():
         'signing': {'real': pqc_signing.is_enabled(), 'algorithm': pqc_signing.algorithm_name()},
     })
     return ctx
-
-
-# ----------------------------------------------------------------------------
-# Liveness: browser-presence beacon for the macOS launcher
-# ----------------------------------------------------------------------------
-# The launcher script can run in foreground "watch" mode. While the browser
-# tab is open, JavaScript fires POST /api/heartbeat every ~10s. On tab close,
-# it fires a sendBeacon to /api/quit. The launcher polls this state and tears
-# the stack down when the user closes the tab.
-#
-# State lives in /tmp/polaris-state, mounted into the container via
-# docker-compose so the host launcher can read the same files.
-
-POLARIS_STATE_DIR = os.environ.get('POLARIS_STATE_DIR', '/tmp/polaris-state')
-HEARTBEAT_FILE = os.path.join(POLARIS_STATE_DIR, 'heartbeat')
-QUIT_FILE      = os.path.join(POLARIS_STATE_DIR, 'quit')
-
-
-def _ensure_state_dir():
-    try:
-        os.makedirs(POLARIS_STATE_DIR, exist_ok=True)
-        # In production the container owns this directory and no host launcher
-        # shares it, so lock it to the owner (0o700). It can hold sensitive state
-        # (in dev, the persisted secret_key), so a world-writable mode there would
-        # let any local account replace those files. Outside production the mode
-        # is left as it is and never widened here: the watch-mode launcher, whose
-        # docker dev path shares these files across uids, creates the directory
-        # and sets the mode it needs before the stack starts (prepare_state_dir).
-        if _PRODUCTION:
-            os.chmod(POLARIS_STATE_DIR, 0o700)
-    except (OSError, PermissionError):
-        pass
-
-
-@app.route('/api/heartbeat', methods=['POST'])
-@security.reject_cross_site
-def api_heartbeat():
-    """Browser is still alive; refresh the heartbeat timestamp. 204, no body.
-    Exists only when the launcher's watch mode is on."""
-    if not LAUNCHER_WATCH:
-        abort(404)
-    _ensure_state_dir()
-    try:
-        pathlib.Path(HEARTBEAT_FILE).touch()
-    except (OSError, PermissionError):
-        pass
-    return ('', 204)
-
-
-@app.route('/api/quit', methods=['POST'])
-@security.reject_cross_site
-def api_quit():
-    """Browser tab is closing; explicit shutdown signal for the launcher.
-    Unauthenticated by design (the tab may have no session); guarded against
-    cross-site drive-by POSTs; exists only when the launcher's watch mode is on."""
-    if not LAUNCHER_WATCH:
-        abort(404)
-    _ensure_state_dir()
-    try:
-        pathlib.Path(QUIT_FILE).touch()
-    except (OSError, PermissionError):
-        pass
-    return ('', 204)
 
 
 # ----------------------------------------------------------------------------
@@ -2438,7 +2364,7 @@ def _zk_verify_and_consume(epoch_id, context_id, nonce, proof_bundle):
 # Duress code endpoints (R11-5 / M2-10 / v8.24)
 #
 # Compulsion resistance per PDF §9.5. The DuressEvent table is the 8th
-# audit-of-record. The /duress route is the admin-only operator dashboard
+# audit-of-record. The /duress route is the dashboard for admins and auditors
 # showing unacknowledged duress signals; /api/duress/record is the
 # direct-call entrypoint used by automation and test paths (the normal
 # duress path is invoked silently by verifications_new on a code match).
@@ -2930,6 +2856,8 @@ import oid4vci_routes       # noqa: E402,F401  -- OpenID4VCI: wallet copies, per
 
 if __name__ == '__main__':
     port = int(os.environ.get('POLARIS_PORT', 5000))
-    print(f"Polaris web interface starting on http://0.0.0.0:{port}")
+    # This computer only, unless POLARIS_BIND_ADDRESS names another address.
+    bind_address = os.environ.get('POLARIS_BIND_ADDRESS') or '127.0.0.1'
+    print(f"Polaris web interface starting on http://{bind_address}:{port}")
     print(f"Database: {DB_CONFIG['database']} @ {DB_CONFIG['host']}")
-    app.run(host='0.0.0.0', port=port, debug=False)
+    app.run(host=bind_address, port=port, debug=False)

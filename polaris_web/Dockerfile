@@ -52,5 +52,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl --fail --silent http://localhost:5000/ || exit 1
 
 # Default command runs gunicorn (production); override with `python3 app.py`
-# for the Flask development server when debugging.
+# for the Flask development server when debugging, with POLARIS_BIND_ADDRESS=0.0.0.0
+# so that it answers the container's own network.
 CMD ["gunicorn", "--config", "gunicorn.conf.py", "app:app"]

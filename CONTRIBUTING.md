@@ -179,4 +179,4 @@ Do not open a public issue for a vulnerability; see [SECURITY.md](SECURITY.md).
 [Apache 2.0](LICENSE). Building on Polaris is encouraged, provided the constitutional constraints are
 not weakened in the derivative.
 
-*Maintainer: Egor Khaklin. Last updated: 2026-10-11 (v1.0.0).*
+*Maintainer: Egor Khaklin. Last updated: 2026-12-24 (v1.0.0).*

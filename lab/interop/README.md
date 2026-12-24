@@ -1,16 +1,29 @@
-# lab/interop: what OpenID4VP + HAIP would actually cost
+# lab/interop: runs against outside implementations
 
-**Purpose:** the operating contract names OpenID4VP 1.0 + HAIP as the first interoperability
-target and says to pick **one** credential format *"based on the first real use case"*. There
-is no use case yet, so this measures what each choice costs, so the decision is made with
-numbers rather than preference.
+**Reader:** anyone checking what Polaris has been run against.
+[docs/reference/INTEROP.md](../../docs/reference/INTEROP.md) is the current list: each
+implementation with its version, date, result and the controls that had to be refused. This folder
+holds the walks, the scripts and the evidence behind it, and
+[`wallet-canary.yml`](../../.github/workflows/wallet-canary.yml) runs most of the walks again every
+week.
 
-**Nothing is built here and nothing is proposed.** This is the assessment that precedes the
-decision.
+| Directory | What it holds |
+|---|---|
+| [altid](altid/README.md), [axle](axle/README.md), [cheqd](cheqd/README.md), [credo](credo/README.md), [erica](erica/README.md), [eudi-dev](eudi-dev/README.md), [eudi-ios](eudi-ios/README.md), [eudi-issuer](eudi-issuer/README.md), [eudi-kt](eudi-kt/README.md), [irmago](irmago/README.md), [multipaz](multipaz/README.md), [oid4vcgo](oid4vcgo/README.md), [procivis](procivis/README.md), [protocolsoup](protocolsoup/README.md), [spruceid](spruceid/README.md), [swiyu](swiyu/README.md), [vck](vck/README.md), [waltid](waltid/README.md), [yivi](yivi/README.md) | One outside implementation each: how it was run and what happened |
+| [negative-vectors](negative-vectors/README.md) | Refusal vectors that any verifier can run |
+| [mdoc](mdoc/README.md) | mdoc presentations decided offline, with a second witness |
+| [status-list](status-list/README.md), [transaction-data](transaction-data/README.md) | Outside Token Status Lists and published `transaction_data` vectors, decided by the package |
+| [response-uri-statuses](response-uri-statuses/README.md), [browser-cors](browser-cors/README.md) | What the Response URI answers, and a browser reading `serve --cors-origin` |
+| [sd-jwt-ref](sd-jwt-ref/README.md) | A product-issued wallet copy verified by the reference `sd-jwt` library |
 
----
+## The September 2026 assessment: what OpenID4VP + HAIP would cost
 
-## Correction, 2026-09-13: the first version of this file measured the wrong direction
+Begun before the verifier existed. The operating contract named OpenID4VP 1.0 + HAIP as the first
+interoperability target and said to pick **one** credential format *"based on the first real use
+case"*. There was no use case then, so this measured what each choice costs, to make the decision
+with numbers rather than preference.
+
+### Correction, 2026-09-13: the first version of this file measured the wrong direction
 
 The first version concluded: *"the credential format is the cheap part, and it is not the
 blocker. The signature algorithm is."* That conclusion is correct about the direction it
@@ -38,7 +51,7 @@ decision that does not need any of them.
 
 ---
 
-## What the verifier test plan actually is
+### What the verifier test plan actually is
 
 Measured from the OpenID Foundation's own instructions, 2026-09-13, not inferred:
 
@@ -68,7 +81,7 @@ accepts is a different test plan, for a different role, and is not a prerequisit
 
 ---
 
-## The suite is running, locally, and the plan has been created
+### The suite is running, locally, and the plan has been created
 
 **2026-09-14.** Not read about: run. The suite is MIT licensed with prebuilt images, so this
 took a clone and a `docker compose -f docker-compose-prebuilt.yml up -d`: MongoDB, an nginx and
@@ -110,7 +123,7 @@ Nothing here earns a row in `lab/EXTERNAL-NOUNS.md`. (The wallet row was filled 
 2026-09-15 by walt.id Wallet API v2, which is a different encounter entirely: a named
 outside implementation, run unmodified, that presented and was accepted.)
 
-### Then the whole request, and the suite accepts it
+#### Then the whole request, and the suite accepts it
 
 [`probe.py`](probe.py) builds a real OpenID4VP 1.0 authorization request, serves it, and
 prints the suite's verdicts. It is deliberately **not a verifier**: the credential the wallet
@@ -147,7 +160,7 @@ What has been established is that the instrument works, that the complete recipe
 conforming request is known and verified rather than estimated, and that what remains between
 this repository and a real result is the verification itself.
 
-### What it pins, and what it leaves open
+#### What it pins, and what it leaves open
 
 `VP1FinalVerifierTestPlanHaip` pins two variants in source, and the live instance shows a third
 pinned by having exactly one legal value:
@@ -163,7 +176,7 @@ Omitting `response_mode` is refused outright: *"TestModule
 'oid4vp-1final-verifier-happy-flow' requires a value for variant 'response_mode'"*. So an
 encrypted JWT response is not a choice. It is the profile.
 
-### The format choice is decided by where the tests are
+#### The format choice is decided by where the tests are
 
 Twelve modules were defined on 2026-09-14. **How many apply depends entirely on the format**,
 and the two answers are not close. Measured that day by creating both plans:
@@ -186,7 +199,7 @@ SD-JWT VC bought seven.** Choosing the format Polaris already has would mean cer
 a quarter of the plan, and the six tests it would skip are exactly the holder-binding and
 disclosure-integrity refusals that are worth being tested on.
 
-### How a test passes, which is the detail that changes the plan of work
+#### How a test passes, which is the detail that changes the plan of work
 
 From the modules' own summaries: on a positive test *"a screenshot showing the successful
 verification must be uploaded; the test finishes as REVIEW."* On a negative test *"on a 4xx
@@ -202,7 +215,7 @@ to an external adversary Polaris has ever been offered.
 It also names the one structural thing `polaris-verify` cannot do: a 4xx is an HTTP response,
 and the product artifact is a CLI that opens no socket.
 
-### What Polaris would have to produce
+#### What Polaris would have to produce
 
 Every item below is a condition class the suite runs against the incoming request, with the
 spec section it cites:
@@ -247,7 +260,7 @@ write down and slow to actually have.
 
 ---
 
-## What actually blocks it, measured from the tree
+### What actually blocks it, measured from the tree
 
 | Required | In the tree, 2026-09-14 |
 |---|---|
@@ -281,7 +294,7 @@ mismatch, which is enough to drive it but not enough to run a flow through a bro
 
 ---
 
-## What a pass would prove, and what it would not
+### What a pass would prove, and what it would not
 
 A green `oid4vp-1final-verifier-haip-test-plan` says: Polaris speaks OpenID4VP 1.0 correctly
 enough to obtain and check a presentation from an implementation it has never seen, under the
@@ -297,7 +310,7 @@ field to read as more than it is.
 
 ---
 
-## The issuer direction, which is a separate milestone
+### The issuer direction, which is a separate milestone
 
 The three options below are unchanged and still real. They are what it takes for a
 credential **Polaris signs** to be accepted by somebody else. None of them is needed to run
@@ -328,7 +341,7 @@ because the bridge, the drill and the design doc exist and SD-JWT VC is zero fil
 
 ---
 
-## What was run
+### What was run
 
 `packages/polaris-oid4vp` is the verifier this assessment was scoping: SD-JWT VC verification,
 ECDH-ES response decryption, the signed request object, and a two-endpoint HTTPS listener that

@@ -266,8 +266,7 @@ def individuals_delete(ind_id):
 # CIVIC ENROLLMENT VIEW (R11-4 / M2-9)
 #
 # Per-jurisdiction × status rollup. Counts only — per-individual enumeration
-# of NOT_ENROLLED is NOT a first-class query, by deliberate design. An
-# admin who needs it must write the join directly, leaving an audit trace.
+# of NOT_ENROLLED is NOT a first-class query, by deliberate design.
 # See docs/design/tiered-enrollment.md for the asymmetric-design rationale.
 # ============================================================================
 

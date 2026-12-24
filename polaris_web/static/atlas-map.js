@@ -282,8 +282,8 @@
             // of date (a signature changed in the repo but the running DB has the old one).
             detail.textContent = /HTTP 5\d\d/.test(msg)
                 ? 'server error (' + msg + '). The atlas database functions may be '
-                  + 'out of date, reload the schema (./polaris_mac_launch.sh up, or '
-                  + 'reset to fully reload).'
+                  + 'out of date: on a laptop, ./polaris.sh brings them up to date; '
+                  + 'elsewhere, scripts/polaris-migrate.sh --sync-objects.'
                 : (msg ? 'network or server problem (' + msg + ').' : 'connection problem.');
         }
     }

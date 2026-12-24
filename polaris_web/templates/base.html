@@ -130,7 +130,6 @@
     {% endblock %}
 {% endif %}
     {% block scripts %}{% endblock %}
-    {% if launcher_watch %}<script src="{{ url_for('static', filename='heartbeat.js') }}?v={{ polaris_version }}" defer></script>{% endif %}
     <script src="{{ url_for('static', filename='shell.js') }}?v={{ polaris_version }}" defer></script>
     <script src="{{ url_for('static', filename='flash-dismiss.js') }}?v={{ polaris_version }}" defer></script>
     <script src="{{ url_for('static', filename='confirm-submit.js') }}?v={{ polaris_version }}" defer></script>

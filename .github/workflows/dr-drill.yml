@@ -5,13 +5,14 @@
 # with --record: a pgBackRest-archiving primary is backed up, written to for
 # 90 s, killed and destroyed, and restored from the repo with the application
 # brought up against it; the measured RPO and RTO are appended as a row to
-# docs/operator/DR-DRILLS.md and COMMITTED to main by this workflow, pass or
-# fail. The row is the proof the roadmap asks for; a failed row is the most
-# important one. Every push also runs the same drill in ci.yml (job dr-drill)
-# without recording. Pinned by check_dr_drill_scheduled.
+# docs/operator/DR-DRILLS.md, and this workflow commits the row, pass or fail,
+# to a drill-ledger/ branch. A pull request brings it to main, which accepts
+# changes only through pull requests. The row is the proof the roadmap asks for;
+# a failed row is the most important one. Every push also runs the same drill in
+# ci.yml (job dr-drill) without recording. Pinned by check_dr_drill_scheduled.
 #
 # The ledger commit is a docs-only change; ci.yml ignores that path on push so
-# the monthly row does not spend a full CI run.
+# the merge of a monthly row does not spend a full CI run on main.
 # ============================================================================
 
 name: DR drill (monthly, results committed)

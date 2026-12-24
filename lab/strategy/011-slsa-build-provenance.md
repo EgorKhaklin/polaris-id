@@ -6,6 +6,9 @@ owner's list). State: APPROVED by the owner 2026-10-02 (decision D14): build the
 provenance after 1.0.0-rc.71 ships, with publish.yml publishing the attested files so the bytes on
 PyPI and npm are the bytes the provenance names. The falsifiers in section 10 were written before the build.
 
+**Update 2026-12-24:** not built yet. Next is the reusable workflow of section 1: it builds the
+distributions once and attests them from a job that runs no build step.
+
 ---
 
 ## The finding that started it

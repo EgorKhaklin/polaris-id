@@ -4,10 +4,10 @@
 poseidon.py - an independent, from-scratch Poseidon-Goldilocks permutation.
 
 This is the "second witness" half of Polaris's ZK verdict. It shares NO code
-with the Rust crate (polaris_zk) or with Glass; it is a deliberately separate
+with the Rust crate (polaris_zk); it is a deliberately separate
 re-implementation in a different language and a different number representation
-(plain Python int mod p, not Rust's base-2^64 limbs). The Pentecost discipline:
-a proof you cannot independently check is just a promise.
+(plain Python int mod p, not Rust's base-2^64 limbs): a proof you cannot
+independently check is just a promise.
 
 The permutation is the textbook reference Poseidon (no FAST_PARTIAL_ROUND
 optimization): for each round, add round constants, apply the x^7 S-box

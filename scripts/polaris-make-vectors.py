@@ -21,7 +21,9 @@ The vector records which implementation produced it (`_vector.provenance`); the
 crypto is standard ML-DSA-65 over SHA3-256(token_value) with an empty context, so
 the verdict is implementation-independent.
 
-Usage:  python3 scripts/polaris-make-vectors.py [--out vectors]
+Usage:  python3 scripts/polaris-make-vectors.py --out FOLDER
+
+The set in vectors/ is published and fixed: name another folder.
 """
 import argparse
 import hashlib

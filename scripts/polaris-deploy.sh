@@ -7,7 +7,7 @@
 # Arc B Phase 1 (v8.77). Orchestrates the prod stack with rollback-on-fail
 # semantics. Three modes:
 #
-#   dev       — delegates to ./polaris_mac_launch.sh (no production stack)
+#   dev       : starts the laptop stack, ./polaris.sh (no production stack)
 #   staging   — same as prod but with staging.${POLARIS_DOMAIN}
 #   prod      — full production: build + migrate + smoke + swap
 #
@@ -62,8 +62,7 @@ done
 
 case "${MODE}" in
     dev)
-        echo "  → dev mode: delegating to polaris_mac_launch.sh"
-        exec "${POLARIS_ROOT}/polaris_mac_launch.sh" up
+        exec bash "${POLARIS_ROOT}/polaris.sh" start
         ;;
     staging|prod) ;;
     *)

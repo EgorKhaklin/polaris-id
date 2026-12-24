@@ -2376,81 +2376,112 @@ def test_thesis_terminus_check_discriminates(tmp_path):
         "past v9.40 the retired/inconclusive framing must pass"
 
 
+#: What the launcher's checks read, copied from the tree: each case below changes one of these.
+_LAUNCHER_FILES = ("polaris.sh", "polaris_web/docker-compose.yml", "polaris_web/Dockerfile", "polaris_web/app.py",
+                   "scripts/polaris-migrate.sh", "scripts/polaris-test.sh", "scripts/polaris-preflight.sh",
+                   ".gitignore", ".dockerignore")
+
+
+def _launcher_tree(tmp_path, rel=None, old=None, new=None):
+    """The launcher and the files its checks read, with `old` replaced by `new` in `rel`."""
+    here = pathlib.Path(__file__).resolve().parent.parent
+    for name in _LAUNCHER_FILES:
+        text = (here / name).read_text()
+        if name == rel:
+            assert text.count(old) == 1, "%r must occur once in %s, not %d times" % (old, rel, text.count(old))
+            text = text.replace(old, new)
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    return tmp_path
+
+
+def _launcher_check_detects(tmp_path, fn, cases):
+    """`fn` passes on the tree's own files, and fails, saying why, on each (file, old, new, why)."""
+    assert fn(_launcher_tree(tmp_path))[0].level == "OK", "%s must PASS on the tree's files" % fn.__name__
+    for rel, old, new, why in cases:
+        out = fn(_launcher_tree(tmp_path, rel, old, new))
+        assert out[0].level == "FAIL" and why in out[0].message, \
+            "%s must FAIL and say %r when %r becomes %r, not %s" % (fn.__name__, why, old[:50], new[:50], out[0])
+    _launcher_tree(tmp_path)
+    (tmp_path / "polaris.sh").unlink()
+    assert fn(tmp_path)[0].level == "FAIL", "%s must FAIL without polaris.sh" % fn.__name__
+
+
 def test_launcher_current_check_discriminates(tmp_path):
-    GOOD = (
-        'req="$WEB_DIR/requirements.txt"\n'
-        'pip install --quiet -r "$req"\n'
-        'build_zk_binary() { cargo build --release --bin polaris-zk; export POLARIS_ZK_BINARY; }\n'
-        'run_tests() { python -m polaris_checks.run; python -m unittest '
-        'test_check_constraints test_invariants_property test_redaction_property test_app; }\n')
-
-    def write(sh):
-        (tmp_path / "polaris_mac_launch.sh").write_text(sh)
-
-    # 1. Hardcoded pip list, no requirements.txt -> FAIL.
-    write("pip install flask psycopg2-binary gunicorn werkzeug webauthn\n"
-          "polaris_checks test_check_constraints test_invariants_property test_redaction_property polaris-zk\n")
-    assert checks.check_launcher_current(tmp_path)[0].level == "FAIL", \
-        "must FAIL on a hardcoded pip list"
-
-    # 2. Installs from requirements.txt but the test command omits canonical suites -> FAIL.
-    write('pip install -r requirements.txt\nrun_tests() { python test_app.py; }\npolaris-zk\n')
-    assert checks.check_launcher_current(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the test command omits the canonical suites"
-
-    # 3. Deps + suites fine but no ZK binary reference -> FAIL.
-    write('pip install -r requirements.txt\n'
-          'run_tests(){ polaris_checks.run test_check_constraints test_invariants_property test_redaction_property; }\n')
-    assert checks.check_launcher_current(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the launcher never builds/references the ZK binary"
-
-    # 4. All three present -> OK.
-    write(GOOD)
-    assert checks.check_launcher_current(tmp_path)[0].level == "OK", \
-        "must PASS when deps come from requirements.txt, the suite is canonical, and ZK is built"
+    assert checks.check_launcher_current(_launcher_tree(tmp_path))[0].level == "OK", "must PASS on the tree's files"
+    bring = "bring_up() { compose up -d --build ||"
+    cases = [("polaris.sh", bring, "bring_up() { %s; compose up -d --build ||" % cmd, "must install nothing")
+             for cmd in ("brew install postgresql@16", "pip3 install flask", "sudo true", "cargo build --release")]
+    cases += [
+        ("polaris.sh", bring, "bring_up() { compose up -d ||", "must carry --build"),
+        ("polaris.sh", bring, "# compose up -d --build\nbring_up() { compose up -d ||", "must carry --build"),
+        ("polaris.sh", bring, "bring_up() { compose up -d --build --no-build ||", "must carry --build"),
+        ("polaris_web/Dockerfile", "--require-hashes -r /tmp/requirements.txt", "flask psycopg2-binary gunicorn",
+         "hardcoded list"),
+        ("polaris_web/Dockerfile", "--require-hashes -r /tmp/requirements.txt", "-r /tmp/requirements.txt",
+         "--require-hashes"),
+        ("scripts/polaris-test.sh", "test_invariants_property test_redaction_property)", "test_redaction_property)",
+         "test_invariants_property"),
+    ]
+    _launcher_check_detects(tmp_path, checks.check_launcher_current, cases)
+    # The preflight names the check layer twice, the second time over a pristine copy.
+    _launcher_tree(tmp_path)
+    preflight = tmp_path / "scripts/polaris-preflight.sh"
+    preflight.write_text(preflight.read_text().replace("-m polaris_checks.run", "-V"))
+    out = checks.check_launcher_current(tmp_path)
+    assert out[0].level == "FAIL" and "polaris_checks" in out[0].message, "must FAIL when the preflight skips the checks"
 
 
 def test_launcher_refreshes_code_check_discriminates(tmp_path):
-    sh = tmp_path / "polaris_mac_launch.sh"
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    mig = scripts / "polaris-migrate.sh"
-
-    GOOD_SYNC = ('sync_db_docker() {\n'
-                 '    polaris-migrate.sh --target=dev-stack --up\n'
-                 '    polaris-migrate.sh --target=dev-stack --sync-objects\n'
-                 '}\n')
-    GOOD_NATIVE = 'launch_native() {\n    polaris-migrate.sh --sync-objects\n}\n'
-    GOOD_MIG = 'OBJECT_FILES=(\n    05_procedures.sql\n    11_atlas.sql\n)\n'
-
-    # The v9.159 regression: the string "11_atlas.sql" present (native path),
-    # but launch_docker never syncs. The old presence-grep passed this for
-    # months while the default path shipped stale functions.
-    mig.write_text(GOOD_MIG)
-    sh.write_text(GOOD_SYNC + GOOD_NATIVE +
-                  'launch_docker() {\n    docker compose up -d\n}\n')
-    assert checks.check_launcher_refreshes_code(tmp_path)[0].level == "FAIL", \
-        "must FAIL when launch_docker never calls sync_db_docker"
-
-    # Docker path syncs but only ONE half (objects without migrations).
-    sh.write_text('sync_db_docker() {\n'
-                  '    polaris-migrate.sh --target=dev-stack --sync-objects\n'
-                  '}\n' + GOOD_NATIVE +
-                  'launch_docker() {\n    sync_db_docker\n}\n')
-    assert checks.check_launcher_refreshes_code(tmp_path)[0].level == "FAIL", \
-        "must FAIL when sync_db_docker skips the migration half"
-
+    assert checks.check_launcher_refreshes_code(_launcher_tree(tmp_path))[0].level == "OK", "must PASS on the tree's files"
+    step = "    step Database sync_database || fail"
+    _launcher_check_detects(tmp_path, checks.check_launcher_refreshes_code, [
+        ("polaris.sh", step, "    : || fail", "must run sync_database after bring_up"),
+        ("polaris.sh", step, "    # step Database sync_database || fail", "must run sync_database after bring_up"),
+        ("polaris.sh", step, "    step Database sync_database || say", "stop when it fails"),
+        ("polaris.sh", "    session_secret\n", "    session_secret\n    page_answers && return 0\n",
+         "can leave before sync_database"),
+        ("polaris.sh", "--target=dev-stack --up \\\n", "--target=dev-stack --status \\\n", "BOTH halves"),
+        ("polaris.sh", "--target=dev-stack --sync-objects", "--target=dev-stack --up", "BOTH halves"),
+        ("polaris.sh", "--target=dev-stack --up \\\n        &&", "--target=dev-stack --up \\\n        ||",
+         "only after the first succeeds"),
+        ("polaris.sh", "--target=dev-stack --sync-objects", "--target=docker-stack --sync-objects", "BOTH halves"),
+    ])
     # The migrate tool itself lost the atlas file from its object list.
-    mig.write_text('OBJECT_FILES=(\n    05_procedures.sql\n)\n')
-    sh.write_text(GOOD_SYNC + GOOD_NATIVE +
-                  'launch_docker() {\n    sync_db_docker\n}\n')
+    _launcher_tree(tmp_path)
+    mig = tmp_path / "scripts/polaris-migrate.sh"
+    mig.write_text(mig.read_text().replace("11_atlas.sql", "11_other.sql"))
     assert checks.check_launcher_refreshes_code(tmp_path)[0].level == "FAIL", \
         "must FAIL when --sync-objects no longer covers 11_atlas.sql"
 
-    # Both paths sync through the one tool, and the tool covers the atlas -> OK.
-    mig.write_text(GOOD_MIG)
-    assert checks.check_launcher_refreshes_code(tmp_path)[0].level == "OK", \
-        "must PASS when both launcher paths sync migrations + objects via the migrate tool"
+
+def test_laptop_stack_answers_this_computer_check_discriminates(tmp_path):
+    fn = checks.check_laptop_stack_answers_this_computer
+    compose, app = "polaris_web/docker-compose.yml", "polaris_web/app.py"
+    port = '      - "${POLARIS_BIND_ADDRESS:-127.0.0.1}:${POLARIS_HOST_PORT:-5000}:5000"\n'
+    bind = "bind_address = os.environ.get('POLARIS_BIND_ADDRESS') or '127.0.0.1'"
+    run = "app.run(host=bind_address, port=port, debug=False)"
+    _launcher_check_detects(tmp_path, fn, [
+        (compose, port, '      - "${POLARIS_HOST_PORT:-5000}:5000"\n', "it has: - "),
+        (compose, port, '      - "5000:5000"\n', "it has: - "),
+        (compose, port, '      - "0.0.0.0:5000:5000"\n', "0.0.0.0"),
+        (compose, port, '      - "${POLARIS_BIND_ADDRESS:-0.0.0.0}:${POLARIS_HOST_PORT:-5000}:5000"\n', "0.0.0.0"),
+        (compose, port, '      - "[::]:5000:5000"\n', "it has: - "),
+        (compose, port, port + '      - "5000"\n', "it has: - "),
+        (compose, port, "      - target: 5000\n        published: 5000\n", "it has: - "),
+        (compose, "    ports:\n" + port, "    ports: ['5000:5000']\n", "it has: "),
+        (compose, "    ports:\n" + port, "    network_mode: host\n", "publishes no port"),
+        (compose, "    # ports:\n    #   - \"5432:5432\"\n", "    ports:\n      - \"5432:5432\"\n", "5432"),
+        (app, bind, "bind_address = os.environ.get('POLARIS_BIND_ADDRESS') or '0.0.0.0'", "app.run(host=bind_address)"),
+        (app, bind, bind + "\n    bind_address = '0.0.0.0'", "app.run(host=bind_address)"),
+        (app, run, "app.run(host='0.0.0.0', port=port, debug=False)", "app.run(host=bind_address)"),
+        (app, run, "app.run(port=port, debug=False)", "app.run(host=bind_address)"),
+        (app, run, "pass  # " + run, "no app.run() start line"),
+        ("polaris.sh", 'ADDRESS="${POLARIS_BIND_ADDRESS:-127.0.0.1}"', 'ADDRESS="${POLARIS_BIND_ADDRESS:-0.0.0.0}"',
+         "must hand the stack"),
+    ])
+    _launcher_tree(tmp_path, compose, port, '      - "127.0.0.1:5000:5000"\n')
+    assert fn(tmp_path)[0].level == "OK", "must PASS on the loopback address written out"
 
 
 def test_migrate_docker_stdin_check_discriminates(tmp_path):
@@ -3683,7 +3714,7 @@ def test_supply_chain_pins_holds_every_script_pin_to_the_dependabot_pin(tmp_path
     assert good.count(pin) == 2, "the fixture drifted: polaris-deploy.sh no longer pins alpine:3.25 twice"
     deploy.write_text(good.replace(pin, f"alpine:3.25@sha256:{'d' * 64}", 1))
     found = checks.check_supply_chain_pins(tmp_path)[0]
-    assert found.level == "FAIL" and ("scripts/polaris-deploy.sh:289 pins alpine:3.25 at dddddddddddd, but "
+    assert found.level == "FAIL" and ("scripts/polaris-deploy.sh:288 pins alpine:3.25 at dddddddddddd, but "
                                       "polaris_web/Dockerfile.etcd pins it at 694479177966") in found.message, \
         f"must FAIL, naming both files, on a script no workflow calls: {found.message}"
     deploy.write_text(good)
@@ -20626,8 +20657,7 @@ def test_route_guards_check_discriminates(tmp_path):
 
 
 def test_csrf_exemptions_check_discriminates(tmp_path):
-    SEC = ("def csrf_protect(f):\n    wrapped.__polaris_csrf_protected__ = True\n    return wrapped\n\n\n"
-           "def reject_cross_site(f):\n    wrapped.__polaris_rejects_cross_site__ = True\n    return wrapped\n")
+    SEC = ("def csrf_protect(f):\n    wrapped.__polaris_csrf_protected__ = True\n    return wrapped\n")
     SUITE = ("class CrossSiteDefenceMatrixTests:\n"
              "    CSRF_EXEMPT = {\n"
              + "".join("        '/api/v1/e%d': 'machine API, no session',\n" % i for i in range(16))
@@ -20654,8 +20684,6 @@ def test_csrf_exemptions_check_discriminates(tmp_path):
     # the guards stop publishing what they enforce
     write({"polaris_web/security.py": SEC.replace("__polaris_csrf_protected__", "_csrf")})
     assert checks.check_csrf_exemptions_do_not_trust_the_session(tmp_path)[0].level == "FAIL", "must FAIL when the CSRF guard is not readable from the route table"
-    write({"polaris_web/security.py": SEC.replace("__polaris_rejects_cross_site__", "_xs")})
-    assert checks.check_csrf_exemptions_do_not_trust_the_session(tmp_path)[0].level == "FAIL", "must FAIL when the cross-site guard is not readable from the route table"
     # the declared exemptions go away
     write({"polaris_web/test_app.py": SUITE.replace("CSRF_EXEMPT", "SOME_LIST")})
     assert checks.check_csrf_exemptions_do_not_trust_the_session(tmp_path)[0].level == "FAIL", "must FAIL without the declared exemptions"
@@ -25906,293 +25934,54 @@ def test_checks_are_detection_tested_check_discriminates(tmp_path):
         "must FAIL rather than report coverage when CHECKS cannot be parsed"
 
 
-# ---------------------------------------------------------------------------
-# The launcher-watch surface. Six guards whose tests were deleted as collateral
-# in v9.55 and whose failure class came back 104 days later.
-# ---------------------------------------------------------------------------
-_GOOD_LAUNCHER = """#!/usr/bin/env bash
-#  WATCH MODE (default for `up` and `rebuild`)
-#      The launcher tears the stack down automatically when:
-#        - You close the Polaris browser tab/window
-#        - The heartbeat goes stale for >180 seconds (browser crash / network)
-
-rotate_session_secret_if_unset() {
-    if [ -n "${POLARIS_SECRET_KEY:-}" ]; then
-        return 0
-    fi
-    local secret_file="$state_dir/secret_key"
-    if [ -f "$secret_file" ] && [ -s "$secret_file" ]; then
-        POLARIS_SECRET_KEY="$(cat "$secret_file")"
-        export POLARIS_SECRET_KEY
-        return 0
-    fi
-    ( umask 077; printf '%s' "$POLARIS_SECRET_KEY" > "$secret_file" )
-    chmod 600 "$secret_file" 2>/dev/null || true
-}
-
-launch_docker() {
-    if docker_app_healthy; then
-        ok "Polaris stack already running and up-to-date"
-        rotate_session_secret_if_unset
-        docker compose up -d --force-recreate --no-deps app
-        return 0
-    fi
-    rotate_session_secret_if_unset
-    docker_compose_up_with_heal
-}
-
-launch_native() {
-    if native_running; then
-        log "Native Polaris already running (pid $prev_pid), restarting to apply session secret"
-        kill "$prev_pid" 2>/dev/null || true
-        rm -f "$PID_FILE"
-    fi
-    clear_stale_pid
-    rotate_session_secret_if_unset
-}
-
-watch_browser_presence() {
-    local stale_threshold="${POLARIS_WATCH_STALE:-180}"
-    while true; do
-        if [[ -f "$QUIT_FILE" ]]; then
-            rm -f "$QUIT_FILE"
-            hb_now=$(file_mtime "$HEARTBEAT_FILE")
-            if (( hb_now > 0 && now - hb_now < 15 )); then
-                continue
-            fi
-            _teardown_once
-            exit 0
-        fi
-        if (( hb_age > stale_threshold )); then
-            _teardown_once
-            exit 0
-        fi
-    done
-}
-"""
-
-_GOOD_HEARTBEAT = """/* heartbeat.js
- * v8.51: visibility + focus + pageshow listeners added.
- * v8.55: REMOVED the `pagehide` / `beforeunload` listeners and the
- * `farewell()` function that called sendBeacon('/api/quit'). Both events
- * fire on every navigation, so beforeunload made a click look like a close.
- */
-function beat() { fetch('/api/heartbeat', {method: 'POST'}); }
-function beatOnReturn() { if (document.visibilityState === 'visible') { beat(); } }
-document.addEventListener('visibilitychange', beatOnReturn);
-window.addEventListener('focus', beat);
-window.addEventListener('pageshow', beat);
-// v8.55: pagehide / beforeunload listeners deliberately ABSENT.
-setInterval(beat, 10000);
-"""
-
-_GOOD_COMPOSE = """services:
-  app:
-    environment:
-      POLARIS_SECRET_KEY:  ${POLARIS_SECRET_KEY:-dev-secret-rotate-in-production}
-"""
-
-
-def _launcher_tree(tmp_path, launcher=None, heartbeat=None, compose=None):
-    (tmp_path / "polaris_web" / "static").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "polaris_mac_launch.sh").write_text(
-        _GOOD_LAUNCHER if launcher is None else launcher)
-    (tmp_path / "polaris_web" / "static" / "heartbeat.js").write_text(
-        _GOOD_HEARTBEAT if heartbeat is None else heartbeat)
-    (tmp_path / "polaris_web" / "docker-compose.yml").write_text(
-        _GOOD_COMPOSE if compose is None else compose)
-    return tmp_path
-
-
-def test_launcher_stale_threshold_check_detects_its_absence(tmp_path):
-    fn = checks.check_launcher_stale_threshold_survives_tab_throttling
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    # Below the floor: 45s is the pre-v8.51 value a throttled tab trips.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER
-                   .replace("POLARIS_WATCH_STALE:-180", "POLARIS_WATCH_STALE:-45")
-                   .replace("stale for >180 seconds", "stale for >45 seconds"))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "two missed beats" in out[0].message, \
-        "must FAIL when the threshold drops under the throttling floor"
-
-    # The drift this was written for: the header keeps the old number.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(
-        "stale for >180 seconds", "stale for >45 seconds"))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "tells the reader" in out[0].message, \
-        "must FAIL when the documented threshold disagrees with the default"
-
-    # A header that stops stating the number stops being comparable.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(
-        "stale for >180 seconds", "stale eventually"))
-    assert fn(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the header no longer states a threshold"
-
-    # Vacuity: an empty launcher is not a passing door.
-    _launcher_tree(tmp_path, launcher="")
-    assert fn(tmp_path)[0].level == "FAIL", "an empty launcher must not read as OK"
-
-
-def test_heartbeat_foreground_check_detects_its_absence(tmp_path):
-    fn = checks.check_heartbeat_beats_on_foreground_return
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    for ev in ("visibilitychange", "focus", "pageshow"):
-        _launcher_tree(tmp_path, heartbeat=_GOOD_HEARTBEAT.replace(
-            "addEventListener('%s'" % ev, "addEventListener('unused_%s'" % ev))
-        out = fn(tmp_path)
-        assert out[0].level == "FAIL" and ev in out[0].message, \
-            "must FAIL and name the missing %s listener" % ev
-
-    # The defect the restored test had: listeners commented out still "appear".
-    commented = _GOOD_HEARTBEAT.replace(
-        "document.addEventListener('visibilitychange', beatOnReturn);",
-        "// document.addEventListener('visibilitychange', beatOnReturn);")
-    _launcher_tree(tmp_path, heartbeat=commented)
-    assert fn(tmp_path)[0].level == "FAIL", \
-        "a commented-out listener must not satisfy the check; the old test read it as present"
-
-    # Listening without reading visibilityState beats on the way out too.
-    _launcher_tree(tmp_path, heartbeat=_GOOD_HEARTBEAT.replace(
-        "if (document.visibilityState === 'visible') { beat(); }", "beat();"))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "visibilityState" in out[0].message, \
-        "must FAIL when visibilitychange is wired without reading visibilityState"
-
-    _launcher_tree(tmp_path, heartbeat="")
-    assert fn(tmp_path)[0].level == "FAIL", "an empty heartbeat.js must not read as OK"
-
-
-def test_heartbeat_quit_on_navigation_check_detects_its_absence(tmp_path):
-    fn = checks.check_heartbeat_does_not_quit_on_navigation
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    for ev in ("pagehide", "beforeunload"):
-        _launcher_tree(tmp_path, heartbeat=_GOOD_HEARTBEAT
-                       + "window.addEventListener('%s', farewell);\n" % ev)
-        out = fn(tmp_path)
-        assert out[0].level == "FAIL" and ev in out[0].message, \
-            "must FAIL when %s is wired again" % ev
-
-    # The file NAMES both events in its rationale block; that must not trip it.
-    assert "pagehide" in _GOOD_HEARTBEAT and "beforeunload" in _GOOD_HEARTBEAT, \
-        "the good fixture must exercise the comment-stripping, or this proves nothing"
-
-    # Anti-vacuity: absence is the guarantee, so a file wiring nothing must FAIL.
-    _launcher_tree(tmp_path, heartbeat="function beat() {}\n")
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "no listeners at all" in out[0].message, \
-        "a heartbeat that registers nothing must not pass a check about what it registers"
-
-
 def test_launcher_secret_on_running_check_detects_its_absence(tmp_path):
-    fn = checks.check_launcher_applies_session_secret_when_already_running
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    perturbations = (
-        # The v8.58 bug: the short-circuit branch stops establishing the secret. The
-        # fresh-start path below it still calls the helper, which is exactly why a
-        # function-scoped check stayed green here and the branch has to be the scope.
-        ('        ok "Polaris stack already running and up-to-date"\n'
-         "        rotate_session_secret_if_unset\n",
-         '        ok "Polaris stack already running and up-to-date"\n',
-         "returns without calling"),
-        ("--force-recreate --no-deps app", "app", "force-recreate"),
-        ("--force-recreate --no-deps app", "--force-recreate app", "--no-deps"),
-        # The native half of v8.58 was an early return, and is fixed by falling through.
-        ('        kill "$prev_pid" 2>/dev/null || true\n',
-         "        return 0\n", "returns early"),
-        ('        kill "$prev_pid" 2>/dev/null || true\n', "", "does not kill"),
-    )
-    for old, new, needle in perturbations:
-        _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(old, new, 1))
-        out = fn(tmp_path)
-        assert out[0].level == "FAIL" and needle in out[0].message, \
-            "must FAIL and say %r when %r becomes %r" % (needle, old[:40], new[:40])
-
-    # Scoped to the BRANCH: the strings existing elsewhere is not the property.
-    elsewhere = _GOOD_LAUNCHER.replace(
-        "        docker compose up -d --force-recreate --no-deps app\n", "")
-    elsewhere += "\n# docs: we used to run docker compose up --force-recreate --no-deps app\n"
-    _launcher_tree(tmp_path, launcher=elsewhere)
-    assert fn(tmp_path)[0].level == "FAIL", \
-        "the old test passed on the string existing anywhere in the file; this must not"
-
-    _launcher_tree(tmp_path, launcher="")
-    assert fn(tmp_path)[0].level == "FAIL", "an empty launcher must not read as OK"
-
-
-def test_launcher_beacon_defers_to_heartbeat_check_detects_its_absence(tmp_path):
-    fn = checks.check_launcher_quit_beacon_defers_to_fresh_heartbeat
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    # The 2026-09-15 bug exactly: honour the beacon without reading the heartbeat.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(
-        '            hb_now=$(file_mtime "$HEARTBEAT_FILE")\n'
-        "            if (( hb_now > 0 && now - hb_now < 15 )); then\n"
-        "                continue\n"
-        "            fi\n", ""))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "HEARTBEAT_FILE" in out[0].message, \
-        "must FAIL when the beacon branch tears down without reading the heartbeat"
-
-    # Reading the heartbeat and then ignoring it is the shape of a guard that is not one.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(
-        "                continue\n", "                log 'still beating'\n"))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "never continues" in out[0].message, \
-        "must FAIL when a fresh beat is measured and then not acted on"
-
-    # No beacon branch at all means the shape has moved; that is a failure, not a pass.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace('-f "$QUIT_FILE"', '-f "$OTHER"'))
-    assert fn(tmp_path)[0].level == "FAIL", "a missing beacon branch must not read as OK"
-
-    _launcher_tree(tmp_path, launcher="")
-    assert fn(tmp_path)[0].level == "FAIL", "an empty launcher must not read as OK"
+    assert checks.check_launcher_applies_session_secret_when_already_running(_launcher_tree(tmp_path))[0].level == "OK", \
+        "must PASS on the tree's files"
+    call, bring = "    session_secret\n", "bring_up() { compose up -d --build ||"
+    _launcher_check_detects(tmp_path, checks.check_launcher_applies_session_secret_when_already_running, [
+        ("polaris.sh", call, "", "without calling session_secret first"),
+        ("polaris.sh", call, "    # session_secret\n", "without calling session_secret first"),
+        ("polaris.sh", call, "    page_answers && return 0\n    session_secret\n", "can leave before the stack"),
+        ("polaris.sh", call, "    session_secret; page_answers && exit 0\n    session_secret\n",
+         "can leave before the stack"),
+        ("polaris.sh", "    step Polaris bring_up || fail", "    : || fail", "never runs bring_up"),
+        ("polaris.sh", bring, "bring_up() { compose up -d --build --no-recreate ||", "with another key is recreated"),
+        ("polaris.sh", bring, "bring_up() { compose up -d --build --no-deps db ||", "with another key is recreated"),
+        ("polaris.sh", bring, "bring_up() { compose up -d --build --force-recreate ||", "the database with them"),
+        ("polaris.sh", bring, "bring_up() { compose down; compose up -d --build ||", "the database with them"),
+        ("polaris.sh", "    export POLARIS_SECRET_KEY\n", "", "does not end by exporting"),
+        ("polaris.sh", "    export POLARIS_SECRET_KEY\n", "    # export POLARIS_SECRET_KEY\n", "does not end by exporting"),
+    ])
+    # The order is the property: the key established after the stack is up reaches nothing.
+    tree = _launcher_tree(tmp_path, "polaris.sh", call, "")
+    sh = tree / "polaris.sh"
+    sh.write_text(sh.read_text().replace("    step Page page_answers", "    session_secret\n    step Page page_answers"))
+    out = checks.check_launcher_applies_session_secret_when_already_running(tmp_path)
+    assert out[0].level == "FAIL" and "first" in out[0].message, "must FAIL when the key comes after the stack"
 
 
 def test_launcher_secret_persistence_check_detects_its_absence(tmp_path):
-    fn = checks.check_launcher_persists_session_secret_securely
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    perturbations = (
-        ('    if [ -f "$secret_file" ] && [ -s "$secret_file" ]; then',
-         "    if false; then", "never tests for an existing secret file"),
-        ('        POLARIS_SECRET_KEY="$(cat "$secret_file")"',
-         "        POLARIS_SECRET_KEY=generated", "does not read the persisted secret back"),
-        ("""    ( umask 077; printf '%s' "$POLARIS_SECRET_KEY" > "$secret_file" )""",
-         "    :", "never writes the generated secret"),
-    )
-    for old, new, needle in perturbations:
-        _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(old, new, 1))
-        out = fn(tmp_path)
-        assert out[0].level == "FAIL" and needle in out[0].message, \
-            "must FAIL with %r when %r becomes %r" % (needle, old[:40], new[:30])
-
-    # The mode is part of the guarantee: /tmp is multi-user.
-    loose = _GOOD_LAUNCHER.replace("( umask 077; printf", "( printf").replace(
-        '    chmod 600 "$secret_file" 2>/dev/null || true\n', "")
-    _launcher_tree(tmp_path, launcher=loose)
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "multi-user" in out[0].message, \
-        "must FAIL when the secret file is created world-readable"
-
-    # A hardcoded compose literal makes every install share one signing key.
-    _launcher_tree(tmp_path, compose=_GOOD_COMPOSE.replace(
-        "${POLARIS_SECRET_KEY:-dev-secret-rotate-in-production}", "dev-secret"))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "environment" in out[0].message, \
-        "must FAIL when compose hardcodes the key instead of reading the environment"
-
-    _launcher_tree(tmp_path, launcher="")
-    assert fn(tmp_path)[0].level == "FAIL", "an empty launcher must not read as OK"
+    write = "( umask 077; set -C; od -An -tx1 -N32"
+    _launcher_check_detects(tmp_path, checks.check_launcher_persists_session_secret_securely, [
+        ("polaris.sh", 'if [ ! -s "$secret_file" ]; then', "if true; then", "never tests for an existing secret file"),
+        ("polaris.sh", 'POLARIS_SECRET_KEY="$(cat "$secret_file")"', "POLARIS_SECRET_KEY=generated",
+         "does not read the persisted secret back"),
+        ("polaris.sh", """| tr -d ' \\n' > "$secret_file" )""", "| tr -d ' \\n' )", "never writes the generated secret"),
+        ("polaris.sh", write, "( set -C; od -An -tx1 -N32", "under umask 077 and set -C"),
+        ("polaris.sh", write, "( umask 077; od -An -tx1 -N32", "under umask 077 and set -C"),
+        ("polaris.sh", write, "# " + write, "never writes the generated secret"),
+        ("polaris.sh", ' && [ -s "$secret_file" ]', "", "comes out empty is not refused"),
+        ("polaris.sh", '        chmod 600 "$secret_file"\n', "", "mode 600"),
+        ("polaris.sh", 'if [ -L "$secret_file" ] || {', "if {", "is not refused"),
+        ("polaris.sh", '[ ! -O "$secret_file" ]', "false", "is not refused"),
+        ("polaris.sh", 'fail "$secret_file is not a file this account made."',
+         'say "$secret_file is not a file this account made."', "is not refused"),
+        (".gitignore", "\npolaris-state/\n", "\n", ".gitignore does not leave out"),
+        (".dockerignore", "\npolaris-state/\n", "\n", ".dockerignore does not leave out"),
+        # A literal in the compose file makes every install share one signing key.
+        ("polaris_web/docker-compose.yml", "${POLARIS_SECRET_KEY:-dev-secret-rotate-in-production}", "dev-secret",
+         "environment"),
+    ])
 
 
 def test_documented_test_citations_check_detects_its_absence(tmp_path):
@@ -26235,36 +26024,6 @@ def test_documented_test_citations_check_detects_its_absence(tmp_path):
     out = fn(tmp_path)
     assert out[0].level == "FAIL" and "no test function is defined" in out[0].message, \
         "an empty tree must FAIL rather than pass by finding no evidence"
-
-
-def test_launcher_checks_do_not_read_commented_out_code(tmp_path):
-    """Commenting the line out has to remove the property, not just hide it.
-
-    check_launcher_persists_session_secret_securely read the launcher through _read_raw and
-    survived exactly this in polaris-check-mutation-drill.py: every line carrying its search
-    strings commented out, and the check still green. That is the failure _read exists to
-    prevent, and the reason `# temporarily disabled: <the thing>` is the shape to test for.
-    The header sentence in the first case stays readable on purpose, since that check compares
-    prose against code and blanking the prose would remove the half it compares against.
-    """
-    cases = (
-        (checks.check_launcher_stale_threshold_survives_tab_throttling,
-         '    local stale_threshold="${POLARIS_WATCH_STALE:-180}"'),
-        (checks.check_launcher_applies_session_secret_when_already_running,
-         "        docker compose up -d --force-recreate --no-deps app"),
-        (checks.check_launcher_quit_beacon_defers_to_fresh_heartbeat,
-         '            hb_now=$(file_mtime "$HEARTBEAT_FILE")'),
-        (checks.check_launcher_persists_session_secret_securely,
-         """    ( umask 077; printf '%s' "$POLARIS_SECRET_KEY" > "$secret_file" )"""),
-    )
-    for fn, line in cases:
-        _launcher_tree(tmp_path)
-        assert fn(tmp_path)[0].level == "OK", "%s must PASS on the good fixture" % fn.__name__
-        assert _GOOD_LAUNCHER.count(line) == 1, "fixture line %r must be unique" % line[:40]
-        _launcher_tree(tmp_path,
-                       launcher=_GOOD_LAUNCHER.replace(line, "    # " + line.lstrip(), 1))
-        assert fn(tmp_path)[0].level == "FAIL", \
-            "%s passed with %r commented out" % (fn.__name__, line.strip()[:50])
 
 
 def test_package_readme_version_check_detects_its_absence(tmp_path):

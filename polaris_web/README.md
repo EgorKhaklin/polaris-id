@@ -12,23 +12,17 @@ hand-written navy/gold CSS.
 
 ## Quick start
 
-**Docker Compose** (PostgreSQL with schema, data, procedures and triggers, plus
-the app; about 30 seconds):
+**In Docker:** `./polaris.sh` in the repository's root starts the app and its
+database ([INSTALL.md](../docs/operator/INSTALL.md)).
+
+**Local Python**, for work on the app. It needs PostgreSQL 16 and Python 3.12:
 
 ```bash
-docker compose up                          # open http://localhost:5000
-docker compose exec app python3 test_app.py
-docker compose down -v                     # reset everything
-```
-
-**Local Python:**
-
-```bash
-psql -d polaris_test -f ../polaris_sql/00_load_all.sql   # load the schema
-bash setup.sh                                            # create the app role
-pip3 install --break-system-packages flask psycopg2-binary gunicorn
-python3 app.py                                           # development server
-gunicorn --config gunicorn.conf.py app:app               # production server
+createdb polaris_test
+(cd ../polaris_sql && psql -d polaris_test -f 00_load_all.sql)   # schema, sample data, the polaris_app role
+POLARIS_DB_NAME=polaris_test POLARIS_DB_USER="$USER" ../scripts/polaris-migrate.sh --up   # as its owner
+python3.12 -m venv venv && venv/bin/pip install --require-hashes -r requirements.txt
+venv/bin/python app.py                                           # http://127.0.0.1:5000
 ```
 
 ## Configuration
@@ -40,6 +34,7 @@ gunicorn --config gunicorn.conf.py app:app               # production server
 | `POLARIS_DB_USER` | `polaris_app` | Application database role |
 | `POLARIS_DB_PASSWORD` | `polaris_dev_password` | Password for that role |
 | `POLARIS_PORT` | `5000` | HTTP port |
+| `POLARIS_BIND_ADDRESS` | `127.0.0.1` | Address `python3 app.py` listens on |
 | `POLARIS_WORKERS` | `4` | Gunicorn worker count |
 | `POLARIS_TIMEOUT` | `30` | Gunicorn request timeout (s) |
 | `POLARIS_LOG_LEVEL` | `info` | Gunicorn log verbosity |

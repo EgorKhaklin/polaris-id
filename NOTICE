@@ -5,11 +5,12 @@ This product is licensed under the Apache License, Version 2.0 (see the
 LICENSE file at the root of this repository, or
 http://www.apache.org/licenses/LICENSE-2.0).
 
-The license text is carried once, at the repository root. The four packages
-(polaris_sql, polaris_web, polaris_cli, polaris_zk) are parts of this one work,
-not separately distributed projects, so none carries its own copy; polaris_zk
-declares `license = "Apache-2.0"` in its Cargo manifest, which is what a Rust
-consumer reads.
+The license text is at the repository root. Three packages (polaris_sql,
+polaris_web, polaris_zk) are parts of this one work, not separately distributed
+projects, so none carries its own copy; polaris_zk declares
+`license = "Apache-2.0"` in its Cargo manifest, which is what a Rust consumer
+reads. The packages published to PyPI and npm, polaris-id-cli (built from
+polaris_cli) among them, are separate distributions under the same license.
 
 ================================================================================
 About this work
@@ -82,7 +83,7 @@ and used unmodified. The lines of walt.id's NOTICE that pertain to them read:
 
     This product includes software developed by walt.id and third parties.
 
-The macOS launcher (Polaris.command + polaris_mac_launch.sh) is original
+The laptop start scripts (polaris.sh and Polaris.command) are original
 to this work.
 
 The project report in its three versions (polaris_project_report.pdf,

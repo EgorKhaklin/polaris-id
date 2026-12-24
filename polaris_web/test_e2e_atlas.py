@@ -68,7 +68,7 @@ _PW_OK = _playwright_available()
 
 @unittest.skipUnless(_REQUIRE or _APP_OK,
     f"Polaris app not reachable at {POLARIS_URL} — start it via "
-    f"`./polaris_mac_launch.sh up --detach` to exercise these tests")
+    f"`./polaris.sh` to exercise these tests")
 @unittest.skipUnless(_REQUIRE or _PW_OK,
     "Playwright not available — `pip install playwright && "
     "playwright install chromium` to exercise these tests")
@@ -97,8 +97,7 @@ class TestAtlasGlobeE2E(unittest.TestCase):
         cls._playwright = sync_playwright().start()
         cls._browser = cls._playwright.chromium.launch(headless=True)
         cls._context = cls._browser.new_context(
-            # Match the launcher's default viewport so the globe sizing
-            # matches what a real operator sees.
+            # A laptop's window, so the globe is sized as an operator sees it.
             viewport={"width": 1280, "height": 800},
         )
 
@@ -110,9 +109,8 @@ class TestAtlasGlobeE2E(unittest.TestCase):
 
     def _login_and_goto(self, page, path: str = "/atlas") -> None:
         """Log in as admin (seeded role from polaris_sql/04_data.sql) +
-        navigate to the requested path. Uses `domcontentloaded` per
-        gotcha #6 — `networkidle` never resolves because of the 10s
-        heartbeat POST."""
+        navigate to the requested path. Uses `domcontentloaded`: each
+        test then waits for the element it reads."""
         page.goto(f"{POLARIS_URL}/login", wait_until="domcontentloaded")
         # Pages share one browser context, so a previous test's login cookie
         # survives here and /login redirects straight past the form. Filling

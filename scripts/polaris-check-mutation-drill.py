@@ -117,7 +117,7 @@ def _module_path_constants():
     worth resolving rather than annotating.
 
     2026-09-20: requiring a separator was the same limitation one level down. A file at the
-    repository root has none, so `_LAUNCHER_REL = "polaris_mac_launch.sh"` resolved to
+    repository root has none, so `_LAUNCHER_REL` (now "polaris.sh") resolved to
     nothing and the four checks reading through it were reported as having nothing to
     mutate while carrying a dozen needles between them. A name is taken now if it holds a
     separator OR names a file that exists, which is the question actually being asked.

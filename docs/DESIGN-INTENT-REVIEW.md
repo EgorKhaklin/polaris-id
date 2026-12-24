@@ -1,5 +1,7 @@
 # Design-intent review, 2026-09-17
 
+**A dated record that describes the tree on 2026-09-17; for today's, read the [architecture overview](ARCHITECTURE-OVERVIEW.md), the [API](reference/API.md) and the [assurance case](ASSURANCE-CASE.md).**
+
 An outside reviewer put five observations about this system and asked, for each, whether the
 behaviour is intentional, what assumption justifies it, and whether the implementation matches
 the stated intent. Not a bug report: the question was what kind of confidence each part

@@ -8,6 +8,8 @@ VIOLATE the control against the running app + database and must fail:
   AC-3  access enforcement   an unauthenticated request must not reach protected
                              data; a lower role (operator) must not reach an
                              admin/auditor-only route.
+  AC-6  least privilege      a relying party's credential must not reach an operator
+                             surface, and its verdict must carry no personal data.
   AU-9  audit protection     an audit-of-record row (TokenLifecycleEvent) must be
                              neither deletable nor updatable — the append-only
                              invariant (C1).
