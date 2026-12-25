@@ -134,9 +134,11 @@ One read of an operator's form is made without the scope on purpose: the hash of
 holder typed. The code is the holder's, not the operator's, so `_enrolled_duress_hash` reads it
 whichever authority issued the credential. It returns the hash alone, its one caller compares it and
 answers the operator the same for every code, and the request's other reads keep the scope.
-`DuressEvent` has no policy of its own: `/duress` and `/api/duress/events` list a signal to a bound
-account when it can read the credential or its own authority made the verification, and name the
-holder only where it can read the credential.
+`DuressEvent` has no policy of its own: `/duress`, `/api/duress/events` and the overview's figures
+show a bound account a signal when it can read the credential or its own authority made the
+verification, and the holder's name only where it can read the credential. The overview looks for
+them among the newest signals; where it finds none there and older ones exist, it says that they are
+not counted and links the list.
 
 A route below `/api/v1` that asks for no operator's login has no operator's session at all. Its caller is
 a holder, a relying party or a stranger, whatever cookies the browser adds. The app's session interface

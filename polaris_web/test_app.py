@@ -1723,13 +1723,14 @@ def _population_scans(plan, under_limit=False):
     return out
 
 
-def _assert_bounded_plans(testcase, statements, budget, sample_rows):
+def _assert_bounded_plans(testcase, statements, budget, sample_rows, conn=None):
     """Run EXPLAIN ANALYZE on each (sql, params) that reads a population table, with sequential
     and bitmap scans priced out as they are at scale, and fail on any scan that examined more
     rows than the page's own bounds allow: a block sample beyond a few times its target, any other
     scan beyond `budget`, or a sequential scan with no LIMIT over it. A read proportional to the
-    table shows up here as a count far above the budget; a filter hunting a rare row does too."""
-    conn = psycopg2.connect(**_OWNER_DB_CONFIG)
+    table shows up here as a count far above the budget; a filter hunting a rare row does too.
+    As the owner, or on `conn`, which it closes."""
+    conn = conn or psycopg2.connect(**_OWNER_DB_CONFIG)
     problems = []
     try:
         with conn.cursor() as cur:
@@ -2068,6 +2069,32 @@ class PopulationScaleTests(PolarisTestCase):
         self.assertEqual(r.status_code, 200)
         self.assertGreater(len(statements), 10)
         _assert_bounded_plans(self, statements, budget=6_000, sample_rows=2_000)
+
+    def test_the_overview_reads_a_bounded_number_of_signals_for_a_bound_account(self):
+        """8,000 signals typed at authority 5 on a credential of authority 3, above the budget, and the
+        overview of an account bound to 1, which is shown none of them. Explained as polaris_app under that
+        scope, over the synthetic population, so the look at each signal's credential is planned against
+        a large table."""
+        _synthetic_population()
+        self._owner("""
+            INSERT INTO DuressEvent (token_id, context_id, requesting_agency_id, event_timestamp)
+            SELECT 2, 1, 5, now()::timestamp - make_interval(secs => g) FROM generate_series(1, 8000) g;
+            ANALYZE DuressEvent""")
+        app_role = dict(user='polaris_app', password=os.environ.get('POLARIS_APP_TEST_PASSWORD', 'polaris_dev_password'))
+        with self.client.session_transaction() as sess:
+            sess['operator_agency_id'] = 1
+            _bind_account(sess, 1)
+        with patch.object(population, 'RECENT_ROWS', 2_000), patch.dict(flask_app.DB_CONFIG, app_role), \
+                patch.object(flask_app, '_OVERVIEW_ATTENTION_CAP', 500), \
+                patch.object(flask_app, '_OVERVIEW_ACTIVITY_CAP', 500):
+            r, statements = _statements_of(self.client, '/dashboard')
+        self.assertEqual(r.status_code, 200)
+        of_signals = [(sql, params) for sql, params in statements if 'DuressEvent' in sql]
+        self.assertTrue(of_signals)
+        conn = psycopg2.connect(**dict(_OWNER_DB_CONFIG, **app_role))
+        with conn.cursor() as cur:
+            cur.execute("SELECT set_config('polaris.operator_agency_id', '1', false)")
+        _assert_bounded_plans(self, of_signals, budget=6_000, sample_rows=2_000, conn=conn)
 
     _UNINDEXED_POPULATION_KEYS = """
         SELECT c.conname
@@ -11244,6 +11271,7 @@ class DuressCodeAcrossAuthoritiesTests(PolarisTestCase):
         _owner_query("UPDATE IdentityToken SET duress_code_hash = %s WHERE token_id = 2", (code_hash,))
 
     def _bind(self, agency_id):
+        self.bound_to = agency_id
         with self.client.session_transaction() as sess:
             sess.pop('operator_agency_id', None)
             if agency_id is not None:
@@ -11460,6 +11488,97 @@ class DuressCodeAcrossAuthoritiesTests(PolarisTestCase):
                     self.assertIn("No signal on your authority's credentials or verifications. "
                                   "Signals of other authorities are not listed here.", text)
         self._as_each_role(pages)
+
+    def _overview(self):
+        """The overview's figures for the signals: in the last 24 hours, on record, the newest one's time."""
+        page = self.client.get('/dashboard')
+        self.assertEqual(page.status_code, 200)
+        text = ' '.join(re.sub(r'<[^>]+>', ' ', html.unescape(page.get_data(as_text=True))).split())
+        day = re.search(r'(\d+) duress signals?( of your authority)? in the last 24 hours', text)
+        record = re.search(r'Duress signals (\d+) on record( for your authority)?(?: ?, last ([\d-]+ [\d:]+))?', text)
+        self.assertTrue(day and record, text[:3000])
+        self.assertEqual((day.group(2) is None, record.group(2) is None), (self.bound_to is None,) * 2)
+        return int(day.group(1)), int(record.group(1)), record.group(3)
+
+    def test_the_overview_counts_the_signals_the_page_lists(self):
+        def figures(role):
+            _owner_query("CALL uc12_record_duress(%s, %s, %s, %s)", (2, 1, 5, 'AUDIT_TABLE'))
+            on_record = _sql("SELECT count(*) AS n FROM DuressEvent", fetch='one')['n']
+            for account in ('auditor', 'admin'):
+                self._bind(None)
+                self._logout()
+                self._login(account)
+                for bound_to in (1, 5, 3, None):
+                    self._bind(bound_to)
+                    listed, _text, events = self._signals()
+                    seen = 0 if role == 'polaris_app' and bound_to == 1 else on_record
+                    self.assertEqual(len(listed), seen, (account, bound_to))
+                    self.assertEqual(self._overview(), (seen, seen, events[0]['event_timestamp'][:16] if seen else None),
+                                     (account, bound_to))
+        self._as_each_role(figures)
+
+    def test_the_overview_looks_among_the_newest_signals(self):
+        """300 signals of authority 1 above one on a credential of authority 3. With the cap at 10 the read
+        ends at the newest 101 for every account: the counts say that there are more, and an account that has
+        none among them reads None, which is not zero."""
+        _owner_query("INSERT INTO DuressEvent (token_id, context_id, requesting_agency_id, event_timestamp) "
+                     "SELECT CASE WHEN n = 0 THEN 2 ELSE 3 END, 1, CASE WHEN n = 0 THEN 3 ELSE 1 END, "
+                     "       now()::timestamp - interval '20 hours' + n * interval '1 minute' FROM generate_series(0, 300) n")
+
+        def figures(role):
+            for bound_to in (3, 1, None):
+                none = role == 'polaris_app' and bound_to == 3
+                with self._request_bound_to(bound_to):
+                    got = flask_app._duress_figures(10)
+                self.assertEqual([got[k] and (int(got[k]), got[k].at_least) for k in ('last_24h', 'total')],
+                                 [None, None] if none else [(10, True), (100, True)], bound_to)
+                self.assertEqual(got['latest'] is None, none, bound_to)
+        self._as_each_role(figures)
+
+    def test_what_the_overview_does_not_count_it_says_and_puts_with_what_needs_a_person(self):
+        """30 signals typed at 5 on a credential of 3, the cap at 2, so 21 are read, and an account bound to 1,
+        which is shown none of them. All of 60 hours ago: none in the last 24 hours is known, and the number on
+        record is not. Then 30 of the last hour: neither figure is known."""
+        label = 'duress signals of your authority in the last 24 hours'
+
+        def pages(role, today):
+            for bound_to in (1, 5):
+                self._bind(bound_to)
+                with patch.object(flask_app, '_OVERVIEW_ATTENTION_CAP', 2), \
+                        patch.dict(flask_app.app.config, {'PROPAGATE_EXCEPTIONS': False}):
+                    r = self.client.get('/dashboard')
+                self.assertEqual(r.status_code, 200, (today, bound_to))
+                page = html.unescape(r.get_data(as_text=True))
+                needs, clear, record = (' '.join(re.sub(r'<[^>]+>', ' ', part).split()) for part in (
+                    page.split('<ul class="attn">')[-1].split('</ul>')[0] if '<ul class="attn">' in page else '',
+                    page.split('<ul class="attn-clear">')[-1].split('</ul>')[0],
+                    page.split('<dt>Duress signals</dt>')[1].split('</dd>')[0]))
+                unread = role == 'polaris_app' and bound_to == 1
+                case = (today, bound_to, needs, clear, record)
+                self.assertEqual((label + ', not counted here' in needs, 'The list shows any there are.' in needs),
+                                 (unread and today,) * 2, case)
+                self.assertEqual('2 or more ' + label in needs, today and not unread, case)
+                self.assertEqual('0 ' + label in clear, not today, case)
+                self.assertEqual(label in needs, today, case)
+                self.assertEqual(record.split(' for your authority')[0], 'Not counted here' if unread else '20 or more on record',
+                                 case)
+                self.assertEqual(', last ' in record, not unread, case)
+                self.assertNotIn('0 or more ' + label, page)
+        for age, today in (('60 hours', False), ('1 hour', True)):
+            _owner_query("INSERT INTO DuressEvent (token_id, context_id, requesting_agency_id, event_timestamp) "
+                         "SELECT 2, 1, 5, now()::timestamp - %s::interval + n * interval '1 second' "
+                         "  FROM generate_series(1, 30) n", (age,), fetch='none')
+            self._as_each_role(lambda role, today=today: pages(role, today))
+
+    def test_the_overviews_figures_are_exact_below_their_caps(self):
+        _owner_query("INSERT INTO DuressEvent (token_id, context_id, requesting_agency_id, event_timestamp) "
+                     "SELECT 2, 1, 3, now()::timestamp - n * interval '5 hours' FROM generate_series(1, 20) n")
+        with self._request_bound_to(None):
+            for cap, day, total in ((10, (4, False), (20, False)), (3, (3, True), (20, False)), (2, (2, True), (20, False)),
+                                    (1, (1, True), (10, True))):
+                got = flask_app._duress_figures(cap)
+                self.assertEqual(((got['last_24h'], got['last_24h'].at_least), (got['total'], got['total'].at_least)),
+                                 (day, total), cap)
 
     def test_an_unbound_account_without_signals_reads_that_none_was_recorded(self):
         self.assertEqual(_sql("SELECT count(*) AS n FROM DuressEvent", fetch='one')['n'], 0, 'fixture')

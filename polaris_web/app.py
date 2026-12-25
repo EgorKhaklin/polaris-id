@@ -1985,15 +1985,8 @@ def _dashboard_model():
     # --- Attention: what needs a human -----------------------------------------------------------
     # The duress counts are read for every role; the template shows them to admin and auditor
     # only. Anything else that renders this model must drop them for other roles.
-    duress = {
-        'last_24h': population.capped(
-            query, "SELECT 1 FROM DuressEvent WHERE event_timestamp >= now() - INTERVAL '24 hours' "
-            "ORDER BY event_timestamp DESC", cap=cap),
-        'total': population.capped(
-            query, "SELECT 1 FROM DuressEvent ORDER BY event_timestamp DESC", cap=10 * cap),
-        'latest': (query("SELECT event_timestamp AS latest FROM DuressEvent "
-                         "ORDER BY event_timestamp DESC LIMIT 1", fetch='one') or {}).get('latest'),
-    }
+    duress = _duress_figures(cap)
+    whose = '' if session.get('operator_agency_id') is None else ' of your authority'
     pending_recoveries = population.capped(
         query, "SELECT 1 FROM RecoveryRequest WHERE status = 'PENDING'", cap=cap)
     # One batch per anchoring interval and one epoch per closure: bounded tables (capacity.py).
@@ -2009,12 +2002,15 @@ def _dashboard_model():
 
     attention = []
     def item(key, count, one, many, severity, href=None, note=None):
-        attention.append({'key': key, 'count': count, 'label': one if count == 1 else many,
-                          'severity': severity if count else 'ok', 'href': href, 'note': note})
+        # A count of None was not made: it stands with what needs a person, never with what is clear.
+        attention.append({'key': key, 'count': count,
+                          'label': many + ', not counted here' if count is None else one if count == 1 else many,
+                          'severity': severity if count or count is None else 'ok', 'href': href, 'note': note})
     item('duress', duress['last_24h'],
-         'duress signal in the last 24 hours', 'duress signals in the last 24 hours', 'critical',
+         f'duress signal{whose} in the last 24 hours', f'duress signals{whose} in the last 24 hours', 'critical',
          url_for('duress_dashboard'),
-         f"{population.fmt_figure(duress['total'])} on record" if duress['total'] else None)
+         'The list shows any there are.' if duress['last_24h'] is None
+         else f"{population.fmt_figure(duress['total'])} on record" if duress['total'] else None)
     item('recoveries', pending_recoveries,
          'recovery request awaiting a decision', 'recovery requests awaiting a decision', 'warning',
          url_for('uc9_queue'))
@@ -2405,26 +2401,57 @@ def _zk_verify_and_consume(epoch_id, context_id, nonce, proof_bundle):
 # duress path is invoked silently by verifications_new on a code match).
 # ---------------------------------------------------------------------------
 
-#: The signals /duress and /api/duress/events list. DuressEvent has no row policy, so this WHERE is what
-#: keeps an account bound to an authority to the signals on credentials it can read and those typed at
-#: its own authority; it stands before the LIMIT. The holder is named where the credential can be read.
-#: An unbound account reads every credential, so it is shown every signal.
+#: Which signals an account is shown, for a query FROM signals named d: /duress, /api/duress/events and the
+#: overview. DuressEvent has no row policy, so this is what keeps an account bound to an authority to the
+#: signals on credentials it can read and those typed at its own authority. An unbound account reads
+#: every credential, so it is shown every signal. The LIMIT holds the look at a signal's credential to one
+#: read by its key: joined without it, the planner may read every credential there is.
+_DURESS_SHOWN = """
+      LEFT JOIN LATERAL (SELECT token_id, individual_id FROM IdentityToken
+                          WHERE token_id = d.token_id LIMIT 1) t ON TRUE
+     WHERE (t.token_id IS NOT NULL
+            OR d.requesting_agency_id = NULLIF(current_setting('polaris.operator_agency_id', true), '')::INTEGER)
+"""
+
+#: The latest 200 of them. The holder is named where the account can read the credential.
 _DURESS_SIGNALS = """
     SELECT d.event_id, d.token_id, d.context_id, d.requesting_agency_id,
            d.event_timestamp, d.oob_channel, d.oob_notified_at,
            i.legal_name AS holder_name,
            a.name AS verifying_agency_name,
            vc.context_type
-      FROM DuressEvent d
-      LEFT JOIN IdentityToken t ON t.token_id = d.token_id
-      LEFT JOIN Individual i ON i.individual_id = t.individual_id
+      FROM (SELECT d.*, t.individual_id FROM DuressEvent d """ + _DURESS_SHOWN + """) d
+      LEFT JOIN Individual i ON i.individual_id = d.individual_id
       JOIN Agency a ON a.agency_id = d.requesting_agency_id
       JOIN VerificationContext vc ON vc.context_id = d.context_id
-     WHERE t.token_id IS NOT NULL
-        OR d.requesting_agency_id = NULLIF(current_setting('polaris.operator_agency_id', true), '')::INTEGER
      ORDER BY d.event_timestamp DESC
      LIMIT 200
 """
+
+
+def _duress_figures(cap):
+    """The signals the account is shown, as the overview counts them: in the last 24 hours, to `cap`; on
+    record, to ten times it; and when the newest came. They are looked for among the newest signals, one
+    more than the count on record goes to, so the cost has that bound for every account. When there are
+    older ones, the counts say "or more"; and a count that finds none among the newest is None, because
+    the older ones were not read."""
+    most = 10 * cap
+    row = query("""
+        WITH newest AS (SELECT token_id, requesting_agency_id, event_timestamp,
+                               event_timestamp >= now() - INTERVAL '24 hours' AS today
+                          FROM DuressEvent ORDER BY event_timestamp DESC LIMIT %(read)s)
+        SELECT count(*) AS total, count(*) FILTER (WHERE d.today) AS last_24h, max(d.event_timestamp) AS latest,
+               (SELECT count(*) FROM newest) AS read, (SELECT bool_and(today) FROM newest) AS all_today
+          FROM newest d """ + _DURESS_SHOWN, {'read': most + 1}, fetch='one', readonly=True)
+    older = row['read'] > most
+
+    def figure(found, up_to, unread):
+        return None if unread and not found else population.Figure(min(found, up_to), at_least=unread or found > up_to)
+    return {
+        'last_24h': figure(row['last_24h'], cap, older and row['all_today']),
+        'total': figure(row['total'], most, older),
+        'latest': row['latest'],
+    }
 
 
 @app.route('/duress')

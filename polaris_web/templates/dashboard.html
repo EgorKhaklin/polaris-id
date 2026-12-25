@@ -55,7 +55,7 @@
 {# ---- What needs a person, and whether the service is up ---------------------------------------- #}
 {% macro attn_row(a) %}
         <li class="attn-item attn-{{ a.severity }}">
-            <span class="attn-count">{{ ui.figure(a.count, compact=True) }}</span>
+            <span class="attn-count">{% if a.count is not none %}{{ ui.figure(a.count, compact=True) }}{% endif %}</span>
             <span class="attn-body">
                 <span class="attn-label">{% if a.href %}<a href="{{ a.href }}">{{ a.label }}</a>{% else %}{{ a.label }}{% endif %}</span>
                 {% if a.key == 'classical' %}<span class="sub">Move them to a newer algorithm.</span>
@@ -347,7 +347,7 @@
         <dd><a href="{{ url_for('anchors_list') }}">{{ audit.anchors.count }} batch{{ 'es' if audit.anchors.count != 1 }}</a>{% if audit.anchors.uncommitted %}, {{ audit.anchors.uncommitted }} not on a chain{% endif %}{% if audit.anchors.latest %}, last <span>{{ audit.anchors.latest.strftime('%Y-%m-%d') }}</span>{% endif %}</dd></div>
         {% if privileged_view %}
         <div><dt>Duress signals</dt>
-        <dd><a href="{{ url_for('duress_dashboard') }}">{{ audit.duress.total|figure_text }} on record</a>{% if audit.duress.latest %}, last <span>{{ audit.duress.latest.strftime('%Y-%m-%d %H:%M') }}</span>{% endif %}</dd></div>
+        <dd><a href="{{ url_for('duress_dashboard') }}">{% if audit.duress.total is none %}Not counted here{% else %}{{ audit.duress.total|figure_text }} on record{% endif %}{% if session.get('operator_agency_id') is not none %} for your authority{% endif %}</a>{% if audit.duress.latest %}, last <span>{{ audit.duress.latest.strftime('%Y-%m-%d %H:%M') }}</span>{% endif %}</dd></div>
         {% endif %}
         <div><dt>Retention in force</dt>
         <dd>{% for r in audit.retention %}<span class="nowrap">{{ r.table_class|lower|replace('_', ' ') }} {{ r.days }} d</span>{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>
