@@ -21760,10 +21760,10 @@ class HolderKeyBindingTests(_HolderKeys, PolarisTestCase):
         while the credential is in force, refused with the binding fetched after it has ended. A
         binding handed out before the end counts until its window ends, and not after."""
         import importlib.util
-        import oqs
         import rp_api
         if not pqc_signing.is_enabled():
             self.skipTest('the issuer signs with the development placeholder here')
+        import oqs
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             'packages', 'polaris-verify', 'polaris_verify_cli', 'verifier.py')
         spec = importlib.util.spec_from_file_location('_holder_binding_verifier', path)
