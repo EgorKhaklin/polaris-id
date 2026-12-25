@@ -22,6 +22,8 @@ The rows that show the run itself can be trusted come first, unless modules are 
 
 The suite asks for the document signer's revocation list. The driver answers that, under the issuer's name.
 
+W3 and W4 are the same two credentials asked for by a page: suite_page.py.
+
 RESULTS names a directory outside the tree for the suite's own result files. They hold the requests, the
 answers and the keys made for the run, so they stay private.
 """
@@ -110,6 +112,14 @@ def mdl(*names):
     return {(round_trip.MDL_NS, name): [in_json[name]] for name in names}
 
 
+def own(w2, claims):
+    """The modules one format alone has, and what the holder is shown."""
+    return [("age-over-18", claims("age_over_18"))] if w2 else [
+        ("pid-claims-path-array-index", {("nationalities", 0): ["DE"]}),
+        ("pid-claims-path-array-all-elements", {("nationalities", None): ["DE", "FR"]}),
+        ("pid-claims-path-object-member", {("place_of_birth", "locality"): ["Berlin"]})]
+
+
 def modules(w2, claims):
     """The rows of one format: the module, the view or the refusal, what the front sees, the suite's result and
     those of its checks that are not content."""
@@ -134,10 +144,7 @@ def modules(w2, claims):
         yes("fewer-claims-than-available", claims("family_name" if w2 else "given_name")),
         yes("no-claims-in-dcql-query", {}),
         yes("all-mandatory-claims", claims(*(MDL if w2 else PID))),
-        *([yes("age-over-18", claims("age_over_18"))] if w2 else [
-            yes("pid-claims-path-array-index", {("nationalities", 0): ["DE"]}),
-            yes("pid-claims-path-array-all-elements", {("nationalities", None): ["DE", "FR"]}),
-            yes("pid-claims-path-object-member", {("place_of_birth", "locality"): ["Berlin"]})]),
+        *(yes(*row) for row in own(w2, claims)),
         told("redirect-uri-with-direct-post", "ru_redirect_uri"),
         told("unknown-transaction-data-type", "td_present"),
         told("missing-nonce", "ns_nonce"),
@@ -187,20 +194,25 @@ class Suite:
     def place(path):
         """A module's addresses are /test/ID/PART and what follows."""
         part = (path.split("/") + [""] * 4)[3] if path.startswith("/test/") else ""
-        return {"requesturi": "/request", "responseuri": "/response", "callback": "/callback", "implicit": "/fragment"}.get(
+        return {"requesturi": "/request", "responseuri": "/response", "callback": "/callback", "implicit": "/fragment", "browser_api": "/page"}.get(
             part, path if path == "/crl" else "/elsewhere")
+
+
+def signer(kid, key, leaf):
+    """One signing key of the verifier's with its certificate, as the suite takes it."""
+    numbers = key.private_numbers()
+    point = {name: b64(number.to_bytes(32, "big")) for name, number in (
+        ("x", numbers.public_numbers.x), ("y", numbers.public_numbers.y), ("d", numbers.private_value))}
+    x5c = [base64.b64encode(round_trip.der(leaf)).decode()]
+    return {"jwks": {"keys": [{"kty": "EC", "crv": "P-256", "use": "sig", "alg": "ES256", "kid": kid, "x5c": x5c, **point}]}}
 
 
 def configuration():
     """What a tester would fill in: the verifier's signing key and certificate, and the authorities the suite is to trust."""
-    numbers = round_trip.REQUEST_KEY.private_numbers()
-    point = {name: b64(number.to_bytes(32, "big")) for name, number in (
-        ("x", numbers.public_numbers.x), ("y", numbers.public_numbers.y), ("d", numbers.private_value))}
-    leaf = base64.b64encode(round_trip.der(round_trip.REQUEST_LEAF)).decode()
     return {
         "description": "a live run of the wallet engine",
         "server": {"authorization_endpoint": "haip-vp://authorize"},
-        "client": {"jwks": {"keys": [{"kty": "EC", "crv": "P-256", "use": "sig", "alg": "ES256", "kid": "live", "x5c": [leaf], **point}]}},
+        "client": signer("live", round_trip.REQUEST_KEY, round_trip.REQUEST_LEAF),
         # No credential here has a status, so nothing is ever checked against the second.
         "credential": {"trust_anchor_pem": round_trip.pem(ANCHOR).decode(), "status_list_trust_anchor_pem": round_trip.pem(ANCHOR).decode()}}
 
@@ -214,22 +226,32 @@ def answer(_, path, __):
 
 class Plan:
     """One plan in the suite, and its modules by name."""
+    MODE, WAITS = "direct_post.jwt", "urls"
 
     def __init__(self, rig, variant):
         self.rig = rig
         made = rig.call("POST", "/api/plan?" + urllib.parse.urlencode({
-            "planName": PLAN, "variant": json.dumps(variant | {"response_mode": "direct_post.jwt"})}), configuration())
+            "planName": PLAN, "variant": json.dumps(variant | {"response_mode": self.MODE})}), self.configuration())
         self.id = made["id"]
-        self.names = sorted(module["testModule"].removeprefix(PREFIX) for module in made["modules"])
-        self.variants = {module["testModule"].removeprefix(PREFIX): module.get("variant") for module in made["modules"]}
+        self.names = sorted(map(self.name, made["modules"]))
+        self.modules = {self.name(module): module for module in made["modules"]}
+
+    @staticmethod
+    def configuration():
+        return configuration()
+
+    @staticmethod
+    def name(module):
+        return module["testModule"].removeprefix(PREFIX)
 
     def start(self, name):
-        """A new test of one module, taken to where the wallet's URL is there: its id and that URL."""
+        """A new test of one module, taken to where the wallet's part is there: its id, and the wallet's URL or a page's call."""
+        module = self.modules[name]
         test = self.rig.call("POST", "/api/runner?" + urllib.parse.urlencode({
-            "test": PREFIX + name, "plan": self.id, "variant": json.dumps(self.variants[name])}))["id"]
+            "test": module["testModule"], "plan": self.id, "variant": json.dumps(module.get("variant"))}))["id"]
         self.wait(test, "WAITING")
-        url, = self.rig.call("GET", "/api/runner/browser/" + test)["urls"]
-        return test, url
+        one, = self.rig.call("GET", "/api/runner/" + test)["browser"][self.WAITS]
+        return test, one
 
     def wait(self, test, *states):
         """Until the test is in one of `states`, or has ended."""
@@ -293,11 +315,14 @@ public class Picture {
 """
 
 
+DRAWN = "Drawn from what the engine printed. This is not a picture of an app.\n\n"
+
+
 def picture(rig, refused):
-    """What the engine printed for a refusal, drawn as text by the JDK it runs on: a PNG in base64."""
+    """What the engine printed for a refusal, drawn as text by the JDK it runs on: a PNG in base64. It says so on its face."""
     (pathlib.Path(rig.material) / "Picture.java").write_text(PICTURE)
     said = docker("run", "--rm", "-i", "--network", "none", *LIMITS, "-v", "%s:/a:ro" % rig.material, os.environ["ENGINE_IMAGE"],
-                  "java", "-Djava.awt.headless=true", "-Duser.home=/tmp", "/a/Picture.java", input=json.dumps(refused, indent=2))
+                  "java", "-Djava.awt.headless=true", "-Duser.home=/tmp", "/a/Picture.java", input=DRAWN + json.dumps(refused, indent=2))
     return said.stdout.encode()
 
 
@@ -326,6 +351,15 @@ def asked(view):
     return {tuple(claim["path"]): claim["values"] for claim in credential["asked"]}
 
 
+def bring_in(op, event, form, kind, issue):
+    """The one credential the holder has, and the unlocked wallet."""
+    op("provision-begin", format=form, type=kind)
+    made = event()
+    op("provision-finish", ref=made["ref"], credential=issue(made["public_jwk"]))
+    event()
+    op("unlock")
+
+
 def present(rig, plan, name, tag, expected, front, copy=None):
     """One module offered to one engine that holds one credential: what the engine did, what the front saw, the suite's
     result, its checks that were not content, and how long the way back took. The suite waits 30 seconds for that."""
@@ -334,11 +368,7 @@ def present(rig, plan, name, tag, expected, front, copy=None):
     rig.heard()
     way_back, took = None, ""
     with rig.engine(copy=copy) as (op, event):
-        op("provision-begin", format=form, type=kind)
-        made = event()
-        op("provision-finish", ref=made["ref"], credential=issue(made["public_jwk"]))
-        event()
-        op("unlock")
+        bring_in(op, event, form, kind, issue)
         op("open", url=url)
         came = event() or {"event": "ended"}
         if came["event"] != "view":
@@ -373,29 +403,41 @@ def judge(name, listed, got):
     return as_listed
 
 
-def run(args):
-    tag, *names = args or [""]
-    if tag not in FORMATS:
-        raise SystemExit("name a format: %s" % " or ".join(FORMATS))
-    variant, *_, table = FORMATS[tag]
+def choose(table, names):
+    """The rows a run is to have, and the directory for the suite's result files."""
     chosen = [row for row in table if not names or row[0] in names]
     if unknown := set(names) - {row[0] for row in chosen}:
         raise SystemExit("no such module: %s" % ", ".join(sorted(unknown)))
     results = pathlib.Path(os.environ["RESULTS"])
     if not results.is_dir() or results.resolve().is_relative_to(pathlib.Path(__file__).resolve().parents[4]):
         raise SystemExit("RESULTS is not a directory outside the tree")
+    return chosen, results
+
+
+def planned(rig, kind, variant, table):
+    """The plan the suite makes, once the suite is the release named here and the plan has the modules of `table`."""
+    rig.answer = answer
+    about = rig.call("GET", Suite.UP)
+    print("engine built: sha256 %s\nsuite: %s, version %s, revision %s" % (rig.built, Suite.IMAGE, about["version"], about["revision"]))
+    if (about["version"], about["revision"]) != Suite.RELEASE:
+        raise SystemExit("that is not release %s, revision %s" % Suite.RELEASE)
+    plan = kind(rig, variant)
+    if plan.names != sorted(row[0] for row in table):
+        raise SystemExit("the plan has other modules: %s" % ", ".join(plan.names))
+    print("the plan has the %d modules listed, each once" % len(plan.names))
+    return plan
+
+
+def run(args):
+    tag, *names = args or [""]
+    if tag not in FORMATS:
+        raise SystemExit("name a format: W1, W2, W3 or W4")
+    variant, *_, table = FORMATS[tag]
+    chosen, results = choose(table, names)
     if not names and rows.run(rows.RIG):
         return 1
     with Rig(Suite) as rig:
-        rig.answer = answer
-        about = rig.call("GET", Suite.UP)
-        print("engine built: sha256 %s\nsuite: %s, version %s, revision %s" % (rig.built, Suite.IMAGE, about["version"], about["revision"]))
-        if (about["version"], about["revision"]) != Suite.RELEASE:
-            raise SystemExit("that is not release %s, revision %s" % Suite.RELEASE)
-        plan = Plan(rig, variant)
-        if plan.names != sorted(row[0] for row in table):
-            raise SystemExit("the plan has other modules: %s" % ", ".join(plan.names))
-        print("the plan has the %d modules listed, each once" % len(plan.names))
+        plan = planned(rig, Plan, variant, table)
         control = Plan(rig, variant)
         name, expected, *passed = table[0]
         try:

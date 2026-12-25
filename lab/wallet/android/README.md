@@ -71,6 +71,7 @@ presses the buttons, types the PIN into the system's prompt, and opens what left
 - a second link while the person decides, and another once the request has ended
 - a start from the list of recent apps: nothing is fetched
 - a request for more than fits the screen, a picture among it
+- a request for no claims, which the screen says in words, and one for the vehicles a person may drive
 - the app as installed, without an anchor: refused
 
 [CallersTest](src/androidTest/kotlin/CallersTest.kt) starts the page route and looks at whom the app lets through, for which

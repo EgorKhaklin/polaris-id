@@ -11,6 +11,7 @@ around it. This is run by hand and never in CI.
 | `rows.py` | The rows: what is changed, what the engine has to do, and what the front has to see |
 | `copies.py` | Changed copies of the engine, each sending one thing a verifier has to refuse |
 | `suite.py` | The OpenID Foundation's conformance suite as the verifier, with a row for every module of its HAIP plan for a wallet |
+| `suite_page.py` | The same plan with the request made by the suite's own page, and the driver in the place of the browser |
 | `verifiers.py` | Two verifiers written by others, as their own published images: how each is started, asked for a request and read afterwards |
 
 **The network** is internal to Docker, which gives it no way out, and isolated, so the machine Docker runs on has no
@@ -64,6 +65,14 @@ so they stay private:
     export RESULTS=/abs/path/to/a/directory
     $PYTHON lab/wallet/engine/live/driver.py suite W1
     $PYTHON lab/wallet/engine/live/driver.py suite W2
+
+`W3` and `W4` are the same two credentials for a web page that asks through the Digital Credentials API: unsigned, signed,
+and signed twice. The driver stands in for the suite's page and its browser. It gives the engine the request and the page's
+origin, and posts back what the page's script would. Before the plan the engine, unchanged, is given another origin and
+then another nonce, and the suite has to fail both answers:
+
+    $PYTHON lab/wallet/engine/live/driver.py suite W3
+    $PYTHON lab/wallet/engine/live/driver.py suite W4
 
 A command exits 0 only if every row came out as listed. Name rows to run only those: `driver.py rig lr-good lr-view`.
 What is printed is row names, codes, counts, one hash and a verifier's reason, without its long words and numbers.

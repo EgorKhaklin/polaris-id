@@ -6,6 +6,7 @@ usage: driver.py rig [ROW ...]        the rows that show the run itself can be t
        driver.py rehearsal [ROW ...]  the rows a verifier has to refuse, with polaris-oid4vp as the verifier
        driver.py walt.id | eudi [ROW ...]  the second table with that verifier (verifiers.py), after the first if no row is named
        driver.py suite W1|W2 [MODULE ...]  the OpenID Foundation's conformance suite and its plan for a wallet (suite.py)
+       driver.py suite W3|W4 [GROUP/MODULE ...]  the same for a request a page makes (suite_page.py)
 
 The network is made for one run. It is internal and isolated: Docker gives it no way out, and gives
 the machine it runs on no address there. Its addresses are in 3000::/64, which IANA has reserved and
@@ -332,7 +333,8 @@ def main(args):
         return rows.run(getattr(rows, args[0].upper()), args[1:])
     if args[:1] == ["suite"]:
         import suite
-        return suite.run(args[1:])
+        import suite_page
+        return (suite_page if args[1:2] and args[1] in suite_page.FORMATS else suite).run(args[1:])
     if args and args[0] in verifiers.OUTSIDE:
         return (0 if args[1:] else rows.run(rows.RIG)) or rows.run(rows.live(verifiers.OUTSIDE[args[0]]), args[1:], verifiers.OUTSIDE[args[0]])
     print(__doc__.split("\n\n")[1], file=sys.stderr)
