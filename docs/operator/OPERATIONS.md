@@ -1074,9 +1074,7 @@ front of the database: the operator's scope (`polaris.operator_agency_id`) is a 
 setting, and a pooler in that mode hands it to the next client. Run it in session mode with
 `server_reset_query = DISCARD ALL`, as the shipped one does. A revocation feed, a status
 bundle or a signed document that answers `503` with `the revocation status cannot be signed
-right now` was read under another authority's scope. An operator bound to another authority
-gets this answer too; when a client that is not signed in gets it, look at the pooler's mode
-first.
+right now` was read under another authority's scope: look at the pooler's mode first.
 
 ### gunicorn worker tuning: `WEB_CONCURRENCY`
 

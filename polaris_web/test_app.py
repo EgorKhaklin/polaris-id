@@ -11191,6 +11191,18 @@ class DuressDurabilityTests(unittest.TestCase):
         self.assertEqual(records, [(1, 2, 3)])
 
 
+def _app_role_login(case):
+    """The login of polaris_app, or a skip where it cannot connect; in CI a failure."""
+    login = dict(user='polaris_app', password=os.environ.get('POLARIS_APP_TEST_PASSWORD', 'polaris_dev_password'))
+    try:
+        psycopg2.connect(**dict(flask_app.DB_CONFIG, **login)).close()
+    except psycopg2.OperationalError as exc:
+        if os.environ.get('CI'):
+            case.fail('polaris_app unreachable in CI: %s' % exc)
+        case.skipTest('polaris_app unreachable: %s' % exc)
+    return login
+
+
 class DuressCodeAcrossAuthoritiesTests(PolarisTestCase):
     """The holder's duress code where the operator is bound to one authority. Its hash is read whichever
     authority issued the credential; every other read keeps the operator's scope, and the signals page
@@ -11205,14 +11217,7 @@ class DuressCodeAcrossAuthoritiesTests(PolarisTestCase):
 
     def setUp(self):
         super().setUp()
-        self.app_role = dict(user='polaris_app',
-                             password=os.environ.get('POLARIS_APP_TEST_PASSWORD', 'polaris_dev_password'))
-        try:
-            psycopg2.connect(**dict(flask_app.DB_CONFIG, **self.app_role)).close()
-        except psycopg2.OperationalError as exc:
-            if os.environ.get('CI'):
-                self.fail('polaris_app unreachable in CI: %s' % exc)
-            self.skipTest('polaris_app unreachable: %s' % exc)
+        self.app_role = _app_role_login(self)
         sync = patch.dict(os.environ, {'POLARIS_DURESS_SYNC': '1'})
         sync.start()
         self.addCleanup(sync.stop)
@@ -22498,6 +22503,554 @@ class LoginStepUpTests(_HolderKeys, UnauthenticatedTestCase):
                 self.assertIn(own[1], json.loads(said)['error_description'])
 
 
+class SignInBesideAnOperatorsSessionTests(_HolderKeys, PolarisTestCase):
+    """The sign-in is the holder's request. The session of an operator whose cookies come with it is not
+    asked, renewed or ended there, whatever has become of it, and the holder's duress code leaves its
+    signal. Each test runs the application as the schema owner, whom no row policy binds, and as
+    polaris_app, whichever of the two the suite connects it as. The credential is authority 1's."""
+
+    _rp, _credential, _pkce = AuthBrokerTests._rp, AuthBrokerTests._credential, AuthBrokerTests._pkce
+    _proof, _now, _registered_key = LoginStepUpTests._proof, LoginStepUpTests._now, LoginStepUpTests._registered_key
+    _as_each_role = DuressCodeAcrossAuthoritiesTests._as_each_role
+    CODE, FORBIDDEN = '4321', 'an address the role may not use'
+
+    #: What has become of the operator's session, and what the operator's next page answers and logs.
+    SESSIONS = (
+        ('alive', "UPDATE OperatorSession SET last_seen_at = now() - interval '5 minutes' WHERE session_id = %(sid)s", 200, []),
+        ('alive, bound to another authority', 5, 200, []),
+        ('alive, bound to the credential\'s authority', 1, 200, []),
+        ('idle', "UPDATE OperatorSession SET last_seen_at = now() - interval '45 minutes' WHERE session_id = %(sid)s",
+         302, ['SESSION_EXPIRED']),
+        ('revoked', "UPDATE OperatorSession SET revoked_at = now(), revoke_reason = 'logout' WHERE session_id = %(sid)s", 302, []),
+        ('the role changed', "UPDATE AppUser SET role = 'auditor' WHERE user_id = %(uid)s", 302, ['SESSION_REVOKED']),
+        ('the authority changed', "UPDATE AppUser SET agency_id = 5 WHERE user_id = %(uid)s", 302, ['SESSION_REVOKED']),
+        ('the account deactivated', "UPDATE AppUser SET is_active = FALSE WHERE user_id = %(uid)s", 302, ['SESSION_REVOKED']),
+        (FORBIDDEN, None, 302, ['NETWORK_POLICY_DENIED']))
+
+    def setUp(self):
+        if self._real_keypair(skip=False):
+            self._sign_for_real()
+        super().setUp()
+        self.app_role = _app_role_login(self)
+        environ = patch.dict(os.environ, {'POLARIS_DURESS_SYNC': '1', 'POLARIS_SESSION_IDLE_MINUTES_ADMIN': '30'})
+        environ.start()
+        self.addCleanup(environ.stop)
+        self.tid, value, signature = self._credential()
+        self.pack = {'token_value': value, 'signature_hex': signature}
+        self.enrolled = flask_app.security.hash_password(self.CODE)
+        self.cid, _secret = self._rp('authenticate')
+        _verifier, self.challenge = self._pkce()
+
+    def _give(self, code_hash):
+        _owner_query("UPDATE IdentityToken SET duress_code_hash = %s WHERE token_id = %s", (code_hash, self.tid))
+
+    def _in_force(self, in_force):
+        """The credential within its dates or past them. LOST and REVOKED have no way back."""
+        _owner_query("UPDATE IdentityToken SET expiration_date = polaris_utc_date() + %s WHERE token_id = %s",
+                     (365 if in_force else -1, self.tid))
+
+    @staticmethod
+    def _account(change, session):
+        _owner_query("SELECT set_config('polaris.justification', 'test: a change to the signed-in account', true); " + change,
+                     session)
+
+    @contextmanager
+    def _operators_session(self, become):
+        """A client with a session of its own, of which `become` has become: its registry number and account."""
+        self.client = flask_app.app.test_client()
+        flask_app.security.rate_limiter.reset()
+        self._login('admin')
+        with self.client.session_transaction() as sess:
+            session = {'sid': sess['sid'], 'uid': sess['user_id']}
+            if isinstance(become, int):
+                sess['operator_agency_id'] = become
+        if isinstance(become, int):
+            self._account("UPDATE AppUser SET agency_id = %d WHERE user_id = %%(uid)s" % become, session)
+        elif become:
+            self._account(become, session)
+        policy = {} if become else {'POLARIS_NETWORK_POLICY_ADMIN': '203.0.113.0/24'}
+        try:
+            with patch.dict(os.environ, policy):
+                yield session
+        finally:
+            self._account("UPDATE AppUser SET role = 'admin', agency_id = NULL, is_active = TRUE WHERE user_id = %(uid)s", session)
+
+    @staticmethod
+    def _of(session):
+        """The registry's row of the session, and the log's rows since `since`."""
+        row = _sql("SELECT last_seen_at, revoked_at, revoke_reason FROM OperatorSession WHERE session_id = %s",
+                   (session['sid'],), fetch='one')
+        log = _sql("SELECT event_type, username FROM AuthAuditLog WHERE audit_id > %s ORDER BY audit_id", (session.get('since', 0),))
+        return dict(row), [r['event_type'] for r in log]
+
+    def _sign_in(self, client, **sent):
+        """The answer, its one-time code aside: status, body and header names; and the signals written."""
+        signals = lambda: _sql("SELECT count(*) AS n FROM DuressEvent", fetch='one')['n']
+        flask_app.security.rate_limiter.reset()
+        before = signals()
+        body = dict(self.pack, client_id=self.cid, nonce='nonce-test-0001', code_challenge=self.challenge,
+                    code_challenge_method='S256', context_id=1, disclosure_level='ZERO_KNOWLEDGE')
+        body.update(sent)
+        r = client.post('/api/v1/auth/authorize', json=body)
+        said = r.get_json() if r.is_json else {'page': r.get_data(as_text=True)}
+        if 'code' in said:
+            said['code'] = len(said['code'])
+        said.pop('request_id', None)
+        return (r.status_code, said, sorted(r.headers.keys())), signals() - before
+
+    def test_every_sign_in_is_as_without_the_session_and_the_session_as_without_the_sign_in(self):
+        def sign_ins(role):
+            for become, change, status, logged in self.SESSIONS:
+                with self.subTest(session=become), self._operators_session(change) as session:
+                    session['since'] = _sql("SELECT COALESCE(max(audit_id), 0) AS n FROM AuthAuditLog", fetch='one')['n']
+                    was = self._of(session)
+                    for sent, signals in (({'presented_code': self.CODE}, 1), ({'presented_code': '9999'}, 0), ({}, 0)):
+                        without = self._sign_in(flask_app.app.test_client(), **sent)
+                        self.assertEqual((without[0][0], without[1]), (200, signals), 'control: without cookies')
+                        self.assertEqual(self._sign_in(self.client, **sent), without)
+                        self.assertNotIn('Set-Cookie', without[0][2])
+                    self.assertEqual(self._of(session), was, 'the sign-ins left the session and the log alone')
+                    for page, events in (('the next page', logged), ('the page after it', logged)):
+                        r = self.client.get('/tokens')
+                        self.assertEqual((r.status_code, self._of(session)[1]), (status, events), page)
+                    if status == 302:
+                        self.assertTrue(r.headers['Location'].startswith('/login'), r.headers['Location'])
+                    elif become == 'alive':
+                        self.assertGreater(self._of(session)[0]['last_seen_at'], was[0]['last_seen_at'], 'control: a page renews it')
+        self._as_each_role(sign_ins)
+
+    def test_a_refused_and_a_proved_sign_in_are_as_without_the_session(self):
+        """A credential that is not ACTIVE, a forged signature, and the step-up the holder's own key signs."""
+        def alike(what, **sent):
+            without = self._sign_in(flask_app.app.test_client(), **sent)
+            for become, change, _status, _logged in self.SESSIONS[:4]:
+                with self.subTest(what, session=become), self._operators_session(change):
+                    self.assertEqual(self._sign_in(self.client, **sent), without)
+            return without[0][0], without[0][1].get('error') or without[0][1].get('acr'), without[1]
+        signature = self.pack['signature_hex']
+        forged = ('00' if signature[:2] != '00' else '01') + signature[2:]
+        _pk, sk = self._registered_key() if pqc_signing.is_enabled() else (None, None)
+
+        def sign_ins(_role):
+            self.assertEqual(alike('forged', signature_hex=forged, presented_code=self.CODE), (400, 'not_verifiable', 0))
+            self.assertEqual(alike('unproved', require_holder_key=True, presented_code=self.CODE), (403, 'insufficient_assurance', 0))
+            if sk:
+                proof = self._proof(sk, self.cid, self.challenge)
+                self.assertEqual(alike('proved', login_proof=proof, presented_code=self.CODE), (200, 'polaris:possession+key', 1))
+            self._in_force(False)
+            self.assertEqual(alike('past its date', presented_code=self.CODE), (403, 'forbidden', 1))
+            self._in_force(True)
+        self._as_each_role(sign_ins)
+
+    def test_a_sign_in_over_the_limit_is_logged_without_an_operator(self):
+        """The limit counts by address, with an operator's session beside the sign-in and without one, and what the
+        log says of a refused sign-in names no operator. The control is a route behind the login, which names them."""
+        counted, allow = [], flask_app.security.rate_limiter.allow
+
+        def full(key, *args, **kwargs):
+            counted.append(key)
+            return False if key.startswith('write:') else allow(key, *args, **kwargs)
+
+        def refused(_role):
+            for become, change, _status, _logged in self.SESSIONS:
+                with self.subTest(session=become), self._operators_session(change) as session:
+                    since = _sql("SELECT COALESCE(max(audit_id), 0) AS n FROM AuthAuditLog", fetch='one')['n']
+                    del counted[:]
+                    with patch.object(flask_app.security.rate_limiter, 'allow', full):
+                        without = self._sign_in(flask_app.app.test_client(), presented_code=self.CODE)
+                        self.assertEqual(self._sign_in(self.client, presented_code=self.CODE), without)
+                        self.assertEqual((without[0][0], without[1]), (429, 0))
+                        self.assertEqual(self.client.post('/api/v1/sign/1').status_code, 429)
+                    self.assertEqual(set(counted), {'write:127.0.0.1'})
+                    rows = _sql("SELECT event_type, username, user_id, detail FROM AuthAuditLog WHERE audit_id > %s ORDER BY audit_id",
+                                (since,))
+                    self.assertEqual([tuple(r.values()) for r in rows], [
+                        ('RATE_LIMITED', None, None, 'POST /api/v1/auth/authorize')] * 2 + [
+                        ('RATE_LIMITED', 'admin', session['uid'], 'POST /api/v1/sign/1')])
+        self._as_each_role(refused)
+
+    def test_an_answer_in_place_of_the_view_is_as_without_the_session(self):
+        """Another method, a body over the limit, a NUL character and an error inside the view: each is answered by
+        the application, in the session of the sign-in."""
+        path, large = '/api/v1/auth/authorize', b'x' * (flask_app.security.MAX_REQUEST_BODY_BYTES + 1)
+
+        def fails():
+            raise ValueError('an error inside the view')
+        asks = [('GET', path, {}, 405), ('PUT', path, {}, 405), ('OPTIONS', path, {}, 200), ('POST', path, {'data': large}, 413),
+                ('POST', path + '?x=%00', {}, 400), ('POST', path, {'json': self.pack}, 500)]
+
+        def answers(_role):
+            def answer(client, method, url, sent):
+                flask_app.security.rate_limiter.reset()
+                r = client.open(url, method=method, **sent)
+                said = r.get_json() if r.is_json else r.get_data(as_text=True)
+                if isinstance(said, dict):
+                    self.assertTrue(said.pop('request_id'))
+                return r.status_code, said, sorted(r.headers.keys())
+            with patch.dict(flask_app.app.view_functions, {'api_v1_auth_authorize': fails}), \
+                    patch.dict(flask_app.app.config, {'PROPAGATE_EXCEPTIONS': False}):
+                for become, change, _status, _logged in self.SESSIONS:
+                    with self.subTest(session=become), self._operators_session(change) as session:
+                        was = self._of(session)
+                        for method, url, sent, status in asks:
+                            without = answer(flask_app.app.test_client(), method, url, sent)
+                            self.assertEqual((without[0], 'Set-Cookie' in without[2]), (status, False), (method, url))
+                            self.assertEqual(answer(self.client, method, url, sent), without, (method, url))
+                        self.assertEqual(self._of(session)[0], was[0], 'the session is left alone')
+        self._as_each_role(answers)
+
+    def test_the_sign_in_reads_without_the_scope(self):
+        """Of an operator bound to 5: every read of the sign-in and of another route a credential is presented to
+        carries no scope, and every read of the requests around them, a page and the operator's own signing,
+        carries 5. With a pool of one they share a backend."""
+        real = flask_app._run_query
+
+        def requests(_role):
+            carried = {}
+
+            def noting(conn, sql, params, fetch):
+                with conn.cursor() as cur:
+                    cur.execute("SELECT NULLIF(current_setting('polaris.operator_agency_id', true), '') AS scope")
+                    carried.setdefault(now, []).append(cur.fetchone()['scope'])
+                return real(conn, sql, params, fetch)
+            with self._operators_session(5), patch.object(flask_app, '_run_query', noting):
+                with self.client.session_transaction() as sess:
+                    csrf = {'X-CSRFToken': sess['csrf_token']}
+                for now, ask in (('a page', lambda: self.client.get('/tokens')),
+                                 ('the sign-in', lambda: self._sign_in(self.client, presented_code=self.CODE)),
+                                 ('a status', lambda: self.client.post('/api/v1/status-assertion', json=self.pack)),
+                                 ('the signing', lambda: self.client.post('/api/v1/sign/5', json={}, headers=csrf)),
+                                 ('the page again', lambda: self.client.get('/tokens'))):
+                    ask()
+            self.assertGreater(len(carried['the sign-in']), 3, 'the credential, the code and the permission are read')
+            self.assertEqual({asked: set(scopes) for asked, scopes in carried.items()},
+                             {'a page': {'5'}, 'the sign-in': {None}, 'a status': {None}, 'the signing': {'5'}, 'the page again': {'5'}})
+        self._as_each_role(requests, pools=(0, 1))
+
+    def test_no_answer_of_the_sign_in_writes_to_its_session(self):
+        """The session of a sign-in refuses a write, so a write would be a 500. Each `return` of the view is
+        answered once, and nothing tried to write; the control is a view that does."""
+        import ast
+        import inspect
+        from flask import session as flask_session
+        from flask.sessions import NullSession
+        asks, _secret = self._rp('authenticate')
+        _owner_query("UPDATE RelyingParty SET required_context_id = 1 WHERE client_id = %s", (asks,))
+        limited = lambda key, *a, **k: not key.startswith('auth:')
+        answers = [
+            ('invalid_client', '', {'client_id': 'rp_nobody'}), ('invalid_request', 'nonce', {'nonce': 'short'}),
+            ('invalid_request', 'context_id must', {'context_id': 'x'}),
+            ('policy_violation', '', {'client_id': asks, 'context_id': 5}),
+            ('invalid_request', 'context_id names no', {'context_id': 999999}),
+            ('invalid_request', 'disclosure_level', {'disclosure_level': 'ALL'}),
+            ('invalid_request', 'required_enrollment', {'required_enrollment': 'x'}),
+            ('invalid_request', 'require_holder_key must', {'require_holder_key': 'x'}),
+            ('invalid_request', 'zk and require_zk', {'zk': True}), ('invalid_request', 'token_value and', {'token_value': 1}),
+            ('unsupported_format_version', '', {'format': 'polaris-authenticity-pack/9'}), ('rate_limited', '', {}),
+            ('not_verifiable', '', {'signature_hex': '00'}), ('insufficient_assurance', '', {'require_holder_key': True}),
+            ('forbidden', 'not ACTIVE', {}), ('forbidden', 'not permitted', {'context_id': 5}),
+            ('insufficient_enrollment', '', {'required_enrollment': 'EXEMPT'}), (None, '', {'presented_code': self.CODE})]
+        view = ast.parse(inspect.getsource(rp_api.api_v1_auth_authorize)).body[0]
+        self.assertEqual(len(answers), sum(isinstance(n, ast.Return) for n in ast.walk(view)), 'one case for each return')
+
+        def branches(_role):
+            wrote, refuse = [], NullSession.__setitem__
+
+            def noted(_session, *args, **_kwargs):
+                wrote.append(args)
+                raise RuntimeError('a write to the session of a sign-in')
+            writers = {name: noted for name in ('__setitem__', '__delitem__', 'clear', 'pop', 'popitem', 'update', 'setdefault')}
+            self.assertIs(NullSession.update, refuse, 'control: every writer refuses')
+            with self._operators_session(5), patch.multiple(NullSession, **writers):
+                for error, description, sent in answers:
+                    self._in_force(description != 'not ACTIVE')
+                    with patch.object(flask_app.security.rate_limiter, 'allow', limited if error == 'rate_limited' else
+                                      flask_app.security.rate_limiter.allow):
+                        (status, said, headers), _signals = self._sign_in(self.client, **sent)
+                    self.assertEqual((said.get('error'), description in said.get('error_description', ''), 'Set-Cookie' in headers),
+                                     (error, True, False), (sent, status, said))
+                self._in_force(True)
+                self.assertEqual(wrote, [])
+
+                def writes(*_args):
+                    self.assertEqual((dict(flask_session), flask_session.get('logged_in')), ({}, None), 'the session is empty')
+                    with self.assertRaises(RuntimeError):
+                        flask_session['note'] = 'written'
+                with patch.object(rp_api, '_possession_authenticated', writes):
+                    (status, _said, headers), _signals = self._sign_in(self.client)
+                self.assertEqual((status, 'Set-Cookie' in headers, wrote), (400, False, [('note', 'written')]),
+                                 'control: a write is seen, refused and sets no cookie')
+        self._as_each_role(branches)
+
+
+class PublicRoutesBesideAnOperatorsSessionTests(_HolderKeys, PolarisTestCase):
+    """A route below /api/v1 that asks for no operator's login answers a browser an operator is signed in with as it
+    answers anybody, and leaves the operator's session alone. The routes are the router's own, so one added
+    later is asked too. Each test runs the application as the schema owner, whom no row policy binds, and as
+    polaris_app, whichever of the two the suite connects it as. The credential presented is authority 1's."""
+
+    _rp, _credential, _pkce, _basic = (AuthBrokerTests._rp, AuthBrokerTests._credential, AuthBrokerTests._pkce,
+                                       AuthBrokerTests._basic)
+    _as_each_role = DuressCodeAcrossAuthoritiesTests._as_each_role
+    _account, _of = staticmethod(SignInBesideAnOperatorsSessionTests._account), staticmethod(SignInBesideAnOperatorsSessionTests._of)
+    _operators_session = SignInBesideAnOperatorsSessionTests._operators_session
+    enrolled, _give = None, staticmethod(lambda _code_hash: None)
+    PUBLIC = '/api/v1/'
+    ALIVE = SignInBesideAnOperatorsSessionTests.SESSIONS[0][1]
+
+    #: Where two answers a second apart may differ: instants, what is random, and what is made from either.
+    VARIES = re.compile(r'(_at|_until|_by|/iat|/exp|/auth_time|/as_of|/validFrom|/verifiedAt|/code|_token|_hex|/proofValue|/proof/created|'
+                        r'/c_nonce|/timestamp|/validUntil|request_id|^header (X-Request-ID|ETag|X-Polaris-Expires-At))$')
+
+    def setUp(self):
+        if self._real_keypair(skip=False):
+            self._sign_for_real()
+        super().setUp()
+        self.app_role = _app_role_login(self)
+        self.tid, value, signature = self._credential()
+        own = _deployment_signature(value)[1] or 'ab' * 16      # the key authority 1 signs with, where it signs with one
+        _owner_query("UPDATE Agency SET signing_public_key_hex = %s WHERE agency_id = 1", (own,))
+        _owner_query("UPDATE Agency SET signing_public_key_hex = %s WHERE signing_public_key_hex IS NULL", ('ab' * 16,))
+        self.pack = {'token_value': value, 'signature_hex': signature}
+
+    def _routes(self):
+        """(view's name, method, path, whether the view asks for a login), for each rule below /api/v1 and each method."""
+        from werkzeug.routing import IntegerConverter
+        adapter, found = flask_app.app.url_map.bind('localhost'), []
+        for rule in flask_app.app.url_map.iter_rules():
+            if not rule.rule.startswith(self.PUBLIC):
+                continue
+            values = {name: 1 if isinstance(rule._converters[name], IntegerConverter) else 'x' for name in rule.arguments}
+            login = getattr(flask_app.app.view_functions[rule.endpoint], '__polaris_requires_login__', False)
+            for method in sorted(rule.methods - {'OPTIONS'}):
+                path = adapter.build(rule.endpoint, values, method=method)
+                self.assertEqual(adapter.match(path, method), (rule.endpoint, values))
+                found.append((rule.endpoint, method, path, login))
+        self.assertEqual({login for _view, _method, _path, login in found}, {True, False}, 'there are routes of both kinds')
+        return sorted(found)
+
+    @contextmanager
+    def _recorders(self):
+        """Every view below /api/v1 replaced by one that notes the session it has, behind the login where the view is."""
+        from flask import session as flask_session
+        seen = []
+
+        def view(**_values):
+            null = flask_app.app.session_interface.is_null_session(flask_session._get_current_object())
+            seen.append((flask_session.get('username'), null))
+            return flask_app.jsonify(reached=True)
+        behind = flask_app.security.login_required(view)
+        with patch.dict(flask_app.app.view_functions,
+                        {name: behind if login else view for name, _method, _path, login in self._routes()}):
+            yield seen
+
+    def test_a_view_that_asks_for_no_login_has_no_session(self):
+        """Not of a live session, whose operator is bound or not, and not of one that has ended."""
+        ended = SignInBesideAnOperatorsSessionTests.SESSIONS[4][1]
+
+        def views(_role):
+            for become in (self.ALIVE, 5, ended):
+                with self.subTest(session=become), self._operators_session(become) as session:
+                    routes, was = self._routes(), self._of(session)[0]
+                    with self._recorders() as seen:
+                        for name, method, path, login in sorted(routes, key=lambda route: route[3]):
+                            if login and self.ALIVE != become:
+                                continue
+                            with self.subTest(route=name, method=method):
+                                if login and was:
+                                    self.assertEqual(self._of(session)[0], was, 'every public route left the session alone')
+                                    was = None
+                                flask_app.security.rate_limiter.reset()
+                                del seen[:]
+                                r = self.client.open(path, method=method)
+                                self.assertEqual((r.status_code, seen, 'Set-Cookie' in r.headers),
+                                                 (200, [('admin', False) if login else (None, True)], login))
+                    if become != self.ALIVE:
+                        self.assertEqual(self._of(session)[0], was)
+        self._as_each_role(views)
+
+    def _asked(self):
+        """What a public route is asked where an empty request is refused: its name, and the request, made anew each time."""
+        cid, secret = self._rp('verify authenticate')
+        code_verifier, challenge = self._pkce()
+        basic, stranger = self._basic(cid, secret), flask_app.app.test_client()
+        bearer = {'Authorization': 'Bearer ' + stranger.post('/api/v1/oauth/token', headers=basic).get_json()['access_token']}
+        sign_in = dict(self.pack, client_id=cid, nonce='nonce-test-0001', code_challenge=challenge, code_challenge_method='S256',
+                       context_id=1, disclosure_level='SELECTIVE')
+
+        def exchanged():
+            code = stranger.post('/api/v1/auth/authorize', json=sign_in).get_json()['code']
+            return {'headers': basic, 'data': {'grant_type': 'authorization_code', 'code': code, 'code_verifier': code_verifier}}
+        pack, digest = (lambda: {'json': self.pack}), {'digest_hex': 'cd' * 32}
+        return {
+            'api_v1_oauth_token': lambda: {'headers': basic},
+            'api_v1_auth_authorize': lambda: {'json': sign_in},
+            'api_v1_auth_token': exchanged,
+            'api_v1_verify': lambda: {'json': self.pack, 'headers': bearer},
+            'api_v1_holder_key_bind': pack, 'api_v1_holder_binding': pack, 'api_v1_status_assertion': pack,
+            'api_v1_mdoc': pack, 'api_v1_verifiable_credential': pack,
+            'api_v1_sign_holder': lambda: {'json': dict(self.pack, **digest)},
+            'api_v1_timestamp': lambda: {'json': digest}}
+
+    @staticmethod
+    def _told(r):
+        """The answer as {place: value}: its status, its headers and each value of its body. How many seconds a
+        cache may keep it counts down, so that number is left out."""
+        told = {'status': r.status_code}
+        told.update(('header ' + name, re.sub(r'max-age=[1-9][0-9]*', 'max-age=N', value)) for name, value in r.headers.items())
+
+        def walk(at, value):
+            if isinstance(value, dict):
+                for key in value:
+                    walk('%s/%s' % (at, key), value[key])
+            elif isinstance(value, list):
+                told[at + ' length'] = len(value)
+                for i, one in enumerate(value):
+                    walk('%s %d' % (at, i), one)
+            else:
+                told[at] = value
+        walk('body', r.get_json() if r.is_json else r.get_data(as_text=True))
+        return told
+
+    def test_every_public_route_answers_as_without_the_session(self):
+        """Asked without cookies, beside the sessions of operators bound to no authority, to the credential's and to
+        two others, and without cookies again. Whatever the first round and the last have alike, every round
+        between them has too; the rest is instants, random values and signatures over them. No query of a
+        public route runs under a scope."""
+        import pathlib
+        import time
+        scopes, run = [], flask_app._run_query
+
+        def noting(conn, sql, params, fetch):
+            with conn.cursor() as cur:
+                cur.execute("SELECT NULLIF(current_setting('polaris.operator_agency_id', true), '') AS scope")
+                scopes.append(cur.fetchone()['scope'])
+            return run(conn, sql, params, fetch)
+        doc = pathlib.Path(__file__).resolve().parent.parent / 'docs/design/status-distribution.md'
+        published = set(re.findall(r'^\| `(polaris-[a-z-]+/\d+)` \| yes \|', doc.read_text(encoding='utf-8'), re.M))
+        self.assertGreater(len(published), 5, 'the artifacts the design lets anybody hand on')
+        self._register(self.pack, self.KEY)
+
+        def rounds(role):
+            asked, answers = self._asked(), []
+            routes = [route for route in self._routes() if route[1] != 'HEAD']
+
+            def one_round(client, login_too=False):
+                told, started = {}, time.monotonic()
+                for name, method, path, login in routes:
+                    if login and not login_too:
+                        continue
+                    request = asked.get(name, dict)()
+                    flask_app.security.rate_limiter.reset()
+                    del scopes[:]
+                    r = client.open(path, method=method, **request)
+                    told[name, path] = self._told(r)
+                    if login:
+                        self.assertEqual((r.status_code, r.headers['Location'].split('?')[0]), (302, '/login'), name)
+                        del told[name, path]
+                    else:
+                        self.assertNotEqual((r.status_code, r.headers.get('Location')), (302, '/login'), name)
+                        self.assertEqual(set(scopes) - {None}, set(), name)
+                time.sleep(max(0, 1.1 - (time.monotonic() - started)))
+                return told
+            with patch.object(flask_app, '_run_query', noting):
+                first = one_round(flask_app.app.test_client(), login_too=True)
+                for become in (self.ALIVE, 1, 3, 5):
+                    with self._operators_session(become):
+                        answers.append((become, one_round(self.client)))
+                        del scopes[:]
+                        self.client.get('/tokens')
+                        self.assertEqual(set(scopes), {None if become == self.ALIVE else str(become)}, 'control: a page has the scope')
+                last = one_round(flask_app.app.test_client())
+            varies = {route: {at for at in first[route] if first[route][at] != last[route].get(at)} for route in first}
+            self.assertEqual({(route[0], at) for route in varies for at in varies[route] if not self.VARIES.search(at)}, set())
+            for route in first:
+                for become, told in answers + [('without cookies again', last)]:
+                    with self.subTest(route=route, session=become):
+                        alike = lambda one: {at: type(value) if at in varies[route] else value for at, value in one.items()}
+                        self.assertEqual(alike(told[route]), alike(first[route]))
+            served = {name for name, path in first if first[name, path]['status'] == 200}
+            self.assertEqual(set(asked) - served, {'api_v1_holder_key_bind'}, 'a key is bound with a code given in person alone')
+            formats = {value for told in first.values() for at, value in told.items() if at.endswith('/format')}
+            self.assertEqual(published - formats, set(), 'each published artifact was among the answers')
+        self._as_each_role(rounds, pools=(0, 1))
+
+    def test_an_authoritys_feeds_only_grow_whoever_asks(self):
+        """The feed alone, in the bundle and beside a document its holder signs, asked by operators bound to different
+        authorities before and after a revocation. With real signatures polaris-verify checks each."""
+        verifier = _repo_tool('polaris_verify_for_growing_feeds', 'scripts', 'polaris-verify.py')
+        key = _sql("SELECT signing_public_key_hex AS k FROM Agency WHERE agency_id = 1", fetch='one')['k']
+        revoked = [r['token_value'] for r in _sql("SELECT token_value FROM IdentityToken JOIN RevocationList USING (token_id) "
+                                                  "WHERE issuing_agency_id = 1")]
+        self.assertEqual(len(revoked), 1)
+
+        def feeds(role):
+            feeds, value = [], 'TKN-REVOKED-AS-' + role
+            _owner_query("SELECT uc1_issue_and_activate(%s, DATE '1990-05-06', 'PA', 1, 1, 'NONE', 2, NULL, %s, %s, 'feed test', ARRAY[1])",
+                         ('Holder of ' + value, value, 'PHY-' + value))
+            for since in ('before', 'after'):
+                if since == 'after':
+                    issued = _sql("SELECT token_id FROM IdentityToken WHERE token_value = %s", (value,), fetch='one')['token_id']
+                    _owner_query("CALL uc8_revoke_token(%s, 2, 'ADMINISTRATIVE', 'crl://feed-test', 1)", (issued,))
+                    revoked.append(value)
+                for become in (self.ALIVE, 1, 3, 5):
+                    with self._operators_session(become):
+                        flask_app.security.rate_limiter.reset()
+                        feeds.append(self.client.get('/api/v1/revocation-feed/1').get_json())
+                        bundle = self.client.get('/api/v1/federation-status-bundle/1').get_json()
+                        feeds.append(bundle['members'][0]['revocation_feed'])
+                        document = self.client.post('/api/v1/sign/1/holder', json=dict(self.pack, digest_hex='ef' * 32)).get_json()
+                        feeds.append(document['ltv']['revocation_feed'])
+                        if pqc_signing.is_enabled():
+                            said = verifier.verify_status_bundle(bundle, publisher_key=key)
+                            self.assertEqual((said['bundle_authentic'], said['fresh']), (True, True), said)
+                        for feed in feeds[-3:]:
+                            self.assertEqual([value for value in revoked if not verifier.is_revoked(feed, value)], [], (since, become))
+                            self.assertEqual(feed['revoked_count'], len(revoked))
+                            if pqc_signing.is_enabled():
+                                said = verifier.verify_revocation_feed(feed, issuer_key=key)
+                                self.assertEqual((said['feed_authentic'], said['fresh'], said['commitment_ok'], said['issuer_matches']),
+                                                 (True, True, True, True), said)
+            for older, newer in zip(feeds, feeds[1:]):
+                self.assertTrue(verifier.check_revocation_progression(older, newer)['progresses'])
+            self.assertGreater(feeds[-1]['revoked_count'], feeds[0]['revoked_count'])
+        self._as_each_role(feeds)
+
+    def test_however_a_path_is_written_its_view_has_the_session_it_should(self):
+        """The path as a server hands it on, and as it is written on the wire. A public route is reached without a
+        session or is not reached; a route behind the login is reached with the operator's or is not."""
+        def on_the_wire(text):
+            return text.encode('utf-8').decode('latin-1')      # as a server hands the path's bytes on
+        numbered = [('01', True), ('0001', True), ('\u0661', True), ('\uff11', True), ('+1', False), ('-1', False), ('1.0', False),
+                    (' 1', False), ('1 ', False), ('1_0', False), ('\u00b9', False), ('1/', False), ('1;a=1', False)]
+
+        def paths(_role):
+            with self._operators_session(self.ALIVE), self._recorders() as seen:
+                for method, path, login in (('POST', '/api/v1/auth/authorize', False), ('GET', '/api/v1/revocation-feed/1', False),
+                                            ('POST', '/api/v1/sign/1', True)):
+                    has, folder, last = ('admin', False) if login else (None, True), *path.rsplit('/', 1)
+                    written = {path: True, '/' + path: True, '//' + path: True, path + '/': False, path.upper(): False,
+                               path + ' ': False, path + ';a=1': False, path + '?x=1': False, path.replace('/v1', '//v1'): False,
+                               folder + '//' + last: False, folder + '/./' + last: False, '/api/v1/x/..' + path[7:]: False,
+                               folder + '%2F' + last: False, folder.title() + '/' + last: False}
+                    if last == '1':
+                        written.update((folder + '/' + number, reached) for number, reached in numbered)
+                    for one, reached in written.items():
+                        with self.subTest(path=one):
+                            flask_app.security.rate_limiter.reset()
+                            del seen[:]
+                            r = self.client.open('/', method=method, environ_overrides={'PATH_INFO': on_the_wire(one)})
+                            self.assertEqual(seen, [has] if reached else [], r.status_code)
+                            below = ('/' + one.lstrip('/')).startswith(self.PUBLIC)
+                            self.assertEqual('Set-Cookie' in r.headers, not below or (login and reached), r.status_code)
+                    encoded = '%%%02x' % ord(last[0]) + last[1:]
+                    for one in (folder + '%2F' + last, folder + '/' + encoded, path + '?x=1'):
+                        with self.subTest(sent=one):
+                            del seen[:]
+                            self.assertEqual((self.client.open(one, method=method).status_code, seen), (200, [has]))
+        self._as_each_role(paths)
+
+
 class LoginSubjectTests(_HolderKeys, UnauthenticatedTestCase):
     """What a relying party knows a holder by is known to that relying party alone, and a renewal
     answers the old subject beside the new one for as long as was promised (docs/design/auth-broker.md).
@@ -23091,7 +23644,7 @@ class RevocationListScopeTests(PolarisTestCase):
     _bind = DuressCodeAcrossAuthoritiesTests._bind
     _as_each_role = DuressCodeAcrossAuthoritiesTests._as_each_role
     enrolled, _give = None, staticmethod(lambda _code_hash: None)
-    HOW = ('a session', 'the connection', "the list's own connection")
+    HOW = ('a session', 'a session on every route', 'the connection', "the list's own connection")
     #: Scopes that are no authority's number as the application writes it, whether the database reads one in them or not.
     ODD = (' ', ' 1', '1 ', '+1', '-1', '01', '1.0', '1e0', '0x1', '1,5', 'one', 'NULL', '\u0661', '9' * 40)
 
@@ -23122,12 +23675,16 @@ class RevocationListScopeTests(PolarisTestCase):
 
     @contextmanager
     def _scoped(self, how, scope):
-        """A client whose statements run under `scope`: put there by its session, or already on every connection the
-        application is handed, or on the one that reads the list. None leaves a connection as it comes, and ''
-        is what a reset leaves behind."""
-        self._bind(scope if how == 'a session' else None)
-        if how == 'a session' or scope is None:
-            yield
+        """A client whose statements run under `scope`: put there by its session where a route has one, or by its
+        session on every route, or already on every connection the application is handed, or on the one that
+        reads the list. None leaves a connection as it comes, and '' is what a reset leaves behind."""
+        from flask.sessions import SecureCookieSessionInterface
+        by_session = how in self.HOW[:2]
+        self._bind(scope if by_session else None)
+        if by_session or scope is None:
+            sessions = SecureCookieSessionInterface() if how == self.HOW[1] else flask_app.app.session_interface
+            with patch.object(flask_app.app, 'session_interface', sessions):
+                yield
             return
         real = flask_app._run_query
 
@@ -23158,9 +23715,10 @@ class RevocationListScopeTests(PolarisTestCase):
     def _status(role, who, asked, how, whole):
         """What is answered. Under another authority's scope two answers come before the list is read: an operator
         bound elsewhere may not sign for this authority, and polaris_app does not see the holder's credential."""
-        if whole or (how == 'a session' and who == 'a stranger'):
+        by_session = how in RevocationListScopeTests.HOW[:2]
+        if whole or (by_session and who == 'a stranger') or (how == 'a session' and asked != 'operator'):
             return 200
-        if how == 'a session' and asked == 'operator':
+        if by_session and asked == 'operator':
             return 403
         if role == 'polaris_app' and asked == 'holder' and how != "the list's own connection":
             return 400
@@ -23182,7 +23740,7 @@ class RevocationListScopeTests(PolarisTestCase):
             refusals, met = set(), set()
             for agency in (1, 3):
                 for scope, whole in ((None, True), ('', True), (agency, True), (5, False)):
-                    for how in self.HOW[scope == '':]:
+                    for how in self.HOW[2 * (scope == ''):]:
                         with self._scoped(how, scope):
                             for who, asked, ask, feed_of in self._asks(agency):
                                 with self.subTest(authority=agency, scope=scope, how=how, who=who, asked=asked):
@@ -23199,9 +23757,9 @@ class RevocationListScopeTests(PolarisTestCase):
                                         continue
                                     self.assertEqual((signed, logged() - before), ([], 0), 'nothing is signed or logged')
                                     if status == 503:
-                                        self.assertIn('no-store', r.headers['Cache-Control'])
+                                        self.assertIn('no-store', r.headers.get('Cache-Control', ''))
                                         self.assertEqual('Set-Cookie' in r.headers, who == 'an operator' and
-                                                         'Set-Cookie' in self.client.get('/api/v1/trust-list/1').headers)
+                                                         (asked == 'operator' or how == self.HOW[1]))
                                         refusals.add(r.get_data(as_text=True))
             self.assertEqual(met, {(asked, status) for asked in ('feed', 'bundle', 'holder', 'operator') for status in (200, 503)}
                              | {('operator', 403)} | ({('holder', 400)} if role == 'polaris_app' else set()))
@@ -23215,9 +23773,9 @@ class RevocationListScopeTests(PolarisTestCase):
         def signing(*_args, **_kwargs):
             self.fail('something was signed')
 
-        def asks(_role):
+        def asks(_role):        # an error nobody answers is a 500 here, as it is outside the tests
             for scope in self.ODD:
-                for how in self.HOW[1:]:
+                for how in self.HOW[2:]:
                     with self._scoped(how, scope), patch.object(pqc_signing, 'signature_over_message', signing):
                         for who, asked, ask, _feed_of in self._asks(1):
                             if asked == 'holder' and how == 'the connection':
@@ -23225,8 +23783,10 @@ class RevocationListScopeTests(PolarisTestCase):
                             with self.subTest(scope=scope, how=how, who=who, asked=asked):
                                 flask_app.security.rate_limiter.reset()
                                 r = ask()
-                                self.assertEqual((r.status_code, r.get_json()['error']), (503, 'unavailable'))
-        self._as_each_role(asks)
+                                self.assertEqual(r.status_code, 503)
+                                self.assertEqual(r.get_json()['error'], 'unavailable')
+        with patch.dict(flask_app.app.config, {'PROPAGATE_EXCEPTIONS': False}):
+            self._as_each_role(asks)
 
     def test_a_stranger_on_a_connection_that_starts_with_a_scope(self):
         """Every new connection to the database starts with authority 5's scope, and a reset returns to it."""

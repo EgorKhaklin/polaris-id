@@ -20465,16 +20465,65 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
            "        _apply_operator_scope(conn)\n        return conn\n"
            "    conn = connect()\n    _apply_operator_scope(conn)\n    return conn\n"
            "\ndef _apply_operator_scope(conn):\n"
-           "    agency_id = session.get('operator_agency_id')\n"
+           "    agency_id = None\n    try:\n"
+           "        if session.get('logged_in'):\n"
+           "            agency_id = session.get('operator_agency_id')\n"
+           "    except RuntimeError:\n        return\n"
+           "    if agency_id is None:\n        return\n"
            "    cur.execute(\"SELECT set_config('polaris.operator_agency_id', %s, false)\",\n"
            "                (str(int(agency_id)),))\n"
+           "\n_PUBLIC_API = '/api/v1/'\n"
+           "\nclass _Sessions(SecureCookieSessionInterface):\n"
+           "    \"\"\"Sessions.\"\"\"\n\n"
+           "    def open_session(self, app, request):\n"
+           "        if request.path.startswith(_PUBLIC_API) and not self._asks_for_login(app, request):\n"
+           "            return self.make_null_session(app)\n"
+           "        return super().open_session(app, request)\n\n"
+           "    @staticmethod\n"
+           "    def _asks_for_login(app, request):\n"
+           "        \"\"\"The router's answer.\"\"\"\n"
+           "        try:\n"
+           "            endpoint = app.create_url_adapter(request).match()[0]\n"
+           "        except HTTPException:\n"
+           "            return False\n"
+           "        return getattr(app.view_functions.get(endpoint), '__polaris_requires_login__', False)\n"
+           "\napp.session_interface = _Sessions()\n"
            "\ndef _enrolled_duress_hash(token_id):\n    conn = connect()\n    try:\n"
            "        row = _run_query(conn, 'SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s',\n"
            "                         (token_id,), 'one')\n"
            "    finally:\n        conn.close()\n    return row['duress_code_hash'] if row else None\n"
            "\ndef _check_and_record_duress(token_id, code):\n"
            "    check_password_hash(_enrolled_duress_hash(token_id) or BALLAST, code)\n")
-    SECURITY = "session['operator_agency_id'] = user.get('agency_id')\n"
+    FEED = """SELECT NULLIF(current_setting('polaris.operator_agency_id', true), '') AS scope,
+               ARRAY(SELECT it.token_value
+                     FROM   RevocationList rl
+                     JOIN   IdentityToken it ON it.token_id = rl.token_id
+                     WHERE  it.issuing_agency_id = %s) AS revoked"""
+    RP_API = ("import pqc_signing\n"
+              "@app.route('/api/v1/auth/authorize', methods=['POST'])\n"
+              "def api_v1_auth_authorize():\n    row = _possession_authenticated(token_value, presented)\n"
+              "    return jsonify(code=code)\n"
+              "\ndef _possession_authenticated(token_value, presented):\n"
+              "    return query('SELECT status FROM IdentityToken WHERE token_value = %s', (token_value,))\n"
+              "\ndef _revocation_feed_body(ag, now):\n"
+              '    """The feed."""\n    try:\n        read = query("""' + FEED + '""", (ag["agency_id"],), fetch="one", primary=True)\n'
+              "    except psycopg2.DataError:      # no number\n        raise _ListNotWhole from None\n"
+              "    if read['scope'] not in (None, str(ag['agency_id'])):\n        raise _ListNotWhole\n"
+              "    return pqc_signing.signature_over_message(read)\n"
+              "\n@app.route('/api/v1/revocation-feed/<int:agency_id>')\n"
+              "def api_v1_revocation_feed(agency_id):\n    return _revocation_feed_body(agency_id, now)\n"
+              "\n@app.route('/api/v1/sign/<int:agency_id>', methods=['POST'])\n"
+              "@security.login_required\n@security.require_role('admin')\n@security.csrf_protect\n"
+              "def api_v1_sign(agency_id):\n"
+              "    return _operator_authority_permits(agency_id) or _revocation_feed_body(agency_id, now)\n")
+    PQC = "def signature_over_message(message, agency_id=None):\n    return key(agency_id).sign(message)\n"
+    SECURITY = ("session['operator_agency_id'] = user.get('agency_id')\n"
+                "\ndef validate_session(get_conn):\n"
+                "    if not session.get('logged_in') or request.endpoint == 'static':\n        return None\n"
+                "\ndef login_required(view_func):\n    def wrapped(*args):\n        return view_func(*args)\n"
+                "    wrapped.__polaris_requires_login__ = True\n    return wrapped\n"
+                "\ndef require_role(*roles):\n    def decorator(view_func):\n"
+                "        view_func.__polaris_requires_login__ = True\n        return view_func\n    return decorator\n")
     DRILL = ('cur.execute("SET LOCAL ROLE polaris_app")\n'
              'an UNSCOPED session sees every credential (the default)\n'
              '...not even by naming the other authority explicitly\n'
@@ -20485,6 +20534,8 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
         'polaris_sql/01_schema.sql': SCHEMA,
         MIG: GOOD_POLICY,
         'polaris_web/app.py': APP,
+        'polaris_web/rp_api.py': RP_API,
+        'polaris_web/pqc_signing.py': PQC,
         'polaris_web/security.py': SECURITY,
         'scripts/polaris-authority-isolation-drill.py': DRILL,
         'docs/design/per-authority-isolation.md': DOC,
@@ -20583,6 +20634,117 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
         write(files)
         found = checks.check_per_authority_isolation(tmp_path)[0]
         assert found.level == "FAIL" and "_enrolled_duress_hash" in found.message, why
+        (tmp_path / 'polaris_web/routes.py').unlink(missing_ok=True)
+    write()
+    assert checks.check_per_authority_isolation(tmp_path)[0].level == "OK"
+
+    # BELOW /api/v1 A REQUEST HAS NO OPERATOR'S SESSION unless the router hands it to a view behind the login. One
+    # session interface that the app uses, the set from the route table and the guards, and no exception of
+    # their own in the scope and the gate. A route that is neither kind is refused.
+    def changed(old, new, text=APP):
+        assert text.count(old) == 1, old
+        return text.replace(old, new)
+    BELOW, USED = "request.path.startswith(_PUBLIC_API)", "\napp.session_interface = _Sessions()\n"
+    PUBLIC = "@app.route('/api/v1/auth/authorize', methods=['POST'])\n"
+    GUARDS = "@security.login_required\n@security.require_role('admin')\n@security.csrf_protect\n"
+    for module, text, why in (
+            ('app.py', changed(USED, ""), "a session interface the app does not use"),
+            ('app.py', APP + USED, "an interface set twice"),
+            ('app.py', APP + "app.session_interface = SecureCookieSessionInterface()\n", "Flask's own put back"),
+            ('app.py', changed("            return self.make_null_session(app)\n", "            return self.session_class()\n"),
+             "a session the request can write to"),
+            ('app.py', changed(BELOW, "request.path == '/api/v1/auth/authorize'"), "one route alone"),
+            ('app.py', changed(BELOW, BELOW + " and 'registry' not in request.path"), "one route let out"),
+            ('app.py', changed(" and not self._asks_for_login(app, request)", ""), "the views behind the login without theirs"),
+            ('app.py', changed("            return False\n", "            return True\n"), "a session where the router finds no view"),
+            ('app.py', changed(".match()[0]", ".match(method='POST')[0]"), "a match that is not the request's"),
+            ('app.py', changed("_PUBLIC_API = '/api/v1/'", "_PUBLIC_API = '/api/v1/auth/'"), "a narrower path"),
+            ('app.py', changed("_PUBLIC_API = '/api/v1/'\n", "_PUBLIC_API = '/api/v1/'\n_PUBLIC_API += 'x'\n"), "a path that changes"),
+            ('app.py', changed("        return super().open_session(app, request)\n",
+                               "        return super().open_session(app, request)\n"
+                               "    def save_session(self, app, session, response):\n        pass\n"),
+             "an interface that changes something else"),
+            ('app.py', changed("        if session.get('logged_in'):\n",
+                               "        if request.path.startswith('/api/v1/'):\n            return\n        if session.get('logged_in'):\n"),
+             "an exception in the scope beside it"),
+            ('app.py', changed("if session.get('logged_in'):", "if session.get('logged_in') and not request.args.get('all'):"),
+             "a scope the request can drop"),
+            ('app.py', changed("agency_id = session.get('operator_agency_id')",
+                               "agency_id = session.get('operator_agency_id') if scoped else None"),
+             "a scope something else can drop"),
+            ('app.py', changed("    if agency_id is None:\n        return\n", "    if agency_id is None:\n        return\n    return\n"),
+             "a scope never put on"),
+            ('security.py', changed("request.endpoint == 'static'", "request.endpoint in ('static', 'tokens_list')", SECURITY),
+             "a gate that lets another endpoint pass"),
+            ('security.py', SECURITY + "\ndef validate_session(get_conn):\n    return None\n", "a second gate"),
+            ('security.py', changed("    wrapped.__polaris_requires_login__ = True\n    return wrapped\n",
+                                    "    return wrapped\n", SECURITY), "a login guard that leaves no mark"),
+            ('rp_api.py', changed("    return jsonify", "    who = session.get('username')\n    return jsonify", RP_API),
+             "a public view that asks the session"),
+            ('rp_api.py', changed(PUBLIC, PUBLIC + "@security.require_role('admin')\n", RP_API), "a role without the login"),
+            ('rp_api.py', changed(PUBLIC, PUBLIC + "@sometimes_login\n", RP_API), "a guard nobody knows"),
+            ('rp_api.py', changed(GUARDS, "@security.csrf_protect\n", RP_API), "a view that lost its login"),
+            ('rp_api.py', changed(GUARDS, "", RP_API), "a view that lost its guards and still asks for its operator"),
+            ('rp_api.py', changed(PUBLIC, PUBLIC + "@app.route('/tokens')\n", RP_API), "a second route outside"),
+            ('rp_api.py', changed(PUBLIC, "@app.post('/api/v1/auth/authorize')\n", RP_API), "a route no other check reads"),
+            ('rp_api.py', changed(PUBLIC, "@app.route(PATH, methods=['POST'])\n", RP_API), "a path that is not written out"),
+            ('rp_api.py', "def something_else():\n    pass\n", "no route"),
+            ('routes.py', "import rp_api\napp.add_url_rule('/api/v1/x', 'x', rp_api.api_v1_auth_authorize)\n",
+             "a route registered another way"),
+            ('routes.py', "def mark(view):\n    view.__polaris_requires_login__ = True\n    return view\n", "the mark without the guard"),
+            ('routes.py', "from flask.globals import request_ctx\ndef page():\n    request_ctx._session = {}\n",
+             "another place that takes the session"),
+            ('routes.py', "from app import app\napp.session_interface = Other()\n", "another module that sets the interface")):
+        write({'polaris_web/' + module: text})
+        found = checks.check_per_authority_isolation(tmp_path)[0]
+        assert found.level == "FAIL" and "/api/v1/" in found.message, (why, found.message)
+        (tmp_path / 'polaris_web/routes.py').unlink(missing_ok=True)
+
+    # WHAT IS SIGNED IS READ WHOLE. A policy hides rows and says nothing, so on the way to a signature a statement reads
+    # one credential, or it is the feed's, which reads the scope with the list and refuses another authority's.
+    SIGNED = ("import pqc_signing\n@app.route('/api/%s')\ndef a_statement():\n    rows = query('%s')\n"
+              "    return pqc_signing.signature_over_message(rows)\n")
+    LIST = "SELECT token_value FROM IdentityToken WHERE issuing_agency_id = %s"
+    GUARD = "    if read['scope'] not in (None, str(ag['agency_id'])):\n        raise _ListNotWhole\n"
+    ROUTINE = ("CREATE FUNCTION live_tokens() RETURNS SETOF INTEGER LANGUAGE sql %s AS $$\n"
+               "    SELECT token_id FROM IdentityToken\n$$;\n")
+    VIEW = "CREATE VIEW v_live AS SELECT token_id FROM IdentityToken;\nCREATE VIEW v_two AS SELECT * FROM v_live;\n"
+    schema = 'polaris_sql/01_schema.sql'
+    for files, wrong, why in (
+            ({'polaris_web/rp_api.py': changed(FEED, LIST, RP_API)}, True, "a list that does not say its scope"),
+            ({'polaris_web/rp_api.py': changed(GUARD, "", RP_API)}, True, "no refusal"),
+            ({'polaris_web/rp_api.py': changed(GUARD, GUARD.replace("raise _ListNotWhole", "log('not whole')"), RP_API)}, True,
+             "a refusal that signs"),
+            ({'polaris_web/rp_api.py': changed(GUARD, GUARD.replace("read['scope']", "session.get('operator_agency_id')"), RP_API)}, True,
+             "the scope of the session in place of the connection's"),
+            ({'polaris_web/rp_api.py': changed("raise _ListNotWhole from None", "read = {'scope': None, 'revoked': []}", RP_API)}, True,
+             "a scope that cannot be read taken for none"),
+            ({'polaris_web/rp_api.py': changed(GUARD, "    read = query(sql)\n" + GUARD, RP_API)}, True, "a second read of the list"),
+            ({'polaris_web/rp_api.py': changed(GUARD, GUARD + "    read = query('%s')\n" % LIST, RP_API)}, True, "a read after the refusal"),
+            ({'polaris_web/rp_api.py': changed(GUARD, "    leaves = read\n" + GUARD, RP_API)}, True, "a step before the refusal"),
+            ({'polaris_web/rp_api.py': RP_API.replace("_revocation_feed_body", "_feed")}, True, "no feed"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', LIST)}, True, "another public list"),
+            ({'polaris_web/routes.py': SIGNED.replace("def a_st", "@security.login_required\ndef a_st") % ('live', LIST)}, True,
+             "a list an operator's page signs"),
+            ({'polaris_web/routes.py': "from rp_api import _rows\n" + SIGNED.replace("query('%s')", "_rows()%.0s") % ('v1/live', ''),
+              'polaris_web/rp_api.py': RP_API + "\ndef _rows():\n    return query('%s')\n" % LIST}, True, "a list another module reads"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', "SELECT count(*) FROM v_two"), schema: SCHEMA + VIEW}, True,
+             "a list through two views"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', "SELECT * FROM live_tokens()"), schema: SCHEMA + ROUTINE % ''}, True,
+             "a list through a routine with the caller's rights"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', "SELECT * FROM Thing"),
+              schema: SCHEMA + "CREATE POLICY thing_isolation ON Thing USING (true);\n"}, True, "a table that got a policy"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', "SELECT * FROM Thing")}, False, "a table without one"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', "SELECT * FROM live_tokens()"),
+              schema: SCHEMA + ROUTINE % 'SECURITY DEFINER'}, False, "a routine that reads as the owner"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/one', "SELECT status FROM IdentityToken WHERE token_id = %s")}, False,
+             "one credential"),
+            ({'polaris_web/routes.py': SIGNED.replace("pqc_signing.signature_over_message(rows)", "jsonify(rows)") % ('v1/live', LIST)}, False,
+             "a list nobody signs")):
+        write(files)
+        found = checks.check_per_authority_isolation(tmp_path)[0]
+        assert (found.level == "FAIL") == wrong, (why, found.message)
+        assert not wrong or "signs, and" in found.message or "_revocation_feed_body must" in found.message, (why, found.message)
         (tmp_path / 'polaris_web/routes.py').unlink(missing_ok=True)
     write()
     assert checks.check_per_authority_isolation(tmp_path)[0].level == "OK"

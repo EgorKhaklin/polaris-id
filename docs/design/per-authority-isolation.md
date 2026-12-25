@@ -133,6 +133,22 @@ answers the operator the same for every code, and the request's other reads keep
 account when it can read the credential or its own authority made the verification, and name the
 holder only where it can read the credential.
 
+A route below `/api/v1` that asks for no operator's login has no operator's session at all. Its caller is
+a holder, a relying party or a stranger, whatever cookies the browser adds. The app's session interface
+asks the router which view a request reaches and the login guards' own mark whether that view asks for a
+login; where it does not, the session is empty and read-only. So the route's reads carry no scope, it is
+answered and logged as without the cookies, and the operator's session is neither renewed nor ended by
+it. Nobody is answered more there with an operator's session than without one, because the views ask
+nothing of a session. The two routes behind the login, `POST /api/v1/sign/<id>` and
+`POST /api/v1/exchange-receipt/<id>`, keep the operator's session and its scope.
+
+What an authority signs, it signs from whole rows. The one list a policy can shorten on the way to a
+signature is the revocation feed's, also in the status bundle and beside a signed document. The statement
+that reads it says the scope it ran under: under none, or the authority's own, the list is signed; under
+any other the answer is `503` and nothing is signed. Every other statement on the way to a signature
+reads one credential by its number or its value, and finds it or refuses. The session's rule and the
+feed's each hold where the other is taken out, and `check_per_authority_isolation` holds both.
+
 The general lesson: the policy is the guarantee only for a query that runs as the application
 role, under the operator's session, against the table itself. Every mechanism that changes one
 of those (a view, `SECURITY DEFINER`, a cached value) has to be asked about separately.

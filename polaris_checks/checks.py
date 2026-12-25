@@ -28025,34 +28025,245 @@ def check_quantum_event_readiness(root: pathlib.Path) -> list[Finding]:
                "measures the rate and splits signing from database rather than estimating both")
 
 
+def _named_in_app(root: pathlib.Path, name: str) -> tuple[list, list]:
+    """Where the application defines the function `name`, as (module, node), and every other place that names it,
+    in code or as a string: 'FUNCTION in polaris_web/MODULE'."""
+    import ast
+    defined, uses = [], []
+    for module, text in _app_modules(root):
+        stack = [(ast.parse(text), "the module")]
+        while stack:
+            node, inside = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name == name:
+                    defined.append((module, node))
+                    continue
+                inside = node.name
+            named = (getattr(node, "id", None), getattr(node, "attr", None), getattr(node, "value", None),
+                     getattr(node, "name", None))
+            if name in [n for n in named if isinstance(n, str)]:
+                uses.append("%s in polaris_web/%s" % (inside, module))
+            stack += [(child, inside) for child in ast.iter_child_nodes(node)]
+    return defined, sorted(uses)
+
+
+_SESSIONS_CLASS = """
+class _Sessions(SecureCookieSessionInterface):
+    def open_session(self, app, request):
+        if request.path.startswith(_PUBLIC_API) and not self._asks_for_login(app, request):
+            return self.make_null_session(app)
+        return super().open_session(app, request)
+
+    @staticmethod
+    def _asks_for_login(app, request):
+        try:
+            endpoint = app.create_url_adapter(request).match()[0]
+        except HTTPException:
+            return False
+        return getattr(app.view_functions.get(endpoint), '%s', False)
+"""
+
+
+def _public_api_session_problem(root: pathlib.Path) -> str:
+    """What is wrong with the rule that a route below /api/v1 without an operator's login reads no operator's
+    session, or ''. The app's session interface opens an empty, read-only session for every request there but
+    one the router hands to a view the login guards mark. The scope and the session gate then see nobody
+    signed in and have no exception of their own. The set is the route table's: each route there either
+    carries the login guard or carries no guard and names no session, and one that is neither is a problem."""
+    import ast
+    api, module, opens = "/api/v1/", "the module in polaris_web/app.py", "open_session in polaris_web/app.py"
+    mark = "__polaris_requires_login__"
+    top = ast.parse(_read(root, "polaris_web/app.py")).body
+    for name, wanted in (("_PUBLIC_API", "_PUBLIC_API = '%s'" % api), ("session_interface", "app.session_interface = _Sessions()")):
+        found = [ast.unparse(n) for n in top if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and name in ast.unparse(n)]
+        if found != [wanted]:
+            return "polaris_web/app.py must say `%s`, once, for the routes below %s: %s" % (wanted, api, found)
+    for name, places in (("_PUBLIC_API", [module, opens]), ("make_null_session", [opens]), ("session_interface", [module]),
+                         ("_Sessions", [module, module]), ("_session", []),
+                         (mark, ["_asks_for_login in polaris_web/app.py", "decorator in polaris_web/security.py",
+                                 "login_required in polaris_web/security.py"])):
+        found = _named_in_app(root, name)[1]
+        if found != sorted(places):
+            return ("the app's session interface alone, and by the login guards' own mark, opens a request below %s without "
+                    "its session; %s is named by: %s" % (api, name, ", ".join(found) or "nothing"))
+    interface = [n for n in top if isinstance(n, ast.ClassDef) and n.name == "_Sessions"]
+    wanted = ast.parse(_SESSIONS_CLASS % mark).body
+    for c in interface + wanted:
+        for n in [c] + [f for f in c.body if isinstance(f, ast.FunctionDef)]:
+            n.body = n.body[1:] if ast.get_docstring(n) is not None else n.body
+    if [ast.dump(c) for c in interface] != [ast.dump(c) for c in wanted]:
+        return ("_Sessions must open an empty, read-only session below %s for every request but one the router hands to a view "
+                "behind the login, every other as Flask does, and change nothing else: %s"
+                % (api, [ast.unparse(c) for c in interface]))
+
+    public, guards = [], ("security.login_required", "security.csrf_protect", "security.require_role(")
+    for name in ("add_url_rule", "register_blueprint", "Blueprint"):
+        found = _named_in_app(root, name)[1]
+        if found:
+            return ("a route is registered by @app.route, where its guards are read, or a route below %s could be missed; %s is "
+                    "named by: %s" % (api, name, ", ".join(found)))
+    for where, text in _app_modules(root):
+        for view in ast.walk(ast.parse(text)):
+            if not isinstance(view, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            routes = [d for d in view.decorator_list if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
+                      and d.func.attr in ("route", "get", "post", "put", "patch", "delete")]
+            paths = [d.args[0].value if d.args and isinstance(d.args[0], ast.Constant) else None for d in routes]
+            if not any(path is None or str(path).startswith(api) for path in paths):
+                continue
+            others = [ast.unparse(d) for d in view.decorator_list if d not in routes]
+            asks = {getattr(n, "id", None) or getattr(n, "attr", None) for n in ast.walk(view)
+                    if isinstance(n, (ast.Name, ast.Attribute))} & {"session", "_operator_authority_permits", "current_user"}
+            plain = all(ast.unparse(d.func) == "app.route" and str(path).startswith(api) for d, path in zip(routes, paths))
+            if plain and guards[0] in others and all(o in guards or o.startswith(guards[2]) for o in others):
+                continue
+            if not plain or others or asks:
+                return ("a route below %s asks for an operator's login or reads no operator's session, and which one is read from "
+                        "its decorators. %s in polaris_web/%s is neither: routes %s, decorators %s, asks %s"
+                        % (api, view.name, where, paths, others, sorted(asks)))
+            public.append(view.name)
+    if not public:
+        return "no public route below %s was found, so nothing was judged" % api
+
+    judges = {name: _named_in_app(root, name)[0] for name in ("_apply_operator_scope", "validate_session")}
+    for name, found in judges.items():
+        if len(found) != 1:
+            return "%s must be defined once for a request below %s to be judged" % (name, api)
+    nodes = list(ast.walk(judges["_apply_operator_scope"][0][1]))
+    shape = (sorted(ast.unparse(n.test) for n in nodes if isinstance(n, (ast.If, ast.IfExp, ast.While))),
+             sorted(ast.unparse(n) for n in nodes if isinstance(n, ast.Assign)),
+             sum(isinstance(n, ast.Return) for n in nodes))
+    if shape != (["agency_id is None", "session.get('logged_in')"],
+                 ["agency_id = None", "agency_id = session.get('operator_agency_id')"], 2):
+        return ("_apply_operator_scope leaves a request without the scope where nobody is signed in, where the operator is "
+                "bound to no authority and outside a request, and has no exception for a route (below %s there is no "
+                "session): %r" % (api, shape))
+    gate = [ast.unparse(n.test) for n in judges["validate_session"][0][1].body if isinstance(n, ast.If)
+            and re.search(r"\brequest\b", ast.unparse(n.test))]
+    if gate != ["not session.get('logged_in') or request.endpoint == 'static'"]:
+        return "validate_session lets pass who is not signed in and the static files, and no other endpoint: %s (%s)" % (gate, api)
+    return ""
+
+
+#: The one list on the way to a signature that a row policy can shorten, and its guard: the statement says the
+#: scope it ran under, and a list read under another authority's, or under one that cannot be read, is not signed.
+_FEED_READ = """
+try:
+    read = query(\'\'\'
+        SELECT NULLIF(current_setting('polaris.operator_agency_id', true), '') AS scope,
+               ARRAY(SELECT it.token_value
+                     FROM   RevocationList rl
+                     JOIN   IdentityToken it ON it.token_id = rl.token_id
+                     WHERE  it.issuing_agency_id = %s) AS revoked
+    \'\'\', (ag['agency_id'],), fetch='one', primary=True)
+except psycopg2.DataError:
+    raise _ListNotWhole from None
+if read['scope'] not in (None, str(ag['agency_id'])):
+    raise _ListNotWhole
+"""
+
+
+def _signed_rows_problem(root: pathlib.Path) -> str:
+    """What is wrong with the rows a signed statement is made from, or ''. A policy hides rows and says nothing, so a
+    list read under another authority's scope is short and looks whole. A statement on the way to a signature
+    therefore reads one credential, by its number or its value, and finds it or refuses; the revocation feed's
+    list is the one other. Its function reads it once, first of all, and refuses in the next line."""
+    import ast
+    feed, read = "_revocation_feed_body in polaris_web/rp_api.py", []
+    for route, where, statement in _signed_rows(root):
+        if where == feed:
+            read.append(statement)
+        elif not re.search(r"\btoken_(?:id|value) = %s", statement):
+            return ("%s signs, and %s reads rows a row policy can hold back, without saying under which scope: %s"
+                    % (route, where, statement))
+
+    def said(statements):
+        for n in statements:
+            for c in ast.walk(n):
+                if isinstance(c, ast.Constant) and isinstance(c.value, str):
+                    c.value = " ".join(c.value.split())
+        return [ast.dump(n) for n in statements]
+    wanted, body = ast.parse(_FEED_READ).body, []
+    for n in ast.parse(_read(root, "polaris_web/rp_api.py")).body:
+        if isinstance(n, ast.FunctionDef) and n.name == "_revocation_feed_body":
+            body = [s for s in n.body if not isinstance(s, (ast.Expr, ast.ImportFrom))][:len(wanted)]
+    if len(set(read)) != 1 or said(body) != said(wanted):
+        return ("_revocation_feed_body must read, first and in one statement, the scope and the list it signs, and refuse a "
+                "list whose scope is not the authority's own: %s" % _FEED_READ)
+    return ""
+
+
+def _signed_rows(root: pathlib.Path) -> list:
+    """(route, function, statement) for each statement over rows a policy can hold back, on the way of a route
+    that signs. The tables are the schema's CREATE POLICY lines, with the views and the routines that read
+    one with the caller's rights; a SECURITY DEFINER routine reads as the owner. Calls are followed by name
+    through the application's own modules, down to a `.sign(`."""
+    import ast
+    sql = "\n".join(re.sub(r"--[^\n]*", "", _read_path(p)) for p in sorted((root / "polaris_sql").glob("*.sql")))
+    held = {name.lower() for name in re.findall(r"CREATE POLICY \w+ ON (\w+)", sql)}
+    readers = {m.group(1).lower(): m.group(2) for m in re.finditer(r"CREATE (?:OR REPLACE )?VIEW\s+(\w+)(.*?);", sql, re.S)}
+    for m in re.finditer(r"CREATE (?:OR REPLACE )?(?:FUNCTION|PROCEDURE)\s+(\w+)\s*\((.*?)\$(\w*)\$(.*?)\$\3\$([^;]*);", sql, re.S):
+        if not re.search(r"SECURITY\s+DEFINER", m.group(2) + m.group(5)):
+            readers[m.group(1).lower()] = m.group(4)
+    words = {name: {w.lower() for w in re.findall(r"\w+", text)} for name, text in readers.items()}
+    grown = True
+    while grown:
+        grown = {name for name, used in words.items() if name not in held and used & held}
+        held |= grown
+
+    functions, calls, statements, signs, routes = {}, {}, {}, set(), []
+    modules = {name[:-3]: ast.parse(text) for name, text in _app_modules(root)}
+    for module, tree in modules.items():
+        for n in tree.body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                functions[(module, n.name)] = n
+    for module, tree in modules.items():
+        named = {a.asname or a.name: (n.module, a.name) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+        for (where, name), node in functions.items():
+            if where != module:
+                continue
+            here = calls[(module, name)] = set()
+            for n in ast.walk(node):
+                if isinstance(n, ast.Name):
+                    here |= {(module, n.id), named.get(n.id)} & set(functions)
+                elif isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
+                    here |= {(n.value.id, n.attr)} & set(functions)
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "sign":
+                    signs.add((module, name))
+            texts = [n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                     and re.search(r"\b(?:SELECT|CALL|FROM|JOIN)\b", n.value) and n.value != ast.get_docstring(node, clean=False)]
+            statements[(module, name)] = [" ".join(s.split()) for s in texts if held & {w.lower() for w in re.findall(r"\w+", s)}]
+            routes += [((module, name), d.args[0].value) for d in node.decorator_list if isinstance(d, ast.Call)
+                       and ast.unparse(d.func) == "app.route" and d.args and isinstance(d.args[0], ast.Constant)]
+    out = []
+    for view, path in routes:
+        seen, todo = set(), [view]
+        while todo:
+            f = todo.pop()
+            if f not in seen:
+                seen.add(f)
+                todo += calls[f]
+        if seen & signs:
+            out += [(path, "%s in polaris_web/%s.py" % (name, module), s) for module, name in sorted(seen)
+                    for s in statements[(module, name)]]
+    return out
+
+
 def _unscoped_read_problem(root: pathlib.Path) -> str:
     """What is wrong with the form's one read that carries no operator scope, or ''. The hash of a holder's
     duress code is read by _enrolled_duress_hash whichever authority issued the credential. It reads
     that column of one credential, and _check_and_record_duress alone uses it: a second caller would
     be a way round the policies."""
     import ast
-    read, sql, defined, uses = "_enrolled_duress_hash", "SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s", [], []
-    for module, text in _app_modules(root):
-        stack = [(ast.parse(text), "the module")]
-        while stack:
-            node, inside = stack.pop()
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if node.name == read:
-                    defined.append(node)
-                    continue
-                inside = node.name
-            named = (getattr(node, "id", None), getattr(node, "attr", None), getattr(node, "value", None),
-                     getattr(node, "name", None))
-            if read in [n for n in named if isinstance(n, str)]:
-                uses.append("%s in polaris_web/%s" % (inside, module))
-            stack += [(child, inside) for child in ast.iter_child_nodes(node)]
+    read, sql = "_enrolled_duress_hash", "SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s"
+    defined, uses = _named_in_app(root, read)
     if len(defined) != 1:
         return ("%s must be defined once: the hash of a holder's duress code is read without the operator's "
                 "scope, there and nowhere else" % read)
     if uses != ["_check_and_record_duress in polaris_web/app.py"]:
         return ("%s reads without the operator's scope and has one caller, _check_and_record_duress; it is used by: %s"
-                % (read, ", ".join(sorted(uses)) or "nothing"))
-    nodes = list(ast.walk(defined[0]))
+                % (read, ", ".join(uses) or "nothing"))
+    nodes = list(ast.walk(defined[0][1]))
     statements = [n.value for n in nodes if isinstance(n, ast.Constant) and isinstance(n.value, str)
                   and re.match(r"\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|CALL)\b", n.value)]
     if statements != [sql]:
@@ -28173,7 +28384,8 @@ def check_per_authority_isolation(root: pathlib.Path) -> list[Finding]:
     if "session['operator_agency_id']" not in _read(root, "polaris_web/security.py"):
         return _fail(name, "login must record the operator's authority in the session")
 
-    problem = _unscoped_read_problem(root)
+    problem = (_unscoped_read_problem(root) or _public_api_session_problem(root)
+               or _signed_rows_problem(root))
     if problem:
         return _fail(name, problem)
 
@@ -28209,7 +28421,8 @@ def check_per_authority_isolation(root: pathlib.Path) -> list[Finding]:
                "enforces it rather than sixteen query bodies: the operator's authority comes from "
                "the authenticated session and is bound through set_config, every connection "
                "get_db hands out carries it, the form's one read without it (the hash of a holder's "
-               "duress code) has one caller, the unscoped default stays permissive, no policy "
+               "duress code) has one caller, below /api/v1 only a view behind the login has an operator's session, a signed list is read whole or not signed, "
+               "the unscoped default stays permissive, no policy "
                "casts an empty setting to INTEGER, and the drill asks as the application role and "
                "demonstrates the limit rather than stating it")
 

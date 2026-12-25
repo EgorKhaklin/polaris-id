@@ -68,6 +68,7 @@ from flask import (
     abort, session, g, jsonify, has_request_context, after_this_request
 )
 from flask.json.provider import DefaultJSONProvider
+from flask.sessions import SecureCookieSessionInterface
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from werkzeug.exceptions import HTTPException
@@ -534,6 +535,35 @@ app.config['SESSION_COOKIE_SECURE']   = _PRODUCTION or (
     os.environ.get('POLARIS_COOKIE_SECURE', '').lower() in ('1', 'true', 'yes')
 )
 app.config['SESSION_COOKIE_NAME']     = 'polaris_session'
+
+#: Below this path a session belongs to the views that ask an operator to sign in, and to nothing else.
+_PUBLIC_API = '/api/v1/'
+
+
+class _Sessions(SecureCookieSessionInterface):
+    """Flask's signed-cookie sessions, and below /api/v1 none but for a view that asks for an operator's
+    login. Any other request there has an empty session, which refuses a write and is never saved,
+    whatever cookies come with it: its reads carry no operator's scope, what it logs names no operator,
+    and the operator's session is neither asked, renewed nor ended by it. Flask opens the session before
+    any step of the request, its routing included, so the router is asked here
+    (check_per_authority_isolation)."""
+
+    def open_session(self, app, request):
+        if request.path.startswith(_PUBLIC_API) and not self._asks_for_login(app, request):
+            return self.make_null_session(app)
+        return super().open_session(app, request)
+
+    @staticmethod
+    def _asks_for_login(app, request):
+        """Whether the router hands this request to a view that security.py's guards mark."""
+        try:
+            endpoint = app.create_url_adapter(request).match()[0]
+        except HTTPException:            # no view: no such path, another method, a redirect
+            return False
+        return getattr(app.view_functions.get(endpoint), '__polaris_requires_login__', False)
+
+
+app.session_interface = _Sessions()
 
 # Hard limit on request body size (CWE-770). The SQL console caps at 5KB
 # separately; this is the outer limit for everything else.

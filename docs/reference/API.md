@@ -535,6 +535,10 @@ is authenticity plus authorization, never identity. Register a relying party wit
 `polaris rp-register "<org name>"`, which prints a `client_id` and a
 `client_secret` once (only the scrypt hash is stored).
 
+Two of these routes ask for an operator's login: `POST /api/v1/sign/<agency_id>` and
+`POST /api/v1/exchange-receipt/<agency_id>`. On every other one an operator's session cookie that comes with
+the request is not read, renewed or cleared, and the answer is the one given without it.
+
 ### `POST /api/v1/oauth/token`
 
 OAuth2 client-credentials grant ([RFC 6749 §4.4](https://www.rfc-editor.org/rfc/rfc6749#section-4.4)).
