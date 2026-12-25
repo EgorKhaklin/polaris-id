@@ -1514,6 +1514,8 @@ COMMENT ON TABLE HolderRegistrationCode IS
 -- One live code per credential: a new one replaces the one before it.
 CREATE UNIQUE INDEX uq_one_live_registration_code ON HolderRegistrationCode (token_id)
     WHERE spent_at IS NULL AND replaced_at IS NULL;
+-- Every code of a credential, ended ones included: the key to IdentityToken reads through it.
+CREATE INDEX idx_registration_code_token ON HolderRegistrationCode (token_id);
 
 -- What anyone but the owner may know of a code: that it was issued, and how it ended.
 CREATE OR REPLACE VIEW HolderRegistrationCodeStatus WITH (security_invoker = true) AS
