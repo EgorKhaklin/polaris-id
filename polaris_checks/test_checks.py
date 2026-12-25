@@ -20465,13 +20465,16 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
            "        _apply_operator_scope(conn)\n        return conn\n"
            "    conn = connect()\n    _apply_operator_scope(conn)\n    return conn\n"
            "\ndef _apply_operator_scope(conn):\n"
-           "    agency_id = None\n    try:\n"
-           "        if session.get('logged_in'):\n"
-           "            agency_id = session.get('operator_agency_id')\n"
-           "    except RuntimeError:\n        return\n"
-           "    if agency_id is None:\n        return\n"
-           "    cur.execute(\"SELECT set_config('polaris.operator_agency_id', %s, false)\",\n"
-           "                (str(int(agency_id)),))\n"
+           "    if not has_request_context():\n        return\n"
+           "    agency_id = session.get('operator_agency_id') if session.get('logged_in') else None\n"
+           "    try:\n        _apply_request_settings(conn, '' if agency_id is None else str(int(agency_id)))\n"
+           "    except ValueError:\n        conn.close()\n        raise\n"
+           "\ndef _apply_request_settings(conn, scope=''):\n"
+           "    if not has_request_context():\n        return\n"
+           "    conn.autocommit = True\n"
+           "    cur.execute(\"SELECT set_config('statement_timeout', %s, false), \"\n"
+           "                \"set_config('polaris.operator_agency_id', %s, false)\", (TIMEOUT, scope))\n"
+           "    conn.autocommit = False\n"
            "\n_PUBLIC_API = '/api/v1/'\n"
            "\nclass _Sessions(SecureCookieSessionInterface):\n"
            "    \"\"\"Sessions.\"\"\"\n\n"
@@ -20488,7 +20491,7 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
            "            return False\n"
            "        return getattr(app.view_functions.get(endpoint), '__polaris_requires_login__', False)\n"
            "\napp.session_interface = _Sessions()\n"
-           "\ndef _enrolled_duress_hash(token_id):\n    conn = connect()\n    try:\n"
+           "\ndef _enrolled_duress_hash(token_id):\n    conn = connect()\n    try:\n        _apply_request_settings(conn)\n"
            "        row = _run_query(conn, 'SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s',\n"
            "                         (token_id,), 'one')\n"
            "    finally:\n        conn.close()\n    return row['duress_code_hash'] if row else None\n"
@@ -20616,6 +20619,21 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
     assert checks.check_per_authority_isolation(tmp_path)[0].level == "FAIL", \
         "the authority must come from the authenticated session, never from the request"
 
+    # THE SETTINGS AND A ROLLBACK. Made inside a transaction, they go back with it.
+    ON, OFF = "    conn.autocommit = True\n", "    conn.autocommit = False\n"
+    assert APP.count(ON) == APP.count(OFF) == 1
+    SETS = APP.split(ON)[1].split(OFF)[0]
+    for text, why in (
+            (APP.replace(ON, "").replace(OFF, ""), "settings inside the request's transaction"),
+            (APP.replace(ON, ""), "a transaction that is never its own"),
+            (APP.replace(OFF, ""), "a connection whose later statements have no transaction"),
+            (APP.replace(ON + SETS + OFF, ON + OFF + SETS), "settings made after it"),
+            (APP.replace(ON, "    if scope:\n        conn.autocommit = True\n"), "one kind of scope alone")):
+        write({'polaris_web/app.py': text})
+        found = checks.check_per_authority_isolation(tmp_path)[0]
+        assert found.level == "FAIL" and "a transaction of their own" in found.message, (why, found.message)
+    write()
+
     # THE ONE READ WITHOUT THE SCOPE: the hash of a holder's duress code. One caller, one column of
     # one credential, on a connection it closes.
     for files, why in (
@@ -20627,7 +20645,9 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
              "a caller in another module"),
             ({'polaris_web/app.py': APP.replace("_enrolled_duress_hash(token_id) or BALLAST", "BALLAST")}, "no caller"),
             ({'polaris_web/app.py': APP.replace("SELECT duress_code_hash", "SELECT *")}, "a wider read"),
-            ({'polaris_web/app.py': APP.replace("    conn = connect()\n    try:", "    conn = get_db()\n    try:")},
+            ({'polaris_web/app.py': APP.replace("    try:\n        _apply_request_settings(conn)\n", "    try:\n")},
+             "a connection that keeps the scope it came with"),
+            ({'polaris_web/app.py': APP.replace("    conn = connect()\n    try:\n        _apply_request", "    conn = get_db()\n    try:\n        _apply_request")},
              "the read under the operator's scope"),
             ({'polaris_web/app.py': APP.replace("    finally:\n        conn.close()\n",
                                                 "    finally:\n        pass\n")}, "a connection left open")):
@@ -20647,6 +20667,7 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
     BELOW, USED = "request.path.startswith(_PUBLIC_API)", "\napp.session_interface = _Sessions()\n"
     PUBLIC = "@app.route('/api/v1/auth/authorize', methods=['POST'])\n"
     GUARDS = "@security.login_required\n@security.require_role('admin')\n@security.csrf_protect\n"
+    SCOPED = "    agency_id = session.get('operator_agency_id') if session.get('logged_in') else None\n"
     for module, text, why in (
             ('app.py', changed(USED, ""), "a session interface the app does not use"),
             ('app.py', APP + USED, "an interface set twice"),
@@ -20664,16 +20685,15 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
                                "        return super().open_session(app, request)\n"
                                "    def save_session(self, app, session, response):\n        pass\n"),
              "an interface that changes something else"),
-            ('app.py', changed("        if session.get('logged_in'):\n",
-                               "        if request.path.startswith('/api/v1/'):\n            return\n        if session.get('logged_in'):\n"),
+            ('app.py', changed(SCOPED, "    if request.path.startswith('/api/v1/'):\n        return\n" + SCOPED),
              "an exception in the scope beside it"),
-            ('app.py', changed("if session.get('logged_in'):", "if session.get('logged_in') and not request.args.get('all'):"),
+            ('app.py', changed("if session.get('logged_in') else", "if session.get('logged_in') and not request.args.get('all') else"),
              "a scope the request can drop"),
-            ('app.py', changed("agency_id = session.get('operator_agency_id')",
-                               "agency_id = session.get('operator_agency_id') if scoped else None"),
+            ('app.py', changed("agency_id = session.get('operator_agency_id') if", "agency_id = scoped and session.get('operator_agency_id') if"),
              "a scope something else can drop"),
-            ('app.py', changed("    if agency_id is None:\n        return\n", "    if agency_id is None:\n        return\n    return\n"),
-             "a scope never put on"),
+            ('app.py', changed(SCOPED, SCOPED + "    if agency_id is None:\n        return\n"), "a request that keeps the connection's scope"),
+            ('app.py', changed("_apply_request_settings(conn, '' if agency_id is None else str(int(agency_id)))",
+                               "_apply_request_settings(conn, '' if agency_id else str(int(agency_id)))"), "a scope never put on"),
             ('security.py', changed("request.endpoint == 'static'", "request.endpoint in ('static', 'tokens_list')", SECURITY),
              "a gate that lets another endpoint pass"),
             ('security.py', SECURITY + "\ndef validate_session(get_conn):\n    return None\n", "a second gate"),

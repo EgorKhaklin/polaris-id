@@ -28131,12 +28131,14 @@ def _public_api_session_problem(root: pathlib.Path) -> str:
             return "%s must be defined once for a request below %s to be judged" % (name, api)
     nodes = list(ast.walk(judges["_apply_operator_scope"][0][1]))
     shape = (sorted(ast.unparse(n.test) for n in nodes if isinstance(n, (ast.If, ast.IfExp, ast.While))),
-             sorted(ast.unparse(n) for n in nodes if isinstance(n, ast.Assign)),
+             sorted(ast.unparse(n) for n in nodes if isinstance(n, ast.Assign) or (isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Name) and n.func.id.startswith("_apply"))),
              sum(isinstance(n, ast.Return) for n in nodes))
-    if shape != (["agency_id is None", "session.get('logged_in')"],
-                 ["agency_id = None", "agency_id = session.get('operator_agency_id')"], 2):
-        return ("_apply_operator_scope leaves a request without the scope where nobody is signed in, where the operator is "
-                "bound to no authority and outside a request, and has no exception for a route (below %s there is no "
+    if shape != (["agency_id is None", "not has_request_context()", "session.get('logged_in')"],
+                 ["_apply_request_settings(conn, '' if agency_id is None else str(int(agency_id)))",
+                  "agency_id = session.get('operator_agency_id') if session.get('logged_in') else None"], 1):
+        return ("_apply_operator_scope sets the scope of every request: the operator's authority, or the empty one where nobody "
+                "is signed in or the operator is bound to none, with no exception for a route (below %s there is no "
                 "session): %r" % (api, shape))
     gate = [ast.unparse(n.test) for n in judges["validate_session"][0][1].body if isinstance(n, ast.If)
             and re.search(r"\brequest\b", ast.unparse(n.test))]
@@ -28268,6 +28270,8 @@ def _unscoped_read_problem(root: pathlib.Path) -> str:
                   and re.match(r"\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|CALL)\b", n.value)]
     if statements != [sql]:
         return "%s must read the hash of one credential and nothing else: %r" % (read, statements)
+    if "_apply_request_settings(conn)" not in [ast.unparse(n) for n in nodes if isinstance(n, ast.Call)]:
+        return "%s must start its connection with the empty scope: _apply_request_settings(conn)" % read
     scoped = {"get_db", "query", "_apply_operator_scope"} & {n.id for n in nodes if isinstance(n, ast.Name)}
     if scoped:
         return ("%s carries the operator's scope (%s), so the code of a credential another authority issued is "
@@ -28372,10 +28376,20 @@ def check_per_authority_isolation(root: pathlib.Path) -> list[Finding]:
                      "cross-authority read attributed to the wrong operator. If a pool is "
                      "introduced, reset the scope on checkout and say so here")
     scope = app.split("def _apply_operator_scope")[1].split("\ndef ")[0]
-    if "set_config(" not in scope or "%s" not in scope:
+    settings = app.split("def _apply_request_settings(conn, scope=''):")
+    if len(settings) != 2 or "set_config('polaris.operator_agency_id', %s, false)" not in settings[1].split("\ndef ")[0]:
         return _fail(name,
                      "the authority must be bound through set_config() rather than interpolated "
                      "into a SET statement")
+    import ast
+    made = [ast.unparse(n) for n in _named_in_app(root, "_apply_request_settings")[0][0][1].body
+            if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
+    if (len(made) != 4 or not made[0].startswith("if not has_request_context():") or "set_config(" not in made[2]
+            or (made[1], made[3]) != ("conn.autocommit = True", "conn.autocommit = False")):
+        return _fail(name,
+                     "a request's settings must be a transaction of their own (conn.autocommit on for that one "
+                     "statement and off after it): a setting made inside a transaction goes back when the transaction "
+                     "is rolled back, and the next statement on the connection runs without the operator's scope")
     if "int(agency_id)" not in scope:
         return _fail(name, "the authority must be coerced to an integer before it reaches SQL")
     if "session.get('operator_agency_id')" not in scope:

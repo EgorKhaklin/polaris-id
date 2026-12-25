@@ -23788,18 +23788,59 @@ class RevocationListScopeTests(PolarisTestCase):
         with patch.dict(flask_app.app.config, {'PROPAGATE_EXCEPTIONS': False}):
             self._as_each_role(asks)
 
-    def test_a_stranger_on_a_connection_that_starts_with_a_scope(self):
-        """Every new connection to the database starts with authority 5's scope, and a reset returns to it."""
+    def test_a_request_starts_every_connection_with_its_own_scope(self):
+        """Every new connection to the database starts with a scope, of an authority or of none that can be read, and a
+        reset returns to it. A stranger reads and is signed the whole list, and presents a credential, as on any
+        other connection; an operator reads under the authority they are bound to, or under none."""
+        said = "SELECT current_setting('polaris.operator_agency_id') AS s"
+
         def asks(_role):
             stranger = flask_app.app.test_client()
-            for scope, status in (('5', 503), ('1', 200)):
+            for scope in ('5', '1', 'one', '9' * 40):
                 with patch.dict(flask_app.DB_CONFIG, options='-c polaris.operator_agency_id=' + scope):
                     flask_app._DB_POOLS.clear()
-                    self.assertEqual(flask_app.query("SELECT current_setting('polaris.operator_agency_id') AS s", fetch='one')['s'], scope)
+                    self.assertEqual(flask_app.query(said, fetch='one')['s'], scope, 'control: outside a request it stands')
                     for _twice in range(2):
-                        for path in ('/api/v1/revocation-feed/1', '/api/v1/federation-status-bundle/1'):
-                            r = stranger.get(path)
-                            self.assertEqual((r.status_code, 'signature_hex' in r.get_json()), (status, status == 200), (scope, path))
+                        flask_app.security.rate_limiter.reset()
+                        for r, count in ((stranger.get('/api/v1/revocation-feed/1'), lambda told: told.get('revoked_count')),
+                                         (stranger.get('/api/v1/federation-status-bundle/1'), lambda told: told.get('member_count')),
+                                         (stranger.post('/api/v1/status-assertion', json=self.cards[1]), lambda told: told.get('status') == 'ACTIVE')):
+                            self.assertEqual((r.status_code, count(r.get_json())), (200, 1), scope)
+                        for bound, own in ((None, ''), (1, '1'), (3, '3')):
+                            with flask_app.app.test_request_context('/tokens'):
+                                flask_app.session.update(logged_in=True, operator_agency_id=bound)
+                                self.assertEqual(flask_app.query(said, fetch='one')['s'], own)
+                                self.assertIsNotNone(flask_app._enrolled_duress_hash(2), 'the code of a credential 3 issued')
+        self._as_each_role(asks, pools=(0, 1))
+
+    def test_a_rollback_leaves_a_request_its_scope(self):
+        """A request's scope and its time limit hold until its connection is closed. A statement that fails and is
+        rolled back takes neither away, on the primary or on a read replica, and the replica's stays read-only."""
+        said = ("SELECT current_setting('polaris.operator_agency_id') AS scope, current_setting('statement_timeout') AS lasts, "
+                "current_setting('transaction_read_only') AS reads_only, "
+                "(SELECT array_agg(DISTINCT issuing_agency_id) FROM IdentityToken) AS issuers")
+
+        def asks(role):
+            with patch.object(flask_app, 'DB_CONFIG_REPLICA', dict(flask_app.DB_CONFIG)):
+                for readonly, bound, scope in [(r, b, s) for r in (False, True) for b, s in ((1, '1'), (3, '3'), (None, ''))]:
+                    with flask_app.app.test_request_context('/tokens'):
+                        flask_app.session.update(logged_in=True, operator_agency_id=bound)
+                        conn = flask_app.get_db(readonly=readonly)
+                        try:
+                            before = dict(flask_app._run_query(conn, said, None, 'one'))
+                            with self.assertRaises(psycopg2.errors.UndefinedFunction):
+                                flask_app._run_query(conn, 'SELECT no_such_routine()', None, 'one')
+                            conn.rollback()
+                            after = dict(flask_app._run_query(conn, said, None, 'one'))
+                        finally:
+                            conn.close()
+                    self.assertEqual(after, before, (readonly, bound))
+                    self.assertEqual((before['scope'], before['reads_only']), (scope, 'on' if readonly else 'off'))
+                    self.assertNotEqual(before['lasts'], '0', 'a statement of a request has a time limit')
+                    if role == 'polaris_app' and bound:
+                        self.assertEqual(before['issuers'], [bound])
+                    else:
+                        self.assertLessEqual({1, 3}, set(before['issuers']), 'the control: both authorities are read')
         self._as_each_role(asks, pools=(0, 1))
 
 

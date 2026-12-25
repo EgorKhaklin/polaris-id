@@ -849,15 +849,22 @@ def _web_statement_timeout_ms(environ=os.environ):
 WEB_STATEMENT_TIMEOUT_MS = _web_statement_timeout_ms()
 
 
-def _apply_web_statement_timeout(conn):
-    """Inside a request, the connection's statements end at WEB_STATEMENT_TIMEOUT_MS. pgbouncer
-    pools by session (check_pooler_keeps_the_operator_scope), so a session setting stays with this
-    connection; the connection is closed at the end of the request."""
+def _apply_request_settings(conn, scope=''):
+    """Inside a request, the connection's first statement: its statements end at
+    WEB_STATEMENT_TIMEOUT_MS, and the operator's scope is `scope`, '' for none, whatever the
+    connection came with. The statement is a transaction of its own, so no rollback takes either
+    setting back. pgbouncer pools by session (check_pooler_keeps_the_operator_scope), so a session
+    setting stays with this connection; the connection is closed at the end of the request."""
     if not has_request_context():
         return
+    conn.autocommit = True
     with conn.cursor() as cur:
-        cur.execute("SELECT set_config('statement_timeout', %s, false)",
-                    (str(int(WEB_STATEMENT_TIMEOUT_MS)),))
+        # Parameterized: a SET does not take placeholders in the usual position, so both values
+        # are bound through set_config() instead of interpolated.
+        cur.execute("SELECT set_config('statement_timeout', %s, false), "
+                    "set_config('polaris.operator_agency_id', %s, false)",
+                    (str(int(WEB_STATEMENT_TIMEOUT_MS)), scope))
+    conn.autocommit = False
 
 
 # Lab record 017, phase 2d: a per-process connection pool. Off by default (POLARIS_DB_POOL_SIZE=0
@@ -984,14 +991,12 @@ def get_db(readonly=False):
         else:
             conn = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG_REPLICA)
             conn.set_session(readonly=True)
-        _apply_web_statement_timeout(conn)
         _apply_operator_scope(conn)
         return conn
     if DB_POOL_SIZE:
         conn = _pool_for(DB_CONFIG, False).getconn()
     else:
         conn = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
-    _apply_web_statement_timeout(conn)
     _apply_operator_scope(conn)
     return conn
 
@@ -1005,25 +1010,17 @@ def _apply_operator_scope(conn):
     would be exactly the application-level policy the schema exists to refuse. A policy the
     database enforces cannot be forgotten by the seventeenth route.
 
-    Unset means unscoped, which is correct for a single-authority instance and is the default:
+    Empty means unscoped, which is correct for a single-authority instance and is the default:
     every policy is permissive when the setting is empty, so unauthenticated API paths, the
-    relying-party surface and the test suites are unaffected.
+    relying-party surface and the test suites are unaffected. A request says so itself: where
+    nobody bound is signed in it sets the empty scope, so no request reads under a scope its
+    connection brought. Outside a request (a CLI or a background task) nothing is set.
     """
-    agency_id = None
-    try:
-        if session.get('logged_in'):
-            agency_id = session.get('operator_agency_id')
-    except RuntimeError:
-        # No request context (a CLI or a background task): unscoped, as before.
+    if not has_request_context():
         return
-    if agency_id is None:
-        return
+    agency_id = session.get('operator_agency_id') if session.get('logged_in') else None
     try:
-        with conn.cursor() as cur:
-            # Parameterised: this value reaches a SET, and a SET does not take placeholders in
-            # the usual position, so it is bound through set_config() instead of interpolated.
-            cur.execute("SELECT set_config('polaris.operator_agency_id', %s, false)",
-                        (str(int(agency_id)),))
+        _apply_request_settings(conn, '' if agency_id is None else str(int(agency_id)))
     except (ValueError, TypeError, psycopg2.Error):
         # A binding that cannot be applied must not silently widen access: close the
         # connection rather than serve the request unscoped.
@@ -2796,14 +2793,14 @@ def _enrolled_duress_hash(token_id):
     """The hash of the duress code on a credential, or None. The code is the holder's, not the
     operator's, so of the reads of an operator's form this one carries no operator scope: it is made
     whichever authority issued the credential, and its one caller answers nothing of it
-    (check_per_authority_isolation). A pooled connection is reset when it is handed out, so the
-    scope neither reaches this read nor is missing from the next one."""
+    (check_per_authority_isolation). Every connection of a request starts with a scope of its own, so
+    the operator's neither reaches this read nor is missing from the next one."""
     if DB_POOL_SIZE:
         conn = _pool_for(DB_CONFIG, False).getconn()
     else:
         conn = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
     try:
-        _apply_web_statement_timeout(conn)
+        _apply_request_settings(conn)
         row = _run_query(conn, "SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s",
                          (token_id,), 'one')
     finally:

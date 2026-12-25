@@ -41,6 +41,11 @@ correct for a single-authority instance. Every policy is permissive when the ses
 empty, so unauthenticated API paths, the relying-party surface and the test suites are
 unaffected by this change.
 
+A request sets the value itself, as the first statement on every connection it uses: the authority the
+signed-in operator is bound to, or the empty value. The scope shares the timeout's statement. The
+statement is a transaction of its own, so a rollback leaves both in place. What a connection was left
+with is therefore never what a request reads under.
+
 ## Holder isolation: one instance per authority
 
 Policies scope credentials and events by authority. **An individual is not owned by an
