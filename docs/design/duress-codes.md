@@ -27,9 +27,11 @@ for a coercer who does not know duress codes exist.
 4. **The verification flow**, which accepts an optional code, checks it, and
    writes the event silently when it matches. It checks the code before it
    judges the form, so a verification refused for the trust, the
-   credential's state or date, or the use records it too. A sign-in
-   (`POST /api/v1/auth/authorize`) takes the code as `presented_code` and
-   reads it once the login is proved, by the credential and by
+   credential's state or date, or the use records it too. The code is the
+   holder's, so its hash is read whichever authority issued the credential;
+   the form's other reads keep the scope of the operator's authority. A
+   sign-in (`POST /api/v1/auth/authorize`) takes the code as `presented_code`
+   and reads it once the login is proved, by the credential and by
    `login_proof` where one is asked for or sent, and before the credential's
    state is judged, so a revoked, suspended or expired credential carries
    it too.
@@ -101,7 +103,9 @@ export JSON, and both investigate views. All four are gated on admin or auditor 
 GET an operator may reach and asserts it, with each legitimate appearance of the word
 declared beside the reason it is not a holder.
 - `/duress` and `/api/duress/events` require the admin or auditor role, and
-  the navigation link to the queue is hidden from the operator role.
+  the navigation link to the queue is hidden from the operator role. An account
+  bound to an authority is shown the signals on its credentials and on its own
+  verifications.
 
 `DuressCodeTests.test_anti_revealing_verifications_list_excludes_duress` logs
 in as an operator, which is the role the property protects, and asserts the

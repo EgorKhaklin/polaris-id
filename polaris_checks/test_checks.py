@@ -20454,7 +20454,13 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
            "\ndef _apply_operator_scope(conn):\n"
            "    agency_id = session.get('operator_agency_id')\n"
            "    cur.execute(\"SELECT set_config('polaris.operator_agency_id', %s, false)\",\n"
-           "                (str(int(agency_id)),))\n")
+           "                (str(int(agency_id)),))\n"
+           "\ndef _enrolled_duress_hash(token_id):\n    conn = connect()\n    try:\n"
+           "        row = _run_query(conn, 'SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s',\n"
+           "                         (token_id,), 'one')\n"
+           "    finally:\n        conn.close()\n    return row['duress_code_hash'] if row else None\n"
+           "\ndef _check_and_record_duress(token_id, code):\n"
+           "    check_password_hash(_enrolled_duress_hash(token_id) or BALLAST, code)\n")
     SECURITY = "session['operator_agency_id'] = user.get('agency_id')\n"
     DRILL = ('cur.execute("SET LOCAL ROLE polaris_app")\n'
              'an UNSCOPED session sees every credential (the default)\n'
@@ -20545,6 +20551,28 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
                                              "request.args.get('agency_id')")})
     assert checks.check_per_authority_isolation(tmp_path)[0].level == "FAIL", \
         "the authority must come from the authenticated session, never from the request"
+
+    # THE ONE READ WITHOUT THE SCOPE: the hash of a holder's duress code. One caller, one column of
+    # one credential, on a connection it closes.
+    for files, why in (
+            ({'polaris_web/app.py': APP + "\ndef a_page(token_id):\n    return _enrolled_duress_hash(token_id)\n"},
+             "a second caller"),
+            ({'polaris_web/app.py': APP + "\nthe_same_read = _enrolled_duress_hash\n"}, "a second name for it"),
+            ({'polaris_web/routes.py': "from app import _enrolled_duress_hash\n"}, "another module that takes it"),
+            ({'polaris_web/routes.py': "import app\ndef page(n):\n    return app._enrolled_duress_hash(n)\n"},
+             "a caller in another module"),
+            ({'polaris_web/app.py': APP.replace("_enrolled_duress_hash(token_id) or BALLAST", "BALLAST")}, "no caller"),
+            ({'polaris_web/app.py': APP.replace("SELECT duress_code_hash", "SELECT *")}, "a wider read"),
+            ({'polaris_web/app.py': APP.replace("    conn = connect()\n    try:", "    conn = get_db()\n    try:")},
+             "the read under the operator's scope"),
+            ({'polaris_web/app.py': APP.replace("    finally:\n        conn.close()\n",
+                                                "    finally:\n        pass\n")}, "a connection left open")):
+        write(files)
+        found = checks.check_per_authority_isolation(tmp_path)[0]
+        assert found.level == "FAIL" and "_enrolled_duress_hash" in found.message, why
+        (tmp_path / 'polaris_web/routes.py').unlink(missing_ok=True)
+    write()
+    assert checks.check_per_authority_isolation(tmp_path)[0].level == "OK"
 
     # A DRILL RUN AS THE OWNER passes whatever the policies say: owner and superuser both
     # bypass row-level security.

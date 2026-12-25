@@ -28015,6 +28015,48 @@ def check_quantum_event_readiness(root: pathlib.Path) -> list[Finding]:
                "measures the rate and splits signing from database rather than estimating both")
 
 
+def _unscoped_read_problem(root: pathlib.Path) -> str:
+    """What is wrong with the form's one read that carries no operator scope, or ''. The hash of a holder's
+    duress code is read by _enrolled_duress_hash whichever authority issued the credential. It reads
+    that column of one credential, and _check_and_record_duress alone uses it: a second caller would
+    be a way round the policies."""
+    import ast
+    read, sql, defined, uses = "_enrolled_duress_hash", "SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s", [], []
+    for module, text in _app_modules(root):
+        stack = [(ast.parse(text), "the module")]
+        while stack:
+            node, inside = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name == read:
+                    defined.append(node)
+                    continue
+                inside = node.name
+            named = (getattr(node, "id", None), getattr(node, "attr", None), getattr(node, "value", None),
+                     getattr(node, "name", None))
+            if read in [n for n in named if isinstance(n, str)]:
+                uses.append("%s in polaris_web/%s" % (inside, module))
+            stack += [(child, inside) for child in ast.iter_child_nodes(node)]
+    if len(defined) != 1:
+        return ("%s must be defined once: the hash of a holder's duress code is read without the operator's "
+                "scope, there and nowhere else" % read)
+    if uses != ["_check_and_record_duress in polaris_web/app.py"]:
+        return ("%s reads without the operator's scope and has one caller, _check_and_record_duress; it is used by: %s"
+                % (read, ", ".join(sorted(uses)) or "nothing"))
+    nodes = list(ast.walk(defined[0]))
+    statements = [n.value for n in nodes if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                  and re.match(r"\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|CALL)\b", n.value)]
+    if statements != [sql]:
+        return "%s must read the hash of one credential and nothing else: %r" % (read, statements)
+    scoped = {"get_db", "query", "_apply_operator_scope"} & {n.id for n in nodes if isinstance(n, ast.Name)}
+    if scoped:
+        return ("%s carries the operator's scope (%s), so the code of a credential another authority issued is "
+                "not read" % (read, ", ".join(sorted(scoped))))
+    if not any(isinstance(n, ast.Try) and "close" in [getattr(c, "attr", None) for f in n.finalbody for c in ast.walk(f)]
+               for n in nodes):
+        return "%s must close its connection in a finally" % read
+    return ""
+
+
 def check_per_authority_isolation(root: pathlib.Path) -> list[Finding]:
     """One authority's operators cannot read another's credentials, and the DATABASE says so (P3.9).
 
@@ -28121,6 +28163,10 @@ def check_per_authority_isolation(root: pathlib.Path) -> list[Finding]:
     if "session['operator_agency_id']" not in _read(root, "polaris_web/security.py"):
         return _fail(name, "login must record the operator's authority in the session")
 
+    problem = _unscoped_read_problem(root)
+    if problem:
+        return _fail(name, problem)
+
     drill = _read(root, "scripts/polaris-authority-isolation-drill.py")
     if not drill:
         return _fail(name, "scripts/polaris-authority-isolation-drill.py must prove the isolation "
@@ -28152,7 +28198,8 @@ def check_per_authority_isolation(root: pathlib.Path) -> list[Finding]:
                "one authority's operators cannot read another's credentials, and the database "
                "enforces it rather than sixteen query bodies: the operator's authority comes from "
                "the authenticated session and is bound through set_config, every connection "
-               "get_db hands out carries it, the unscoped default stays permissive, no policy "
+               "get_db hands out carries it, the form's one read without it (the hash of a holder's "
+               "duress code) has one caller, the unscoped default stays permissive, no policy "
                "casts an empty setting to INTEGER, and the drill asks as the application role and "
                "demonstrates the limit rather than stating it")
 

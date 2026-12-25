@@ -1726,7 +1726,9 @@ verification (R2 audit refinement: identical observable behavior).
 Returns up to 200 recent duress events, and records the read in
 `AuditAccessLog` as the `/duress` dashboard does. **NOT** accessible to the
 operator role, R6 anti-revealing posture means only admins and
-auditors can see the duress dashboard.
+auditors can see the duress dashboard. An account bound to an authority
+gets the events on its credentials and on its own verifications;
+`holder_name` is null where another authority issued the credential.
 
 Response:
 

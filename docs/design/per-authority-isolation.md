@@ -125,6 +125,14 @@ authority, and each found only because the test ran as that role (every other te
   so binding an operator, which is how an incident narrows what they reach, did not reach their
   live session. It is re-read on every request, and a change ends the session.
 
+One read of an operator's form is made without the scope on purpose: the hash of the duress code a
+holder typed. The code is the holder's, not the operator's, so `_enrolled_duress_hash` reads it
+whichever authority issued the credential. It returns the hash alone, its one caller compares it and
+answers the operator the same for every code, and the request's other reads keep the scope.
+`DuressEvent` has no policy of its own: `/duress` and `/api/duress/events` list a signal to a bound
+account when it can read the credential or its own authority made the verification, and name the
+holder only where it can read the credential.
+
 The general lesson: the policy is the guarantee only for a query that runs as the application
 role, under the operator's session, against the table itself. Every mechanism that changes one
 of those (a view, `SECURITY DEFINER`, a cached value) has to be asked about separately.
@@ -155,7 +163,8 @@ SELECT on the partitions, which no product path used.
 
 `check_per_authority_isolation` pins the policies, the operator binding, the permissive default,
 the unguarded-cast trap above, the fact that the scope is applied to every connection `get_db`
-hands out, and the pairing between `is_local=false` and the per-request connection: put a pool
+hands out, the one caller of the form's read without it,
+and the pairing between `is_local=false` and the per-request connection: put a pool
 behind `get_db` without resetting the scope on checkout and one operator's authority is inherited
 by the next request on that connection, which is a cross-authority read attributed to the wrong
 person. The pooler in front of the database is such a pool: PgBouncer in transaction mode hands a

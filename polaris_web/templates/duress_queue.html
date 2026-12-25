@@ -27,7 +27,11 @@
         <tbody>
             {% for r in rows %}
             <tr>
+                {% if r.holder_name %}
                 <td class="row-name">{{ r.holder_name }}<span class="sub">Credential <a href="{{ url_for('tokens_detail', tok_id=r.token_id) }}">#{{ r.token_id }}</a>, signal #{{ r.event_id }}</span></td>
+                {% else %}
+                <td class="row-name">A credential another authority issued<span class="sub">Credential #{{ r.token_id }}, signal #{{ r.event_id }}</span></td>
+                {% endif %}
                 <td data-label="Checked at">{{ r.verifying_agency_name }}<span class="sub" title="{{ r.context_type }}">{{ r.context_type|replace('_', ' ')|capitalize }}</span></td>
                 <td data-label="When (UTC)"><span class="nowrap">{{ r.event_timestamp.strftime('%Y-%m-%d %H:%M:%S') }}</span><span class="sub" title="{{ r.oob_channel }}">{{ channels.get(r.oob_channel, r.oob_channel) }}</span></td>
                 <td data-label="Answer">{% if r.oob_notified_at %}<span class="nowrap">{{ r.oob_notified_at.strftime('%Y-%m-%d %H:%M') }}</span>{% else %}<span class="muted">None</span>{% endif %}</td>
@@ -37,7 +41,7 @@
     </table>
     </div>
     {% else %}
-    {{ ui.nothing('No signal has been recorded.') }}
+    {{ ui.nothing('No signal has been recorded.' if session.get('operator_agency_id') is none else "No signal on your authority's credentials or verifications. Signals of other authorities are not listed here.") }}
     {% endif %}
     {% if rows %}<p class="note"><strong>Nothing on this page is answered here.</strong> This console has no step that marks a signal as answered,
         so an entry looks the same before and after someone has acted. Keep that record where your authority's own procedure keeps it.</p>{% endif %}
@@ -52,7 +56,9 @@
     <ol class="steps">
         <li>Treat it as a person who may be acting under force, even if it could be a mistake or a drill.</li>
         <li>Read the entry: who the holder is, where and when it happened, and for what. Open the
-            credential to see its other checks around that time.</li>
+            credential to see its other checks around that time. An entry without a name is on another
+            authority's credential: that authority, or an account bound to no authority, can read who the
+            holder is.</li>
         <li>Do nothing the person beside them could notice. Do not contact the holder through a channel that
             may be watched.</li>
         <li>Do not revoke, lock or change the credential: that can be seen, and may be what they are

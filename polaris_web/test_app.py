@@ -11126,7 +11126,7 @@ class DuressDurabilityTests(unittest.TestCase):
                 "os.environ.pop('POLARIS_DURESS_SYNC', None)\n"
                 "os.environ.pop('POLARIS_ENV', None)\n"
                 "import app\n"
-                "app.query = lambda *a, **k: {'duress_code_hash': 'enrolled'}\n"
+                "app._enrolled_duress_hash = lambda token_id: 'enrolled'\n"
                 "app.check_password_hash = lambda h, v: True\n"
                 "def slow_record(*args):\n"
                 "    time.sleep(0.5)\n"
@@ -11157,7 +11157,7 @@ class DuressDurabilityTests(unittest.TestCase):
                 "os.environ.pop('POLARIS_DURESS_SYNC', None)\n"
                 "os.environ.pop('POLARIS_ENV', None)\n"
                 "import app\n"
-                "app.query = lambda *a, **k: {'duress_code_hash': 'enrolled'}\n"
+                "app._enrolled_duress_hash = lambda token_id: 'enrolled'\n"
                 "app.check_password_hash = lambda h, v: True\n"
                 "def connect(readonly=False):\n"
                 "    with open(sys.argv[1], 'a') as fh:\n"
@@ -11189,6 +11189,292 @@ class DuressDurabilityTests(unittest.TestCase):
             flask_app._begin_duress_record(key)
             flask_app._begin_duress_record(key)
         self.assertEqual(records, [(1, 2, 3)])
+
+
+class DuressCodeAcrossAuthoritiesTests(PolarisTestCase):
+    """The holder's duress code where the operator is bound to one authority. Its hash is read whichever
+    authority issued the credential; every other read keeps the operator's scope, and the signals page
+    lists what the bound account may see. Each test runs the application as the schema owner, whom no row
+    policy binds, and as polaris_app, whichever of the two the suite connects it as.
+
+    Credential 2 was issued by authority 3 and carries a code; authority 5 trusts authority 3 in context
+    1. Credential 3 was issued by authority 1."""
+
+    CODE = DuressCodeTests.DEMO_DURESS_CODE
+    NO_CARD = 999999
+
+    def setUp(self):
+        super().setUp()
+        self.app_role = dict(user='polaris_app',
+                             password=os.environ.get('POLARIS_APP_TEST_PASSWORD', 'polaris_dev_password'))
+        try:
+            psycopg2.connect(**dict(flask_app.DB_CONFIG, **self.app_role)).close()
+        except psycopg2.OperationalError as exc:
+            if os.environ.get('CI'):
+                self.fail('polaris_app unreachable in CI: %s' % exc)
+            self.skipTest('polaris_app unreachable: %s' % exc)
+        sync = patch.dict(os.environ, {'POLARIS_DURESS_SYNC': '1'})
+        sync.start()
+        self.addCleanup(sync.stop)
+        self.addCleanup(self._bind, None)
+        self.enrolled = _sql("SELECT duress_code_hash AS h FROM IdentityToken WHERE token_id = 2", fetch='one')['h']
+        self.addCleanup(self._give, self.enrolled)
+
+    def _as_each_role(self, body, pools=(0,)):
+        owner = {k: _OWNER_DB_CONFIG[k] for k in ('user', 'password')}
+        for role, login in (('owner', owner), ('polaris_app', self.app_role)):
+            for size in pools:
+                with self.subTest(role=role, pool=size), patch.dict(flask_app.DB_CONFIG, login), \
+                        patch.object(flask_app, 'DB_POOL_SIZE', size):
+                    flask_app._DB_POOLS.clear()
+                    self.addCleanup(flask_app._DB_POOLS.clear)
+                    self._give(self.enrolled)
+                    connected = flask_app.query("SELECT current_user AS name", fetch='one')['name']
+                    self.assertEqual(connected, login['user'], 'the application runs as the role named')
+                    self.assertEqual(connected == 'polaris_app', role == 'polaris_app')
+                    body(role)
+
+    @staticmethod
+    def _give(code_hash):
+        _owner_query("UPDATE IdentityToken SET duress_code_hash = %s WHERE token_id = 2", (code_hash,))
+
+    def _bind(self, agency_id):
+        with self.client.session_transaction() as sess:
+            sess.pop('operator_agency_id', None)
+            if agency_id is not None:
+                sess['operator_agency_id'] = agency_id
+            _bind_account(sess, agency_id)
+
+    def _send(self, typed_as, outcome, code, card=2, disclosure='SELECTIVE'):
+        """One form. The answer: status, Location, what the page will say, body and header names, with the
+        credential's and the event's own numbers left out. The rows: signals and verifications written.
+        The work: how often the hash was read and a code compared."""
+        def rows():
+            row = _sql("SELECT (SELECT count(*) FROM DuressEvent) AS signals, "
+                       "(SELECT count(*) FROM VerificationEvent) AS verifications", fetch='one')
+            return row['signals'], row['verifications']
+
+        def unnumbered(text):
+            return re.sub(r'(event #|Token |token_id=)\d+', r'\1N', text or '')
+        before = rows()
+        with patch.object(flask_app, '_enrolled_duress_hash', wraps=flask_app._enrolled_duress_hash) as read, \
+                patch.object(flask_app, 'check_password_hash', wraps=flask_app.check_password_hash) as compared:
+            r = self._post('/verifications/new', data={
+                'token_id': str(card), 'requesting_agency_id': str(typed_as), 'context_id': '1',
+                'outcome': outcome, 'disclosure_level': disclosure, 'duress_code': code})
+        with self.client.session_transaction() as sess:
+            said = [(kind, unnumbered(text)) for kind, text in sess.pop('_flashes', [])]
+        after = rows()
+        answer = (r.status_code, unnumbered(r.headers.get('Location')), said,
+                  re.sub(r'csrf_token" value="[^"]*"', '', unnumbered(r.get_data(as_text=True))), sorted(r.headers.keys()))
+        return answer, (after[0] - before[0], after[1] - before[1]), (read.call_count, compared.call_count)
+
+    @contextmanager
+    def _request_bound_to(self, agency_id):
+        from flask import session as flask_session
+        with flask_app.app.test_request_context('/verifications/new', method='POST'):
+            flask_session['logged_in'] = True
+            flask_session['operator_agency_id'] = agency_id
+            yield
+
+    # -- the form ----------------------------------------------------------------------------------------
+
+    def test_the_code_is_read_whichever_authority_issued_the_credential(self):
+        """As polaris_app an operator bound to 5 cannot read the credential authority 3 issued, so a
+        SUCCESS of it is refused as unknown. The code typed there is a signal all the same."""
+        def forms(role):
+            for bound_to, typed_as in ((5, 5), (3, 3), (None, 5)):
+                self._bind(bound_to)
+                for outcome in ('SUCCESS', 'FAILURE'):
+                    unread = role == 'polaris_app' and bound_to == 5 and outcome == 'SUCCESS'
+                    case = 'bound to %s, %s' % (bound_to, outcome)
+                    right, rows, work = self._send(typed_as, outcome, self.CODE)
+                    self.assertEqual((rows, work), ((1, 0 if unread else 1), (1, 1)), case + ', the right code')
+                    signal = _sql("SELECT token_id, requesting_agency_id FROM DuressEvent "
+                                  "ORDER BY event_id DESC LIMIT 1", fetch='one')
+                    self.assertEqual((signal['token_id'], signal['requesting_agency_id']), (2, typed_as), case)
+                    wrong, rows, work = self._send(typed_as, outcome, '000000')
+                    self.assertEqual((rows, work), ((0, 0 if unread else 1), (1, 1)), case + ', a wrong code')
+                    self.assertEqual(right, wrong, case)
+                    self.assertEqual('Token N is unknown' in str(right[2]), unread, right[2])
+        self._as_each_role(forms, pools=(0, 1))
+
+    def test_a_card_without_a_code_and_a_number_no_card_has_take_the_same_work(self):
+        def forms(role):
+            self._bind(5)
+            refused, _rows, _work = self._send(5, 'SUCCESS', self.CODE)
+            self._give(None)
+            accepted = role == 'owner'          # whom the policies do not bind: it reads the credential
+            for what, card, verifications in (('a card without a code', 2, 1 if accepted else 0),
+                                              ('a number no card has', self.NO_CARD, 0)):
+                answer, rows, work = self._send(5, 'SUCCESS', self.CODE, card=card)
+                self.assertEqual((rows, work), ((0, verifications), (1, 1)), what)
+                if not accepted:
+                    self.assertEqual(answer, refused, what)
+        self._as_each_role(forms)
+
+    def test_a_code_typed_as_another_authority_is_refused_and_unread(self):
+        def forms(_role):
+            self._bind(1)
+            for code in (self.CODE, '000000'):
+                answer, rows, work = self._send(5, 'SUCCESS', code)
+                self.assertEqual((answer[0], rows, work), (403, (0, 0), (0, 0)))
+            self.assertEqual(self._send(1, 'FAILURE', self.CODE)[1:], ((1, 1), (1, 1)),
+                             'control: as its own authority the code is read')
+        self._as_each_role(forms)
+
+    def test_a_zero_knowledge_form_reads_no_code(self):
+        def forms(_role):
+            for bound_to in (5, None):
+                self._bind(bound_to)
+                right, rows, work = self._send(5, 'SUCCESS', self.CODE, disclosure='ZERO_KNOWLEDGE')
+                self.assertEqual((rows[0], work), (0, (0, 0)))
+                self.assertEqual(right, self._send(5, 'SUCCESS', '000000', disclosure='ZERO_KNOWLEDGE')[0])
+        self._as_each_role(forms)
+
+    def test_every_code_opens_one_connection_and_runs_one_statement(self):
+        """For the right code, a wrong one and a holder without one, on a credential of the operator's
+        authority and on one of another."""
+        def count(_role):
+            work = {}
+            for bound_to in (3, 5):
+                for typed, code, code_hash in (('the right code', self.CODE, self.enrolled),
+                                               ('a wrong code', '000000', self.enrolled),
+                                               ('a holder without a code', self.CODE, None)):
+                    self._give(code_hash)
+                    with self._request_bound_to(bound_to), \
+                            patch.object(flask_app.psycopg2, 'connect', wraps=psycopg2.connect) as connected, \
+                            patch.object(flask_app, '_run_query', wraps=flask_app._run_query) as ran, \
+                            patch.object(flask_app, 'check_password_hash', wraps=flask_app.check_password_hash) as compared, \
+                            patch.object(flask_app, '_record_duress_async') as recorded:
+                        flask_app._check_and_record_duress(2, 1, bound_to, code)
+                    self.assertEqual(recorded.call_count, 1 if typed == 'the right code' else 0, (bound_to, typed))
+                    work[bound_to, typed] = (connected.call_count, ran.call_count, compared.call_count)
+            self.assertEqual(set(work.values()), {(1, 1, 1)}, work)
+        self._as_each_role(count)
+
+    # -- the connection ----------------------------------------------------------------------------------
+
+    def test_the_reads_around_the_code_keep_the_scope(self):
+        """A read, the read of the hash and a read again, in one request of an operator bound to 5. With a
+        pool of one they share a backend; also when the read of the hash fails; and the next request of an
+        operator bound to 3 reads its own credential."""
+        cards = "SELECT count(*) AS n FROM IdentityToken WHERE token_id = 2"
+        value = _sql("SELECT token_value AS v FROM IdentityToken WHERE token_id = 2", fetch='one')['v']
+        real = flask_app._run_query
+
+        def reads(role):
+            sees = 0 if role == 'polaris_app' else 1
+            for fails in (False, True):
+                carried = []
+
+                def noting(conn, sql, params, fetch):
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT NULLIF(current_setting('polaris.operator_agency_id', true), '') AS scope")
+                        carried.append((cur.fetchone()['scope'], conn.info.backend_pid))
+                    if 'duress_code_hash' in sql and fails:
+                        return real(conn, "SELECT 1/0", (), fetch)
+                    return real(conn, sql, params, fetch)
+                with self._request_bound_to(5), patch.object(flask_app, '_run_query', noting):
+                    self.assertEqual(flask_app.query(cards, fetch='one')['n'], sees)
+                    if fails:
+                        with self.assertRaises(psycopg2.errors.DivisionByZero):
+                            flask_app._enrolled_duress_hash(2)
+                    else:
+                        self.assertEqual(flask_app._enrolled_duress_hash(2), self.enrolled)
+                    self.assertEqual(flask_app.query(cards, fetch='one')['n'], sees, 'the read after it')
+                self.assertEqual([scope for scope, _pid in carried], ['5', None, '5'])
+                if flask_app.DB_POOL_SIZE:
+                    self.assertEqual(len({pid for _scope, pid in carried}), 1, 'one backend serves all three')
+                self._bind(3)
+                page = self.client.get('/verifications/new?token_id=2')
+                self.assertEqual((page.status_code, value in page.get_data(as_text=True)), (200, True))
+        self._as_each_role(reads, pools=(0, 1))
+
+    def test_the_forms_other_reads_carry_the_scope(self):
+        """Every statement of the form's request, the code's own apart, runs under the operator's scope."""
+        real = flask_app._run_query
+
+        def form(_role):
+            self._bind(5)
+            for code in (self.CODE, '000000'):
+                carried = []
+
+                def noting(conn, sql, params, fetch):
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT NULLIF(current_setting('polaris.operator_agency_id', true), '') AS scope")
+                        carried.append(('duress_code_hash' in sql, cur.fetchone()['scope']))
+                    return real(conn, sql, params, fetch)
+                with patch.object(flask_app, '_run_query', noting):
+                    self._send(5, 'SUCCESS', code)
+                at = carried.index((True, None))
+                self.assertGreater(len(carried[at + 1:]), 1, 'the form reads on after the code')
+                self.assertEqual({scope for of_the_code, scope in carried[at + 1:]}, {'5'}, carried)
+                self.assertEqual([scope for of_the_code, scope in carried if of_the_code], [None])
+        self._as_each_role(form, pools=(0, 1))
+
+    # -- the signals page --------------------------------------------------------------------------------
+
+    def _signals(self):
+        """What /duress and /api/duress/events show: (number of the credential, holder named, linked) of
+        each row, the page and the events; both routes agree, and each records how many rows it showed."""
+        page = self.client.get('/duress')
+        self.assertEqual(page.status_code, 200)
+        text = html.unescape(page.get_data(as_text=True))
+        cells = re.findall(r'<td class="row-name">(.*?)</td>', text, re.S)
+        on_page = [(int(re.search(r'#(\d+)', c).group(1)), not c.startswith('A credential another authority issued'),
+                    '<a href="/tokens/' in c) for c in cells]
+        answer = self.client.get('/api/duress/events')
+        self.assertEqual(answer.status_code, 200)
+        events = answer.get_json()['events']
+        self.assertEqual([(e['token_id'], e['holder_name'] is not None, e['holder_name'] is not None) for e in events], on_page)
+        for route in ('/duress', '/api/duress/events'):
+            self.assertEqual(_audit_access_rows(route)[-1]['result_row_count'], len(events), route)
+        self.assertEqual(answer.get_json()['count'], len(events))
+        return on_page, text, events
+
+    def test_the_signals_page_lists_the_credentials_and_verifications_of_the_account(self):
+        """A signal typed at authority 5 on a credential of authority 3."""
+        def pages(role):
+            self._bind(None)
+            already = self._signals()[0]
+            _owner_query("CALL uc12_record_duress(%s, %s, %s, %s)", (2, 1, 5, 'AUDIT_TABLE'))
+            named, unnamed = [(2, True, True)], [(2, False, False)]
+            expected = {5: unnamed, 3: named, 1: [], None: named} if role == 'polaris_app' else dict.fromkeys((5, 3, 1, None), named)
+            for bound_to, rows in expected.items():
+                self._bind(bound_to)
+                shown, text, events = self._signals()
+                self.assertEqual(shown[:len(shown) - len(already)] if bound_to is None else shown[:1], rows, bound_to)
+                self.assertEqual('Maria Santos' in text, rows == named, bound_to)
+                self.assertEqual('Maria Santos' in str(events), rows == named, bound_to)
+                if rows:
+                    self.assertIn('First National Bank', text)
+                    self.assertEqual(events[0]['verifying_agency'], 'First National Bank')
+                else:
+                    self.assertEqual(events, [])
+                    self.assertIn("No signal on your authority's credentials or verifications. "
+                                  "Signals of other authorities are not listed here.", text)
+        self._as_each_role(pages)
+
+    def test_an_unbound_account_without_signals_reads_that_none_was_recorded(self):
+        self.assertEqual(_sql("SELECT count(*) AS n FROM DuressEvent", fetch='one')['n'], 0, 'fixture')
+        self.assertIn('No signal has been recorded.', self._signals()[1])
+
+    def test_newer_signals_of_another_authority_leave_an_accounts_own_on_the_page(self):
+        _owner_query("INSERT INTO DuressEvent (token_id, context_id, requesting_agency_id, event_timestamp) "
+                     "VALUES (2, 1, 5, '2026-01-01')")
+        _owner_query("INSERT INTO DuressEvent (token_id, context_id, requesting_agency_id, event_timestamp) "
+                     "SELECT 3, 1, 1, '2026-02-01'::timestamp + n * interval '1 minute' FROM generate_series(1, 200) n")
+
+        def pages(role):
+            latest = [(3, True, True)] * 200
+            expected = {3: [(2, True, True)], 5: [(2, False, False)], 1: latest, None: latest}
+            if role == 'owner':                 # whom no policy binds: each account is shown the latest 200 of all
+                expected = dict.fromkeys(expected, latest)
+            for bound_to, rows in expected.items():
+                self._bind(bound_to)
+                self.assertEqual(self._signals()[0], rows, bound_to)
+        self._as_each_role(pages)
 
 
 class AccessLogAndClockTests(unittest.TestCase):
