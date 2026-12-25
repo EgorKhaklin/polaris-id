@@ -16,6 +16,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - The sign-in checks a duress code once the login is proved, by the credential and by `login_proof` where one is asked for or sent, and before it judges the credential's state, and is answered as it is for any other code.
 - A route below `/api/v1` that asks for no operator's login asks nothing of an operator's session: with an operator's cookies beside it, it is answered as without them, and neither renews nor ends that session.
 - A request sets its own operator scope, or the empty one, in the first statement on every database connection it uses, the one to the read replica of the high-availability profile included, and keeps it until that connection is closed.
+- An epoch is closed over the credentials of every authority: `POST /api/zk/epoch/close` answers an administrator account bound to one with `403` and writes nothing.
 - A login that does not meet its step-up is refused with `insufficient_assurance` before the credential's state, its contexts and the enrollment are judged.
 - A duress record is written once the answer has been sent; a worker that ends in the ordinary ways writes what it holds.
 - A sign-in that names a context that does not exist is answered with `400 invalid_request`, and neither the credential, the holder's proof nor the code beside it is read.

@@ -23844,6 +23844,99 @@ class RevocationListScopeTests(PolarisTestCase):
         self._as_each_role(asks, pools=(0, 1))
 
 
+class EpochOfEveryAuthorityTests(PolarisTestCase):
+    """An epoch is closed over the credentials of every authority, or not at all. Its members are read under the
+    scope the database connection carries, and an operator bound to one authority reads that authority's credentials
+    alone. Each test runs the application as the schema owner, whom no row policy binds, and as polaris_app,
+    whichever of the two the suite connects it as.
+
+    In context 1 the credentials of authorities 1 and 3 can be in an epoch, and authority 5 has none. Who is in an
+    epoch does not rest on the prover, so it is not run here: a digest stands for each leaf and for the root."""
+
+    _bind = DuressCodeAcrossAuthoritiesTests._bind
+    _as_each_role = DuressCodeAcrossAuthoritiesTests._as_each_role
+    _scoped, HOW, ODD = RevocationListScopeTests._scoped, RevocationListScopeTests.HOW, RevocationListScopeTests.ODD
+    enrolled, _give = None, staticmethod(lambda _code_hash: None)
+    REFUSED = {'error': 'an epoch is closed over the credentials of every authority; an administrator account that '
+                        'is not bound to one authority closes it'}
+
+    def setUp(self):
+        super().setUp()
+        self.app_role = _app_role_login(self)
+        self.addCleanup(self._bind, None)
+        import zk
+        digest = lambda *parts: hashlib.sha3_256(repr(parts).encode()).hexdigest()
+        for name in ('derive_leaf_seed', 'compute_epoch_root'):
+            stand_in = patch.object(zk, name, side_effect=digest)
+            setattr(self, name, stand_in.start())
+            self.addCleanup(stand_in.stop)
+        self.valid_until = (datetime.now() + timedelta(days=30)).strftime('%Y-%m-%d %H:%M:%S')
+        members = _sql("SELECT it.token_id, it.issuing_agency_id AS authority FROM IdentityToken it "
+                       "JOIN TokenPermission tp USING (token_id) WHERE it.status = 'ACTIVE' AND tp.context_id = 1 "
+                       "AND (it.expiration_date IS NULL OR it.expiration_date >= %s::timestamp::date) "
+                       "AND it.token_id NOT IN (SELECT token_id FROM RevocationList) ORDER BY it.token_id", (self.valid_until,))
+        self.members = [row['token_id'] for row in members]
+        self.assertEqual({row['authority'] for row in members}, {1, 3}, 'two authorities have a credential an epoch holds')
+
+    def _close(self, context_id=1):
+        flask_app.security.rate_limiter.reset()
+        with self.client.session_transaction() as sess:
+            headers = {'X-CSRFToken': sess['csrf_token']}
+        return self.client.post('/api/zk/epoch/close', headers=headers,
+                                json={'context_id': context_id, 'valid_until': self.valid_until})
+
+    @staticmethod
+    def _epochs():
+        """Every epoch: its number, how many it says it holds, whose credentials its leaves are, and which."""
+        return [(row['epoch_id'], row['committed_count'], row['authorities'], row['members']) for row in _sql(
+            "SELECT e.epoch_id, e.committed_count, array_agg(DISTINCT it.issuing_agency_id) AS authorities, "
+            "array_agg(l.token_id ORDER BY l.token_id) AS members FROM TokenStateEpoch e "
+            "LEFT JOIN TokenStateEpochLeaf l USING (epoch_id) LEFT JOIN IdentityToken it USING (token_id) "
+            "GROUP BY e.epoch_id ORDER BY e.epoch_id")]
+
+    def _refused(self, how, scope, context_id=1):
+        with self.subTest(how=how, scope=scope, context=context_id), self._scoped(how, scope):
+            before = self._epochs()
+            self.derive_leaf_seed.reset_mock()
+            r = self._close(context_id)
+            self.assertEqual([epoch for epoch in self._epochs() if epoch not in before], [],
+                             'an epoch: (number, count, authorities, members)')
+            self.assertEqual((r.status_code, r.get_json()), (403, self.REFUSED))
+            self.assertEqual(self.derive_leaf_seed.call_count, 0, 'no leaf is made')
+
+    def test_an_account_bound_to_one_authority_closes_no_epoch(self):
+        """The refusal is the same whether the account's authority has a member, another one has, or none has."""
+        def closes(_role):
+            for scope in (1, 3, 5):
+                for how in self.HOW:
+                    for context_id in (1, 999999):
+                        self._refused(how, scope, context_id)
+        self._as_each_role(closes, pools=(0, 1))
+
+    def test_a_scope_that_is_no_authoritys_number_closes_no_epoch(self):
+        def closes(_role):      # an error nobody answers is a 500 here, as it is outside the tests
+            for scope in self.ODD:
+                for how in self.HOW[2:]:
+                    self._refused(how, scope)
+        with patch.dict(flask_app.app.config, {'PROPAGATE_EXCEPTIONS': False}):
+            self._as_each_role(closes)
+
+    def test_an_account_bound_to_none_closes_the_epoch_over_every_authority(self):
+        def closes(_role):
+            for how, scope in ((self.HOW[0], None), (self.HOW[2], ''), (self.HOW[3], '')):
+                with self.subTest(how=how, scope=scope), self._scoped(how, scope):
+                    before = self._epochs()
+                    r = self._close()
+                    self.assertEqual(r.status_code, 200, r.get_data(as_text=True)[:200])
+                    told = r.get_json()
+                    self.assertEqual([epoch for epoch in self._epochs() if epoch not in before],
+                                     [(told['epoch_id'], told['committed_count'], [1, 3], self.members)])
+                    self.assertEqual(told['committed_count'], len(self.members))
+                    r = self._close(999999)
+                    self.assertEqual((r.status_code, r.get_json()['error']), (404, 'no eligible tokens for the given context'))
+        self._as_each_role(closes, pools=(0, 1))
+
+
 class PopulationMigrationTests(PolarisTestCase):
     """P7.6: the mass algorithm migration, at suite scale. The measured run at population
     scale is scripts/polaris-quantum-event-drill.py; what belongs here is the behaviour that

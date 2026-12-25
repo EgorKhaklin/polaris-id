@@ -1818,6 +1818,10 @@ the Rust prover, and
 calls `uc11_close_epoch` (per-procedure advisory lock: 6th catalog
 entry; v8.23).
 
+An epoch is closed over the credentials of every authority. An `admin`
+account bound to one authority is answered `403` and nothing is written;
+an `admin` account that is not bound to one closes the epoch.
+
 Request body:
 
 ```json
@@ -1838,8 +1842,8 @@ Response:
 ```
 
 Errors: `400` on missing/invalid fields or DB constraint violation;
-`404` if no eligible tokens for the given context; `401` if session
-is missing `user_id`.
+`403` for an account bound to one authority; `404` if no eligible tokens
+for the given context; `401` if session is missing `user_id`.
 
 ### `GET /api/zk/epoch/<epoch_id>`
 
