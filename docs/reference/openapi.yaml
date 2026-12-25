@@ -370,11 +370,11 @@ paths:
     get:
       tags: [Federation artifacts]
       operationId: getFederationStatusBundle
-      summary: One signed artifact mirroring the feeds and checkpoints of a federation.
+      summary: An authority's revocation feed and epoch checkpoint in one signed artifact.
       description: |
-        Public; no auth. Mirrors the revocation feed and epoch checkpoint of the publisher and
-        every authority it federates with, so a relying party fetches once and checks any member's
-        credential offline. Short-lived.
+        Public; no auth. The one member is the publisher itself, with its revocation feed and epoch
+        checkpoint, so a relying party fetches both at once and checks the authority's credentials
+        offline. Short-lived.
       parameters:
         - $ref: "#/components/parameters/AgencyId"
       responses:

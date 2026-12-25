@@ -838,11 +838,11 @@ published revocation). The protocol is specified in
 
 ### `GET /api/v1/federation-status-bundle/<agency_id>`
 
-**Public; no auth.** An aggregate **status bundle** (roadmap P3.2c): one short-lived,
-signed artifact that **mirrors** the revocation feed and epoch checkpoint of the publisher
-and every authority it federates with, so a relying party fetches it once and checks any
-member's credential offline instead of fetching each authority's feed separately. Signed
-with the publisher's own key over `SHA3-256(canonical)`, short-lived
+**Public; no auth.** An authority's **status bundle** (roadmap P3.2c): one signed artifact whose one
+member is the publisher itself, with its revocation feed and epoch checkpoint, so a relying party
+fetches both at once and checks the authority's credentials offline. The format holds any number of
+members, each under its own authority's signature. Signed with the publisher's own key over
+`SHA3-256(canonical)`, short-lived
 (`POLARIS_STATUS_BUNDLE_TTL`, default one hour). `404` if the agency does not exist or is
 not federated; `503` as for the feed.
 
