@@ -9823,7 +9823,16 @@ def check_upgrade_drilled(root: pathlib.Path) -> list[Finding]:
                          ('raise SystemExit("the upgrade drill: a release that does not start")',
                           "deploy a release that cannot start"),
                          ('grep -q "Rolled back"', "require the deploy to roll it back"),
-                         ('[[ "${after}" == "${before}" ]]', "require the app back on the image it replaced")):
+                         ('[[ "${after}" == "${before}" ]]', "require the app back on the image it replaced"),
+                         ("WHERE rolname = 'polaris_registrar' AND rolcanlogin\") \\\n    || fail \"whether ${FROM} has",
+                          "read whether the previous release already has the counter's login"),
+                         ("\n    if counter; then fail ", "require the counter to refuse while its login has no password"),
+                         ('\n    grep -qF "${GIVE_PASSWORD[*]}" "${WORK}/counter.log" \\\n        || fail ',
+                          "require that refusal to name the command"),
+                         ('"${GIVE_PASSWORD[@]}") > "${WORK}/registrar.log"', "give the login its password as documented"),
+                         ('\ncounter || { cat "${WORK}/counter.log" >&2; fail ', "require a code after it"),
+                         ('\n[[ "${held}" == "${until} by polaris_registrar" ]] \\\n    || fail ',
+                          "require that code in the table")):
         if needle not in drill:
             return _fail(name, f"scripts/polaris-upgrade-drill.sh no longer does this: {what}")
     wf = _read(root, ".github/workflows/upgrade.yml")
@@ -9835,7 +9844,8 @@ def check_upgrade_drilled(root: pathlib.Path) -> list[Finding]:
                      "clean install of Engine 29), where a rollback by image ID found no image")
     return _ok(name,
                "CI upgrades the previous release's own try.sh stack to this commit the documented way and "
-               "requires nothing pending, every image rebuilt, and credentials from before and after verifying; "
+               "requires nothing pending, every image rebuilt, credentials from before and after verifying, and "
+               "no registration code before the counter's login has its password and one after; "
                "a release that cannot start is rolled back, on the containerd image store")
 
 # Lab record 017 (gate row OP-29): a PostgreSQL major-version upgrade is drilled as OPERATIONS.md writes it, there and

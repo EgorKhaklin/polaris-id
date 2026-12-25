@@ -14,7 +14,11 @@
 #      (scripts/lib/polaris-db-state.sh) must equal, table by table, that of this commit installed
 #      fresh, in a throwaway cluster of its own, from the postgres image the upgrade deployed
 #      (scripts/lib/polaris-db-reference.sh): what an upgrade leaves different from a fresh install
-#      of the same release is drift;
+#      of the same release is drift. Then the counter, as docs/operator/SECRETS.md 4.1 says: for
+#      credential A polaris-registration-code.sh makes no code while polaris_registrar has no
+#      password, and names the command that gives it one; after that command the same call makes a
+#      code. Where the previous release's stack already has that login with a password, the refused
+#      call is left out, and the drill says so;
 #   3. a release that cannot start is deployed the same way: its smoke test fails and the deploy
 #      puts back the app image it replaced, which the app then runs, serving (under Docker's
 #      containerd image store, which upgrade.yml turns on, as a clean install of Engine 29 has it);
@@ -99,6 +103,11 @@ cp "${OUT}/pack.json" "${WORK}/pack-A-before.json"
 ok "${FROM} issued credential #${A} and polaris-verify accepted it"
 state before "on ${FROM}, before the upgrade"
 ok "${FROM}'s security state read ($(grep -c . "${WORK}/state-before") facts; kept as the record)"
+A_VALUE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token_value"])' "${OUT}/pack.json")
+# Whether that stack already has the counter's login with a password, read before the upgrade: a
+# login the upgrade itself opened is not one the operator had.
+had_registrar=$(sql "SELECT count(*) FROM pg_roles WHERE rolname = 'polaris_registrar' AND rolcanlogin") \
+    || fail "whether ${FROM} has the login polaris_registrar could not be read"
 
 step "2/4 upgrade to ${TARGET:0:8} as OPERATIONS.md says"
 git -C "${TREE}" checkout --detach -q "${TARGET}" || fail "moving the checkout to ${TARGET:0:8}"
@@ -148,6 +157,44 @@ polaris_db_state_same_by_table "${WORK}/state-reference.cmp" "${WORK}/state-a1.c
     || fail "the upgraded database's security state is not a fresh ${TARGET:0:8} install's (< fresh only, > upgrade only)"
 moved=$(diff "${WORK}/state-before" "${WORK}/state-a1" | grep -c '^[<>]' || true)
 ok "the upgraded database's security state is a fresh ${TARGET:0:8} install's, table by table ($(grep -c . "${WORK}/state-a1") facts; ${moved} moved since ${FROM})"
+
+# The counter. A code is shown once, to the person it is for, so what the script prints is kept in
+# COUNTER and goes into no log; the drill says that a code was made and what the table holds of it.
+EXTRA="-f docker-compose.citest.yml -f ${TREE}/lab/strategy/006/names.yml"
+GIVE_PASSWORD=(./scripts/polaris-rotate-secret.sh polaris_registrar_password)
+counter() {  # polaris-registration-code.sh for credential A, as the operator types it
+    COUNTER=$(cd "${TREE}" && POLARIS_COMPOSE_EXTRA="${EXTRA}" ./scripts/polaris-registration-code.sh "${A_VALUE}" \
+                  2> "${WORK}/counter.log" < /dev/null)
+}
+if [[ "${had_registrar}" == 0 ]]; then
+    echo "  the counter, first case: on ${FROM} no login polaris_registrar has a password"
+    if counter; then fail "a registration code was made before polaris_registrar had a password"; fi
+    [[ -z "${COUNTER}" ]] || fail "the refused call printed something where a code goes"
+    sed 's/^/      /' "${WORK}/counter.log"
+    grep -qF "${GIVE_PASSWORD[*]}" "${WORK}/counter.log" \
+        || fail "the refusal does not name the command that is missing: ${GIVE_PASSWORD[*]}"
+    codes=$(sql "SELECT count(*) FROM HolderRegistrationCode") || fail "the registration codes could not be read"
+    [[ "${codes}" == 0 ]] || fail "the refused call left ${codes} registration code(s) in the table"
+    ok "before its password the counter makes no code for credential #${A}, and its message names the command"
+else
+    echo "  the counter, second case: ${FROM} already has the login polaris_registrar with a password, so no call is refused first"
+fi
+(cd "${TREE}" && POLARIS_COMPOSE_EXTRA="${EXTRA}" "${GIVE_PASSWORD[@]}") > "${WORK}/registrar.log" 2>&1 < /dev/null \
+    || { tail -20 "${WORK}/registrar.log" >&2; fail "${GIVE_PASSWORD[*]}"; }
+counter || { cat "${WORK}/counter.log" >&2; fail "the counter makes no code after ${GIVE_PASSWORD[*]}"; }
+[[ "${COUNTER}" =~ ([0-9A-Z]{4}-){6}[0-9A-Z]{3} ]] || fail "the counter's script showed no code"
+[[ "${COUNTER}" =~ until\ ([0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2})\ UTC ]] \
+    || fail "the counter's script does not say until when the code works"
+until="${BASH_REMATCH[1]}"
+unset COUNTER
+held=$(sql "SELECT string_agg(to_char(expires_at, 'YYYY-MM-DD HH24:MI') || ' by ' || created_by, '; ')
+              FROM HolderRegistrationCode WHERE token_id = ${A} AND mac_key IS NOT NULL") \
+    || fail "credential #${A}'s registration code could not be read"
+[[ "${held}" == "${until} by polaris_registrar" ]] \
+    || fail "the table holds for credential #${A} '${held}', not the one code the counter made, until ${until}"
+ok "after ${GIVE_PASSWORD[*]} the same call makes one, not shown here; the table holds the key derived from it until ${held}"
+# Step 3's deploy must leave the login as the operator set it, so its comparison starts from here.
+state a1 "after polaris_registrar has its password"
 
 COMPOSE=(docker compose -f "${TREE}/polaris_web/docker-compose.prod.yml"
          -f "${TREE}/polaris_web/docker-compose.citest.yml" -f "${TREE}/lab/strategy/006/names.yml")
@@ -203,8 +250,8 @@ ok "a release that could not start was rolled back to the image it replaced (con
 # privilege, a definition or a setting (a sync that gave back what a migration revoked, 2026-10-10).
 state a2 "after the rollback"
 polaris_db_state_same "${WORK}/state-a1" "${WORK}/state-a2" \
-    || fail "the failed deploy and its rollback changed the security state (< after the upgrade, > after the rollback)"
-ok "the failed deploy and its rollback left the security state exactly as the upgrade did"
+    || fail "the failed deploy and its rollback changed the security state (< before that deploy, > after the rollback)"
+ok "the failed deploy and its rollback left the security state exactly as it was, polaris_registrar's login included"
 
 step "4/4 what the operator had, after the upgrade and the rollback"
 mig=$(cd "${TREE}" && bash scripts/polaris-migrate.sh --target=docker-stack --dry-run --up 2>&1) \

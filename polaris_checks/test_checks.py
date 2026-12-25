@@ -5761,6 +5761,19 @@ def test_upgrade_drilled_check_discriminates(tmp_path):
            "must FAIL when the drill does not require the rollback")
     broken(drill, '[[ "${after}" == "${before}" ]]', "true",
            "must FAIL when the drill does not require the app back on the image it replaced")
+    # The counter: no code before its login has a password, one after the documented command.
+    broken(drill, "had_registrar=$(sql \"SELECT count(*) FROM pg_roles WHERE rolname = 'polaris_registrar' AND rolcanlogin\")",
+           "had_registrar=$(echo 1)", "must FAIL when the drill does not read which of the two cases it runs")
+    broken(drill, "    if counter; then fail ", "    if false; then fail ",
+           "must FAIL when a code made before the password passes")
+    broken(drill, '    grep -qF "${GIVE_PASSWORD[*]}" "${WORK}/counter.log"', "    true",
+           "must FAIL when the refusal need not name the command")
+    broken(drill, '"${GIVE_PASSWORD[@]}") > "${WORK}/registrar.log"', 'true) > "${WORK}/registrar.log"',
+           "must FAIL when the drill does not give the login its password as documented")
+    broken(drill, '\ncounter || { cat "${WORK}/counter.log" >&2; fail ', '\ncounter || { cat "${WORK}/counter.log" >&2; echo ',
+           "must FAIL when no code after the password passes")
+    broken(drill, '[[ "${held}" == "${until} by polaris_registrar" ]]', "true",
+           "must FAIL when the code need not stand in the table")
     broken(".github/workflows/upgrade.yml", '["containerd-snapshotter"] = True', '["containerd-snapshotter"] = False',
            "must FAIL when CI drills on the classic image store, where the bare ID still resolves")
 
