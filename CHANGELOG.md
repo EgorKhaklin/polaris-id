@@ -141,6 +141,7 @@ This release contains security fixes. Whoever runs 1.0.0 upgrades and then follo
 - The verification form checks a duress code before it judges the form: a verification refused for the trust, the credential's state or date, or the use records the signal too, and is answered as it is for any other code.
 - `POST /api/duress/record` is for the admin role; an operator's signal goes through the verification form.
 - A revocation feed is signed only when the authority's whole list was read; otherwise the feed, the status bundle and the signed document answer 503.
+- When a read replica cannot say how far behind the primary it is, the read goes to the primary, under the operator's own scope.
 
 ### Fixed
 

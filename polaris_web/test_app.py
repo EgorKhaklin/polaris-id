@@ -16026,7 +16026,7 @@ class ReplicaCaughtUpTests(unittest.TestCase):
     """Lab record 017 (gate row OP-6): a replica whose received and replayed WAL differ only by a
     record it cannot replay yet (an idle primary's partly written page) is caught up, not lagging.
     CI run 37710821978 read such a replica as 24 s behind on a quiet cluster. The lag check asks
-    replica_replay_caught_up() then, and only then; without the function it keeps its answer."""
+    replica_replay_caught_up() then, and only then; where that call fails, it has no answer."""
 
     class _Cursor:
         def __init__(self, conn):
@@ -16068,10 +16068,12 @@ class ReplicaCaughtUpTests(unittest.TestCase):
         conn = self._Conn(lag=24.0, caught_up=False)
         self.assertEqual(flask_app._replica_lag_seconds(conn), 24.0)
 
-    def test_without_the_function_the_answer_stands_and_the_connection_serves(self):
-        conn = self._Conn(lag=24.0, caught_up=RuntimeError('function replica_replay_caught_up() does not exist'))
-        self.assertEqual(flask_app._replica_lag_seconds(conn), 24.0)
-        self.assertTrue(conn.rolled_back, 'the failed statement must be rolled back before the read runs')
+    def test_a_call_that_fails_is_no_answer(self):
+        for lag in (24.0, 2.0):
+            conn = self._Conn(lag=lag, caught_up=RuntimeError('function replica_replay_caught_up() does not exist'))
+            with self.assertRaisesRegex(RuntimeError, 'does not exist'):
+                flask_app._replica_lag_seconds(conn)
+            self.assertTrue(conn.rolled_back, 'the failed statement is rolled back before the error goes on')
 
     def test_a_current_replica_is_not_asked_again(self):
         conn = self._Conn(lag=0.0, caught_up=True)
@@ -19653,6 +19655,32 @@ class FlashBoundTests(PolarisTestCase):
 class ReplicaRoutingTests(PolarisTestCase):
     """v9.246 (roadmap P2.2) — read-replica routing under the staleness contract."""
 
+    _bind = DuressCodeAcrossAuthoritiesTests._bind
+    _as_each_role = DuressCodeAcrossAuthoritiesTests._as_each_role
+    enrolled, _give = None, staticmethod(lambda _code_hash: None)
+    #: What replica_replay_caught_up() does on the stand-in: it answers that the replica is behind, or it fails.
+    BEHIND, FAILS = 'RETURN false', "RAISE EXCEPTION 'no answer'"
+
+    @contextmanager
+    def _standby(self, answer):
+        """A read replica two seconds behind: this database, with a schema before the others whose functions
+        answer as a standby's do."""
+        _owner_query("""DROP SCHEMA IF EXISTS a_standby CASCADE;
+            CREATE SCHEMA a_standby;
+            CREATE FUNCTION a_standby.pg_is_in_recovery() RETURNS boolean LANGUAGE sql AS 'SELECT true';
+            CREATE FUNCTION a_standby.pg_last_wal_receive_lsn() RETURNS pg_lsn LANGUAGE sql AS $$SELECT '0/2'::pg_lsn$$;
+            CREATE FUNCTION a_standby.pg_last_wal_replay_lsn() RETURNS pg_lsn LANGUAGE sql AS $$SELECT '0/1'::pg_lsn$$;
+            CREATE FUNCTION a_standby.pg_last_xact_replay_timestamp() RETURNS timestamptz LANGUAGE sql
+                AS $$SELECT now() - interval '2 seconds'$$;
+            CREATE FUNCTION a_standby.replica_replay_caught_up() RETURNS boolean LANGUAGE plpgsql AS $$BEGIN """ + answer + """; END$$;
+            GRANT USAGE ON SCHEMA a_standby TO PUBLIC""")
+        try:
+            with patch.object(flask_app, 'DB_CONFIG_REPLICA',
+                              dict(flask_app.DB_CONFIG, options='-c search_path=a_standby,pg_catalog,public')):
+                yield
+        finally:
+            _owner_query('DROP SCHEMA a_standby CASCADE')
+
     def setUp(self):
         super().setUp()
         self._login('admin')
@@ -19687,6 +19715,57 @@ class ReplicaRoutingTests(PolarisTestCase):
         r = self.client.get('/api/atlas/stats?bbox=-89,-179,89,179&window=all')
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.headers.get('X-Polaris-Data-Source'), 'primary-failback')
+
+    def test_a_replica_that_cannot_say_how_far_behind_it_is_serves_no_read(self):
+        """Where the replica answers that it is two seconds behind, it serves the read; where the call fails, the primary
+        does. On either, an operator bound to authority 1 reads that authority's credentials alone: the scope and the
+        authorities are counted in the read itself, in query() and in a route, as the schema owner and as polaris_app,
+        with a pool and without. Credential 2 is authority 3's and credential 3 is authority 1's."""
+        self.app_role = dict(user='polaris_app', password=os.environ.get('POLARIS_APP_TEST_PASSWORD', 'polaris_dev_password'))
+        try:
+            psycopg2.connect(**dict(flask_app.DB_CONFIG, **self.app_role)).close()
+        except psycopg2.OperationalError as exc:
+            if os.environ.get('CI'):
+                self.fail('polaris_app unreachable in CI: %s' % exc)
+            self.skipTest('polaris_app unreachable: %s' % exc)
+        self.addCleanup(self._bind, None)
+        read = ("SELECT coalesce(current_setting('polaris.operator_agency_id', true), '') AS scope, "
+                "count(DISTINCT issuing_agency_id) AS authorities, pg_is_in_recovery() AS on_the_replica FROM IdentityToken")
+        every = _sql('SELECT count(DISTINCT issuing_agency_id) AS n FROM IdentityToken', fetch='one')['n']
+        self.assertGreater(every, 1, 'fixture: credentials of several authorities')
+
+        def asks(role):
+            for bound, (answer, source) in [(b, a) for b in (1, None) for a in ((self.BEHIND, 'replica'), (self.FAILS, 'primary-failback'))]:
+                self._bind(bound)
+                alone = bool(bound) and role == 'polaris_app'       # the owner is bound by no row policy
+                with self.subTest(bound=bound, source=source), self._standby(answer):
+                    with flask_app.app.test_request_context('/'):
+                        flask_app.session.update(logged_in=True, operator_agency_id=bound)
+                        seen = flask_app.query(read, fetch='one', readonly=True)
+                        self.assertEqual(flask_app.g._db_read_source, source)
+                    self.assertEqual(dict(seen), {'scope': str(bound or ''), 'authorities': 1 if alone else every,
+                                                  'on_the_replica': source == 'replica'})
+                    foreign, own = (self.client.get('/api/tokens/%d/export' % n) for n in (2, 3))
+                    self.assertEqual((foreign.status_code, own.status_code), (404 if alone else 200, 200))
+                    self.assertEqual({r.headers.get('X-Polaris-Data-Source') for r in (foreign, own)}, {source})
+        self._as_each_role(asks, pools=(0, 1))
+
+    def test_health_and_metrics_give_no_figure_for_a_lag_that_was_not_measured(self):
+        said = {}
+        for answer in (self.BEHIND, self.FAILS):
+            with self._standby(answer):
+                health, metrics = self.client.get('/api/health'), self.client.get('/metrics')
+            self.assertEqual(health.status_code, 200)
+            body = health.get_json()
+            if metrics.status_code != 200:
+                self.skipTest('prometheus_client is not installed')
+            gauge = re.search(r'^polaris_db_replica_lag_seconds\{replica="read"\} (\S+)$', metrics.get_data(as_text=True), re.M).group(1)
+            replica = body['checks']['database_replica']
+            replica.pop('latency_ms', None)
+            said[answer] = body['status'], replica, gauge
+        overall, measured, gauge = said[self.BEHIND]
+        self.assertEqual((measured['status'], measured['serving_reads'], measured['lag_seconds'], gauge), ('healthy', True, 2.0, '2.0'))
+        self.assertEqual(said[self.FAILS], (overall, {'status': 'degraded', 'serving_reads': False}, 'NaN'))
 
     def test_write_path_never_routed_to_replica(self):
         # even inside a replica-eligible context, a committing query stays on the

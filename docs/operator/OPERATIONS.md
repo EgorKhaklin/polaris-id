@@ -1166,7 +1166,8 @@ replica. Unset means single node.
 
 **The staleness contract.** A read routed to the replica is eventually
 consistent: at most `POLARIS_REPLICA_MAX_LAG_S` seconds behind the primary
-(default 10). Beyond that, or if the replica is unreachable, the read falls
+(default 10). Beyond that, or if the replica is unreachable or cannot say how
+far behind it is, the read falls
 back to the primary (fresh) so the surface stays available; the fallback is
 counted on `polaris_replica_failback_total`. These surfaces do not guarantee
 read-your-writes, which is why only analytical reads route there. Every routed
