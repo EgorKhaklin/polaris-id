@@ -1069,15 +1069,14 @@ docker compose -f polaris_web/docker-compose.prod.yml exec -u postgres postgres 
                         WHERE usename = 'polaris_app' GROUP BY 1, 2;"
 ```
 
-**When pgbouncer transaction-pooling is wrong:**
-
-- Client-side cached prepared statements (Polaris uses none) need
-  session-pooling, or the cache disabled.
-- `LISTEN`/`NOTIFY` (Polaris uses neither): transaction-pooling discards the
-  listening session at transaction end.
-- `SET SESSION` calls: Polaris uses only transaction-scoped GUCs
-  (`polaris.actor_agency_id` and `polaris.reason_code` via `set_config(...,
-  true)`, `polaris.purge_in_progress` via `SET LOCAL`), which are fine.
+**Transaction pooling is always wrong here**, in this pooler and in any other you put in
+front of the database: the operator's scope (`polaris.operator_agency_id`) is a session
+setting, and a pooler in that mode hands it to the next client. Run it in session mode with
+`server_reset_query = DISCARD ALL`, as the shipped one does. A revocation feed, a status
+bundle or a signed document that answers `503` with `the revocation status cannot be signed
+right now` was read under another authority's scope. An operator bound to another authority
+gets this answer too; when a client that is not signed in gets it, look at the pooler's mode
+first.
 
 ### gunicorn worker tuning: `WEB_CONCURRENCY`
 
@@ -1970,6 +1969,9 @@ the first one that reports an error. The words in capitals are yours to fill in.
 
 When all five are done, take a new backup (`sudo scripts/polaris-backup.sh`). One made earlier holds the state
 before these steps, and restoring it brings back what they ended.
+
+A revocation feed or status bundle signed before the upgrade runs out within its own window, at most 24 hours by
+default; a new one can be fetched as soon as the upgraded stack serves.
 
 **The anonymity floor.** A production database initialised before 2026-10-08
 (every release up to 1.0.0-rc.70) kept the notional sample's

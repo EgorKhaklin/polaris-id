@@ -1449,20 +1449,41 @@ def api_v1_epoch_checkpoint(agency_id):
     return _public_artifact(body)
 
 
+class _ListNotWhole(Exception):
+    """An authority's revoked credentials were read under a scope that is not its own."""
+
+
+@app.errorhandler(_ListNotWhole)
+def _list_not_whole(_e):
+    """What the feed, the status bundle and both sign routes answer then, alike for everybody."""
+    return _private_artifact({'error': 'unavailable',
+                              'error_description': 'the revocation status cannot be signed right now'}, 503)
+
+
 def _revocation_feed_body(ag, now):
     """Build and sign one agency's revocation feed (P3.2b). Shared by the /revocation-feed
     endpoint and the status-bundle mirror; `now` is passed in so a bundle can stamp every
     member at one instant. A CRL of revoked leaves (SHA3-256(token_value)), NOT the active
     population: a leaf is computed from the credential's token_value, which the feed does not
-    carry. Signed with the agency's own key."""
+    carry. Signed with the agency's own key.
+
+    Signed only from the whole list. The row policy on IdentityToken shows a connection that
+    carries an operator's scope that authority's credentials alone, so the statement that reads
+    the list also says the scope it ran under, in its one row, also when the list is empty."""
     from datetime import timedelta
-    rows = query("""
-        SELECT it.token_value
-        FROM   RevocationList rl
-        JOIN   IdentityToken it ON it.token_id = rl.token_id
-        WHERE  it.issuing_agency_id = %s
-    """, (ag['agency_id'],), primary=True)
-    leaves = sorted({hashlib.sha3_256(r['token_value'].encode('utf-8')).hexdigest() for r in rows})
+    try:
+        read = query("""
+            SELECT NULLIF(current_setting('polaris.operator_agency_id', true), '') AS scope,
+                   ARRAY(SELECT it.token_value
+                         FROM   RevocationList rl
+                         JOIN   IdentityToken it ON it.token_id = rl.token_id
+                         WHERE  it.issuing_agency_id = %s) AS revoked
+        """, (ag['agency_id'],), fetch='one', primary=True)
+    except psycopg2.DataError:      # the policy casts the scope, and this one is no number
+        raise _ListNotWhole from None
+    if read['scope'] not in (None, str(ag['agency_id'])):
+        raise _ListNotWhole
+    leaves = sorted({hashlib.sha3_256(value.encode('utf-8')).hexdigest() for value in read['revoked']})
     epoch = query("SELECT epoch_id FROM TokenStateEpoch ORDER BY epoch_id DESC LIMIT 1",
                   fetch='one', primary=True)
     issued_at = now.isoformat().replace('+00:00', 'Z')
@@ -2327,6 +2348,7 @@ def _sign_document(agency, agency_id, fields, on_behalf_of):
         meta[k] = val
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc).replace(microsecond=0)
+    feed = _revocation_feed_body(agency, now)    # first: without it no document is signed and no timestamp anchored
     doc = {
         'format': _SIGNED_DOCUMENT_FORMAT,
         'document': {'digest_hex': digest_hex, 'digest_algorithm': 'SHA3-256',
@@ -2373,7 +2395,7 @@ def _sign_document(agency, agency_id, fields, on_behalf_of):
         'timestamp': ts_body,
         'manifest': _federation_manifest_body(agency, now),
         'epoch_checkpoint': _epoch_checkpoint_body(agency, now),
-        'revocation_feed': _revocation_feed_body(agency, now),
+        'revocation_feed': feed,
     }
     return doc, None
 

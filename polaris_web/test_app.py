@@ -23000,6 +23000,170 @@ class OperatorAuthorityScopeTests(PolarisTestCase):
                       "login must record which authority the operator belongs to")
 
 
+class RevocationListScopeTests(PolarisTestCase):
+    """An authority signs its revoked credentials from the whole list or not at all: in the feed, in the status
+    bundle and beside a signed document. What can shorten the list is the operator's scope on the database
+    connection. An operator's session puts it there, and here the connection itself also carries one, for a
+    client without a session. Each test runs the application as the schema owner, whom no row policy binds,
+    and as polaris_app, whichever of the two the suite connects it as.
+
+    Authority 1 has a revoked credential, authority 3 has none, and authority 5 issued neither's."""
+
+    _bind = DuressCodeAcrossAuthoritiesTests._bind
+    _as_each_role = DuressCodeAcrossAuthoritiesTests._as_each_role
+    enrolled, _give = None, staticmethod(lambda _code_hash: None)
+    HOW = ('a session', 'the connection', "the list's own connection")
+    #: Scopes that are no authority's number as the application writes it, whether the database reads one in them or not.
+    ODD = (' ', ' 1', '1 ', '+1', '-1', '01', '1.0', '1e0', '0x1', '1,5', 'one', 'NULL', '\u0661', '9' * 40)
+
+    def setUp(self):
+        super().setUp()
+        self.app_role = dict(user='polaris_app',
+                             password=os.environ.get('POLARIS_APP_TEST_PASSWORD', 'polaris_dev_password'))
+        try:
+            psycopg2.connect(**dict(flask_app.DB_CONFIG, **self.app_role)).close()
+        except psycopg2.OperationalError as exc:
+            if os.environ.get('CI'):
+                self.fail('polaris_app unreachable in CI: %s' % exc)
+            self.skipTest('polaris_app unreachable: %s' % exc)
+        self.addCleanup(self._bind, None)
+        _owner_query("UPDATE Agency SET signing_public_key_hex = %s WHERE signing_public_key_hex IS NULL", ('ab' * 16,))
+        self.cards = {agency: self._card(agency) for agency in (1, 3)}
+
+    @staticmethod
+    def _card(agency):
+        """An ACTIVE credential of the authority, as its holder presents it."""
+        value = 'TKN-WHOLE-LIST-%d' % agency
+        signature, key_hex = _deployment_signature(value, agency_id=agency)
+        _owner_query("SELECT uc1_issue_and_activate(%s, DATE '1990-05-06', 'PA', %s, 2, 'NONE', 2, NULL, %s, %s, 'list test', ARRAY[1])",
+                     ('Holder of a card of %d' % agency, agency, value, 'PHY-' + value))
+        _owner_query("INSERT INTO TokenSignature (token_id, algorithm_id, signature_bytes, signing_public_key_hex) "
+                     "SELECT token_id, 1, %s, %s FROM IdentityToken WHERE token_value = %s", (psycopg2.Binary(signature), key_hex, value))
+        return {'token_value': value, 'signature_hex': signature.hex()}
+
+    @contextmanager
+    def _scoped(self, how, scope):
+        """A client whose statements run under `scope`: put there by its session, or already on every connection the
+        application is handed, or on the one that reads the list. None leaves a connection as it comes, and ''
+        is what a reset leaves behind."""
+        self._bind(scope if how == 'a session' else None)
+        if how == 'a session' or scope is None:
+            yield
+            return
+        real = flask_app._run_query
+
+        def on_a_used_connection(conn, sql, params, fetch):
+            if how == 'the connection' or 'RevocationList' in sql:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT set_config('polaris.operator_agency_id', %s, false)", (str(scope),))
+            return real(conn, sql, params, fetch)
+        with patch.object(flask_app, '_run_query', on_a_used_connection):
+            yield
+
+    def _asks(self, agency):
+        """(what is asked, the request, where the answer has the feed), each with the client that asks it."""
+        with self.client.session_transaction() as sess:
+            operator = {'X-CSRFToken': sess['csrf_token']}
+        stranger = flask_app.app.test_client()
+        document = lambda: {'digest_hex': os.urandom(32).hex(), 'anchor_timestamp': True}    # its timestamp is new to the log
+        feed, bundle = '/api/v1/revocation-feed/%d' % agency, '/api/v1/federation-status-bundle/%d' % agency
+        for who, client in (('a stranger', stranger), ('an operator', self.client)):
+            yield who, 'feed', lambda client=client: client.get(feed), lambda said: said
+            yield who, 'bundle', lambda client=client: client.get(bundle), lambda said: said['members'][0]['revocation_feed']
+            yield who, 'holder', lambda client=client: client.post(
+                '/api/v1/sign/%d/holder' % agency, json=dict(self.cards[agency], **document())), lambda said: said['ltv']['revocation_feed']
+        yield 'an operator', 'operator', lambda: self.client.post(
+            '/api/v1/sign/%d' % agency, json=document(), headers=operator), lambda said: said['ltv']['revocation_feed']
+
+    @staticmethod
+    def _status(role, who, asked, how, whole):
+        """What is answered. Under another authority's scope two answers come before the list is read: an operator
+        bound elsewhere may not sign for this authority, and polaris_app does not see the holder's credential."""
+        if whole or (how == 'a session' and who == 'a stranger'):
+            return 200
+        if how == 'a session' and asked == 'operator':
+            return 403
+        if role == 'polaris_app' and asked == 'holder' and how != "the list's own connection":
+            return 400
+        return 503
+
+    def test_a_list_is_signed_whole_or_not_at_all(self):
+        logged = lambda: _sql("SELECT count(*) AS n FROM TimestampLog", fetch='one')['n']
+        real, signed = pqc_signing.signature_over_message, []
+
+        def signing(message, *args, **kwargs):
+            signed.append(message)
+            return real(message, *args, **kwargs)
+        revoked = {agency: sorted(hashlib.sha3_256(r['token_value'].encode()).hexdigest() for r in _sql(
+            "SELECT it.token_value FROM RevocationList JOIN IdentityToken it USING (token_id) WHERE it.issuing_agency_id = %s",
+            (agency,))) for agency in (1, 3)}
+        self.assertEqual([len(revoked[agency]) for agency in (1, 3)], [1, 0], 'one list has a leaf and one is empty')
+
+        def lists(role):
+            refusals, met = set(), set()
+            for agency in (1, 3):
+                for scope, whole in ((None, True), ('', True), (agency, True), (5, False)):
+                    for how in self.HOW[scope == '':]:
+                        with self._scoped(how, scope):
+                            for who, asked, ask, feed_of in self._asks(agency):
+                                with self.subTest(authority=agency, scope=scope, how=how, who=who, asked=asked):
+                                    flask_app.security.rate_limiter.reset()
+                                    before = logged()
+                                    del signed[:]
+                                    r = ask()
+                                    status = self._status(role, who, asked, how, whole)
+                                    self.assertEqual(r.status_code, status, r.get_data(as_text=True)[:200])
+                                    met.add((asked, status))
+                                    if status == 200:
+                                        self.assertEqual(feed_of(r.get_json())['revoked_leaves'], revoked[agency])
+                                        self.assertEqual(logged() - before, asked in ('holder', 'operator'))
+                                        continue
+                                    self.assertEqual((signed, logged() - before), ([], 0), 'nothing is signed or logged')
+                                    if status == 503:
+                                        self.assertIn('no-store', r.headers['Cache-Control'])
+                                        self.assertEqual('Set-Cookie' in r.headers, who == 'an operator' and
+                                                         'Set-Cookie' in self.client.get('/api/v1/trust-list/1').headers)
+                                        refusals.add(r.get_data(as_text=True))
+            self.assertEqual(met, {(asked, status) for asked in ('feed', 'bundle', 'holder', 'operator') for status in (200, 503)}
+                             | {('operator', 403)} | ({('holder', 400)} if role == 'polaris_app' else set()))
+            self.assertEqual([json.loads(said) for said in refusals], [
+                {'error': 'unavailable', 'error_description': 'the revocation status cannot be signed right now'}],
+                'one answer for everybody')
+        with patch.object(pqc_signing, 'signature_over_message', signing):
+            self._as_each_role(lists, pools=(0, 1))
+
+    def test_a_scope_that_is_no_authoritys_number_signs_nothing(self):
+        def signing(*_args, **_kwargs):
+            self.fail('something was signed')
+
+        def asks(_role):
+            for scope in self.ODD:
+                for how in self.HOW[1:]:
+                    with self._scoped(how, scope), patch.object(pqc_signing, 'signature_over_message', signing):
+                        for who, asked, ask, _feed_of in self._asks(1):
+                            if asked == 'holder' and how == 'the connection':
+                                continue        # the credential is read before the list
+                            with self.subTest(scope=scope, how=how, who=who, asked=asked):
+                                flask_app.security.rate_limiter.reset()
+                                r = ask()
+                                self.assertEqual((r.status_code, r.get_json()['error']), (503, 'unavailable'))
+        self._as_each_role(asks)
+
+    def test_a_stranger_on_a_connection_that_starts_with_a_scope(self):
+        """Every new connection to the database starts with authority 5's scope, and a reset returns to it."""
+        def asks(_role):
+            stranger = flask_app.app.test_client()
+            for scope, status in (('5', 503), ('1', 200)):
+                with patch.dict(flask_app.DB_CONFIG, options='-c polaris.operator_agency_id=' + scope):
+                    flask_app._DB_POOLS.clear()
+                    self.assertEqual(flask_app.query("SELECT current_setting('polaris.operator_agency_id') AS s", fetch='one')['s'], scope)
+                    for _twice in range(2):
+                        for path in ('/api/v1/revocation-feed/1', '/api/v1/federation-status-bundle/1'):
+                            r = stranger.get(path)
+                            self.assertEqual((r.status_code, 'signature_hex' in r.get_json()), (status, status == 200), (scope, path))
+        self._as_each_role(asks, pools=(0, 1))
+
+
 class PopulationMigrationTests(PolarisTestCase):
     """P7.6: the mass algorithm migration, at suite scale. The measured run at population
     scale is scripts/polaris-quantum-event-drill.py; what belongs here is the behaviour that

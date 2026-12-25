@@ -271,9 +271,9 @@ services:
   # pgbouncer — Arc B Phase 2 connection pooler (v8.83; self-built v9.110)
   #
   # Multiplexes thousands of short-lived app connections onto a handful
-  # of long-lived Postgres backends. Transaction-pooling mode (one
-  # backend per transaction); compatible with Polaris's per-request
-  # connection pattern.
+  # of long-lived Postgres backends. Session-pooling mode (one backend per
+  # client connection): the operator's scope is a session setting, and
+  # transaction mode would hand it to the next client.
   #
   # v9.110: built from polaris_web/Dockerfile.pgbouncer (alpine + the distro
   # pgbouncer package) instead of bitnami/pgbouncer:1.22, which Bitnami removed

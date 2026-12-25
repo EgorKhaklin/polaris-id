@@ -814,7 +814,8 @@ issued that are now revoked, plus a commitment over them. Signed with the agency
 key over `SHA3-256(canonical)`, short-lived (`POLARIS_REVOCATION_FEED_TTL`, default one
 day). It is a CRL of revoked leaves, **not the active population**: a leaf is computed
 from the credential's `token_value`, which the feed does not carry. `404` if the agency
-does not exist or is not federated.
+does not exist or is not federated; `503`, `no-store` and with nothing signed, if the
+authority's whole list was not read.
 
 ```jsonc
 { "format": "polaris-revocation-feed/1",
@@ -839,7 +840,7 @@ and every authority it federates with, so a relying party fetches it once and ch
 member's credential offline instead of fetching each authority's feed separately. Signed
 with the publisher's own key over `SHA3-256(canonical)`, short-lived
 (`POLARIS_STATUS_BUNDLE_TTL`, default one hour). `404` if the agency does not exist or is
-not federated.
+not federated; `503` as for the feed.
 
 ```jsonc
 { "format": "polaris-federation-status-bundle/1",
@@ -969,7 +970,8 @@ the SHA3-256 of the document, never the document. Returns a `polaris-signed-docu
 long-term-validation evidence attached (`ltv`: a timestamp over the statement and signature by
 this signer, or by the other federated agency `timestamp_agency_id` names (v9.334: a signer's
 own timestamp is convenience evidence; long-term validity needs a trusted authority distinct
-from the signer), the signer's manifest, epoch checkpoint and revocation feed at the instant). Verified offline with
+from the signer), the signer's manifest, epoch checkpoint and revocation feed at the instant). `503` as for the
+feed: without it no document is signed. Verified offline with
 `verify_signed_document`. Specified in [document-signing.md](../design/document-signing.md);
 wire spec section 3.12.
 
@@ -979,7 +981,7 @@ wire spec section 3.12.
 behalf of a holder: body `{token_value, signature_hex}` (the presented credential, as for a
 status assertion) plus the digest fields above. The credential must have been issued by this
 authority and be ACTIVE (`403` otherwise); a wrong or unknown credential gets the uniform
-`400 not_verifiable`. The container records the holder as `on_behalf_of.credential_hash`
+`400 not_verifiable`. `503` as for the feed. The container records the holder as `on_behalf_of.credential_hash`
 (SHA3-256 of the token value) and never the token. The wallet's `sign` command drives this
 route with the document hashed locally.
 

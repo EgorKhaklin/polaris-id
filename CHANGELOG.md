@@ -140,6 +140,7 @@ This release contains security fixes. Whoever runs 1.0.0 upgrades and then follo
 - polaris-oid4vp: a Token Status List that states neither `ttl` nor `exp`, judged with no caller bound, is not `fresh`, so `require_status` refuses it as `status_required` and names it unbounded; a list signed long ago and served again by the status host, its cache or the network was accepted as fresh. `serve` and `verdict` take `--status-max-age SECONDS`, the bound `make_resolver` passes as `max_age_seconds`, and under `require_status` a resolver's answer that does not state `fresh` true is refused.
 - The verification form checks a duress code before it judges the form: a verification refused for the trust, the credential's state or date, or the use records the signal too, and is answered as it is for any other code.
 - `POST /api/duress/record` is for the admin role; an operator's signal goes through the verification form.
+- A revocation feed is signed only when the authority's whole list was read; otherwise the feed, the status bundle and the signed document answer 503.
 
 ### Fixed
 
@@ -247,6 +248,7 @@ This release contains security fixes. Whoever runs 1.0.0 upgrades and then follo
 - docs/reference/WIRE-SPEC.md (3.13) and docs/reference/API.md give the formula of the ID token's `sub`: `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`, stable for one credential at one relying party and a different value at another.
 - docs/operator/OPERATIONS.md's trigger check reads `pg_trigger` and shows whether each trigger is on; docs/operator/SECRETS.md reads Caddy's logs from the container's output; docs/reference/API.md says which routes need a session and which are versioned; docs/reference/PQC-POSTURE.md names NIST IR 8547 as final; docs/reference/NIST-800-63-MAPPING.md reads the IAL3 session against SP 800-63A-4.
 - The accessibility drill (`scripts/polaris-accessibility-drill.sh`) audits the signed-out pages before signing in and the console's pages after, each in the dark and the light theme, counts a page only when it answers 200 at its own address, and fails when a GET route is neither audited nor named as not audited.
+- `polaris_sql/README.md`, OPERATIONS.md and the production compose file name session mode as the pooler's only mode.
 
 ### Added
 

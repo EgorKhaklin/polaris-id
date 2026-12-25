@@ -205,7 +205,7 @@ Polaris is pre-pilot software on notional data and is not
 production-ready. For a hardened deployment:
 
 1. Keep the grants in `09_grants.sql`: the application role cannot write the tables only a procedure or the owner may write, and a trigger limits its UPDATE of `IdentityToken` to status. The file also stops at an object in the schema that belongs to another role than the tables' owner (a superuser's views and plain routines apart), and at a trigger whose function is not that owner's in `public`; keep your own objects in a schema of their own.
-2. Use PgBouncer in transaction mode.
+2. Use PgBouncer in session mode only: the operator's scope is a session setting, and in another mode the next client inherits it.
 3. Event tables are range-partitioned monthly; keep `uc_ensure_event_partitions` scheduled ahead of the calendar.
 4. Give the schema's tables, partitions, routines and trigger functions one owner, the role that loads and migrates it, and never the application's role (`console_read` alone belongs to `polaris_console_reader`). The rules compare the current role with the owner of the table or partition they fire on, only a trigger function's owner attaches it to a new partition, and a role that owns nothing here drops nothing.
 5. Keep every FK at the default RESTRICT; do not switch to CASCADE without a written rationale.
