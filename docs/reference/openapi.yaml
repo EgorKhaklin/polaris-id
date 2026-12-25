@@ -362,6 +362,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RevocationFeed" }
         "404": { description: The agency does not exist or is not federated. }
+        "503":
+          description: "`unavailable`, with nothing signed: the authority's whole list of revoked credentials was not read."
   /api/v1/federation-status-bundle/{agency_id}:
     get:
       tags: [Federation artifacts]
@@ -380,6 +382,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/FederationStatusBundle" }
         "404": { description: The agency does not exist or is not federated. }
+        "503":
+          description: "`unavailable`, with nothing signed: the authority's whole list of revoked credentials was not read."
   /api/v1/auth/authorize:
     post:
       tags: [Auth broker]
@@ -467,6 +471,8 @@ paths:
           description: Not authenticated as an operator.
         "403":
           description: The operator is bound to another authority.
+        "503":
+          description: "`unavailable`, with nothing signed: the authority's whole list of revoked credentials was not read."
   /api/v1/sign/{agency_id}/holder:
     post:
       tags: [Inter-authority]
@@ -495,6 +501,8 @@ paths:
           description: "The presented credential is not verifiable, `invalid_request`, or `unsupported_format_version`."
         "403":
           description: The credential was not issued by this authority, or is not ACTIVE.
+        "503":
+          description: "`unavailable`, with nothing signed: the authority's whole list of revoked credentials was not read."
   /api/v1/exchange/{target_agency_id}:
     post:
       tags: [Inter-authority]
