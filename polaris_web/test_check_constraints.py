@@ -4832,13 +4832,16 @@ class TestRetentionEngine(_CheckBase):
         admin = self.cur.fetchone()
         if admin is None:
             self.skipTest("no admin user to authorize the purge")
-        with self.assertRaises(pg_errors.CheckViolation):
+        # Every cutoff is older than the five years the sample data keeps, so no class's own window
+        # refuses this call in place of the rule under test.
+        with self.assertRaises(pg_errors.CheckViolation) as c:
             self.cur.execute(
                 "CALL uc_archive_purge(%s::timestamptz, %s, %s, %s, NULL, %s::timestamptz[], NULL)",
-                ("2024-01-01T00:00:00+00", "file:///tmp/pyscalar.tar.gz", "f" * 64,
+                ("2020-01-01T00:00:00+00", "file:///tmp/pyscalar.tar.gz", "f" * 64,
                  admin["user_id"],
-                 ["2021-01-01T00:00:00+00", "2024-01-01T00:00:00+00",
-                  "2021-01-01T00:00:00+00", "2024-01-01T00:00:00+00"]))
+                 ["2019-01-01T00:00:00+00", "2020-01-01T00:00:00+00",
+                  "2019-01-01T00:00:00+00", "2020-01-01T00:00:00+00"]))
+        self.assertIn("is newer than the cutoff for TOKEN_LIFECYCLE", str(c.exception))
 
     def test_policy_mode_refuses_a_malformed_cutoff_array(self):
         self.cur.execute("SELECT user_id FROM AppUser WHERE role = 'admin' LIMIT 1")
