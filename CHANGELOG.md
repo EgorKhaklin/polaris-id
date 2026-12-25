@@ -132,6 +132,8 @@ This release contains security fixes. Whoever runs 1.0.0 upgrades and then follo
 
 ### Fixed
 
+- On a selective or full verification the duress code is checked whichever authority issued the credential.
+- `/duress` and `GET /api/duress/events` list, for an account bound to an authority, the signals on its credentials and on its own verifications; the holder is named only where the account can read the credential.
 - The laptop stack's database no longer archives its log to a program its image does not have, which kept every segment on the disk.
 - `/api/health` records the time of its database probe in the latency histogram the database objective in docs/operator/SLOS.md reads.
 - The sample data's trust attestations, device bindings and zero-knowledge epoch end in 2035; they ended in January and February 2027. A sample database loaded earlier keeps its dates until it is loaded again.

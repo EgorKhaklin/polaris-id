@@ -163,7 +163,9 @@ the situation (see [Paging](#paging-wiring-the-receiver)).
 
 **Diagnosis (out of band, never in front of the subject).**
 1. Read the event on the operator duress dashboard (`/duress`): the `token_id`,
-   `context_id`, `requesting_agency_id`, and timestamp of the `DuressEvent`.
+   `context_id`, `requesting_agency_id`, and timestamp of the `DuressEvent`. An
+   account bound to an authority sees the signals of its own credentials and its
+   own forms; an unbound account sees all.
 2. Correlate with the verification context (which agency/where) to understand the
    situation the holder is signalling about. The append-only audit-of-record (C1)
    holds the surrounding events. A signal can stand without a verification: the

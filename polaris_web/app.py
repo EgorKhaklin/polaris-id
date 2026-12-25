@@ -2375,6 +2375,28 @@ def _zk_verify_and_consume(epoch_id, context_id, nonce, proof_bundle):
 # duress path is invoked silently by verifications_new on a code match).
 # ---------------------------------------------------------------------------
 
+#: The signals /duress and /api/duress/events list. DuressEvent has no row policy, so this WHERE is what
+#: keeps an account bound to an authority to the signals on credentials it can read and those typed at
+#: its own authority; it stands before the LIMIT. The holder is named where the credential can be read.
+#: An unbound account reads every credential, so it is shown every signal.
+_DURESS_SIGNALS = """
+    SELECT d.event_id, d.token_id, d.context_id, d.requesting_agency_id,
+           d.event_timestamp, d.oob_channel, d.oob_notified_at,
+           i.legal_name AS holder_name,
+           a.name AS verifying_agency_name,
+           vc.context_type
+      FROM DuressEvent d
+      LEFT JOIN IdentityToken t ON t.token_id = d.token_id
+      LEFT JOIN Individual i ON i.individual_id = t.individual_id
+      JOIN Agency a ON a.agency_id = d.requesting_agency_id
+      JOIN VerificationContext vc ON vc.context_id = d.context_id
+     WHERE t.token_id IS NOT NULL
+        OR d.requesting_agency_id = NULLIF(current_setting('polaris.operator_agency_id', true), '')::INTEGER
+     ORDER BY d.event_timestamp DESC
+     LIMIT 200
+"""
+
+
 @app.route('/duress')
 @security.login_required
 @security.require_role('admin', 'auditor')
@@ -2388,20 +2410,7 @@ def duress_dashboard():
     Renders the same data `/api/duress/events` serves, plus the
     enrolled-token counter so admins can see how many tokens have
     duress codes configured."""
-    rows = query("""
-        SELECT d.event_id, d.token_id, d.context_id, d.requesting_agency_id,
-               d.event_timestamp, d.oob_channel, d.oob_notified_at,
-               i.legal_name AS holder_name,
-               a.name AS verifying_agency_name,
-               vc.context_type
-          FROM DuressEvent d
-          JOIN IdentityToken t ON d.token_id = t.token_id
-          JOIN Individual i ON t.individual_id = i.individual_id
-          JOIN Agency a ON d.requesting_agency_id = a.agency_id
-          JOIN VerificationContext vc ON d.context_id = vc.context_id
-         ORDER BY d.event_timestamp DESC
-         LIMIT 200
-    """)
+    rows = query(_DURESS_SIGNALS)
     # v9.20 audit-access logging: who looked at the duress dashboard?
     security.record_audit_access(
         get_db, 'DuressEvent',
@@ -2434,20 +2443,7 @@ def api_duress_events():
     operator-visible verifications list does NOT join to DuressEvent —
     this is the dedicated path for incident responders. R6 audit
     refinement: anti-revealing posture."""
-    rows = query("""
-        SELECT d.event_id, d.token_id, d.context_id, d.requesting_agency_id,
-               d.event_timestamp, d.oob_channel, d.oob_notified_at,
-               i.legal_name AS holder_name,
-               a.name AS verifying_agency_name,
-               vc.context_type
-          FROM DuressEvent d
-          JOIN IdentityToken t ON d.token_id = t.token_id
-          JOIN Individual i ON t.individual_id = i.individual_id
-          JOIN Agency a ON d.requesting_agency_id = a.agency_id
-          JOIN VerificationContext vc ON d.context_id = vc.context_id
-         ORDER BY d.event_timestamp DESC
-         LIMIT 200
-    """)
+    rows = query(_DURESS_SIGNALS)
     # The same read as /duress, so the same AuditAccessLog row.
     security.record_audit_access(
         get_db, 'DuressEvent',
@@ -2726,6 +2722,25 @@ def _record_duress_async(token_id, context_id, requesting_agency_id):
         conn.close()
 
 
+def _enrolled_duress_hash(token_id):
+    """The hash of the duress code on a credential, or None. The code is the holder's, not the
+    operator's, so of the reads of an operator's form this one carries no operator scope: it is made
+    whichever authority issued the credential, and its one caller answers nothing of it
+    (check_per_authority_isolation). A pooled connection is reset when it is handed out, so the
+    scope neither reaches this read nor is missing from the next one."""
+    if DB_POOL_SIZE:
+        conn = _pool_for(DB_CONFIG, False).getconn()
+    else:
+        conn = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
+    try:
+        _apply_web_statement_timeout(conn)
+        row = _run_query(conn, "SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s",
+                         (token_id,), 'one')
+    finally:
+        conn.close()
+    return row['duress_code_hash'] if row else None
+
+
 def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_input):
     """R11-5 / M2-10: compulsion-resistance check (PDF §9.5).
 
@@ -2751,10 +2766,7 @@ def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_
     """
     if not duress_input:
         return
-    row = query(
-        "SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s",
-        (token_id,), fetch='one'
-    )
+    duress_code_hash = _enrolled_duress_hash(token_id)
     # 2026-09-17, measured in lab/duress: this used to `return` here when the token had no
     # enrolled hash, BEFORE check_password_hash. The design record says the comparison cost
     # is "paid on the negative path as well as the positive one", and that was true of
@@ -2776,11 +2788,10 @@ def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_
     # So the work is paid whether or not a hash is enrolled. _DURESS_TIMING_BALLAST is a
     # real scrypt hash at the same parameters as the enrolled ones; comparing against it
     # costs what comparing against a real one costs, and its result is discarded.
-    enrolled = row['duress_code_hash'] if row else None
     # Constant-time hash comparison. This is the same primitive used
     # for AppUser password validation in security.py (lines 392, 427, 449).
-    matched = check_password_hash(enrolled or _DURESS_TIMING_BALLAST, duress_input)
-    if not enrolled or not matched:
+    matched = check_password_hash(duress_code_hash or _DURESS_TIMING_BALLAST, duress_input)
+    if not duress_code_hash or not matched:
         return
     # MATCH: record the silent alert OFF the request thread by default. The
     # recording opens a second connection and commits (a WAL fsync): a
