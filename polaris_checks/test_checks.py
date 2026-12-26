@@ -9706,7 +9706,19 @@ def test_zero_downtime_deploy_check_discriminates(tmp_path):
              "reverse_proxy {$POLARIS_UPSTREAMS:app:8000} {\n  lb_try_duration 15s\n  health_uri /api/health/ready\n}\n")
     COMPOSE = ("services:\n  app:\n    container_name: polaris-app\n    healthcheck:\n      test: x\n    stop_grace_period: 35s\n"
                "  pgbouncer:\n    image: y\n  caddy:\n    environment:\n      POLARIS_UPSTREAMS: \"${POLARIS_UPSTREAMS:-app:8000}\"\n")
-    DEPLOY = ("read -r -a COMPOSE_EXTRA <<< \"${POLARIS_COMPOSE_EXTRA:-}\"\ncompose up -d --no-deps postgres pgbouncer redis caddy\n"
+    POOLER_PINS = ("compose up -d --remove-orphans --no-deps postgres pgbouncer redis caddy\npooler_reaches_the_database\n",
+                   "SELECT NOT pg_is_in_recovery()", 'if [[ "${said}" == t ]]; then return 0; fi',
+                   "    if through_the_pooler 10; then return 0; fi\n",
+                   "    compose restart pgbouncer > /dev/null || true\n    if through_the_pooler 60; then\n",
+                   "        done\n        pooler_reaches_the_database\n    fi\n",
+                   'pgbouncer postgres" >&2\n    exit 1\n}\n')
+    DEPLOY = ("read -r -a COMPOSE_EXTRA <<< \"${POLARIS_COMPOSE_EXTRA:-}\"\n"
+              "through_the_pooler() {\n    said=$(psql -c \"SELECT NOT pg_is_in_recovery()\")\n"
+              "    if [[ \"${said}\" == t ]]; then return 0; fi\n}\n"
+              "pooler_reaches_the_database() {\n    if through_the_pooler 10; then return 0; fi\n"
+              "    compose restart pgbouncer > /dev/null || true\n    if through_the_pooler 60; then\n        return 0\n    fi\n    echo \"logs pgbouncer postgres\" >&2\n    exit 1\n}\n"
+              "compose up -d --remove-orphans --no-deps postgres pgbouncer redis caddy\npooler_reaches_the_database\n"
+              "    if archive_mode_is_off; then\n        for i in 1 2; do\n            sleep 1\n        done\n        pooler_reaches_the_database\n    fi\n"
               "compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --address unix//config/admin.sock\n"
               "polaris-migrate.sh --up --target=docker-stack\nwait_healthy() { :; }\n"
               "mapfile -t APP_SERVICES < <(compose config --services | grep -E '^app(-green)?$' | sort -r)\n")
@@ -9715,7 +9727,12 @@ def test_zero_downtime_deploy_check_discriminates(tmp_path):
     WINDOW = ("traffic_start \"$WORK/reload.json\" --retry\ncaddy reload\nreloads=$((reloads + 1))\n"
               "verdict=$(python3 \"$TRAFFIC\" --judge-reload \"$WORK/reload.json\" \"$reloads\") \\\n"
               "    || fail \"configuration reload under traffic: ${verdict}\"\n"
-              "compose up -d --no-deps --force-recreate caddy\nEDGE_CEILING=30\ncompose restart -t 10 postgres\nDB_CEILING=60\n")
+              "compose up -d --no-deps --force-recreate caddy\nEDGE_CEILING=30\ncompose restart -t 10 postgres\nDB_CEILING=60\n"
+              "compose rm -sf postgres\n[[ \"$(pooler)\" == \"$pool_before\" ]] || fail \"touched\"\n"
+              "[[ \"$pg_now\" != \"$pg_address\" && \"$(address \"$taken\")\" == \"$pg_address\" ]] || fail \"the same address\"\n"
+              "[[ \"$(pooler)\" != \"$pool_before\" ]] || fail \"shows nothing\"\n")
+    WINDOW_ADDRESS = ("compose rm -sf postgres", '[[ "$(pooler)" == "$pool_before" ]] || fail', '[[ "$(pooler)" != "$pool_before" ]] || fail',
+                      '[[ "$pg_now" != "$pg_address" && "$(address "$taken")" == "$pg_address" ]] || fail')
     TRAFFIC_PINS = ('RETRIED = ("closed_no_response", "closed_before_request")', "SERVED_FLOOR = 40",
                     '        phase = "body"\n', 'if stats["retry"] is not True:',
                     'if not (isinstance(stats["served"], int) and stats["served"] >= SERVED_FLOOR):',
@@ -9742,6 +9759,7 @@ def test_zero_downtime_deploy_check_discriminates(tmp_path):
         "scripts/polaris-deploy.sh": DEPLOY,
         "scripts/polaris-rotate-secret.sh": "recreate_apps() { compose config --services | grep -E '^app(-green)?$'; }\n",
         "scripts/polaris-rolling-drill.sh": ("bash scripts/polaris-deploy.sh prod --no-pull\nassert s[\"drops\"] == 0\n"
+                                             "[ \"$(pooler)\" = \"$POOL0\" ] || fail \"touched\"\n"
                                              "compose stop -t 1 app app-green\nassert s[\"drops\"] > 0\n"),
         "scripts/polaris-window-drill.sh": WINDOW,
         "scripts/polaris-window-traffic.py": TRAFFIC,
@@ -9786,6 +9804,21 @@ def test_zero_downtime_deploy_check_discriminates(tmp_path):
     # A deploy that never reloads the edge silently ignores a Caddyfile change.
     write({"scripts/polaris-deploy.sh": DEPLOY.replace("compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --address unix//config/admin.sock\n", "")})
     assert checks.check_zero_downtime_deploy(tmp_path)[0].level == "FAIL", "must FAIL when the deploy does not reload the edge"
+    # A deploy that goes on with a pooler that asks the database's old address, or touches one that reaches it: each
+    # pinned line, removed, is a FAIL, and so is each line of the two drills that hold it.
+    for pin in POOLER_PINS:
+        assert DEPLOY.count(pin) == 1
+        write({"scripts/polaris-deploy.sh": DEPLOY.replace(pin, "compose up -d --no-deps postgres pgbouncer redis caddy\n" if "caddy" in pin else "")})
+        out = checks.check_zero_downtime_deploy(tmp_path)[0]
+        assert out.level == "FAIL" and repr(pin) in out.message, "must FAIL when the deploy drops %r" % pin
+    for pin in WINDOW_ADDRESS:
+        assert WINDOW.count(pin) == 1
+        write({"scripts/polaris-window-drill.sh": WINDOW.replace(pin, "")})
+        out = checks.check_zero_downtime_deploy(tmp_path)[0]
+        assert out.level == "FAIL" and repr(pin) in out.message, "must FAIL when the drill drops %r" % pin
+    write({"scripts/polaris-rolling-drill.sh": good["scripts/polaris-rolling-drill.sh"].replace('[ "$(pooler)" = "$POOL0" ] || fail "touched"\n', "")})
+    out = checks.check_zero_downtime_deploy(tmp_path)[0]
+    assert out.level == "FAIL" and "does not touch the pooler" in out.message, "must FAIL when no drill holds the pooler untouched"
     # A window drill that measures nothing.
     write({"scripts/polaris-window-drill.sh": "echo windows are fine\n"})
     assert checks.check_zero_downtime_deploy(tmp_path)[0].level == "FAIL", "must FAIL when the windows are not measured"

@@ -28,6 +28,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 ### Fixed
 
 - [DR.md, section 4.3](docs/operator/DR.md#43-database-corruption-full-cluster), the restore of the whole database, stops the database before the forensic snapshot is taken, checks that the snapshot can be read before the volume is emptied, and keeps the superuser's password in its file.
+- `polaris-deploy.sh` goes on after its infrastructure step only when a query reaches the database through the pooler. When none does, as when the database's container was made anew at another address, it starts the pooler again; a pooler that reaches the database is not touched.
 
 ## v1.1.0 — 2026-12-26 (security fixes, two authorities that check one another's IDs, and a card without a phone)
 

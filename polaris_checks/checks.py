@@ -11047,6 +11047,19 @@ def check_zero_downtime_deploy(root: pathlib.Path) -> list[Finding]:
             or "sort -r" not in dep:
         return _fail("zero_downtime", "polaris-deploy.sh must honour POLARIS_COMPOSE_EXTRA, bring infrastructure up "
                      "first, migrate (expand), THEN roll app-green before app with health waits")
+    # A database container made anew can get another address, and the pooler keeps the old one: the deploy goes
+    # on only when a query reaches the writable database through the pooler, starts the pooler again only when
+    # none does, stops when still none does, and asks again where the script itself restarts PostgreSQL.
+    for needle in ("compose up -d --remove-orphans --no-deps postgres pgbouncer redis caddy\npooler_reaches_the_database\n",
+                   "SELECT NOT pg_is_in_recovery()", 'if [[ "${said}" == t ]]; then return 0; fi',
+                   "    if through_the_pooler 10; then return 0; fi\n", "    compose restart pgbouncer > /dev/null || true\n    if through_the_pooler 60; then\n",
+                   "        done\n        pooler_reaches_the_database\n    fi\n",
+                   'pgbouncer postgres" >&2\n    exit 1\n}\n'):
+        if needle not in dep:
+            return _fail("zero_downtime", f"polaris-deploy.sh must contain {needle!r}: the deploy goes on when a query reaches "
+                         "the writable database through the pooler, starts the pooler again only when none does, and else stops")
+    if '[ "$(pooler)" = "$POOL0" ] || fail' not in drill:
+        return _fail("zero_downtime", "polaris-rolling-drill.sh must hold that a deploy which leaves the database alone does not touch the pooler")
     if "recreate_apps" not in rot or "app(-green)?" not in rot:
         return _fail("zero_downtime", "polaris-rotate-secret.sh must recreate every app colour one at a time")
     for needle in ("drops\"] == 0", "drops\"] > 0", "compose stop", "polaris-deploy.sh prod"):
@@ -11078,6 +11091,11 @@ def check_zero_downtime_deploy(root: pathlib.Path) -> list[Finding]:
             return _fail("zero_downtime", f"polaris-window-drill.sh must contain {needle!r}: a configuration reload "
                          "under retrying traffic, judged by the traffic generator, and an edge recreation and a "
                          "database restart measured against ceilings")
+    for needle in ("compose rm -sf postgres", '[[ "$(pooler)" == "$pool_before" ]] || fail', '[[ "$(pooler)" != "$pool_before" ]] || fail',
+                   '[[ "$pg_now" != "$pg_address" && "$(address "$taken")" == "$pg_address" ]] || fail'):
+        if needle not in wdrill:
+            return _fail("zero_downtime", f"polaris-window-drill.sh must contain {needle!r}: a deploy that makes the database "
+                         "anew goes through at the address it had, with the pooler untouched, and at another one")
     # 2026-11-14: the reload is judged, not budgeted. A close before an answer is what a reload does
     # to a connection the old server accepted and had not answered, at most once per connection; the
     # generator retries it once, and the judge refuses any other class, any request still failed
@@ -11103,7 +11121,8 @@ def check_zero_downtime_deploy(root: pathlib.Path) -> list[Finding]:
     return _ok("zero_downtime", "blue-green profile behind a retrying edge with fast liveness, deploy migrates then rolls "
                "green/blue with health waits (rollback both), rotation rolls too, CI drills zero drops under "
                "traffic with a negative control, edge configuration changes are live reloads judged under "
-               "retrying traffic, and the edge and database recreation windows are measured against ceilings")
+               "retrying traffic, the edge and database recreation windows are measured against ceilings, and a "
+               "deploy goes on only when a query reaches the database through the pooler")
 
 
 def check_verification_load_certified(root: pathlib.Path) -> list[Finding]:

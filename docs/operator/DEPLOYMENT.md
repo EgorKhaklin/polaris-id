@@ -86,7 +86,12 @@ plus whatever overlays `POLARIS_COMPOSE_EXTRA` names. In order:
    (app, edge, pooler, database, etcd) built by
    [`scripts/polaris-image-build.sh`](../../scripts/polaris-image-build.sh) `--stack prod`.
 5. Infrastructure up (`postgres`, `pgbouncer`, `redis`, `caddy`) without
-   touching the app containers, so the running app keeps serving.
+   touching the app containers, so the running app keeps serving. A database
+   container that is made anew can get another address, so a query has to reach
+   the database through the pooler before the deploy goes on. When none does
+   within 10 seconds, the pooler is started again; when still none does, the
+   deploy stops here and says so. A pooler that reaches the database is not
+   touched.
 6. Migrations applied and database objects synced against the running server
    (`polaris-migrate.sh --up` and `--sync-objects`, both piped over stdin into
    the postgres container). WAL archiving is on by default

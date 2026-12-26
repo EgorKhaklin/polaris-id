@@ -341,8 +341,40 @@ for vol in caddy_data caddy_config; do
     fi
 done
 
+# The pooler finds the database (on the HA profile, its router) by name and keeps the address it got for as
+# long as Docker's name server gave it. A database container that is made anew can get another address, and
+# another container the old one; the pooler then asks the wrong one. So the deploy goes on only when a query
+# reaches the database through the pooler. When none does, the pooler is started again and looks the name up
+# anew; when one does, the pooler is not touched, and a deploy that leaves the database alone drops no request.
+through_the_pooler() {  # through_the_pooler SECONDS: whether a query reaches the writable database within them
+    local end=$((SECONDS + $1)) said
+    while :; do
+        # The password is the one the pooler itself was started with, and goes in on standard input: on no command line.
+        said=$(compose exec -T pgbouncer cat /run/secrets/polaris_db_password 2>/dev/null \
+               | compose exec -T postgres sh -c 'IFS= read -r PGPASSWORD; export PGPASSWORD; exec timeout 5 psql -X -qAt \
+                     -d "host=pgbouncer port=6432 dbname=polaris user=polaris_app sslmode=require connect_timeout=3" \
+                     -c "SELECT NOT pg_is_in_recovery()"' 2>/dev/null) || said=""
+        if [[ "${said}" == t ]]; then return 0; fi
+        if (( SECONDS >= end )); then return 1; fi
+        sleep 1
+    done
+}
+pooler_reaches_the_database() {
+    if through_the_pooler 10; then return 0; fi
+    echo "  • no query reaches the database through the pooler: starting the pooler again, so it looks the address up anew…"
+    compose restart pgbouncer > /dev/null || true
+    if through_the_pooler 60; then
+        echo "  ✓ a query reaches the database through the pooler"
+        return 0
+    fi
+    echo "  ✗ no query reaches the database through the pooler, which was started again. The app was not rolled. Investigate logs:" >&2
+    echo "    docker compose -f polaris_web/docker-compose.prod.yml logs --tail=100 pgbouncer postgres" >&2
+    exit 1
+}
+
 echo "  [5/7] Bringing infrastructure up (postgres, pgbouncer, redis, caddy)…"
 compose up -d --remove-orphans --no-deps postgres pgbouncer redis caddy
+pooler_reaches_the_database
 
 # v9.240: a Caddyfile change is applied by a live reload through the edge's
 # admin unix socket, not by recreating the container (scripts/polaris-window-drill.sh
@@ -414,6 +446,7 @@ if [[ "${POLARIS_PGBACKREST_ENABLED:-1}" == "1" ]]; then
             compose exec -T postgres pg_isready -h 127.0.0.1 -U postgres -d polaris > /dev/null 2>&1 && break
             sleep 2
         done
+        pooler_reaches_the_database
     fi
     # As the postgres user: the server archives WAL as postgres, so a repo
     # created by root here would refuse every later archive-push.
