@@ -12,7 +12,7 @@ provenance to the index and an SPDX SBOM to each architecture's image, at the re
 chart, its images pinned to those signed digests, is pushed to
 `oci://ghcr.io/egorkhaklin/charts/polaris` and signed the same way.
 
-**Status:** v1.0.0 is published (2026-10-11): the five images and the chart, public, signed, with
+**Status:** v1.1.0 is published (2026-12-26): the five images and the chart, public, signed, with
 their provenance and SBOMs at the registry. The [deployment guide](DEPLOYMENT.md) builds the
 images from source.
 
@@ -31,7 +31,7 @@ attestation as a signature: GHSA-8984-84r5-8mvx): the signatures are Sigstore bu
 stored as OCI 1.1 referrers, which cosign 2.6 reads only with `--new-bundle-format=true`.
 
 ```bash
-TAG=v1.0.0              # the release you are installing
+TAG=v1.1.0              # the release you are installing
 IMAGE=ghcr.io/egorkhaklin/polaris-app
 DIGEST=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
 
