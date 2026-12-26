@@ -5572,9 +5572,17 @@ def test_restore_reconciled_check_discriminates(tmp_path):
            "must FAIL when the reconciled state is not compared with the archive's end")
     broken(".github/workflows/ci.yml", "bash scripts/polaris-pitr-drill.sh --no-build --reconcile", "true",
            "must FAIL when CI does not run the reconciliation")
-    broken("docs/operator/DR.md", "# 5. Restore the archive's end beside it",
-           "$COMPOSE up -d app\n# 5. Restore the archive's end beside it",
-           "must FAIL when the runbook brings the app back before reconciling")
+    runbook = tmp_path / "docs/operator/DR.md"
+    shipped = runbook.read_text()
+    assert shipped.count("$COMPOSE up -d --wait app\n") == 1, "the fixture drifted: step 8 no longer waits for the app"
+    for up in ("$COMPOSE up -d --wait app\n", "$COMPOSE up -d app\n"):
+        runbook.write_text(shipped.replace("$COMPOSE up -d --wait app\n", up))
+        assert checks.check_restore_reconciled(tmp_path)[0].level == "OK", f"must PASS when step 8 says {up!r}"
+        for early in ("$COMPOSE up -d --wait app\n", "$COMPOSE up -d app\n"):
+            broken("docs/operator/DR.md", "# 5. Restore the archive's end beside it",
+                   early + "# 5. Restore the archive's end beside it",
+                   f"must FAIL when the runbook brings the app back before reconciling, with {early!r}")
+        broken("docs/operator/DR.md", up, "", "must FAIL when the runbook does not bring the app back")
 
 
 def test_infra_alerts_check_discriminates(tmp_path):

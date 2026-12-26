@@ -25,6 +25,10 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - `polaris-wallet` takes a relying party's client id, nonce, challenge or scope whatever its first character is, a hyphen included.
 - `polaris-rotate-secret.sh`, and the setup of a new database, give the server each password as its SCRAM-SHA-256 verifier, on standard input, and the script goes on only when the database confirms the change. Whoever has, with an earlier release, rotated a database password or set up a database with a standby's login (`polaris_replicator`) rotates that password once more ([SECRETS.md](docs/operator/SECRETS.md#4-rotation)).
 
+### Fixed
+
+- [DR.md, section 4.3](docs/operator/DR.md#43-database-corruption-full-cluster), the restore of the whole database, stops the database before the forensic snapshot is taken, checks that the snapshot can be read before the volume is emptied, and keeps the superuser's password in its file.
+
 ## v1.1.0 — 2026-12-26 (security fixes, two authorities that check one another's IDs, and a card without a phone)
 
 This release contains security fixes. Whoever runs 1.0.0 upgrades and then follows "Upgrading from 1.0.0" in [docs/operator/OPERATIONS.md](docs/operator/OPERATIONS.md#polaris-version-upgrade). Read the lines marked Breaking before you upgrade: each names something 1.0.0 accepted or answered and 1.1.0 does not. Once the upgraded stack is running, delete the old Redis volume (the same section says how) and, if you run the observability overlay, bring it up again so that its edge probe asks the new address.

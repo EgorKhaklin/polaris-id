@@ -1785,8 +1785,13 @@ sql() { $C exec -T "$1" psql -X -U postgres -d polaris -c "$2"; }
 
 ### Suspected schema tampering (DBA-level compromise)
 
-1. **Stop writes:** `docker compose -f
-   polaris_web/docker-compose.prod.yml stop app`.
+1. **Stop writes:** stop the application, on the blue-green profile both of
+   them, and the pooler:
+
+   ```bash
+   source scripts/polaris-env.sh
+   docker compose -f polaris_web/docker-compose.prod.yml -f polaris_web/docker-compose.bluegreen.yml stop app app-green pgbouncer
+   ```
 
 2. **Verify constraints intact:**
 

@@ -235,19 +235,31 @@ been enabled (section 5) before the failure; without it, restore the newest
 dump with [`scripts/polaris-restore.sh`](../../scripts/polaris-restore.sh)
 (`--target=docker-stack`, `--dry-run` first).
 
+This procedure stops the running stack, and step 3 empties the database's volume. For a copy
+that leaves the running database alone, restore on another PostgreSQL server into a database
+of its own: [OPERATIONS.md, Restore](OPERATIONS.md#restore), with `--target=polaris_restored`.
+
 **Procedure:**
 
 ```bash
+source scripts/polaris-env.sh          # the settings the stack runs with
 COMPOSE="docker compose -f polaris_web/docker-compose.prod.yml"
 
-# 1. Stop the app so nothing else writes.
-$COMPOSE stop app
+# 1. Stop the application and the pooler, so nothing else writes, then the
+#    database, so the snapshot holds one state of its files. The first line is
+#    the same with and without the blue-green profile.
+$COMPOSE -f polaris_web/docker-compose.bluegreen.yml stop app app-green pgbouncer
+$COMPOSE stop postgres
 
 # 2. Forensic snapshot of the broken volume BEFORE recovery (auditors and a
 #    ransomware investigation both need what was on disk at failure time).
-PG_VOLUME=$(docker volume ls -q | grep pg_data)
-docker run --rm -v "$PG_VOLUME":/data -v "$(pwd)":/snap busybox \
-    tar czf /snap/forensic-snapshot-$(date -u +%Y%m%dT%H%M%S).tgz /data
+PG_VOLUME=$($COMPOSE config --format json | python3 -c "import json, sys; print(json.load(sys.stdin)['volumes']['pg_data']['name'])")
+SNAPSHOT="forensic-snapshot-$(date -u +%Y%m%dT%H%M%S).tgz"
+(umask 077; docker run --rm -v "$PG_VOLUME":/data:ro busybox tar czf - /data > "$SNAPSHOT")
+#    Step 3 empties the volume. Go on only when this says "the snapshot can be
+#    read". A database has 1700 files or more; a handful means the wrong volume or
+#    an empty one: stop.
+ls -lh "$SNAPSHOT" && test -s "$SNAPSHOT" && tar tzf "$SNAPSHOT" > /dev/null && echo "the snapshot can be read: $(tar tzf "$SNAPSHOT" | wc -l) files"
 
 # 3. Point-in-time restore from the pgBackRest repo, targeting the last
 #    known-good moment (just before the corruption window). The one-off
@@ -259,7 +271,6 @@ docker run --rm -v "$PG_VOLUME":/data -v "$(pwd)":/snap busybox \
 #    Write the time with its offset, as here (+00 is UTC): step 6 reads the same
 #    text and refuses a zone's name.
 TARGET_TIME="2026-05-14 03:14:00+00"
-$COMPOSE stop postgres
 $COMPOSE run --rm --no-deps --user postgres postgres sh -c \
     "rm -rf /var/lib/postgresql/data/* && \
      pgbackrest --stanza=polaris --type=time --target=\"$TARGET_TIME\" --target-action=promote restore"
@@ -292,9 +303,10 @@ until docker exec polaris-archive-end psql -U postgres -d polaris -tAc "SELECT N
 #    made by the actor whose damage this restore undoes is skipped with
 #    --exclude KEY --exclusion-reason "...".
 reconcile() {   # the app image carries Python and psycopg2; the script comes from this checkout
-    $COMPOSE run --rm --no-deps \
-        -e PGPASSWORD="$(cat "${POLARIS_SECRETS_DIR:-polaris_web/secrets}/polaris_db_root_password")" \
-        -v "$(pwd)/scripts:/opt/polaris-scripts:ro" --entrypoint python app \
+    $COMPOSE run --rm --no-deps -u root --cap-add DAC_READ_SEARCH --entrypoint sh \
+        -v "$(pwd)/scripts:/opt/polaris-scripts:ro" \
+        -v "$(cd "${POLARIS_SECRETS_DIR:-polaris_web/secrets}" && pwd)/polaris_db_root_password:/pw:ro" \
+        app -c 'PGPASSWORD=$(cat /pw) exec python "$@"' sh \
         /opt/polaris-scripts/polaris-reconcile-restore.py \
         --restored "host=postgres dbname=polaris user=postgres" \
         --archive-end "host=polaris-archive-end dbname=polaris user=postgres" \
@@ -315,8 +327,10 @@ $COMPOSE exec postgres psql -U postgres -d polaris -c "
     SELECT restore_id, outcome FROM RestoreRecord ORDER BY restore_id DESC LIMIT 1;
 "
 
-# 8. Only when step 6 exited 0: bring the app back and smoke-test.
-$COMPOSE up -d app
+# 8. Only when step 6 exited 0: bring the app back and smoke-test. On the
+#    blue-green profile, app-green too, with the commented line.
+$COMPOSE up -d --wait app
+#    $COMPOSE -f polaris_web/docker-compose.bluegreen.yml start app-green
 $COMPOSE exec -T app curl -sf http://localhost:8000/api/health | jq .
 ```
 

@@ -12017,8 +12017,8 @@ def check_restore_reconciled(root: pathlib.Path) -> list[Finding]:
     dr = _read_raw(root, "docs/operator/DR.md")
     sec = re.search(r"^### 4\.3 .*?(?=^### |\Z)", dr, re.S | re.M)
     body = sec.group(0) if sec else ""
-    tool_at, app_at = body.find("polaris-reconcile-restore.py"), body.find("$COMPOSE up -d app")
-    if tool_at < 0 or app_at < 0 or tool_at > app_at:
+    tool_at, app_up = body.find("polaris-reconcile-restore.py"), re.search(r"\$COMPOSE up -d (?:--wait )?app", body)
+    if tool_at < 0 or not app_up or tool_at > app_up.start():
         return _fail(name, "DR.md section 4.3 must run scripts/polaris-reconcile-restore.py before the app comes back")
     return _ok(name, f"a restore to an earlier point re-applies what was withdrawn after it, through the paths that "
                f"made it, before the app returns; REGISTRY decides all {len(tables)} tables; CI sees the hazard, "
