@@ -71,7 +71,7 @@ builds, against 1.0.0rc16 installed from PyPI on 2026-10-06, and every walk pass
 ```bash
 pip install polaris-oid4vp
 polaris-oid4vp keygen --out ./pki --host verifier.example
-polaris-oid4vp serve  --pki ./pki --port 9443 --issuer-jwks issuers.json
+polaris-oid4vp serve  --pki ./pki --host verifier.example --port 9443 --issuer-jwks issuers.json
 ```
 
 `issuers.json` is a JSON Web Key Set (RFC 7517) holding the signing keys of the issuers whose
@@ -606,7 +606,7 @@ Off by default. With `--experimental`, `serve --format mso_mdoc` asks for an mdo
 DeviceResponse a wallet returns over `direct_post.jwt`:
 
 ```bash
-polaris-oid4vp serve --pki ./pki --port 9443 --experimental --format mso_mdoc \
+polaris-oid4vp serve --pki ./pki --host verifier.example --port 9443 --experimental --format mso_mdoc \
   --doctype org.iso.18013.5.1.mDL --iaca-root iaca.pem \
   --claim '["org.iso.18013.5.1","age_over_21"]=true'
 ```
@@ -685,7 +685,7 @@ cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verif
     test_annex_c test_age_page
 ```
 
-- 1435 tests in eleven files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
+- 1436 tests in eleven files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
   OpenID Foundation suite's wallet (Nimbus JOSE), so this package's ECDH-ES, KDF, AAD binding and
   digests are checked against an independent implementation.
 - `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 465 refusals accept and requires a

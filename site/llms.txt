@@ -1,6 +1,6 @@
 # Polaris ID
 
-> Polaris ID is an open-core identity system: an authority signs an ID, a person holds it, and anyone can check the signature offline. Version 1.1.1 is out. It runs end to end, every code change is tested, and today it runs on test data.
+> Polaris ID is a next-generation, open-core identity token system, built to be the all-in-one ID. An authority signs an ID, a person holds it, and anyone can check the signature offline. The digital wallet test sandboxes of Germany, Norway, Taiwan, Denmark and Romania have admitted Polaris. Version 1.1.1 is out and runs on test data today.
 
 ## In plain words
 
@@ -23,7 +23,7 @@
 **What it was tested with**
 
 - The project tested its verifier with 16 outside implementations, among them the European Commission's reference libraries and eight wallets that ran unmodified; every run was also checked with something that had to be refused, and it was.
-- The verifier has been admitted, for testing with test data, to the test sandboxes for digital wallets in Germany, Norway, Taiwan, Denmark and Romania.
+- Polaris has been admitted, for testing with test data, to the digital wallet test sandboxes of Germany, Norway, Taiwan, Denmark and Romania.
 - Polaris publishes 75 test cases, five to accept and 70 to refuse.
 
 **Who can run it, and who builds it**
@@ -53,6 +53,8 @@ It prints a JSON verdict and exits 0. The tampered vectors beside it (`ml-dsa-65
 
 ## Start here
 
+- [Check an EU digital identity wallet in Python](https://polaris-id.org/eu-wallet-python): a one-minute test, a short Python example and what is checked.
+- [Check that someone is over 18 without seeing their name](https://polaris-id.org/over-18-without-name): one question, one signed answer, and a one-minute test.
 - [README](https://github.com/EgorKhaklin/polaris-id/blob/main/README.md): what it is, what it was tested with and how to install the verifier.
 - [Stranger path](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/STRANGER-PATH.md): from a clean machine to an accepted presentation, with a ten-minute version.
 - [The constitution](https://github.com/EgorKhaklin/polaris-id/blob/main/MISSION.md): the vocation, the six rules, the five guarantees and the table of the ten constraints.

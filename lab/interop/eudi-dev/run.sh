@@ -18,6 +18,9 @@
 #   EUDI_ISSUER=1 CLAIMS=age_equal_or_over.18=true lab/interop/eudi-dev/run.sh
 #                                                     # ask for one age statement of its PID
 #                                                     # (each CLAIMS word is a --claim)
+#   EUDI_ISSUER=1 PID_CLAIMS='{"family_name":"Mustermann","age_equal_or_over":{"18":true}}' \
+#     CLAIMS=age_equal_or_over.18=true lab/interop/eudi-dev/run.sh
+#                                                     # the PID holds exactly these claims (JSON)
 #   EUDI_TUNNEL=1 lab/interop/eudi-dev/run.sh         # each verifier behind its own cloudflared
 #                                                     # quick tunnel: public HTTPS a wallet can verify
 #   EUDI_CAPTURE=DIR lab/interop/eudi-dev/run.sh      # write the genuine exchange's bytes to DIR
@@ -50,7 +53,7 @@ exit_trap() {  # $1 the run's exit status: kept, unless the run stopped early wi
   exit "$rc"
 }
 # The last line of every run, whichever way it ends: a run that stops early is the report most worth having.
-report_line() { echo "Tell us how it went, success or failure: https://github.com/EgorKhaklin/polaris-id/issues/new?template=stranger_path_report.yml"; }
+report_line() { echo "Reports, success or failure: https://github.com/EgorKhaklin/polaris-id/issues/new?template=stranger_path_report.yml"; }
 # The work dir holds the test wallet's holder key and its credential. A run that made the dir
 # removes it once every check passed; a run that stopped or failed keeps it for its logs and says
 # where. A WORK the caller named is never removed. Nothing here may stop the trap early.
@@ -510,8 +513,10 @@ if [ "${EUDI_ISSUER:-}" = 1 ]; then
   # its PID Provider certificate in x5c (ISO 18013-5's document signer as its key usage), bound
   # to the wallet's own key. Nothing of this repository's signs it: the verifier trusts only the
   # CA the wallet exports, and control (a) trusts an unrelated CA (keygen's own) instead.
-  eudi issue sdjwt --wallet --pid >/dev/null
-  wallet ca-cert > issuer-ca.pem
+  # PID_CLAIMS (JSON) replaces the claims eudi-dev's sample PID holds; without it, the sample.
+  eudi issue sdjwt --wallet --pid ${PID_CLAIMS:+--claims "$PID_CLAIMS"} >/dev/null
+  # eudi-dev 3.x answers `wallet ca-cert` with a notice, exits non-zero and has it as `trust ca-cert`.
+  wallet ca-cert > issuer-ca.pem 2>/dev/null || eudi trust ca-cert > issuer-ca.pem
   TRUST=--issuer-trust-anchor TRUSTED=issuer-ca.pem OTHER=pki/anchor.pem REFUSAL_A=issuer_key
   echo "credential eudi-dev's own issuer (PID Provider, x5c)"
 else

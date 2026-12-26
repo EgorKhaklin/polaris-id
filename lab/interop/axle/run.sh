@@ -33,7 +33,7 @@ exit_trap() {  # $1 the run's exit status: kept, unless the run stopped early wi
 }
 # The last lines of every run, whichever way it ends: a run that stops early is the report most
 # worth having, and a run whose output does not end in "done" did not finish.
-report_line() { echo "Tell us how it went, success or failure: https://github.com/EgorKhaklin/polaris-id/issues/new?template=stranger_path_report.yml"; }
+report_line() { echo "Reports, success or failure: https://github.com/EgorKhaklin/polaris-id/issues/new?template=stranger_path_report.yml"; }
 VERIFIER_PID="" HARNESS="axle-interop-$$"
 stop_verifier() {  # `wait` returns the killed server's 143, which set -e would take as ours
   if [ -n "$VERIFIER_PID" ]; then

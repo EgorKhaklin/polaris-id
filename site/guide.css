@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 Egor Khaklin and the Polaris contributors */
+/* A page that answers one question: the words of the notice pages, with commands to copy. */
+.guide main :is(pre, code) { font-family: var(--font-mono); font-variant-ligatures: none; }
+.guide main :not(pre) > code { font-size: .88em; color: var(--nave-gold); white-space: nowrap; }
+.guide main .lines {
+    margin: 1.4em 0 0;
+    padding: 1.15em 1.3em;
+    max-width: 100%;
+    overflow-x: auto;
+    border: 1px solid #62462980;
+    border-radius: 4px;
+    background: #07080be6;
+    color: var(--nave-ink);
+    font-size: 14px;
+    line-height: 1.7;
+    tab-size: 4;
+}
+.guide main .lines:focus-visible { outline: 2px solid var(--nave-gold); outline-offset: 3px; }
+.guide main .lines + .lines { margin-top: .8em; }
+/* What a command prints is read, not copied: it wraps. */
+.guide main .said { white-space: pre-wrap; border-style: dashed; }
+@media (max-width: 900px) { .guide main .lines { font-size: 13px; padding: 1em; } }
