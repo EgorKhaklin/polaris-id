@@ -460,7 +460,8 @@ if [[ "${POLARIS_PGBACKREST_ENABLED:-1}" == "1" ]]; then
             # (deploy/linux/polaris-restore-verify.timer) keeps it current.
             echo "        verifying that it restores (scripts/polaris-restore-verify.sh)…"
             rv_log="$(mktemp)"
-            if "${SCRIPT_DIR}/polaris-restore-verify.sh" > "$rv_log" 2>&1; then
+            # No margin: every row of a stack this young is minutes old, and the window must hold them.
+            if "${SCRIPT_DIR}/polaris-restore-verify.sh" --margin-minutes 0 > "$rv_log" 2>&1; then
                 echo "  ✓ the first backup restores: a scratch copy was proven against the live database"
             else
                 echo "  ⚠  the first backup did NOT verify; the weekly check and PolarisRestoreUnverified will say so too:" >&2
@@ -599,7 +600,7 @@ for agency in ${UNREGISTERED}; do
         echo "    credentials until:  sudo scripts/polaris-key-event.sh register ${agency} --current"
     else
         echo "  ! agency ${agency} holds credentials under a key it had not registered when they were signed"
-        echo "    (agency:key ${KEYS}): only the ceremony registers it, and only a key it minted; a key nobody"
+        echo "    (agency:key $(polaris_shown "${KEYS}")): only the ceremony registers it, and only a key it minted; a key nobody"
         echo "    minted was planted, never register it (docs/operator/KEY-CEREMONY.md)"
     fi
 done

@@ -21,6 +21,9 @@
 #   - CREATEROLE, to create the application role polaris_app; or polaris_app exists and the owner
 #     holds ADMIN on it, so it may set its password;
 #   - an empty database: an initialised one is upgraded with scripts/polaris-migrate.sh --up;
+#   - a schema public in which no other role may create, no transaction still open that began before this was
+#     asked (60 seconds are given it to end), and nothing in the schema that another role made: the steps every
+#     deploy takes, from polaris_sql/09_grants.sql;
 #   - no polaris_app on the server yet. A role is the server's, not the database's: when another
 #     database's stack already presents polaris_app, setting its password here locks that stack out,
 #     so an existing one is used only with POLARIS_DB_INIT_REUSE_APP_ROLE=1, after the operator has
@@ -78,7 +81,8 @@ export PGHOST="${POLARIS_DB_HOST}" PGPORT="${POLARIS_DB_PORT:-5432}" PGUSER="${P
 export PGDATABASE="${POLARIS_DB_NAME:-polaris}" PGSSLMODE="${PGSSLMODE:-verify-full}"
 WHERE="${PGDATABASE} on ${PGHOST}:${PGPORT} as ${PGUSER} (sslmode ${PGSSLMODE})"
 
-q() { psql -X -v ON_ERROR_STOP=1 -qtA -c "$1"; }
+# pg_catalog is the whole search path of these queries: they call nothing the schema public holds.
+q() { PGOPTIONS="${PGOPTIONS:-} -c search_path=pg_catalog" psql -X -v ON_ERROR_STOP=1 -qtA -c "$1"; }
 
 version=$(q "SHOW server_version_num") || { echo "error: cannot reach ${WHERE}" >&2; exit 1; }
 if (( version < 160000 )); then
@@ -86,7 +90,7 @@ if (( version < 160000 )); then
     exit 3
 fi
 # One row of facts about the owner and the database; nothing is written until every one holds.
-IFS='|' read -r super owns createrole app_exists app_admin tables can_set reader_exists reader_ok < <(q "
+IFS='|' read -r super owns createrole app_exists app_admin tables can_set reader_exists reader_ok others_create < <(q "
     SELECT r.rolsuper, d.datdba = r.oid, r.rolcreaterole,
            to_regrole('polaris_app') IS NOT NULL,
            COALESCE((SELECT bool_or(m.admin_option) FROM pg_auth_members m
@@ -102,7 +106,9 @@ IFS='|' read -r super owns createrole app_exists app_admin tables can_set reader
            COALESCE((SELECT bool_or(m.admin_option) FROM pg_auth_members m
                       WHERE m.roleid = to_regrole('polaris_console_reader') AND m.member = r.oid)
                     OR (pg_has_role(r.oid, to_regrole('polaris_console_reader'), 'USAGE')
-                        AND pg_has_role(r.oid, to_regrole('polaris_console_reader'), 'SET')), false)
+                        AND pg_has_role(r.oid, to_regrole('polaris_console_reader'), 'SET')), false),
+           has_schema_privilege('public', 'public', 'CREATE')
+             OR COALESCE(has_schema_privilege(to_regrole('polaris_app'), 'public', 'CREATE'), false)
       FROM pg_roles r, pg_database d
      WHERE r.rolname = current_user AND d.datname = current_database()")
 refusals=()
@@ -131,6 +137,30 @@ fi
 if [[ "${super}" != t && "${reader_exists}" == t && "${reader_ok}" != t ]]; then
     refusals+=("polaris_console_reader exists and ${PGUSER} holds neither ADMIN on it nor its privileges, so it cannot give it the SQL console's function; a superuser grants it once:
          GRANT polaris_console_reader TO \"${PGUSER}\";")
+fi
+if [[ "${others_create}" == t ]]; then
+    from="PUBLIC"
+    if [[ "${app_exists}" == t ]]; then from="PUBLIC, polaris_app"; fi
+    refusals+=("another role may create in the schema public, where only the owner does; the schema's owner takes that back:
+         REVOKE CREATE ON SCHEMA public FROM ${from};")
+fi
+grants="${POLARIS_ROOT}/polaris_sql/09_grants.sql"
+waited="$(sed -n '/^-- WAIT: begin$/,/^-- WAIT: end$/p' "${grants}")"
+look="$(sed -n '/^-- LOOK: begin$/,/^-- LOOK: end$/p' "${grants}")"
+if [[ "${waited}" != *"RAISE EXCEPTION"*"-- WAIT: end" || "${look}" != *"RAISE EXCEPTION"*"-- LOOK: end" ]]; then
+    echo "error: ${grants} does not hold the wait for open transactions and the look at the schema between their marks" >&2
+    exit 1
+fi
+# Everything below makes its objects in public, whatever path the role or the database has set. The wait is for
+# what began before the query above answered that nobody else may create there; then the look.
+export PGOPTIONS="${PGOPTIONS:-} -c search_path=public"
+if [[ "${others_create}" != t ]] && ! left="$(psql -X -v ON_ERROR_STOP=1 -qtA -c "${waited}" 2>&1)"; then
+    refusals+=("what stands in the schema public is not settled while a transaction from before is open:
+${left}")
+fi
+if ! left="$(psql -X -v ON_ERROR_STOP=1 -qtA -c "${look}" 2>&1)"; then
+    refusals+=("the schema public holds what another role made:
+${left}")
 fi
 if (( ${#refusals[@]} )); then
     echo "refused: ${WHERE}; nothing was written:" >&2

@@ -500,9 +500,10 @@ COMMENT ON TABLE ExchangeReceiptLog IS
 -- per-request record; when a caller asks for an ANCHORED timestamp (its own choice,
 -- for evidence that must survive the authority's key being stolen later), only the
 -- timestamp's SHA3-256 joins this append-only sequence, published as an RFC-6962 log
--- with signed heads, so a backdated timestamp is one absent from every witnessed
--- head of its claimed era. One digest and one instant per anchored timestamp; no
--- document, no requester, no unanchored request is ever recorded here.
+-- with signed heads: for a verifier that names witnesses, a stolen key alone cannot
+-- anchor a timestamp, since its hash has to be in this log. One digest and one instant
+-- per anchored timestamp; no document, no requester, no unanchored request is ever
+-- recorded here.
 CREATE TABLE TimestampLog (
     seq             BIGSERIAL    PRIMARY KEY,
     timestamp_hash  CHAR(64)     NOT NULL UNIQUE
@@ -2477,7 +2478,8 @@ COMMENT ON TABLE LifecycleRollupDelta IS
 -- carries none. No product path reads a partition, so the
 -- application role now keeps no privilege on one at all (least privilege). This strips every
 -- privilege, on every partition that exists; the partition manager and 09_grants.sql call it after
--- they create or grant.
+-- they create or grant. The parents are the schema's own four tables (2026-12-23): the catalog lists
+-- every session's temporary tables too, and one may carry any name.
 CREATE OR REPLACE FUNCTION polaris_lock_event_partitions()
 RETURNS INTEGER
 LANGUAGE plpgsql
@@ -2494,7 +2496,8 @@ BEGIN
           FROM pg_inherits i
           JOIN pg_class c ON c.oid = i.inhrelid
           JOIN pg_class p ON p.oid = i.inhparent
-         WHERE p.relname IN ('tokenlifecycleevent', 'verificationevent',
+         WHERE p.relnamespace = 'public'::regnamespace
+           AND p.relname IN ('tokenlifecycleevent', 'verificationevent',
                              'enrollmentstatusevent', 'authauditlog')
     LOOP
         EXECUTE format('REVOKE ALL ON %I FROM polaris_app', v_part);
@@ -2555,7 +2558,8 @@ BEGIN
         FROM pg_inherits i
         JOIN pg_class child  ON child.oid  = i.inhrelid
         JOIN pg_class parent ON parent.oid = i.inhparent
-        WHERE parent.relname IN ('tokenlifecycleevent','verificationevent','enrollmentstatusevent','authauditlog')
+        WHERE parent.relnamespace = 'public'::regnamespace
+          AND parent.relname IN ('tokenlifecycleevent','verificationevent','enrollmentstatusevent','authauditlog')
           AND pg_get_expr(child.relpartbound, child.oid) <> 'DEFAULT'
     LOOP
         -- The upper bound of a monthly range partition: TO ('YYYY-MM-DD ...').

@@ -45,6 +45,7 @@ Dependencies when loading by hand:
 - `07_queries.sql` requires data; `08_tests.sql` requires the full core schema
 - `10_auth.sql` requires the schema; re-run `09_grants.sql` after it
 - `12_v7_constraints.sql` requires triggers and procedures
+- `09_grants.sql` commits its first step, so run it outside a transaction block, with the search path `public`
 - `13_substrate.sql` requires the full schema and `10_auth.sql`
 
 ## Files
@@ -58,13 +59,13 @@ Dependencies when loading by hand:
 | `03_view.sql` | `ActiveTokens` and `IndividualCurrentEnrollment` views |
 | `04_data.sql` | Sample data across all five enrollment states, TokenSignature backfill, two closed `AnchorBatch` rows |
 | `05_procedures.sql` | 34 stored procedures and functions (below) |
-| `06_triggers.sql` | State machine, auto-audit, append-only on every audit-of-record table (see `docs/design/audit-of-record.md`), revocation-velocity bound (R11-6), enrollment seed (R11-4), active-signature and signature immutability (R11-1), attestation immutability (R11-3), epoch immutability (R10-1) |
+| `06_triggers.sql` | State machine, auto-audit, append-only on every audit-of-record table (see `docs/design/audit-of-record.md`), revocation-velocity bound (R11-6), enrollment seed (R11-4), active-signature and signature immutability (R11-1), attestation immutability (R11-3), epoch immutability (R10-1), succession within one person and the revocation status; every trigger function and trigger stands here |
 | `07_queries.sql` | Relational-algebra queries from §8, UC-6 bonus, `civic_enrollment_summary` (R11-4) |
 | `08_tests.sql` | Self-test suite: prints PASS or FAIL per check |
 | `09_grants.sql` | `polaris_app` role, application privileges, revocation-bound GUC defaults, `polaris_console_reader` (the role the SQL console reads as) and its tables |
 | `10_auth.sql` | `AppUser` and `AuthAuditLog`, 3 seed accounts |
 | `11_atlas.sql` | The Atlas readers: sums over the activity rollups, by window, category and jurisdiction, never an event table (lab/strategy/009) |
-| `12_v7_constraints.sql` | Schema-hardening tests |
+| `12_v7_constraints.sql` | Schema-hardening index, view and tests |
 | `13_substrate.sql` | M2-3 `SystemDependency` view and manifest tests |
 | `13_postgis.sql` | The PostGIS path (R8-4), withdrawn in lab/strategy/009 step 4c: it creates nothing and reports any `geo` column an earlier release left |
 | `14_foresight_helpers.sql` | Three time-based signal functions |
@@ -120,7 +121,8 @@ changed after apply is refused.
 The runner reads `POLARIS_DB_HOST`, `POLARIS_DB_USER`, `POLARIS_DB_NAME`.
 `POLARIS_MIGRATE_LOCK_TIMEOUT` (default `3s`) and
 `POLARIS_MIGRATE_STATEMENT_TIMEOUT` (default `60s`, `0` disables) bound each
-statement. A schema change lands as the migration pair plus the matching edit
+statement; `POLARIS_MIGRATE_OPEN_TRANSACTIONS_TIMEOUT` (default `60s`) bounds the
+wait for the transactions open when it starts. A schema change lands as the migration pair plus the matching edit
 to `01_schema.sql`. Runbook: [OPERATIONS.md](../docs/operator/OPERATIONS.md).
 
 ## Schema rules
@@ -198,10 +200,10 @@ sync with the view.
 Polaris is pre-pilot software on notional data and is not
 production-ready. For a hardened deployment:
 
-1. Keep the grants in `09_grants.sql`: the application role cannot write the tables only a procedure or the owner may write, and a trigger limits its UPDATE of `IdentityToken` to status.
-2. Use PgBouncer in transaction mode.
+1. Keep the grants in `09_grants.sql`: the application role cannot write the tables only a procedure or the owner may write, and a trigger limits its UPDATE of `IdentityToken` to status. The file also stops at an object in the schema that belongs to another role than the tables' owner (a superuser's views and plain routines apart), and at a trigger whose function is not that owner's in `public`; keep your own objects in a schema of their own.
+2. Use PgBouncer in session mode only: the operator's scope is a session setting, and in another mode the next client inherits it.
 3. Event tables are range-partitioned monthly; keep `uc_ensure_event_partitions` scheduled ahead of the calendar.
-4. Own the append-only trigger functions by a DBA role so application code cannot drop them.
+4. Give the schema's tables, partitions, routines and trigger functions one owner, the role that loads and migrates it, and never the application's role (`console_read` alone belongs to `polaris_console_reader`). The rules compare the current role with the owner of the table or partition they fire on, only a trigger function's owner attaches it to a new partition, and a role that owns nothing here drops nothing.
 5. Keep every FK at the default RESTRICT; do not switch to CASCADE without a written rationale.
 
 ## License and attribution

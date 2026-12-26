@@ -418,9 +418,93 @@ problem; do not edit history.
 | 2    | usage error |
 | 3    | migrations directory missing/empty (only an issue for `--up`/`--down`) |
 | 4    | filename validation error (must match `YYYY-MM-DD-NNN-slug`) |
-| 5    | database call failed (migration content or psql error) |
+| 5    | database call failed (migration content or psql error), the schema `public` holds an object that is not its owner's, or a transaction from before stayed open ("One owner", below) |
 | 6    | SHA-256 mismatch on revert: file edited post-apply, refusing |
 | 7    | invalid argument (e.g., `--down 0`) |
+
+**One owner.** The database's routines and rules look their tables, functions,
+operators and types up in the schema `public`, so everything in it belongs to
+the role that owns the tables, or to an extension (`console_read` alone belongs
+to `polaris_console_reader`), and every trigger on the tables calls a function of
+the owner's in `public`. `--up`, `--down` and
+`--sync-objects` (every deploy) take three steps before they run anything else,
+and stop with exit code 5 at the first that does not pass:
+
+1. They take the right to create in `public` from PUBLIC and from `polaris_app`,
+   and commit that.
+2. They wait until each transaction that was open in the database then has
+   ended, 60 seconds at most, and name the process of one that has not.
+   `POLARIS_MIGRATE_OPEN_TRANSACTIONS_TIMEOUT` sets another limit (`5min`). A
+   dump holds a transaction open for as long as it runs, so deploy when it is
+   done, or set the limit above its duration.
+3. They list what in `public` is not its owner's. (A superuser that deploys to
+   another owner's schema makes some views and plain routines of its own there;
+   those stop nothing.)
+
+A dry run takes the third step alone. `polaris-db-init.sh` refuses, before it
+writes, a database that does not pass them. The third step's message names each
+object with its owner, and after `HINT:` the statement a superuser runs in that
+database:
+
+- A partition, or an object of a superuser's, is given to the owner of the
+  tables.
+- A trigger function of the tables is given to the owner without the other
+  role's text, which the server's log keeps. Until a deploy has written the rule
+  again, its tables take no write from the application: run `--up` and
+  `--sync-objects` right after the statement. Where `--sync-objects` then names
+  a trigger function that nothing has written, it is no rule of Polaris, and the
+  message has the statement that drops it.
+- A trigger whose function stands outside `public` is dropped. Stop the
+  application first and run `--sync-objects` right after: it makes the triggers of
+  Polaris again, and until then the table is without that rule.
+- Any other object is moved, as it is and with the owner it has, to a new schema,
+  which nothing searches: `polaris_set_aside`, or where that exists
+  `polaris_set_aside_2`, and so on.
+
+A table of Polaris's own that another role made is moved like any other object.
+The next deploy stops where it needs that table, except for `OperatorSession` and
+`ZkVerificationNonce`: without them it passes, and sign-in or zero-knowledge
+verification answers with an error. So make the table again before you start the
+application.
+
+A constraint, an index, a default, a policy, a view or a trigger holds the
+functions, operators and types it uses by number, so one that was made beside
+another role's goes on using it after the move. The third step stops at such a
+one too, and names it. As its owner, drop it and make it again in one
+transaction, with the search path `public` and its text from the release the
+database was last deployed from: the file in `polaris_sql/` that makes it, or the
+migration that did. Then look into how the other role's object came there.
+
+A name is shown only as far as it consists of letters, digits, blanks and
+`_ . , ( ) [ ]`. Any other character appears as `?`, and the statement then finds
+the object by its number. Look at what was moved, and drop it once nobody needs
+it. Create no objects of your own in `public`: give them a schema of their own.
+
+Read the list before you run the statement. A routine of Polaris's own that
+another role loaded stays in `public`, and its text is written anew, never taken
+over as it stands:
+
+1. Stop the application.
+2. As a superuser, with the search path `public`, run for each such routine, in
+   one transaction: `BEGIN;`, `ALTER ROUTINE <routine> OWNER TO <table_owner>;`,
+   its whole definition, `COMMIT;`. The definition is the one in the numbered
+   files of `polaris_sql/`, not an older one in `migrations/`: the
+   `CREATE OR REPLACE` text, and for `civic_enrollment_summary` the
+   `DROP FUNCTION` before it as well. `uc_convert_event_table_to_partitioned`
+   alone has its text in `migrations/2026-09-05-003-event-table-partitioning.up.sql`.
+3. Run `--up` again. Its statement no longer names these routines. Run that
+   statement, then `--up` and `--sync-objects`.
+4. Start the application.
+
+The runner sets the search path `public` for every file. If you run one by hand,
+start `psql` with `PGOPTIONS=-csearch_path=public`, and run `09_grants.sql`
+outside a transaction block, because its first step commits.
+
+**An authority without a first line.** `AgencyEvent` holds a `CREATED` line for
+each authority. Where one is missing, `--sync-objects` writes it from the row as
+it stands, with the actor `backfill`, and prints a `WARNING` with the numbers of
+those authorities. It cannot say when the authority was created or who created
+it: look for that in a backup.
 
 **Backups + migrations.** Take a backup BEFORE applying a migration on
 production. Polaris does not pause writes during the migration's transaction;
@@ -599,7 +683,15 @@ Retention policy:
 `polaris-backup.sh`. It verifies every component's SHA-256 hash against the
 in-band `MANIFEST.json`, then restores PostgreSQL. It fails closed without the
 backup key and refuses to clobber a non-empty target database without
-`--force`.
+`--force`. While it runs it keeps the application out of the target: it takes
+CONNECT from `polaris_app` and PUBLIC and ends the application's sessions before
+it replaces anything. If it ends before `pg_restore` has begun, it gives CONNECT
+back as it was. After that it gives CONNECT back only when every check has
+passed, and `polaris_app` then has it also when it had none before. It restores a
+target one run at a time: a run that finds another at work there changes nothing,
+and two that start together may both stop so. A run whose own session there was
+ended does not give CONNECT back, and says so. Run it as a superuser of the
+database server.
 
 ```bash
 # Standard path: restore into a fresh database
@@ -629,17 +721,55 @@ Exit codes (greppable for incident response):
 | Code | Meaning |
 |---|---|
 | 0 | Restore succeeded |
-| 2 | Usage error |
+| 2 | Usage error; `--target=docker-stack` beside the name of a database other than the stack's own, `polaris`, is one |
 | 3 | Backup file not found |
 | 4 | MANIFEST.json missing inside archive |
 | 5 | Manifest hash verification failed |
 | 6 | Target DB not empty; `--force` required |
-| 7 | `pg_restore` failed (state may be partial) |
+| 7 | The target is not the backup (state may be partial): `pg_restore` failed, did not replace a table, view, sequence or routine of the backup, did not load a table's rows, or did not restore a constraint, index or trigger. Or the target could not be read, and nothing was restored |
 | 8 | Filesystem audit-of-record restore failed |
 | 9 | `docker` not available (when `--target=docker-stack`) |
 | 10 | `schema_version` diverges from `migrations/`, or cannot be read (`--verify-schema-version`) |
-| 11 | The restored privileges are not the backup's, or cannot be checked: every table, column, routine and sequence the dump holds, the public schema and the default privileges must carry the ACLs the same dump gives a new database. Also refused before anything is restored: a target with database-wide default privileges |
-| 12 | The restored database settings are not the backup's (`database-settings.json`), or cannot be read or applied, or the backup records none (every Polaris database carries `09_grants.sql`'s). The target's own settings are replaced by the backup's and read back; a backup taken before 2026-10-10 records none and leaves the target's as they are. Decided after 11: when the privileges fail too, the restore prints both failures and exits 11 |
+| 11 | The restored privileges are not the backup's, or cannot be checked: every table, column, routine and sequence the dump holds, the public schema and the default privileges must carry the ACLs the same dump gives a new database. Also refused before anything is restored: a target with database-wide default privileges, other than those `polaris_app` set for the objects it creates itself, which are put back to PostgreSQL's built-in default and printed |
+| 12 | The restored database settings are not the backup's (`database-settings.json`), or cannot be read or applied, or the backup records none (every Polaris database carries `09_grants.sql`'s). The target's own settings are replaced by the backup's and read back. A setting a role carries in the database that cannot be set again is left out and named, and the database's own are restored all the same; `polaris-backup.sh` names such a setting when the backup is made. A backup taken before 2026-10-10 records none and leaves the target's as they are. Decided after 11: when the privileges fail too, the restore prints both failures and exits 11 |
+| 13 | The application could not be kept out of the target, or another run of the script is at work in it, so nothing was restored; or the restore is done and CONNECT was not given back (why, and the statements that give it back, are printed) |
+| 14 | Something in the restored schema `public` is not its owner's, or the look for it failed; it is named, and after `HINT:` what to do about it and as which role; the last lines print the two commands that let the application in after that. Or the script's checkout has no such look in `polaris_sql/09_grants.sql`, and nothing was restored |
+
+**When the application stays out.** A restore that was stopped, or that failed,
+after `pg_restore` had begun leaves a database that may be part old and part
+backup. So the script takes CONNECT again, ends the application's sessions, and
+its last lines say that the application stays out. If it cannot do that, they
+say so: stop the application. Put right what the restore named, then run the
+same command again, with `--force`: when every check has passed, `polaris_app`
+may connect. To let the application in without that, say when only a setting a
+role carries is missing (exit 12), run the printed `GRANT` statements as the
+database's owner. A restore that was stopped may have taken CONNECT from PUBLIC
+too; the next one cannot know, so its last lines print the statement for the
+roles of yours that connect through PUBLIC.
+
+**When the schema is not its owner's alone.** `pg_restore` replaces what the
+backup holds and leaves the rest of the target as it was, so what another role
+had made in `public` is still there. The restore ends with the look
+`polaris-migrate.sh` takes (its third step, "One owner" above): it stops with exit
+code 14 at such an object, and the application stays out. What the owner made and
+the backup does not hold stops nothing. Every other check has passed then, so the
+way on is not another restore:
+
+1. Do what the look says after `HINT:`, as the role it names, in the restored
+   database. Where it printed none, it could not be read, and its lines say why.
+2. Run the two commands the last lines print, `polaris-migrate.sh --up` and
+   `polaris-migrate.sh --sync-objects`, with the server, the role and the database
+   of this restore. Each looks again before it runs a migration or an object file,
+   and the second gives `polaris_app` CONNECT.
+3. PUBLIC does not get CONNECT back. Give it to each role of yours that needs it,
+   by name: `GRANT CONNECT ON DATABASE polaris_restored TO your_role;`.
+4. Take a new backup: the one you restored may hold the object itself, and a
+   restore of it would bring the object back.
+5. Look into how the object came there.
+
+The privileges of the schema `public` come back as the backup has them. When they
+let PUBLIC or `polaris_app` create there, the last line of a complete restore says
+so: `polaris-migrate.sh --sync-objects` takes that right.
 
 After restore:
 
@@ -784,7 +914,11 @@ now in force, so an archive taken under a longer-lived policy cannot be used to
 purge under a shorter one. It also verifies every file in the archive against
 the manifest before deleting anything: the carve-out's justification is that
 the archive reconstitutes every purged row, and an archive edited after it was
-written does not.
+written does not. Then it compares every row it would delete with the archive's,
+by id and timestamp, in the transaction that deletes them. If one is not in the
+archive it deletes nothing, prints the table, the two counts and the first ids,
+and exits 3: read those rows, archive again, and purge with
+the new archive.
 
 To rehearse the whole chain on a database you can afford to change:
 `bash scripts/polaris-retention-drill.sh`. It runs on every CI push.
@@ -935,15 +1069,14 @@ docker compose -f polaris_web/docker-compose.prod.yml exec -u postgres postgres 
                         WHERE usename = 'polaris_app' GROUP BY 1, 2;"
 ```
 
-**When pgbouncer transaction-pooling is wrong:**
-
-- Client-side cached prepared statements (Polaris uses none) need
-  session-pooling, or the cache disabled.
-- `LISTEN`/`NOTIFY` (Polaris uses neither): transaction-pooling discards the
-  listening session at transaction end.
-- `SET SESSION` calls: Polaris uses only transaction-scoped GUCs
-  (`polaris.actor_agency_id` and `polaris.reason_code` via `set_config(...,
-  true)`, `polaris.purge_in_progress` via `SET LOCAL`), which are fine.
+**Transaction pooling is always wrong here**, in this pooler and in any other you put in
+front of the database: the operator's scope (`polaris.operator_agency_id`) is a session
+setting, and a pooler in that mode hands it to the next client. Run it in session mode with
+`server_reset_query = DISCARD ALL`, as the shipped one does. A revocation feed, a status
+bundle or a signed document that answers `503` with `the revocation status cannot be signed
+right now` was read under another authority's scope. An operator bound to another authority
+gets this answer too; when a client that is not signed in gets it, look at the pooler's mode
+first.
 
 ### gunicorn worker tuning: `WEB_CONCURRENCY`
 
@@ -980,6 +1113,25 @@ the application changes.
   partition) but forfeits fast detach-based purge for that month, so keep the
   timer running. Run it by hand against the stack with
   `scripts/polaris-partition-maintenance.sh`.
+- **Who makes them.** The role that owns the event tables. A partition belongs
+  to the role that makes it, and the rules compare the current role with the
+  partition's owner: in a month whose partition of `EnrollmentStatusEvent`
+  belongs to another role no person can be added, in one whose partition of
+  `VerificationEvent` does no verification can be recorded, and the purge of
+  the rows in such a partition is refused. The script above and the timer run
+  as `postgres`, which owns the tables of the shipped stack; on a database
+  with another owner, call the manager as that owner. This lists every
+  partition with another owner and should return nothing; a deploy stops at
+  one and names the statement a superuser runs,
+  `ALTER TABLE <partition> OWNER TO <table_owner>`:
+
+  ```sql
+  SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::regrole AS table_owner
+    FROM pg_inherits i
+    JOIN pg_class c ON c.oid = i.inhrelid
+    JOIN pg_class p ON p.oid = i.inhparent
+   WHERE p.relkind = 'p' AND p.relnamespace = 'public'::regnamespace AND c.relowner <> p.relowner;
+  ```
 - **Fast purge.** `uc_detach_event_partitions_before(cutoff)` detaches every
   whole month at or below the cutoff in O(1) (metadata only) and re-adds the
   append-only trigger to each detached table, which stays immutable until you
@@ -1014,7 +1166,8 @@ replica. Unset means single node.
 
 **The staleness contract.** A read routed to the replica is eventually
 consistent: at most `POLARIS_REPLICA_MAX_LAG_S` seconds behind the primary
-(default 10). Beyond that, or if the replica is unreachable, the read falls
+(default 10). Beyond that, or if the replica is unreachable or cannot say how
+far behind it is, the read falls
 back to the primary (fresh) so the surface stays available; the fallback is
 counted on `polaris_replica_failback_total`. These surfaces do not guarantee
 read-your-writes, which is why only analytical reads route there. Every routed
@@ -1693,9 +1846,97 @@ image rebuilt, and a credential issued before the upgrade still verifies. With t
 requests; without it, service pauses while the single `app` container is
 recreated.
 
-Always read [CHANGELOG.md](../../CHANGELOG.md) for the version you are
-upgrading to; an entry with "breaking change" in the notes requires extra
-steps.
+**Under the HA profile, make `postgres` the leader first.** The deploy and
+`polaris-migrate.sh` write to the database through the `postgres` member only,
+and a replica refuses their writes. `$P list` shows the leader and
+`$P switchover --primary postgres2 --candidate postgres` moves the lease to it
+([The HA profile](#the-ha-profile-living-with-patroni) defines `$P`). The deploy
+recreates `postgres` when its image changed, which can hand the lease to
+`postgres2`; if the deploy then stops at its migrations (step 5b), it has not
+replaced the app yet: switch back to `postgres` and run it again. Of this
+profile's own services the deploy recreates `postgres` alone: `postgres2`,
+`pg-router` and the three etcd members run the images they have until you
+recreate them, one at a time.
+
+Read [CHANGELOG.md](../../CHANGELOG.md) for the version you are upgrading to
+before you upgrade: a line marked **Breaking** can ask for a step of yours.
+
+**Upgrading from 1.0.0 or a release candidate of it.** Once the upgraded stack serves, do these five steps
+once, in this order. The commands are for the Docker stack: run them in `/opt/polaris`, in one shell, and stop at
+the first one that reports an error. The words in capitals are yours to fill in.
+
+1. If the signing key lies in a file, [replace it](KEY-CEREMONY.md#replacing-a-key-that-lies-in-a-file) and declare the
+   old one compromised with `SINCE='2000-01-01T00:00:00'`, as
+   [The old key may be known to somebody else](KEY-CEREMONY.md#the-old-key-may-be-known-to-somebody-else) describes, for
+   each authority that issues under it. Every credential the old key signed is then refused, and its holder needs a new
+   one, so read that section to its end before you begin. A key in a PKCS#11 token or a KMS stays.
+   If step 3 of that section refuses, it names the numbers of the authorities still on the old key. For each one you do
+   not know, do step 2 of that section too, with its number, and run step 3 again. Step 4 below ends the trust in it.
+2. List the authorities' keys, the trust in force, the accounts, the relying parties and the ended credentials, and compare each list with your own records:
+
+   ```bash
+   sql() { sudo docker exec polaris-postgres psql -X -U postgres -d polaris -c "$1"; }
+   sql "SELECT a.agency_id, a.name, left(encode(sha256(convert_to(x.key, 'UTF8')), 'hex'), 16) AS key_sum, x.key = lower(a.signing_public_key_hex) AS current, COALESCE(k.status, 'not registered') AS status, (SELECT min(e.recorded_at)::date FROM AuthorityKeyEvent e WHERE e.agency_id = a.agency_id AND e.public_key_hex = x.key) AS recorded FROM Agency a LEFT JOIN LATERAL (SELECT lower(a.signing_public_key_hex) AS key WHERE a.signing_public_key_hex IS NOT NULL UNION SELECT e.public_key_hex FROM AuthorityKeyEvent e WHERE e.agency_id = a.agency_id) x ON true LEFT JOIN AuthorityKeyCurrent k ON k.agency_id = a.agency_id AND k.public_key_hex = x.key ORDER BY 1, 4 DESC"
+   sql "SELECT t.attestation_id, x.name AS vouches, y.name AS vouched_for, c.context_type, t.attested_date::date, u.username AS signed_by FROM AgencyTrustAttestation t JOIN Agency x ON x.agency_id = t.attesting_agency_id JOIN Agency y ON y.agency_id = t.attested_agency_id JOIN VerificationContext c ON c.context_id = t.context_id JOIN AppUser u ON u.user_id = t.signed_by WHERE t.revocation_date IS NULL ORDER BY 1"
+   sql "SELECT user_id, username, role, is_active, created_at::date FROM AppUser ORDER BY 1"
+   sql "SELECT rp_id, client_id, org_name, enabled, created_at::date FROM RelyingParty ORDER BY 1"
+   sql "SELECT token_id, status, issued_date::date, expiration_date FROM IdentityToken WHERE status IN ('REVOKED', 'LOST', 'EXPIRED') ORDER BY 1"
+   ```
+   `key_sum` is computed from the whole key. Compute it for the key you expect, and compare all 16 characters. For an
+   authority that signs here:
+
+   ```bash
+   sudo docker exec polaris-app python custody.py public-key --agency NUMBER | tail -n 1 | tr -d '\n' | sha256sum | cut -c1-16
+   ```
+
+   For any other authority, from the public key it sent you:
+
+   ```bash
+   printf %s PUBLIC_KEY_HEX | tr A-F a-f | sha256sum | cut -c1-16
+   ```
+
+   Compare these sums, not the beginnings of the keys.
+3. Where the first list shows a key that is not that authority's own, compute the sum of the key you expect once more. If
+   the listed one still differs, declare the listed key compromised. An earlier key of that authority that your records
+   name is not strange: leave it. One they do not name is strange, also when it is marked `current`, `retired` or
+   `compromised`. Declaring a key cannot be taken back, so copy the authority's number and the 16 characters of `key_sum`
+   from the list into the first line:
+
+   ```bash
+   AUTHORITY=NUMBER SUM=KEY_SUM
+   OWN=$(sudo docker exec polaris-app python custody.py public-key --agency "$AUTHORITY" | tail -n 1)
+   OTHER=$(sudo docker exec polaris-postgres psql -X -U postgres -d polaris -qtAc "SELECT key FROM (SELECT lower(signing_public_key_hex) AS key FROM Agency WHERE agency_id = $AUTHORITY UNION SELECT public_key_hex FROM AuthorityKeyEvent WHERE agency_id = $AUTHORITY) k WHERE left(encode(sha256(convert_to(key, 'UTF8')), 'hex'), 16) = '$SUM' AND key <> '${OWN:?this install could not read its own key}'")
+   sudo scripts/polaris-key-event.sh compromise "$AUTHORITY" "$OTHER" --effective-at 2000-01-01T00:00:00
+   ```
+
+   If it answers `PUBLIC_KEY_HEX must be hex` or `no accepted public key`, nothing was recorded. First check the number and
+   the 16 characters you copied: with a wrong one it finds no key and answers the same. If both are right, it is the key
+   this install signs with, or the text there is no key. Run the line below before you go on with the next one. It takes
+   out a text that is not hex, because a checker refuses the whole trust list while one stands there. `UPDATE 0` means
+   there was none:
+
+   ```bash
+   sql "UPDATE Agency SET signing_public_key_hex = NULL WHERE agency_id = $AUTHORITY AND signing_public_key_hex ~ '[^0-9A-Fa-f]' RETURNING name"
+   ```
+
+   Leave a key alone that the list also shows under the authority it belongs to: a compromised key
+   counts as compromised for every authority. If the strange key was the current one of an authority you know, register that
+   authority's own key again, from the day it was first used, in UTC; without the date it counts only from now:
+
+   ```bash
+   sudo scripts/polaris-key-event.sh register "$AUTHORITY" OWN_KEY --effective-at YYYY-MM-DDT00:00:00
+   ```
+
+   For an authority that signs here, `sudo docker exec polaris-app python custody.py public-key --agency "$AUTHORITY"` prints
+   that key. For any other authority it prints this install's key, so take the one the authority sends you.
+4. End each trust you did not give, and each trust in an authority you do not know: `sql "CALL uc10_revoke_attestation(TRUST, 'not given by us', YOUR_USER_ID)"`, with the `attestation_id` from the second list and the `user_id` of your own admin account. A trust ended by mistake is given again by signing a new one. A trust list or manifest fetched earlier stays valid until it expires.
+5. End what else is not yours: `sql "UPDATE AppUser SET is_active = false WHERE user_id = ACCOUNT RETURNING username"` for an account, `sql "UPDATE RelyingParty SET enabled = false WHERE rp_id = PARTY RETURNING org_name"` for a relying party. The holder of a credential in the last list that you did not end needs a new one, through the [recovery ceremony](../design/recovery-ceremony.md).
+
+When all five are done, take a new backup (`sudo scripts/polaris-backup.sh`). One made earlier holds the state
+before these steps, and restoring it brings back what they ended.
+
+A revocation feed or status bundle signed before the upgrade runs out within its own window, at most 24 hours by
+default; a new one can be fetched as soon as the upgraded stack serves.
 
 **The anonymity floor.** A production database initialised before 2026-10-08
 (every release up to 1.0.0-rc.70) kept the notional sample's

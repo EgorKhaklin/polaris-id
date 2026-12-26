@@ -586,6 +586,14 @@ reject. `token_id` (a sequential serial) is never accepted here for exactly that
 Per-relying-party rate limited; no who-verified-whom record is kept (such a log would be a
 surveillance store).
 
+**The pack as it was received is a valid body.** This route and the seven others that take
+`token_value` and `signature_hex` as possession (`/holder-key`, `/holder-binding`,
+`/verifiable-credential`, `/mdoc`, `/status-assertion`, `/sign/<agency_id>/holder`,
+`/auth/authorize`) read the `format` a body states: another major of
+`polaris-authenticity-pack` answers `400 unsupported_format_version` with the versions
+`supported`, and any other value answers `400 invalid_request`. A body that states none is read
+as version 1 (WIRE-SPEC 3.7 and 6). The answer is the same for a credential that does not exist.
+
 ### `GET /api/v1/epoch/<epoch_id>/leaves`
 
 P9.2. Publish an epoch's leaf set, signed, as `polaris-epoch-leaves/1`. This is what lets a
@@ -628,7 +636,9 @@ a rotation is a new event and the previous key stops being current.
 
 P9.1. Fetch the current issuer-signed `polaris-holder-binding/1` for a credential, proved by
 possession. A holder staples it to a presentation so a relying party can decide the holder
-proof offline without contacting the issuer. `404 no_holder_key` when nothing is bound.
+proof offline without contacting the issuer. Its `status` is `active` while the key is live and
+the credential is ACTIVE and not past its expiry date, and `revoked` otherwise. The answer is
+`no-store`. `404 no_holder_key` when nothing is bound.
 
 ### `POST /api/v1/verifiable-credential`
 
@@ -795,7 +805,8 @@ issued that are now revoked, plus a commitment over them. Signed with the agency
 key over `SHA3-256(canonical)`, short-lived (`POLARIS_REVOCATION_FEED_TTL`, default one
 day). It is a CRL of revoked leaves, **not the active population**: a leaf is computed
 from the credential's `token_value`, which the feed does not carry. `404` if the agency
-does not exist or is not federated.
+does not exist or is not federated; `503`, `no-store` and with nothing signed, if the
+authority's whole list was not read.
 
 ```jsonc
 { "format": "polaris-revocation-feed/1",
@@ -820,7 +831,7 @@ and every authority it federates with, so a relying party fetches it once and ch
 member's credential offline instead of fetching each authority's feed separately. Signed
 with the publisher's own key over `SHA3-256(canonical)`, short-lived
 (`POLARIS_STATUS_BUNDLE_TTL`, default one hour). `404` if the agency does not exist or is
-not federated.
+not federated; `503` as for the feed.
 
 ```jsonc
 { "format": "polaris-federation-status-bundle/1",
@@ -914,7 +925,7 @@ a boolean `require_zk` and a `required_enrollment` of `PENDING_ENROLLMENT`, `ENR
 status and a different requested one both apply and cannot both be met (`403
 insufficient_enrollment`). Returns
 `{code, expires_in, acr}`: an encrypted, opaque, stateless, 60-second authorization code bound to
-the PKCE challenge. Nothing is written to the database or to disk: the rate limiter's counters, keyed by the credential-hash prefix and the client IP, live in Redis memory until 61 seconds after the last request ([auth-broker.md](../design/auth-broker.md)). The wallet's `login` command drives this route.
+the PKCE challenge. The rate limiter's counters, keyed by the credential-hash prefix and the client IP, live in Redis memory until 61 seconds after the last request each counts ([auth-broker.md](../design/auth-broker.md)). The wallet's `login` command drives this route.
 
 ### `POST /api/v1/auth/token`
 
@@ -938,7 +949,8 @@ the SHA3-256 of the document, never the document. Returns a `polaris-signed-docu
 long-term-validation evidence attached (`ltv`: a timestamp over the statement and signature by
 this signer, or by the other federated agency `timestamp_agency_id` names (v9.334: a signer's
 own timestamp is convenience evidence; long-term validity needs a trusted authority distinct
-from the signer), the signer's manifest, epoch checkpoint and revocation feed at the instant). Verified offline with
+from the signer), the signer's manifest, epoch checkpoint and revocation feed at the instant). `503` as for the
+feed: without it no document is signed. Verified offline with
 `verify_signed_document`. Specified in [document-signing.md](../design/document-signing.md);
 wire spec section 3.12.
 
@@ -948,7 +960,7 @@ wire spec section 3.12.
 behalf of a holder: body `{token_value, signature_hex}` (the presented credential, as for a
 status assertion) plus the digest fields above. The credential must have been issued by this
 authority and be ACTIVE (`403` otherwise); a wrong or unknown credential gets the uniform
-`400 not_verifiable`. The container records the holder as `on_behalf_of.credential_hash`
+`400 not_verifiable`. `503` as for the feed. The container records the holder as `on_behalf_of.credential_hash`
 (SHA3-256 of the token value) and never the token. The wallet's `sign` command drives this
 route with the document hashed locally.
 
@@ -979,11 +991,15 @@ envelope's signed time and logged. No body is ever persisted. Verified offline w
 -- its own and its federated peers' -- with `status` (`active` / `retired` / `compromised`) and
 the instants each took effect, from the append-only key register; signed by the publishing
 authority, which must list itself active. A verifier decides a key's status at an instant with
-`key_status_at`; given a trust list, `verify_cross_authority` rejects a credential under a
-compromised issuer key and `verify_signed_document` requires the signer key active at the
-evidence's instant per the list. Recorded with the CLI's `key-register`, `key-retire`,
-`key-compromise`. Specified in [trust-lifecycle.md](../design/trust-lifecycle.md); wire spec
-section 3.15.
+`key_status_at`; given a trust list, every form of the foreign-credential decision
+(`verify_cross_authority`, `verify_cross_authority_via_bundle`, `verify_cross_authority_zk`, and
+the same decision in both SDKs) refuses a credential whose issuer key is compromised, or that is
+vouched for only with a compromised key, and reports what the list knew of both keys
+(`key_status`, `voucher_key_status`); `verify_signed_document` requires the signer key active at the
+evidence's instant per the list, as the agency with the signer's name uses it. A key several agencies
+sign with is carried once for each.
+Recorded with the CLI's `key-register`, `key-retire`, `key-compromise`. Specified in [trust-lifecycle.md](../design/trust-lifecycle.md); wire spec
+sections 3.12, 3.19 and 4.
 
 ### `GET /api/v1/registry/<agency_id>`
 
@@ -1265,7 +1281,8 @@ server-side regardless.
 
 Procedures run as the caller (`SECURITY INVOKER`), except the definer routines that must pass
 a gate the application role cannot; those pin their `search_path`, and `09_grants.sql` lends
-each to the application role alone. The audit trigger on `IdentityToken` reads the
+each to the application role alone. Every trigger function names its `search_path` too, whoever it
+runs as, and only the owner may execute one; it fires on every role's writes. The audit trigger on `IdentityToken` reads the
 `polaris.actor_agency_id` and `polaris.reason_code` GUCs; procedures set them via `SET LOCAL`.
 The lifecycle rows it writes carry no location (lab/strategy/009, step 4c).
 
@@ -1609,7 +1626,7 @@ Request body:
   "attesting_agency_id": 4,
   "attested_agency_id":  1,
   "context_id":          4,
-  "valid_until":         "2027-01-15"
+  "valid_until":         "2035-01-15"
 }
 ```
 
@@ -1680,7 +1697,9 @@ The main interaction is implicit: when the holder types a duress
 code into `POST /verifications/new`'s optional `duress_code` field,
 the system silently records a DuressEvent if the code matches the
 token's enrolled `duress_code_hash` (Werkzeug constant-time
-comparison). The coercer-visible response is identical to a normal
+comparison), also when it refuses the verification for the trust, the
+credential's state or date, or the use. The
+coercer-visible response is identical to a normal
 verification (R2 audit refinement: identical observable behavior).
 
 ### `GET /api/duress/events` (admin/auditor)
@@ -1688,7 +1707,9 @@ verification (R2 audit refinement: identical observable behavior).
 Returns up to 200 recent duress events, and records the read in
 `AuditAccessLog` as the `/duress` dashboard does. **NOT** accessible to the
 operator role, R6 anti-revealing posture means only admins and
-auditors can see the duress dashboard.
+auditors can see the duress dashboard. An account bound to an authority
+gets the events on its credentials and on its own verifications;
+`holder_name` is null where another authority issued the credential.
 
 Response:
 
@@ -1709,7 +1730,7 @@ Response:
 }
 ```
 
-### `POST /api/duress/record` (admin/operator)
+### `POST /api/duress/record` (admin)
 
 Direct-call recording endpoint, used by tests and automation.
 The normal flow is for `verifications_new` to call this silently on
@@ -1733,21 +1754,22 @@ Response:
 
 Errors:
 - `400`: required fields missing or token has no enrolled duress code
-- `403`: auditor role lacks write privilege
+- `403`: any role but admin
 
 ### Duress flow at the verification path
 
 When `POST /verifications/new` is called with an optional `duress_code`
 field set:
 
-1. The verification path runs normally (federation check, SUCCESS
-   gating, etc.): completely identical to a non-duress call.
-2. If `token_id` is set AND the token has a non-NULL
+1. If `token_id` is set AND the token has a non-NULL
    `duress_code_hash` AND `werkzeug.security.check_password_hash`
    matches: `uc12_record_duress` is invoked, writing a row to
    `DuressEvent`.
-3. The user-visible response is identical to step 1: same flash,
-   same redirect, same `VerificationEvent` row.
+2. The verification path runs normally (federation check, SUCCESS
+   gating, etc.): completely identical to a non-duress call, and it
+   accepts or refuses the verification as it would without the code.
+3. The user-visible response is that of step 2: same flash,
+   same redirect, same `VerificationEvent` row, or the same refusal.
 
 The duress mechanism is purely additive: the coercer cannot
 distinguish a duress signal from a normal verification.

@@ -10,7 +10,7 @@ running; this document explains why each piece looks the way it does.
 ## §I. What Polaris is
 
 Polaris ID is an open-core identity system: an authority signs an ID, a person
-holds it, and anyone can check the signature offline. Version 1.0.0 is out. It
+holds it, and anyone can check the signature offline. Version 1.1.0 is out. It
 runs end to end, every code change is tested, and today it runs on test data.
 
 - **One active ID on a person's record** is enforced by a partial unique index,

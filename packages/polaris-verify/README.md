@@ -42,7 +42,7 @@ to judge against, so the run abstains (exit 2) instead of exiting 0 on a credent
 have been signed by anyone; `--signature-only` is how a caller says that is the question they
 meant to ask.
 
-This is release candidate 1.0.0rc10; `pip install --pre` installs the newest candidate on PyPI.
+This is release candidate 1.0.0rc11; `pip install --pre` installs the newest candidate on PyPI.
 
 ## It refuses to start until you say what cryptography it is doing
 
@@ -91,10 +91,17 @@ The command decides authenticity packs (`--pack`, or stdin), with `--status-asse
 and within a freshness window; presentations (`--presentation`) and QR frames (`--qr-frames`);
 agent grants with their revocations and proofs (`--agent-grant`, with `--context` for the service's
 own context, which the grant must name); and zero-knowledge inclusion
-proofs across authorities (`--zk-proof`). `--verify-dir` re-verifies a directory of published
-vectors. `--selftest` signs its own material, so it needs liboqs and exits 3 without it; with the
-`cryptography` extra alone, verify the published vectors instead. A mode refuses a flag it would
-not read (exit 4), and `--pack` names any other signed artifact it is given (exit 2).
+proofs across authorities (`--zk-proof`). `--verifier-scope` reports the `pairwise_handle` to key your
+records by. Use the handle, like every other name in a verdict, only when `usable_offline` is true.
+In an agent grant's verdict that field is `usable`. Where one holder key must always give one handle,
+require the holder proof (`require_holder_proof=True` in `verify_presentation`), because a credential
+shown without it gives the handle of its token value. A service that trusts more than one issuer either
+requires the holder proof or keeps the issuer beside the handle, because without the holder proof the
+handle is made from the credential's own name, which each issuer gives by itself. `--verify-dir`
+re-verifies a directory of published vectors. `--selftest` signs its own material, so it needs liboqs
+and exits 3 without it; with the `cryptography` extra alone, verify the published vectors instead. A
+mode refuses a flag it would not read (exit 4), and `--pack` names any other signed artifact it is
+given (exit 2).
 
 The module `polaris_verify_cli.verifier` verifies the rest, as functions: ID tokens, epoch
 checkpoints and leaves, revocation feeds, federation manifests and status bundles, trust lists
@@ -113,6 +120,33 @@ manifests carry such edges, and the verifier accepts one by default and reports
 `attestation_signed: false`. A relying party should require that agency's signature:
 `--require-signed-attestation` beside `--zk-proof`, or `require_signed_attestation=True` in
 `verify_cross_authority` and `verify_cross_authority_zk`.
+
+A credential of another authority rests on two keys: its issuer's, and the key of the authority
+that vouches for the issuer. An authority publishes what it knows of every key, retired and
+compromised ones included, in a signed trust list (`GET /api/v1/trust-list/<agency_id>`). Fetch the
+list of an authority you trust and pass it to every such decision. Where you trust more than one
+authority, take the list from one other than the authority that vouches; with several lists, decide
+with each and accept only when every decision accepts.
+
+```python
+from polaris_verify_cli.verifier import verify_cross_authority
+
+verdict = verify_cross_authority(credential, context_id, manifests, trusted_anchors=anchors,
+                                 revocation_feed=feed, require_signed_attestation=True,
+                                 trust_list=trust_list)
+verdict["decision"], verdict["key_status"], verdict["voucher_key_status"]
+```
+
+`verify_cross_authority_via_bundle` and `verify_cross_authority_zk` take the same `trust_list`, and
+`--zk-proof` takes `--trust-list FILE`; pass `--issuer-anchor` beside it, because the list's
+publisher is judged by your anchors. A credential whose issuer key the list says is compromised is
+refused. A compromised key vouches for nobody, whether it signed the manifest or the attestation in
+it, and another authority you trust may vouch in its place. A list that is not authentic, in date and
+signed by one of your anchors, or that has an entry whose key cannot be read, refuses too. The two
+fields say what the list knew of the issuer's key and of the voucher's, on an accept as well:
+`active`, `retired`, `compromised`, `unknown` (a status word this verifier does not recognize,
+refused) or `unlisted` (not carried at that instant, not refused). With no list both are `None`
+(`null` in JSON).
 
 ### Configuring a trust root
 

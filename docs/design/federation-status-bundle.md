@@ -143,7 +143,9 @@ decides a foreign credential, fail-closed at every step:
 3. the trust and revocation decision is the **same** `verify_cross_authority`
    decision as P3.2b, run against the **member's own** signed feed. A forged,
    tampered, stale, or wrong-key member feed rejects there exactly as it would if
-   the relying party had fetched it directly.
+   the relying party had fetched it directly. With the relying party's trust list, a
+   compromised issuer key refuses there and a compromised key vouches for nobody
+   (WIRE-SPEC section 4, rule 4).
 
 On the accept path the result reports `epoch_bound`: whether the member's embedded
 epoch checkpoint is authentic, fresh, and bound to the same issuer key, so the

@@ -463,6 +463,9 @@ _NOTE_NO_WITNESS = ("no ML-DSA-65 verifier available: install liboqs-python with
 _NOTE_DEV_PLACEHOLDER = ("this run declared --dev-placeholder, so no real backend was "
                          "consulted: NOTHING here is authenticated")
 
+#: The one pack format this verifier implements (WIRE-SPEC 3.7).
+_PACK_FORMAT = "polaris-authenticity-pack/1"
+
 #: The fields an authenticity pack is made of. --verify-dir reads an object with none of them as
 #: no pack at all, rather than as a pack refused for being empty.
 _PACK_FIELDS = ("format", "token_value", "algorithm", "signature_hex", "public_key_hex")
@@ -487,11 +490,18 @@ def verify_pack(pack: dict, anchor_keys=None) -> dict:
     # out of the shipped command as a traceback on stderr, an EMPTY stdout and exit 1, a code
     # this module's own docstring does not define. A relying party parsing stdout gets
     # nothing; one branching on the exit code sees a state that is not in the table.
-    if not isinstance(tok, str):
-        verdict_note = ("token_value must be a string, got %s" % type(tok).__name__)
+    refusal = None
+    if pack.get("format", _PACK_FORMAT) != _PACK_FORMAT:
+        # WIRE-SPEC section 6: a format this verifier does not implement is refused, whatever the
+        # signature says, for the signature covers token_value alone. A pack that states no format
+        # is read as this one (3.7); a null is stated, and is not it.
+        refusal = "not a %s" % _PACK_FORMAT
+    elif not isinstance(tok, str):
+        refusal = "token_value must be a string, got %s" % type(tok).__name__
+    if refusal is not None:
         return {"algorithm": alg, "token_value": None, "signature_valid": False,
                 "witnesses": [], "authenticity": None, "issuer_trusted": None,
-                "trust_evaluated": anchor_keys is not None, "note": verdict_note}
+                "trust_evaluated": anchor_keys is not None, "note": refusal}
     verdict = {
         "algorithm": alg,
         "token_value": tok,
@@ -621,9 +631,10 @@ def verify_dir(dir_path) -> int:
         # Another signed artifact is not a pack, by the rule --pack applies (a trust list, an ID
         # token, a revocation feed in the conformance set). Judged as a pack it is refused for not
         # being one, and a vector of it expecting "invalid" would pass for that reason. The row
-        # names the flag that does check it, for whoever pointed this at the wrong directory.
+        # names the flag that does check it, for whoever pointed this at the wrong directory. A
+        # format no artifact here has is not skipped: a pack of another major is a pack refused.
         fmt = pack.get("format")
-        if isinstance(fmt, str) and fmt != "polaris-authenticity-pack/1":
+        if isinstance(fmt, str) and fmt in _OTHER_ARTIFACT_FORMATS:
             flag = _FLAG_FOR_FORMAT.get(fmt)
             print("%-34s SKIPPED (a %s, not an authenticity pack: %s)"
                   % (_echo(name), _echo(fmt), "check it with " + flag if flag else "no flag checks it, see the README"))
@@ -977,9 +988,8 @@ def verify_stapled(pack, assertion, now=None, max_window_seconds=None, anchor_ke
         reasons.append("status is %s, not ACTIVE" % s["status"])
     if s.get("issuer_trusted") is False:
         reasons.append("status assertion issuer is not trusted")
-    # Trusted means both issuers' keys are among the anchors. `in (None, True)` read "no anchors
-    # given" as trusted before this change, so a pack and an ACTIVE assertion a stranger signed were
-    # accepted; the command line abstained on that verdict, the library did not.
+    # Trusted means both issuers' keys are among the anchors. None is "no anchors given", which is
+    # not trusted: the library abstains there, as the command line does.
     unevaluated = a.get("issuer_trusted") is None or s.get("issuer_trusted") is None
     if unevaluated and not signature_only:
         reasons.append(_NO_ISSUER_ANCHOR)
@@ -1246,6 +1256,106 @@ def _edge_signature_admits(att, manifest, mv, expected_key, now, require_signed)
     return True, bool(av["signed"])
 
 
+#: The words of a trust list that refuse a key (WIRE-SPEC section 4, rule 4). "unknown" is what
+#: key_status_at answers for a status outside the fixed vocabulary: the list is newer than this
+#: verifier or it is damaged, and neither is a reason to assume the key is active.
+_REFUSED_KEY_STATUS = ("compromised", "unknown")
+
+#: An authority may vouch with two of its keys, one under its manifest and one under the signed edge
+#: the manifest carries. The verdict has one word for the voucher: the first of these either key has.
+_LEAST_FAVORABLE_FIRST = ("compromised", "unknown", "unlisted", "retired", "active")
+
+
+def _names_its_key(entry):
+    """A trust-list entry names its key as a non-empty string of hex digits (WIRE-SPEC 3.19). One that
+    does not may be about any key, so what the list knows of a key cannot be read from it."""
+    key = entry.get("public_key_hex") if isinstance(entry, dict) else None
+    return isinstance(key, str) and key != "" and _HEX_DIGITS.issuperset(key)
+
+
+class _ListedKeys:
+    """The relying party's trust list as a decision reads it: the same in every form of the section 4
+    decision (rule 4), which asks what the list says now of a key it rests on and whether that refuses
+    it, and in long-term validation (WIRE-SPEC 3.12), which asks how one authority used a key.
+
+    With no list every status is None and nothing is refused. A list that was given and is not
+    authentic, fresh, from a trusted anchor and readable refuses, for the reason `problem` gives; it is
+    never read as no list."""
+
+    def __init__(self, trust_list, now, max_window_seconds, trusted_anchors):
+        self._list, self._now, self.problem = None, now, None
+        if trust_list is None:
+            return
+        tv = verify_trust_list(trust_list, now=now, max_window_seconds=max_window_seconds,
+                               trusted_anchors=trusted_anchors)
+        if not (tv["trust_list_authentic"] and tv["fresh"]
+                and (trusted_anchors is None or tv["issuer_trusted"])):
+            self.problem = "the supplied trust list is not authentic, fresh and trusted"
+        elif not all(_names_its_key(k) for k in trust_list["keys"]):
+            self.problem = "the supplied trust list has an entry whose key cannot be read"
+        else:
+            self._list = trust_list
+
+    def status(self, public_key_hex):
+        """The word a verdict reports for a key: key_status_at's, or 'unlisted' for a key the list
+        does not carry at this instant. None when no usable list was given: nobody asked."""
+        if self._list is None:
+            return None
+        return key_status_at(self._list, public_key_hex, self._now) or "unlisted"
+
+    def used_by(self, authority, public_key_hex, instant):
+        """What the list says of a key at an instant as `authority` uses it (_key_status_for). None
+        when no usable list was given, or there is no instant to ask about."""
+        if self._list is None or instant is None:
+            return None
+        return _key_status_for(self._list, public_key_hex, authority, instant)
+
+    def owners(self, public_key_hex):
+        """Whose key this may be: the names its entries give it, "" for an entry that names nobody, or
+        the key itself when no usable list was given. Two keys with an owner in common may be in one hand."""
+        if self._list is None:
+            return frozenset({public_key_hex})
+        return frozenset(name if isinstance(name, str) else ""
+                         for name, _word in _listed_uses(self._list, public_key_hex, self._now))
+
+    def voucher(self, manifest, att, signed):
+        """The word for the authority that vouches: the less favorable of what the list says of the
+        key that signed its manifest and, where the edge is signed, of the key that signed the edge.
+        Both are the authority's, and a holder of either could have made the edge."""
+        words = {self.status(manifest.get("public_key_hex"))}
+        if signed:
+            words.add(self.status(att.get("public_key_hex")))
+        return next((w for w in _LEAST_FAVORABLE_FIRST if w in words), None)
+
+    def refusal(self, issuer_status, voucher_status):
+        """Why the list refuses the decision, or None. The issuer's key is named first: another
+        voucher cannot mend it."""
+        if self.problem is not None:
+            return self.problem
+        if issuer_status == "compromised":
+            return "the issuer key is listed COMPROMISED by a trusted trust list"
+        if issuer_status == "unknown":
+            return ("the trust list gives this issuer key a status this verifier does not recognize; "
+                    "refusing rather than assuming it is active")
+        if voucher_status == "compromised":
+            return ("the key of the authority that vouches for this issuer is listed COMPROMISED "
+                    "by a trusted trust list")
+        if voucher_status == "unknown":
+            return ("the trust list gives the key of the authority that vouches for this issuer a "
+                    "status this verifier does not recognize; refusing rather than assuming it is active")
+        return None
+
+
+def _not_a_yes_or_no(**options):
+    """Why an option that is a yes or no was not given one, or None. An object counts as true, so an
+    argument passed one place early, a trust list for one, would turn the option on and be read
+    nowhere."""
+    for name, value in options.items():
+        if isinstance(value, (dict, list, tuple)):
+            return "%s is a yes or no and was given an object; pass each option by its name" % name
+    return None
+
+
 def verify_cross_authority(pack, context_id, trusted_manifests, now=None,
                            max_window_seconds=None, trusted_anchors=None,
                            revocation_feed=None, trust_list=None,
@@ -1262,7 +1372,16 @@ def verify_cross_authority(pack, context_id, trusted_manifests, now=None,
     also show the credential is not revoked. A missing binding, a forged or stale feed,
     or a listed (revoked) credential all reject. When no feed is supplied the decision is
     the P3.2 attestation decision and `revocation_checked` is False (non-revocation was
-    not confirmed offline)."""
+    not confirmed offline).
+
+    With a `trust_list` (WIRE-SPEC section 4, rule 4) the list must be authentic, fresh and signed
+    by one of `trusted_anchors`, or the decision is reject. It is then read now for the two keys
+    the decision rests on. A credential whose issuer key it lists compromised is refused. A key it
+    lists compromised vouches for nobody, whether it signed the manifest or the edge in it, so
+    another edge or trusted manifest must. `key_status` and `voucher_key_status` say what the list
+    knew of each: 'active', 'retired', 'compromised', 'unknown' (a status word this verifier does
+    not recognize, refused too) or 'unlisted' (not carried at this instant, not refused). Both are
+    None with no list, or when the decision ended before the list was read."""
     if not isinstance(pack, dict):
         pack = {}
     if not isinstance(trusted_manifests, (list, tuple)):
@@ -1271,16 +1390,26 @@ def verify_cross_authority(pack, context_id, trusted_manifests, now=None,
     if not a["signature_valid"]:
         return {"decision": "reject", "authentic": False,
                 "reasons": ["credential is not authentic"], "via": None,
-                "revocation_checked": False, "revoked": None}
+                "revocation_checked": False, "revoked": None,
+                "key_status": None, "voucher_key_status": None}
+    misplaced = _not_a_yes_or_no(require_signed_attestation=require_signed_attestation)
+    if misplaced is not None:
+        return {"decision": "reject", "authentic": True, "reasons": [misplaced],
+                "via": None, "revocation_checked": False, "revoked": None, "attestation_signed": None,
+                "key_status": None, "voucher_key_status": None}
     if trusted_anchors is None:
         # No root, no trusted authority. Every manifest is signed by a key it lists itself, so before
         # this change any authentic, fresh manifest named here decided with no anchor given, and one a
         # stranger signed, attesting the stranger's own credential, was accepted where both SDKs
         # refuse.
         return {"decision": "reject", "authentic": True, "reasons": [_NO_TRUST_ANCHORS],
-                "via": None, "revocation_checked": False, "revoked": None, "attestation_signed": None}
+                "via": None, "revocation_checked": False, "revoked": None, "attestation_signed": None,
+                "key_status": None, "voucher_key_status": None}
     token_key = _hex_text(pack.get("public_key_hex"))
+    listed = _ListedKeys(trust_list, now, max_window_seconds, trusted_anchors)
+    knew = {"key_status": listed.status(token_key), "voucher_key_status": None}
     via = None
+    refused_voucher = None          # what the list says of the first voucher passed over
     attestation_signed = None       # P9.5: None until an edge is found
     for manifest in trusted_manifests:
         mv = verify_manifest(manifest, now=now, max_window_seconds=max_window_seconds,
@@ -1308,44 +1437,31 @@ def verify_cross_authority(pack, context_id, trusted_manifests, now=None,
                 # already refused it. A legacy edge that states no window stays open.
                 if not signed and not _attestation_window_open(att, now):
                     continue
+                voucher_status = listed.voucher(manifest, att, signed)
+                if voucher_status in _REFUSED_KEY_STATUS:
+                    refused_voucher = refused_voucher or voucher_status
+                    continue        # a refused key vouches for nobody; another edge or manifest may
+                knew["voucher_key_status"] = voucher_status
                 attestation_signed = signed
                 via = mv["authority"]
                 break
         if via:
             break
-    if not via:
+    if not via and refused_voucher is None:
         return {"decision": "reject", "authentic": True,
                 "reasons": ["no trusted authority attests to this credential's issuer in this context"
                             + (" with a signature by the attesting agency" if require_signed_attestation else "")],
                 "via": None, "revocation_checked": False, "revoked": None,
-                "attestation_signed": None}
-    # P8.7b: a trust list the relying party holds decides the issuer KEY's status independently
-    # of the issuer's own manifest -- a compromised key rejects the credential outright.
-    if trust_list is not None:
-        tv = verify_trust_list(trust_list, now=now, max_window_seconds=max_window_seconds, trusted_anchors=trusted_anchors)
-        if not (tv["trust_list_authentic"] and tv["fresh"]) or (trusted_anchors is not None and not tv["issuer_trusted"]):
-            return {"decision": "reject", "authentic": True,
-                    "reasons": ["the supplied trust list is not authentic, fresh and trusted"],
-                    "via": via, "revocation_checked": False, "revoked": None, "key_status": None,
-                    "attestation_signed": attestation_signed}
-        status = key_status_at(trust_list, token_key, now)
-        if status == "compromised":
-            return {"decision": "reject", "authentic": True,
-                    "reasons": ["the issuer key is listed COMPROMISED by a trusted trust list"],
-                    "via": via, "revocation_checked": False, "revoked": None, "key_status": status,
-                    "attestation_signed": attestation_signed}
-        # A status this verifier does not recognise is not a licence to proceed. The wire
-        # specification fixes the vocabulary; a list carrying anything else is either a
-        # newer list this verifier cannot read or a corrupted one, and both are reasons to
-        # stop rather than to continue. Before 2026-09-17 `key_status_at` answered "active"
-        # for every out-of-vocabulary value, so 'COMPROMISED' with a capital letter read as
-        # a usable key.
-        if status == "unknown":
-            return {"decision": "reject", "authentic": True,
-                    "reasons": ["the trust list gives this issuer key a status this verifier "
-                                "does not recognise; refusing rather than assuming it is active"],
-                    "via": via, "revocation_checked": False, "revoked": None, "key_status": status,
-                    "attestation_signed": attestation_signed}
+                "attestation_signed": None, **knew, "voucher_key_status": None}
+    if not via:
+        knew["voucher_key_status"] = refused_voucher
+    # P8.7b: a trust list the relying party holds decides both KEYS' status independently of the
+    # manifest, which whoever holds a compromised key can sign.
+    refusal = listed.refusal(knew["key_status"], knew["voucher_key_status"])
+    if refusal is not None:
+        return {"decision": "reject", "authentic": True, "reasons": [refusal],
+                "via": via, "revocation_checked": False, "revoked": None,
+                "attestation_signed": attestation_signed, **knew}
     # P3.2b: fail-closed revocation propagation, if the relying party supplies the feed.
     if revocation_feed is not None:
         rv = verify_revocation_feed(revocation_feed, now=now,
@@ -1355,18 +1471,18 @@ def verify_cross_authority(pack, context_id, trusted_manifests, now=None,
                     "reasons": ["the issuer's revocation feed is not authentic, fresh, and bound to "
                                 "the issuer key -- non-revocation cannot be confirmed"],
                     "via": via, "revocation_checked": True, "revoked": None,
-                    "attestation_signed": attestation_signed}
+                    "attestation_signed": attestation_signed, **knew}
         if is_revoked(revocation_feed, pack.get("token_value") or ""):
             return {"decision": "reject", "authentic": True,
                     "reasons": ["credential is revoked in the issuer's published revocation feed"],
                     "via": via, "revocation_checked": True, "revoked": True,
-                    "attestation_signed": attestation_signed}
+                    "attestation_signed": attestation_signed, **knew}
         return {"decision": "accept", "authentic": True, "reasons": [], "via": via,
                 "revocation_checked": True, "revoked": False,
-                "attestation_signed": attestation_signed}
+                "attestation_signed": attestation_signed, **knew}
     return {"decision": "accept", "authentic": True, "reasons": [], "via": via,
             "revocation_checked": False, "revoked": None,
-            "attestation_signed": attestation_signed}
+            "attestation_signed": attestation_signed, **knew}
 
 
 # ---------------------------------------------------------------------------
@@ -1858,7 +1974,7 @@ def verify_status_bundle(bundle, now=None, max_window_seconds=None, publisher_ke
 def verify_cross_authority_via_bundle(pack, context_id, trusted_manifests, bundle,
                                       now=None, max_window_seconds=None,
                                       trusted_anchors=None, publisher_key=None,
-                                      require_signed_attestation=False):
+                                      require_signed_attestation=False, *, trust_list=None):
     """Decide a FOREIGN credential OFFLINE using an aggregate status bundle (P3.2c) as the
     status transport, instead of the issuer's individually-fetched revocation feed. The
     answer equals what the issuer's own feed would give; the aggregator cannot change it.
@@ -1870,7 +1986,8 @@ def verify_cross_authority_via_bundle(pack, context_id, trusted_manifests, bundl
         that omits an authority cannot thereby make its credentials verifiable;
       - the trust + revocation decision is the SAME verify_cross_authority decision, run
         against the MEMBER's own signed feed, so a forged or tampered member feed rejects
-        exactly as it would if fetched directly.
+        exactly as it would if fetched directly;
+      - a `trust_list` is read by that same decision, for the issuer's key and the voucher's.
     On the accept path, `epoch_bound` reports whether the member's embedded epoch checkpoint
     is authentic, fresh, and bound to the same issuer key -- the status tied to a committed
     epoch rather than a bare point in time."""
@@ -1881,7 +1998,8 @@ def verify_cross_authority_via_bundle(pack, context_id, trusted_manifests, bundl
     bv = verify_status_bundle(bundle, now=now, max_window_seconds=max_window_seconds,
                               publisher_key=publisher_key)
     base = {"via": None, "revocation_checked": False, "revoked": None, "in_bundle": None,
-            "epoch_bound": None, "bundle_ok": bool(bv["bundle_authentic"] and bv["fresh"])}
+            "epoch_bound": None, "bundle_ok": bool(bv["bundle_authentic"] and bv["fresh"]),
+            "key_status": None, "voucher_key_status": None}
     if not (bv["bundle_authentic"] and bv["fresh"]):
         return {**base, "decision": "reject", "authentic": None,
                 "reasons": ["the status bundle is not authentic or not fresh"]}
@@ -1907,6 +2025,7 @@ def verify_cross_authority_via_bundle(pack, context_id, trusted_manifests, bundl
                                       max_window_seconds=max_window_seconds,
                                       trusted_anchors=trusted_anchors,
                                       revocation_feed=member.get("revocation_feed"),
+                                      trust_list=trust_list,
                                       require_signed_attestation=require_signed_attestation)
     decision["in_bundle"] = True
     decision["bundle_ok"] = True
@@ -2062,7 +2181,7 @@ def verify_cross_authority_zk(proof_bundle, epoch_checkpoint, context_id, truste
                               now=None, max_window_seconds=None, trusted_anchors=None,
                               expected_nonce=None, zk_binary=None, expected_scope=None,
                               seen_nullifiers=None, min_anonymity_set=DEFAULT_MIN_ANONYMITY_SET,
-                              require_signed_attestation=False, signature_only=False):
+                              require_signed_attestation=False, signature_only=False, *, trust_list=None):
     """Decide a HOLDER's zero-knowledge inclusion proof against a FOREIGN authority's epoch,
     OFFLINE (P3.2d). Accept iff: (1) the foreign epoch checkpoint is authentic and fresh, and
     signed by an authority a trusted manifest attests IN the presented context -- so the epoch
@@ -2088,22 +2207,33 @@ def verify_cross_authority_zk(proof_bundle, epoch_checkpoint, context_id, truste
 
     With no `trusted_anchors` no authority is trusted and the decision is reject, as on the
     credential path, unless the caller asks for the proof and its binding alone
-    (`signature_only=True`), in which case any authentic, fresh manifest named here may attest."""
+    (`signature_only=True`), in which case any authentic, fresh manifest named here may attest.
+
+    A `trust_list` is read as verify_cross_authority reads it, before any proof is: the issuer's key
+    is the one that signed the checkpoint, the voucher's the one that signed the manifest and, for a
+    signed edge, the one that signed the edge. With `signature_only` and no anchors, the list's
+    publisher is not judged either."""
     cv = verify_epoch_checkpoint(epoch_checkpoint, now=now, max_window_seconds=max_window_seconds)
     base = {"decision": "reject",
             "checkpoint_authentic": bool(cv["checkpoint_authentic"] and cv["fresh"]),
             "issuer_trusted": None, "bound": None, "proof_verified": None, "nullifier": None,
-            "fresh_nullifier": None, "via": None, "attestation_signed": None, "reasons": []}
+            "fresh_nullifier": None, "via": None, "attestation_signed": None,
+            "key_status": None, "voucher_key_status": None, "reasons": []}
     if not (cv["checkpoint_authentic"] and cv["fresh"]):
         return {**base, "reasons": ["the foreign epoch checkpoint is not authentic or not fresh"]}
+    misplaced = _not_a_yes_or_no(require_signed_attestation=require_signed_attestation,
+                                 signature_only=signature_only)
+    if misplaced is not None:
+        return {**base, "reasons": [misplaced]}
     if trusted_anchors is None and not signature_only:
-        # Before this change the trust check below was skipped with no anchor given, so any authentic,
-        # fresh manifest named here attested the checkpoint's issuer.
+        # Without an anchor nothing here says whose manifest may attest the checkpoint's issuer.
         return {**base, "reasons": [_NO_TRUST_ANCHORS]}
     cp_key = _hex_text((epoch_checkpoint or {}).get("public_key_hex")) if isinstance(epoch_checkpoint, dict) else None
     if not isinstance(trusted_manifests, (list, tuple)):
         trusted_manifests = []
-    via = attestation_signed = None
+    listed = _ListedKeys(trust_list, now, max_window_seconds, trusted_anchors)
+    base["key_status"] = listed.status(cp_key)
+    via = attestation_signed = voucher_status = refused_voucher = None
     for manifest in trusted_manifests:
         mv = verify_manifest(manifest, now=now, max_window_seconds=max_window_seconds,
                              trusted_anchors=trusted_anchors)
@@ -2120,14 +2250,22 @@ def verify_cross_authority_zk(proof_bundle, epoch_checkpoint, context_id, truste
                 admitted, signed = _edge_signature_admits(att, manifest, mv, cp_key, now,
                                                           require_signed_attestation)
                 if admitted:
+                    voucher_status = listed.voucher(manifest, att, signed)
+                    if voucher_status in _REFUSED_KEY_STATUS:
+                        refused_voucher = refused_voucher or voucher_status
+                        continue    # a refused key vouches for nobody; another edge or manifest may
                     via, attestation_signed = mv["authority"], signed
                     break
         if via:
             break
     base["issuer_trusted"] = bool(via)
     base["attestation_signed"] = attestation_signed
-    if not via:
+    if not via and refused_voucher is None:
         return {**base, "reasons": ["no trusted authority attests to the checkpoint's issuer in this context"]}
+    base["voucher_key_status"] = voucher_status if via else refused_voucher
+    refusal = listed.refusal(base["key_status"], base["voucher_key_status"])
+    if refusal is not None:
+        return {**base, "via": via, "issuer_trusted": False, "reasons": [refusal]}
     epoch = (epoch_checkpoint.get("epoch") if isinstance(epoch_checkpoint, dict) else None) or {}
     size = epoch.get("committed_count") if isinstance(epoch, dict) else None
     if isinstance(size, bool) or not isinstance(size, int) or size < max(1, int(min_anonymity_set)):
@@ -2315,9 +2453,10 @@ def verify_timestamp_anchor(ts, log_key=None, trusted_witnesses=None, threshold=
     timestamp's hash, the head is an authentic head of that log signed by `log_key` (the log
     key the caller names; with none, nothing is anchored), and the proof reconstructs the head.
     With trusted_witnesses the head must also be cosigned by `threshold` distinct trusted
-    witnesses (`anchor.cosignatures`): a stolen authority key can sign a fresh head over a
-    fabricated log, but it cannot make a witness have cosigned that head at the claimed time.
-    Total on hostile input."""
+    witnesses (`anchor.cosignatures`): a stolen key that signs the log's heads too can sign one
+    over a fabricated log, and a witness cosigns only a head that extends the last one it
+    accepted. For a caller that names witnesses a stolen key alone cannot anchor a timestamp: its
+    hash has to be in the authority's own log. Total on hostile input."""
     v = {"anchored": False, "sth_authentic": False, "log_matches": None, "witnessed": None,
          "cosigner_count": 0, "timestamp_hash": None, "index": None, "tree_size": None, "note": None}
     if not isinstance(ts, dict):
@@ -2888,33 +3027,103 @@ def attach_ltv(doc, timestamp=None, manifest=None, epoch_checkpoint=None, revoca
     return out
 
 
+def _fewest_authorities(keys):
+    """How many different authorities a set of keys shows for certain, each key given as the set of its
+    owners: the fewest that could hold them all (WIRE-SPEC 3.12). An owner with a key of its own is one
+    of them; a key that is left has several owners, none of them counted yet, and any could hold it."""
+    certain = {owner for owners in keys if len(owners) == 1 for owner in owners}
+    left = frozenset(owners for owners in keys if not owners & certain)
+    if not left:
+        return len(certain)
+    one = min(left, key=lambda owners: (len(owners), sorted(owners)))
+    return len(certain) + 1 + min(_fewest_authorities(rest) for rest in {
+        frozenset(owners for owners in left if owner not in owners) for owner in one})
+
+
+#: How long before the document's own signed_at a timestamp may be and still count (WIRE-SPEC 3.12): the
+#: clocks of the signer and of a timestamp authority may differ by this much.
+_SIGNED_AT_TOLERANCE_SECONDS = 300
+
+
+def _timestamp_fault(entry, signature_note, listed, list_given, same_key, before_signing):
+    """Why a timestamp shows nothing, whatever instant is asked about, or None (WIRE-SPEC 3.12).
+    `same_key` says that the key which signed the document made it, and `before_signing` that its
+    instant is too long before the document's own signed_at."""
+    if not entry["authentic"]:
+        return "timestamp_authentic: %s" % (signature_note or "the timestamp is not authentic")
+    if not entry["binds"]:
+        return "timestamp_binds: the timestamp is not over this statement and signature"
+    if entry["trusted"] is None:
+        return "no trusted timestamp-authority anchors given"
+    if not entry["trusted"]:
+        return "timestamp authority not trusted"
+    if not entry["independent"]:
+        return "timestamp_independent: " + (
+            "the key that signed the document made the timestamp" if same_key else
+            "the trust list gives the key that made the timestamp to the signer's own authority")
+    if listed.problem is not None:
+        return listed.problem
+    if list_given and entry["key_status_per_trust_list"] != "active":
+        return ("timestamp authority key not active at its timestamp's instant per the trust list (%s)"
+                % (entry["key_status_per_trust_list"] or "not listed then"))
+    if before_signing:
+        return "the timestamp states an instant more than five minutes before the document's signed_at"
+    return None
+
+
+#: What the verdict says of a good timestamp made after the instant it judges the document at.
+_LATER_TIMESTAMP = "later than the instant the document is judged at"
+
+
 def verify_signed_document(doc, now=None, trusted_anchors=None, document_bytes=None, trust_list=None, timestamp_anchors=None,
                            require_anchored=False, trusted_witnesses=None, witness_threshold=1, timestamp_quorum=1,
                            timestamp_log_key=None):
     """Verify a signed document OFFLINE (P8.5): the signer's ML-DSA-65 signature over
     SHA3-256(canonical) (two witnesses); with trusted_anchors, signer trust; with
-    document_bytes, that the container binds them. Then LONG-TERM VALIDATION from the embedded
-    evidence: the timestamp is authentic and binds the statement AND signature (so the
-    signature existed at the timestamp's instant); the signer's manifest was authentic and
-    fresh AT THAT INSTANT and listed the signing key as active; and, for a holder-authorized
-    signature, the signer's revocation feed at that instant did not list the credential.
-    P8.5b (v9.341): `timestamp_quorum` demands that many DISTINCT trusted, independent authorities
-    among ltv.timestamp and ltv.timestamps; `require_anchored` demands an anchored timestamp
-    (inclusion evidence in the authority's append-only timestamp log), cosigned by
-    `witness_threshold` of `trusted_witnesses` when those are given, under a head signed by
-    `timestamp_log_key`, the log key the relying party names. It has no default: the timestamp's
-    own key is not the log's (the product signs a timestamp with the agency key and the log's head
-    with the instance key), so with no log key nothing is anchored. With a trust list the
-    timestamp authority's key must have been active at the instant, like the signer's.
-    `timestamp_anchors` (v9.334) names the timestamp authorities the verifier trusts, distinct
-    from the signer anchors: valid_long_term requires the timestamp trusted AND independent of
-    the signing key, so neither a stranger's timestamp nor a signer's own (backdatable) one counts.
-    valid_long_term is the conjunction: it holds even after the key is rotated or retired,
-    because it is decided at the instant the evidence fixes, not now. It also requires the
-    SIGNER trusted: its key among `trusted_anchors`, or active at the instant on a trust list
-    whose publisher is among them, so with no signer anchors it is False. The manifest in the
-    container is the signer's own, so without that a stranger's key with its own manifest and a
-    trusted authority's timestamp was valid long-term. No network."""
+    document_bytes, that the container binds them. `signer` is the signer's own word, as `authority`
+    is a timestamp's: whose key it is, the trust list or the anchors say. Then LONG-TERM VALIDATION
+    from the embedded evidence, decided at one instant and not now, so it holds after the key is
+    rotated or retired.
+
+    The evidence is not signed, and neither is the order of its timestamps, so ltv.timestamp and
+    ltv.timestamps are read alike. A timestamp shows that the signature existed by the instant it
+    states. It counts when it is authentic and binds the statement AND signature, when its key is
+    among `timestamp_anchors` (distinct from the signer anchors) and is not the signer's own, and,
+    with a trust list, when that key was active at that instant for the timestamp's authority. The
+    signer's own keys are the signing key and, with a trust list, each key that the list gives a name
+    it gives the signing key. One that states an instant more than five minutes before the document's
+    own `signed_at` does not count; a `signed_at` that is absent or states no instant is not compared.
+    The document is valid long term if at the instant T of one of the counted timestamps
+
+      * `timestamp_quorum` different authorities have stamped it, by T. Two keys are one authority's
+        when the trust list gives them a name in common, and with no list each key is one;
+      * with `require_anchored`, one of those timestamps is anchored (inclusion evidence in the
+        authority's append-only timestamp log), under a head signed by `timestamp_log_key` and, when
+        `trusted_witnesses` are given, cosigned by `witness_threshold` of them. The log key has no
+        default: the product signs a timestamp with the agency key and the log's head with the
+        instance key, so with none named nothing is anchored;
+      * the signer's key was active. The signer's manifest shows it within its window; with a trust
+        list the list has to show it at T, and the manifest at T or at a counted timestamp before it;
+      * for a holder-authorized signature, the signer's revocation feed held at T and did not list
+        the credential. A trust list says nothing of a credential;
+      * and the signer is trusted: its key among `trusted_anchors`, or active on a trust list one of
+        them publishes. The manifest is the signer's own word, so with no anchors nothing is valid.
+
+    `ltv.instant` is the earliest such T, which need not be the instant of ltv.timestamp, and
+    `independent_timestamps`, `timestamp_anchored`, `timestamp_witnessed` and the signer's fields are
+    about it. When there is none, it is the earliest instant by which the quorum and the anchor are
+    met, or the last timestamp's when they never are, and `note` gives the reasons. The fields named
+    timestamp_authentic, _binds, _authority_trusted, _independent and _authority_key_status are about
+    ltv.timestamp. `ltv.timestamps` has one entry for each timestamp, with its own `instant`, whether
+    it counted (`qualifies`) and, if not, why (`note`).
+
+    A trust list judges each key as its own authority uses it: a compromise counts whichever
+    authority's entry records it, a retirement only for the authority whose name the entry has, or any
+    retirement when no entry has the name of that authority (_key_status_for). The list must be
+    authentic, fresh, signed by one of `trusted_anchors`, and readable in every entry: any other says
+    nothing of any key, so the document is not valid long term, and `note` gives the reason. With no
+    anchors its publisher is not judged and its words are reported, as every other fact is, beside a
+    valid_long_term of False. No network."""
     if not isinstance(doc, dict):
         doc = {}
     d = doc.get("document") if isinstance(doc.get("document"), dict) else {}
@@ -2994,127 +3203,135 @@ def verify_signed_document(doc, now=None, trusted_anchors=None, document_bytes=N
         return v
     L = v["ltv"]
     L["present"] = True
-    ts = ltv.get("timestamp")
-    # v9.334: a cryptographically authentic timestamp is not yet TRUSTED time evidence. Anyone
-    # can mint an ML-DSA key and sign a timestamp, and a signer's own key (or a thief holding
-    # it) can backdate one; so long-term validity requires the timestamp authority to be one
-    # the verifier trusts (timestamp_anchors, distinct from the signer anchors) AND distinct
-    # from the signing key. Without anchors the verdict reports the facts and claims nothing.
-    tv = verify_timestamp(ts, anchor_keys=timestamp_anchors)
-    L["timestamp_authentic"] = bool(tv.get("timestamp_authentic"))
-    L["timestamp_binds"] = bool(timestamp_binds(ts, document_signature_material(doc)))
-    L["timestamp_authority_trusted"] = tv.get("issuer_trusted")
-    ts_key = _hex_text((ts.get("public_key_hex") if isinstance(ts, dict) else ""))
-    L["timestamp_independent"] = bool(ts_key) and ts_key != signer_key
-    L["instant"] = tv.get("issued_at")
+    signer, material = doc.get("signer"), document_signature_material(doc)
+    listed = _ListedKeys(trust_list, now, None, trusted_anchors)
+    # Each timestamp by itself. A cryptographically authentic one is not yet TRUSTED time evidence:
+    # anyone can mint an ML-DSA key and sign a timestamp, and a signer's own key (or a thief holding
+    # it) can backdate one, so its authority is one the verifier trusts (timestamp_anchors, distinct
+    # from the signer anchors) and its key is not the signing key nor, where a trust list gives names,
+    # another key of the signer's authority. With a trust list that key was active, for the
+    # timestamp's authority, at the instant the timestamp itself states.
+    signers = listed.owners(signer_key)
     try:
-        instant = _parse_iso(tv.get("issued_at"))
+        signed_at = _parse_iso(doc.get("signed_at"))
     except Exception:
-        instant = None
-    manifest = ltv.get("manifest")
-    if instant is not None and isinstance(manifest, dict):
-        mv = verify_manifest(manifest, now=instant)
-        active = signer_key is not None and any(isinstance(a, dict) and _hex_text(a.get("public_key_hex")) == signer_key
-                     and _status_of(a) == "active" for a in mv.get("anchors") or [])
-        L["signer_key_active_at_instant"] = bool(mv.get("manifest_authentic") and mv.get("fresh")
-                                                 and _hex_text(manifest.get("public_key_hex")) == signer_key and active)
-    else:
-        L["signer_key_active_at_instant"] = False
-    obo = doc.get("on_behalf_of") if isinstance(doc.get("on_behalf_of"), dict) else None
-    revocation_why = None
-    if obo and obo.get("credential_hash"):
-        feed = ltv.get("revocation_feed")
-        if instant is not None and isinstance(feed, dict):
-            fv = verify_revocation_feed(feed, now=instant, issuer_key=signer_key)
-            feed_ok = bool(fv.get("feed_authentic") and fv.get("fresh") and fv.get("issuer_matches") is not False)
-            listed = is_revoked_leaf(feed, obo["credential_hash"])
-            L["credential_unrevoked_at_instant"] = feed_ok and not listed
-            revocation_why = ("credential revoked at the instant" if feed_ok and listed else
-                              "no authentic, fresh revocation feed from the signer at the instant")
-        else:
-            L["credential_unrevoked_at_instant"] = False
-            revocation_why = "no revocation feed at the instant for a holder-authorized signature"
-    # P8.7b: with a trust list the verifier trusts, the signer key's status AT THE INSTANT is
-    # decided independently of the signer's own manifest (which a compromised key could forge).
-    L["signer_key_status_per_trust_list"] = None
-    listed_by_trusted_publisher = False
-    if trust_list is not None:
-        tlv = verify_trust_list(trust_list, now=now, trusted_anchors=trusted_anchors)
-        L["signer_key_status_per_trust_list"] = (key_status_at(trust_list, signer_key, instant)
-                                                 if (tlv["trust_list_authentic"] and tlv["fresh"] and instant is not None) else None)
-        listed_by_trusted_publisher = (tlv.get("issuer_trusted") is True
-                                       and L["signer_key_status_per_trust_list"] == "active")
+        signed_at = None    # the format signs the member and asks for no instant in it: nothing to compare
+    first, further = ltv.get("timestamp"), ltv.get("timestamps")
+    L["timestamp_authentic"] = L["timestamp_binds"] = L["timestamp_independent"] = False
+    when = None    # the instant the document is judged at; ltv.timestamp's until a timestamp counts
+    good = []      # (its instant, the instant as stated, its key's owners, its entry), of each that counts
+    for ts in [first] + (list(further) if isinstance(further, (list, tuple)) else []):
+        if not isinstance(ts, dict):
+            continue
+        tv = verify_timestamp(ts, anchor_keys=timestamp_anchors)
+        ts_key = _hex_text(ts.get("public_key_hex"))
+        try:
+            made = _parse_iso(ts.get("issued_at"))
+        except Exception:
+            made = None       # and the timestamp is not authentic (verify_timestamp)
+        entry = {"authority": ts.get("authority"), "instant": ts.get("issued_at"),
+                 "authentic": bool(tv.get("timestamp_authentic")), "binds": bool(timestamp_binds(ts, material)),
+                 "trusted": tv.get("issuer_trusted"),
+                 "independent": bool(ts_key) and ts_key != signer_key and signers.isdisjoint(listed.owners(ts_key)),
+                 "anchored": None, "witnessed": None,
+                 "key_status_per_trust_list": listed.used_by(ts.get("authority"), ts_key, made)}
+        if isinstance(ts.get("anchor"), dict):
+            av = verify_timestamp_anchor(ts, log_key=timestamp_log_key, trusted_witnesses=trusted_witnesses,
+                                         threshold=witness_threshold)
+            entry["anchored"], entry["witnessed"] = bool(av.get("anchored")), av.get("witnessed")
+        # signed_at is under the document's signature, so a timestamp authority's key does not move it.
+        before_signing = (signed_at is not None and made is not None
+                          and (signed_at - made).total_seconds() > _SIGNED_AT_TOLERANCE_SECONDS)
+        entry["note"] = _timestamp_fault(entry, tv.get("note"), listed, trust_list is not None, ts_key == signer_key, before_signing)
+        entry["qualifies"] = entry["note"] is None
+        if entry["qualifies"]:
+            good.append((made, ts.get("issued_at"), listed.owners(ts_key), entry))
+        L["timestamps"].append(entry)
+        if ts is first:
+            L["instant"], when = entry["instant"], made
+            L["timestamp_authentic"], L["timestamp_binds"] = entry["authentic"], entry["binds"]
+            L["timestamp_authority_trusted"], L["timestamp_independent"] = entry["trusted"], entry["independent"]
+            L["timestamp_authority_key_status_per_trust_list"] = entry["key_status_per_trust_list"]
+    good.sort(key=lambda g: g[:2])
+    # The signer's evidence. Its signatures are checked once; what changes with the instant is
+    # whether the manifest and the feed hold then, and what the list says of the key.
+    manifest, feed = ltv.get("manifest"), ltv.get("revocation_feed")
+    obo = doc.get("on_behalf_of") if isinstance(doc.get("on_behalf_of"), dict) else {}
+    own_manifest = own_feed = revoked = False
+    if isinstance(manifest, dict):
+        mv = verify_manifest(manifest)
+        own_manifest = bool(mv.get("manifest_authentic") and signer_key is not None
+                            and _hex_text(manifest.get("public_key_hex")) == signer_key
+                            and any(isinstance(a, dict) and _hex_text(a.get("public_key_hex")) == signer_key
+                                    and _status_of(a) == "active" for a in mv.get("anchors") or []))
+    if obo.get("credential_hash") and isinstance(feed, dict):
+        fv = verify_revocation_feed(feed, issuer_key=signer_key)
+        own_feed = bool(fv.get("feed_authentic") and fv.get("issuer_matches") is not False)
+        revoked = is_revoked_leaf(feed, obo["credential_hash"])
+
+    def holds(signed, at):
+        window = {"fresh": False}
+        if at is not None:
+            _verify_window(signed, window, at, None)
+        return window["fresh"]
+
+    manifest_from = next((g[0] for g in good if own_manifest and holds(manifest, g[0])), None)
+
+    def signer_evidence(at):
+        """What the evidence shows of the signer at an instant, in the verdict's fields. A fact that
+        holds for a window is shown within it; the list alone can show the key active after it."""
+        word = listed.used_by(signer, signer_key, at)
+        return {"signer_key_status_per_trust_list": word,
+                "signer_key_active_at_instant": own_manifest and (
+                    holds(manifest, at) or (word == "active" and manifest_from is not None and manifest_from <= at)),
+                "credential_unrevoked_at_instant":
+                    (own_feed and holds(feed, at) and not revoked) if obo.get("credential_hash") else None}
+
+    def suffices(shown):
+        return (shown["signer_key_active_at_instant"] and shown["credential_unrevoked_at_instant"] is not False
+                and (trust_list is None or shown["signer_key_status_per_trust_list"] == "active"))
+
+    # A timestamp shows that the document existed by its instant and nothing of an earlier one, and up
+    # to quorum - 1 of the authorities may be lying. So the document is shown to have existed at the
+    # instant by which a whole quorum, and the anchored timestamp where one is asked for, have
+    # stamped it, and at each later one: the earliest of these at which the signer's evidence holds
+    # decides. No timestamp added to the container undoes that, and their order is no part of it.
+    quorum = max(1, int(timestamp_quorum or 1))
+    keys, anchored, existed = set(), not require_anchored, []
+    for made, stated, owners, entry in good:
+        keys.add(owners)
+        anchored = anchored or bool(entry["anchored"] and (trusted_witnesses is None or entry["witnessed"]))
+        if existed or (anchored and _fewest_authorities(frozenset(keys)) >= quorum):
+            existed.append((made, stated))
+    decided = next((e for e in existed if suffices(signer_evidence(e[0]))), None)
+    if good:
+        when, L["instant"] = decided or (existed[0] if existed else good[-1][:2])
+    L.update(signer_evidence(when))
+    keys = set()
+    L["timestamp_anchored"], L["timestamp_witnessed"] = False, None if trusted_witnesses is None else False
+    for made, _stated, owners, entry in good:
+        if made > when:
+            entry["qualifies"], entry["note"] = False, _LATER_TIMESTAMP
+            continue
+        keys.add(owners)
+        if entry["anchored"]:
+            L["timestamp_anchored"] = True
+            if trusted_witnesses is not None and entry["witnessed"]:
+                L["timestamp_witnessed"] = True
+    L["independent_timestamps"] = _fewest_authorities(frozenset(keys))
+    listed_by_trusted_publisher = trusted_anchors is not None and L["signer_key_status_per_trust_list"] == "active"
     # A trust anchor set names who may sign. The signer's own manifest says only that the key
     # was active in ITS OWN view, so the signer must be one of the anchors, or be listed active
-    # at the instant by a trust list one of them publishes. With no anchors that held by default
-    # before this change, so a stranger's signature with a trusted authority's timestamp was
-    # valid long-term.
+    # at the instant by a trust list one of them publishes. With no anchors neither holds.
     signer_trust_ok = v["signer_trusted"] is True or listed_by_trusted_publisher
-    # P8.5b (v9.341): every timestamp the container carries (ltv.timestamp, then ltv.timestamps)
-    # is judged the same way; those that are authentic, bound, trusted and independent of the
-    # signer count toward a QUORUM of distinct authorities. An anchored timestamp (inclusion
-    # evidence in the timestamp log, witnessed when the verifier names witnesses) is what
-    # survives the authority's key being stolen later. With a trust list, the authority's key
-    # must have been ACTIVE at the instant, exactly as the signer's must.
-    material = document_signature_material(doc)
-    quorum_keys, tl_ok = set(), None
-    if trust_list is not None:
-        _tlv = verify_trust_list(trust_list, now=now, trusted_anchors=trusted_anchors)
-        tl_ok = bool(_tlv["trust_list_authentic"] and _tlv["fresh"])
-    for t in [ts] + [x for x in (ltv.get("timestamps") or []) if isinstance(x, dict)]:
-        if not isinstance(t, dict):
-            continue
-        tv_i = verify_timestamp(t, anchor_keys=timestamp_anchors)
-        t_key = _hex_text(t.get("public_key_hex"))
-        entry = {"authority": t.get("authority"), "authentic": bool(tv_i.get("timestamp_authentic")),
-                 "binds": bool(timestamp_binds(t, material)), "trusted": tv_i.get("issuer_trusted"),
-                 "independent": bool(t_key) and t_key != signer_key, "anchored": None, "witnessed": None,
-                 "key_status_per_trust_list": None}
-        if tl_ok and instant is not None and t_key:
-            entry["key_status_per_trust_list"] = key_status_at(trust_list, t_key, instant)
-        if isinstance(t.get("anchor"), dict):
-            av = verify_timestamp_anchor(t, log_key=timestamp_log_key, trusted_witnesses=trusted_witnesses,
-                                         threshold=witness_threshold)
-            entry["anchored"] = bool(av.get("anchored"))
-            entry["witnessed"] = av.get("witnessed")
-        qualifies = (entry["authentic"] and entry["binds"] and entry["trusted"] is True and entry["independent"]
-                     and (trust_list is None or entry["key_status_per_trust_list"] == "active"))
-        entry["qualifies"] = qualifies
-        if qualifies:
-            quorum_keys.add(t_key)
-            if entry["anchored"]:
-                L["timestamp_anchored"] = True
-                if trusted_witnesses is not None and entry["witnessed"]:
-                    L["timestamp_witnessed"] = True
-        L["timestamps"].append(entry)
-    L["independent_timestamps"] = len(quorum_keys)
-    if L["timestamp_anchored"] is None:
-        L["timestamp_anchored"] = False
-    if trusted_witnesses is not None and L["timestamp_witnessed"] is None:
-        L["timestamp_witnessed"] = False
-    if L["timestamps"]:
-        L["timestamp_authority_key_status_per_trust_list"] = L["timestamps"][0]["key_status_per_trust_list"]
-    quorum = max(1, int(timestamp_quorum or 1))
-    anchored_ok = (not require_anchored) or (L["timestamp_anchored"] and (trusted_witnesses is None or L["timestamp_witnessed"]))
-    v["valid_long_term"] = bool(v["document_authentic"] and L["timestamp_authentic"] and L["timestamp_binds"]
-                                and L["timestamp_authority_trusted"] is True and L["timestamp_independent"]
-                                and (trust_list is None or L["timestamp_authority_key_status_per_trust_list"] == "active")
-                                and L["independent_timestamps"] >= quorum and anchored_ok
-                                and L["signer_key_active_at_instant"]
-                                and L["credential_unrevoked_at_instant"] is not False
-                                and (trust_list is None or L["signer_key_status_per_trust_list"] == "active")
-                                and signer_trust_ok)
+    v["valid_long_term"] = decided is not None and signer_trust_ok
     if not v["valid_long_term"]:
-        # One list, joined once: the note read "failed: , signer not trusted" when only the trust
-        # gates failed, each clause carrying its own leading separator (before this change).
-        why = [k for k in ("timestamp_authentic", "timestamp_binds", "timestamp_independent",
-                           "signer_key_active_at_instant") if not L[k]]
-        if L["timestamp_authority_trusted"] is None:
-            why.append("no trusted timestamp-authority anchors given")
-        elif L["timestamp_authority_trusted"] is False:
-            why.append("timestamp authority not trusted")
-        if trust_list is not None and L["timestamp_authority_key_status_per_trust_list"] != "active":
-            why.append("timestamp authority key not active at the instant per the trust list")
+        # One list, joined once, so that a clause carries no separator of its own.
+        why = sorted({e["note"] for e in L["timestamps"]} - {None, _LATER_TIMESTAMP})
+        if not L["timestamps"]:
+            why.append("no timestamp in the evidence")
+        if listed.problem is not None and listed.problem not in why:
+            why.append(listed.problem)
         if L["independent_timestamps"] < quorum:
             why.append("timestamp quorum not met (%d of %d independent authorities)" % (L["independent_timestamps"], quorum))
         if require_anchored and not L["timestamp_anchored"]:
@@ -3122,8 +3339,19 @@ def verify_signed_document(doc, now=None, trusted_anchors=None, document_bytes=N
                        + ("" if timestamp_log_key is not None else " (no timestamp log key was named)"))
         elif require_anchored and trusted_witnesses is not None and not L["timestamp_witnessed"]:
             why.append("the anchor's head is not witnessed by a trusted witness")
+        if existed and existed[0][0] > good[0][0]:
+            why.append("the timestamps this policy asks for are complete only at %s, the instant judged" % L["instant"])
+        if not L["signer_key_active_at_instant"]:
+            why.append("signer_key_active_at_instant: the signer's manifest does not show its key active at the instant")
+        if trust_list is not None and listed.problem is None and L["signer_key_status_per_trust_list"] != "active":
+            why.append("signer key not active at the instant per the trust list")
         if L["credential_unrevoked_at_instant"] is False:
-            why.append(revocation_why)
+            if when is None or not isinstance(feed, dict):
+                why.append("no revocation feed at the instant for a holder-authorized signature")
+            elif own_feed and holds(feed, when):
+                why.append("credential revoked at the instant")
+            else:
+                why.append("no authentic, fresh revocation feed from the signer at the instant")
         if trusted_anchors is None:
             why.append("no signer anchors were given, so signer trust was not evaluated")
         elif not signer_trust_ok:
@@ -3313,62 +3541,104 @@ def verify_trust_list(tl, now=None, max_window_seconds=None, trusted_anchors=Non
     return v
 
 
+#: A key's status is the first of these that any entry of the list gives it (WIRE-SPEC 3.19). One
+#: signing key may serve several agencies, and a list then carries it once for each: a compromise
+#: recorded for one of them is the key's, and one of them retiring it leaves it active for the others.
+_KEY_STATUS_ORDER = ("compromised", "unknown", "active", "retired")
+
+
+def _entry_status(entry, instant):
+    """What one entry of a trust list gives its key at an instant, or None before it is registered."""
+    def _at(field):
+        val = entry.get(field)
+        if not val:
+            return None
+        try:
+            return _parse_iso(val if str(val).endswith("Z") or "+" in str(val) else str(val) + "Z")
+        except Exception:
+            return None
+    status = entry.get("status")
+    reg, ret, comp = _at("registered_at"), _at("retired_at"), _at("compromised_at")
+    # The compromise first, and from its own instant whatever the status word and the registration
+    # say: a key can be stolen before the day it was to be used. One that is stated without an
+    # instant this verifier can read is a compromise at every instant.
+    stated = status == "compromised" or entry.get("compromised_at") is not None
+    if stated and (comp is None or instant >= comp):
+        return "compromised"
+    # 2026-09-17: this fell through to "active" for ANY status the list carried,
+    # including 'COMPROMISED', 'Compromised', 'suspended', None and 1. The wire
+    # specification fixes the vocabulary to lowercase active|retired|compromised, so an
+    # out-of-vocabulary value is not a forgery path; it is a fail-OPEN default in a key
+    # revocation function, which is the one place a default should say "unknown".
+    # `verify_cross_authority` rejects only on exactly "compromised", so 'COMPROMISED'
+    # read as a usable key.
+    #
+    # The test is membership in the VOCABULARY, not equality with "active", and the
+    # difference is the whole correctness of this function. A key marked `compromised`,
+    # asked about an instant BEFORE its `compromised_at`, WAS active then: that is the
+    # entire reason `compromised_at` exists separately from the status, since a
+    # compromise is usually discovered after it happened. The first form of this guard
+    # returned "unknown" for exactly that case and the timestamp-transparency drill
+    # caught it, which is what that drill is for.
+    if status not in ("active", "retired", "compromised"):
+        return "unknown"
+    if reg is not None and instant < reg:
+        return None
+    # A retirement stated without an instant this verifier can read has happened, and a registration
+    # stated so has not: the entry then gives its key as active at no instant.
+    if (status == "retired" or entry.get("retired_at") is not None) and (ret is None or instant >= ret):
+        return "retired"
+    if reg is None and entry.get("registered_at") is not None:
+        return None
+    return "active"
+
+
+def _listed_uses(tl, public_key_hex, instant):
+    """What each entry of a trust list that carries this key says of it at an instant, as
+    (the name in the entry, its word or None) pairs; empty when the key or the instant cannot be read."""
+    want = _hex_text(public_key_hex)
+    if not isinstance(tl, dict) or want is None:
+        return []
+    try:
+        instant = _instant(instant)
+    except ValueError:
+        return []
+    return [(k.get("name"), _entry_status(k, instant))
+            for k in (tl.get("keys") if isinstance(tl.get("keys"), list) else [])
+            if isinstance(k, dict) and _hex_text(k.get("public_key_hex")) == want]
+
+
 def key_status_at(tl, public_key_hex, instant=None):
     """A key's status AT AN INSTANT per a (verified) trust list: 'compromised' from its
     compromised_at (which may predate the discovery), 'retired' from its retired_at, 'active'
-    from its registration, None if the list does not carry the key or the instant precedes its
-    registration. Decides long-term validity and cross-authority trust independently of the
-    signer's own word."""
-    from datetime import datetime, timezone
-    want = _hex_text(public_key_hex)
-    if not isinstance(tl, dict) or want is None:
-        return None
-    if instant is None:
-        instant = datetime.now(timezone.utc)
-    elif isinstance(instant, str):
-        try:
-            instant = _parse_iso(instant)
-        except Exception:
-            return None
-    for k in (tl.get("keys") if isinstance(tl.get("keys"), list) else []):
-        if not isinstance(k, dict) or _hex_text(k.get("public_key_hex")) != want:
-            continue
-        def _at(field):
-            val = k.get(field)
-            if not val:
-                return None
-            try:
-                return _parse_iso(val if str(val).endswith("Z") or "+" in str(val) else str(val) + "Z")
-            except Exception:
-                return None
-        reg, ret, comp = _at("registered_at"), _at("retired_at"), _at("compromised_at")
-        if reg is not None and instant < reg:
-            return None
-        if k.get("status") == "compromised" and (comp is None or instant >= comp):
-            return "compromised"
-        if k.get("status") in ("retired", "compromised") and ret is not None and instant >= ret:
-            return "retired"
-        if k.get("status") == "retired" and ret is None:
-            return "retired"
-        # 2026-09-17: this fell through to "active" for ANY status the list carried,
-        # including 'COMPROMISED', 'Compromised', 'suspended', None and 1. The wire
-        # specification fixes the vocabulary to lowercase active|retired|compromised, so an
-        # out-of-vocabulary value is not a forgery path; it is a fail-OPEN default in a key
-        # revocation function, which is the one place a default should say "unknown".
-        # `verify_cross_authority` rejects only on exactly "compromised", so 'COMPROMISED'
-        # read as a usable key.
-        #
-        # The test is membership in the VOCABULARY, not equality with "active", and the
-        # difference is the whole correctness of this function. A key marked `compromised`,
-        # asked about an instant BEFORE its `compromised_at`, WAS active then: that is the
-        # entire reason `compromised_at` exists separately from the status, since a
-        # compromise is usually discovered after it happened. The first form of this guard
-        # returned "unknown" for exactly that case and the timestamp-transparency drill
-        # caught it, which is what that drill is for.
-        if k.get("status") not in ("active", "retired", "compromised"):
-            return "unknown"
-        return "active"
-    return None
+    from its registration, 'unknown' for a status word outside the vocabulary, None if the list does
+    not carry the key or the instant precedes its registration. An instant that is stated and cannot
+    be read counts against the key; one with no offset is UTC. Every entry that carries the key is
+    read, compared without regard to the case of its hex digits, and _KEY_STATUS_ORDER says which word
+    decides. Decides cross-authority trust independently of the signer's own word; long-term validity
+    asks the same entries about one authority's use of the key (_key_status_for). `instant` is read as
+    every `now` here is (_instant); one that cannot be read answers None."""
+    given = {word for _name, word in _listed_uses(tl, public_key_hex, instant)}
+    return next((word for word in _KEY_STATUS_ORDER if word in given), None)
+
+
+def _key_status_for(tl, public_key_hex, authority, instant):
+    """The status at an instant of a key as ONE authority uses it, which is what long-term validation
+    asks of a (verified) trust list for a signer and for a timestamp authority (WIRE-SPEC 3.12).
+
+    A compromise is a fact about the key, so `compromised`, and a word this verifier does not know,
+    count from any entry. A retirement is one authority's act over its own use of the key, so beside
+    that the entries of `authority` itself decide, the ones with exactly its name: another authority's
+    entry neither retires the key for it nor keeps it active. Its agency_id is not read, since every
+    instance numbers its agencies itself. When no entry has its name, or it states none, the list does
+    not say whose use a retirement ended: the key is active only if no entry gives it as retired."""
+    uses = _listed_uses(tl, public_key_hex, instant)
+    name = authority.get("name") if isinstance(authority, dict) else None
+    named = isinstance(name, str) and name != ""
+    everyone = {word for _name, word in uses}
+    own = {word for listed_name, word in uses if named and listed_name == name}
+    return next((word for word in ("compromised", "unknown") if word in everyone),
+                next((word for word in ("retired", "active") if word in (own or everyone)), None))
 
 
 def verify_exchange_receipt(receipt, now=None, trusted_manifests=None, responder_key=None,
@@ -4290,10 +4560,12 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
 
     `SHA3-256("polaris-pairwise/1|" || holder_public_key_hex || "|" || verifier_scope)`.
 
-    The holder computes it and the verifier RECOMPUTES it from the holder binding it has
-    already verified, so it is not something the holder can choose. The same holder at the
-    same verifier gets the same handle, which is what makes an account work; at a different
-    verifier the value is unrecognisable.
+    The holder computes it and the verifier RECOMPUTES it from what it has already verified,
+    so it is not something the holder can choose. In a presentation that is the holder key when
+    the holder proof is `proved` (the issuer bound that key to the credential shown, and it signed
+    this verifier's nonce), else the credential's own `token_value`; in an agent grant it is the
+    bound holder key that signed the grant. The same value at the same verifier gives the same handle, which is what
+    makes an account work; at a different verifier the handle is unrecognizable.
 
     What this does and does not buy, stated exactly, because the difference matters:
 
@@ -4304,13 +4576,19 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
     It does NOT hide the raw credential from a verifier that is looking at it. A plain
     presentation carries the token value, the issuer's signature and the holder's public
     key, each stable across verifiers, so two verifiers who deliberately keep the raw
-    material can still correlate. Withholding the raw material needs the ZK path, where the
-    scoped nullifier (P9.3) is the handle and the verifier sees no stable value at all.
+    material can still correlate. Withholding the raw material needs the ZK path without the
+    credential, where the scoped nullifier (P9.3) is the handle, once verify_zk_against_root has
+    verified its proof, and the verifier sees no stable value at all.
     verify_presentation reports which of the two a given presentation gives, under
     `correlation`, rather than letting a caller assume the stronger one.
 
+    A service that trusts more than one issuer either requires the holder proof or keeps the
+    issuer beside the handle, because without the holder proof the handle is made from the
+    credential's own name, which each issuer gives by itself.
+
     Returns None on input it cannot use, because a verifier must not silently key its
-    records on the hash of an empty string, which would collide every holder into one.
+    records on the hash of an empty string, which would collide every holder into one. Text
+    that has no UTF-8 encoding (an unpaired surrogate) is such input.
     """
     if not isinstance(holder_public_key_hex, str) or not holder_public_key_hex.strip(_ASCII_WS):
         return None
@@ -4318,7 +4596,10 @@ def pairwise_handle(holder_public_key_hex, verifier_scope):
         return None
     material = "%s|%s|%s" % (_PAIRWISE_TAG, holder_public_key_hex.strip(_ASCII_WS).lower(),
                              str(verifier_scope).strip(_ASCII_WS))
-    return hashlib.sha3_256(material.encode("utf-8")).hexdigest()
+    try:
+        return hashlib.sha3_256(material.encode("utf-8")).hexdigest()
+    except UnicodeEncodeError:   # an unpaired surrogate has no UTF-8
+        return None
 
 
 def handles_link(a, b):
@@ -4521,8 +4802,8 @@ def verify_epoch_leaves(bundle, now=None, max_window_seconds=None, anchor_keys=N
         v["issuer_trusted"] = _hex_in(pk_hex, anchors)
     if isinstance(epoch_checkpoint, dict):
         # A checkpoint is the authority's published word only once it verifies, under the key that
-        # signed the bundle or a key the caller trusts. Before this change any dict's root was compared
-        # here, so a dict of another format with a signature of 00, or a bare {merkle_root}, matched.
+        # signed the bundle or a key the caller trusts. A root that no such signature covers is not
+        # compared.
         cv = verify_epoch_checkpoint(epoch_checkpoint)
         epoch = epoch_checkpoint.get("epoch")
         if not cv["checkpoint_authentic"]:
@@ -4573,7 +4854,7 @@ def _holder_proof_canonical(pr):
     """The bytes the HOLDER signs to prove they hold the bound key (P9.1).
 
     Deliberately narrow: the credential it is about, the context it is presented in, the
-    verifier's nonce (so a captured proof cannot be replayed to another verifier), and the
+    verifier's nonce (a verifier that issued another value refuses the proof), and the
     instant. It does NOT cover the presented code, so a duress presentation carrying this
     proof is byte-indistinguishable from a consenting one."""
     if not isinstance(pr, dict):
@@ -4634,7 +4915,7 @@ def verify_holder_proof(proof, binding=None, expected_nonce=None, expected_conte
     that the signing key is the bound one and the binding is active.
 
     `expected_nonce` is the value the verifier issued for this presentation; a proof that
-    does not name it is a replay of one made for somebody else. `max_age_seconds` bounds how
+    names another value does not match (`nonce_matches`). `max_age_seconds` bounds how
     old a proof may be. Total on hostile input."""
     v = {"proof_authentic": False, "key_matches_binding": None, "nonce_matches": None,
          "context_matches": None, "fresh": None, "witnesses": [], "note": None}
@@ -4768,9 +5049,9 @@ def _grant_revocation_canonical(r):
 
 
 def _agent_proof_canonical(pr):
-    """The bytes an AGENT signs to act. Names the action and the service's own nonce, so a
-    proof captured at one service cannot be replayed at another, or reused for a different
-    action at the same one."""
+    """The bytes an AGENT signs to act. Names the grant, the action and the nonce the
+    service issued, so a copy is refused wherever another nonce was issued or another
+    action is asked."""
     if not isinstance(pr, dict):
         pr = {}
     statement = {k: pr.get(k) for k in
@@ -5388,6 +5669,10 @@ def verify_agent_grant(grant, binding=None, credential=None, now=None, requested
     The grant's `context_id` is signed by the holder; with `expected_context` (this service's
     context) it must name that context, reported as `context_matches`, or the grant is not
     usable here.
+
+    With `verifier_scope`, `pairwise_handle` is derived from the holder key that signed the grant,
+    and only when `principal_bound` is true. Use the handle, like every other name in a verdict,
+    only when `usable` is true.
     """
     v = {"grant_authentic": False, "fresh": None, "principal_bound": None,
          "credential_authentic": None, "issuer_trusted": None,
@@ -5465,7 +5750,9 @@ def verify_agent_grant(grant, binding=None, credential=None, now=None, requested
                 why = bv["note"] or "binding did not verify"
             v["note"] = "the grant's signing key is not one an issuer bound to a credential (%s)" % why
         if verifier_scope is not None:
-            v["pairwise_handle"] = pairwise_handle(bv["holder_public_key_hex"], verifier_scope)
+            # "Of the bound holder key" (conformance/SPEC.md): an unbound key names no principal here.
+            if v["principal_bound"]:
+                v["pairwise_handle"] = pairwise_handle(bv["holder_public_key_hex"], verifier_scope)
             v["correlation"] = "exposed"
 
     # Scope. An absent or empty action list grants NOTHING: a grant that named no actions
@@ -5791,19 +6078,45 @@ def _stable_cross_verifier_material(presentation, cred):
 #: when the presentation failed a check. The command line abstains on it and says what to pass.
 _NO_HOLDER_NONCE = "no expected_nonce was given, so the holder proof was not checked against a nonce this verifier issued"
 
+#: What verify_presentation says of the handle when a zero-knowledge proof, which it does not check,
+#: stands beside a credential, and when the proof's nullifier is all the presentation gives.
+_HANDLE_BESIDE_A_PROOF = ("the handle comes from the credential, or the holder key its issuer bound to it, and not from "
+                          "the zero-knowledge proof beside it, which is not checked here (verify_zk_against_root decides it)")
+_HANDLE_OF_A_PROOF_ALONE = ("the handle is the nullifier the zero-knowledge proof states, and the proof is not checked "
+                            "here (verify_zk_against_root decides it)")
+
+
+def wrapper_refusal(presentation):
+    """Why a presentation (a dict) is refused whatever its credential says, or None (WIRE-SPEC 3.18):
+    it states a format other than this one, or a token_value other than its credential's, and beside
+    no credential a token_value is another too. A wrapper that states no format is the caller's
+    question: verify_presentation refuses it, the relying-party script reads it."""
+    if "format" in presentation and presentation["format"] != _PRESENTATION_FORMAT:
+        return "not a %s" % _PRESENTATION_FORMAT
+    cred = presentation.get("credential")
+    own = cred.get("token_value") if isinstance(cred, dict) else None
+    if "token_value" in presentation and not (isinstance(own, str) and presentation["token_value"] == own):
+        return "the presentation names another token_value than its credential"
+    return None
+
 
 def verify_presentation(presentation, anchor_keys=None, now=None, max_window_seconds=None, expected_context=None,
                         expected_nonce=None, require_holder_proof=False, verifier_scope=None, signature_only=False):
     """Decide a presentation OFFLINE (P8.6): the credential's authenticity and issuer trust;
     the stapled status assertion's authenticity, freshness, ACTIVE status and BINDING to this
-    credential (same token, same issuer key); the context, if the verifier expected one; a
+    credential (same token, same issuer key); that a token_value the presentation states is its
+    credential's; the context, if the verifier expected one; a
     holder proof, when present, held to the nonce this verifier issued (`expected_nonce`: with
     none, it is not proved). usable_offline is the conjunction. With no `anchor_keys` issuer
     trust is not evaluated and nothing is usable, unless the caller asks for a genuine signature
-    alone (`signature_only=True`). The presentation code is reported present
-    or absent and never interpreted: a duress presentation is indistinguishable here by
-    design. A ZK proof is reported present; deciding it needs the epoch root and the polaris-zk
-    binary (verify_zk_against_root). Total on hostile input."""
+    alone (`signature_only=True`). With `verifier_scope`, `pairwise_handle` is derived from the holder
+    key when the holder proof is proved, so when the issuer's binding of that key is authentic and
+    about this credential, else from the credential's token_value; a presentation with no credential
+    has its proof's nullifier there, unchecked. Use the handle, like every other name in a verdict,
+    only when `usable_offline` is true. The presentation code is reported present or absent and
+    never interpreted: a duress presentation is indistinguishable here by design. A ZK proof is
+    reported present; deciding it needs the epoch root and the polaris-zk binary
+    (verify_zk_against_root). Total on hostile input."""
     v = {"credential_authentic": False, "issuer_trusted": None, "token_value": None,
          "status": {"present": False, "authentic": None, "fresh": None, "active": None, "bound": None},
          # P9.1: the holder key chain, issuer anchor -> binding -> holder key -> proof.
@@ -5823,12 +6136,14 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
     v["credential_authentic"] = bool(pv.get("signature_valid"))
     v["issuer_trusted"] = pv.get("issuer_trusted")
     v["token_value"] = cred.get("token_value")
+    names_another = wrapper_refusal(presentation)   # its format is settled, so this is its token_value
     v["presented_code_present"] = presentation.get("presented_code") is not None   # opaque; never interpreted
     v["zk_present"] = isinstance(presentation.get("zk_proof"), dict)
     if expected_context is not None:
         v["context_matches"] = _same_id(presentation.get("context_id"), expected_context)
-    H_binding_key = None
+    H_proved_key = None
     H_no_nonce = False
+    nullifier_alone = False
     sa = presentation.get("status_assertion")
     S = v["status"]
     if isinstance(sa, dict):
@@ -5851,65 +6166,51 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
         H["binding_authentic"] = bv["binding_authentic"]
         H["bound_to_credential"] = bv["bound_to_credential"]
         H["binding_fresh"] = bv["fresh"]
-        H_binding_key = bv["holder_public_key_hex"] if bv["binding_authentic"] else None
         pv2 = verify_holder_proof(proof, binding=binding if bv["binding_authentic"] else None,
                                   expected_nonce=expected_nonce, expected_context=expected_context, now=now)
         H["proof_authentic"] = pv2["proof_authentic"]
         H["key_matches_binding"] = pv2["key_matches_binding"]
         H["nonce_matches"] = pv2["nonce_matches"]
         # A proof checked against no nonce is not proved: one made for another verifier replays here
-        # (WIRE-SPEC: a verifier MUST require `verifier_nonce` to equal the one it issued). `is not
-        # False` read the unchecked None as a pass before this change, as neither SDK does.
+        # (WIRE-SPEC: a verifier MUST require `verifier_nonce` to equal the one it issued). None is
+        # "not checked", which is no pass.
         chained = bool(bv["binding_authentic"] and bv["fresh"] and bv["bound_to_credential"] is not False
                        and pv2["proof_authentic"] and pv2["fresh"]
                        and pv2["key_matches_binding"] and pv2["context_matches"] is not False)
         H["proved"] = chained and pv2["nonce_matches"] is True
+        if H["proved"]:   # so the binding is authentic and about this credential
+            H_proved_key = bv["holder_public_key_hex"]
         H_no_nonce = chained and pv2["nonce_matches"] is None
     # P9.4: the handle this verifier should key its records by, and an honest word for the
     # correlation the presentation actually permits.
     if verifier_scope is not None:
-        zk_pi = (presentation.get("zk_proof") or {}).get("public_inputs") \
-            if isinstance(presentation.get("zk_proof"), dict) else None
-        zk_nullifier = str((zk_pi or {}).get("nullifier_hex") or "").lower() or None
-        # "bounded" is a claim ABOUT THIS TRANSCRIPT, not about the mechanism that produced
-        # it. Until now it was set whenever a nullifier was present, and never checked the
-        # premise its own comment stated. Measured: a presentation carrying a nullifier AND
-        # the full credential pack reported "bounded" while handing the verifier a stable
-        # token value, issuer key and signature. Two colluding verifiers link on any of the
-        # three in one comparison, and both of their verifiers had told them the correlation
-        # was bounded. Mechanism existence is not the property.
-        exposed_by = _stable_cross_verifier_material(presentation, cred)
-        if zk_nullifier and not exposed_by:
-            # The strong form, and now it is earned: the verifier holds a value derived under
-            # its own scope from a secret it never sees, and the presentation showed it no
-            # stable credential.
+        zk_pi = presentation["zk_proof"].get("public_inputs") if v["zk_present"] else None
+        zk_nullifier = str((zk_pi.get("nullifier_hex") if isinstance(zk_pi, dict) else None) or "").lower() or None
+        # "bounded" is a claim ABOUT THIS TRANSCRIPT, not about the mechanism that produced it. A
+        # presentation that carries a nullifier AND the credential shows the verifier a stable token
+        # value, issuer key and signature; two colluding verifiers link on any of the three in one
+        # comparison, so a nullifier beside them bounds nothing.
+        exposed_by = _stable_cross_verifier_material(presentation, cred) or names_another
+        # The strong form, and now it is earned: the verifier holds a value derived under its own
+        # scope from a secret it never sees, and the presentation showed it no stable credential.
+        v["correlation"] = "bounded" if zk_nullifier and not exposed_by else "exposed"
+        nullifier_alone = bool(zk_nullifier) and not isinstance(presentation.get("credential"), dict)
+        if nullifier_alone:
+            # All there is to key by. The proof is not checked here, and the note says so.
             v["pairwise_handle"] = zk_nullifier
-            v["correlation"] = "bounded"
-        elif zk_nullifier:
-            # A nullifier that arrived alongside the material it exists to withhold. The
-            # handle is still the right thing to key records by; the correlation is not
-            # bounded, and saying so is the whole job of this field.
-            v["pairwise_handle"] = zk_nullifier
-            v["correlation"] = "exposed"
-            if not v["note"]:
-                v["note"] = ("this presentation carries a scoped nullifier AND %s, so a "
-                             "second verifier holding the same transcript can correlate on "
-                             "it: the nullifier bounds what is STORED, not what was SHOWN"
-                             % exposed_by)
         else:
-            # The weaker, honest form. Keying records on this handle still stops two verifiers
-            # matching people by comparing STORED records, which is the realistic threat. It
-            # does not stop two verifiers who keep the raw presentation from correlating on
-            # the token value, the issuer signature or the holder key, each of which this
-            # presentation showed them.
-            v["pairwise_handle"] = pairwise_handle(
-                (H_binding_key if H["present"] else None) or v["token_value"], verifier_scope)
-            v["correlation"] = "exposed"
-    # Trusted means the issuer's key is among the anchors. `is not False` read "no anchors given" as
-    # trusted before this change, so a credential and status assertion a stranger signed were usable;
-    # a caller who wants a genuine signature alone now says so.
+            # From what was checked here, never from a proof that was not. Keying records on this
+            # handle stops two verifiers matching people by comparing STORED records, which is the
+            # realistic threat. It does not stop two verifiers who keep the raw presentation from
+            # correlating on the token value, the issuer signature or the holder key, each of which
+            # this presentation showed them.
+            v["pairwise_handle"] = pairwise_handle(H_proved_key or v["token_value"], verifier_scope)
+            if v["zk_present"]:
+                v["note"] = _HANDLE_BESIDE_A_PROOF
+    # Trusted means the issuer's key is among the anchors. None is "no anchors given", which is not
+    # trusted; a caller who wants a genuine signature alone says so.
     trusted = v["issuer_trusted"] is True or (signature_only and v["issuer_trusted"] is None)
-    v["usable_offline"] = bool(v["credential_authentic"] and trusted
+    v["usable_offline"] = bool(v["credential_authentic"] and trusted and not names_another
                                and S["present"] and S["authentic"] and S["fresh"] and S["active"] and S["bound"]
                                and v["context_matches"] is not False
                                and (H["proved"] if H["present"] else True)
@@ -5918,6 +6219,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
         why = []
         if not v["credential_authentic"]:
             why.append("credential not authentic")
+        if names_another:
+            why.append(names_another)
         if v["issuer_trusted"] is False:
             why.append("issuer not trusted")
         elif not trusted and anchor_keys is None:
@@ -5932,6 +6235,8 @@ def verify_presentation(presentation, anchor_keys=None, now=None, max_window_sec
             why.append(_NO_HOLDER_NONCE if H_no_nonce else "the holder proof does not chain to an issuer-signed binding")
         elif require_holder_proof and not H["present"]:
             why.append("no holder proof (this verifier requires possession of the holder key, not only the file)")
+        if nullifier_alone:
+            why.append(_HANDLE_OF_A_PROOF_ALONE)
         v["note"] = "; ".join(why)
     return v
 
@@ -6071,8 +6376,18 @@ _FLAG_FOR_FORMAT = {
     _GRANT_REVOCATION_FORMAT: "--grant-revocation beside --agent-grant",
     _EPOCH_CHECKPOINT_FORMAT: "--epoch-checkpoint beside --zk-proof",
     _MANIFEST_FORMAT: "--trusted-manifest beside --zk-proof",
+    _TRUST_LIST_FORMAT: "--trust-list beside --zk-proof",
     _STATUS_ASSERTION_FORMAT: "--status-assertion beside --pack",
     _PRESENTATION_FORMAT: "--presentation",
+}
+#: Every other artifact this verifier implements. A file stating one of these formats is no pack,
+#: and the row or message says where it is checked. Any other `format` (another major of the pack's,
+#: an empty text, a name nothing here has) is a pack this verifier refuses, with verify_pack's note.
+_OTHER_ARTIFACT_FORMATS = frozenset(_FLAG_FOR_FORMAT) | {
+    _ATTESTATION_FORMAT, _REVOCATION_FEED_FORMAT, _STATUS_BUNDLE_FORMAT, _EXCHANGE_RECEIPT_FORMAT,
+    _EXCHANGE_MINT_FORMAT, _EXCHANGE_REQUEST_FORMAT, _TIMESTAMP_FORMAT, _REGISTRY_FORMAT,
+    _SIGNED_DOCUMENT_FORMAT, _ID_TOKEN_FORMAT, _STH_FORMAT, _COSIGNATURE_FORMAT, _PUBLICATION_FORMAT,
+    _CHAIN_CHECKPOINT_FORMAT, _CHAIN_ANCHOR_FORMAT, _QR_FORMAT, _EPOCH_LEAVES_FORMAT, _HOLDER_PROOF_FORMAT,
 }
 
 
@@ -6092,7 +6407,7 @@ _MODE_FLAGS = {
                        "nonce", "verifier_scope", "signature_only", "json"},
     "--zk-proof": {"zk_proof", "epoch_checkpoint", "trusted_manifest", "trusted_anchor", "issuer_anchor",
                    "context", "nonce", "max_window", "min_anonymity_set", "require_signed_attestation",
-                   "signature_only", "json"},
+                   "trust_list", "signature_only", "json"},
     "--pack with --status-assertion": {"pack", "status_assertion", "max_window", "issuer_anchor",
                                        "trusted_anchor", "signature_only", "json"},
     "--pack without --status-assertion": {"pack", "issuer_anchor", "trusted_anchor", "signature_only",
@@ -6187,6 +6502,10 @@ def main(argv=None):
     ap.add_argument("--zk-proof", help="a holder's ZK inclusion proof bundle JSON (P3.2d): with "
                     "--epoch-checkpoint and --trusted-manifest, decide a cross-authority proof OFFLINE")
     ap.add_argument("--epoch-checkpoint", help="a foreign authority's signed epoch checkpoint JSON")
+    ap.add_argument("--trust-list", help="a signed trust list JSON from an authority you trust, read "
+                    "beside --zk-proof: a proof is refused when the list says that the key of its issuer, "
+                    "or of the authority that vouches for the issuer, is compromised. With --signature-only "
+                    "and no trust anchor, the list's publisher is not judged")
     ap.add_argument("--min-anonymity-set", type=int, default=DEFAULT_MIN_ANONYMITY_SET,
                     help="refuse a proof against a foreign epoch with fewer members than this "
                          "(default %(default)s, the issuing authority's own default)")
@@ -6263,8 +6582,8 @@ def main(argv=None):
                                      anchor_keys=anchor, verifier_scope=args.verifier_scope,
                                      expected_context=args.context, signature_only=args.signature_only)
         # The same rule as a pack (_pack_exit): a chain can be whole and still signed by an
-        # issuer nobody here trusts, so without a trust root the run abstains. Before this change the
-        # --json verdict said usable true beside that exit 2; it now says what the exit code says.
+        # issuer nobody here trusts, so without a trust root the run abstains, and the --json verdict
+        # says what the exit code says.
         held = None
         if (verdict["usable"] or verdict["note"] == _NO_ISSUER_ANCHOR) \
                 and verdict["issuer_trusted"] is None and not args.signature_only:
@@ -6356,14 +6675,22 @@ def main(argv=None):
             proof = _json_loads(open(args.zk_proof).read())
             checkpoint = _json_loads(open(args.epoch_checkpoint).read()) if args.epoch_checkpoint else {}
             manifests = [_json_loads(open(m).read()) for m in (args.trusted_manifest or [])]
+            trust_list = None
+            if args.trust_list is not None:
+                # Named is given: an empty name is a file that cannot be read, and a file holding
+                # `null` a list that is not usable. Neither is a run with no list.
+                trust_list = _json_loads(open(args.trust_list).read())
+                trust_list = {} if trust_list is None else trust_list
             anchor = _anchor_keys(args)
         except Exception as e:
-            print("could not read the ZK proof / checkpoint / manifest / anchor: %s" % _echo(e), file=sys.stderr)
+            print("could not read the ZK proof / checkpoint / manifest / trust list / anchor: %s" % _echo(e),
+                  file=sys.stderr)
             return 3
         verdict = verify_cross_authority_zk(
             proof, checkpoint, args.context, manifests, max_window_seconds=args.max_window,
             trusted_anchors=anchor, expected_nonce=zk_nonce, min_anonymity_set=args.min_anonymity_set,
-            require_signed_attestation=args.require_signed_attestation, signature_only=args.signature_only)
+            require_signed_attestation=args.require_signed_attestation, signature_only=args.signature_only,
+            trust_list=trust_list)
         # The rules of every other path. --trusted-anchor alone reached this path, and with no
         # trust root every manifest named was trusted: a manifest is its authority's word about
         # itself (WIRE-SPEC 3.1). And a proof checked against no challenge is replayable, as a
@@ -6387,6 +6714,11 @@ def main(argv=None):
             print("decision: %s" % verdict["decision"])
             for r in verdict.get("reasons", []):
                 print("  - %s" % _echo(r))
+            # WIRE-SPEC section 4, rule 4: a verdict made with a list says what it knew of both keys.
+            if verdict.get("key_status") is not None:
+                print("  - trust list: the issuer's key is %s, the key of the authority that vouches for it is %s%s"
+                      % (verdict["key_status"], verdict.get("voucher_key_status") or "not known: no authority vouches",
+                         "; no trust anchor was given, so the list's publisher was not judged" if anchor is None else ""))
             # WIRE-SPEC 3.14: a verifier that accepts an unsigned edge MUST report that it did.
             if verdict.get("attestation_signed") is False:
                 print("  - the trust edge is unsigned (version 1): the manifest's signature carries "
@@ -6411,8 +6743,9 @@ def main(argv=None):
     # Another signed artifact handed to --pack was reported as a signature that did not verify. It
     # is not a pack, which the README's exit 2 names; the library verifies it (2026-10-01). The
     # --json verdict carries the refusal in the keys a pack verdict and a stapled one are read by.
+    # A format no artifact here has goes on to verify_pack, which refuses it as the library does.
     fmt = pack.get("format") if isinstance(pack, dict) else None
-    if isinstance(fmt, str) and fmt != "polaris-authenticity-pack/1":
+    if isinstance(fmt, str) and fmt in _OTHER_ARTIFACT_FORMATS:
         note = ("not an authenticity pack: this is a %s. From the command line polaris-verify decides "
                 "packs, presentations and QR frames, agent grants and zero-knowledge proofs; the "
                 "library verifies every artifact (see the README)." % fmt)

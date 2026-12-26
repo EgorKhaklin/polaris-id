@@ -25,11 +25,11 @@ copy.
 that took a full presentation has seen what binding needs, so whoever binds first holds the
 key. A revocation reopens that window, because after it no key is live. The answer to a lost
 or taken key is the issuer's recovery path, which issues a new credential, not a rebinding of
-the old one. The database cannot read an ML-DSA signature, so the live key's consent is
-checked by the application. `uc_record_holder_key_event`, the register's only writer, sets
-each event's instant and refuses one out of order or on a credential that is not live; a
-compromised application can still rotate a live key, as it can sign any binding with the
-authority's key.
+the old one; the issuer's binding for a credential that has ended says `revoked`. The database
+cannot read an ML-DSA signature, so the live key's consent is checked by the application.
+`uc_record_holder_key_event`, the register's only writer, sets each event's instant and refuses
+one out of order or on a credential that is not live; a compromised application can still
+rotate a live key, as it can sign any binding with the authority's key.
 
 **The bound, and the constitutional note.** A key the holder controls is also a key the
 holder can be compelled to use. The holder proof's signed statement therefore does *not*
@@ -85,13 +85,21 @@ it, unrecognisable at the next verifier. A handle with no scope is refused rathe
 derived from the holder key alone, which would be a global identifier wearing the word
 pairwise.
 
+In a presentation the `value` comes from what the verifier checked: the holder key when the
+holder proof is `proved` (the issuer's binding of that key is authentic and about the credential
+shown, and the key signed this verifier's nonce), else that credential's `token_value`. A
+zero-knowledge proof stapled to the credential does not change it, because
+`verify_presentation` does not check that proof. A presentation with no credential has the
+proof's nullifier as its handle, to be stored once `verify_zk_against_root` has verified the
+proof. A grant has a handle only when its key is the bound holder key (`principal_bound`).
+
 **The bound, which the verdict states rather than the prose.** A full-credential
 presentation still shows the verifier a stable `token_value`, the issuer's signature and the
 holder's public key. Two relying parties who deliberately keep the raw material can still
 correlate. So `verify_presentation` reports `correlation`: `"exposed"` for a plain
-credential and `"bounded"` only for the zero-knowledge form, whose handle is the nullifier
-above and which shows the verifier no stable credential at all. The guarantee is about what
-a verifier should **store**, not about what it is **shown**. Stored values are what get
+credential and `"bounded"` only for the zero-knowledge form that withholds it, whose handle
+is the nullifier above and which shows the verifier no stable credential at all. The guarantee
+is about what a verifier should **store**, not about what it is **shown**. Stored values are what get
 pooled, sold, subpoenaed and breached, which is why the weaker guarantee is still the one
 worth having.
 
@@ -121,8 +129,8 @@ person can end their agent's authority without asking permission from, or being 
 the authority that issued their identity.
 
 **A grant is not a bearer token.** Without the agent's proof, whoever copies a grant in
-transit becomes the agent. The proof names the action and the service's own nonce, so a
-captured proof replays neither to a second service nor to a second action at the first.
+transit becomes the agent. The proof names the action and the nonce the service issued, so a
+copy is refused wherever another nonce was issued or another action is asked.
 
 **No reason field, ever.** A place to record *why* a grant ended is a place a coercer can
 demand be filled in or left empty, and either way it turns a revocation into a signal about

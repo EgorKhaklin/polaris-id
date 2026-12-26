@@ -10,6 +10,7 @@ plain tools it calls and stand-ins for docker, open, curl, lsof, uname and sleep
 runs the same on a machine with Docker and on one without. `MUTATIONS` takes the script's lines
 out one at a time and requires the case that reads them to fail.
 """
+import contextlib
 import os
 import pathlib
 import pty
@@ -75,15 +76,17 @@ STAND_INS = {
 MIGRATE = '#!/bin/bash\necho "$*" >> "$FAKE/migrated"\n[ ! -e "$FAKE/migrate-fails" ]\n'
 
 
-def works(pid):
+def works(pid, proc=pathlib.Path("/proc")):
     """Whether the process still runs. In a container whose first process collects no children, one
-    that was ended stays listed as a zombie."""
+    that was ended stays listed as a zombie. One that ends between the two looks has ended."""
     try:
         os.kill(pid, 0)
+        state = (proc / str(pid) / "stat").read_text()
     except ProcessLookupError:
         return False
-    state = pathlib.Path("/proc/%d/stat" % pid)
-    return not (state.exists() and state.read_text().rsplit(")", 1)[1].split()[0] == "Z")
+    except FileNotFoundError:
+        return not (proc / "self").exists()     # macOS has no /proc: there the first look decides
+    return state.rsplit(")", 1)[1].split()[0] != "Z"
 
 
 def free_port():
@@ -456,7 +459,8 @@ def interrupted(script=SCRIPT):
             same(pid, None, "the build after the interruption")
         finally:
             if pid:
-                os.kill(pid, signal.SIGKILL)
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
             p.kill()
             p.communicate()
 
@@ -646,6 +650,18 @@ class PolarisStartTests(unittest.TestCase):
 
     def test_every_case_has_a_line_it_holds(self):
         self.assertEqual({c.__name__ for c in SCENARIOS} - {m[0].__name__ for m in MUTATIONS}, set())
+
+    def test_a_process_that_ends_between_the_two_looks_has_ended(self):
+        """This process answers the first look; the second reads what a made /proc says of it."""
+        with tempfile.TemporaryDirectory() as d:
+            proc, pid = pathlib.Path(d), os.getpid()
+            self.assertTrue(works(pid, proc), "a system without /proc")
+            (proc / "self").mkdir()
+            self.assertFalse(works(pid, proc), "its entry is gone")
+            (proc / str(pid)).mkdir()
+            for state, runs in (("S", True), ("Z", False)):
+                (proc / str(pid) / "stat").write_text("%d (a (Z) name) %s 1 1\n" % (pid, state))
+                self.assertEqual(works(pid, proc), runs, state)
 
     def test_the_double_click_file(self):
         double_click()

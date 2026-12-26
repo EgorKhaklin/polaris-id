@@ -62,7 +62,9 @@ credential is issued under it:
 On the Docker stack the database answers only on the stack's network, so run the same statements
 as the schema owner through the postgres container with
 `scripts/polaris-key-event.sh register AGENCY_ID PUBLIC_KEY_HEX --effective-at <instant>` (it also
-takes `retire` and `compromise`). When the key is the one the running app signs with, as on a fresh
+takes `retire` and `compromise`). Under the HA profile it writes through the `postgres` member, which has to be
+the leader ([OPERATIONS.md](OPERATIONS.md#the-ha-profile-living-with-patroni) shows the leader and moves it).
+When the key is the one the running app signs with, as on a fresh
 install, `scripts/polaris-key-event.sh register AGENCY_ID --current` reads it from the app's own key
 store and registers it as the authority's first key, effective from its first signature for the
 authority (now, if it has signed nothing), so what it signed before the registration is authorized
@@ -191,10 +193,13 @@ cryptographically its own (roadmap PE.3b), give each agency its own key:
    `polaris key-register <id> <hex>`, run as the schema owner, which appends the key to
    the authority's register and makes it current in one transaction. The application role
    cannot append key events (2026-09-27), so `key-register`, `key-retire` and
-   `key-compromise` exit 3 under it. Since 1.0.0-rc.57 an `UPDATE` by the application role
-   cannot change an authority's key to one the register does not hold (or holds as retired or
-   compromised); a plain `UPDATE Agency` works only as the schema owner, and leaves no register
-   entry, so the trust list would serve a key with no history.
+   `key-compromise` exit 3 under it. It creates an authority without a key, and since
+   1.0.0-rc.57 an `UPDATE` by it cannot change an authority's key to one the register does not
+   hold (or holds as retired or compromised); a plain `UPDATE Agency` works only as the schema
+   owner, and leaves no register entry, so the trust list would serve a key with no history.
+   The upgrade prints the number of each authority whose current key has no such entry
+   (migration 2026-12-24-010). If the ceremony minted that key, register it. If not, register
+   the key the ceremony did mint; it then takes its place.
 3. Once registered, `/uc1/issue` REFUSES to issue a token for that agency whose real
    signature was produced by any other key, and `GET /api/tokens/<id>/verify`
    reports `issuer_authentic` — whether the token was signed by its issuing agency's
@@ -256,7 +261,10 @@ signature carries its public key, so a credential signed under a retired key kee
    signing; it signs nothing new, so destroy the old private key (shred the file; delete the
    token object; schedule KMS deletion with the waiting period). Publish both public keys to
    verifiers that check offline (`polaris-verify --issuer-anchor`), or point them at the trust list.
-5. Once every credential under the old key has expired or been re-issued, stop publishing it.
+5. Once every credential under the old key has expired or been re-issued, stop publishing it. A
+   verifier that decides with the trust list does not refuse a key for being retired: retired
+   says that the key signs nothing new, not that anyone else held it. If someone else may have
+   had a copy, record the compromise below for that key too, although it is retired already.
 
 Compromise: rotate at once, then `polaris key-compromise <agency> <old public key hex>
 --effective-at <the earliest instant someone else may have used it>`. Credentials it signed from

@@ -115,5 +115,6 @@ relying-party registration are the schema owner's acts through the CLI; the cons
 - **Every window.** At 390, 820, 1440 and 1920 pixels no table or number is cut and nothing scrolls
   sideways: a table that does not fit becomes readable rows (`.rows`). On a phone a control is at
   least 44 pixels high.
-- **WCAG 2.2 AA**, held by `scripts/polaris-accessibility-drill.sh` on every operator surface. Every
+- **WCAG 2.2 AA** is the target. `scripts/polaris-accessibility-drill.sh` runs axe-core's A and AA
+  rules on the console's pages in both themes; a green run is a floor, not conformance. Every
   text token clears 4.5:1 on every ground in both themes, every input border 3:1.

@@ -21,6 +21,12 @@ traffic:
   4. checks that nothing REGISTRY calls a withdrawal is looser on the restored database than at
      the archive's end, and records the run in RestoreRecord.
 
+The application names the date of some rows it writes, so a date is data, not proof of when a row
+was written. A row dated later than the database's own clock, or beyond what Python can hold, is
+counted by table and printed, and neither stops the replay nor steers it; a row dated after T that
+the archive's end holds too was already there at T. What says the restored database was used is a row
+it holds, dated since T, that the archive's end does not.
+
 A withdrawal its path now refuses (a revocation the rate bound holds for a co-signer, an
 attestation revocation with no admin to act as) is reported with its remedy, never forced. A
 withdrawal made by the actor whose damage the restore undoes can be excluded, with a reason, by
@@ -32,11 +38,14 @@ Usage:
         [--exclude KEY ... --exclusion-reason TEXT] [--id-margin N] [--dry-run]
 DSN is a libpq connection string for a role that owns the schema: the owner runs the paths the
 withdrawals are re-applied through and writes RestoreRecord, which the application role cannot.
+T is a date and a time, YYYY-MM-DD HH:MM[:SS[.ffffff]] (T may stand for the space), then Z or an offset
+(+HH, +HH:MM or +HHMM, or minus); without an offset it is UTC. No other form is read.
 
 Exit: 0 nothing REGISTRY calls a withdrawal is looser than at the archive's end, apart from what
       was excluded (a dry run: the plan was printed); 1 something still is, printed with its
-      remedy; 2 the inputs are wrong (not one history, a migration after T, the restored database
-      already used, a table this script does not know).
+      remedy, or rows written since the restore carry a date ahead of the clock; 2 the inputs are
+      wrong (a T that names no instant, not one history, a migration after T, the restored
+      database already used, a table this script does not know).
 """
 import argparse
 import datetime
@@ -46,7 +55,10 @@ import sys
 
 import psycopg2
 import psycopg2.errors
+import psycopg2.extensions
 import psycopg2.extras
+
+from polaris_shown import shown
 
 STATUS_LIST_SIZE = 524288      # CredentialCopy.list_no = copy_id / 524288 (chk_credential_copy_list_no)
 TERMINAL = ("REVOKED", "LOST", "EXPIRED")
@@ -132,10 +144,19 @@ REGISTRY = {
 }
 
 # Written only by traffic and jobs, never by this script: a row in one of these dated after T on
-# the restored database means something used it before the reconciliation ran.
+# the restored database, which the archive's end does not hold, means something used it before the
+# reconciliation ran.
 SENTINELS = ("verificationevent", "credentialcopy", "identitytoken", "operatorsession", "tokenstateepoch",
              "duressevent", "enrollmentstatusevent", "anchorbatch", "cardpersonalization",
              "bulkenrollmentbatch", "enrollmentproofing", "exchangereceiptlog", "authauditlog")
+# The one sentinel whose rows the application may remove: a session row the archive's end lacks may
+# have been written before T and removed after it, so it is reported and decides nothing. A sign-in
+# also leaves a row in AuthAuditLog, which nobody can remove, and that one decides.
+REMOVABLE = ("operatorsession",)
+
+# The one form a target is typed in. PostgreSQL reads many more, and some of them otherwise than they
+# look: "UTC+2" is two hours west of UTC, "05.12.2026" is 12 May, "IST" and "CST" are several zones.
+TARGET_FORM = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)?")
 
 PERMISSION_RANK = {"READ": 1, "VERIFY": 2, "FULL": 3}
 KEY_RANK = {"registered": 0, "retired": 1, "compromised": 2}
@@ -153,6 +174,32 @@ class Item:
         self.key, self.kind, self.at, self.what = key, kind, at, what
         self.apply, self.remedy, self.retry = apply, remedy, retry
         self.state, self.error = "pending", ""
+
+
+def _in_range(base, kind):
+    """BASE's parser, except that a date Python cannot hold reads as the nearest one it can."""
+    def cast(value, cur):
+        try:
+            return base(value, cur)
+        except (ValueError, OverflowError):
+            edge = kind.min if value.endswith("BC") or value.startswith("-") else kind.max
+            return edge.replace(tzinfo=datetime.timezone.utc) if base is psycopg2.extensions.PYDATETIMETZ else edge
+    return cast
+
+
+def hold_every_date(conn):
+    """PostgreSQL's dates run to the year 294276 and Python's end at 9999: on CONN, one row's date
+    cannot stop the reading of a table."""
+    for base, kind in ((psycopg2.extensions.PYDATETIME, datetime.datetime),
+                       (psycopg2.extensions.PYDATETIMETZ, datetime.datetime),
+                       (psycopg2.extensions.PYDATE, datetime.date)):
+        psycopg2.extensions.register_type(
+            psycopg2.extensions.new_type(base.values, base.name + "_IN_RANGE", _in_range(base, kind)), conn)
+
+
+def say(line, file=None):
+    """Print one line. Names, reasons and error texts come from the database: shown, never raw."""
+    print(shown(line), file=file)
 
 
 def rows(conn, sql, params=None):
@@ -183,9 +230,79 @@ def utc(value):
 # Inputs
 # ---------------------------------------------------------------------------------------------
 
+def key_of(conn, table):
+    """An SQL expression for TABLE's primary key as one text value."""
+    cols = [r["a"] for r in rows(conn, """
+        SELECT quote_ident(a.attname) AS a
+          FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(n, o)
+          JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.n
+         WHERE i.indisprimary AND i.indrelid = ('public.' || %(t)s)::regclass ORDER BY k.o""", {"t": table})]
+    return "ARRAY[%s]::text" % ", ".join("x.%s::text" % c for c in cols)
+
+
+def out_of_order(ce, cr, tables, t):
+    """What the dates in the two databases say about T, table by table, and which of them may be
+    believed. NOW is the restored database's clock.
+      lost      rows of the archive's end dated after T, up to NOW, that the restored database lacks
+      last      the latest date among those: how far past T the archive's end runs
+      ahead     rows dated later than NOW, in whichever database holds more of them
+      already   (sentinels) rows dated after T, up to NOW, that the archive's end holds too: written before T
+      since     (sentinels) rows dated after T, up to NOW, that it does not hold
+      since_ahead   (sentinels) the same, dated later than NOW"""
+    now = one(cr, "SELECT clock_timestamp()::text AS n")["n"]
+    found = {}
+    for table, (_, col, _) in REGISTRY.items():
+        if not col or table not in tables or table in ("schema_version", "restorerecord"):
+            continue
+        key, p = key_of(cr, table), {"t": t, "now": now}
+        here = rows(cr, "SELECT %s AS k, x.%s::text AS d, x.%s > %%(now)s::timestamptz AS ahead FROM public.%s x "
+                        "WHERE x.%s > %%(t)s" % (key, col, col, table, col), p)
+        p.update(k=[r["k"] for r in here], d=[r["d"] for r in here])
+        held = "(SELECT * FROM unnest(%(k)s::text[], %(d)s::text[]) h(k, d))"
+        f = one(ce, "SELECT count(*) FILTER (WHERE NOT x.ahead) AS lost, max(x.at) FILTER (WHERE NOT x.ahead) AS last "
+                    "FROM (SELECT %s AS k, x.%s::text AS d, x.%s::timestamptz AS at, x.%s > %%(now)s::timestamptz AS ahead "
+                    "FROM public.%s x WHERE x.%s > %%(t)s) x WHERE NOT EXISTS (SELECT 1 FROM %s h WHERE h.k = x.k AND h.d = x.d)"
+                % (key, col, col, col, table, col, held), p)
+        there = one(ce, "SELECT count(*) AS n FROM public.%s x WHERE x.%s > %%(now)s::timestamptz" % (table, col), p)["n"]
+        f["ahead"] = max(there, sum(1 for r in here if r["ahead"]))
+        if table in SENTINELS and here:
+            absent = {(r["k"], r["d"]) for r in rows(ce, """SELECT h.k, h.d FROM %s h WHERE NOT EXISTS (
+                SELECT 1 FROM public.%s x WHERE x.%s > %%(t)s AND %s = h.k AND x.%s::text = h.d)"""
+                                                     % (held, table, col, key, col), p)}
+            f["already"] = sum(1 for r in here if not r["ahead"] and (r["k"], r["d"]) not in absent)
+            f["since"] = sum(1 for r in here if not r["ahead"] and (r["k"], r["d"]) in absent)
+            f["since_ahead"] = sum(1 for r in here if r["ahead"] and (r["k"], r["d"]) in absent)
+        found[table] = f
+    return found
+
+
+def counts_of(found, what, tables=None):
+    return {table: f[what] for table, f in sorted(found.items()) if f.get(what) and (tables is None or table in tables)}
+
+
+def listed_counts(counts):
+    return ", ".join("%s %d" % (k, v) for k, v in sorted(counts.items()))
+
+
+def instant(conn, text):
+    """The instant TEXT names, or None: it has to be in TARGET_FORM before PostgreSQL sees it, then
+    be a date PostgreSQL has and Python can hold. CONN's session is in UTC, so without an offset it
+    is a time in UTC."""
+    if not TARGET_FORM.fullmatch(text):
+        return None
+    try:
+        r = one(conn, """SELECT x.t, x.t BETWEEN '0001-01-01 00:00:00+00' AND '9999-12-31 23:59:59.999999+00' AS held
+                           FROM (SELECT %(t)s::timestamptz AS t) x""", {"t": text})
+    except psycopg2.DataError:
+        conn.rollback()
+        return None
+    return r["t"] if r["held"] else None
+
+
 def preflight(ce, cr, t):
     """The two databases are one history, the restored one stops at T and was not used since,
-    and the archive's end runs past T. Returns the archive's end; exits 2 otherwise."""
+    and the archive's end runs past T. Returns the archive's end and what the dates say; exits 2
+    otherwise."""
     problems = []
     try:
         se = one(ce, "SELECT system_identifier::text AS s FROM pg_control_system()")["s"]
@@ -206,29 +323,34 @@ def preflight(ce, cr, t):
         problems.append("migrations were applied after the target (%s): apply them to the restored database "
                         "first (scripts/polaris-migrate.sh), then run this again"
                         % ", ".join(r["name"] for r in late))
-    used = []
-    for table in SENTINELS:
-        col = REGISTRY[table][1]
-        if table in tables and one(cr, "SELECT 1 AS x FROM %s WHERE %s > %%(t)s LIMIT 1" % (table, col), {"t": t}):
-            used.append(table)
+    found = out_of_order(ce, cr, tables, t)
+    used = sorted(set(counts_of(found, "since")) - set(REMOVABLE))
     if used:
-        problems.append("the restored database has rows dated after the target in %s: something used it before "
-                        "this reconciliation. Restore again and run this before the app takes traffic."
-                        % ", ".join(used))
-    end = None
-    for table, (_, col, _) in REGISTRY.items():
-        if col and table in tables and table not in ("schema_version", "restorerecord"):
-            r = one(ce, "SELECT max(%s)::timestamptz AS m FROM %s" % (col, table))
-            if r and r["m"] is not None and (end is None or r["m"] > end):
-                end = r["m"]
-    if end is None or end <= one(ce, "SELECT %(t)s::timestamptz AS t", {"t": t})["t"]:
-        problems.append("the archive's-end copy holds nothing dated after the target: it is not the restore of the "
-                        "archive's end, or the target is not before it")
+        problems.append("the restored database has rows dated after the target in %s that the archive's end does not "
+                        "hold: something used it before this reconciliation. Restore again and run this before the "
+                        "app takes traffic." % ", ".join(used))
+    ends = [f["last"] for f in found.values() if f["last"] is not None]
+    # A run before this one put its rows back, so what that run called the archive's end may be on the
+    # restored database by now: the archive's-end copy must still hold a row of that very date.
+    before = None
+    if not ends and "restorerecord" in tables:
+        before = one(cr, "SELECT max(archive_end) AS e FROM RestoreRecord WHERE target_time = %(t)s", {"t": t})["e"]
+    if before is not None and any(
+            one(ce, "SELECT 1 AS x FROM public.%s x WHERE x.%s = %%(e)s LIMIT 1" % (table, REGISTRY[table][1]), {"e": before})
+            for table in found):
+        ends = [before]
+    if not ends:
+        problems.append("the archive's-end copy holds nothing dated after the target that the restored database lacks: "
+                        "it is not the restore of the archive's end, or the target is not before it")
     if problems:
+        ahead = counts_of(found, "ahead")
+        if ahead:
+            say("rows dated later than the database's clock, which say nothing about either: " + listed_counts(ahead),
+                file=sys.stderr)
         for p in problems:
-            print("refused: " + p, file=sys.stderr)
+            say("refused: " + p, file=sys.stderr)
         sys.exit(2)
-    return end
+    return max(ends), found
 
 
 def retire_identifiers(ce, cr, margin, dry_run):
@@ -399,7 +521,7 @@ def plan_holder_keys(ce, cr, ctx, listed):
         def apply(cur, tid=tid, r=r):
             cur.execute("SELECT uc_record_holder_key_event(%s, %s, %s, 'revoked', %s)",
                         (tid, r["public_key_hex"], r["algorithm"], r["public_key_hex"]))
-        items.append(Item("holder-key:%d" % tid, "holder-key", e["recorded_at"] if e else ctx["t_at"],
+        items.append(Item("holder-key:%d" % tid, "holder-key", e["recorded_at"] if e else ctx["t"],
                           "holder key %s of credential %d: %s after T; revoked (uc_record_holder_key_event)"
                           % (short(r["public_key_hex"]), tid, "rotated away" if e and e["event"] != "revoked"
                              else "revoked"), apply, "revoke it by hand, then run this again"))
@@ -537,7 +659,7 @@ def plan_accounts(ce, cr, ctx, listed):
             provenance(cur, ctx, what)
             cur.execute("UPDATE AppUser SET %s WHERE user_id = %%s" % ", ".join("%s = %%s" % c for c in sets),
                         tuple(sets.values()) + (uid,))
-        items.append(Item("account:%s" % r["username"], "account", when.get(r["user_id"], ctx["t_at"]), what, apply,
+        items.append(Item("account:%s" % r["username"], "account", when.get(r["user_id"], ctx["t"]), what, apply,
                           "make the change by hand (polaris user-update), then run this again"))
     return items
 
@@ -584,7 +706,7 @@ def plan_relying_parties(ce, cr, ctx, listed):
             provenance(cur, ctx, what)
             cur.execute("UPDATE RelyingParty SET %s WHERE rp_id = %%s" % ", ".join("%s = %%s" % c for c in sets),
                         tuple(sets.values()) + (rp,))
-        items.append(Item("relying-party:%s" % r["client_id"], "relying-party", when.get(rp, ctx["t_at"]), what, apply,
+        items.append(Item("relying-party:%s" % r["client_id"], "relying-party", when.get(rp, ctx["t"]), what, apply,
                           "make the change by hand (polaris rp-update), then run this again"))
     return items
 
@@ -611,7 +733,7 @@ def plan_agencies(ce, cr, ctx, listed):
         def apply(cur, aid=r["agency_id"], level=e["authorization_level"], what=what):
             provenance(cur, ctx, what)
             cur.execute("UPDATE Agency SET authorization_level = %s WHERE agency_id = %s", (level, aid))
-        items.append(Item("agency:%d" % r["agency_id"], "agency", when.get(r["agency_id"], ctx["t_at"]), what, apply,
+        items.append(Item("agency:%d" % r["agency_id"], "agency", when.get(r["agency_id"], ctx["t"]), what, apply,
                           "lower it by hand, then run this again"))
     return items
 
@@ -630,7 +752,7 @@ def plan_algorithms(ce, cr, ctx, listed):
         def apply(cur, aid=r["algorithm_id"], d=e["deprecation_date"], what=what):
             provenance(cur, ctx, what)
             cur.execute("UPDATE CryptographicAlgorithm SET deprecation_date = %s WHERE algorithm_id = %s", (d, aid))
-        items.append(Item("algorithm:%s" % r["name"], "algorithm", ctx["t_at"], what, apply,
+        items.append(Item("algorithm:%s" % r["name"], "algorithm", ctx["t"], what, apply,
                           "set the deprecation date by hand, then run this again"))
     for aid, e in at_end.items():
         if not one(cr, "SELECT 1 AS x FROM CryptographicAlgorithm WHERE algorithm_id = %(a)s", {"a": aid}):
@@ -660,7 +782,7 @@ def plan_contexts(ce, cr, ctx, listed):
             provenance(cur, ctx, what)
             cur.execute("UPDATE VerificationContext SET %s WHERE context_id = %%s" % ", ".join(
                 "%s = %%s" % c for c in sets), tuple(sets.values()) + (cid,))
-        items.append(Item("context:%d" % r["context_id"], "context", ctx["t_at"], what, apply,
+        items.append(Item("context:%d" % r["context_id"], "context", ctx["t"], what, apply,
                           "raise it by hand, then run this again"))
     return items
 
@@ -689,7 +811,7 @@ def plan_agency_algorithms(ce, cr, ctx, listed):
             else:
                 cur.execute("UPDATE AgencyAlgorithmAuth SET authorization_type = %s "
                             "WHERE agency_id = %s AND algorithm_id = %s", (e,) + k)
-        items.append(Item("agency-algorithm:%d:%d" % k, "agency-algorithm", ctx["t_at"], what, apply,
+        items.append(Item("agency-algorithm:%d:%d" % k, "agency-algorithm", ctx["t"], what, apply,
                           "change it by hand, then run this again"))
     for k in at_end:
         if k not in here:
@@ -716,7 +838,7 @@ def plan_permissions(ce, cr, ctx, listed):
             else:
                 cur.execute("UPDATE TokenPermission SET permission_level = %s WHERE token_id = %s AND context_id = %s",
                             (e,) + k)
-        items.append(Item("permission:%d:%d" % k, "permission", ctx["t_at"], what, apply,
+        items.append(Item("permission:%d:%d" % k, "permission", ctx["t"], what, apply,
                           "change it by hand, then run this again"))
     return items
 
@@ -737,7 +859,7 @@ def plan_sessions(ce, cr, ctx, listed):
         def apply(cur, sid=r["session_id"], when=when, why=why):
             cur.execute("UPDATE OperatorSession SET revoked_at = coalesce(%s, now()), revoke_reason = %s "
                         "WHERE session_id = %s AND revoked_at IS NULL", (when, why, sid))
-        items.append(Item("session:%s" % r["session_id"][:12], "session", when or ctx["t_at"], what, apply,
+        items.append(Item("session:%s" % r["session_id"][:12], "session", when or ctx["t"], what, apply,
                           "revoke it by hand, then run this again"))
     return items
 
@@ -755,7 +877,7 @@ def plan_hardware_keys(ce, cr, ctx, listed):
 
         def apply(cur, cid=cid, uid=r["user_id"]):
             cur.execute("DELETE FROM OperatorWebauthnCredential WHERE credential_id = %s AND user_id = %s", (cid, uid))
-        items.append(Item("hardware-key:%s" % cid[:12], "hardware-key", ctx["t_at"], what, apply,
+        items.append(Item("hardware-key:%s" % cid[:12], "hardware-key", ctx["t"], what, apply,
                           "remove it by hand, then run this again"))
     for cid, e in at_end.items():
         if cid not in here:
@@ -828,15 +950,8 @@ def plan(ce, cr, ctx, listed):
     return events + state
 
 
-def lost_records(ce, cr, t):
-    counts = {}
-    for table, (handling, col, _) in sorted(REGISTRY.items()):
-        if handling not in ("counted", "listed") or not col or table == "restorerecord":
-            continue
-        n = one(ce, "SELECT count(*) AS n FROM %s WHERE %s > %%(t)s" % (table, col), {"t": t})["n"]
-        if n:
-            counts[table] = n
-    return counts
+def lost_records(found):
+    return counts_of(found, "lost", [t for t, (handling, _, _) in REGISTRY.items() if handling in ("counted", "listed")])
 
 
 def attempt(cr, step):
@@ -871,7 +986,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--restored", required=True, help="libpq DSN of the database restored to the target")
     ap.add_argument("--archive-end", required=True, help="libpq DSN of a scratch restore of the archive's end")
-    ap.add_argument("--target-time", required=True, help="the point restored to, as given to pgbackrest --target")
+    ap.add_argument("--target-time", required=True, help="the point restored to, as given to pgbackrest --target: 2026-05-14 03:14:00+00")
     ap.add_argument("--operator", required=True, help="who runs this, for RestoreRecord")
     ap.add_argument("--acting-admin", help="an active admin to act as where a path needs one the archive did not name")
     ap.add_argument("--cosigner", type=int, help="an agency to co-sign revocations the rate bound now holds")
@@ -889,73 +1004,97 @@ def main(argv=None):
         ce = psycopg2.connect(args.archive_end, application_name="polaris-reconcile-restore (archive end)")
         cr = psycopg2.connect(args.restored, application_name="polaris-reconcile-restore (restored)")
     except psycopg2.Error as exc:
-        print("refused: cannot connect: %s" % str(exc).strip(), file=sys.stderr)
+        say("refused: cannot connect: %s" % str(exc).strip(), file=sys.stderr)
         return 2
     for c in (ce, cr):
         with c.cursor() as cur:
             cur.execute("SET TIME ZONE 'UTC'")
         c.commit()
+        hold_every_date(c)
     ce.set_session(readonly=True)
 
-    end = preflight(ce, cr, args.target_time)
-    t = one(cr, "SELECT %(t)s::timestamptz AS t", {"t": args.target_time})["t"]
-    ctx = {"t": args.target_time, "t_at": t, "operator": args.operator, "cosigner": args.cosigner,
-           "acting_admin_id": None}
+    # Most dates here are TIMESTAMP columns, and PostgreSQL drops the offset of a text compared with one.
+    t = instant(cr, args.target_time)
+    if t is None:
+        say("refused: --target-time %s is not a time this script reads: write the date, the time and the offset, as in "
+            "2026-05-14 03:14:00+00 or 2026-05-14T05:14+02:00 (without an offset it is UTC)"
+            % (args.target_time or "(empty)"), file=sys.stderr)
+        return 2
+    end, found = preflight(ce, cr, t)
+    ctx = {"t": t, "operator": args.operator, "cosigner": args.cosigner, "acting_admin_id": None}
     if args.acting_admin:
         a = one(cr, "SELECT user_id FROM AppUser WHERE username = %(u)s AND role = 'admin' AND is_active",
                 {"u": args.acting_admin})
         if a is None:
-            print("refused: --acting-admin %s is not an active admin on the restored database" % args.acting_admin,
+            say("refused: --acting-admin %s is not an active admin on the restored database" % args.acting_admin,
                   file=sys.stderr)
             return 2
         ctx["acting_admin_id"] = a["user_id"]
 
-    print("reconciling the database restored to %s against the archive's end (%s)" % (ts(t), ts(end)))
+    say("reconciling the database restored to %s against the archive's end (%s)" % (ts(t), ts(end)))
     identifiers = retire_identifiers(ce, cr, args.id_margin, args.dry_run)
-    print("identifiers: %d sequence(s) %s past the archive's end (+%d)%s"
+    say("identifiers: %d sequence(s) %s past the archive's end (+%d)%s"
           % (identifiers["sequences_moved"], "would move" if args.dry_run else "moved", args.id_margin,
              "; wallet copies continue in status list %d" % identifiers["copies_continue_in_list"]
              if identifiers["copies_continue_in_list"] is not None else ""))
 
     listed = {}
     items = plan(ce, cr, ctx, listed)
+    for i in items:
+        i.key = shown(i.key)               # the key an operator reads is the key --exclude takes
     excluded = set(args.exclude)
     unknown = sorted(excluded - {i.key for i in items})
     for k in unknown:
-        print("note: --exclude %s matches nothing in the plan" % k)
+        say("note: --exclude %s matches nothing in the plan" % k)
     if args.dry_run:
-        print("would re-apply (%d):" % len(items))
+        say("would re-apply (%d):" % len(items))
         for i in items:
-            print("  %-34s %s%s" % (i.key, i.what, "  [excluded]" if i.key in excluded else ""))
+            say("  %-34s %s%s" % (i.key, i.what, "  [excluded]" if i.key in excluded else ""))
     else:
         apply_items(cr, items, excluded)
-        still = {i.key for i in plan(ce, cr, ctx, {})}
+        still = {shown(i.key) for i in plan(ce, cr, ctx, {})}
         for i in items:
             if i.state == "reapplied" and i.key in still:
                 i.state, i.error = "refused", "re-applied, but still looser than at the archive's end"
-    lost = lost_records(ce, cr, args.target_time)
+    lost = lost_records(found)
     if not args.dry_run:
         for state in ("reapplied", "excluded", "refused"):
             chosen = [i for i in items if i.state == state]
             if chosen:
-                print({"reapplied": "re-applied", "excluded": "excluded", "refused": "STILL LOOSER"}[state]
+                say({"reapplied": "re-applied", "excluded": "excluded", "refused": "STILL LOOSER"}[state]
                       + " (%d):" % len(chosen))
                 for i in chosen:
-                    print("  %-34s %s" % (i.key, i.what))
+                    say("  %-34s %s" % (i.key, i.what))
                     if state == "refused":
-                        print("  %-34s   %s; %s" % ("", i.error, i.remedy))
+                        say("  %-34s   %s; %s" % ("", i.error, i.remedy))
     if listed:
-        print("not re-made (%d), each to make again if it was intended:" % len(listed))
+        say("not re-made (%d), each to make again if it was intended:" % len(listed))
         for k in sorted(listed):
-            print("  %-34s %s" % (k, listed[k]))
+            say("  %-34s %s" % (k, listed[k]))
     if lost:
-        print("records after the target, which cannot be made again: "
-              + ", ".join("%s %d" % (k, v) for k, v in sorted(lost.items())))
+        say("records after the target, which cannot be made again: "
+              + listed_counts(lost))
+    ahead, already = counts_of(found, "ahead"), counts_of(found, "already")
+    sessions = {t: found[t].get("since", 0) + found[t].get("since_ahead", 0) for t in REMOVABLE if t in found}
+    sessions = {t: n for t, n in sessions.items() if n}
+    since_ahead = {t: n for t, n in counts_of(found, "since_ahead").items() if t not in REMOVABLE}
+    if ahead:
+        say("rows dated later than the database's clock, counted and used for nothing: " + listed_counts(ahead))
+    if already:
+        say("rows dated after the target that were already there at the target: " + listed_counts(already))
+    if sessions:
+        say("rows dated after the target that the archive's end does not hold, in tables whose rows the application "
+              "may remove: %s.%s" % (listed_counts(sessions), "" if "authauditlog" in since_ahead else
+                                     " AuthAuditLog, whose rows it may not, holds nothing written since the restore."))
+    if since_ahead:
+        say("WRITTEN SINCE THE RESTORE, dated later than the database's clock: %s. Something used the restored "
+              "database before this reconciliation: the withdrawals are re-applied all the same, and what was "
+              "done in between is not undone. Restore again and run this before the app takes traffic." % listed_counts(since_ahead))
     if args.dry_run:
         return 0
 
     remaining = [i for i in items if i.state == "refused"]
-    outcome = "reconciled" if not remaining else "incomplete"
+    outcome = "reconciled" if not remaining and not since_ahead else "incomplete"
     report = {
         "identifiers": identifiers,
         "reapplied": capped([{"key": i.key, "what": i.what} for i in items if i.state == "reapplied"]),
@@ -964,6 +1103,9 @@ def main(argv=None):
         "remaining": capped([{"key": i.key, "what": i.what, "error": i.error, "remedy": i.remedy} for i in remaining]),
         "not_remade": capped([{"key": k, "what": v} for k, v in sorted(listed.items())]),
         "lost": lost,
+        "dated_ahead_of_clock": ahead,
+        "dated_after_target_at_target": already,
+        "written_since_restore": dict(sessions, **since_ahead),
         "acting_admin": args.acting_admin,
         "cosigner": args.cosigner,
     }
@@ -973,7 +1115,7 @@ def main(argv=None):
                     (t, end, args.operator[:100], outcome, json.dumps(report, default=str)))
         rid = cur.fetchone()[0]
     cr.commit()
-    print("outcome: %s; recorded as restore %d" % (outcome, rid))
+    say("outcome: %s; recorded as restore %d" % (outcome, rid))
     return 0 if outcome == "reconciled" else 1
 
 

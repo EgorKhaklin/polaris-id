@@ -114,7 +114,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.beyond_site == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     services:
       postgres:
@@ -717,7 +717,9 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.beyond_site == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The longest shard took 30 to 44 minutes (December 2026). The product suite's parts share one limit, for a hung
+    # suite and with room for a slow runner.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -937,10 +939,10 @@ jobs:
     # (scripts/test_procedure_drill.py proves the six cover all of them once) and repeats only the
     # baseline and the negative control. test-procedures below is the gate over the six.
     runs-on: ubuntu-latest
-    # Every part is bounded at an hour (the longest unsharded part took 35 minutes in the last six
-    # green runs; a shard is about 31). The unsharded drill had no bound, so a mutation that hung
-    # the suite held the train until GitHub's six-hour limit.
-    timeout-minutes: 60
+    # Every part is bounded at an hour and a half: a shard took 28 to 40 minutes in December 2026, and one
+    # runner can take half as long again as another. The unsharded drill had no bound, so a mutation that
+    # hung the suite held the train until GitHub's six-hour limit.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -1130,7 +1132,7 @@ jobs:
     if: needs.changes.outputs.full == 'true'
     # Split out of the core part (2026-10-08): the whole web suite again, 23 minutes on its own.
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     services:
       postgres:
@@ -1280,7 +1282,7 @@ jobs:
     if: needs.changes.outputs.full == 'true'
     # Split out of the core part (2026-10-08): the Rust crate's suite, coverage and drill.
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     services:
       postgres:
@@ -1471,7 +1473,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     services:
       postgres:
@@ -1601,7 +1603,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     services:
       postgres:
@@ -2004,7 +2006,8 @@ jobs:
       - name: The polaris-oid4vp Digital Credentials API page in a real browser
         run: python scripts/polaris-oid4vp-dc-page-drill.py
 
-      # v9.373 (P6.5) — every operator surface audited in this same browser, against a PINNED
+      # v9.373 (P6.5): the signed-out pages and the console's listed pages, each in the dark and
+      # the light theme, audited in this same browser, every GET route listed or named, against a PINNED
       # and current axe-core at the WCAG 2.0/2.1/2.2 A and AA tags. An identity system a person
       # cannot operate excludes them from identity, the exclusion a trusted referee exists to
       # prevent at enrollment. Serious and critical violations fail; the moderate and minor
@@ -2012,7 +2015,7 @@ jobs:
       # A green run is a FLOOR and not conformance (automated testing covers roughly a third of
       # WCAG), and docs/design/accessibility.md says so rather than letting this step be quoted
       # otherwise.
-      - name: Accessibility — every operator surface at WCAG 2.2 AA (the automated third)
+      - name: "Accessibility: the signed-out and console pages at the WCAG 2.2 A and AA rules (the automated third)"
         run: POLARIS_UI_PYTHON=python POLARIS_TEST_PYTHON=python bash scripts/polaris-accessibility-drill.sh
 
       - name: Upload UI drill screenshots
@@ -3841,7 +3844,7 @@ jobs:
         run: python scripts/polaris-conformance-mutation-drill.py
 
       # The SDK mutation drill ran here until 2026-10-15, with no time bound: on a change to the
-      # detached verifier it took 65 minutes (run 38667231409). It is test-sdk-drill now, four
+      # detached verifier it took 65 minutes (run 38667231409). It is test-sdk-drill now, eight
       # shards under the required gate. The steps below that compare the two reference SDKs
       # need the TypeScript one built, so Node and its dependencies stay.
       - name: Set up Node (the agreement drills run the TypeScript SDK)
@@ -3882,8 +3885,8 @@ jobs:
 
       # The agreement drill compares the three verifiers on the published cases; this compares
       # them on what a presenter could send instead: every presenter-supplied node of every case
-      # replaced by a value of the wrong type, or deleted. Every third variant here (about 43,000
-      # inputs); the plan names the full run.
+      # replaced by a value of the wrong type, or deleted. Every third variant here; the plan
+      # names the full run.
       - name: The three verifiers agree on hostile input (sampled)
         run: |
           python scripts/polaris-hostile-agreement-drill.py --sample 3
@@ -4360,8 +4363,8 @@ jobs:
     # suites took about 32 s (measured locally; 21 s before the --rearm and control tests). Six
     # shards of 33 or 34 mutations, the procedure drill's split; bounded. At 201 mutations six
     # shards took 20.9 to 24.4 minutes (three runs, 2026-11-18); serve.py's 13 refusals and 2
-    # named mutants make 216, so eight shards of 27.
-    timeout-minutes: 30
+    # named mutants make 216, so eight shards of 27. 2026-12-24: 16 to 28 minutes; the limit is for a hung suite.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -4468,20 +4471,22 @@ jobs:
   # SDKs and the detached verifier is inverted and their suites and the conformance suite must
   # notice. --changed keeps its scope (it inverts only when this change touched an SDK, a suite or
   # the drill; the changes job reads the drill's own path list to skip these jobs when it did not),
-  # and four shards (--shard) divide the inversions. Its environment is Real PQC's: liboqs and the
+  # and eight shards (--shard) divide the inversions. Its environment is Real PQC's: liboqs and the
   # cryptography witness, which decide which refusals are reachable, and the TypeScript SDK built.
   test-sdk-drill:
-    name: "SDK mutation drill, shard ${{ matrix.shard }} of 4"
+    name: "SDK mutation drill, shard ${{ matrix.shard }} of 8"
     needs: [changes]
     if: needs.changes.outputs.sdk == 'true'
     runs-on: ubuntu-latest
-    # A shard is about 16 minutes of inversions, plus the build of liboqs and each verifier's
-    # baseline and negative control; an hour bounds a runner twice as slow, and a hung suite.
+    # 2026-12-25: with 270 refusals, four shards took 37 to 59 minutes (run 51766949950; one runner took half
+    # as long again as the others). Of eight, a shard is 33 or 34 refusals, about 16 minutes of inversions, plus
+    # the build of liboqs and each verifier's baseline and negative control; an hour bounds a runner twice as
+    # slow, and a hung suite. scripts/test_sdk_drill.py holds the name, the matrix and --shard to one number.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       # The whole history, so --changed can reach the commit the push started from
       # (POLARIS_CHANGED_BASE). Without it the drill refuses rather than reporting a clean run.
@@ -4547,7 +4552,7 @@ jobs:
           # as a no-op on a push whose procedure change was in its second-to-last
           # commit (scripts/polaris_changed_base.py). A merge group names its base the same way.
           POLARIS_CHANGED_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
-          POLARIS_DRILL_SHARD: "${{ matrix.shard }}/4"
+          POLARIS_DRILL_SHARD: "${{ matrix.shard }}/8"
         run: python scripts/polaris-sdk-mutation-drill.py --changed --shard "$POLARIS_DRILL_SHARD"
 
   sdk-typescript:
@@ -4583,7 +4588,8 @@ jobs:
     # failed. This job needs no database and finishes in minutes, and it is required on main.
     name: Invariant checks and their detection tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 5 to 18 minutes (December 2026); the limit is for a hung suite.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

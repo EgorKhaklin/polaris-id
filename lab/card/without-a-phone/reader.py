@@ -137,7 +137,8 @@ class Reader:
             return genuine(lambda: ec.EllipticCurvePublicKey.from_encoded_point(
                 ec.SECP256R1(), fields["card_key_classical"]).verify(
                     em.der_from_raw(signature), body, ec.ECDSA(hashes.SHA256())))
-        possession = self.device.decide(shown, verify_card_signature=self.signed_p256, verify_response=answered, now=at)
+        possession = self.device.decide(shown, verify_card_signature=self.signed_p256,
+                                        verify_card_signature_pq=self.signed_ml_dsa, verify_response=answered, now=at)
         if not possession["possession_proven"]:
             return COPIED, "the card does not hold the key that the office signed for"
 

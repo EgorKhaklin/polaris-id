@@ -6,8 +6,9 @@ everything an authority signed when its key is rotated or, worse, compromised.
 **Status:** shipped v9.328. The append-only `AuthorityKeyEvent` register and its
 `AuthorityKeyCurrent` view; `polaris-trust-list/1` at `GET /api/v1/trust-list/<id>`; the
 CLI's `key-register`, `key-retire`, `key-compromise`; `verify_trust_list` and
-`key_status_at` in the detached verifier, consulted by the cross-authority decision and by
-long-term validation.
+`key_status_at` in the detached verifier, consulted by every form of the cross-authority
+decision and by long-term validation; `key_status_at` and `keyStatusAt` in the SDKs, consulted
+by theirs.
 
 ## One subsystem, not five mechanisms
 
@@ -33,17 +34,43 @@ could decide a key's status at any instant but now. The lifecycle is now one thi
   active for its own publisher: an impostor cannot publish one in an authority's name, and a
   publisher cannot sign one under a key it has retired.
 - **Status at an instant.** `key_status_at(list, key, instant)`: compromised from its
-  instant, retired from its instant, active from registration, unknown before it. This is
-  what makes the rest possible.
+  instant, retired from its instant, active from registration, not carried before it. The
+  instants decide, whichever word of the vocabulary stands beside them; any other word gives the
+  key as unknown at every instant at which the entry does not give it as compromised. An instant
+  that is stated and cannot be read counts against the key; one with no offset is UTC, which is how
+  an instance writes them. A key that several agencies sign with
+  is carried once for each, and every entry is read: a compromise recorded for one agency is
+  the key's, and a retirement by one leaves it active for the others. This is what makes the
+  rest possible.
 
 ## Compromise recovery
 
-Given a trust list it trusts, the cross-authority decision rejects a credential whose issuer
-key is compromised -- independently of the issuer's own manifest, which a holder of the
-compromised key could forge. Long-term validation of a signed document requires the signer
+A foreign credential rests on two keys: the issuer's, and the key of the authority that vouches
+for the issuer. Given a trust list it trusts, a relying party reads both from it, now, whichever
+form the decision takes: the credential by itself, the credential with a status bundle, or a
+zero-knowledge proof (where the issuer's key is the one that signed the epoch checkpoint). A
+compromised issuer key rejects -- independently of the manifest, which a holder of a compromised
+key could sign. A compromised voucher key vouches for nobody, whether it signed the manifest or
+the attestation in it: the verifier passes that attestation over, another one may vouch in its
+place, and if none does the decision rejects and names the voucher's key. A list that is not
+authentic, fresh and from a trusted anchor rejects as well; it is never read as no list.
+
+Every verdict made with a list says what the list knew of both keys (`key_status`,
+`voucher_key_status`), on an accept too: `active`, `retired`, `compromised`, `unknown` for a
+status word the verifier does not recognize, `unlisted` for a key the list does not carry. A
+retired or unlisted key is reported and not refused: a list may lag a registration, and a retired
+key's earlier signatures are good. A relying party with a stricter policy reads the two fields.
+The rule is WIRE-SPEC section 4, rule 4; polaris-verify and both SDKs apply it, and
+`cross-authority-trust-list` conformance cases hold them to it.
+
+Long-term validation of a signed document requires the signer
 key active at the evidence's instant *per the list*: a document signed and timestamped before
 the compromise instant stays valid, one after does not, even though its embedded manifest
-(the signer's own word) says active. Credentials re-issued under the new key are accepted;
+(the signer's own word) says active. A compromise counts there from any agency's entry, and a
+retirement from the entry of the agency that signed, which is found by its name (WIRE-SPEC section
+3.12). A list that is not authentic, fresh, from a trusted anchor and readable in every entry gives
+no long-term validity, for the reason it refuses the decision above. Credentials re-issued under
+the new key are accepted;
 nothing the old key signed is silently kept. Without a trust list every decision behaves
 exactly as before, so nothing already deployed changes shape.
 
@@ -62,11 +89,13 @@ not operate the HSM. Algorithm migration -- a second signature algorithm verifie
 
 ## What runs
 
-`scripts/polaris-trust-lifecycle-drill.py` (the `pqc-real` CI job, 15 cases) under real
+`scripts/polaris-trust-lifecycle-drill.py` (the `pqc-real` CI job, 28 cases) under real
 ML-DSA-65: authentic, impostor, retired-key and tampered lists; status at an instant across
 registration, retirement and a compromise whose instant predates its recording; the
 credential accepted before and rejected after; the re-issued key accepted; documents before
-and after the compromise instant; the fallback without a list; hostile input. The
+and after the compromise instant; the fallback without a list; both keys in all three forms of
+the foreign-credential decision, a key carried for two agencies and an attestation signed under a
+second root among them; hostile input. The
 two-instance drill records a compromise on B and watches the decision flip over HTTP. The
 trust list is in the canonical-equivalence oracle, the wire spec (section 3.19), the
 conformance suite (both SDKs apply the publisher rule; an impostor vector is published), and

@@ -143,8 +143,8 @@ normally.
 **Severity:** SEV-1 · **Expression:** `increase(polaris_duress_events_total[5m]) > 0` · **For:** immediate
 
 **This is not a system fault.** A token holder entered their enrolled DURESS
-code during a verification: the system silently recorded a `DuressEvent` (the
-coercer did not see anything unusual, by design) and incremented
+code, on a verification form or at their sign-in: the system silently recorded a
+`DuressEvent` (the answer was the same as for any other code, by design) and incremented
 `polaris_duress_events_total`. This alert exists so a human learns of the signal,
 because an unread duress event is the coercion-cover failure mode (the whole
 mechanism is decorative if no one reads the row). Treat it as a person signalling
@@ -163,10 +163,14 @@ the situation (see [Paging](#paging-wiring-the-receiver)).
 
 **Diagnosis (out of band, never in front of the subject).**
 1. Read the event on the operator duress dashboard (`/duress`): the `token_id`,
-   `context_id`, `requesting_agency_id`, and timestamp of the `DuressEvent`.
+   `context_id`, `requesting_agency_id`, and timestamp of the `DuressEvent`. An
+   account bound to an authority sees the signals of its own credentials and its
+   own forms; an unbound account sees all.
 2. Correlate with the verification context (which agency/where) to understand the
    situation the holder is signalling about. The append-only audit-of-record (C1)
-   holds the surrounding events.
+   holds the surrounding events. A signal can stand without a verification: the
+   form it was typed on may have been refused, and a sign-in records none. It is
+   no less a signal for that.
 3. Do NOT contact the subject through the channel that may be compromised, and do
    NOT take any visible action that could reveal the alarm to a coercer.
 
@@ -677,7 +681,8 @@ proves the copy against the live database:
 - replay past a WAL switch it made at the start;
 - the same schema history;
 - `pg_amcheck` clean;
-- the append-only tables row for row over the last week.
+- the append-only tables row for row over the last week, or from the beginning
+  where the last week holds no row.
 
 It runs weekly by timer on a host install, and the deploy runs it once after a
 stack's first full backup. A deployment that takes no pgBackRest backups never
@@ -687,6 +692,9 @@ fires.
 `journalctl -u polaris-restore-verify.service -n 80`. A run that failed says
 which proof failed:
 - **the repository verification:** a damaged file in the repository;
+- **the window:** a client's transaction older than the end of the compared
+  window stayed open; the message names its process and start. Let it finish or
+  end it (`SELECT pg_terminate_backend(<pid>)`), then run the check again;
 - **the archive wait:** WAL archiving is failing (PolarisArchiveFailing);
 - **the replay:** the archive is missing WAL;
 - **pg_amcheck, or a table that differs:** the backup does not hold what the

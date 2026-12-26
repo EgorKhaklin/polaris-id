@@ -14,7 +14,7 @@ Not wrapped as subcommands: `close_anchor_batch` (R10-2),
 ## Install
 
 ```bash
-pip install --pre polaris-id-cli                  # --pre: 1.0.0rc1 is a release candidate
+pip install --pre polaris-id-cli                  # --pre: 1.0.0rc2 is a release candidate
 pip install --pre 'polaris-id-cli[user-mgmt]'     # adds werkzeug for user-create and user-passwd
 polaris-id --help
 ```

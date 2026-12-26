@@ -137,6 +137,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/VerifyVerdict" }
+        "400":
+          description: "`invalid_request`, or `unsupported_format_version` for a pack of another major."
         "401":
           description: Missing, expired, or non-verify-scoped bearer.
         "429":
@@ -164,7 +166,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/StatusAssertion" }
         "400":
-          description: The presented credential is not verifiable (uniform reject).
+          description: The presented credential is not verifiable (uniform reject), `invalid_request`, or `unsupported_format_version`.
   /api/v1/holder-key:
     post:
       tags: [Holder key]
@@ -187,7 +189,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/HolderBinding" }
-        "400": { description: "`not_verifiable`: the presented credential is not genuine." }
+        "400": { description: "`not_verifiable`: the presented credential is not genuine; `invalid_request`; or `unsupported_format_version`." }
         "401": { description: "`change_proof_required`, `stale`, or `invalid_change_proof`." }
         "409": { description: "`not_active`, `holder_key_bound`, or `no_holder_key`." }
         "429": { description: Rate limited. }
@@ -199,7 +201,8 @@ paths:
       description: |
         Possession-authenticated. A holder staples the returned `polaris-holder-binding/1` to a
         presentation so a relying party can decide the holder proof offline without contacting the
-        issuer.
+        issuer. Its `status` is `active` while the key is live and the credential is ACTIVE and not
+        past its expiry date, and `revoked` otherwise. The answer is `no-store`.
       requestBody:
         required: true
         content:
@@ -211,6 +214,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/HolderBinding" }
+        "400": { description: "`not_verifiable`, `invalid_request`, or `unsupported_format_version`." }
         "404": { description: "`no_holder_key`: nothing is bound." }
   /api/v1/verifiable-credential:
     post:
@@ -244,7 +248,7 @@ paths:
                 type: object
                 additionalProperties: true
                 description: "VC 2.0 document. See docs/design/vc-format.md."
-        "400": { description: The presented credential is not verifiable. }
+        "400": { description: "The presented credential is not verifiable, `invalid_request`, or `unsupported_format_version`." }
   /api/v1/mdoc:
     post:
       tags: [Credential formats]
@@ -280,7 +284,7 @@ paths:
                   elements: { type: array, items: { type: string } }
                   reader_interop: { type: object, additionalProperties: true }
                 additionalProperties: true
-        "400": { description: "The presented credential is not verifiable, or an unknown element was asked." }
+        "400": { description: "The presented credential is not verifiable, an unknown element was asked, or `unsupported_format_version`." }
         "503": { description: "The authority's signing key is of a parameter set with no COSE algorithm (RFC 9964 registers ML-DSA-65 as -49 and ML-DSA-87 as -50)." }
   /api/v1/epoch/{epoch_id}/leaves:
     get:
@@ -358,6 +362,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RevocationFeed" }
         "404": { description: The agency does not exist or is not federated. }
+        "503":
+          description: "`unavailable`, with nothing signed: the authority's whole list of revoked credentials was not read."
   /api/v1/federation-status-bundle/{agency_id}:
     get:
       tags: [Federation artifacts]
@@ -376,6 +382,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/FederationStatusBundle" }
         "404": { description: The agency does not exist or is not federated. }
+        "503":
+          description: "`unavailable`, with nothing signed: the authority's whole list of revoked credentials was not read."
   /api/v1/auth/authorize:
     post:
       tags: [Auth broker]
@@ -386,9 +394,9 @@ paths:
         scope. The credential must be ACTIVE and permitted in `context_id`; a wrong/unknown credential
         is the uniform not_verifiable; a duress code is served identically and recorded silently. The
         relying party's registered policy binds (require_zk, required_enrollment, required_context_id);
-        a request may only add a requirement. Nothing is written to the database or to disk (the rate
-        limiter's counters live in Redis memory until 61 seconds after the last request). The code is
-        encrypted, opaque, stateless, PKCE-bound, and lives 60 seconds.
+        a request may only add a requirement. The rate limiter's counters live in Redis memory until
+        61 seconds after the last request each counts. The code is encrypted, opaque, stateless,
+        PKCE-bound, and lives 60 seconds.
       requestBody:
         required: true
         content:
@@ -401,7 +409,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AuthCodeResponse" }
         "400":
-          description: "invalid_request, or the uniform not_verifiable."
+          description: "invalid_request, unsupported_format_version, or the uniform not_verifiable."
         "401":
           description: "invalid_client (the relying party lacks the authenticate scope)."
         "403":
@@ -463,6 +471,8 @@ paths:
           description: Not authenticated as an operator.
         "403":
           description: The operator is bound to another authority.
+        "503":
+          description: "`unavailable`, with nothing signed: the authority's whole list of revoked credentials was not read."
   /api/v1/sign/{agency_id}/holder:
     post:
       tags: [Inter-authority]
@@ -488,9 +498,11 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SignedArtifact" }
         "400":
-          description: The presented credential is not verifiable.
+          description: "The presented credential is not verifiable, `invalid_request`, or `unsupported_format_version`."
         "403":
           description: The credential was not issued by this authority, or is not ACTIVE.
+        "503":
+          description: "`unavailable`, with nothing signed: the authority's whole list of revoked credentials was not read."
   /api/v1/exchange/{target_agency_id}:
     post:
       tags: [Inter-authority]
@@ -621,7 +633,7 @@ paths:
       description: |
         Public; no auth (P8.7b). Each key with status (active/retired/compromised) and the instants
         each took effect, from the append-only key register; signed by the publishing authority, which
-        must list itself active. WIRE-SPEC 3.15.
+        must list itself active. WIRE-SPEC 3.19.
       parameters: [ { $ref: "#/components/parameters/AgencyId" } ]
       responses:
         "200":
@@ -1107,7 +1119,10 @@ components:
           type: string
           pattern: "^[0-9a-f]+$"
           description: The genuine issued signature, hex digits only (no whitespace).
-      additionalProperties: false
+        format:
+          type: string
+          const: polaris-authenticity-pack/1
+          description: "Optional: the pack's own format, when the body is the pack as received. Another major is `unsupported_format_version`, any other value `invalid_request`; none stated is version 1."
     TokenResponse:
       type: object
       required: [access_token, token_type, expires_in, scope]
@@ -1186,6 +1201,7 @@ components:
       properties:
         token_value: { type: string }
         signature_hex: { type: string, pattern: "^[0-9a-f]+$" }
+        format: { type: string, const: polaris-authenticity-pack/1, description: Optional; as in PossessionProof. }
         holder_public_key_hex: { type: string }
         holder_algorithm: { type: [string, "null"] }
         event:
@@ -1334,6 +1350,7 @@ components:
         disclosure_level: { type: string }
         token_value: { type: string }
         signature_hex: { type: string, pattern: "^[0-9a-f]+$" }
+        format: { type: string, const: polaris-authenticity-pack/1, description: Optional; as in PossessionProof. }
         presented_code: { type: [string, "null"] }
         require_zk: { type: [boolean, "null"] }
         required_enrollment: { type: [string, "null"], enum: [PENDING_ENROLLMENT, ENROLLED, EXEMPT, null] }

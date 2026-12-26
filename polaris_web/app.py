@@ -1047,8 +1047,9 @@ def _replica_lag_seconds(conn):
         # Lab record 017 (gate row OP-6): received and replayed also differ on a caught-up replica of
         # an idle primary whose newest WAL page is partly unwritten: the record that straddles the
         # page boundary cannot be replayed until the rest arrives, and every commit before it already
-        # is. The startup process says which (replica_replay_caught_up()). A schema without the
-        # function keeps this answer; the failed statement is rolled back so the connection serves.
+        # is. The startup process says which (replica_replay_caught_up()). Where that call fails, how
+        # far behind the replica is stays unknown: the error goes on to the caller, and query() reads
+        # from the primary, on a connection with a scope of its own.
         try:
             with conn.cursor() as cur:
                 cur.execute("SELECT replica_replay_caught_up() AS caught_up")
@@ -1056,6 +1057,7 @@ def _replica_lag_seconds(conn):
                     return 0.0
         except Exception:
             conn.rollback()
+            raise
     return lag
 
 
@@ -2375,6 +2377,28 @@ def _zk_verify_and_consume(epoch_id, context_id, nonce, proof_bundle):
 # duress path is invoked silently by verifications_new on a code match).
 # ---------------------------------------------------------------------------
 
+#: The signals /duress and /api/duress/events list. DuressEvent has no row policy, so this WHERE is what
+#: keeps an account bound to an authority to the signals on credentials it can read and those typed at
+#: its own authority; it stands before the LIMIT. The holder is named where the credential can be read.
+#: An unbound account reads every credential, so it is shown every signal.
+_DURESS_SIGNALS = """
+    SELECT d.event_id, d.token_id, d.context_id, d.requesting_agency_id,
+           d.event_timestamp, d.oob_channel, d.oob_notified_at,
+           i.legal_name AS holder_name,
+           a.name AS verifying_agency_name,
+           vc.context_type
+      FROM DuressEvent d
+      LEFT JOIN IdentityToken t ON t.token_id = d.token_id
+      LEFT JOIN Individual i ON i.individual_id = t.individual_id
+      JOIN Agency a ON a.agency_id = d.requesting_agency_id
+      JOIN VerificationContext vc ON vc.context_id = d.context_id
+     WHERE t.token_id IS NOT NULL
+        OR d.requesting_agency_id = NULLIF(current_setting('polaris.operator_agency_id', true), '')::INTEGER
+     ORDER BY d.event_timestamp DESC
+     LIMIT 200
+"""
+
+
 @app.route('/duress')
 @security.login_required
 @security.require_role('admin', 'auditor')
@@ -2388,20 +2412,7 @@ def duress_dashboard():
     Renders the same data `/api/duress/events` serves, plus the
     enrolled-token counter so admins can see how many tokens have
     duress codes configured."""
-    rows = query("""
-        SELECT d.event_id, d.token_id, d.context_id, d.requesting_agency_id,
-               d.event_timestamp, d.oob_channel, d.oob_notified_at,
-               i.legal_name AS holder_name,
-               a.name AS verifying_agency_name,
-               vc.context_type
-          FROM DuressEvent d
-          JOIN IdentityToken t ON d.token_id = t.token_id
-          JOIN Individual i ON t.individual_id = i.individual_id
-          JOIN Agency a ON d.requesting_agency_id = a.agency_id
-          JOIN VerificationContext vc ON d.context_id = vc.context_id
-         ORDER BY d.event_timestamp DESC
-         LIMIT 200
-    """)
+    rows = query(_DURESS_SIGNALS)
     # v9.20 audit-access logging: who looked at the duress dashboard?
     security.record_audit_access(
         get_db, 'DuressEvent',
@@ -2434,20 +2445,7 @@ def api_duress_events():
     operator-visible verifications list does NOT join to DuressEvent —
     this is the dedicated path for incident responders. R6 audit
     refinement: anti-revealing posture."""
-    rows = query("""
-        SELECT d.event_id, d.token_id, d.context_id, d.requesting_agency_id,
-               d.event_timestamp, d.oob_channel, d.oob_notified_at,
-               i.legal_name AS holder_name,
-               a.name AS verifying_agency_name,
-               vc.context_type
-          FROM DuressEvent d
-          JOIN IdentityToken t ON d.token_id = t.token_id
-          JOIN Individual i ON t.individual_id = i.individual_id
-          JOIN Agency a ON d.requesting_agency_id = a.agency_id
-          JOIN VerificationContext vc ON d.context_id = vc.context_id
-         ORDER BY d.event_timestamp DESC
-         LIMIT 200
-    """)
+    rows = query(_DURESS_SIGNALS)
     # The same read as /duress, so the same AuditAccessLog row.
     security.record_audit_access(
         get_db, 'DuressEvent',
@@ -2472,13 +2470,16 @@ def api_duress_events():
 
 @app.route('/api/duress/record', methods=['POST'])
 @security.login_required
-@security.require_role('admin', 'operator')
+@security.require_role('admin')
 @security.csrf_protect
 def api_duress_record():
-    """Record a duress event directly (admin/operator). Wraps
+    """Record a duress event directly (admin). Wraps
     uc12_record_duress for tests and automation paths. The normal flow
     is for verifications_new to call this silently on duress-code match;
     this route exists for explicit-record use cases.
+
+    Its answer depends on whether the holder enrolled a code, so it is for a role
+    that may see that; an operator reports a signal through the verification form.
 
     Request: JSON { "token_id", "context_id", "requesting_agency_id" }
     Response: { "event_id": <int> }
@@ -2686,8 +2687,8 @@ _DURESS_TIMING_BALLAST = (
 
 def _record_duress_async(token_id, context_id, requesting_agency_id):
     """Write the silent DuressEvent + bump the operator alert counter. Runs on a
-    background daemon thread by default (see _check_and_record_duress) so the
-    request's response latency does not depend on whether a duress code matched.
+    background thread by default (see _check_and_record_duress), so the answer
+    does not wait for the write.
     Self-contained (fresh connection, no Flask context); best-effort and never
     raises into the caller — the coercer must never see a duress recording fail."""
     conn = get_db()
@@ -2709,8 +2710,8 @@ def _record_duress_async(token_id, context_id, requesting_agency_id):
         # (mmap permission, corrupt multiproc file), the page would never fire and
         # the coerced operator signals into the void; an operator must see that.
         # Safe here: this runs off the request thread (async) or, in tests, in
-        # sync mode (production sync is refused at startup), so the log adds no
-        # request-path timing the coercer could measure.
+        # sync mode (production sync is refused at startup), so the answer does not
+        # wait for the log.
         if _PROM_AVAILABLE:
             try:
                 _METRICS_DURESS.inc()
@@ -2721,6 +2722,25 @@ def _record_duress_async(token_id, context_id, requesting_agency_id):
         sys.stderr.write(f"DURESS RECORD FAILED for token_id={token_id}\n")
     finally:
         conn.close()
+
+
+def _enrolled_duress_hash(token_id):
+    """The hash of the duress code on a credential, or None. The code is the holder's, not the
+    operator's, so of the reads of an operator's form this one carries no operator scope: it is made
+    whichever authority issued the credential, and its one caller answers nothing of it
+    (check_per_authority_isolation). A pooled connection is reset when it is handed out, so the
+    scope neither reaches this read nor is missing from the next one."""
+    if DB_POOL_SIZE:
+        conn = _pool_for(DB_CONFIG, False).getconn()
+    else:
+        conn = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
+    try:
+        _apply_web_statement_timeout(conn)
+        row = _run_query(conn, "SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s",
+                         (token_id,), 'one')
+    finally:
+        conn.close()
+    return row['duress_code_hash'] if row else None
 
 
 def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_input):
@@ -2742,16 +2762,13 @@ def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_
     opened a SECOND connection and committed (a WAL fsync), a
     deterministic added latency a coercer could measure. The recording
     now runs off the request thread (see the match branch below), so the
-    synchronous response time no longer depends on the match outcome.
+    answer does not wait for it.
 
     Returns nothing — duress is silent by design.
     """
     if not duress_input:
         return
-    row = query(
-        "SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s",
-        (token_id,), fetch='one'
-    )
+    duress_code_hash = _enrolled_duress_hash(token_id)
     # 2026-09-17, measured in lab/duress: this used to `return` here when the token had no
     # enrolled hash, BEFORE check_password_hash. The design record says the comparison cost
     # is "paid on the negative path as well as the positive one", and that was true of
@@ -2773,19 +2790,16 @@ def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_
     # So the work is paid whether or not a hash is enrolled. _DURESS_TIMING_BALLAST is a
     # real scrypt hash at the same parameters as the enrolled ones; comparing against it
     # costs what comparing against a real one costs, and its result is discarded.
-    enrolled = row['duress_code_hash'] if row else None
     # Constant-time hash comparison. This is the same primitive used
     # for AppUser password validation in security.py (lines 392, 427, 449).
-    matched = check_password_hash(enrolled or _DURESS_TIMING_BALLAST, duress_input)
-    if not enrolled or not matched:
+    matched = check_password_hash(duress_code_hash or _DURESS_TIMING_BALLAST, duress_input)
+    if not duress_code_hash or not matched:
         return
-    # MATCH — record the silent alert OFF the request thread by default, so the
-    # synchronous response latency is identical to a non-match. The recording
-    # opens a second connection and commits (a WAL fsync) — a deterministic,
-    # measurable cost; doing it on the request thread let a coercer who timed the
-    # response distinguish a duress code from a real one. Moving it to a daemon
-    # thread removes that signal (the request returns after a microsecond-scale
-    # thread spawn regardless of outcome). Operators who prefer the alarm to be
+    # MATCH: record the silent alert OFF the request thread by default. The
+    # recording opens a second connection and commits (a WAL fsync): a
+    # deterministic, measurable cost, and doing it on the request thread let a
+    # coercer who timed the response distinguish a duress code from a real one.
+    # On a thread of its own the answer does not wait for it. Operators who prefer the alarm to be
     # committed before the response returns (durability over the timing property)
     # set POLARIS_DURESS_SYNC=1; tests use it for deterministic assertions.
     if os.environ.get('POLARIS_DURESS_SYNC') == '1':

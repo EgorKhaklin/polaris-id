@@ -356,9 +356,9 @@ UNIQUE` (CHECK-constrained to lowercase SHA3-256 hex), `anchored_at TIMESTAMP`. 
 ANCHORED timestamp, and only when the caller asked for the anchor: the timestamp authority keeps
 no per-request record otherwise. The row holds only the timestamp's SHA3-256 (the timestamp is
 never retained; no document, no requester). Published as an RFC-6962 log
-(`/api/v1/transparency/timestamps/*`), strictly append-only by trigger and by privilege, so a
-timestamp backdated under a stolen authority key is one absent from every witnessed head of its
-claimed era. Migration 007.
+(`/api/v1/transparency/timestamps/*`), strictly append-only by trigger and by privilege. For a
+verifier that names witnesses a stolen authority key alone cannot anchor a timestamp: its hash has
+to be in this log. Migration 007.
 
 ### `ChainAnchor` (constraint C1: append-only; decision 013)
 
@@ -393,7 +393,8 @@ end held; later than `target_time` by CHECK), `recorded_at`, `operator`, `outcom
 nothing its registry calls a withdrawal is looser than at the archive's end, apart from what was
 excluded; `incomplete`: something still is), `report` (JSONB: the identifiers retired, the withdrawals
 re-applied, excluded with the reason, or still open with their remedy, the grants not re-made, the
-records lost per table), `recorded_by` (the database login that wrote the row). Written by the schema owner from
+records lost per table, and the rows dated later than the database's clock, already there at the
+target, or written since the restore, per table), `recorded_by` (the database login that wrote the row). Written by the schema owner from
 `scripts/polaris-reconcile-restore.py`; the application role reads it and cannot write it. The report
 names people and credentials by id and operator accounts by username. Migration 2026-10-07-002.
 
@@ -817,7 +818,7 @@ wrote nothing anywhere. Pinned by `check_relying_party_decisions_cannot_be_silen
 and `TestRelyingPartyDecisionsAreRecorded`; migration
 `2026-09-11-018-relying-party-events`.
 
-A direct `INSERT` is refused and `db_role` is always the session's own (1.0.0-rc.38): the application role holds `INSERT` because the recorder runs as the caller, and until then could append an event nothing did.
+A direct `INSERT` is refused, the owner's included, and `db_role` is always the session's own. The recorder runs as the table's owner, and the application role holds no `INSERT`, `UPDATE` or `DELETE` on this table (migration `2026-12-23-020-rules-rest-on-the-schemas-own-objects`).
 
 ### `AgencyEvent`
 
@@ -863,7 +864,7 @@ and have its `authorization_level` raised from 3 to 5 in silence, while
 `check_authority_creation_is_recorded` and `TestAuthorityChangesAreRecorded`;
 migration `2026-09-12-002-agency-events`.
 
-A direct `INSERT` is refused and `db_role` is always the session's own (1.0.0-rc.38): the application role holds `INSERT` because the recorder runs as the caller, and until then could append an event nothing did.
+A direct `INSERT` is refused, the owner's included, and `db_role` is always the session's own. The recorder runs as the table's owner, and the application role holds no `INSERT`, `UPDATE` or `DELETE` on this table (migration `2026-12-23-020-rules-rest-on-the-schemas-own-objects`).
 
 ### `AppUserEvent`
 
@@ -929,7 +930,7 @@ Deliberately **not** a foreign key to `AppUser`, for the reason `AgencyEvent` is
 not one to `Agency`. Pinned by `check_operator_accounts_are_recorded` and
 `TestAppUserChangesAreRecorded`; migration `2026-09-12-003-app-user-events`.
 
-A direct `INSERT` is refused and `db_role` is always the session's own (1.0.0-rc.38): the application role holds `INSERT` because the recorder runs as the caller, and until then could append an event nothing did.
+A direct `INSERT` is refused, the owner's included, and `db_role` is always the session's own. The recorder runs as the table's owner, and the application role holds no `INSERT`, `UPDATE` or `DELETE` on this table (migration `2026-12-23-020-rules-rest-on-the-schemas-own-objects`).
 
 ### `AgencyQuota`
 
@@ -985,7 +986,7 @@ The companion view `IndividualCurrentEnrollment` (defined in
 returns per-jurisdiction × status counts only: per-individual
 enumeration of `NOT_ENROLLED` is deliberately not first-class.
 
-A direct `INSERT` is refused unless it comes from the seeding trigger or the table's owner (1.0.0-rc.39): a person's enrollment status is the latest row, and the application role could otherwise make anyone `ENROLLED`.
+A direct `INSERT` is refused unless it comes from the seeding trigger or the table's owner: a person's enrollment status is the latest row. The seeding trigger runs as the owner, and the application role holds no `INSERT` on this table (migration `2026-12-23-020-rules-rest-on-the-schemas-own-objects`).
 
 ### `EnrollmentProofing` and `EnrollmentEvidence` (constraint C1: append-only)
 

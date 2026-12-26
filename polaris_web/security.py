@@ -311,8 +311,11 @@ class RedisRateLimiter(_BaseRateLimiter):
             return bool(int(result))
         except Exception as e:
             import sys
+            # The kind of counter only. The rest of a key names a client IP, a relying party
+            # or a credential-hash prefix (auth-broker.md).
+            kind = key.split(':', 1)[0]
             sys.stderr.write(
-                f"[security] Redis rate limiter error on key={key!r}: "
+                f"[security] Redis rate limiter error on a {kind!r} counter: "
                 f"{e!r}; failing closed (denying request).\n"
             )
             return False

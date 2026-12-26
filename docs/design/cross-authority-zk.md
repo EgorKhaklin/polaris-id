@@ -41,7 +41,9 @@ trusted_manifests, ...)` decides in three steps:
 1. **Trust** (pure Python): `verify_epoch_checkpoint` establishes the checkpoint is
    authentic and fresh; then, exactly as `verify_cross_authority` does, some trusted
    manifest must attest the checkpoint's signing key in the presented context. This
-   yields the trusted epoch root and number. No trust, no decision.
+   yields the trusted epoch root and number. No trust, no decision. With the relying party's
+   trust list, a compromised issuer key (the one that signed the checkpoint) refuses and a
+   compromised key vouches for nobody (WIRE-SPEC section 4, rule 4).
 2. **Binding** (pure Python): the proof's public inputs must match that root, that
    epoch number, and the context (and a nonce, if the relying party issued a
    challenge). A proof for a different epoch, or a different context, is not a proof

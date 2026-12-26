@@ -20,12 +20,327 @@
 -- schema (e.g. by future migrations) inherit the same grant pattern.
 -- ============================================================================
 
+-- 2026-12-23. This file begins with three steps, and nothing else of it runs before the third has passed.
+-- scripts/polaris-migrate.sh runs the three, between their marks, before anything else it does as the owner
+-- (--up, --down, --sync-objects), and scripts/polaris-db-init.sh the last two before it loads a database. Each
+-- names its search path before it calls anything: pg_catalog alone, so nothing the schema public holds is called.
+--
+-- 1. CLOSE. Neither PUBLIC nor polaris_app creates in the schema. A server initialized as PostgreSQL 15 or later
+-- gives neither the right; one initialized before that and upgraded keeps PUBLIC's CREATE, and a dump carries it
+-- into the database it is restored in. Where the schema belongs to another role and the one running this file is no
+-- superuser, PostgreSQL answers the REVOKE with a warning and keeps the right. So the block reads the right back:
+-- where PUBLIC or polaris_app keeps it, or the owner of the tables, who makes the partitions, would lose it, the
+-- file stops and names the statement a superuser runs. Then it commits, which is why this file runs outside a
+-- transaction block.
+-- CLOSE: begin
+DO $$
+DECLARE
+    v_owner NAME;
+    v_app   BOOLEAN;
+BEGIN
+    SET LOCAL search_path TO pg_catalog, pg_temp;
+    IF transaction_timestamp() <> statement_timestamp() THEN
+        RAISE EXCEPTION '09_grants.sql commits its first step before it takes the next: run it outside a transaction block'
+            USING ERRCODE = 'active_sql_transaction';
+    END IF;
+    v_owner := coalesce((SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = to_regclass('public.identitytoken')),
+                        current_user);
+    v_app := to_regrole('polaris_app') IS NOT NULL;
+    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+    IF v_app THEN
+        REVOKE CREATE ON SCHEMA public FROM polaris_app;
+    END IF;
+    IF has_schema_privilege('public', 'public', 'CREATE')
+       OR (CASE WHEN v_app THEN has_schema_privilege('polaris_app', 'public', 'CREATE') ELSE FALSE END)
+       OR NOT has_schema_privilege(v_owner, 'public', 'CREATE') THEN
+        RAISE EXCEPTION 'only % may create in the schema public, and % cannot settle that: the schema belongs to %',
+            v_owner, current_user, (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public')
+            USING ERRCODE = 'insufficient_privilege',
+                  HINT = format('As a superuser, in this database: ALTER SCHEMA public OWNER TO %I; Then run this again.',
+                                v_owner);
+    END IF;
+    COMMIT;
+END$$;
+-- CLOSE: end
+
+-- 2. WAIT. A transaction that was open when the first step committed may still commit an object it made before.
+-- So the block takes the list of the transactions open in this database now and waits until each has ended, 60
+-- seconds at most (polaris.open_transactions_timeout, an interval, sets another limit); where one stays open, or
+-- is prepared, it stops and names the process. pg_locks shows every role the lock each open transaction holds on
+-- its own number, where pg_stat_activity shows another role's start time to a superuser alone.
+-- WAIT: begin
+DO $$
+DECLARE
+    v_open  TEXT[];
+    v_left  TEXT;
+    v_until TIMESTAMPTZ;
+BEGIN
+    SET LOCAL search_path TO pg_catalog, pg_temp;
+    v_open := ARRAY(SELECT l.virtualtransaction
+                      FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+                     WHERE l.locktype = 'virtualxid' AND l.virtualxid = l.virtualtransaction
+                       AND a.datname = current_database() AND a.usesysid IS NOT NULL AND l.pid <> pg_backend_pid());
+    v_until := clock_timestamp() + coalesce(nullif(current_setting('polaris.open_transactions_timeout', true), ''),
+                                            '60 seconds')::interval;
+    LOOP
+        v_left := (SELECT string_agg('process ' || l.pid, ', ' ORDER BY l.pid) FROM pg_locks l
+                    WHERE l.locktype = 'virtualxid' AND l.virtualxid = l.virtualtransaction
+                      AND l.virtualtransaction = ANY (v_open));
+        IF v_left IS NULL THEN
+            v_left := (SELECT string_agg('the prepared transaction ' || transaction, ', ') FROM pg_prepared_xacts
+                        WHERE database = current_database());
+        END IF;
+        EXIT WHEN v_left IS NULL;
+        IF clock_timestamp() >= v_until THEN
+            RAISE EXCEPTION 'a transaction is still open from before the right to create in the schema public was taken: %', v_left
+                USING ERRCODE = 'object_in_use',
+                      HINT = 'Let it finish or end it (pg_terminate_backend, ROLLBACK PREPARED). Then run this again.';
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+END$$;
+-- WAIT: end
+
+-- 3. LOOK. What stands in the schema is its owner's. The routines name the path public, pg_temp, so a relation, a
+-- routine, an operator or a type in public is what a name in them may resolve to. The block lists each object there
+-- that belongs neither to the owner of the tables nor to an extension, each partition of the tables that belongs to
+-- another role, and each trigger on the tables that calls a function which is not the owner's or not in public (a
+-- trigger holds its function by number, wherever that function is moved); the console reader's own console_read
+-- (below) is left out. A range type's functions, which the server gives to its superuser, count as the type's owner's;
+-- what hangs on another object is left out where it moves with it (an array type, a row type, a table's sequence).
+-- A superuser that deploys to another owner's schema owns the views and routines the files make
+-- anew, so an object of a superuser is listed only where a rule compares its owner: a partition, a trigger function
+-- that fires on the tables, a routine that runs as its owner. Where the list is not empty the file stops, and names
+-- the statement a superuser runs. A partition and an object of a superuser are given to the owner. A trigger
+-- function of the tables that another role owns is given to the owner without that role's text, which goes to the
+-- server's log: in one transaction it becomes the owner's, runs as its caller with no EXECUTE for anybody else, and
+-- holds a few lines that refuse the application's writes to the table until a deploy has written the rule (every
+-- trigger function is written by 05_procedures.sql or 06_triggers.sql, and by migration 2026-12-23-020). A trigger
+-- whose function stands elsewhere is dropped, and 06_triggers.sql makes those of Polaris again. Any other object is
+-- moved, as it is and with the owner it has, to a new schema, which nothing searches: polaris_set_aside, or where that
+-- exists polaris_set_aside_2, and so on. So the statement runs also where an object of the same name was moved before.
+-- A name is shown, and put in the statement, only as far as it consists of letters, digits, blanks and
+-- `_ . , ( ) [ ]`: any other character is shown as `?`, and the statement finds that object by its number. Operators and
+-- routines are moved first: they are named by types that move after them. The block refuses as well where the
+-- session would make its own objects in a schema other than public, and, once the list is empty, where a constraint,
+-- an index, a default, a policy, a view or a trigger of the tables uses a function, an operator or a type another role
+-- made (a cast to a domain runs the domain's check): each holds it by number, wherever it was moved. (What a partition
+-- has from its table goes with the table's.)
+-- LOOK: begin
+DO $$
+DECLARE
+    v_path   TEXT;
+    v_schema NAME;
+    v_owner  OID;
+    v_others TEXT;
+    v_moves  TEXT;
+    v_rules  TEXT;
+    v_aside  BOOLEAN;
+    v_to     TEXT;
+    v_held   TEXT;
+BEGIN
+    v_path := pg_catalog.current_setting('search_path');
+    v_schema := pg_catalog.current_schema();
+    SET LOCAL search_path TO pg_catalog, pg_temp;
+    IF v_schema IS DISTINCT FROM 'public' THEN
+        RAISE EXCEPTION 'the names this session leaves unqualified go to the schema %, not to public',
+            coalesce(regexp_replace(v_schema, '[^A-Za-z0-9_]', '?', 'g'), '(none)')
+            USING ERRCODE = 'invalid_schema_name',
+                  HINT = 'Run it with PGOPTIONS=-csearch_path=public in the environment of psql.';
+    END IF;
+    v_owner := coalesce((SELECT relowner FROM pg_class WHERE oid = to_regclass('public.identitytoken')),
+                        (SELECT oid FROM pg_roles WHERE rolname = current_user));
+    v_to := (SELECT s.free FROM (SELECT n, 'polaris_set_aside' || CASE WHEN n > 1 THEN '_' || n ELSE '' END AS free
+                                   FROM generate_series(1, (SELECT count(*) + 1 FROM pg_namespace)) n) s
+              WHERE NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = s.free) ORDER BY s.n LIMIT 1);
+    WITH made(classid, objid, schema, owner, kind) AS (
+        SELECT 'pg_class'::regclass::oid, oid, relnamespace, relowner,
+               CASE relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE'
+                            WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END
+          FROM pg_class WHERE relkind NOT IN ('i', 'I', 't', 'c')
+        UNION ALL
+        SELECT 'pg_proc'::regclass, oid, pronamespace, proowner, 'ROUTINE' FROM pg_proc
+        UNION ALL
+        SELECT 'pg_proc'::regclass, p.oid, p.pronamespace, t.typowner, 'ROUTINE'
+          FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner AND r.rolsuper
+          JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'i'
+          JOIN pg_type t ON d.refclassid = 'pg_type'::regclass AND t.oid = d.refobjid
+        UNION ALL
+        SELECT 'pg_operator'::regclass, oid, oprnamespace, oprowner, 'OPERATOR' FROM pg_operator
+        UNION ALL
+        SELECT 'pg_type'::regclass, oid, typnamespace, typowner, 'TYPE' FROM pg_type
+        UNION ALL
+        SELECT 'pg_opclass'::regclass, oid, opcnamespace, opcowner, 'OPERATOR CLASS' FROM pg_opclass
+        UNION ALL
+        SELECT 'pg_opfamily'::regclass, oid, opfnamespace, opfowner, 'OPERATOR FAMILY' FROM pg_opfamily
+        UNION ALL
+        SELECT 'pg_collation'::regclass, oid, collnamespace, collowner, 'COLLATION' FROM pg_collation
+        UNION ALL
+        SELECT 'pg_conversion'::regclass, oid, connamespace, conowner, 'CONVERSION' FROM pg_conversion
+        UNION ALL
+        SELECT 'pg_statistic_ext'::regclass, oid, stxnamespace, stxowner, 'STATISTICS' FROM pg_statistic_ext
+        UNION ALL
+        SELECT 'pg_ts_config'::regclass, oid, cfgnamespace, cfgowner, 'TEXT SEARCH CONFIGURATION' FROM pg_ts_config
+        UNION ALL
+        SELECT 'pg_ts_dict'::regclass, oid, dictnamespace, dictowner, 'TEXT SEARCH DICTIONARY' FROM pg_ts_dict
+    ), parts(objid) AS (
+        SELECT i.inhrelid FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent
+         WHERE p.relkind = 'p' AND p.relnamespace = 'public'::regnamespace AND p.relowner = v_owner
+    ), rules(objid, fn, cloned) AS (
+        SELECT t.oid, t.tgfoid, t.tgparentid <> 0
+          FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+         WHERE NOT t.tgisinternal AND (c.oid IN (SELECT objid FROM parts)
+                                       OR (c.relnamespace = 'public'::regnamespace AND c.relowner = v_owner))
+    ), others AS (
+        SELECT m.classid, m.objid, m.kind, m.owner,
+               CASE WHEN r.rolsuper OR (m.classid = 'pg_class'::regclass AND m.objid IN (SELECT objid FROM parts)) THEN 'given'
+                    WHEN m.classid = 'pg_proc'::regclass AND m.objid IN (SELECT fn FROM rules) THEN 'written'
+                    ELSE 'aside' END AS how
+          FROM made m
+          JOIN pg_roles r ON r.oid = m.owner
+         CROSS JOIN LATERAL (SELECT (m.classid = 'pg_class'::regclass AND m.objid IN (SELECT objid FROM parts))
+                                 OR (m.classid = 'pg_proc'::regclass AND m.objid IN (SELECT fn FROM rules)) AS compared) o
+         WHERE m.owner <> v_owner
+           AND (m.schema = 'public'::regnamespace OR (m.classid = 'pg_class'::regclass AND o.compared))
+           AND (NOT r.rolsuper OR o.compared
+                OR (m.kind = 'ROUTINE' AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = m.objid AND p.prosecdef)))
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                            WHERE d.classid = m.classid AND d.objid = m.objid AND d.objsubid = 0
+                              AND (d.deptype = 'e' OR (d.deptype IN ('a', 'i') AND m.kind = 'SEQUENCE')
+                                   OR (d.deptype = 'i' AND m.kind = 'TYPE'
+                                       AND NOT EXISTS (SELECT 1 FROM pg_range g WHERE g.rngmultitypid = m.objid))))
+           AND NOT (m.kind = 'ROUTINE' AND r.rolname = 'polaris_console_reader'
+                    AND m.objid IS NOT DISTINCT FROM to_regprocedure('public.console_read(text, integer, boolean)'))
+        UNION ALL
+        SELECT 'pg_trigger'::regclass, t.objid, 'TRIGGER', p.proowner, 'dropped'
+          FROM rules t JOIN pg_proc p ON p.oid = t.fn
+         WHERE NOT t.cloned AND (p.pronamespace <> 'public'::regnamespace OR p.proowner <> v_owner)
+    ), listed AS (
+        SELECT o.*, i.identity, i.identity !~ '[^A-Za-z0-9_.,()\[\] ]' AS plain, pg_get_userbyid(o.owner) AS role,
+               CASE o.how WHEN 'given' THEN format('ALTER %s %%s OWNER TO %s', o.kind,
+                                                   replace(quote_ident(pg_get_userbyid(v_owner)), '%', '%%'))
+                          WHEN 'aside' THEN format('ALTER %s %%s SET SCHEMA %s', o.kind, v_to)
+                          WHEN 'dropped' THEN 'DROP TRIGGER %s' END AS settled
+          FROM others o CROSS JOIN LATERAL pg_identify_object(o.classid, o.objid, 0) i
+         WHERE NOT (o.how = 'dropped' AND EXISTS (SELECT 1 FROM others f JOIN rules t ON t.fn = f.objid
+                                                   WHERE f.classid = 'pg_proc'::regclass AND t.objid = o.objid))
+    )
+    SELECT string_agg(format('%s %s (%s)', lower(kind), regexp_replace(identity, '[^A-Za-z0-9_.,()\[\] ]', '?', 'g'),
+                             regexp_replace(role, '[^ -~]', '?', 'g')), ', ' ORDER BY kind, identity),
+           string_agg(CASE WHEN plain THEN format(settled, identity) || ';'
+                           ELSE format('DO $do$ BEGIN EXECUTE (SELECT pg_catalog.format(%L, o.identity) FROM '
+                                       'pg_catalog.pg_identify_object(%s, %s, 0) o); END $do$;', settled, classid, objid) END,
+                      ' ' ORDER BY kind NOT IN ('OPERATOR', 'ROUTINE'), kind, identity) FILTER (WHERE how <> 'written'),
+           string_agg(quote_literal(CASE WHEN plain THEN identity ELSE objid::text END), ', ' ORDER BY identity)
+                      FILTER (WHERE how = 'written'),
+           bool_or(how = 'aside')
+      INTO v_others, v_moves, v_rules, v_aside
+      FROM listed;
+    IF v_rules IS NOT NULL THEN
+        v_moves := concat_ws(' ', v_moves, replace(replace(regexp_replace($settle$
+            DO $do$ DECLARE f regprocedure; BEGIN
+              SET LOCAL search_path TO pg_catalog, pg_temp;
+              FOREACH f IN ARRAY ARRAY[<rules>]::regprocedure[] LOOP
+                RAISE LOG 'the text of % until it was given to its owner: %', f, pg_get_functiondef(f);
+                EXECUTE format('ALTER FUNCTION %s OWNER TO %I', f, <owner>);
+                EXECUTE format('CREATE OR REPLACE FUNCTION %s RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER
+                                SET search_path = pg_catalog, pg_temp SET polaris.rule_unwritten = yes AS %L', f,
+                  'BEGIN IF NOT pg_has_role(session_user, (SELECT relowner FROM pg_class WHERE oid = TG_RELID), ''MEMBER'')
+                    THEN RAISE EXCEPTION ''a rule of % waits for scripts/polaris-migrate.sh --up and --sync-objects'',
+                    TG_TABLE_NAME; END IF;
+                    IF TG_OP = ''DELETE'' THEN RETURN OLD; END IF; RETURN NEW; END');
+                EXECUTE (SELECT format('REVOKE ALL ON FUNCTION %s FROM PUBLIC%s CASCADE', f, string_agg(', ' || g.role, ''))
+                           FROM (SELECT DISTINCT a.grantee::regrole AS role FROM pg_proc p, aclexplode(p.proacl) a
+                                  WHERE p.oid = f AND a.grantee NOT IN (0, p.proowner)) g);
+              END LOOP;
+            END $do$;$settle$, '\s+', ' ', 'g'),
+            '<rules>', v_rules), '<owner>', quote_literal(pg_get_userbyid(v_owner))));
+    END IF;
+    IF v_others IS NOT NULL THEN
+        RAISE EXCEPTION 'every object in the schema public belongs to the owner of its tables, %, and so does every function '
+                        'their triggers call; these do not: %', pg_get_userbyid(v_owner), v_others
+            USING ERRCODE = 'object_not_in_prerequisite_state',
+                  HINT = format('As a superuser, in this database: %s%s Then run this again.',
+                                CASE WHEN v_aside THEN 'CREATE SCHEMA ' || v_to || '; ' END, trim(v_moves));
+    END IF;
+    WITH types(oid) AS (
+        SELECT t.oid FROM pg_type t JOIN pg_roles r ON r.oid = t.typowner LEFT JOIN pg_type e ON e.typarray = t.oid
+         WHERE t.typowner <> v_owner AND NOT r.rolsuper
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                            WHERE d.classid = 'pg_type'::regclass AND d.objid = coalesce(e.oid, t.oid) AND d.deptype = 'e')
+    ), fns(oid) AS (
+        SELECT p.oid FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+         WHERE p.proowner <> v_owner AND NOT r.rolsuper
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+        UNION
+        SELECT d.objid FROM pg_depend d JOIN types t ON d.refclassid = 'pg_type'::regclass AND t.oid = d.refobjid
+         WHERE d.classid = 'pg_proc'::regclass AND d.deptype = 'i'
+    ), made(classid, objid) AS (
+        SELECT 'pg_type'::regclass::oid, oid FROM types
+        UNION ALL
+        SELECT 'pg_proc'::regclass, oid FROM fns
+        UNION ALL
+        SELECT 'pg_operator'::regclass, o.oid FROM pg_operator o WHERE o.oprcode IN (SELECT oid FROM fns)
+    ), held AS MATERIALIZED (
+        SELECT DISTINCT CASE d.classid WHEN 'pg_rewrite'::regclass THEN 'pg_class'::regclass::oid ELSE d.classid END AS classid,
+                        CASE d.classid WHEN 'pg_rewrite'::regclass THEN c.oid ELSE d.objid END AS objid
+          FROM pg_depend d JOIN made m ON m.classid = d.refclassid AND m.objid = d.refobjid
+          JOIN pg_class c ON (c.relowner = v_owner OR (c.relnamespace = 'public'::regnamespace
+                                                       AND c.relowner IN (SELECT oid FROM pg_roles WHERE rolsuper)))
+                         AND c.oid = CASE d.classid
+               WHEN 'pg_class'::regclass THEN (SELECT oid FROM pg_class WHERE oid = d.objid AND NOT (relkind = 'i' AND relispartition))
+               WHEN 'pg_constraint'::regclass THEN (SELECT conrelid FROM pg_constraint WHERE oid = d.objid AND conislocal)
+               WHEN 'pg_attrdef'::regclass THEN (SELECT adrelid FROM pg_attrdef WHERE oid = d.objid)
+               WHEN 'pg_policy'::regclass THEN (SELECT polrelid FROM pg_policy WHERE oid = d.objid)
+               WHEN 'pg_trigger'::regclass THEN (SELECT tgrelid FROM pg_trigger WHERE oid = d.objid AND tgparentid = 0)
+               WHEN 'pg_rewrite'::regclass THEN (SELECT ev_class FROM pg_rewrite WHERE oid = d.objid) END
+    )
+    SELECT string_agg(format('%s %s', i.type, regexp_replace(i.identity, '[^A-Za-z0-9_.,()\[\] ]', '?', 'g')), ', '
+                      ORDER BY i.type, i.identity)
+      INTO v_held
+      FROM held CROSS JOIN LATERAL pg_identify_object(classid, objid, 0) i;
+    IF v_held IS NOT NULL THEN
+        RAISE EXCEPTION 'nothing of the owner''s uses a function, an operator or a type another role made; these do: %', v_held
+            USING ERRCODE = 'object_not_in_prerequisite_state',
+                  HINT = 'As its owner, make each again from its text in the release this database was last deployed from, as '
+                         'docs/operator/OPERATIONS.md says under "One owner". Then run this again.';
+    END IF;
+    PERFORM set_config('search_path', v_path, true);
+END$$;
+-- LOOK: end
+
+-- A rule given to the owner has been written since, by the files that ran before this one or by a migration. One
+-- that no file writes is no rule of Polaris: the file names the statement that drops it with its triggers.
+DO $$
+DECLARE
+    v_rules TEXT;
+    v_drops TEXT;
+BEGIN
+    SELECT string_agg(regexp_replace(p.oid::regprocedure::text, '[^A-Za-z0-9_.,()\[\] ]', '?', 'g'), ', ' ORDER BY p.oid),
+           string_agg(format('EXECUTE ''DROP FUNCTION '' || %s::regprocedure || '' CASCADE'';', p.oid), ' ' ORDER BY p.oid)
+      INTO v_rules, v_drops
+      FROM pg_proc p
+     WHERE p.pronamespace = 'public'::regnamespace AND 'polaris.rule_unwritten=yes' = ANY (p.proconfig);
+    IF v_rules IS NOT NULL THEN
+        RAISE EXCEPTION 'nothing has written these trigger functions since they were given to their owner: %', v_rules
+            USING ERRCODE = 'object_not_in_prerequisite_state',
+                  HINT = format('scripts/polaris-migrate.sh --sync-objects writes the rules of Polaris. Where it leaves one, as '
+                                'its owner: DO $do$ BEGIN %s END $do$; Then run this again.', v_drops);
+    END IF;
+END$$;
+
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'polaris_app') THEN
         CREATE ROLE polaris_app WITH LOGIN PASSWORD 'polaris_dev_password';
     END IF;
 END$$;
+
+-- 2026-12-24. From here to its last line the file is one transaction. The grants on all tables and all functions are
+-- wider than what polaris_app keeps, polaris_console_reader is lent CREATE on the schema, and a deploy runs this file on
+-- a database in use: until the COMMIT every other session sees the rights as they were. Where a statement fails, they
+-- stay so.
+BEGIN;
 
 -- Grant CONNECT on the CURRENT database, not a hardcoded name. This file loads
 -- into whatever DB it runs against: 'polaris_test' in dev/CI, 'polaris' in the
@@ -42,7 +357,15 @@ GRANT USAGE ON SCHEMA public TO polaris_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO polaris_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO polaris_app;
-GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;
+
+-- 2026-12-24. An authority is created without a key. The application role inserts the four columns of Agency the
+-- product writes when it creates one (operator_routes.py, polaris agency-create) and no other: agency_id comes
+-- from its sequence, and signing_public_key_hex is set on an authority that stands, by the owner or by an UPDATE
+-- that enforce_agency_key_registered (06_triggers.sql) holds to the key register. A column Agency gains later is
+-- the role's to insert only once it is named here. A REVOKE on the table takes its columns' grants too, so a
+-- second run ends where the first did.
+REVOKE INSERT ON Agency FROM polaris_app;
+GRANT INSERT (name, agency_type, jurisdiction, authorization_level) ON Agency TO polaris_app;
 
 -- Default privileges for any future objects in the public schema.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
@@ -51,6 +374,29 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
     GRANT USAGE, SELECT ON SEQUENCES TO polaris_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
     GRANT EXECUTE ON FUNCTIONS TO polaris_app;
+
+-- ----------------------------------------------------------------------------
+-- 2026-12-23. EXECUTE on every function, and on no trigger function. PostgreSQL asks for EXECUTE
+-- on a trigger function when a trigger is created, not when it fires: without it the application's
+-- writes meet every rule as before, and only the owner attaches a rule or a recorder to a table.
+-- The list is the catalog's, so a trigger function a later migration adds, which the default
+-- privileges above hand to polaris_app and PostgreSQL to PUBLIC, is taken back when a deploy runs
+-- this file. The grant and the REVOKE are one statement, so no other session sees one without the
+-- other. The loop over the definer routines below leaves the trigger functions alone.
+-- ----------------------------------------------------------------------------
+DO $$
+DECLARE
+    v_sig TEXT;
+BEGIN
+    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;
+    FOR v_sig IN
+        SELECT p.oid::regprocedure::text
+          FROM pg_proc p
+         WHERE p.pronamespace = 'public'::regnamespace AND p.prorettype = 'trigger'::regtype
+    LOOP
+        EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, polaris_app', v_sig);
+    END LOOP;
+END$$;
 
 -- ----------------------------------------------------------------------------
 -- v9.85 / C1 append-only as a privilege boundary, not only a trigger.
@@ -128,7 +474,13 @@ DECLARE
         -- Lab record 017 (2026-10-07): the backup record and the record of reconciliations after
         -- a restore. Their migrations revoked UPDATE and DELETE; a fresh load now does too.
         'backupevent',
-        'restorerecord'
+        'restorerecord',
+        -- 2026-12-23: the records of changes to authorities, operator accounts and relying
+        -- parties. Nothing that runs as polaris_app changes or deletes a row in them, or
+        -- inserts one (the REVOKE INSERT is below, with the other records').
+        'agencyevent',
+        'appuserevent',
+        'relyingpartyevent'
     ];
 BEGIN
     FOREACH v_tbl IN ARRAY v_append_only_tables LOOP
@@ -193,6 +545,12 @@ REVOKE INSERT, UPDATE, DELETE ON BlockchainAnchor FROM polaris_app;
 REVOKE INSERT ON DuressEvent FROM polaris_app;
 REVOKE INSERT ON LifecycleArchiveCheckpoint FROM polaris_app;
 REVOKE INSERT ON IndividualErasureEvent FROM polaris_app;
+
+-- 2026-12-23. The four records their triggers write: the changes to authorities, operator accounts
+-- and relying parties, and a person's enrollment status. Each recorder (record_agency_change,
+-- record_app_user_change, record_relying_party_change, seed_default_enrollment_status) is SECURITY
+-- DEFINER, so the role whose write it records needs no INSERT on the record.
+REVOKE INSERT ON AgencyEvent, AppUserEvent, RelyingPartyEvent, EnrollmentStatusEvent FROM polaris_app;
 
 -- 2026-09-28. A wallet copy is recorded only by uc_issue_credential_copy (SECURITY DEFINER), which
 -- refuses a credential that is not ACTIVE. With INSERT the application role could record a copy
@@ -391,7 +749,8 @@ END$$;
 -- uc8_revoke_token and was stopped only by its business rules. Each definer routine is
 -- executable by the application role and nobody else. Looped over the catalog, not listed, so
 -- a definer routine added later is covered when this file runs; a migration that adds one
--- carries its own REVOKE (check_definer_routines_pin_search_path holds both).
+-- carries its own REVOKE (check_definer_routines_pin_search_path holds both). A trigger function
+-- is not one of them: the block after the default privileges leaves those to their owner.
 -- ----------------------------------------------------------------------------
 DO $$
 DECLARE
@@ -400,7 +759,7 @@ BEGIN
     FOR v_sig IN
         SELECT p.oid::regprocedure::text
           FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-         WHERE n.nspname = 'public' AND p.prosecdef
+         WHERE n.nspname = 'public' AND p.prosecdef AND p.prorettype <> 'trigger'::regtype
     LOOP
         EXECUTE format('REVOKE EXECUTE ON ROUTINE %s FROM PUBLIC', v_sig);
         IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'polaris_app') THEN
@@ -545,7 +904,7 @@ BEGIN
 END$$;
 
 -- The new owner of a routine needs CREATE on its schema unless a superuser moves it; the reader
--- holds it for this statement only.
+-- is lent it for this statement, and the loan never commits.
 GRANT CREATE ON SCHEMA public TO polaris_console_reader;
 ALTER FUNCTION console_read(TEXT, INTEGER, BOOLEAN) OWNER TO polaris_console_reader;
 REVOKE CREATE ON SCHEMA public FROM polaris_console_reader;
@@ -562,3 +921,6 @@ GRANT EXECUTE ON FUNCTION console_read(TEXT, INTEGER, BOOLEAN) TO polaris_app;
 GRANT USAGE ON SCHEMA public TO polaris_console_reader;
 GRANT SELECT ON Agency, AgencyAlgorithmAuth, CryptographicAlgorithm, VerificationContext
     TO polaris_console_reader;
+
+-- Nothing stands after this line: a right given or taken there would be a step of its own.
+COMMIT;

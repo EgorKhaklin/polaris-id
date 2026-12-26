@@ -19,6 +19,7 @@ import importlib.util
 import json
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("polaris_verify", os.path.join(_HERE, "polaris-verify.py"))
@@ -288,6 +289,22 @@ class CorrelationIsAboutTheTranscriptTests(unittest.TestCase):
         self.assertEqual(v["correlation"], "bounded")
         self.assertEqual(v["pairwise_handle"], "cc" * 32)
 
+    def test_the_handle_of_a_proof_alone_is_said_to_be_unchecked(self):
+        """With no credential the handle is the nullifier as the proof states it. The verdict is
+        never usable and says that the proof is not checked here."""
+        v = self._corr(zk_proof=self.ZK)
+        self.assertIs(v["usable_offline"], False)
+        self.assertIn(V._HANDLE_OF_A_PROOF_ALONE, v["note"].split("; "))
+        for other in (self._corr(credential=self.CRED, zk_proof=self.ZK), self._corr(credential=self.CRED),
+                      self._corr(), V.verify_presentation({"format": "polaris-presentation/1", "zk_proof": self.ZK})):
+            self.assertNotIn(V._HANDLE_OF_A_PROOF_ALONE, other["note"], "said of a nullifier given as the handle alone")
+
+    def test_a_credential_object_that_names_nobody_gives_no_handle(self):
+        """The nullifier beside it does not stand in for the name it lacks."""
+        for cred in ({}, {"format": "polaris-authenticity-pack/1"}, {"token_value": None}, {"token_value": 7}):
+            with self.subTest(credential=cred):
+                self.assertIsNone(self._corr(credential=cred, zk_proof=self.ZK)["pairwise_handle"])
+
     def test_the_epoch_root_does_not_make_a_presentation_exposed(self):
         """It is identical at every verifier and must NOT be listed: it is the commitment
         the proof is made against and is deliberately shared by the whole epoch. Listing it
@@ -311,6 +328,304 @@ class CorrelationIsAboutTheTranscriptTests(unittest.TestCase):
         for container, _field, why in V._PER_VERIFIER_SIGNATURES:
             self.assertIn(container, V._PRESENTATION_CONTAINERS)
             self.assertTrue(why.strip(), "say WHY it differs per verifier, not just that it does")
+
+
+def _ml_dsa():
+    """cryptography's ML-DSA module, or None where this installation has none."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+    except ImportError:
+        return None
+    return mldsa if hasattr(mldsa, "MLDSA65PrivateKey") else None
+
+
+class _Key:
+    """A fresh ML-DSA-65 key that seals a statement as its signer does."""
+
+    def __init__(self):
+        self._sk = _ml_dsa().MLDSA65PrivateKey.generate()
+        self.hex = self._sk.public_key().public_bytes_raw().hex()
+
+    def sign(self, data):
+        return self._sk.sign(hashlib.sha3_256(data).digest()).hex()
+
+    def seal(self, body, canonical):
+        body = dict(body, algorithm="ML-DSA-65", public_key_hex=self.hex)
+        return dict(body, signature_hex=self.sign(canonical(body)))
+
+
+#: What JSON can put where a field is expected; the last is an unpaired surrogate, which has no UTF-8.
+ODD_VALUES = (None, True, 0, 7, 1.5, "", "  ", "ab", [], [1], {}, {"a": 1}, "\ud800")
+
+
+def one_field_changes(whole):
+    """(path, value, a copy of `whole` with that value there), for every field at every depth."""
+    def paths(o, at=()):
+        for k, v in o.items():
+            yield at + (k,)
+            if isinstance(v, dict):
+                yield from paths(v, at + (k,))
+
+    def put(o, path, value):
+        return dict(o, **{path[0]: value if len(path) == 1 else put(o[path[0]], path[1:], value)})
+
+    for path in paths(whole):
+        for value in ODD_VALUES:
+            yield ".".join(path), value, put(whole, path, value)
+
+
+class _TwoHolders(unittest.TestCase):
+    """One issuer, two holders A and B, each with a credential, a status assertion, a binding and
+    a holder key. Every signature is real, so a verdict here is the verifier's whole decision."""
+
+    SCOPE, NONCE = "bar.example", "n-1"
+    NAME = {"A": "TKN-HANDLE-A", "B": "TKN-HANDLE-B"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.issuer, cls.key = _Key(), {"A": _Key(), "B": _Key()}
+        cls.now = datetime.now(timezone.utc).replace(microsecond=0)
+        cls.window = {"issued_at": cls.at(-5), "expires_at": cls.at(50)}
+
+    @classmethod
+    def at(cls, minutes):
+        return (cls.now + timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
+
+    def credential(self, who):
+        return {"format": "polaris-authenticity-pack/1", "token_value": self.NAME[who], "algorithm": "ML-DSA-65",
+                "public_key_hex": self.issuer.hex, "signature_hex": self.issuer.sign(self.NAME[who].encode("utf-8"))}
+
+    def binding(self, who, signer=None, **over):
+        body = dict({"format": "polaris-holder-binding/1", "token_value": self.NAME[who],
+                     "holder_public_key_hex": self.key[who].hex, "holder_algorithm": "ML-DSA-65",
+                     "bound_at": self.at(-5), "status": "active"}, **self.window)
+        return (signer or self.issuer).seal(dict(body, **over), V._holder_binding_canonical)
+
+    def not_signed_by_the_issuer(self):
+        """A binding of B's key to A's credential that A signed and that names the issuer's key."""
+        return dict(self.binding("A", self.key["A"], holder_public_key_hex=self.key["B"].hex),
+                    public_key_hex=self.issuer.hex)
+
+    def handle(self, value):
+        return V.pairwise_handle(value, self.SCOPE)
+
+    def raised(self, whole, ask):
+        """Which one-field changes to `whole` get an exception, and not a verdict JSON can carry."""
+        out, asked = [], 0
+        for path, value, changed in one_field_changes(whole):
+            asked += 1
+            try:
+                json.dumps(ask(changed))
+            except Exception as e:   # noqa: BLE001  any exception is the finding
+                out.append("%s=%s: %s" % (path, json.dumps(value), type(e).__name__))
+        self.assertGreater(asked, 400)
+        return out
+
+
+@unittest.skipUnless(_ml_dsa(), "cryptography without ML-DSA")
+class TheHandleOfAPresentationTests(_TwoHolders):
+    """`pairwise_handle` is what a relying party keys its records by. Beside a credential it is
+    derived from what was checked: the holder key when the holder proof is `proved`, so when the
+    issuer bound that key to this credential and it signed this verifier's nonce, else the
+    credential's own token_value. Nothing else in the presentation changes it."""
+
+    def proof(self, who, **over):
+        return self.key[who].seal(dict({"format": "polaris-holder-proof/1", "token_value": self.NAME[who], "context_id": 1,
+                                        "verifier_nonce": self.NONCE, "issued_at": self.at(0)}, **over),
+                                  V._holder_proof_canonical)
+
+    def shown(self, who, held=False, **more):
+        p = {"format": "polaris-presentation/1", "context_id": 1, "credential": self.credential(who),
+             "status_assertion": self.issuer.seal(dict({"format": "polaris-status-assertion/1", "status": "ACTIVE",
+                                                        "token_value": self.NAME[who]}, **self.window),
+                                                  V._status_assertion_canonical)}
+        if held:
+            p.update(holder_binding=self.binding(who), holder_proof=self.proof(who))
+        return dict(p, **more)
+
+    def ask(self, presentation, **kw):
+        return V.verify_presentation(presentation, **dict({
+            "anchor_keys": [self.issuer.hex], "now": self.now, "expected_nonce": self.NONCE,
+            "verifier_scope": self.SCOPE}, **kw))
+
+    @staticmethod
+    def nullifier(value):
+        return {"proof_hex": "00", "public_inputs": {"nullifier_hex": value}}
+
+    #: (the holder proof is shown, it is required)
+    WAYS = ((False, False), (True, False), (True, True))
+
+    def test_the_control_each_holder_has_one_handle_of_what_was_checked(self):
+        for held, required in self.WAYS:
+            for who in "AB":
+                with self.subTest(held=held, required=required, who=who):
+                    v = self.ask(self.shown(who, held), require_holder_proof=required)
+                    self.assertEqual((v["usable_offline"], v["correlation"], v["note"]), (True, "exposed", None))
+                    self.assertEqual(v["pairwise_handle"], self.handle(self.key[who].hex if held else self.NAME[who]))
+
+    def test_a_stapled_proof_changes_neither_the_handle_nor_the_decision(self):
+        """The nullifier here is the handle the other holder has at this verifier."""
+        for held, required in self.WAYS:
+            with self.subTest(held=held, required=required):
+                own = self.ask(self.shown("A", held), require_holder_proof=required)
+                other = self.ask(self.shown("B", held), require_holder_proof=required)["pairwise_handle"]
+                v = self.ask(self.shown("A", held, zk_proof=self.nullifier(other)), require_holder_proof=required)
+                self.assertEqual((v["usable_offline"], v["token_value"]), (True, self.NAME["A"]), v["note"])
+                self.assertEqual(v["pairwise_handle"], own["pairwise_handle"])
+                self.assertNotEqual(v["pairwise_handle"], other)
+                self.assertEqual((v["correlation"], v["note"]), ("exposed", V._HANDLE_BESIDE_A_PROOF))
+
+    def test_twenty_nullifiers_give_one_handle(self):
+        for held in (False, True):
+            with self.subTest(held=held):
+                base = self.shown("A", held)
+                handles = {self.ask(dict(base, zk_proof=self.nullifier("%064x" % n)))["pairwise_handle"]
+                           for n in range(20)}
+                self.assertEqual(handles, {self.ask(base)["pairwise_handle"]})
+
+    def test_a_binding_of_the_other_holders_key_gives_no_handle_of_that_key(self):
+        """The handle stays the credential's own, and the verdict is not usable."""
+        for label, binding in (("the other holder's genuine binding", self.binding("B")),
+                               ("the issuer's binding of that key to this credential",
+                                self.binding("A", holder_public_key_hex=self.key["B"].hex)),
+                               ("a binding the issuer did not sign", self.not_signed_by_the_issuer())):
+            for by in ("no proof", "A", "B"):
+                for zk in ({}, {"zk_proof": self.nullifier(self.handle(self.key["B"].hex))}):
+                    with self.subTest(binding=label, holder_proof=by, stapled=bool(zk)):
+                        more = dict(zk, holder_binding=binding, **({} if by == "no proof" else {"holder_proof": self.proof(by)}))
+                        v = self.ask(self.shown("A", **more))
+                        self.assertEqual((v["usable_offline"], v["token_value"]), (False, self.NAME["A"]))
+                        self.assertEqual(v["pairwise_handle"], self.handle(self.NAME["A"]))
+
+    def test_a_key_gives_its_handle_only_once_it_is_proved(self):
+        """The issuer's own binding for this credential, with a proof that does not prove the key."""
+        for label, more, kw in (
+                ("no holder proof", {"holder_proof": None}, {}),
+                ("no nonce given", {}, {"expected_nonce": None}),
+                ("a proof over another nonce", {"holder_proof": self.proof("A", verifier_nonce="n-0")}, {}),
+                ("a proof an hour old", {"holder_proof": self.proof("A", issued_at=self.at(-60))}, {}),
+                ("a binding the issuer revoked", {"holder_binding": self.binding("A", status="revoked")}, {})):
+            with self.subTest(label):
+                v = self.ask(self.shown("A", True, **more), **kw)
+                self.assertEqual((v["usable_offline"], v["holder"]["proved"], v["pairwise_handle"]),
+                                 (False, False, self.handle(self.NAME["A"])))
+
+    def test_every_one_field_change_gets_a_verdict_with_a_scope(self):
+        """verify_presentation is total on hostile input, with a `verifier_scope` as without one."""
+        whole = self.shown("A", True, zk_proof=self.nullifier("cc" * 32), token_value=self.NAME["A"])
+        self.assertEqual(self.raised(whole, self.ask), [])
+        self.assertEqual(self.raised(whole, lambda p: self.ask({k: x for k, x in p.items() if k != "credential"})), [])
+
+    def test_public_inputs_that_are_no_object_state_no_nullifier(self):
+        for value in (True, 7, 1.5, "  ", "ab", [1], "\ud800"):
+            zk = {"proof_hex": "00", "public_inputs": value}
+            with self.subTest(public_inputs=ascii(value), credential=True):
+                self.assertEqual(self.ask(self.shown("A", zk_proof=zk)),
+                                 self.ask(self.shown("A", zk_proof=self.nullifier("cc" * 32))))
+            with self.subTest(public_inputs=ascii(value), credential=False):
+                v = self.ask({k: x for k, x in self.shown("A", zk_proof=zk).items() if k != "credential"})
+                self.assertEqual((v["usable_offline"], v["zk_present"], v["pairwise_handle"], v["correlation"]),
+                                 (False, True, None, "exposed"))
+
+    def test_a_name_that_cannot_be_encoded_has_no_handle_and_the_rest_of_the_verdict_stays(self):
+        p = self.shown("A")
+        p["credential"] = dict(p["credential"], token_value="\ud800")
+        v = self.ask(p)
+        self.assertEqual((v["credential_authentic"], v["usable_offline"], v["pairwise_handle"]), (False, False, None))
+        self.assertEqual(dict(v, correlation=None), self.ask(p, verifier_scope=None))
+
+    def test_two_issuers_each_name_their_own_credentials(self):
+        """The README's sentence on more than one issuer: one name gives one handle, two proved keys give two."""
+        second = _Key()
+
+        def by_second(held):
+            p = self.shown("B", held)
+            p["credential"] = dict(p["credential"], token_value=self.NAME["A"], public_key_hex=second.hex,
+                                   signature_hex=second.sign(self.NAME["A"].encode("utf-8")))
+            for name, canonical in (("status_assertion", V._status_assertion_canonical),
+                                    ("holder_binding", V._holder_binding_canonical)):
+                if name in p:
+                    p[name] = second.seal(dict(p[name], token_value=self.NAME["A"]), canonical)
+            return dict(p, holder_proof=self.proof("B", token_value=self.NAME["A"])) if held else p
+
+        for held in (False, True):
+            with self.subTest(held=held):
+                one, two = (self.ask(p, anchor_keys=[self.issuer.hex, second.hex], require_holder_proof=held)
+                            for p in (self.shown("A", held), by_second(held)))
+                self.assertEqual((one["usable_offline"], two["usable_offline"]), (True, True), two["note"])
+                self.assertEqual(one["pairwise_handle"] == two["pairwise_handle"], not held)
+
+    def test_a_proof_by_a_key_the_issuer_did_not_bind_gives_no_handle_of_it(self):
+        """The proof is genuine, about this credential and over this nonce; the binding is not the issuer's."""
+        v = self.ask(self.shown("A", holder_binding=self.not_signed_by_the_issuer(),
+                                holder_proof=self.proof("B", token_value=self.NAME["A"])))
+        self.assertEqual((v["usable_offline"], v["holder"]["proof_authentic"], v["pairwise_handle"]),
+                         (False, True, self.handle(self.NAME["A"])))
+
+
+@unittest.skipUnless(_ml_dsa(), "cryptography without ML-DSA")
+class TheHandleOfAGrantTests(_TwoHolders):
+    """An agent grant's handle is "of the bound holder key" (conformance/SPEC.md): given only when
+    the grant's key is one the issuer bound to the credential, so when `principal_bound` is true."""
+
+    def grant(self, by):
+        return self.key[by].seal(dict({
+            "format": "polaris-agent-grant/1", "grant_id": "g-1", "agent_public_key_hex": "ab" * 32,
+            "agent_algorithm": "ML-DSA-65", "actions": ["read"], "limits": {}, "context_id": 1}, **self.window),
+            V._agent_grant_canonical)
+
+    def decide(self, binding, grant_by="A", credential="A", **kw):
+        v = V.verify_agent_grant(self.grant(grant_by), binding=binding, credential=self.credential(credential), **dict({
+            "now": self.now, "anchor_keys": [self.issuer.hex], "verifier_scope": self.SCOPE}, **kw))
+        self.assertIs(v["grant_authentic"], True, v["note"])
+        return v
+
+    def test_the_control_the_bound_holders_own_handle(self):
+        for who in "AB":
+            v = self.decide(self.binding(who), who, who)
+            self.assertEqual((v["principal_bound"], v["pairwise_handle"], v["correlation"]),
+                             (True, self.handle(self.key[who].hex), "exposed"), v["note"])
+        self.assertIsNone(self.decide(self.binding("A"), verifier_scope=None)["pairwise_handle"])
+
+    def test_every_one_field_change_gets_a_verdict_with_a_scope(self):
+        whole = {"grant": self.grant("A"), "binding": self.binding("A"), "credential": self.credential("A"),
+                 "scope": self.SCOPE}
+
+        def ask(o):
+            return V.verify_agent_grant(o["grant"], binding=o["binding"], credential=o["credential"], now=self.now,
+                                        anchor_keys=[self.issuer.hex], verifier_scope=o["scope"],
+                                        requested_action="read", expected_context=1)
+        self.assertEqual(ask(whole)["pairwise_handle"], self.handle(self.key["A"].hex))
+        self.assertEqual(self.raised(whole, ask), [])
+
+    def test_a_grant_whose_key_is_not_bound_has_no_handle(self):
+        unsigned = {"format": "polaris-holder-binding/1", "holder_public_key_hex": self.key["B"].hex}
+        for label, args, kw in (
+                ("the other holder's genuine binding", (self.binding("B"),), {}),
+                ("the other holder's binding and credential", (self.binding("B"), "A", "B"), {}),
+                ("a binding the issuer did not sign", (self.not_signed_by_the_issuer(),), {}),
+                ("an object with a format and a key, unsigned", (unsigned,), {}),
+                ("a binding the issuer revoked", (self.binding("A", status="revoked"),), {}),
+                ("an issuer this service does not trust", (self.binding("A"),), {"anchor_keys": [self.key["B"].hex]})):
+            with self.subTest(label):
+                v = self.decide(*args, **kw)
+                self.assertEqual((v["principal_bound"], v["usable"], v["pairwise_handle"], v["correlation"]),
+                                 (False, False, None, "exposed"))
+
+
+class TheTextOfAHandleTests(unittest.TestCase):
+    """`pairwise_handle` hashes UTF-8, so text that has none gives no handle."""
+
+    def test_text_that_cannot_be_encoded_gives_none(self):
+        for name, scope in (("\ud800", "s"), ("a\udfffb", "s"), ("ab", "\ud800"), ("ab", "s\udc00")):
+            with self.subTest(name=ascii(name), scope=ascii(scope)):
+                self.assertIsNone(V.pairwise_handle(name, scope))
+
+    def test_the_control_text_that_can_be_encoded_is_hashed_as_it_stands(self):
+        for name, scope in (("ab" * 32, "bar.example"), ("\u00e9\u6f22", "s"), ("\U0001f600", "\ufffd")):
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(V.pairwise_handle(name, scope), hashlib.sha3_256(
+                    ("polaris-pairwise/1|%s|%s" % (name, scope)).encode("utf-8")).hexdigest())
 
 
 class HolderProofStatementTests(unittest.TestCase):
@@ -739,6 +1054,81 @@ class TheKeyStatusDefaultSaysUnknownTests(unittest.TestCase):
                 self.assertEqual(V.key_status_at(self._tl(status), self.KEY,
                                                  "2026-09-17T00:00:00Z"), "unknown",
                                  "an out-of-vocabulary status must not read as usable")
+
+    def test_every_entry_that_carries_the_key_is_read(self):
+        """A key several agencies sign with is carried once for each of them, and the order of the
+        entries decides nothing."""
+        at = "2026-09-17T00:00:00Z"
+        entry = {"compromised": {"status": "compromised"}, "unknown": {"status": "suspended"},
+                 "active": {"status": "active"}, "retired": {"status": "retired"},
+                 None: {"status": "active", "registered_at": "2027-01-01T00:00:00Z"}}
+        order = list(entry)             # the first of these that either entry gives is the answer
+        for i, one in enumerate(order):
+            for j, other in enumerate(order):
+                with self.subTest(first=one, second=other):
+                    tl = {"keys": [dict(entry[one], public_key_hex=self.KEY),
+                                   {"public_key_hex": "cd" * 32, "status": "compromised"},
+                                   dict(entry[other], public_key_hex=self.KEY.upper())]}
+                    self.assertEqual(V.key_status_at(tl, self.KEY, at), order[min(i, j)])
+
+    def test_the_instants_decide_whatever_the_status_word(self):
+        before, at, after = ("2026-09-%d" % d + "T00:00:00Z" for d in (16, 17, 18))
+        for status in ("active", "retired", "compromised"):
+            entry = {"public_key_hex": self.KEY, "status": status, "registered_at": at, "retired_at": None,
+                     "compromised_at": before}
+            with self.subTest(status=status, instant="between the compromise and the registration"):
+                self.assertEqual(V.key_status_at({"keys": [entry]}, self.KEY, before), "compromised")
+            entry = dict(entry, registered_at=before, retired_at=at, compromised_at=after)
+            for instant, word in ((before, "active"), (at, "retired"), (after, "compromised")):
+                with self.subTest(status=status, instant=instant):
+                    self.assertEqual(V.key_status_at({"keys": [entry]}, self.KEY, instant), word)
+
+    def test_an_instant_that_cannot_be_read_counts_against_the_key(self):
+        """WIRE-SPEC 3.19: a retirement stated at an instant nobody can read has happened, and a
+        registration stated so has not. A compromise and an unknown word are asked first. Null is no
+        instant at all; an empty string is one that cannot be read."""
+        early, late, at = "2026-08-01T00:00:00Z", "2027-01-01T00:00:00Z", "2026-09-17T00:00:00Z"
+        for bad in ("soon", "", "2026-02-31T00:00:00Z", 5, False, ["2026-08-01"]):
+            for entry, word in (
+                    ({"retired_at": bad}, "retired"),
+                    ({"retired_at": bad, "registered_at": early}, "retired"),
+                    ({"retired_at": bad, "registered_at": late}, None),
+                    ({"retired_at": bad, "compromised_at": late}, "retired"),
+                    ({"registered_at": bad}, None),
+                    ({"registered_at": bad, "retired_at": late}, None),
+                    ({"registered_at": bad, "retired_at": early}, "retired"),
+                    ({"registered_at": bad, "retired_at": bad}, "retired"),
+                    ({"registered_at": bad, "status": "retired"}, "retired"),
+                    ({"registered_at": bad, "status": "retired", "retired_at": late}, None),
+                    ({"registered_at": bad, "compromised_at": early}, "compromised"),
+                    ({"registered_at": bad, "compromised_at": late}, None),
+                    ({"registered_at": bad, "status": "compromised"}, "compromised"),
+                    ({"registered_at": bad, "status": "suspended"}, "unknown"),
+                    ({"compromised_at": bad}, "compromised"),
+                    ({"compromised_at": bad, "registered_at": late}, "compromised")):
+                with self.subTest(unreadable=repr(bad), entry={k: v for k, v in entry.items() if v is not bad}):
+                    tl = {"keys": [{"public_key_hex": self.KEY, "status": "active", **entry}]}
+                    self.assertEqual(V.key_status_at(tl, self.KEY, at), word)
+        for entry in ({}, {"registered_at": None}, {"registered_at": None, "retired_at": None, "compromised_at": None}):
+            with self.subTest(null=entry):
+                tl = {"keys": [{"public_key_hex": self.KEY, "status": "active", **entry}]}
+                self.assertEqual(V.key_status_at(tl, self.KEY, at), "active", "null is absent, not unreadable")
+
+    def test_an_instant_written_without_an_offset_is_utc(self):
+        """An instance writes the instants of a listed key without one (WIRE-SPEC 2.2)."""
+        tl = {"keys": [{"public_key_hex": self.KEY, "status": "retired", "registered_at": "2026-09-17T09:30:00",
+                        "retired_at": "2026-09-17T09:30:01.250000", "compromised_at": None}]}
+        for at, word in (("2026-09-17T09:29:59Z", None), ("2026-09-17T09:30:00Z", "active"),
+                         ("2026-09-17T09:30:01Z", "active"), ("2026-09-17T09:30:02Z", "retired")):
+            with self.subTest(at):
+                self.assertEqual(V.key_status_at(tl, self.KEY, at), word)
+
+    def test_an_instant_with_no_time_zone_is_utc_and_an_unreadable_one_answers_none(self):
+        import datetime
+        tl = {"keys": [{"public_key_hex": self.KEY, "status": "compromised", "compromised_at": "2026-09-17T00:00:00Z"}]}
+        self.assertEqual(V.key_status_at(tl, self.KEY, datetime.datetime(2026, 9, 17)), "compromised")
+        self.assertEqual(V.key_status_at(tl, self.KEY, datetime.datetime(2026, 9, 16, 23, 59)), "active")
+        self.assertIsNone(V.key_status_at(tl, self.KEY, "not a time"))
 
 
 class TheCborDecoderIsBoundedTests(unittest.TestCase):

@@ -24,13 +24,14 @@ The wallet is a directory (default ~/.polaris-wallet, override with --wallet). I
 holds the credential (an authenticity pack from GET /api/tokens/<id>/authenticity-pack)
 and, optionally, a duress code.
 
-Duress and the vocation: a duress code, presented under coercion, signals distress
-silently — the server records it and shows the coercer a normal success. The
+Duress and the vocation: a duress code signals distress silently where the issuing
+authority reads it, at sign-in (`login --code`) and on the authority's verification
+form: the server records it and answers as it does for any other code. The
 vocation-preserving default is NOT to store the code on the device (a seized
-wallet would reveal it); type it at presentation with `present --duress --code`.
-If you do store it (`enroll --duress-code`), `present` and `present --duress`
-produce byte-identical structure so an observer cannot tell which you used — the
-only difference is the opaque code value the server matches out of sight.
+wallet would reveal it); type it when it is asked for.
+A presentation with a duress code has the structure of one with any other code
+(`present --code`): only the opaque value differs, and a relying party reports that
+a code is present without reading it.
 """
 import argparse
 import hashlib
@@ -162,9 +163,9 @@ def cmd_verify(args):
 
 
 def cmd_present(args):
-    """Emit a presentation for a relying party. The structure is IDENTICAL whether
-    or not this is a duress presentation — an observer cannot tell which was used;
-    only the opaque code value differs, and the server matches it out of sight."""
+    """Emit a presentation for a relying party. One with a duress code has the structure
+    of one with any other code: only the opaque value differs, and the relying party
+    does not read it."""
     wallet = _wallet_dir(args)
     pack = _load_credential(wallet)
     code = args.code
@@ -188,7 +189,7 @@ def cmd_present(args):
         with open(args.zk_proof) as f:
             presentation["zk_proof"] = json.load(f)
     # P9.1: prove possession of the HOLDER KEY, not only of the file. The proof names the
-    # verifier's own nonce, so it cannot be replayed to anyone else.
+    # verifier's nonce: a verifier that issued another value refuses it.
     if getattr(args, "holder_nonce", None):
         binding_path = os.path.join(wallet, "holder_binding.json")
         proof = _holder_proof(wallet, pack["token_value"], getattr(args, "context", None), args.holder_nonce)
@@ -201,7 +202,7 @@ def cmd_present(args):
                 presentation["holder_binding"] = json.load(f)
     # P9.4: the handle this relying party should key its records by. Emitted only when the
     # holder names the verifier, because a handle without a scope is a global identifier
-    # again, which is the thing being removed. The verifier RECOMPUTES it from the binding
+    # again, which is the thing being removed. The verifier RECOMPUTES it from what
     # it verified, so putting it here is a convenience, never something it has to trust.
     if getattr(args, "verifier_scope", None):
         binding_path = os.path.join(wallet, "holder_binding.json")
@@ -378,7 +379,7 @@ def _holder_proof(wallet, token_value, context_id, verifier_nonce):
     return proof
 
 
-# --- P9.8 (v9.354): delegating to an agent, without handing over the credential ----------
+# --- P9.8 (v9.354): delegating to an agent, without handing over the holder key ----------
 
 _AGENT_KEY_FILE = "agent_key.json"
 
@@ -666,7 +667,7 @@ def main(argv=None):
     p.set_defaults(fn=cmd_verify)
 
     p = sub.add_parser("present", help="emit a presentation for a relying party")
-    p.add_argument("--duress", action="store_true", help="present under duress (uses the stored/typed code)")
+    p.add_argument("--duress", action="store_true", help="put the stored duress code into the presentation")
     p.add_argument("--code", help="the presentation code to include")
     p.add_argument("--status-assertion", help="staple a fetched polaris-status-assertion/1 (authorization decidable offline)")
     p.add_argument("--zk-proof", help="staple a ZK membership proof bundle")
@@ -702,7 +703,7 @@ def main(argv=None):
     p.add_argument("--out", help="write the proof to a file instead of stdout")
     p.set_defaults(fn=cmd_prove_membership)
 
-    p = sub.add_parser("grant", help="authorise an agent to act for you, WITHOUT handing over your credential (P9.8)")
+    p = sub.add_parser("grant", help="authorize an agent for named actions without handing over the holder key (P9.8)")
     p.add_argument("--agent-key", required=True, help="the agent's PUBLIC key hex; it proves possession of the private half to act")
     p.add_argument("--agent-algorithm", default="ML-DSA-65", help="the agent key's algorithm")
     p.add_argument("--action", action="append", required=True,
@@ -728,7 +729,7 @@ def main(argv=None):
     p.add_argument("--code-challenge", required=True, help="the relying party's PKCE S256 challenge")
     p.add_argument("--context", type=int, required=True, help="verification context id")
     p.add_argument("--disclosure-level", default="ZERO_KNOWLEDGE", help="ZERO_KNOWLEDGE (default), SELECTIVE or FULL")
-    p.add_argument("--code", help="a presentation code (a duress code is served identically)")
+    p.add_argument("--code", help="a code for the issuing authority (a duress code records a signal and is served identically)")
     p.set_defaults(fn=cmd_login)
 
     p = sub.add_parser("sign", help="sign a document on your behalf via your issuing authority (the document never leaves the wallet)")

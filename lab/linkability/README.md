@@ -62,7 +62,7 @@ Two verifiers who kept their transcripts link on any one of them in a single str
 comparison, and both of their verifiers had told them the correlation was bounded.
 
 This is the shape the lab exists to catch. A mechanism was present, so the property was
-assumed. The nullifier bounds what a verifier should **store**; it says nothing about what
+assumed. A scoped handle bounds what a verifier should **store**; it says nothing about what
 it was **shown**, and only the second one is a fact about the transcript.
 
 **The fix.** `bounded` now requires a scoped nullifier *and* the absence of any field that

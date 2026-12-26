@@ -19,16 +19,17 @@ the two questions Polaris keeps deliberately separate:
      the issuer's POST /api/v1/verify.
 
 ACCEPT iff the credential is authentic, from a trusted issuer (when an anchor is
-given), and currently authoritative. Without a reachable issuer the verdict is
+given), and currently authoritative. A presentation that states another format, or a
+token_value other than its credential's (WIRE-SPEC 3.18), is a REJECT before any
+status is asked for. Without a reachable issuer the verdict is
 PROVISIONAL — authentic, but status unverified — never a full accept.
 
     polaris-relying-party.py verify-presentation --presentation p.json --issuer-url https://issuer.example
     polaris-relying-party.py verify-presentation --presentation p.json --issuer-anchor issuer.json --offline
 
 Standalone: stdlib plus the detached verifier. A holder's duress code, if present,
-is carried but never changes this decision — a duress presentation is byte-for-byte
-a normal one, and the distress signal is matched silently by the issuer, out of the
-relying party's sight (the anti-coercion vocation).
+is reported as present and never changes this decision: whether it is a duress code
+cannot be told here (the anti-coercion vocation).
 
 Exit 0 = ACCEPT · 2 = REJECT · 3 = PROVISIONAL (authentic, status unverified) or error.
 """
@@ -73,9 +74,12 @@ def verify_presentation(presentation, anchor_keys=None, status_checker=None):
         reasons.append("not authentic: %s" % (a.get("note") or "signature invalid"))
     if a.get("issuer_trusted") is False:
         reasons.append("issuer not trusted: the signing key is not in the anchor set")
+    refused = V.wrapper_refusal(presentation)
+    if refused:
+        reasons.append(refused)
 
     status, current = None, None
-    if authentic and issuer_ok and status_checker is not None:
+    if authentic and issuer_ok and not refused and status_checker is not None:
         try:
             status = status_checker(cred)
         except Exception as e:
@@ -88,7 +92,7 @@ def verify_presentation(presentation, anchor_keys=None, status_checker=None):
         else:
             reasons.append("status could not be read from the issuer")
 
-    if not authentic or not issuer_ok:
+    if not authentic or not issuer_ok or refused:
         decision = "reject"
     elif status_checker is None:
         decision = "provisional"

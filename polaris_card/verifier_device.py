@@ -188,15 +188,19 @@ class VerifierDevice:
                 "handle": handle, "signature": signature, "card_object": card_object}
 
     # -- the decision -----------------------------------------------------
-    def decide(self, presented: dict, *, verify_card_signature=None, verify_response=None,
-               status_assertion=None, online_status=None, verify_status_assertion=None,
-               now=None) -> dict:
+    def decide(self, presented: dict, *, verify_card_signature=None,
+               verify_card_signature_pq=None, verify_response=None, status_assertion=None,
+               online_status=None, verify_status_assertion=None, now=None) -> dict:
         """Reach a verdict. Offline when `status_assertion` is given, online with `online_status`;
         given both, both have to hold.
 
         Nothing here re-implements verification: the card object goes to the profile's own
         verifier and the status assertion to the detached one, both passed in. The detached one
         is handed the keys in `status_keys` for the authority the card object names.
+
+        A card object can carry two issuer signatures. `verify_card_signature` checks the P-256
+        one and `verify_card_signature_pq` the ML-DSA-65 one, each given the 32-byte digest and
+        the signature. A card with a signature the device was given no check for is refused.
 
         `online_status` is what POST /api/v1/verify answered, with the token value that was asked
         about added as `token_value`: the answer itself does not name the credential."""
@@ -235,6 +239,7 @@ class VerifierDevice:
         if presented.get("card_object") is not None:
             verdict = cp.verify_card(presented["card_object"],
                                      verify_classical=verify_card_signature,
+                                     verify_pq=verify_card_signature_pq,
                                      require_pq=self.require_pq, now=now)
             v["card_authentic"] = verdict["authentic"]
             if not verdict["authentic"]:

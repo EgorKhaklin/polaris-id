@@ -143,6 +143,15 @@ def _module_path_constants():
 _PATH_CONSTANTS = None
 
 
+def _names_a_file(text):
+    """Whether TEXT, a constant of the check layer, is the path of a file here. A constant can be a
+    sentence or a query, and for one longer than a file name the system answers with an error."""
+    try:
+        return (ROOT / text).is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def _package_modules(rel_dir):
     """Every non-test module of a package, as repo-relative paths."""
     d = ROOT / rel_dir
@@ -203,7 +212,7 @@ def _module_path_tuples():
             continue
         paths = [e.value for e in node.value.elts
                  if isinstance(e, ast.Constant) and isinstance(e.value, str)
-                 and (ROOT / e.value).is_file()]
+                 and _names_a_file(e.value)]
         if paths:
             out[target.id] = paths
     return out
@@ -227,7 +236,7 @@ def _loop_bound_paths(fn):
             if isinstance(n, ast.Name) and n.id in _PATH_TUPLES:
                 paths.extend(_PATH_TUPLES[n.id])
             elif isinstance(n, ast.Constant) and isinstance(n.value, str) \
-                    and (ROOT / n.value).is_file():
+                    and _names_a_file(n.value):
                 paths.append(n.value)
         if paths:
             out.setdefault(node.target.id, []).extend(paths)

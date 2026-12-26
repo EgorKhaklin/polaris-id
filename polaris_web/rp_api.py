@@ -179,6 +179,9 @@ def api_v1_verify():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex (the presented pack) are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     # Per-RP rate limit (the coarse velocity bound; no who-verified-whom record).
     rp_id = payload.get('rp')
     limit_row = query("SELECT rate_limit_per_min FROM RelyingParty WHERE rp_id = %s AND enabled = TRUE",
@@ -256,6 +259,30 @@ def _effective_status(row):
     if status == 'ACTIVE' and not _not_expired(row.get('expiration_date')):
         return 'EXPIRED'
     return status
+
+
+def _statement_ends(row, status, now, seconds):
+    """When a statement about this credential, signed at NOW, stops counting: SECONDS later, and
+    while STATUS is ACTIVE no later than 00:00Z after the credential's last valid day
+    (expiration_date is inclusive). STATUS is the credential's, read once and after NOW: the
+    statement carries that same answer, and an ACTIVE one always has a window."""
+    from datetime import datetime, timedelta, timezone
+    until = now + timedelta(seconds=seconds)
+    last_day = row.get('expiration_date')
+    # The two dates first: the day after the last date a calendar holds cannot be computed.
+    if status == 'ACTIVE' and last_day is not None and last_day < until.date():
+        until = datetime(last_day.year, last_day.month, last_day.day, tzinfo=timezone.utc) + timedelta(days=1)
+    return until
+
+
+def _pack_format_refused(body):
+    """None when the credential a possession route was handed may be read as a pack of version 1;
+    otherwise the refusal to return. A holder may post the pack as they hold it, `format` included,
+    and WIRE-SPEC section 6 has an endpoint refuse a major it does not speak. The request asks for
+    token_value and signature_hex alone, so a body that states no `format` is version 1 (3.7); a
+    null is stated. Asked before a rate limit is spent or the credential looked up, so the answer
+    says nothing about either."""
+    return _format_check(body, 'polaris-authenticity-pack/1', 'pack') if 'format' in body else None
 
 
 def _possession_authenticated(token_value, presented_sig_hex):
@@ -559,8 +586,8 @@ def _agent_proof_statement(body):
     """Canonical bytes an AGENT signs to act under a grant (P9.8). MUST match
     scripts/polaris-verify.py's _agent_proof_canonical.
 
-    Names the action and the service's own nonce, so a captured proof cannot be replayed at
-    a second service or reused for a second action at the first."""
+    Names the action and the nonce the service issued, so a copy is refused wherever another
+    nonce was issued or another action is asked."""
     statement = {k: body.get(k) for k in
                  ('format', 'grant_id', 'action', 'service_nonce', 'issued_at', 'algorithm')}
     return json.dumps(statement, sort_keys=True, separators=(',', ':')).encode('utf-8')
@@ -639,16 +666,19 @@ def _holder_key_change_refused(proof, token_value, event, holder_key, holder_alg
 
 def _holder_binding_for(token_value, row):
     """Build and sign the current holder key binding for a credential, or None when no key
-    is bound. The binding is short-lived like a status assertion: a revoked holder key stops
-    being presentable when the last binding that named it expires."""
+    is bound. It says `active` only while the key is live and the credential is ACTIVE by
+    _effective_status, the question the holder-key route asks before it binds. The binding is
+    short-lived like a status assertion: one handed out earlier counts until its window ends,
+    and the window ends with the credential's last valid day."""
     cur_row = query("""
         SELECT public_key_hex, algorithm, event, effective_at
           FROM HolderKeyCurrent WHERE token_id = %s
     """, (row['token_id'],), fetch='one', primary=True)
     if not cur_row:
         return None
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timezone
     now = datetime.now(timezone.utc).replace(microsecond=0)
+    status = _effective_status(row)
     body = {
         'format': _HOLDER_BINDING_FORMAT,
         'token_value': token_value,
@@ -657,9 +687,9 @@ def _holder_binding_for(token_value, row):
         'bound_at': cur_row['effective_at'].isoformat() if cur_row['effective_at'] else None,
         # 'revoked' is published, not hidden: a verifier must be able to see that the holder
         # has no usable key rather than infer it from a missing binding.
-        'status': ('revoked' if cur_row['event'] == 'revoked' else 'active'),
+        'status': 'active' if cur_row['event'] != 'revoked' and status == 'ACTIVE' else 'revoked',
         'issued_at': now.isoformat().replace('+00:00', 'Z'),
-        'expires_at': (now + timedelta(seconds=_HOLDER_BINDING_TTL)).isoformat().replace('+00:00', 'Z'),
+        'expires_at': _statement_ends(row, status, now, _HOLDER_BINDING_TTL).isoformat().replace('+00:00', 'Z'),
         'algorithm': _signing_algorithm(row['issuing_agency_id']),
     }
     sig_bytes, alg, pub = pqc_signing.signature_over_message(
@@ -694,6 +724,9 @@ def api_v1_holder_key_bind():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     if event not in ('bound', 'rotated', 'revoked'):
         return jsonify(error='invalid_request',
                        error_description="event must be 'bound', 'rotated' or 'revoked'"), 400
@@ -771,6 +804,9 @@ def api_v1_holder_binding():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     _tk = hashlib.sha3_256(token_value.encode('utf-8')).hexdigest()[:16]
     if not security.rate_limiter.allow('holderbind:%s' % _tk, 10, 60):
         return jsonify(error='rate_limited'), 429
@@ -782,7 +818,7 @@ def api_v1_holder_binding():
     if binding is None:
         return jsonify(error='no_holder_key',
                        error_description='no holder key is bound to this credential'), 404
-    return jsonify(binding)
+    return _private_artifact(binding)
 
 
 @app.route('/api/v1/status-assertion', methods=['POST'])
@@ -801,6 +837,9 @@ def api_v1_status_assertion():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     # Bound refresh frequency per credential without logging the token itself.
     _tk = hashlib.sha3_256(token_value.encode('utf-8')).hexdigest()[:16]
     if not security.rate_limiter.allow('statusassert:%s' % _tk, 10, 60):
@@ -818,22 +857,17 @@ def api_v1_status_assertion():
     # agency's key (so the assertion's key matches the token's signing key under a
     # verifier's anchor set). Short-lived: it expires within the freshness window,
     # which is how a revoked token's stale ACTIVE assertion stops being usable.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timezone
     now = datetime.now(timezone.utc).replace(microsecond=0)
     issued_at = now.isoformat().replace('+00:00', 'Z')
-    until = now + timedelta(seconds=_STATUS_ASSERTION_TTL)
     # CORE-BUG 2026-09-23. The offline answer must agree with the online one, and /verify
     # reads the expiry date because nothing moves ACTIVE to EXPIRED when it passes. This
     # route signed the stored status alone, so a credential past its expiry got a fresh
     # ACTIVE assertion that every offline verifier accepts. Now an expired credential is
     # asserted EXPIRED, and an ACTIVE assertion ends no later than the credential's last
-    # valid day (expiration_date is inclusive, so the end is 00:00Z the day after).
+    # valid day (_statement_ends).
     status = _effective_status(row)
-    expiry = row.get('expiration_date')
-    if status == 'ACTIVE' and expiry is not None:
-        day_after = datetime(expiry.year, expiry.month, expiry.day, tzinfo=timezone.utc) + timedelta(days=1)
-        until = min(until, day_after)
-    expires_at = until.isoformat().replace('+00:00', 'Z')
+    expires_at = _statement_ends(row, status, now, _STATUS_ASSERTION_TTL).isoformat().replace('+00:00', 'Z')
     statement = _status_assertion_statement(token_value, status, issued_at, expires_at)
     sig_bytes, alg, pub = pqc_signing.signature_over_message(statement, agency_id=row['issuing_agency_id'])
     # P2.6: this assertion names ONE token_value. It is the artifact a shared cache must
@@ -884,6 +918,9 @@ def api_v1_mdoc():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     _tk = hashlib.sha3_256(token_value.encode('utf-8')).hexdigest()[:16]
     if not security.rate_limiter.allow('mdoc:%s' % _tk, 10, 60):
         return jsonify(error='rate_limited'), 429
@@ -909,12 +946,16 @@ def api_v1_mdoc():
                         "JOIN IdentityToken t ON t.token_id = p.token_id "
                         "WHERE t.token_value = %s ORDER BY c.context_id LIMIT 1",
                         (token_value,), fetch='one', primary=True)
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    status = _effective_status(row)
+    until = _statement_ends(row, status, now, _MDOC_TTL)
     available = {
         'issuing_authority': agency['name'] if agency else None,
         'context': context_row['context_type'] if context_row else None,
         'assurance_level': _AUTH_ACR_POSSESSION,
         'enrollment_status': enr['current_status'] if enr else 'NOT_ENROLLED',
-        'credential_status': _effective_status(row),
+        'credential_status': status,
     }
     if requested is not None:
         unknown = sorted(set(requested) - set(mdoc.ELEMENTS))
@@ -934,9 +975,6 @@ def api_v1_mdoc():
                                          'algorithm (RFC 9964 registers ML-DSA-65 as -49 and '
                                          'ML-DSA-87 as -50), so it cannot sign an mdoc' % algorithm), 503
 
-    from datetime import datetime, timedelta, timezone
-    now = datetime.now(timezone.utc).replace(microsecond=0)
-
     def _sign(sig_structure):
         # The Sig_structure itself, never a digest of it: COSE -49 is pure ML-DSA-65 over these
         # bytes (RFC 9964). Until 2026-10-14 this passed SHA3-256 of them to
@@ -948,7 +986,7 @@ def api_v1_mdoc():
     try:
         document = mdoc.build_document(
             available, algorithm, _sign,
-            now=now, valid_until=now + timedelta(seconds=_MDOC_TTL))
+            now=now, valid_until=until)
     except ValueError as e:
         return jsonify(error='invalid_request', error_description=str(e)), 400
 
@@ -964,7 +1002,7 @@ def api_v1_mdoc():
                            'Mobile Security Object. It cannot verify the issuer signature: '
                            'that is ML-DSA (COSE -49/-50), which the standard does not list. '
                            'This is not an mDL and does not claim the mDL docType.'),
-        'expires_at': (now + timedelta(seconds=_MDOC_TTL)).isoformat().replace('+00:00', 'Z'),
+        'expires_at': until.isoformat().replace('+00:00', 'Z'),
     })
 
 
@@ -1000,6 +1038,9 @@ def api_v1_verifiable_credential():
     if not isinstance(token_value, str) or not isinstance(presented_sig_hex, str):
         return jsonify(error='invalid_request',
                        error_description='token_value and signature_hex are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     _tk = hashlib.sha3_256(token_value.encode('utf-8')).hexdigest()[:16]
     if not security.rate_limiter.allow('vc:%s' % _tk, 10, 60):
         return jsonify(error='rate_limited'), 429
@@ -1016,14 +1057,15 @@ def api_v1_verifiable_credential():
 
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc).replace(microsecond=0)
+    status = _effective_status(row)
     context_row = query("SELECT c.context_type FROM VerificationContext c "
                         "JOIN TokenPermission p ON p.context_id = c.context_id "
                         "JOIN IdentityToken t ON t.token_id = p.token_id "
                         "WHERE t.token_value = %s ORDER BY c.context_id LIMIT 1",
                         (token_value,), fetch='one', primary=True)
     subject = {
-        'verificationResult': 'usable' if _effective_status(row) == 'ACTIVE' else 'not_usable',
-        'credentialStatus': _effective_status(row),
+        'verificationResult': 'usable' if status == 'ACTIVE' else 'not_usable',
+        'credentialStatus': status,
         'context': context_row['context_type'] if context_row else None,
         'assuranceLevel': _AUTH_ACR_POSSESSION,
         'verifiedAt': now.isoformat().replace('+00:00', 'Z'),
@@ -1044,7 +1086,8 @@ def api_v1_verifiable_credential():
     try:
         document = vc.build_credential(
             'polaris:agency:%d' % row['issuing_agency_id'], subject, _sign,
-            subject_id=subject_id, now=now, ttl_seconds=_VC_TTL)
+            subject_id=subject_id, now=now,
+            ttl_seconds=(_statement_ends(row, status, now, _VC_TTL) - now).total_seconds())
     except ValueError as e:
         return jsonify(error='invalid_request', error_description=str(e)), 400
 
@@ -1313,20 +1356,41 @@ def api_v1_epoch_checkpoint(agency_id):
     return _public_artifact(body)
 
 
+class _ListNotWhole(Exception):
+    """An authority's revoked credentials were read under a scope that is not its own."""
+
+
+@app.errorhandler(_ListNotWhole)
+def _list_not_whole(_e):
+    """What the feed, the status bundle and both sign routes answer then, alike for everybody."""
+    return _private_artifact({'error': 'unavailable',
+                              'error_description': 'the revocation status cannot be signed right now'}, 503)
+
+
 def _revocation_feed_body(ag, now):
     """Build and sign one agency's revocation feed (P3.2b). Shared by the /revocation-feed
     endpoint and the status-bundle mirror; `now` is passed in so a bundle can stamp every
     member at one instant. A CRL of revoked leaves (SHA3-256(token_value)), NOT the active
     population: a leaf is computed from the credential's token_value, which the feed does not
-    carry. Signed with the agency's own key."""
+    carry. Signed with the agency's own key.
+
+    Signed only from the whole list. The row policy on IdentityToken shows a connection that
+    carries an operator's scope that authority's credentials alone, so the statement that reads
+    the list also says the scope it ran under, in its one row, also when the list is empty."""
     from datetime import timedelta
-    rows = query("""
-        SELECT it.token_value
-        FROM   RevocationList rl
-        JOIN   IdentityToken it ON it.token_id = rl.token_id
-        WHERE  it.issuing_agency_id = %s
-    """, (ag['agency_id'],), primary=True)
-    leaves = sorted({hashlib.sha3_256(r['token_value'].encode('utf-8')).hexdigest() for r in rows})
+    try:
+        read = query("""
+            SELECT NULLIF(current_setting('polaris.operator_agency_id', true), '') AS scope,
+                   ARRAY(SELECT it.token_value
+                         FROM   RevocationList rl
+                         JOIN   IdentityToken it ON it.token_id = rl.token_id
+                         WHERE  it.issuing_agency_id = %s) AS revoked
+        """, (ag['agency_id'],), fetch='one', primary=True)
+    except psycopg2.DataError:      # the policy casts the scope, and this one is no number
+        raise _ListNotWhole from None
+    if read['scope'] not in (None, str(ag['agency_id'])):
+        raise _ListNotWhole
+    leaves = sorted({hashlib.sha3_256(value.encode('utf-8')).hexdigest() for value in read['revoked']})
     epoch = query("SELECT epoch_id FROM TokenStateEpoch ORDER BY epoch_id DESC LIMIT 1",
                   fetch='one', primary=True)
     issued_at = now.isoformat().replace('+00:00', 'Z')
@@ -2191,6 +2255,7 @@ def _sign_document(agency, agency_id, fields, on_behalf_of):
         meta[k] = val
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc).replace(microsecond=0)
+    feed = _revocation_feed_body(agency, now)    # first: without it no document is signed and no timestamp anchored
     doc = {
         'format': _SIGNED_DOCUMENT_FORMAT,
         'document': {'digest_hex': digest_hex, 'digest_algorithm': 'SHA3-256',
@@ -2237,7 +2302,7 @@ def _sign_document(agency, agency_id, fields, on_behalf_of):
         'timestamp': ts_body,
         'manifest': _federation_manifest_body(agency, now),
         'epoch_checkpoint': _epoch_checkpoint_body(agency, now),
-        'revocation_feed': _revocation_feed_body(agency, now),
+        'revocation_feed': feed,
     }
     return doc, None
 
@@ -2278,6 +2343,9 @@ def api_v1_sign_holder(agency_id):
     token_value, presented = body.get('token_value'), body.get('signature_hex')
     if not isinstance(token_value, str) or not isinstance(presented, str):
         return jsonify(error='invalid_request', error_description='token_value and signature_hex (the presented credential) are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     row = _possession_authenticated(token_value, presented)
     if row is None:
         return jsonify(error='not_verifiable',
@@ -2312,7 +2380,7 @@ def api_v1_sign_holder(agency_id):
 # SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id), stable for one credential
 # at one relying party and a different value at another; it is not a person identifier. There is
 # no claim beyond the context's disclosure vocabulary, no server-side record of who
-# authenticated where (the only write is the consumed code's hash),
+# authenticated where (the consumed-code register holds a hash and an instant),
 # and a duress presentation is served identically. Identity never becomes a login RECORD.
 _ID_TOKEN_FORMAT = 'polaris-id-token/1'
 _ID_TOKEN_TTL = 300
@@ -2379,8 +2447,8 @@ def api_v1_auth_authorize():
     duress code is served identically and recorded silently. The relying party's REGISTERED
     policy (require_zk, required_enrollment, required_context_id) binds; the request may only
     add to it, and a malformed addition is refused. Returns an encrypted, opaque,
-    stateless authorization code bound to the PKCE challenge. Nothing is written to the database or
-    to disk (the rate limiter's counters stay in Redis memory for their window)."""
+    stateless authorization code bound to the PKCE challenge. The rate limiter's counters stay in
+    Redis memory for their window."""
     body = _json_object()
     client_id = body.get('client_id')
     rp = query("SELECT rp_id, client_id, scope, enabled, require_zk, required_enrollment, required_context_id "
@@ -2423,6 +2491,9 @@ def api_v1_auth_authorize():
     token_value, presented = body.get('token_value'), body.get('signature_hex')
     if not isinstance(token_value, str) or not isinstance(presented, str):
         return jsonify(error='invalid_request', error_description='token_value and signature_hex (the presented credential) are required'), 400
+    bad = _pack_format_refused(body)
+    if bad:
+        return bad
     _tk = hashlib.sha3_256(token_value.encode('utf-8')).hexdigest()[:16]
     if not security.rate_limiter.allow('auth:%s' % _tk, 10, 60):
         return jsonify(error='rate_limited'), 429
@@ -2812,8 +2883,8 @@ def api_v1_exchange_receipt_inclusion(receipt_hash):
 # for an ANCHORED timestamp, and only then does the timestamp's SHA3-256 join TimestampLog,
 # published as a third RFC-6962 log (log_id polaris-timestamp-log) with signed heads the same
 # monitor and witness daemons watch (--log timestamps). The caller staples the inclusion
-# evidence to the timestamp, so a verifier decides offline that the timestamp existed when a
-# witnessed head of the log did: a backdated timestamp is one absent from every such head.
+# evidence to the timestamp, so a verifier that names witnesses decides offline that it is in the
+# log. A stolen key alone cannot anchor a timestamp there: its hash has to be in this log.
 def _timestamp_hash(ts):
     """A timestamp's log entry: the SHA3-256 hex of its canonical statement (the bytes its
     signature covers). MUST match scripts/polaris-verify.py's timestamp_hash."""
