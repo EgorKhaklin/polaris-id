@@ -55,6 +55,7 @@ Test: python3 test_app.py
 ============================================================================
 """
 
+import atexit
 import os
 import functools
 import sys
@@ -64,9 +65,10 @@ from datetime import datetime, timedelta, timezone
 
 from flask import (
     Flask, render_template, request, redirect, url_for,
-    abort, session, g, jsonify, has_request_context
+    abort, session, g, jsonify, has_request_context, after_this_request
 )
 from flask.json.provider import DefaultJSONProvider
+from flask.sessions import SecureCookieSessionInterface
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from werkzeug.exceptions import HTTPException
@@ -534,6 +536,35 @@ app.config['SESSION_COOKIE_SECURE']   = _PRODUCTION or (
 )
 app.config['SESSION_COOKIE_NAME']     = 'polaris_session'
 
+#: Below this path a session belongs to the views that ask an operator to sign in, and to nothing else.
+_PUBLIC_API = '/api/v1/'
+
+
+class _Sessions(SecureCookieSessionInterface):
+    """Flask's signed-cookie sessions, and below /api/v1 none but for a view that asks for an operator's
+    login. Any other request there has an empty session, which refuses a write and is never saved,
+    whatever cookies come with it: its reads carry no operator's scope, what it logs names no operator,
+    and the operator's session is neither asked, renewed nor ended by it. Flask opens the session before
+    any step of the request, its routing included, so the router is asked here
+    (check_per_authority_isolation)."""
+
+    def open_session(self, app, request):
+        if request.path.startswith(_PUBLIC_API) and not self._asks_for_login(app, request):
+            return self.make_null_session(app)
+        return super().open_session(app, request)
+
+    @staticmethod
+    def _asks_for_login(app, request):
+        """Whether the router hands this request to a view that security.py's guards mark."""
+        try:
+            endpoint = app.create_url_adapter(request).match()[0]
+        except HTTPException:            # no view: no such path, another method, a redirect
+            return False
+        return getattr(app.view_functions.get(endpoint), '__polaris_requires_login__', False)
+
+
+app.session_interface = _Sessions()
+
 # Hard limit on request body size (CWE-770). The SQL console caps at 5KB
 # separately; this is the outer limit for everything else.
 app.config['MAX_CONTENT_LENGTH'] = security.MAX_REQUEST_BODY_BYTES
@@ -818,15 +849,22 @@ def _web_statement_timeout_ms(environ=os.environ):
 WEB_STATEMENT_TIMEOUT_MS = _web_statement_timeout_ms()
 
 
-def _apply_web_statement_timeout(conn):
-    """Inside a request, the connection's statements end at WEB_STATEMENT_TIMEOUT_MS. pgbouncer
-    pools by session (check_pooler_keeps_the_operator_scope), so a session setting stays with this
-    connection; the connection is closed at the end of the request."""
+def _apply_request_settings(conn, scope=''):
+    """Inside a request, the connection's first statement: its statements end at
+    WEB_STATEMENT_TIMEOUT_MS, and the operator's scope is `scope`, '' for none, whatever the
+    connection came with. The statement is a transaction of its own, so no rollback takes either
+    setting back. pgbouncer pools by session (check_pooler_keeps_the_operator_scope), so a session
+    setting stays with this connection; the connection is closed at the end of the request."""
     if not has_request_context():
         return
+    conn.autocommit = True
     with conn.cursor() as cur:
-        cur.execute("SELECT set_config('statement_timeout', %s, false)",
-                    (str(int(WEB_STATEMENT_TIMEOUT_MS)),))
+        # Parameterized: a SET does not take placeholders in the usual position, so both values
+        # are bound through set_config() instead of interpolated.
+        cur.execute("SELECT set_config('statement_timeout', %s, false), "
+                    "set_config('polaris.operator_agency_id', %s, false)",
+                    (str(int(WEB_STATEMENT_TIMEOUT_MS)), scope))
+    conn.autocommit = False
 
 
 # Lab record 017, phase 2d: a per-process connection pool. Off by default (POLARIS_DB_POOL_SIZE=0
@@ -953,14 +991,12 @@ def get_db(readonly=False):
         else:
             conn = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG_REPLICA)
             conn.set_session(readonly=True)
-        _apply_web_statement_timeout(conn)
         _apply_operator_scope(conn)
         return conn
     if DB_POOL_SIZE:
         conn = _pool_for(DB_CONFIG, False).getconn()
     else:
         conn = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
-    _apply_web_statement_timeout(conn)
     _apply_operator_scope(conn)
     return conn
 
@@ -974,25 +1010,17 @@ def _apply_operator_scope(conn):
     would be exactly the application-level policy the schema exists to refuse. A policy the
     database enforces cannot be forgotten by the seventeenth route.
 
-    Unset means unscoped, which is correct for a single-authority instance and is the default:
+    Empty means unscoped, which is correct for a single-authority instance and is the default:
     every policy is permissive when the setting is empty, so unauthenticated API paths, the
-    relying-party surface and the test suites are unaffected.
+    relying-party surface and the test suites are unaffected. A request says so itself: where
+    nobody bound is signed in it sets the empty scope, so no request reads under a scope its
+    connection brought. Outside a request (a CLI or a background task) nothing is set.
     """
-    agency_id = None
-    try:
-        if session.get('logged_in'):
-            agency_id = session.get('operator_agency_id')
-    except RuntimeError:
-        # No request context (a CLI or a background task): unscoped, as before.
+    if not has_request_context():
         return
-    if agency_id is None:
-        return
+    agency_id = session.get('operator_agency_id') if session.get('logged_in') else None
     try:
-        with conn.cursor() as cur:
-            # Parameterised: this value reaches a SET, and a SET does not take placeholders in
-            # the usual position, so it is bound through set_config() instead of interpolated.
-            cur.execute("SELECT set_config('polaris.operator_agency_id', %s, false)",
-                        (str(int(agency_id)),))
+        _apply_request_settings(conn, '' if agency_id is None else str(int(agency_id)))
     except (ValueError, TypeError, psycopg2.Error):
         # A binding that cannot be applied must not silently widen access: close the
         # connection rather than serve the request unscoped.
@@ -1957,15 +1985,8 @@ def _dashboard_model():
     # --- Attention: what needs a human -----------------------------------------------------------
     # The duress counts are read for every role; the template shows them to admin and auditor
     # only. Anything else that renders this model must drop them for other roles.
-    duress = {
-        'last_24h': population.capped(
-            query, "SELECT 1 FROM DuressEvent WHERE event_timestamp >= now() - INTERVAL '24 hours' "
-            "ORDER BY event_timestamp DESC", cap=cap),
-        'total': population.capped(
-            query, "SELECT 1 FROM DuressEvent ORDER BY event_timestamp DESC", cap=10 * cap),
-        'latest': (query("SELECT event_timestamp AS latest FROM DuressEvent "
-                         "ORDER BY event_timestamp DESC LIMIT 1", fetch='one') or {}).get('latest'),
-    }
+    duress = _duress_figures(cap)
+    whose = '' if session.get('operator_agency_id') is None else ' of your authority'
     pending_recoveries = population.capped(
         query, "SELECT 1 FROM RecoveryRequest WHERE status = 'PENDING'", cap=cap)
     # One batch per anchoring interval and one epoch per closure: bounded tables (capacity.py).
@@ -1981,12 +2002,15 @@ def _dashboard_model():
 
     attention = []
     def item(key, count, one, many, severity, href=None, note=None):
-        attention.append({'key': key, 'count': count, 'label': one if count == 1 else many,
-                          'severity': severity if count else 'ok', 'href': href, 'note': note})
+        # A count of None was not made: it stands with what needs a person, never with what is clear.
+        attention.append({'key': key, 'count': count,
+                          'label': many + ', not counted here' if count is None else one if count == 1 else many,
+                          'severity': severity if count or count is None else 'ok', 'href': href, 'note': note})
     item('duress', duress['last_24h'],
-         'duress signal in the last 24 hours', 'duress signals in the last 24 hours', 'critical',
+         f'duress signal{whose} in the last 24 hours', f'duress signals{whose} in the last 24 hours', 'critical',
          url_for('duress_dashboard'),
-         f"{population.fmt_figure(duress['total'])} on record" if duress['total'] else None)
+         'The list shows any there are.' if duress['last_24h'] is None
+         else f"{population.fmt_figure(duress['total'])} on record" if duress['total'] else None)
     item('recoveries', pending_recoveries,
          'recovery request awaiting a decision', 'recovery requests awaiting a decision', 'warning',
          url_for('uc9_queue'))
@@ -2304,8 +2328,8 @@ def _db_now():
 
 def _zk_verify_and_consume(epoch_id, context_id, nonce, proof_bundle):
     """Verify a ZK membership proof against a published epoch and consume its nonce (R2
-    anti-replay). Returns (verified, reason, http_status). Shared by /api/zk/verify and the
-    auth broker's step-up (P8.4)."""
+    anti-replay). Returns (verified, reason, http_status). /api/zk/verify is its one caller
+    (transparency_routes.py)."""
     epoch = query("""
         SELECT merkle_root, valid_until, committed_count,
                COALESCE(NULLIF(polaris_database_setting('polaris.min_epoch_anonymity_set'), ''),
@@ -2377,26 +2401,57 @@ def _zk_verify_and_consume(epoch_id, context_id, nonce, proof_bundle):
 # duress path is invoked silently by verifications_new on a code match).
 # ---------------------------------------------------------------------------
 
-#: The signals /duress and /api/duress/events list. DuressEvent has no row policy, so this WHERE is what
-#: keeps an account bound to an authority to the signals on credentials it can read and those typed at
-#: its own authority; it stands before the LIMIT. The holder is named where the credential can be read.
-#: An unbound account reads every credential, so it is shown every signal.
+#: Which signals an account is shown, for a query FROM signals named d: /duress, /api/duress/events and the
+#: overview. DuressEvent has no row policy, so this is what keeps an account bound to an authority to the
+#: signals on credentials it can read and those typed at its own authority. An unbound account reads
+#: every credential, so it is shown every signal. The LIMIT holds the look at a signal's credential to one
+#: read by its key: joined without it, the planner may read every credential there is.
+_DURESS_SHOWN = """
+      LEFT JOIN LATERAL (SELECT token_id, individual_id FROM IdentityToken
+                          WHERE token_id = d.token_id LIMIT 1) t ON TRUE
+     WHERE (t.token_id IS NOT NULL
+            OR d.requesting_agency_id = NULLIF(current_setting('polaris.operator_agency_id', true), '')::INTEGER)
+"""
+
+#: The latest 200 of them. The holder is named where the account can read the credential.
 _DURESS_SIGNALS = """
     SELECT d.event_id, d.token_id, d.context_id, d.requesting_agency_id,
            d.event_timestamp, d.oob_channel, d.oob_notified_at,
            i.legal_name AS holder_name,
            a.name AS verifying_agency_name,
            vc.context_type
-      FROM DuressEvent d
-      LEFT JOIN IdentityToken t ON t.token_id = d.token_id
-      LEFT JOIN Individual i ON i.individual_id = t.individual_id
+      FROM (SELECT d.*, t.individual_id FROM DuressEvent d """ + _DURESS_SHOWN + """) d
+      LEFT JOIN Individual i ON i.individual_id = d.individual_id
       JOIN Agency a ON a.agency_id = d.requesting_agency_id
       JOIN VerificationContext vc ON vc.context_id = d.context_id
-     WHERE t.token_id IS NOT NULL
-        OR d.requesting_agency_id = NULLIF(current_setting('polaris.operator_agency_id', true), '')::INTEGER
      ORDER BY d.event_timestamp DESC
      LIMIT 200
 """
+
+
+def _duress_figures(cap):
+    """The signals the account is shown, as the overview counts them: in the last 24 hours, to `cap`; on
+    record, to ten times it; and when the newest came. They are looked for among the newest signals, one
+    more than the count on record goes to, so the cost has that bound for every account. When there are
+    older ones, the counts say "or more"; and a count that finds none among the newest is None, because
+    the older ones were not read."""
+    most = 10 * cap
+    row = query("""
+        WITH newest AS (SELECT token_id, requesting_agency_id, event_timestamp,
+                               event_timestamp >= now() - INTERVAL '24 hours' AS today
+                          FROM DuressEvent ORDER BY event_timestamp DESC LIMIT %(read)s)
+        SELECT count(*) AS total, count(*) FILTER (WHERE d.today) AS last_24h, max(d.event_timestamp) AS latest,
+               (SELECT count(*) FROM newest) AS read, (SELECT bool_and(today) FROM newest) AS all_today
+          FROM newest d """ + _DURESS_SHOWN, {'read': most + 1}, fetch='one', readonly=True)
+    older = row['read'] > most
+
+    def figure(found, up_to, unread):
+        return None if unread and not found else population.Figure(min(found, up_to), at_least=unread or found > up_to)
+    return {
+        'last_24h': figure(row['last_24h'], cap, older and row['all_today']),
+        'total': figure(row['total'], most, older),
+        'latest': row['latest'],
+    }
 
 
 @app.route('/duress')
@@ -2687,11 +2742,15 @@ _DURESS_TIMING_BALLAST = (
 
 def _record_duress_async(token_id, context_id, requesting_agency_id):
     """Write the silent DuressEvent + bump the operator alert counter. Runs on a
-    background thread by default (see _check_and_record_duress), so the answer
-    does not wait for the write.
+    background thread once the answer is sent, by default (see
+    _check_and_record_duress), so the answer does not wait for the write.
     Self-contained (fresh connection, no Flask context); best-effort and never
     raises into the caller — the coercer must never see a duress recording fail."""
-    conn = get_db()
+    try:
+        conn = get_db()
+    except psycopg2.Error:
+        sys.stderr.write(f"DURESS RECORD FAILED for token_id={token_id}\n")
+        return
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -2718,24 +2777,65 @@ def _record_duress_async(token_id, context_id, requesting_agency_id):
             except Exception as _e:
                 sys.stderr.write("DURESS METRIC INCREMENT FAILED (alert may not fire): %s\n" % _e)
     except psycopg2.Error:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except psycopg2.Error:      # the connection is gone, and its transaction with it
+            pass
         sys.stderr.write(f"DURESS RECORD FAILED for token_id={token_id}\n")
     finally:
         conn.close()
+
+
+#: The records that wait for their answer to be sent. A record begins once the answer is out
+#: (_begin_duress_record), and a worker that ends in the ordinary ways, a stop, a quick stop or the
+#: request timeout, writes what it holds (_write_waiting_duress). Each is written once.
+_DURESS_WAITING = {}
+
+
+def _begin_duress_record(key):
+    """Write one waiting record on a thread of its own; nothing if it was written already."""
+    record = _DURESS_WAITING.pop(key, None)
+    if record is None:
+        return
+    try:
+        # Not a daemon (lab record 017, phase 2b): a non-daemon thread is joined at a normal
+        # exit, bounded by gunicorn's graceful timeout, so a record still being written when a
+        # worker stops (a deploy, a recycle) is finished.
+        threading.Thread(
+            target=_record_duress_async,
+            args=record,
+            daemon=False,
+        ).start()
+    except RuntimeError:      # no thread to be had: the answer is sent, so it is written here
+        _record_duress_async(*record)
+
+
+@atexit.register
+def _write_waiting_duress():
+    """The worker ends with an answer still under way: the records that wait for it are written first,
+    each also when the one before it failed."""
+    for key in list(_DURESS_WAITING):
+        record = _DURESS_WAITING.pop(key, None)
+        if record is None:
+            continue
+        try:
+            _record_duress_async(*record)
+        except Exception:
+            sys.stderr.write(f"DURESS RECORD FAILED for token_id={record[0]}\n")
 
 
 def _enrolled_duress_hash(token_id):
     """The hash of the duress code on a credential, or None. The code is the holder's, not the
     operator's, so of the reads of an operator's form this one carries no operator scope: it is made
     whichever authority issued the credential, and its one caller answers nothing of it
-    (check_per_authority_isolation). A pooled connection is reset when it is handed out, so the
-    scope neither reaches this read nor is missing from the next one."""
+    (check_per_authority_isolation). Every connection of a request starts with a scope of its own, so
+    the operator's neither reaches this read nor is missing from the next one."""
     if DB_POOL_SIZE:
         conn = _pool_for(DB_CONFIG, False).getconn()
     else:
         conn = psycopg2.connect(cursor_factory=RealDictCursor, **DB_CONFIG)
     try:
-        _apply_web_statement_timeout(conn)
+        _apply_request_settings(conn)
         row = _run_query(conn, "SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s",
                          (token_id,), 'one')
     finally:
@@ -2761,8 +2861,8 @@ def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_
     "dominated by Flask overhead" understated the cost — the match branch
     opened a SECOND connection and committed (a WAL fsync), a
     deterministic added latency a coercer could measure. The recording
-    now runs off the request thread (see the match branch below), so the
-    answer does not wait for it.
+    runs off the request thread and begins when the answer has been sent
+    (see the match branch below).
 
     Returns nothing — duress is silent by design.
     """
@@ -2799,21 +2899,22 @@ def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_
     # recording opens a second connection and commits (a WAL fsync): a
     # deterministic, measurable cost, and doing it on the request thread let a
     # coercer who timed the response distinguish a duress code from a real one.
-    # On a thread of its own the answer does not wait for it. Operators who prefer the alarm to be
+    # It begins when the server closes the answer. Operators who prefer the alarm to be
     # committed before the response returns (durability over the timing property)
     # set POLARIS_DURESS_SYNC=1; tests use it for deterministic assertions.
     if os.environ.get('POLARIS_DURESS_SYNC') == '1':
         _record_duress_async(token_id, context_id, requesting_agency_id)
-    else:
-        # Not a daemon (lab record 017, phase 2b): the interpreter abandons a daemon thread at
-        # exit, so a record still being written when a worker stopped (a deploy, a recycle) was
-        # lost. A non-daemon thread is joined at a normal exit, bounded by gunicorn's graceful
-        # timeout; the request still returns after the same thread spawn either way.
-        threading.Thread(
-            target=_record_duress_async,
-            args=(token_id, context_id, requesting_agency_id),
-            daemon=False,
-        ).start()
+        return
+    key = object()
+    _DURESS_WAITING[key] = (token_id, context_id, requesting_agency_id)
+    if not has_request_context():      # no answer to wait for
+        _begin_duress_record(key)
+        return
+
+    @after_this_request
+    def _begin_when_the_answer_is_sent(response):
+        response.call_on_close(lambda: _begin_duress_record(key))
+        return response
 
 
 

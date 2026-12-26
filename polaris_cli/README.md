@@ -14,7 +14,7 @@ Not wrapped as subcommands: `close_anchor_batch` (R10-2),
 ## Install
 
 ```bash
-pip install --pre polaris-id-cli                  # --pre: 1.0.0rc2 is a release candidate
+pip install --pre polaris-id-cli                  # --pre: 1.0.0rc3 is a release candidate
 pip install --pre 'polaris-id-cli[user-mgmt]'     # adds werkzeug for user-create and user-passwd
 polaris-id --help
 ```
@@ -79,6 +79,7 @@ polaris-id issue --help
 | `discretion-set <agency_id>` / `discretion-show [agency_id]` | Per-agency revocation-share bound over a rolling window |
 | `rp-register <org_name>` | Register a relying party for the `/api/v1` API |
 | `rp-policy <client_id>` | Set a relying party's auth-broker policy |
+| `rp-subject-renew <client_id>` | Give a relying party a new login-subject key, with an overlap for its accounts |
 | `rp-history [client_id]` | Every recorded decision about a relying party |
 | `key-register` / `key-retire` / `key-compromise` | Authority signing-key lifecycle |
 | `anchor-record <file>` / `anchor-list` | Record a checkpoint of the logs committed to Bitcoin, once it verifies (schema owner); list them |
@@ -181,9 +182,11 @@ be at least 20 characters.
 | `quota-show` | `--history` |
 | `discretion-set` | `--max-revoke-percent` (system default 5.00), `--justification`; `--window-days` (1-365, default 30), `--set-by` |
 | `discretion-show` | `--history` |
-| `rp-register` | `--rate-limit-per-min` (default 120), `--scope` (`verify`/`authenticate`/both), `--require-zk`, `--required-enrollment`, `--required-context`, `--justification` |
-| `rp-policy` | `--require-zk` / `--no-require-zk`, `--required-enrollment` (or `none`), `--required-context` (id or `none`), `--justification` (required when the change weakens the policy) |
+| `rp-register` | `--rate-limit-per-min` (default 120), `--scope` (`verify`/`authenticate`/both), `--require-holder-key`, `--required-enrollment`, `--required-context`, `--justification` |
+| `rp-policy` | `--require-holder-key` / `--no-require-holder-key`, `--required-enrollment` (or `none`), `--required-context` (id or `none`), `--justification` (required when the change weakens the policy) |
+| `rp-subject-renew` | `--overlap-days` (0-366, required), `--justification` (required). Run as the schema owner |
 | `rp-history` | `--weakened-only` |
+| `registration-code` | `<credential>`; `--days` (1-90, default 30). Run as the login `polaris_registrar`; prints the code once |
 | `key-register`, `key-retire`, `key-compromise` | `<agency_id> <public_key_hex>`; `--effective-at` (ISO-8601, default now; a compromise may predate discovery), `--note`, `--algorithm` (`ML-DSA-65`/`ML-DSA-87`, inferred from key length) |
 | `retention-show` | `--jurisdiction`, `--history` |
 | `retention-set` | `--actor-user-id` (an admin), `--jurisdiction`; either `--template` or `--table-class` (`TOKEN_LIFECYCLE`/`VERIFICATION`/`ENROLLMENT`/`AUTH_AUDIT`) with `--days` and `--justification` |

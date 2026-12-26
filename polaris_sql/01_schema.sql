@@ -106,10 +106,12 @@ DROP TABLE IF EXISTS AuthAuditLog           CASCADE;
 DROP TABLE IF EXISTS AgencyEvent            CASCADE;
 DROP TABLE IF EXISTS AppUserEvent           CASCADE;
 DROP TABLE IF EXISTS RelyingPartyEvent      CASCADE;
+DROP TABLE IF EXISTS RelyingPartySubjectKey CASCADE;
 DROP TABLE IF EXISTS RelyingParty           CASCADE;
 DROP TABLE IF EXISTS ExchangeReceiptLog     CASCADE;
 DROP TABLE IF EXISTS CredentialCopy         CASCADE;
 DROP TABLE IF EXISTS HolderKeyEvent CASCADE;
+DROP TABLE IF EXISTS HolderRegistrationCode CASCADE;
 DROP TABLE IF EXISTS TimestampLog           CASCADE;
 DROP TABLE IF EXISTS ChainAnchor            CASCADE;
 DROP TABLE IF EXISTS BackupEvent            CASCADE;
@@ -300,10 +302,16 @@ CREATE TABLE RelyingParty (
         CONSTRAINT chk_rp_rate_limit CHECK (rate_limit_per_min > 0),
     -- P8.4b (v9.336): the relying party's REGISTERED policy for the auth broker. A holder's
     -- authorize request may add a requirement, never remove one: the stored policy binds.
+    -- require_holder_key asks each login for a proof signed by the holder's own registered key
+    -- (polaris-login-proof/1). require_zk is the previous release's name for the step-up, kept
+    -- equal to it by trg_relying_party_step_up_mirror while that release's processes may still
+    -- run beside this one, and read by nothing here. A statement that clears it clears the
+    -- step-up, one that names both columns too: it goes by a migration, not by an UPDATE.
     require_zk          BOOLEAN      NOT NULL DEFAULT FALSE,
     required_enrollment VARCHAR(20)
         CONSTRAINT chk_rp_required_enrollment CHECK (required_enrollment IS NULL OR required_enrollment IN ('PENDING_ENROLLMENT', 'ENROLLED', 'EXEMPT')),
-    required_context_id INTEGER      REFERENCES VerificationContext(context_id)
+    required_context_id INTEGER      REFERENCES VerificationContext(context_id),
+    require_holder_key  BOOLEAN      NOT NULL DEFAULT FALSE
 );
 
 COMMENT ON TABLE RelyingParty IS
@@ -313,6 +321,37 @@ COMMENT ON TABLE RelyingParty IS
   'secret). No who-verified-whom log is kept; bounding is rate limit + metrics.';
 
 CREATE INDEX idx_relyingparty_client_id ON RelyingParty(client_id);
+
+-- The key a relying party's login subjects are made with (docs/design/auth-broker.md): `sub` is an
+-- HMAC under it, so the value one relying party knows a holder by is one no other can compute. The
+-- row is written with the relying party's own (trg_relying_party_subject_key), so a backup holds
+-- both or neither and no way of registering a party can leave it out. uc_renew_login_subject adds
+-- the next version and says until when the one before it is answered too (ends_at). An empty key is
+-- the unkeyed subject of a party registered before the keys: its subjects stay as they are until
+-- its owner renews them. The application role holds no right here.
+CREATE TABLE RelyingPartySubjectKey (
+    rp_id       INTEGER    NOT NULL REFERENCES RelyingParty(rp_id),
+    version     INTEGER    NOT NULL
+        CONSTRAINT chk_rp_subject_key_version CHECK (version >= 1),
+    -- 366 random bits from the server's own strong source, folded into the 32 bytes of the key.
+    key         BYTEA      DEFAULT sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())
+                                          || uuid_send(gen_random_uuid()))
+        CONSTRAINT chk_rp_subject_key_length CHECK (octet_length(key) = 32),
+    ends_at     TIMESTAMP,
+    PRIMARY KEY (rp_id, version),
+    CONSTRAINT chk_rp_subject_key_present CHECK (key IS NOT NULL OR version = 1)
+);
+
+-- One current key per relying party.
+CREATE UNIQUE INDEX uq_rp_subject_key_current ON RelyingPartySubjectKey (rp_id) WHERE ends_at IS NULL;
+
+-- The planner keeps no sample of the keys: ANALYZE passes this column over.
+ALTER TABLE RelyingPartySubjectKey ALTER COLUMN key SET STATISTICS 0;
+
+COMMENT ON TABLE RelyingPartySubjectKey IS
+  'The key each relying party''s login subjects are made with, by version; ends_at is empty on the '
+  'current one. An empty key (version 1 only) stands for the unkeyed subject. The owner''s table: '
+  'the application asks uc_login_subjects for the finished values.';
 
 -- v9.440: every decision about an AUTHORITY, recorded. Creating one wrote nothing:
 -- verified by running the insert /agencies/new makes, with every audit table unchanged
@@ -415,7 +454,7 @@ CREATE INDEX idx_appuserevent_widened ON AppUserEvent (recorded_at)
     WHERE widened IS NOT FALSE;
 
 -- v9.425: every decision about an outside relying party, recorded. Registering one,
--- turning its zero-knowledge step-up off, disabling it: all three used to write
+-- turning its step-up off, disabling it: all three used to write
 -- nothing anywhere, verified by running them. RelyingParty cannot become append-only
 -- the way AgencyQuota did in v9.424 -- the row is live and the app writes last_used_at
 -- on every call -- so this is the AuthorityKeyEvent shape: an append-only event table
@@ -439,7 +478,7 @@ CREATE TABLE RelyingPartyEvent (
     old_value       TEXT,
     new_value       TEXT,
     -- TRUE when the change REDUCED what the relying party must satisfy before it
-    -- learns something about a person: the zero-knowledge step-up turned off, a
+    -- learns something about a person: the step-up turned off, a
     -- required enrollment status dropped, the context restriction lifted, the
     -- credential enabled, the rate limit raised. This is the column an assessor
     -- filters on, and the reason the table is worth more than a diff log.
@@ -470,7 +509,7 @@ COMMENT ON TABLE RelyingPartyEvent IS
   'the trg_relying_party_audited trigger from the row diff, not by the caller, so a '
   'change made in psql is recorded on the same terms as one made through the CLI. '
   '`weakened` marks a change that reduced what the party must satisfy before it '
-  'learns something about a person -- the zero-knowledge step-up turned off is the '
+  'learns something about a person -- the step-up turned off is the '
   'case this table exists for.';
 
 CREATE INDEX idx_rp_event_rp ON RelyingPartyEvent (rp_id, recorded_at DESC);
@@ -1431,12 +1470,66 @@ DROP TABLE IF EXISTS AgencyTrustAttestation CASCADE;
 -- public key is bound to which credential, from which instant.
 --
 -- It holds a public key and an instant. No private key, no biometric, no person: the key
--- lives on the holder's device and this table never sees it. The binding is proved by
--- POSSESSION of the credential, exactly like a status assertion, so an operator cannot bind
--- a key to someone else's credential without holding that credential.
+-- lives on the holder's device and this table never sees it. A first binding is proved by a
+-- one-time registration code handed over in person (HolderRegistrationCode, below), which a
+-- relying party that was shown the whole credential does not have. A key bound without a code
+-- carries no code_id: it keeps working where a holder proof is asked, and it does not step a
+-- login up.
 --
 -- Append-only: a binding, a rotation and a revocation are all events, and the current key is
 -- derived. A key that could be un-bound would let an operator replace the holder.
+
+-- The one-time codes that bind a first holder key (docs/design/holder-side-keys.md). A code is
+-- made at the counter, shown there once and never stored: a row holds the key derived from it,
+-- which the database needs to check the device's HMAC, and that key is erased in the statement
+-- that uses or replaces the code. A code that runs out registers nothing from then on, and its
+-- key is erased when a new code replaces it. The application role reads the dates and nothing
+-- else, and writes nothing here. Not an audit of record: a row changes at most once, which
+-- trg_registration_code_ends_once holds.
+CREATE TABLE HolderRegistrationCode (
+    code_id      BIGSERIAL     PRIMARY KEY,
+    token_id     INTEGER       NOT NULL REFERENCES IdentityToken(token_id),
+    mac_key      BYTEA
+        CONSTRAINT chk_registration_code_key_length CHECK (octet_length(mac_key) = 32),
+    created_at   TIMESTAMP     NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
+    created_by   VARCHAR(100)  NOT NULL DEFAULT session_user,
+    expires_at   TIMESTAMP     NOT NULL,
+    spent_at     TIMESTAMP,
+    replaced_at  TIMESTAMP,
+    CONSTRAINT chk_registration_code_life
+        CHECK (expires_at > created_at AND expires_at <= created_at + INTERVAL '90 days'),
+    CONSTRAINT chk_registration_code_one_end CHECK (spent_at IS NULL OR replaced_at IS NULL),
+    CONSTRAINT chk_registration_code_key_erased
+        CHECK ((mac_key IS NULL) = (spent_at IS NOT NULL OR replaced_at IS NOT NULL))
+);
+
+-- The planner keeps no sample of the keys: ANALYZE passes this column over.
+ALTER TABLE HolderRegistrationCode ALTER COLUMN mac_key SET STATISTICS 0;
+
+COMMENT ON TABLE HolderRegistrationCode IS
+  'One-time codes that bind a first holder key, handed over in person. The code is never '
+  'stored: mac_key is derived from it and is erased when the code is used or replaced. '
+  'Written only by uc_create_registration_code and uc_register_holder.';
+
+-- One live code per credential: a new one replaces the one before it.
+CREATE UNIQUE INDEX uq_one_live_registration_code ON HolderRegistrationCode (token_id)
+    WHERE spent_at IS NULL AND replaced_at IS NULL;
+-- Every code of a credential, ended ones included: the key to IdentityToken reads through it.
+CREATE INDEX idx_registration_code_token ON HolderRegistrationCode (token_id);
+
+-- What anyone but the owner may know of a code: that it was issued, and how it ended.
+CREATE OR REPLACE VIEW HolderRegistrationCodeStatus WITH (security_invoker = true) AS
+SELECT code_id, token_id, created_at, expires_at, spent_at, replaced_at,
+       CASE WHEN spent_at IS NOT NULL THEN 'used'
+            WHEN replaced_at IS NOT NULL THEN 'replaced'
+            WHEN expires_at <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') THEN 'expired'
+            ELSE 'issued' END AS status
+  FROM HolderRegistrationCode;
+
+COMMENT ON VIEW HolderRegistrationCodeStatus IS
+  'Each registration code as issued, used, replaced or expired, with its dates and without the '
+  'key derived from it.';
+
 CREATE TABLE HolderKeyEvent (
     event_id        BIGSERIAL    PRIMARY KEY,
     token_id        INTEGER      NOT NULL REFERENCES IdentityToken(token_id),
@@ -1448,15 +1541,19 @@ CREATE TABLE HolderKeyEvent (
         CONSTRAINT chk_holder_key_event CHECK (event IN ('bound', 'rotated', 'revoked')),
     effective_at    TIMESTAMP    NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
     recorded_at     TIMESTAMP    NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
-    note            VARCHAR(200)
+    note            VARCHAR(200),
+    code_id         BIGINT       REFERENCES HolderRegistrationCode(code_id)
+        CONSTRAINT uq_holder_key_event_code UNIQUE,
+    CONSTRAINT chk_holder_key_code_on_bound CHECK (code_id IS NULL OR event = 'bound')
 );
 
 COMMENT ON TABLE HolderKeyEvent IS
   'P9.1 append-only register of holder key events (bound / rotated / revoked, effective from '
   'an instant). The holder''s PUBLIC key only; the private key never leaves their device. '
-  'The first binding is proved by possession of the credential; a rotation or revocation by '
-  'the live key''s signature. Written only through uc_record_holder_key_event, which keeps '
-  'events in order. Append-only by trigger and by privilege.';
+  'A binding is proved by a one-time registration code (code_id; empty on a key bound without '
+  'one), a rotation or revocation by the live key''s signature. Written only through '
+  'uc_register_holder and uc_record_holder_key_event, which keep events in order. Append-only '
+  'by trigger and by privilege.';
 
 -- 2026-09-28 (lab/strategy/005, docs/design/oid4vci-issuer.md): the WALLET COPY RECORD. A
 -- wallet copy is an SD-JWT VC of a credential, issued over OpenID4VCI into a wallet Polaris

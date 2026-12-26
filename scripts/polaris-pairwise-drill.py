@@ -12,9 +12,10 @@ identifier.
 
 This drill proves what changed and, just as carefully, what did not.
 
-  WHAT CHANGED   The subject and the presentation handle are now derived under the relying
-                 party's own scope. Stable where an account needs it (the same person
-                 returning to the same verifier), unrecognisable across verifiers.
+  WHAT CHANGED   The subject is made under a key of that one relying party, and the
+                 presentation handle under the verifier's own scope. Stable where an account
+                 needs it (the same person returning to the same verifier), unrecognizable
+                 across verifiers.
 
   WHAT DID NOT   A plain presentation still SHOWS a verifier the token value, the issuer's
                  signature and the holder's public key, each stable everywhere. Two
@@ -33,6 +34,7 @@ Run: python3 scripts/polaris-pairwise-drill.py
 Exit 0 iff every case holds.
 """
 import hashlib
+import hmac
 import importlib.util
 import os
 import sys
@@ -77,9 +79,11 @@ def main():
     # The app's subject derivation, reproduced here from its specification rather than by
     # importing app.py, which needs a database. check_pairwise_presentation pins that the
     # app really uses this construction.
-    def subject(token_value, client_id):
-        return hashlib.sha3_256(("polaris-pairwise/1|%s|%s" % (token_value, client_id))
-                                .encode("utf-8")).hexdigest()
+    keys = {CLINIC: os.urandom(32), LIBRARY: os.urandom(32)}     # the issuer's, one per relying party
+
+    def subject(token_value, client_id, key=None):
+        return hmac.new(key or keys[client_id], ("polaris-login-subject/2|%s|%s" % (token_value, client_id))
+                        .encode("utf-8"), hashlib.sha256).hexdigest()
 
     print("two relying parties: %s and %s" % (CLINIC, LIBRARY))
     print()
@@ -96,6 +100,15 @@ def main():
     #    token value alone; assert the new one is not that value.
     ok &= _row("the subject is no longer the global SHA3-256(token_value)",
                subject(TOKEN_A, CLINIC) == hashlib.sha3_256(TOKEN_A.encode()).hexdigest(), False)
+
+    # 3b. The clinic was shown the whole credential and knows its own subject. Without the library's
+    #     key, none of what it can compute is the library's subject.
+    statement = ("polaris-login-subject/2|%s|%s" % (TOKEN_A, LIBRARY)).encode("utf-8")
+    guesses = {hashlib.sha3_256(("polaris-pairwise/1|%s|%s" % (TOKEN_A, LIBRARY)).encode("utf-8")).hexdigest(),
+               hashlib.sha256(statement).hexdigest(), hashlib.sha3_256(statement).hexdigest(),
+               subject(TOKEN_A, LIBRARY, key=bytes.fromhex(subject(TOKEN_A, CLINIC)))}
+    ok &= _row("a relying party shown the credential cannot compute the other's subject",
+               subject(TOKEN_A, LIBRARY) in guesses, False)
 
     # 4. Two people at one verifier stay distinct, or the verifier could not tell them apart.
     ok &= _row("two different people at one verifier get different subjects",
@@ -175,9 +188,9 @@ def main():
                   "have printed its summary regardless.", file=sys.stderr)
             return 1
         print("OK: a presentation carries no value a relying party should key its records by that is "
-              "stable across verifiers. The login subject and the presentation handle are both "
-              "derived under the relying party's own scope: stable where an account needs it, "
-              "unrecognisable at the next verifier. The bound is asserted, not glossed: a plain "
+              "stable across verifiers. The login subject is made under a key of the one relying party "
+              "and the presentation handle under the verifier's own scope: stable where an account needs "
+              "it, unrecognizable at the next verifier. The bound is asserted, not glossed: a plain "
               "presentation still shows the token value and the issuer signature, so the verdict "
               "calls that correlation EXPOSED, and only the zero-knowledge form, whose handle is "
               "P9.3's scoped nullifier, is called BOUNDED.")

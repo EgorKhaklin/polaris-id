@@ -4,8 +4,11 @@
 that number does. **Job:** state the trade-off the cadence controls, give the measured cost
 of closing one, and record what an epoch stores and deliberately does not.
 
-An epoch is a committed snapshot of an authority's valid credentials: a Merkle root over one
-leaf per member, published and signed. A holder proves membership against it. The cadence is
+An epoch is a committed snapshot, for one context, of the valid credentials of every authority on
+the instance: a Merkle root over one leaf per member, published and signed. An administrator
+account that is not bound to one authority closes it; a bound one reads its own authority's
+credentials alone ([per-authority-isolation.md](per-authority-isolation.md)) and is refused.
+A holder proves membership against it. The cadence is
 how often that snapshot is retaken, and it is the single number that sets three unrelated
 properties at once, which is why it deserves a document rather than a default.
 

@@ -4,7 +4,7 @@ Polaris ID is an open-core identity system: an authority signs an ID, a person h
 can check the signature offline. This page is the bound on every claim in this repository, for the operator or assessor deciding whether
 Polaris could hold real people's data. Status, the facts to plan around, the operator's decisions.
 
-**Status (v1.1.0):** Polaris runs end to end, every code change is tested, and today it runs on
+**Status (v1.1.1):** Polaris runs end to end, every code change is tested, and today it runs on
 test data. Still to come before real people's data: an outside security review, a data protection
 assessment and the authority's own decisions below. The first use with real people is a pilot, with
 people who agreed to it.

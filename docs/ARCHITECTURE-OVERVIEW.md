@@ -10,7 +10,7 @@ running; this document explains why each piece looks the way it does.
 ## §I. What Polaris is
 
 Polaris ID is an open-core identity system: an authority signs an ID, a person
-holds it, and anyone can check the signature offline. Version 1.1.0 is out. It
+holds it, and anyone can check the signature offline. Version 1.1.1 is out. It
 runs end to end, every code change is tested, and today it runs on test data.
 
 - **One active ID on a person's record** is enforced by a partial unique index,
@@ -66,7 +66,7 @@ invariant-check layer that gates CI.
 
 ### Layer 1: Data substrate (`polaris_sql/`)
 
-PostgreSQL 16. 60 tables, stored procedures, triggers, append-only
+PostgreSQL 16. 62 tables, stored procedures, triggers, append-only
 audit-of-record tables, and schema-level guards. The migration
 framework records SHA-256 hashes in an append-only registry.
 

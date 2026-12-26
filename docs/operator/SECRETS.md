@@ -33,6 +33,7 @@ mounts each file through `${POLARIS_SECRETS_DIR:-./secrets}/<name>`.
 | `polaris_db_password` | random hex (24 bytes at generation, 32 at rotation) | 0644 | the app and pgbouncer as the `polaris_app` role; `docker-init.sh` syncs the role to it | `polaris-rotate-secret.sh` |
 | `polaris_db_root_password` | random hex | 0600 | the postgres entrypoint as root, before it drops privileges | `polaris-rotate-secret.sh` |
 | `polaris_replicator_password` | random hex | 0644 | `docker-init.sh` as the postgres user; creates the `polaris_replicator` role for a standby ([FAILOVER.md](FAILOVER.md)) | by hand; not covered by the rotation script |
+| `polaris_registrar_password` | random hex (24 bytes at generation, 32 at rotation) | 0644 | `docker-init.sh` as the postgres user; gives the login `polaris_registrar`, which makes registration codes at the counter ([section 4.1](#41-the-login-that-makes-registration-codes)), its password. Never mounted into the app | `polaris-rotate-secret.sh` |
 | `polaris_redis_password` | 32 random bytes as 64 hex chars | 0644 | the app, via `POLARIS_REDIS_PASSWORD_FILE`, as the Redis user `polaris` (production refuses a Redis URL without it, or with a password in the URL) | `polaris-rotate-secret.sh` |
 | `redis_users.acl` | the Redis users: `default` off, `health` limited to PING, `polaris` limited to the rate limiter's commands on its own keys; only the SHA-256 of `polaris_redis_password` | 0644 | Redis, via `--aclfile` | rewritten from the password by the generator and the rotation script |
 | `polaris_signing_key` | the private ML-DSA-65 keypair JSON; its public key is the anchor | 0644 | the app, via `POLARIS_PQC_SIGNING_KEY_FILE` | `polaris-rotate-secret.sh`, inside the procedure in [KEY-CEREMONY.md](KEY-CEREMONY.md#replacing-a-key-that-lies-in-a-file) |
@@ -43,7 +44,7 @@ mounts each file through `${POLARIS_SECRETS_DIR:-./secrets}/<name>`.
 
 Each container mounts only the files whose "Read by" cell names it, and the Helm chart projects into
 each pod only the keys that pod reads, at 0440 under the pod's group: the app never sees the
-superuser's or the replicator's password, a server's TLS key or the backup repository's credentials.
+superuser's, the replicator's or the registrar's password, a server's TLS key or the backup repository's credentials.
 Compose cannot set the owner or mode of a file secret (it bind-mounts the file), so on a Compose host
 the files keep the modes above and the 0700 directory is the boundary; each container runs its service
 as one user. `check_secrets_reach_only_their_readers` holds the readers, and the Helm drill and the
@@ -131,12 +132,13 @@ there.
 ## 4. Rotation
 
 [`scripts/polaris-rotate-secret.sh`](../../scripts/polaris-rotate-secret.sh)
-rotates one secret at a time and accepts exactly five names, these four and `polaris_signing_key`:
+rotates one secret at a time and accepts exactly six names, these five and `polaris_signing_key`:
 
 ```bash
 ./scripts/polaris-rotate-secret.sh polaris_secret_key
 ./scripts/polaris-rotate-secret.sh polaris_db_password
 ./scripts/polaris-rotate-secret.sh polaris_db_root_password
+./scripts/polaris-rotate-secret.sh polaris_registrar_password
 ./scripts/polaris-rotate-secret.sh polaris_redis_password
 ```
 
@@ -150,10 +152,15 @@ Common steps, in order:
 2. Generates 32 random bytes as 64 hex chars.
 3. Asks whether the stack is running, before anything changes, and asks up to five times: a
    single empty answer from `docker compose ps` is not taken as a stopped stack. For
-   `polaris_db_password` and `polaris_db_root_password` a stopped stack is a refusal: the
-   password lives in the database as well as in the file, the two must change together, and
-   the script exits non-zero having changed nothing. For those two it then runs the `ALTER
-   USER`; if that fails, it stops there, and the old password still works everywhere.
+   `polaris_db_password`, `polaris_db_root_password` and `polaris_registrar_password` a
+   stopped stack is a refusal: the password lives in the database as well as in the file, the
+   two must change together, and the script exits non-zero having changed nothing. For those
+   three it needs `python3` on the host, and says so first if there is none. It then runs the
+   `ALTER USER`, which holds the password's SCRAM-SHA-256 verifier and reaches psql on standard
+   input, and goes on only when the server answers `ALTER ROLE`. Without that answer it stops
+   with an error, and the file keeps the old password. If the old one no longer signs in (the
+   change was made and the answer was lost), set the role back to the file's value with psql's
+   `\password`, then retry.
 4. Writes the replacement atomically, preserving the existing file's mode
    (`check_rotate_secret_preserves_mode` in
    [`polaris_checks/checks.py`](../../polaris_checks/checks.py) pins this).
@@ -181,6 +188,8 @@ Per-secret step 6:
   pins the order. If you rotate by hand, do the same.
 - `polaris_db_root_password`: (the `ALTER USER postgres` ran at step 3) recreates the
   postgres container.
+- `polaris_registrar_password`: (the `ALTER USER polaris_registrar` ran at step 3, and gives the
+  role its right to log in) recreates nothing: no service presents this password.
 - `polaris_redis_password`: before the file is rewritten, `redis_users.acl` is rewritten to
   accept the old and the new password and Redis is recreated; then the app container(s) move
   to the new password; then the ACL keeps only the new one and Redis is recreated again. No
@@ -194,12 +203,14 @@ way round, and a stack the script mistook for stopped (one empty `compose ps`, C
 restart failed every connection with `SASL authentication failed`. If the file write fails
 after the `ALTER USER` has succeeded (a full disk, a read-only mount), the database holds the
 new value and the file the old one. The script never prints a secret, so recover with the
-archived one: `ALTER USER` the role back to the value in `.archive/<name>.<timestamp>`, then
-retry.
+archived one: set the role back to the value in `.archive/<name>.<timestamp>` with psql's
+`\password`, which sends its verifier, then retry.
 
 Secrets the script does not cover: the replicator password and the
 pgBackRest S3 credentials are rotated by hand (change the credential at its
-source, rewrite the file, recreate the postgres container). Caddy renews its
+source, rewrite the file, recreate the postgres container). The replicator's
+is changed with psql's `\password polaris_replicator`, which asks for the new
+password and sends its verifier. Caddy renews its
 certificates itself; check the served certificate's expiry and Caddy's ACME
 log with:
 
@@ -214,6 +225,42 @@ docker compose -f polaris_web/docker-compose.prod.yml logs caddy \
 `exec caddy`) checks the config syntax only; it says nothing about renewal.
 If renewal fails, confirm outbound 80/443 and that the DNS record still
 points at this host.
+
+### 4.1 The login that makes registration codes
+
+A holder registers their key with a one-time code an operator makes at the counter
+([holder-side-keys.md](../design/holder-side-keys.md)). The database login that makes it,
+`polaris_registrar`, is granted that one function and can read none of Polaris's tables. Its
+password reaches the postgres container and no other.
+
+Keep statement logging off for this login. The key derived from a code is as good as the code
+until the code is used, and it travels in a statement. The release sets `log_statement`,
+`log_min_duration_statement`, `log_min_duration_sample`, `log_transaction_sample_rate`,
+`log_min_error_statement`, `track_activities` and the three `debug_print_` settings on the role. Both
+tools that make a code turn plan printing off on their own connection, read the logging settings
+there, and make no code while one of them would log it. An extension that logs statements by itself,
+such as `pgaudit`, `auto_explain` or `pg_stat_statements`, has to leave this login out too. On a
+managed server only its administrator can change the logging settings.
+
+**After an upgrade.** The migration creates the role without the right to log in. Where the role that
+migrates has no CREATEROLE, a superuser makes it first: `CREATE ROLE polaris_registrar NOLOGIN NOINHERIT;`. Generate the new file, deploy, and give the role its password. The third command is run once, after the upgrade's deploy, and the counter can make no code before it:
+
+```bash
+./scripts/polaris-generate-secrets.sh            # writes only the files that are missing
+./scripts/polaris-deploy.sh prod --no-pull
+./scripts/polaris-rotate-secret.sh polaris_registrar_password
+```
+
+On Kubernetes, or with a database outside the stack, set it as the schema owner; psql asks for the
+password and sends only its verifier:
+
+```bash
+psql -c 'ALTER ROLE polaris_registrar LOGIN' -c '\password polaris_registrar'
+```
+
+Then hand out codes in person ([OPERATIONS.md](OPERATIONS.md)). Until a holder has registered a key
+with one, their ordinary showings work as before, a new key is refused, and so is a login at a
+relying party that requires the step-up.
 
 ---
 
@@ -381,8 +428,9 @@ the only response.
   `docker compose -f polaris_web/docker-compose.prod.yml logs caddy`.
 - The app emits structured log lines through `observability.structured_log`;
   request bodies and secrets are not fields of those events.
-- Postgres: if statement logging is on, keep `log_statement = 'mod'` rather
-  than `'all'`; parameterized queries keep values out of the statement text.
+- Postgres: leave statement logging as the release has it, off
+  (`log_statement = 'none'`). A logged statement holds the values it was sent
+  with, people's data included.
 
 If a log line does contain a secret: stop the service, rotate the secret,
 purge every log destination (file, syslog, aggregator), then close the gap
@@ -454,7 +502,7 @@ For secrets specifically:
 | Backup tarball intercepted | `POLARIS_BACKUP_KEY_FILE` so the tarball is encrypted before it leaves the host; rotate any secret an older plaintext backup could hold |
 | Compromised CI/CD pipeline | Platform secret store; audit access; rotate on suspicion |
 | Insider with prior secret access | Rotate on departure; record the rotation in the operator change log |
-| Postgres statement log leaks a password | `log_statement = 'mod'`, never `'all'`; review log redaction quarterly |
+| Postgres statement log leaks a password | Statement logging stays off ([section 6.2](#62-logs)), and a rotation sends the password's verifier ([section 4](#4-rotation)); review log redaction quarterly |
 | Dev secrets promoted to production | Separate directories and generators; `check_prod_app_password_synced` pins that the prod role is altered to the file-mounted secret. Nothing refuses a dev-valued file (`docker-init.sh` skips the `ALTER` when the file holds `polaris_dev_password`), so never copy dev secrets into the prod directory |
 | Caddy compromise leaks the TLS private key | Caddy re-issues; rotate the secrets that crossed TLS-terminated traffic |
 | A compromised application reads the secrets of the services beside it | Each container and pod mounts only its own secrets ([section 1](#1-the-secrets-matrix)); the app's are the session keys, its database and Redis passwords and the signing key |

@@ -788,13 +788,19 @@ def main():
         iv = V.verify_id_token(idt, audience=rp_cid, nonce=login_nonce, trusted_anchors=[pub_b])
         checks.append(("the ID token verifies OFFLINE: B-signed, for this relying party, with its nonce, fresh, trusted",
                        bool(iv.get("token_authentic") and iv.get("audience_matches") and iv.get("nonce_matches") and iv.get("fresh") and iv.get("issuer_trusted")), True))
-        # P9.4 (v9.353): the subject is derived PER RELYING PARTY, so two relying parties
-        # cannot join their user tables on it. Before this it was sha3_256(token_value), the
-        # same value everywhere, and two of them matched people exactly and forever.
+        # P9.4: the subject is made under a key of THIS relying party, so two relying parties cannot
+        # join their user tables on it, and one that was shown the credential cannot compute it.
         import hashlib as _h
-        pairwise = _h.sha3_256(("polaris-pairwise/1|%s|%s" % (b_tok_value, rp_cid)).encode("utf-8")).hexdigest()
-        checks.append(("the subject is scoped to THIS relying party and the token value appears nowhere",
-                       (idt.get("sub") == pairwise, b_tok_value not in json.dumps(idt)), (True, True)))
+        import hmac as _hmac
+        with _conn(B_DB) as cb, cb.cursor() as cur:
+            cur.execute("SELECT k.key FROM RelyingPartySubjectKey k JOIN RelyingParty r USING (rp_id) WHERE r.client_id = %s",
+                        (rp_cid,))
+            rp_key = bytes(cur.fetchone()[0])
+        own = _hmac.new(rp_key, ("polaris-login-subject/2|%s|%s" % (b_tok_value, rp_cid)).encode("utf-8"), _h.sha256).hexdigest()
+        unkeyed = _h.sha3_256(("polaris-pairwise/1|%s|%s" % (b_tok_value, rp_cid)).encode("utf-8")).hexdigest()
+        checks.append(("the subject is made under THIS relying party's key and the token value appears nowhere",
+                       (idt.get("sub") == own, b_tok_value not in json.dumps(idt)), (True, True)))
+        checks.append(("the subject is not the one anyone shown the credential can compute", idt.get("sub") == unkeyed, False))
         checks.append(("the old GLOBAL subject (the bare credential hash) is not handed out",
                        idt.get("sub") == V.revocation_leaf(b_tok_value), False))
         st24, rep = _http_post_form(base_b + "/api/v1/auth/token",
@@ -810,8 +816,11 @@ def main():
         checks.append(("a relying party holding only the verify scope cannot use the broker (401)", st27, 401))
         st28, _ = authorize(sig="00" * 64)
         checks.append(("a wrong presentation is uniformly 'not verifiable' (400)", st28, 400))
-        st29, _ = authorize(extra={"require_zk": True})
-        checks.append(("a step-up the holder cannot meet is refused (403 insufficient_assurance)", st29, 403))
+        st29, unmet = authorize(extra={"require_holder_key": True})
+        checks.append(("a step-up the holder cannot meet is refused (403 insufficient_assurance)",
+                       (st29, unmet.get("error")), (403, "insufficient_assurance")))
+        st30, _ = authorize(extra={"require_zk": True})
+        checks.append(("a request that names require_zk is refused, never ignored (400)", st30, 400))
         with _conn(B_DB) as cb, cb.cursor() as cur:
             cur.execute("SELECT count(*) FROM AuthCodeConsumed")
             n_codes = cur.fetchone()[0]

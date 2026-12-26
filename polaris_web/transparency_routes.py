@@ -12,9 +12,8 @@ published, both are recomputable by an outside party, and neither carries any pe
 independent Python witness recomputes the epoch root, and a proof of inclusion is checked against
 the published root rather than against anything this application says.
 
-_zk_verify_and_consume stayed in app.py: /api/zk/verify uses it and so does the relying-party
-API, and a helper with callers on both sides does not belong inside one of them. The single-use
-nonce it consumes is what makes an online zero-knowledge verification non-replayable.
+_zk_verify_and_consume stands in app.py, and /api/zk/verify, here, is its one caller. The
+single-use nonce it consumes is what makes an online zero-knowledge verification non-replayable.
 """
 import psycopg2
 from psycopg2.extras import Json
@@ -46,6 +45,10 @@ def api_anchor_batch_close():
     given signature algorithm. The Merkle root + per-leaf proofs are
     pre-computed by anchoring.py, then handed to close_anchor_batch
     (which holds a per-algorithm advisory lock for the transaction).
+    A batch holds every pending anchor of its algorithm. An account bound
+    to one authority reads that authority's alone, so it closes a batch
+    where those are all of them; otherwise it is answered 400, or 404
+    where it reads none, and nothing is written.
 
     Request: JSON { "algorithm_id": <int> }
     Response: { "batch_id": <int>, "merkle_root": <hex>, "batch_size": <int> }
@@ -175,6 +178,8 @@ def api_zk_epoch_close():
     Merkle root via the Rust prover, and CALL uc11_close_epoch which
     writes TokenStateEpoch + TokenStateEpochLeaf rows under a
     per-procedure advisory lock.
+    An epoch is closed over the credentials of every authority, so an
+    account bound to one is answered 403.
 
     Request: JSON { "context_id": <int>, "valid_until": "YYYY-MM-DD HH:MM:SS" }
     Response: { "epoch_id": <int>, "merkle_root": <hex>, "committed_count": <int> }
@@ -196,16 +201,31 @@ def api_zk_epoch_close():
     # membership for the epoch's whole life. A credential that expires before the epoch does
     # is left out too: a membership proof says "valid" until valid_until, and failing closed
     # for the last days of a credential beats vouching for it after it has ended.
-    rows = query("""
-        SELECT t.token_id, t.token_value
-          FROM IdentityToken t
-          JOIN TokenPermission p ON p.token_id = t.token_id
-         WHERE t.status = 'ACTIVE'
-           AND (t.expiration_date IS NULL OR t.expiration_date >= (%s)::timestamp::date)
-           AND p.context_id = %s
-           AND NOT EXISTS (SELECT 1 FROM RevocationList r WHERE r.token_id = t.token_id)
-         ORDER BY t.token_id
-    """, (valid_until, context_id))
+    #
+    # A membership proof names its epoch and must not name the credential's issuer, so the members
+    # are those of every authority. The row policy on IdentityToken shows a connection that carries
+    # an operator's scope that authority's credentials alone, so the statement that reads the
+    # members also says the scope it ran under, and under any scope no epoch is closed.
+    try:
+        read = query("""
+            SELECT NULLIF(current_setting('polaris.operator_agency_id', true), '') AS scope,
+                   (SELECT json_agg(json_build_object('token_id', t.token_id, 'token_value', t.token_value)
+                                    ORDER BY t.token_id)
+                      FROM IdentityToken t
+                      JOIN TokenPermission p ON p.token_id = t.token_id
+                     WHERE t.status = 'ACTIVE'
+                       AND (t.expiration_date IS NULL OR t.expiration_date >= (%s)::timestamp::date)
+                       AND p.context_id = %s
+                       AND NOT EXISTS (SELECT 1 FROM RevocationList r WHERE r.token_id = t.token_id)
+                   ) AS members
+        """, (valid_until, context_id), fetch='one')
+        scoped = read['scope'] is not None
+    except (psycopg2.errors.InvalidTextRepresentation, psycopg2.errors.NumericValueOutOfRange):
+        scoped = True       # the policy casts the scope to a number, and this one is none
+    if scoped:
+        return jsonify(error="an epoch is closed over the credentials of every authority; an administrator "
+                             "account that is not bound to one authority closes it"), 403
+    rows = read['members']
     if not rows:
         return jsonify(error="no eligible tokens for the given context"), 404
 

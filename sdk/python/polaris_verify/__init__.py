@@ -808,7 +808,7 @@ def verify_id_token(tok: dict, audience=None, nonce=None, now=None,
     signature, and whether that agency is one you trust (`issuer_trusted`, answered only
     against the agency keys you pass as `anchors`; None without them), that it was issued to
     THIS audience, that it carries the login's nonce, and freshness (iat <= now < exp). The
-    subject is a credential hash, never a person."""
+    subject is an opaque value, never a person."""
     tok = tok if isinstance(tok, dict) else {}
     if tok.get("format") != "polaris-id-token/1":
         return IdTokenVerdict(False, None, None, None, tok.get("sub"), tok.get("acr"), "not a polaris-id-token/1")

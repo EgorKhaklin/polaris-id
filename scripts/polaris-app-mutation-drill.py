@@ -137,7 +137,7 @@ SUITE_FILES = ("test_app.py",)
 DEFAULT_STATUSES = (401, 403, 409, 413, 429)
 
 #: The refusal mutated as the negative control: (route, a substring of its condition). It
-#: must turn the suite red. This one is the zero-knowledge step-up on the authorization
+#: must turn the suite red. This one is the login step-up on the authorization
 #: endpoint, refused with `insufficient_assurance`, and
 #: `AuthBrokerTests.test_registered_policy_binds_the_holder_request` asserts that exact
 #: status and error. Its route names two test classes rather than thirty, which matters for a
@@ -148,7 +148,7 @@ DEFAULT_STATUSES = (401, 403, 409, 413, 429)
 #: be `if signed_by is None: return 401` -- a defence-in-depth assertion behind
 #: `login_required` that cannot fire in a test, so the negative control correctly reported
 #: the harness as broken when the harness was fine and the control was badly chosen.
-CONTROL = ("/api/v1/auth/authorize", "not ok")
+CONTROL = ("/api/v1/auth/authorize", "_login_proof_holds")
 
 #: Fewer refusals than this across polaris_web means the parser and the application have drifted.
 MIN_REFUSALS = 20

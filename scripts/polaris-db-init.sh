@@ -19,7 +19,8 @@
 #       GRANT SET ON PARAMETER polaris.min_epoch_anonymity_set, polaris.default_max_revoke_percent,
 #             polaris.default_window_days TO <owner>;
 #   - CREATEROLE, to create the application role polaris_app; or polaris_app exists and the owner
-#     holds ADMIN on it, so it may set its password;
+#     holds ADMIN on it, so it may set its password. It creates polaris_console_reader and
+#     polaris_registrar too, where the server does not have them;
 #   - an empty database: an initialised one is upgraded with scripts/polaris-migrate.sh --up;
 #   - a schema public in which no other role may create, no transaction still open that began before this was
 #     asked (60 seconds are given it to end), and nothing in the schema that another role made: the steps every
@@ -90,7 +91,7 @@ if (( version < 160000 )); then
     exit 3
 fi
 # One row of facts about the owner and the database; nothing is written until every one holds.
-IFS='|' read -r super owns createrole app_exists app_admin tables can_set reader_exists reader_ok others_create < <(q "
+IFS='|' read -r super owns createrole app_exists app_admin tables can_set reader_exists reader_ok others_create registrar_exists < <(q "
     SELECT r.rolsuper, d.datdba = r.oid, r.rolcreaterole,
            to_regrole('polaris_app') IS NOT NULL,
            COALESCE((SELECT bool_or(m.admin_option) FROM pg_auth_members m
@@ -108,7 +109,8 @@ IFS='|' read -r super owns createrole app_exists app_admin tables can_set reader
                     OR (pg_has_role(r.oid, to_regrole('polaris_console_reader'), 'USAGE')
                         AND pg_has_role(r.oid, to_regrole('polaris_console_reader'), 'SET')), false),
            has_schema_privilege('public', 'public', 'CREATE')
-             OR COALESCE(has_schema_privilege(to_regrole('polaris_app'), 'public', 'CREATE'), false)
+             OR COALESCE(has_schema_privilege(to_regrole('polaris_app'), 'public', 'CREATE'), false),
+           to_regrole('polaris_registrar') IS NOT NULL
       FROM pg_roles r, pg_database d
      WHERE r.rolname = current_user AND d.datname = current_database()")
 refusals=()
@@ -137,6 +139,9 @@ fi
 if [[ "${super}" != t && "${reader_exists}" == t && "${reader_ok}" != t ]]; then
     refusals+=("polaris_console_reader exists and ${PGUSER} holds neither ADMIN on it nor its privileges, so it cannot give it the SQL console's function; a superuser grants it once:
          GRANT polaris_console_reader TO \"${PGUSER}\";")
+fi
+if [[ "${super}" != t && "${registrar_exists}" != t && "${createrole}" != t ]]; then
+    refusals+=("${PGUSER} lacks CREATEROLE, which creates polaris_registrar, the login that makes registration codes")
 fi
 if [[ "${others_create}" == t ]]; then
     from="PUBLIC"

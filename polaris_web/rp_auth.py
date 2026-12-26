@@ -66,7 +66,7 @@ def _fernet(salt, secret_key):
 
 def _code_fernet(secret_key):
     """The authorization code is ENCRYPTED, not merely signed (v9.336): its payload names the
-    subject (a credential hash), the relying party, the context, the assurance reached and the
+    subject, the relying party, the context, the assurance reached and the
     instant, none of which a bearer of the code needs to read. Fernet (AES-128-CBC + HMAC-SHA256,
     timestamped) under a key derived from the instance secret and a salt distinct from every
     other signer, so a code can never pass as an access token and an access token never as a code."""
@@ -75,8 +75,8 @@ def _code_fernet(secret_key):
 
 def issue_auth_code(secret_key, payload):
     """Sign a stateless, short-lived authorization code (P8.4) carrying the outcome of a
-    holder's possession-authenticated authorization: the relying party, the subject (a
-    credential hash), the context and disclosure level, the assurance reached, the RP's nonce
+    holder's possession-authenticated authorization: the relying party, the subject (two during
+    a renewal's overlap), the context and disclosure level, the assurance reached, the RP's nonce
     and the PKCE challenge. Nothing is stored; single use is enforced at exchange time by
     consuming the code's hash."""
     return _code_fernet(secret_key).encrypt(json.dumps(dict(payload), separators=(",", ":")).encode("utf-8")).decode("ascii")

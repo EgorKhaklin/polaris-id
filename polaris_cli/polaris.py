@@ -47,6 +47,8 @@ drift from what the program accepts):
     rp-register          Register a relying-party org for the /api/v1 verification API
     rp-history           Every recorded decision about a relying party, and by whom
     rp-policy            Set a relying party's registered auth-broker policy (step-up, enrollment, context)
+    rp-subject-renew     Give a relying party a new login-subject key, with an overlap for its accounts
+    registration-code    Make the one-time code a holder registers their key with, at the counter
     key-register         Register an authority signing key (P8.7b): it becomes the agency's current key
     key-retire           Retire an authority key: an orderly rotation, effective from an instant
     key-compromise       Declare an authority key compromised, untrusted from an instant
@@ -60,9 +62,11 @@ POLARIS_DB_PASSWORD. Every command accepts --help.
 
 import argparse
 import getpass
+import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 from datetime import datetime, timezone
 
@@ -2726,7 +2730,8 @@ def build_parser():
                       help='Max verifications per minute for this relying party (default 120)')
     p_rp.add_argument('--scope', choices=['verify', 'authenticate', 'verify authenticate'], default='verify',
                       help="'verify' (the verification API), 'authenticate' (the P8.4 auth broker), or both")
-    p_rp.add_argument('--require-zk', action='store_true', help='Registered policy: every login needs the ZK step-up (P8.4b)')
+    p_rp.add_argument('--require-holder-key', action='store_true',
+                      help="Registered policy: every login needs a proof by the holder's own registered key")
     p_rp.add_argument('--required-enrollment', choices=['PENDING_ENROLLMENT', 'ENROLLED', 'EXEMPT'], default=None,
                       help='Registered policy: the enrollment status a holder must have')
     p_rp.add_argument('--required-context', type=int, default=None, help='Registered policy: the only context this relying party may authenticate in')
@@ -2736,14 +2741,26 @@ def build_parser():
     # rp-policy (P8.4b, v9.336): the registered auth-broker policy after registration
     p_rpp = sub.add_parser('rp-policy', help="Set a relying party's registered auth-broker policy (step-up, enrollment, context)")
     p_rpp.add_argument('client_id', help='The relying party (client_id)')
-    p_rpp.add_argument('--require-zk', dest='require_zk', action='store_true', default=None, help='Require the ZK step-up on every login')
-    p_rpp.add_argument('--no-require-zk', dest='require_zk', action='store_false', help='Drop the step-up requirement')
+    p_rpp.add_argument('--require-holder-key', dest='require_holder_key', action='store_true', default=None,
+                       help="Require a proof by the holder's own registered key on every login")
+    p_rpp.add_argument('--no-require-holder-key', dest='require_holder_key', action='store_false',
+                       help='Drop the step-up requirement')
     p_rpp.add_argument('--required-enrollment', choices=['PENDING_ENROLLMENT', 'ENROLLED', 'EXEMPT', 'none'], default=None,
                        help="The enrollment status a holder must have, or 'none'")
     p_rpp.add_argument('--required-context', default=None, help="The only context to authenticate in (an id), or 'none'")
     p_rpp.add_argument('--justification', default=None,
                        help='Why the policy is changing; recorded on the event, and required '
                             'when the change weakens the policy')
+
+    # rp-subject-renew: the next key of a relying party's login subjects
+    p_rps = sub.add_parser('rp-subject-renew',
+                           help="Give a relying party a new login-subject key, with an overlap for its accounts")
+    p_rps.add_argument('client_id', help='The relying party client_id')
+    p_rps.add_argument('--overlap-days', type=int, required=True, metavar='N',
+                       help='Days in which a login gives the old subject beside the new one (0 to 366). The '
+                            'relying party finds an account under its old subject only in these days')
+    p_rps.add_argument('--justification', default=None,
+                       help='Why (at least 20 characters). Recorded with the change')
 
     # rp-history (v9.425): what has been decided about a relying party, and by whom
     p_rph = sub.add_parser('rp-history',
@@ -2753,6 +2770,12 @@ def build_parser():
                        help='One relying party (client_id); omit for all of them')
     p_rph.add_argument('--weakened-only', action='store_true',
                        help='Only the changes that reduced what the party must satisfy')
+
+    # registration-code: at the counter, on the login polaris_registrar
+    p_rc = sub.add_parser('registration-code',
+                          help='Make the one-time code a holder registers their key with, at the counter')
+    p_rc.add_argument('credential', help='The token value of the credential the person holds')
+    p_rc.add_argument('--days', type=int, default=30, help='How long the code lives (default 30, at most 90)')
 
     # authority key lifecycle (roadmap P8.7b)
     for name, help_ in (('key-register', 'Register an authority signing key (it becomes the agency\'s current key)'),
@@ -3005,9 +3028,9 @@ def cmd_anchor_list(args):
         conn.close()
 
 
-_RP_OWNER_ONLY = ("Refused: registering a relying party or setting its policy is a governance decision "
-                  "the application's database role cannot make. Run it as the schema owner (set "
-                  "POLARIS_DB_USER).\n")
+_RP_OWNER_ONLY = ("Refused: registering a relying party, setting its policy or renewing its login subject "
+                  "is a governance decision the application's database role cannot make. Run it as the "
+                  "schema owner (set POLARIS_DB_USER).\n")
 
 
 def cmd_rp_policy(args):
@@ -3015,8 +3038,8 @@ def cmd_rp_policy(args):
     enrollment a holder must have, the only context to authenticate in. The authorize route
     applies the stored policy; a holder-side request may add a requirement, never remove one."""
     sets, vals = [], []
-    if args.require_zk is not None:
-        sets.append("require_zk = %s"); vals.append(bool(args.require_zk))
+    if args.require_holder_key is not None:
+        sets.append("require_holder_key = %s"); vals.append(bool(args.require_holder_key))
     if args.required_enrollment is not None:
         sets.append("required_enrollment = %s"); vals.append(None if args.required_enrollment == 'none' else args.required_enrollment)
     if args.required_context is not None:
@@ -3028,7 +3051,7 @@ def cmd_rp_policy(args):
             except ValueError:
                 print(red("--required-context must be a context id or 'none'")); return 1
     if not sets:
-        print(red("nothing to set: give --require-zk/--no-require-zk, --required-enrollment or --required-context")); return 1
+        print(red("nothing to set: give --require-holder-key/--no-require-holder-key, --required-enrollment or --required-context")); return 1
     conn = connect()
     try:
         with conn.cursor() as cur:
@@ -3056,13 +3079,13 @@ def cmd_rp_policy(args):
                           "20 characters; it is recorded with the change."))
                 return 1
             _declare_actor(cur, getattr(args, 'justification', None))
-            cur.execute("UPDATE RelyingParty SET " + ", ".join(sets) + " WHERE client_id = %s RETURNING rp_id, require_zk, required_enrollment, required_context_id",
+            cur.execute("UPDATE RelyingParty SET " + ", ".join(sets) + " WHERE client_id = %s RETURNING rp_id, require_holder_key, required_enrollment, required_context_id",
                         tuple(vals) + (args.client_id,))
             row = cur.fetchone()
             if not row:
                 conn.rollback(); print(red(f"no relying party with client_id {args.client_id}")); return 1
             conn.commit()
-        print(green(f"\u2713 Policy for relying party #{row['rp_id']}: require_zk={row['require_zk']} required_enrollment={row['required_enrollment']} required_context_id={row['required_context_id']}"))
+        print(green(f"\u2713 Policy for relying party #{row['rp_id']}: require_holder_key={row['require_holder_key']} required_enrollment={row['required_enrollment']} required_context_id={row['required_context_id']}"))
         return 0
     except psycopg2.errors.InsufficientPrivilege:
         conn.rollback(); sys.stderr.write(red(_RP_OWNER_ONLY)); return 3
@@ -3072,13 +3095,49 @@ def cmd_rp_policy(args):
         conn.close()
 
 
+def cmd_rp_subject_renew(args):
+    """Give a relying party the next key for its login subjects (docs/design/auth-broker.md), at its
+    request. Every holder gets a new `sub` there. For --overlap-days a login also carries
+    `previous_id_token` with the old one, and the relying party moves each account it finds under
+    that; an account whose holder does not log in by then is a stranger afterwards. One renewal at
+    a time. The database makes the key and records the renewal; no key is ever shown."""
+    if len((args.justification or '').strip()) < 20:
+        sys.stderr.write(red("--justification must be at least 20 characters: a renewed login subject changes "
+                             "what the relying party knows every holder by, and the reason is recorded with it.\n"))
+        return 1
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            _declare_actor(cur, args.justification)
+            cur.execute("SELECT version, previous_until FROM uc_renew_login_subject(%s, %s)",
+                        (args.client_id, args.overlap_days))
+            row = cur.fetchone()
+            conn.commit()
+        print(green(f"\u2713 Login subject of {args.client_id}: version {row['version']}"))
+        if args.overlap_days:
+            print(f"  Until {row['previous_until']:%Y-%m-%d %H:%M} UTC each login also carries previous_id_token, "
+                  "with the subject before it.")
+        else:
+            print("  No overlap: from now on every holder is a new account at this relying party.")
+        return 0
+    except psycopg2.errors.InsufficientPrivilege:
+        conn.rollback()
+        sys.stderr.write(red(_RP_OWNER_ONLY))
+        return 3
+    except psycopg2.Error as e:
+        conn.rollback()
+        sys.stderr.write(red(f"rp-subject-renew failed: {db_error_message(e)}\n"))
+        return 1
+    finally:
+        conn.close()
+
+
 def cmd_rp_history(args):
     """What has been decided about a relying party, and by whom (v9.425).
 
     A relying party is an outside organisation with standing to ask this system about
-    people. Three decisions about one used to write nothing anywhere: registering it,
-    turning off the zero-knowledge step-up its holders had to satisfy, and disabling
-    or re-enabling it. This reads the record that now exists.
+    people. Registering one, turning off the step-up its holders have to satisfy, and
+    disabling or re-enabling it are each recorded, and this reads the record.
 
     --weakened-only answers the question an assessor actually asks: when was this
     party's bar LOWERED, by whom, and what reason did they give. It filters on
@@ -3168,11 +3227,11 @@ def cmd_rp_register(args):
             _declare_actor(cur, getattr(args, 'justification', None))
             cur.execute("""
                 INSERT INTO RelyingParty (client_id, client_secret_hash, org_name, rate_limit_per_min, scope,
-                                          require_zk, required_enrollment, required_context_id)
+                                          require_holder_key, required_enrollment, required_context_id)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING rp_id
             """, (client_id, secret_hash, args.org_name, args.rate_limit_per_min, args.scope,
-                  bool(getattr(args, 'require_zk', False)), getattr(args, 'required_enrollment', None),
+                  bool(getattr(args, 'require_holder_key', False)), getattr(args, 'required_enrollment', None),
                   getattr(args, 'required_context', None)))
             rp_id = cur.fetchone()['rp_id']
             conn.commit()
@@ -3195,6 +3254,88 @@ def cmd_rp_register(args):
         sys.exit(2)
     finally:
         conn.close()
+
+
+# ----------------------------------------------------------------------------
+# The registration code: what binds a holder's first key (docs/design/holder-side-keys.md)
+# ----------------------------------------------------------------------------
+
+_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'     # no I, L, O or U: a person copies it
+
+
+def _code_check_character(body):
+    """Luhn mod 32 over the code's 26 characters: any one mistyped character is caught."""
+    total = 0
+    for i, c in enumerate(reversed(body)):
+        value = _CODE_ALPHABET.index(c) * (2 if i % 2 == 0 else 1)
+        total += value // 32 + value % 32
+    return _CODE_ALPHABET[-total % 32]
+
+
+def registration_code_key(text):
+    """The key a registration code gives: the only form of it that is ever sent or stored.
+
+    SHA-256 of 'polaris-registration-code/1|' and the code's 27 characters. Case and spacing do
+    not matter, O reads as 0 and I or L as 1. ValueError for anything that is not a code."""
+    code = re.sub(r'[\s-]', '', text or '').upper().replace('O', '0').replace('I', '1').replace('L', '1')
+    if not re.fullmatch('[%s]{27}' % _CODE_ALPHABET, code) or code[-1] != _code_check_character(code[:-1]):
+        raise ValueError('not a registration code: check it against the slip')
+    return hashlib.sha256(b'polaris-registration-code/1|' + code.encode('ascii')).digest()
+
+
+def new_registration_code():
+    """(the code as a person reads it, the key it gives): 128 random bits and a check character."""
+    bits = secrets.randbits(128)
+    body = ''.join(_CODE_ALPHABET[(bits >> (5 * i)) & 31] for i in reversed(range(26)))
+    code = body + _code_check_character(body)
+    return '-'.join(code[i:i + 4] for i in range(0, 27, 4)), registration_code_key(code)
+
+
+def cmd_registration_code(args):
+    """Make a one-time registration code for a credential and show it once, here.
+
+    Run at the counter, with the person present and identified, on the database login
+    polaris_registrar, which can do this and nothing else. The code itself is sent nowhere: the
+    database keeps the key derived from it, and erases that when the code is used or replaced."""
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            # A printed query plan holds what is sent here. Any login may turn that off for itself; the
+            # settings read next are the server's.
+            cur.execute("SET debug_print_parse = off; SET debug_print_rewritten = off; SET debug_print_plan = off")
+            cur.execute("SELECT current_setting('log_statement') = 'all' "
+                        "OR current_setting('log_min_duration_statement') <> '-1' "
+                        "OR current_setting('log_min_duration_sample') <> '-1' "
+                        "OR current_setting('log_transaction_sample_rate')::numeric > 0 AS logged")
+            if cur.fetchone()['logged']:
+                sys.stderr.write(red("Refused: the database server would write this login's statements to its log, "
+                                     "and what is sent here is as good as the code. Turn statement logging off for "
+                                     "the login (docs/operator/SECRETS.md) and run it again.\n"))
+                sys.exit(3)
+            code, mac_key = new_registration_code()
+            cur.execute("SELECT uc_create_registration_code(%s, %s, %s) AS until",
+                        (args.credential, psycopg2.Binary(mac_key), args.days))
+            until = cur.fetchone()['until']
+            conn.commit()
+    except psycopg2.errors.CheckViolation as e:
+        conn.rollback()
+        sys.stderr.write(red("Refused: %s.\n" % e.diag.message_primary))
+        sys.exit(3)
+    except psycopg2.errors.InsufficientPrivilege:
+        conn.rollback()
+        sys.stderr.write(red("Refused: registration codes are made on the login polaris_registrar "
+                             "(set POLARIS_DB_USER and POLARIS_DB_PASSWORD).\n"))
+        sys.exit(3)
+    except psycopg2.Error as e:
+        conn.rollback()
+        sys.stderr.write(red(f"Database error: {db_error_message(e)}\n"))
+        sys.exit(2)
+    finally:
+        conn.close()
+    print(green("\u2713 Registration code, shown once:"))
+    print(f"\n    {bold(code)}\n")
+    print(f"  Works once, until {until:%Y-%m-%d %H:%M} UTC. An earlier unused code no longer works.")
+    print("  Hand it to the person in person. Their wallet asks for it: holder-keygen.")
 
 
 HANDLERS = {
@@ -3231,7 +3372,9 @@ HANDLERS = {
     'audit-log':        cmd_audit_log,
     'rp-register':      cmd_rp_register,
     'rp-policy':        cmd_rp_policy,
+    'rp-subject-renew': cmd_rp_subject_renew,
     'rp-history':       cmd_rp_history,
+    'registration-code': cmd_registration_code,
     'key-register':     cmd_key_register,
     'key-retire':       cmd_key_retire,
     'key-compromise':   cmd_key_compromise,

@@ -90,11 +90,14 @@ def run_cli_phase(app_role):
     # refused for each; here they keep the owner, as they would in a deployment.
     owner_only = {"quota-set", "discretion-set", "user-create", "user-passwd", "user-deactivate",
                   "key-register", "key-retire", "key-compromise", "rp-register", "rp-policy",
-                  "retention-set", "anchor-record", "migrate-population"}
+                  "rp-subject-renew", "retention-set", "anchor-record", "migrate-population"}
+    # registration-code runs as polaris_registrar, a login of its own: its tests name the login
+    # each call uses, polaris_app (refused) among them.
+    own_login = {"registration-code"}
 
     def run_as_app(cmd, *a, **kw):
         if (isinstance(cmd, list) and len(cmd) > 2 and str(cmd[1]).endswith("polaris.py")
-                and str(cmd[2]) not in owner_only):
+                and str(cmd[2]) not in owner_only | own_login):
             env = dict(kw.get("env") or os.environ)
             env.update(POLARIS_DB_USER=app_role["user"], POLARIS_DB_PASSWORD=app_role["password"])
             kw["env"] = env

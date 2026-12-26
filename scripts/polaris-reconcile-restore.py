@@ -109,6 +109,7 @@ REGISTRY = {
     "exchangenonce":              ("reapplied", "consumed_at", "replay-register: an exchange nonce consumed"),
     "exchangereceiptlog":         ("counted", "minted_at", "exchange receipts after T"),
     "holderkeyevent":             ("reapplied", "recorded_at", "holder-key: a key revoked or rotated away; keys bound after T are listed"),
+    "holderregistrationcode":     ("reapplied", "created_at", "replay-register: a registration code used or replaced after T is ended; codes made after T are lost"),
     "identitytoken":              ("reapplied", "issued_date", "credential: revoked, lost or expired; credentials issued after T are listed"),
     "individual":                 ("reapplied", "enrollment_date", "erasure: a pseudonymization"),
     "individualerasureevent":     ("reapplied", "event_timestamp", "erasure: the re-applied erasure records its own event"),
@@ -125,6 +126,7 @@ REGISTRY = {
     "refereevouching":            ("counted", "vouched_at", "vouchings after T"),
     "relyingparty":               ("reapplied", "created_at", "relying-party: disabled, scope narrowed, a requirement raised, rate lowered, secret rotated"),
     "relyingpartyevent":          ("reapplied", "recorded_at", "relying-party: the re-applied change records its own event"),
+    "relyingpartysubjectkey":     ("reapplied", None, "relying-party: a login subject renewed; its key is the one of the archive's end"),
     "restorerecord":              ("counted", "recorded_at", "reconciliations recorded after T"),
     "retentionpolicy":            ("listed", "effective_from", "a retention policy set after T: set it again (uc_set_retention_policy)"),
     "revocationlist":             ("reapplied", "revocation_timestamp", "credential: the re-applied revocation publishes its own entry"),
@@ -515,7 +517,7 @@ def plan_holder_keys(ce, cr, ctx, listed):
             continue
         if e is not None and e["event"] != "revoked":
             listed.setdefault("holder-key:%d:%s" % (tid, short(e["public_key_hex"])),
-                              "holder key %s bound to credential %d after T: the holder binds it again"
+                              "holder key %s bound to credential %d after T: the holder registers it again with a new code"
                               % (short(e["public_key_hex"]), tid))
 
         def apply(cur, tid=tid, r=r):
@@ -664,7 +666,7 @@ def plan_accounts(ce, cr, ctx, listed):
     return items
 
 
-RP_FIELDS = ("require_zk", "required_enrollment", "required_context_id", "scope", "enabled", "rate_limit_per_min")
+RP_FIELDS = ("require_holder_key", "required_enrollment", "required_context_id", "scope", "enabled", "rate_limit_per_min")
 
 
 def plan_relying_parties(ce, cr, ctx, listed):
@@ -674,6 +676,11 @@ def plan_relying_parties(ce, cr, ctx, listed):
     when = {r["rp_id"]: r["m"] for r in rows(ce, "SELECT rp_id, max(recorded_at) AS m FROM RelyingPartyEvent "
                                                  "WHERE recorded_at > %(t)s GROUP BY rp_id", {"t": t})}
     here = {r["rp_id"]: r for r in rows(cr, "SELECT rp_id, client_id, client_secret_hash FROM RelyingParty")}
+    keys = {}                    # rp_id: its login-subject keys at the archive's end, in order
+    for k in rows(ce, "SELECT rp_id, version, key, ends_at FROM RelyingPartySubjectKey ORDER BY rp_id, version"):
+        keys.setdefault(k["rp_id"], []).append(k)
+    held = {r["rp_id"]: r["v"] for r in rows(cr, "SELECT rp_id, max(version) AS v FROM RelyingPartySubjectKey "
+                                                 "GROUP BY rp_id")}
     for rp, e in at_end.items():
         if rp not in here:
             listed.setdefault("relying-party:%s" % e["client_id"],
@@ -695,6 +702,20 @@ def plan_relying_parties(ce, cr, ctx, listed):
                 listed.setdefault("relying-party:%s:%s" % (r["client_id"], f),
                                   "relying party %s: %s changed after T in a way the schema does not order; "
                                   "set it again if the change was intended" % (r["client_id"], f))
+        renewed = [k for k in keys.get(rp, []) if k["version"] >= held.get(rp, 1)]
+        if len(renewed) > 1:
+            subject = "relying party %s: login subject renewed to version %d" % (r["client_id"], renewed[-1]["version"])
+
+            def put_back(cur, rp=rp, renewed=renewed, what=subject):
+                provenance(cur, ctx, what)
+                cur.execute("UPDATE RelyingPartySubjectKey SET ends_at = %s WHERE rp_id = %s AND version = %s",
+                            (renewed[0]["ends_at"], rp, renewed[0]["version"]))
+                for k in renewed[1:]:
+                    cur.execute("INSERT INTO RelyingPartySubjectKey (rp_id, version, key, ends_at) "
+                                "VALUES (%s, %s, %s, %s)", (rp, k["version"], k["key"], k["ends_at"]))
+            items.append(Item("login-subject:%s" % r["client_id"], "relying-party", when.get(rp, ctx["t"]), subject,
+                              put_back, "copy the party's rows of RelyingPartySubjectKey from the archive's end, then "
+                                        "run this again"))
         if r["client_secret_hash"] != e["client_secret_hash"]:
             sets["client_secret_hash"] = e["client_secret_hash"]
             said.append("secret rotated")
@@ -927,6 +948,19 @@ def plan_registers(ce, cr, ctx, listed):
         items.append(Item("enrolment-code:%d" % e["code_id"], "replay-register", e["redeemed_at"],
                           "enrolment code %d: redeemed at %s, so exhausted here (the individual needs a new code)"
                           % (e["code_id"], ts(e["redeemed_at"])), apply, "exhaust it by hand, then run this again"))
+    for e in rows(ce, "SELECT code_id, COALESCE(spent_at, replaced_at) AS ended_at, spent_at IS NOT NULL AS spent "
+                      "FROM HolderRegistrationCode WHERE COALESCE(spent_at, replaced_at) > %(t)s", {"t": ctx["t"]}):
+        if one(cr, "SELECT 1 AS live FROM HolderRegistrationCode WHERE code_id = %(c)s AND mac_key IS NOT NULL",
+               {"c": e["code_id"]}) is None:
+            continue
+
+        def apply(cur, cid=e["code_id"]):
+            cur.execute("UPDATE HolderRegistrationCode SET mac_key = NULL, replaced_at = "
+                        "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC') WHERE code_id = %s", (cid,))
+        items.append(Item("registration-code:%d" % e["code_id"], "replay-register", e["ended_at"],
+                          "registration code %d: %s at %s, so ended here (the holder needs a new code)"
+                          % (e["code_id"], "used" if e["spent"] else "replaced", ts(e["ended_at"])), apply,
+                          "end it by hand, then run this again"))
     return items
 
 

@@ -180,7 +180,6 @@ ALLOWLIST = (
     "docs/design/registry.md",
     "docs/design/restore-reconciliation.md",
     "docs/design/retention.md",
-    "docs/design/status-distribution.md",
     "docs/design/synchronous-replication.md",
     "docs/design/threat-model.md",
     "docs/design/tiered-enrollment.md",

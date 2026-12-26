@@ -155,7 +155,8 @@ the epoch expired, which is not the same event as a failed verification, and
 the audit trail keeps them apart.
 
 **Epoch closure is an operator action.** `uc11_close_epoch` requires the admin
-role and nothing schedules it. The schema records the epoch; an operator
+role and nothing schedules it. The members are the credentials of every
+authority, so the route refuses an account bound to one. The schema records the epoch; an operator
 decides when it closes, under a per-procedure advisory lock so the prover is
 never racing a changing leaf set.
 

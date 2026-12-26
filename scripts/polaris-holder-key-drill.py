@@ -14,12 +14,16 @@ and it proves the constitutional property that had to hold before the key could 
 the holder controls is also a key the holder can be COMPELLED to use. If the holder proof
 covered the presented code, a coerced presentation would become distinguishable from a
 consenting one and the anti-coercion vocation would be weaker than before the key existed.
-The last two cases below are that proof: the signed statement is byte-identical under duress
+Two of the cases below are that proof: the signed statement is byte-identical under duress
 and under consent, and so is the verifier's verdict.
+
+The last cases are the wallet's two acts at the issuer: registering the key with the one-time code
+handed over in person, and signing one login for one relying party.
 
     POLARIS_USE_REAL_PQC=1 python3 scripts/polaris-holder-key-drill.py
 """
 import hashlib
+import hmac
 import importlib.util
 import os
 import sys
@@ -35,6 +39,48 @@ def _load(name, rel):
     return m
 
 
+def _registration_and_login(W, V, oqs, tv, hol_pk, hol_sk, oth_pk, holder_proof, issued_at):
+    """The wallet's side of the two formats only the issuer reads, as (label, holds) pairs."""
+    code = next(c for c in ("7" * 26 + x for x in W._CODE_ALPHABET) if _is_code(W, c))
+    mine = W._holder_registration(code, tv, hol_pk.hex(), "ML-DSA-65")
+    mac_key = hashlib.sha256(b"polaris-registration-code/1|" + code.encode()).digest()
+    theirs = mine["statement"].replace(hol_pk.hex(), oth_pk.hex())
+
+    def login(client_id="rp_shop", **extra):
+        return W._login_proof_canonical(dict({
+            "format": "polaris-login-proof/1", "token_value": tv, "client_id": client_id, "context_id": 1,
+            "nonce": "n-1", "code_challenge": "c" * 43, "issued_at": issued_at, "algorithm": "ML-DSA-65"}, **extra))
+
+    def signed_by_holder(statement, signature):
+        with oqs.Signature("ML-DSA-65") as s:
+            return bool(s.verify(hashlib.sha3_256(statement).digest(), signature, hol_pk))
+    with oqs.Signature("ML-DSA-65", secret_key=hol_sk) as s:
+        proof = bytes(s.sign(hashlib.sha3_256(login()).digest()))
+    shown = bytes.fromhex(holder_proof["signature_hex"])
+    return [
+        ("a registration's MAC is the code's, over the key it names",
+         mine["mac_hex"] == hmac.new(mac_key, mine["statement"].encode(), hashlib.sha256).hexdigest()),
+        ("... and no MAC for another key", mine["statement"] != theirs
+         and mine["mac_hex"] != hmac.new(mac_key, theirs.encode(), hashlib.sha256).hexdigest()),
+        ("the code itself is in nothing the wallet sends", code not in str(mine)),
+        ("a login proof holds for the login it names", signed_by_holder(login(), proof)),
+        ("... and for no other relying party's", not signed_by_holder(login("rp_other"), proof)),
+        ("... and for no other nonce or PKCE challenge",
+         not signed_by_holder(login(nonce="n-2"), proof) and not signed_by_holder(login(code_challenge="d" * 43), proof)),
+        ("a proof made for a showing is no login proof", signed_by_holder(V._holder_proof_canonical(holder_proof), shown)
+         and not signed_by_holder(login(), shown)),
+        ("the login statement ignores the presented code",
+         login(presented_code="ordinary-code") == login(presented_code="please-help-me")),
+    ]
+
+
+def _is_code(W, text):
+    try:
+        return bool(W._registration_code_key(text))
+    except ValueError:
+        return False
+
+
 def main():
     try:
         import oqs  # type: ignore
@@ -42,6 +88,7 @@ def main():
         print("holder-key drill needs liboqs-python: %s" % e, file=sys.stderr)
         return 3
     V = _load("polaris_verify", "polaris-verify.py")
+    W = _load("polaris_wallet", "polaris-wallet.py")
 
     def kp():
         with oqs.Signature("ML-DSA-65") as s:
@@ -127,7 +174,8 @@ def main():
     vd = V.verify_presentation(duress, anchor_keys=[iss_pk.hex()], expected_nonce="rp-nonce-1", expected_context=1)
     same_verdict = (vc["usable_offline"] == vd["usable_offline"] and vc["holder"] == vd["holder"])
     for label, ok in (("the holder proof's signed statement ignores the presented code", same_bytes),
-                      ("consent and duress reach an IDENTICAL holder verdict", same_verdict)):
+                      ("consent and duress reach an IDENTICAL holder verdict", same_verdict),
+                      *_registration_and_login(W, V, oqs, tv, hol_pk, hol_sk, oth_pk, good_p, iso(now))):
         ok_all = ok_all and ok
         print("  %-56s %-7s %-9s %s" % (label, ok, True, "OK" if ok else "WRONG"))
 
@@ -135,7 +183,9 @@ def main():
         print("\nOK: a holder holds a key. The chain issuer -> binding -> holder key -> proof decides "
               "offline, a stranger's key and a replayed nonce and a revoked binding all refuse, a "
               "verifier may require possession of the key rather than of the file, and a coerced "
-              "presentation remains byte-indistinguishable from a consenting one.")
+              "presentation remains byte-indistinguishable from a consenting one. A code registers "
+              "the key it was used with and no other, and a login proof steps up the login it names "
+              "and no other.")
         return 0
     print("\nFAIL: a holder-key verdict was wrong.", file=sys.stderr)
     return 1

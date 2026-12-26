@@ -7,12 +7,13 @@ holds and which invariant guards it. **Job:** every table in the schema
 and its migrations, grouped, with the constraint that makes each
 guarantee true.
 
-The Polaris schema is **60 tables** in `01_schema.sql` (v9.443; the 46th, CredentialCopy, 2026-09-28; the 47th
+The Polaris schema is **62 tables** in `01_schema.sql` (v9.443; the 46th, CredentialCopy, 2026-09-28; the 47th
 and 48th, PopulationCount and PopulationCountDelta, 2026-10-01; the 49th to 51st, EnrollmentCurrent,
 EnrollmentCount and EnrollmentCountDelta, 2026-10-02; the 52nd to 57th, the activity rollups,
 2026-10-02; the 58th, ChainAnchor, 2026-10-04; the 59th, BackupEvent, 2026-10-07; the 60th,
-RestoreRecord, 2026-10-07), organized
-into six functional groups; the list below names the main tables of each. A migrated deployment holds **67 tables**: those,
+RestoreRecord, 2026-10-07; the 61st and 62nd, HolderRegistrationCode and
+RelyingPartySubjectKey, 2026-12-24), organized into six functional groups; the list below names the
+main tables of each. A migrated deployment holds **69 tables**: those,
 the `schema_version` migration registry that `00_migrations_table.sql`
 creates, the three tables the migrations under `polaris_sql/migrations/`
 add to a running database (`OperatorWebauthnCredential`, `OperatorSession`,
@@ -326,16 +327,19 @@ and by privilege (`polaris_app` may INSERT, never UPDATE or DELETE).
 
 P9.1 (v9.349, migration 010). The append-only register of HOLDER key events: which holder
 public key is bound to which credential, from which instant, as `bound`, `rotated` or
-`revoked`. `HolderKeyCurrent` derives the key in force per credential.
+`revoked`. `HolderKeyCurrent` derives the key in force per credential, and
+`holder_key_by_code(token_id)` returns it when it was registered with a code, or rotated from a
+key that was: the only key the login step-up accepts.
 
 Polaris was issuer-centric until this version: a holder held a credential, not a key pair, so
 presenting the file was the whole of the proof. This register is the missing primitive, and it
 holds a PUBLIC key and an instant only. The private key lives on the holder's device and never
-reaches the database. The first binding is authenticated by POSSESSION of the credential; a
-rotation or revocation by the live key's signature over `polaris-holder-key-change/1`
-(WIRE-SPEC 3.15). The register is written only through `uc_record_holder_key_event`, which
-sets each event's instant and keeps `bound`, `rotated` and `revoked` in order for a live
-credential.
+reaches the database. The first binding is authenticated by a one-time registration code
+(WIRE-SPEC 3.21), recorded as `code_id`, which is unique, and empty on a key bound
+without one; a rotation or revocation by the live key's signature over `polaris-holder-key-change/1`
+(WIRE-SPEC 3.15). The register is written only through `uc_register_holder`, for a binding, and
+`uc_record_holder_key_event`, for a change. Both set the event's instant and keep `bound`,
+`rotated` and `revoked` in order for a live credential.
 
 Append-only by `trg_holder_key_append_only` and by privilege: a binding that could be updated
 or deleted would let an operator replace the holder. A rotation is a new event; the previous
@@ -423,9 +427,29 @@ check allows the hash and the instant only. Strictly append-only by trigger
 (`trg_auth_code_append_only`) and by privilege.
 
 The relying party's registered auth-broker policy (v9.336, migration 006) lives on
-`RelyingParty` as `require_zk`, `required_enrollment` (CHECKed to `PENDING_ENROLLMENT`,
+`RelyingParty` as `require_holder_key`, `required_enrollment` (CHECKed to `PENDING_ENROLLMENT`,
 `ENROLLED` and `EXEMPT`) and `required_context_id` (a foreign key to `VerificationContext`): the authorize
-route applies it and lets a holder-side request add a requirement, never remove one.
+route applies it and lets a holder-side request add a requirement, never remove one. `require_zk` is
+a second name of `require_holder_key`, for a process of the previous release during a rolling
+upgrade or a rollback; `trg_relying_party_step_up_mirror` keeps the two equal. A statement that clears
+`require_zk` clears the step-up, one that names both columns too.
+
+### `HolderRegistrationCode`
+
+Migration `2026-12-24-015`. The one-time codes that register a first holder key, each handed over
+in person ([holder-side-keys.md](../design/holder-side-keys.md)). The code is never stored. A row
+holds the credential, the key derived from the code (`mac_key`), when and by which database login
+it was made, when it runs out (90 days at most, `chk_registration_code_life`) and when it was used
+or replaced. The key is erased in the statement that uses or replaces the code
+(`chk_registration_code_key_erased`), and `uq_one_live_registration_code` keeps one live code per
+credential.
+
+Written only by `uc_create_registration_code`, which the login `polaris_registrar` runs, and
+`uc_register_holder`, which the application runs with a statement and its HMAC. The application role
+reads every column but `mac_key` and `created_by`, and the view `HolderRegistrationCodeStatus` shows
+each code as issued, used, replaced or expired. Not an audit of record: a row changes once, when its
+code is used or replaced, and `trg_registration_code_ends_once` refuses any other change. The record
+of the binding is `HolderKeyEvent`.
 
 ### `CredentialCopy` (constraint C1: append-only; lab/strategy/005)
 
@@ -766,6 +790,23 @@ and `SECURITY-CONTROLS.md` both said any loosening was auditable. Set with
 `polaris-id discretion-set`, read with `discretion-show --history`; migration
 `2026-09-12-001-discretion-policy-history`.
 
+### `RelyingPartySubjectKey`
+
+Migration `2026-12-24-015`. The key each relying party's login subjects are made with
+([auth-broker.md](../design/auth-broker.md)): `rp_id`, `version`, `key` (32 random bytes the
+database makes itself) and `ends_at`, empty on the current one (`uq_rp_subject_key_current`).
+`trg_relying_party_subject_key` writes version 1 with the relying party's own row, so every way of
+registering one gives it a key. A relying party that was there before the table has an empty key,
+allowed in version 1 alone (`chk_rp_subject_key_present`): its subject is the unkeyed
+`polaris-pairwise/1` one until its owner renews it.
+
+`uc_renew_login_subject`, the owner's (`polaris-id rp-subject-renew`), adds the next version and dates
+the end of the one before it, 0 to 366 days on; `trg_login_subject_renewed` refuses a renewal without a
+20-character justification and records it in `RelyingPartyEvent` as `SECRET_ROTATED` on
+`login_subject_key`, by its versions and that date. The application role holds no right on the table.
+It runs `uc_login_subjects`, which answers with the finished subjects of one credential at one relying
+party. The planner keeps no sample of the keys.
+
 ### `RelyingPartyEvent`
 
 Append-only record of every decision about an outside relying party (v9.425):
@@ -813,7 +854,7 @@ would silently re-attribute every event recorded against that credential.
 Deliberately **not** a foreign key to `RelyingParty`. A contract ends and the party
 row goes; the record of what was decided about it has to outlive it, which a
 restrictive key would forbid and a cascading one would erase. Before v9.425,
-registering a party, turning off its zero-knowledge step-up, and disabling it all
+registering a party, turning off its step-up, and disabling it all
 wrote nothing anywhere. Pinned by `check_relying_party_decisions_cannot_be_silent`
 and `TestRelyingPartyDecisionsAreRecorded`; migration
 `2026-09-11-018-relying-party-events`.

@@ -22,5 +22,5 @@ is equivalent to running ``polaris-id health`` at the shell.
 License: Apache-2.0. Upstream repository: https://github.com/EgorKhaklin/polaris-id
 """
 
-__version__ = "1.0.0rc2"
+__version__ = "1.0.0rc3"
 __all__ = ["__version__"]

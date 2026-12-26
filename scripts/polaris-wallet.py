@@ -18,6 +18,7 @@ holder runs it on their own machine.
     polaris-wallet.py present --out presentation.json
     polaris-wallet.py present --status-assertion status.json --qr --out frames.txt
     polaris-wallet.py prove-membership --epoch epoch.json --out proof.json
+    polaris-wallet.py holder-keygen --instance https://issuer.example
     polaris-wallet.py sign --document report.pdf --instance https://issuer.example --agency 1 --out signed.json
 
 The wallet is a directory (default ~/.polaris-wallet, override with --wallet). It
@@ -34,7 +35,9 @@ A presentation with a duress code has the structure of one with any other code
 a code is present without reading it.
 """
 import argparse
+import contextlib
 import hashlib
+import hmac
 import importlib.util
 import json
 import math
@@ -255,15 +258,79 @@ def _holder_key_change_canonical(body):
     return json.dumps(statement, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
+_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"     # no I, L, O or U
+
+
+def _registration_code_key(text):
+    """The key a registration code gives: SHA-256 of 'polaris-registration-code/1|' and its 27
+    characters. Case and spacing do not matter, O reads as 0 and I or L as 1. ValueError for
+    anything that is not a code. polaris_cli/polaris.py makes the codes and derives the same key;
+    a test pins the pair, and the database, to each other."""
+    code = "".join((text or "").replace("-", " ").split()).upper()
+    code = code.replace("O", "0").replace("I", "1").replace("L", "1")
+    total = 0
+    for i, c in enumerate(reversed(code)):              # Luhn mod 32, the check character last
+        if c not in _CODE_ALPHABET:
+            total = 1
+            break
+        value = _CODE_ALPHABET.index(c) * (2 if i % 2 else 1)
+        total += value // 32 + value % 32
+    if len(code) != 27 or total % 32:
+        raise ValueError("not a registration code: check it against the slip")
+    return hashlib.sha256(b"polaris-registration-code/1|" + code.encode("ascii")).digest()
+
+
+def _registration_mac(code, statement):
+    """HMAC-SHA256 of the exact statement text under the code's key, in hex. The code itself never
+    leaves this device."""
+    return hmac.new(_registration_code_key(code), statement.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _holder_registration(code, token_value, public_key_hex, algorithm):
+    """The registration a first binding carries: a polaris-holder-registration/1 statement and its
+    MAC. The issuer's database reads this text itself, so no one between can change the key it
+    names. `leaves` is reserved by the format and is empty."""
+    statement = json.dumps({"format": "polaris-holder-registration/1", "token_value": token_value,
+                            "holder_public_key_hex": public_key_hex, "holder_algorithm": algorithm,
+                            "leaves": {}}, sort_keys=True, separators=(",", ":"))
+    return {"statement": statement, "mac_hex": _registration_mac(code, statement)}
+
+
+def _login_proof_canonical(body):
+    """Canonical bytes of polaris-login-proof/1, the holder key's consent to ONE login. Only the
+    issuer verifies one; polaris_web/rp_api.py's _login_proof_statement builds the same bytes, and
+    a test pins the pair."""
+    statement = {k: body.get(k) for k in
+                 ("format", "token_value", "client_id", "context_id", "nonce", "code_challenge",
+                  "issued_at", "algorithm")}
+    return json.dumps(statement, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _utc_now():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _post_json(instance, path, body):
+    import urllib.request
+    req = urllib.request.Request(instance.rstrip("/") + path, data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
 def cmd_holder_keygen(args):
     """Generate a holder key pair and bind its PUBLIC half to the held credential.
 
-    The private key is written here and goes nowhere else. A first binding is authenticated by
-    POSSESSION of the credential. A rotation (--rotate) is signed by the key it replaces: the
-    pair a credential is presented with reaches every relying party, so since 2026-10-01 the
-    issuer changes a bound key only on that key's word. The new key waits in
-    holder_key.json.pending until the instance agrees, so a refusal or a lost answer never costs
-    the live key."""
+    The private key is written here and goes nowhere else. A first binding takes the one-time code
+    handed over in person: the wallet sends an HMAC made with it, never the code. A rotation
+    (--rotate) is signed by the key it replaces. The pair a credential is presented with reaches
+    every relying party, so it binds nothing and changes nothing by itself.
+
+    The new key waits in holder_key.json.pending until the instance agrees, so a refusal or a lost
+    answer never costs a key that is already bound. A code works once, so a registration whose
+    answer was lost is finished with the key that is waiting, not with a new one."""
+    import urllib.error
     wallet = _wallet_dir(args)
     pack = _load_credential(wallet)
     try:
@@ -271,84 +338,75 @@ def cmd_holder_keygen(args):
     except Exception as e:  # noqa: BLE001
         sys.stderr.write("holder-keygen needs liboqs-python (pip install liboqs-python): %s\n" % e)
         return 3
-    alg = args.algorithm
     path = _holder_key_path(wallet)
-    live = None
+    pending = path + ".pending"
+    live, code = None, None
     if args.rotate:
         if not os.path.isfile(path):
             raise SystemExit("no holder key in this wallet to rotate from. A bound key is changed only "
                              "by that key; without it, the credential's recovery is the way back.")
         with open(path) as f:
             live = json.load(f)
-    with oqs.Signature(alg) as signer:
-        pk = bytes(signer.generate_keypair())
-        sk = bytes(signer.export_secret_key())
-    body = {"token_value": pack["token_value"], "signature_hex": pack["signature_hex"],
-            "holder_public_key_hex": pk.hex(), "holder_algorithm": alg,
-            "event": ("rotated" if args.rotate else "bound")}
+    else:
+        try:
+            code = args.code or input("Registration code (from the slip your issuer handed you): ")
+            _registration_code_key(code)
+        except (EOFError, ValueError) as e:
+            raise SystemExit(str(e) or "a first binding needs the registration code (--code)")
+    if code and os.path.isfile(pending):
+        with open(pending) as f:
+            key = json.load(f)
+    else:
+        with oqs.Signature(args.algorithm) as signer:
+            key = {"algorithm": args.algorithm, "public_key_hex": bytes(signer.generate_keypair()).hex(),
+                   "secret_key_hex": bytes(signer.export_secret_key()).hex()}
+        with open(os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(key, f, indent=2)
+    credential = {"token_value": pack["token_value"], "signature_hex": pack["signature_hex"]}
     if live:
-        from datetime import datetime, timezone
-        issued_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        issued_at = _utc_now()
         statement = _holder_key_change_canonical({
             "format": "polaris-holder-key-change/1", "token_value": pack["token_value"],
-            "event": "rotated", "holder_public_key_hex": pk.hex(), "holder_algorithm": alg,
-            "issued_at": issued_at, "algorithm": live["algorithm"]})
+            "event": "rotated", "holder_public_key_hex": key["public_key_hex"],
+            "holder_algorithm": key["algorithm"], "issued_at": issued_at, "algorithm": live["algorithm"]})
         with oqs.Signature(live["algorithm"], secret_key=bytes.fromhex(live["secret_key_hex"])) as signer:
             sig = bytes(signer.sign(hashlib.sha3_256(statement).digest()))
-        body["change_proof"] = {"issued_at": issued_at, "signature_hex": sig.hex()}
-    target = path + ".pending" if live else path
-    with open(target, "w") as f:
-        json.dump({"algorithm": alg, "public_key_hex": pk.hex(), "secret_key_hex": sk.hex()}, f, indent=2)
-    os.chmod(target, 0o600)
-    import urllib.error
-    import urllib.request
-    req = urllib.request.Request(args.instance.rstrip("/") + "/api/v1/holder-key",
-                                 data=json.dumps(body).encode("utf-8"),
-                                 headers={"Content-Type": "application/json"}, method="POST")
+        body = dict(credential, event="rotated", holder_public_key_hex=key["public_key_hex"],
+                    holder_algorithm=key["algorithm"],
+                    change_proof={"issued_at": issued_at, "signature_hex": sig.hex()})
+    else:
+        body = dict(credential, event="bound", registration=_holder_registration(
+            code, pack["token_value"], key["public_key_hex"], key["algorithm"]))
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            binding = json.loads(r.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        if live:
-            os.remove(target)   # refused: the live key is unchanged, and so is this wallet
-        raise SystemExit("binding refused: HTTP %d %s" % (e.code, e.read().decode("utf-8", "replace")[:200]))
+        try:
+            binding = _post_json(args.instance, "/api/v1/holder-key", body)
+        except urllib.error.HTTPError as e:
+            refusal = "binding refused: HTTP %d %s" % (e.code, e.read().decode("utf-8", "replace")[:300])
+            # An earlier attempt may have been recorded and its answer lost: ask what is bound now.
+            try:
+                binding = _post_json(args.instance, "/api/v1/holder-binding", credential)
+            except urllib.error.HTTPError:
+                binding = {}
+            if (binding.get("holder_public_key_hex"), binding.get("status")) != (key["public_key_hex"], "active"):
+                if e.code < 500 and e.code != 429:   # an answer about this key: it is not bound
+                    os.remove(pending)
+                raise SystemExit(refusal)
     except urllib.error.URLError as e:
-        if live:
-            raise SystemExit(
-                "could not reach %s to record the rotation (%s).\n"
-                "\n"
-                "The live key is unchanged in %s, and the new one waits in %s. If the instance did\n"
-                "record the rotation before the connection failed, the new key is now the live one:\n"
-                "fetch the binding (holder-binding) and, if it names the new key, move the .pending\n"
-                "file over the live one. Otherwise re-run --rotate."
-                % (args.instance.rstrip("/"), e.reason, path, target))
-        # The key is ALREADY on disk at this point, and only HTTPError was caught, so a
-        # connection failure exited with a traceback and left the wallet in a state nobody
-        # had named. lab/linkability measured what that state does: `present --holder-nonce`
-        # emits `holder_proof` WITHOUT `holder_binding`, identically at every verifier, which
-        # is a stable one-bit fingerprint of this holder's device state. Saying so is the
-        # point of this message: the holder is the only person who can put it right.
         raise SystemExit(
-            "could not reach %s to register the binding (%s).\n"
+            "could not reach %s (%s).\n"
             "\n"
-            "The holder key IS generated and saved in %s. Nothing was lost, and the private\n"
-            "half never left this machine. But the wallet is now HALF-BOUND: it can prove\n"
-            "possession, and its presentations will carry holder_proof with no\n"
-            "holder_binding beside it. A relying party can see that field is missing, it is\n"
-            "missing in the same way at every relying party, and few enough holders are in\n"
-            "that state that it distinguishes you.\n"
-            "\n"
-            "Re-run `holder-keygen` against a reachable instance to finish the binding. It\n"
-            "reuses nothing: a second run mints a new key, so pass --rotate if the first one\n"
-            "was ever registered (it signs the change with the key saved here)."
-            % (args.instance.rstrip("/"), e.reason, path))
-    if live:
-        os.replace(target, path)
+            "The new key waits in %s and nothing in use has changed. The instance may have\n"
+            "recorded it before the connection failed: %s"
+            % (args.instance.rstrip("/"), e.reason, pending,
+               "fetch the binding (holder-binding) and, if it\nnames the new key, move the .pending file over "
+               "the live one. Otherwise re-run --rotate." if live else
+               "re-run holder-keygen with the same code, and\nit finishes with the key that is waiting."))
+    os.replace(pending, path)
     out = os.path.join(wallet, "holder_binding.json")
     with open(out, "w") as f:
         json.dump(binding, f, indent=2)
     sys.stdout.write("holder key %s; the private half stays in %s\nbinding written to %s\n"
-                     % ("rotated" if args.rotate else "bound", path, out))
+                     % ("rotated" if args.rotate else "registered", path, out))
     return 0
 
 
@@ -384,6 +442,14 @@ def _holder_proof(wallet, token_value, context_id, verifier_nonce):
 _AGENT_KEY_FILE = "agent_key.json"
 
 
+def _holder_key_algorithm(wallet):
+    path = _holder_key_path(wallet)
+    if not os.path.isfile(path):
+        return None
+    with open(path) as f:
+        return json.load(f)["algorithm"]
+
+
 def _sign_with_holder_key(wallet, statement_bytes, algorithm=None):
     """Sign bytes with the holder key held here. Returns (signature_hex, public_key_hex, alg)
     or None when there is no key or no signer installed.
@@ -396,7 +462,8 @@ def _sign_with_holder_key(wallet, statement_bytes, algorithm=None):
     with open(path) as f:
         key = json.load(f)
     try:
-        import oqs  # type: ignore
+        with contextlib.redirect_stdout(sys.stderr):    # its import prints a line; stdout is the caller's
+            import oqs  # type: ignore
     except Exception:  # noqa: BLE001
         return None
     alg = algorithm or key["algorithm"]
@@ -519,13 +586,38 @@ def cmd_sign(args):
     return 0
 
 
+_NOT_SENT = 4       # exit code: the holder did not say yes, and nothing was sent
+
+
+def _holder_says_yes(question):
+    """Ask once, on the terminal, and beside the answer rather than in it: stdout is the caller's.
+    Only a typed yes is yes. With no terminal to show the question or to answer it, it is no."""
+    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+        sys.stderr.write("Nothing was sent: no terminal to ask on, and no --yes.\n")
+        return False
+    sys.stderr.write(question)
+    sys.stderr.flush()
+    try:
+        said_yes = input().strip().lower() == "yes"
+    except (EOFError, KeyboardInterrupt):
+        said_yes = False
+        sys.stderr.write("\n")
+    if not said_yes:
+        sys.stderr.write("Nothing was sent.\n")
+    return said_yes
+
+
 def cmd_login(args):
     """Authenticate to a relying party through your issuing authority (P8.4): present the held
     credential at the authorize endpoint with the relying party's nonce and PKCE challenge and
-    receive the authorization code to hand back to the relying party. Nothing about the login
-    is recorded at the authority."""
+    receive the authorization code to hand back to the relying party. The authority keeps no
+    record that names both the credential and the relying party.
+
+    The wallet names the client id and the context and asks once before it signs or sends
+    anything: whoever started the login is let in by it, and only the holder knows whether that was
+    them. --yes answers for drills and scripts. With --step-up the registered holder key signs this
+    one login: the relying party, its nonce and its PKCE challenge."""
     import urllib.error
-    import urllib.request
     wallet = _wallet_dir(args)
     pack = _load_credential(wallet)
     body = {"client_id": args.client_id, "nonce": args.nonce, "code_challenge": args.code_challenge,
@@ -534,12 +626,29 @@ def cmd_login(args):
             "signature_hex": pack.get("signature_hex")}
     if args.code:
         body["presented_code"] = args.code
-    req = urllib.request.Request(args.instance.rstrip("/") + "/api/v1/auth/authorize",
-                                 data=json.dumps(body).encode("utf-8"),
-                                 headers={"Content-Type": "application/json"}, method="POST")
+    no_key = ("a step-up needs the holder key registered with your code (run: polaris-wallet "
+              "holder-keygen) and liboqs-python")
+    if args.step_up and not _holder_key_algorithm(wallet):
+        raise SystemExit(no_key)
+    # json.dumps: whoever sent the holder here chose these characters, and none of them may move the
+    # cursor or stand for another letter unseen.
+    sys.stderr.write("This login is for the relying party with client id %s (context %d).\n"
+                     % (json.dumps(args.client_id), args.context))
+    if not args.yes and not _holder_says_yes(
+            "Say no if you did not start this login yourself, at that service: whoever did start it "
+            "would be let in as you.\nGo on? Type yes, or press Enter for no: "):
+        return _NOT_SENT
+    if args.step_up:
+        proof = {"format": "polaris-login-proof/1", "token_value": pack.get("token_value"),
+                 "client_id": args.client_id, "context_id": args.context, "nonce": args.nonce,
+                 "code_challenge": args.code_challenge, "issued_at": _utc_now(),
+                 "algorithm": _holder_key_algorithm(wallet)}
+        signed = _sign_with_holder_key(wallet, hashlib.sha3_256(_login_proof_canonical(proof)).digest())
+        if not signed:
+            raise SystemExit(no_key)
+        body["login_proof"] = {"issued_at": proof["issued_at"], "signature_hex": signed[0]}
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            out = json.loads(r.read().decode("utf-8"))
+        out = _post_json(args.instance, "/api/v1/auth/authorize", body)
     except urllib.error.HTTPError as e:
         raise SystemExit("authorization refused: HTTP %d %s" % (e.code, e.read().decode("utf-8", "replace")[:200]))
     sys.stdout.write(json.dumps(out, indent=2) + "\n")
@@ -649,6 +758,20 @@ def cmd_prove_membership(args):
     return 0
 
 
+#: Options that carry a relying party's text. It may be random and begin with a hyphen, which the
+#: parser takes for another option unless the value is joined to its own.
+_THEIR_TEXT = ("--client-id", "--nonce", "--code-challenge", "--holder-nonce", "--verifier-scope")
+
+
+def _joined(argv):
+    """The arguments with each of those values joined to its option: `--nonce -x` as `--nonce=-x`."""
+    out, rest = [], iter(argv)
+    for arg in rest:
+        value = next(rest, None) if arg in _THEIR_TEXT else None
+        out.append(arg if value is None else arg + "=" + value)
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Polaris holder wallet (PE.7).")
     ap.add_argument("--wallet", help="wallet directory (default: ~/.polaris-wallet)")
@@ -682,7 +805,8 @@ def main(argv=None):
 
     p = sub.add_parser("holder-keygen", help="generate a holder key and bind its public half to the credential (P9.1)")
     p.add_argument("--algorithm", default="ML-DSA-65", choices=["ML-DSA-65", "ML-DSA-87"])
-    p.add_argument("--rotate", action="store_true", help="replace the bound key rather than binding a first one")
+    p.add_argument("--rotate", action="store_true", help="replace the bound key, signed by it, rather than binding a first one")
+    p.add_argument("--code", help="the one-time registration code handed to you in person; left out, the wallet asks for it")
     p.add_argument("--instance", default=os.environ.get("POLARIS_INSTANCE", "http://127.0.0.1:5000"),
                    help="the issuing authority's instance")
     p.set_defaults(fn=cmd_holder_keygen)
@@ -703,7 +827,9 @@ def main(argv=None):
     p.add_argument("--out", help="write the proof to a file instead of stdout")
     p.set_defaults(fn=cmd_prove_membership)
 
-    p = sub.add_parser("grant", help="authorize an agent for named actions without handing over the holder key (P9.8)")
+    p = sub.add_parser("grant", help="authorize an agent for named actions without handing over the holder key; the "
+                                     "service also checks the credential, so whoever brings the chain to it carries "
+                                     "the credential too (P9.8)")
     p.add_argument("--agent-key", required=True, help="the agent's PUBLIC key hex; it proves possession of the private half to act")
     p.add_argument("--agent-algorithm", default="ML-DSA-65", help="the agent key's algorithm")
     p.add_argument("--action", action="append", required=True,
@@ -730,6 +856,11 @@ def main(argv=None):
     p.add_argument("--context", type=int, required=True, help="verification context id")
     p.add_argument("--disclosure-level", default="ZERO_KNOWLEDGE", help="ZERO_KNOWLEDGE (default), SELECTIVE or FULL")
     p.add_argument("--code", help="a code for the issuing authority (a duress code records a signal and is served identically)")
+    p.add_argument("--step-up", action="store_true",
+                   help="sign this login with your registered holder key, for a relying party that asks for it")
+    p.add_argument("--yes", action="store_true",
+                   help="answer yes when the wallet asks whether you started this login, for drills and scripts; "
+                        "without a yes it sends nothing (exit 4)")
     p.set_defaults(fn=cmd_login)
 
     p = sub.add_parser("sign", help="sign a document on your behalf via your issuing authority (the document never leaves the wallet)")
@@ -740,7 +871,7 @@ def main(argv=None):
     p.add_argument("--out", help="write the signed container to a file instead of stdout")
     p.set_defaults(fn=cmd_sign)
 
-    args = ap.parse_args(argv)
+    args = ap.parse_args(_joined(sys.argv[1:] if argv is None else argv))
     return args.fn(args)
 
 

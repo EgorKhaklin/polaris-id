@@ -441,6 +441,9 @@ services:
       # docs/operator/FAILOVER.md); POLARIS_REPLICATION_CIDR (default 'samenet')
       # scopes pg_hba for a remote standby.
       POLARIS_REPLICATOR_PASSWORD_FILE: /run/secrets/polaris_replicator_password
+      # The login that makes registration codes: docker-init.sh gives it this password at the first
+      # init. Mounted here and nowhere else; the application's container never holds it.
+      POLARIS_REGISTRAR_PASSWORD_FILE: /run/secrets/polaris_registrar_password
       # Continuous WAL archiving (pgBackRest), ON by default since lab record 017
       # (gate row OP-14): a restore to a point in time needs the archive from
       # before the failure. docker-init.sh turns archive_mode on and creates the
@@ -468,6 +471,7 @@ services:
       - polaris_db_password
       - polaris_db_root_password
       - polaris_replicator_password
+      - polaris_registrar_password
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ../polaris_sql:/docker-entrypoint-initdb.d/sql:ro
@@ -578,6 +582,8 @@ secrets:
     file: ${POLARIS_SECRETS_DIR:-./secrets}/polaris_db_root_password
   polaris_replicator_password:
     file: ${POLARIS_SECRETS_DIR:-./secrets}/polaris_replicator_password
+  polaris_registrar_password:
+    file: ${POLARIS_SECRETS_DIR:-./secrets}/polaris_registrar_password
   # ML-DSA-65 signing keypair (JSON: algorithm + secret_key_hex + public_key_hex),
   # minted by polaris-generate-secrets.sh. The public key is the trust anchor.
   polaris_signing_key:

@@ -86,7 +86,12 @@ plus whatever overlays `POLARIS_COMPOSE_EXTRA` names. In order:
    (app, edge, pooler, database, etcd) built by
    [`scripts/polaris-image-build.sh`](../../scripts/polaris-image-build.sh) `--stack prod`.
 5. Infrastructure up (`postgres`, `pgbouncer`, `redis`, `caddy`) without
-   touching the app containers, so the running app keeps serving.
+   touching the app containers, so the running app keeps serving. A database
+   container that is made anew can get another address, so a query has to reach
+   the database through the pooler before the deploy goes on. When none does
+   within 10 seconds, the pooler is started again; when still none does, the
+   deploy stops here and says so. A pooler that reaches the database is not
+   touched.
 6. Migrations applied and database objects synced against the running server
    (`polaris-migrate.sh --up` and `--sync-objects`, both piped over stdin into
    the postgres container). WAL archiving is on by default
@@ -248,6 +253,17 @@ once (only the secret's scrypt hash is kept):
 ./scripts/polaris-rp-register.sh "<organization>" --justification "<why, at least 20 characters>"
 ```
 
+### Registration codes for holder keys
+
+A holder registers their own key with a one-time code handed over in person.
+[`scripts/polaris-registration-code.sh`](../../scripts/polaris-registration-code.sh) makes one as the
+login `polaris_registrar`, through the postgres container, and prints it once
+([OPERATIONS.md](OPERATIONS.md), [SECRETS.md](SECRETS.md#41-the-login-that-makes-registration-codes)):
+
+```bash
+./scripts/polaris-registration-code.sh "<credential>"
+```
+
 ## Environment variables
 
 Every row is read by [`polaris_web/app.py`](../../polaris_web/app.py),
@@ -273,6 +289,7 @@ the remaining variables come from the shell or `polaris.env`.
 | `POLARIS_METRICS_ALLOW` | Which clients the edge lets reach `/metrics`, `/api/metrics` and the health answers (`/api/health`, `/api/health/ready`, `/api/health/live`); everyone else gets 404. The metrics surfaces carry the duress signal, the health answers report every component, and none authenticates. Caddy syntax, a CIDR such as `10.20.0.0/16`; a Prometheus or a probe on the stack's network asks `app:8000` directly instead. | unset: no client (behind a load balancer or NAT every internet client is a private address) |
 | `POLARIS_DB_PASSWORD` / `POLARIS_DB_PASSWORD_FILE` | `polaris_app` role password. The file form wins. | dev fallback; prod compose mounts `/run/secrets/polaris_db_password` |
 | `POLARIS_APP_PASSWORD` / `POLARIS_APP_PASSWORD_FILE` | `docker-init.sh` only, first boot: rotates the `polaris_app` role to this value. Refused under 16 characters; under 24 it must also carry a digit, a letter, and a symbol. | unset; prod compose points the file form at the same DB-password secret |
+| `POLARIS_REGISTRAR_PASSWORD_FILE` | `docker-init.sh` only, first boot: gives the login `polaris_registrar`, which makes registration codes, the password in this file and its right to log in. Refused under 24 characters. Unset, the role cannot log in. | unset; prod compose mounts `/run/secrets/polaris_registrar_password` into the postgres container alone |
 | `POLARIS_RATE_LIMIT_BACKEND` | `auto` / `memory` / `redis`. `auto` picks Redis when `POLARIS_REDIS_URL` is set, otherwise in-memory. | `auto` |
 | `POLARIS_REDIS_URL` | Redis URL, e.g. `redis://127.0.0.1:6379/0`. Required for accurate per-IP limits when more than one worker runs. | unset; prod compose sets `redis://redis:6379/0` |
 | `POLARIS_WORKERS` / `WEB_CONCURRENCY` | gunicorn worker count; `POLARIS_WORKERS` wins over `WEB_CONCURRENCY`. `gunicorn.conf.py` re-exports the resolved value as `POLARIS_WORKERS` so `security.py` can warn on a multi-worker in-memory limiter. | 4 |

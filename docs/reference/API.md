@@ -535,6 +535,10 @@ is authenticity plus authorization, never identity. Register a relying party wit
 `polaris rp-register "<org name>"`, which prints a `client_id` and a
 `client_secret` once (only the scrypt hash is stored).
 
+Two of these routes ask for an operator's login: `POST /api/v1/sign/<agency_id>` and
+`POST /api/v1/exchange-receipt/<agency_id>`. On every other one an operator's session cookie that comes with
+the request is not read, renewed or cleared, and the answer is the one given without it.
+
 ### `POST /api/v1/oauth/token`
 
 OAuth2 client-credentials grant ([RFC 6749 §4.4](https://www.rfc-editor.org/rfc/rfc6749#section-4.4)).
@@ -615,22 +619,31 @@ P9.1. Bind, rotate or revoke the HOLDER's own key for a credential. Every call p
 genuine credential (`token_value` + `signature_hex`), exactly as the status assertion does. No
 session, no bearer, no operator, and the holder's PRIVATE key is never sent or asked for.
 
-Possession makes only the first binding, and the first after a revocation: it is what every
-relying party that took a full presentation has seen. Once a key is bound, `rotated` and
-`revoked` also carry `change_proof`, the live key's signature over
-`polaris-holder-key-change/1` (WIRE-SPEC 3.15), made within 300 seconds.
+Possession changes nothing by itself: it is what every relying party that took a full
+presentation has seen. A binding also carries `registration`, made on the device with the
+one-time code its holder was handed in person: the exact text of a
+`polaris-holder-registration/1` statement (WIRE-SPEC 3.21), which names the key, and its
+HMAC-SHA256. The code itself is never sent. Once a key is bound, `rotated` and `revoked` carry
+`change_proof`, the live key's signature over `polaris-holder-key-change/1` (WIRE-SPEC 3.15),
+made within 300 seconds.
 
-Request: `{ token_value, signature_hex, holder_public_key_hex, holder_algorithm?, event?,
-change_proof? { issued_at, signature_hex } }` where `event` is `bound` (default), `rotated` or
-`revoked`.
+Request: `{ token_value, signature_hex, event?, registration? { statement, mac_hex },
+holder_public_key_hex?, holder_algorithm?, change_proof? { issued_at, signature_hex } }` where
+`event` is `bound` (default), `rotated` or `revoked`. `holder_public_key_hex` and
+`holder_algorithm` name the new key of a rotation; a binding's key is named in its statement and
+nowhere else.
 Response: the issuer-signed `polaris-holder-binding/1` now in force.
 
 Refusals: `400 not_verifiable` when the presented credential is not genuine, `409 not_active`
-when the credential is not ACTIVE, `409 holder_key_bound` when binding over a live key,
-`409 no_holder_key` when rotating or revoking with nothing bound, `401 change_proof_required`,
-`401 stale` and `401 invalid_change_proof` for a missing, old or unverifiable change proof,
-`429 rate_limited`. The register behind it is append-only, so a binding is never rewritten;
-a rotation is a new event and the previous key stops being current.
+when the credential is not ACTIVE, `401 registration_code_required` when a binding carries no
+registration, `400 invalid_request` when the registration is not of the format (its `leaves` must
+be empty), `403 registration_refused` when its code does not count: wrong, used, replaced, expired
+or for another credential, one answer for all; `409 no_holder_key` when rotating or revoking with
+nothing bound, `401 change_proof_required`, `401 stale` and `401 invalid_change_proof` for a
+missing, old or unverifiable change proof, `429 rate_limited`. A key registered with a code is not
+replaced by another code; a key bound without one is. The register behind it is
+append-only, so a binding is never rewritten; a rotation is a new event and the previous key stops
+being current.
 
 ### `POST /api/v1/holder-binding`
 
@@ -825,11 +838,11 @@ published revocation). The protocol is specified in
 
 ### `GET /api/v1/federation-status-bundle/<agency_id>`
 
-**Public; no auth.** An aggregate **status bundle** (roadmap P3.2c): one short-lived,
-signed artifact that **mirrors** the revocation feed and epoch checkpoint of the publisher
-and every authority it federates with, so a relying party fetches it once and checks any
-member's credential offline instead of fetching each authority's feed separately. Signed
-with the publisher's own key over `SHA3-256(canonical)`, short-lived
+**Public; no auth.** An authority's **status bundle** (roadmap P3.2c): one signed artifact whose one
+member is the publisher itself, with its revocation feed and epoch checkpoint, so a relying party
+fetches both at once and checks the authority's credentials offline. The format holds any number of
+members, each under its own authority's signature. Signed with the publisher's own key over
+`SHA3-256(canonical)`, short-lived
 (`POLARIS_STATUS_BUNDLE_TTL`, default one hour). `404` if the agency does not exist or is
 not federated; `503` as for the feed.
 
@@ -911,20 +924,29 @@ two-instance federation drill.
 
 **Possession-authenticated; no session (P8.4, the holder side).** Body `{client_id, nonce,
 code_challenge, code_challenge_method: "S256", context_id, disclosure_level, token_value,
-signature_hex, presented_code?, require_zk?, zk?: {epoch_id, nonce, proof_bundle},
+signature_hex, presented_code?, require_holder_key?, login_proof?: {issued_at, signature_hex},
 required_enrollment?}`. The relying party must hold the `authenticate` scope (uniform `401
-invalid_client` otherwise); the credential must be ACTIVE and permitted in `context_id`, the
-context the ID token names (`403 forbidden`); a wrong or unknown
+invalid_client` otherwise); a `context_id` that does not exist is `400 invalid_request`, one answer
+whatever credential, proof or code is beside it, none of which is read; the credential must be
+ACTIVE and permitted in that context, the one the ID token names (`403 forbidden`); a wrong or unknown
 credential is the uniform `400 not_verifiable`; an unmet step-up is `403
-insufficient_assurance`; a duress code is served identically and recorded silently. The relying
-party's REGISTERED policy binds (v9.336): its `require_zk`, `required_enrollment` and
+insufficient_assurance`, answered before the credential's state, its contexts and the enrollment
+are judged; a duress code beside a proved login (the genuine credential, and `login_proof` where
+one is asked for or sent), the credential ACTIVE or not, is served identically and recorded
+silently. The relying
+party's REGISTERED policy binds: its `require_holder_key`, `required_enrollment` and
 `required_context_id` apply whatever the request says, a request may only add a requirement,
 and a context other than the registered one is `403 policy_violation`. What a request adds is
-a boolean `require_zk` and a `required_enrollment` of `PENDING_ENROLLMENT`, `ENROLLED` or
+a boolean `require_holder_key` and a `required_enrollment` of `PENDING_ENROLLMENT`, `ENROLLED` or
 `EXEMPT` (`400 invalid_request` otherwise). Enrollment statuses are exclusive, so a registered
 status and a different requested one both apply and cannot both be met (`403
 insufficient_enrollment`). Returns
-`{code, expires_in, acr}`: an encrypted, opaque, stateless, 60-second authorization code bound to
+`{code, expires_in, acr}`, where `acr` is `polaris:possession`, or `polaris:possession+key` for a
+stepped-up login. The step-up is `login_proof`: the signature of the holder's registered key over
+the `polaris-login-proof/1` statement of this request (WIRE-SPEC 3.21), made within 300 seconds;
+one that is sent is checked whether or not it was asked for. It is accepted from a key registered
+with a one-time code, or rotated from one. `zk` and `require_zk` in a
+request are `400 invalid_request` naming these fields. The code is an encrypted, opaque, stateless, 60-second authorization code bound to
 the PKCE challenge. The rate limiter's counters, keyed by the credential-hash prefix and the client IP, live in Redis memory until 61 seconds after the last request each counts ([auth-broker.md](../design/auth-broker.md)). The wallet's `login` command drives this route.
 
 ### `POST /api/v1/auth/token`
@@ -933,11 +955,14 @@ the PKCE challenge. The rate limiter's counters, keyed by the credential-hash pr
 `grant_type=authorization_code`, `code`, `code_verifier`. The code must be this instance's,
 unexpired, issued to this client, bound to the verifier (S256), and unused -- its hash is
 consumed in the append-only `AuthCodeConsumed` register, so a replay is `400 invalid_grant`.
-Returns `{id_token, token_type: "polaris-id-token", expires_in}`: a `polaris-id-token/1`
-signed by the holder's issuing agency (`iss, sub, aud, nonce, context_id, disclosure_level,
-acr, enrollment, auth_time, iat, exp`). `sub` is
-`SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`: stable for one credential
-at one relying party, and a different value at another. It is not a person identifier.
+Returns `{id_token, token_type: "polaris-id-token", expires_in, previous_id_token?}`: a
+`polaris-id-token/1` signed by the holder's issuing agency (`iss, sub, aud, nonce, context_id,
+disclosure_level, acr, enrollment, auth_time, iat, exp`). `sub` is what this relying party knows the
+credential by: stable for one credential at one relying party, and a different value at another. It is
+not a person identifier, and a relying party compares it and does not compute it. `previous_id_token`
+is there only during the overlap of a renewed subject: a second `polaris-id-token/1`, alike but for
+`sub`, which is the subject being replaced. Verify both; look up the new `sub`, and if no account has
+it, look up the old one and write the new one into that account.
 Verified offline with `verify_id_token` (audience, nonce, freshness, issuer trust). Specified in
 [auth-broker.md](../design/auth-broker.md); wire spec section 3.13.
 
@@ -1793,6 +1818,10 @@ the Rust prover, and
 calls `uc11_close_epoch` (per-procedure advisory lock: 6th catalog
 entry; v8.23).
 
+An epoch is closed over the credentials of every authority. An `admin`
+account bound to one authority is answered `403` and nothing is written;
+an `admin` account that is not bound to one closes the epoch.
+
 Request body:
 
 ```json
@@ -1813,8 +1842,8 @@ Response:
 ```
 
 Errors: `400` on missing/invalid fields or DB constraint violation;
-`404` if no eligible tokens for the given context; `401` if session
-is missing `user_id`.
+`403` for an account bound to one authority; `404` if no eligible tokens
+for the given context; `401` if session is missing `user_id`.
 
 ### `GET /api/zk/epoch/<epoch_id>`
 

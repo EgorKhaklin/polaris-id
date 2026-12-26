@@ -117,6 +117,7 @@ RULES_MIGRATION = "2026-12-23-020-rules-rest-on-the-schemas-own-objects"
 AGENCY_INSERTS = ("SELECT a.attname FROM pg_attribute a WHERE a.attrelid = 'public.agency'::regclass AND a.attnum > 0 AND NOT "
                   "a.attisdropped AND has_column_privilege('polaris_app', a.attrelid, a.attnum, 'INSERT') ORDER BY 1")
 AGENCY_MIGRATION = "2026-12-24-010-authority-created-without-a-key"
+LOGIN_MIGRATION = "2026-12-24-015-login-step-up-by-the-holders-key"
 
 
 def _env():
@@ -498,6 +499,7 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
         cls.admin("postgres", "DO $$ BEGIN "
                   "IF to_regrole('polaris_app') IS NULL THEN CREATE ROLE polaris_app LOGIN PASSWORD 'polaris_dev_password'; END IF; "
                   "IF to_regrole('polaris_console_reader') IS NULL THEN CREATE ROLE polaris_console_reader NOLOGIN NOINHERIT; END IF; "
+                  "IF to_regrole('polaris_registrar') IS NULL THEN CREATE ROLE polaris_registrar NOLOGIN NOINHERIT; END IF; "
                   "END $$",
                   "CREATE ROLE %s LOGIN NOSUPERUSER PASSWORD '%s'" % (cls.OWNER, password))
         cls.addClassCleanup(cls._drop)
@@ -808,6 +810,35 @@ SELECT c.oid::regclass AS partition, c.relowner::regrole AS owner, p.relowner::r
                               "p.objid = d.objid AND p.deptype IN ('a', 'i') AND p.refclassid = 'pg_class'::regclass AND "
                               "o.type = 'sequence')")
         self.assertEqual(int(kept[0]), len(left) - 1, "an object is gone, or has another owner")
+
+    def test_what_a_superusers_migration_makes_is_the_owners(self):
+        """A superuser runs the login migration in this owner's schema, up and down. The owner's next runs, which
+        look at every object's owner first, go on, and every fact is the one the owner's own run leaves."""
+        db = self._db("login", self.base)
+        relations = ("SELECT c.relname, c.relowner::regrole FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace "
+                     "AND c.relkind IN ('r', 'p', 'v', 'm', 'S') ORDER BY 1")
+
+        def held():
+            return set(self.admin(db, FACTS)) | set(self.admin(db, relations))
+
+        ups = sorted(p.name[:-len(".up.sql")] for p in (ROOT / "polaris_sql" / "migrations").glob("*.up.sql"))
+        steps = str(len(ups) - ups.index(LOGIN_MIGRATION))
+        self.passes(db, "--sync-objects")   # a copy of a database lacks its settings, and this writes them
+        above = held()
+        self.passes(db, "--down", steps)
+        below = held()
+        self.assertGreater(len(above - below), 20, "control: the migration makes something")
+        self.passes(db, "--up", env=self.env)
+        with self.subTest("up"):
+            for args in (("--status",), ("--up",), ("--sync-objects",)):
+                self.passes(db, *args)
+            self.assertEqual(sorted(above ^ held()), [])
+        with self.subTest("down"):
+            self.passes(db, "--down", steps, env=self.env)
+            self.assertEqual(sorted(below ^ held()), [])
+            self.passes(db, "--status")
+            self.passes(db, "--up")
+            self.assertEqual(sorted(above ^ held()), [])
 
     def test_a_transaction_open_from_before_is_waited_for(self):
         """What a role makes in a transaction of its own is in no catalog the look reads until it commits. So the

@@ -103,12 +103,19 @@ VALUES (:applicant_one_proofing, :referee, :applicant_one, 'IAL2', 'SOCIAL_WORKE
 CALL uc_pseudonymize_individual(:erasure_one, :seed_user, 'pg-upgrade-drill-seed: a notional erasure');
 CALL uc_pseudonymize_individual(:erasure_two, :seed_user, 'pg-upgrade-drill-seed: a notional erasure');
 
--- HolderKeyEvent: written only through uc_record_holder_key_event (2026-10-01-003), which keeps
--- bound, rotated and revoked in order for a live credential. A binding, then a rotation signed by
--- the bound key. Notional public keys: the hex of SHA-512 of a label.
+-- HolderRegistrationCode and HolderKeyEvent: a code made by uc_create_registration_code and used by
+-- uc_register_holder, which binds the first key (2026-12-24-015); then a rotation signed by that key,
+-- through uc_record_holder_key_event. And a code not used yet. Notional public keys: the hex of
+-- SHA-512 of a label.
 SELECT encode(sha512(convert_to('pg-upgrade-drill-seed holder key 1', 'UTF8')), 'hex') AS holder_key_one,
        encode(sha512(convert_to('pg-upgrade-drill-seed holder key 2', 'UTF8')), 'hex') AS holder_key_two \gset
-SELECT uc_record_holder_key_event(:token_a, :'holder_key_one', 'ML-DSA-65', 'bound') AS holder_key_bound;
+SELECT uc_create_registration_code(:'token_a_value', sha256('pg-upgrade-drill-seed code 1')) AS code_one_until;
+SELECT uc_register_holder(s, polaris_hmac_sha256(sha256('pg-upgrade-drill-seed code 1'), convert_to(s, 'UTF8')))
+       AS holder_key_bound
+  FROM (SELECT jsonb_build_object('format', 'polaris-holder-registration/1', 'token_value', :'token_a_value',
+               'holder_public_key_hex', :'holder_key_one', 'holder_algorithm', 'ML-DSA-65',
+               'leaves', '{}'::jsonb)::text AS s) r;
+SELECT uc_create_registration_code(:'token_b_value', sha256('pg-upgrade-drill-seed code 2')) AS code_two_until;
 SELECT uc_record_holder_key_event(:token_a, :'holder_key_two', 'ML-DSA-65', 'rotated',
                                   :'holder_key_one') AS holder_key_rotated;
 

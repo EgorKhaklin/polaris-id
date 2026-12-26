@@ -7,7 +7,30 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ---
 
-## Unreleased
+## v1.1.1 — 2026-12-26 (security fixes to the sign-in)
+
+This release contains security fixes to the sign-in. Whoever runs 1.1.0 upgrades; whoever runs 1.0.0 upgrades to this release and then follows "Upgrading from 1.0.0" in [docs/operator/OPERATIONS.md](docs/operator/OPERATIONS.md#polaris-version-upgrade). Read the line marked Breaking before you upgrade: a relying party that asks for a login step-up, and a holder who registers a first key, need something they did not need in 1.1.0. After the deploy run `./scripts/polaris-rotate-secret.sh polaris_registrar_password` once: until then no registration code can be made.
+
+### Security
+
+- **Breaking**: the login step-up is a proof the holder's own registered key signs for that one login (`polaris-login-proof/1`, `acr` `polaris:possession+key`), and a first holder key is registered with a one-time code handed over in person (`polaris-holder-registration/1`, `polaris-id registration-code`). `require_holder_key` replaces `require_zk`; `zk` and `require_zk` in a login request are answered with 400, and a relying party registered with `require_zk` keeps a required step-up. A relying party that compares `acr` with `polaris:possession+zk` compares it with `polaris:possession+key`. After the upgrade's deploy, run `./scripts/polaris-rotate-secret.sh polaris_registrar_password` once: it gives the login `polaris_registrar` its password, and the counter can make no code before it (Kubernetes, or a database outside the stack: [SECRETS.md](docs/operator/SECRETS.md#41-the-login-that-makes-registration-codes)). Then hand out codes: until a holder has registered a key with one, ordinary showings work as before, and new keys and step-up logins are refused.
+- A login's subject is made with a key of its one relying party, so another relying party cannot compute it: `sub` is an HMAC under that key, which the application role cannot read. A relying party registered before the upgrade keeps its subjects, made without a key, until the owner renews its key at its request, with `polaris-id rp-subject-renew <client_id> --overlap-days N`; during the overlap the token answer also carries `previous_id_token`, with the subject being replaced ([auth-broker.md](docs/design/auth-broker.md)).
+- The sign-in checks a duress code once the login is proved, by the credential and by `login_proof` where one is asked for or sent, and before it judges the credential's state, and is answered as it is for any other code.
+- A route below `/api/v1` that asks for no operator's login asks nothing of an operator's session: with an operator's cookies beside it, it is answered as without them, and neither renews nor ends that session.
+- A request sets its own operator scope, or the empty one, in the first statement on every database connection it uses, the one to the read replica of the high-availability profile included, and keeps it until that connection is closed.
+- An epoch is closed over the credentials of every authority: `POST /api/zk/epoch/close` answers an administrator account bound to one with `403` and writes nothing.
+- The overview counts, for an account bound to an authority, the duress signals `/duress` lists for it, and dates the latest of those; where it cannot count them within its bound it says so and links the list.
+- A login that does not meet its step-up is refused with `insufficient_assurance` before the credential's state, its contexts and the enrollment are judged.
+- A duress record is written once the answer has been sent; a worker that ends in the ordinary ways writes what it holds, and a record that fails keeps no other from being written.
+- A sign-in that names a context that does not exist is answered with `400 invalid_request`, and neither the credential, the holder's proof nor the code beside it is read.
+- `polaris-wallet login` names the relying party's client id and the context and asks the holder once before it signs or sends anything: only a typed yes goes on, and any other answer, or no terminal to ask on, sends nothing and exits with 4. A script that runs it passes `--yes`.
+- `polaris-wallet` takes a relying party's client id, nonce, challenge or scope whatever its first character is, a hyphen included.
+- `polaris-rotate-secret.sh`, and the setup of a new database, give the server each password as its SCRAM-SHA-256 verifier, on standard input, and the script goes on only when the database confirms the change. Whoever has, with an earlier release, rotated a database password or set up a database with a standby's login (`polaris_replicator`) rotates that password once more ([SECRETS.md](docs/operator/SECRETS.md#4-rotation)).
+
+### Fixed
+
+- [DR.md, section 4.3](docs/operator/DR.md#43-database-corruption-full-cluster), the restore of the whole database, stops the database before the forensic snapshot is taken, checks that the snapshot can be read before the volume is emptied, and keeps the superuser's password in its file.
+- `polaris-deploy.sh` goes on after its infrastructure step only when a query reaches the database through the pooler. When none does, as when the database's container was made anew at another address, it starts the pooler again; a pooler that reaches the database is not touched.
 
 ## v1.1.0 — 2026-12-26 (security fixes, two authorities that check one another's IDs, and a card without a phone)
 

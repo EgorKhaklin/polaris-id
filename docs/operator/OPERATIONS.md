@@ -1074,9 +1074,7 @@ front of the database: the operator's scope (`polaris.operator_agency_id`) is a 
 setting, and a pooler in that mode hands it to the next client. Run it in session mode with
 `server_reset_query = DISCARD ALL`, as the shipped one does. A revocation feed, a status
 bundle or a signed document that answers `503` with `the revocation status cannot be signed
-right now` was read under another authority's scope. An operator bound to another authority
-gets this answer too; when a client that is not signed in gets it, look at the pooler's mode
-first.
+right now` was read under another authority's scope: look at the pooler's mode first.
 
 ### gunicorn worker tuning: `WEB_CONCURRENCY`
 
@@ -1428,10 +1426,10 @@ this system about people, so `polaris-id rp-register` requires a `--justificatio
 records it. Changing its policy afterwards is recorded too:
 
 ```bash
-polaris-id rp-register "First National Bank" --require-zk \
+polaris-id rp-register "First National Bank" --require-holder-key \
     --justification "contracted verification volume, ~300/h, step-up required by contract"
-polaris-id rp-policy <client_id> --no-require-zk \
-    --justification "the bank's proof integration slips to Q4; step-up returns then"
+polaris-id rp-policy <client_id> --no-require-holder-key \
+    --justification "the bank's customers register their keys by Q4; step-up returns then"
 polaris-id rp-history <client_id>              # every decision, and who made it
 polaris-id rp-history --weakened-only          # only the bars that were lowered
 ```
@@ -1441,12 +1439,48 @@ On the Docker stack the database answers only on the stack's network, so
 statements as the schema owner through the postgres container, with the same options; `rp-policy`
 and `rp-history` still need a connection as the schema owner.
 
-A change that REDUCES what the party must satisfy (the zero-knowledge step-up turned
-off, a required enrollment dropped, the context restriction lifted, the scope widened,
-the credential re-enabled, the rate limit raised) is refused by the DATABASE without a
-20-character justification, so it is refused through psql as well. A tightening needs
-none. The record is written by `trg_relying_party_audited` rather than by this CLI, so
-a change made any other way appears in `rp-history` on the same terms.
+A change that REDUCES what the party must satisfy (the step-up turned off, a required
+enrollment dropped, the context restriction lifted, the scope widened, the credential
+re-enabled, the rate limit raised) is refused by the DATABASE without a 20-character
+justification, so it is refused through psql as well. A tightening needs none. The record is
+written by `trg_relying_party_audited` rather than by this CLI, so a change made any other
+way appears in `rp-history` on the same terms.
+
+**A relying party's login subjects.** What a relying party knows each holder by is made under a key of
+its own. When it asks for the next one:
+
+```bash
+polaris-id rp-subject-renew <client_id> --overlap-days 90 \
+    --justification "the bank asked for new subjects, letter of 3 March; it moves its accounts by June"
+```
+
+For those days a login gives the bank both subjects, and it moves each account it finds under the old
+one ([auth-broker.md](../design/auth-broker.md)). The bank picks the length (0 to 366 days), because an
+account whose holder does not log in by then is a new one afterwards. Renew once every application
+process runs this release. On the Docker stack, as the schema owner:
+
+```bash
+cd polaris_web && docker compose -f docker-compose.prod.yml exec -T postgres psql -U postgres -d polaris -1 \
+    -c "SET LOCAL polaris.actor = '<you>'" -c "SET LOCAL polaris.justification = '<why, at least 20 characters>'" \
+    -c "SELECT * FROM uc_renew_login_subject('<client_id>', 90)"
+```
+
+To delete a relying party's row, delete its rows of `RelyingPartySubjectKey` first: the database refuses
+the other order.
+
+**Registration codes.** A holder registers a first key with a one-time code, made at the counter once
+the person is identified and shown there once, to go on the slip they take home:
+
+```bash
+./scripts/polaris-registration-code.sh <credential> --days 30     # on the Docker stack
+polaris-id registration-code <credential> --days 30               # where the database is reachable,
+                                                                  # as polaris_registrar
+```
+
+The code lives 30 days unless `--days` says otherwise, 90 at most. A new code replaces one that was
+not used, and none is made for a credential that is not live, or whose key was registered with a
+code and is still live: that key is changed by its own signature. The login, its password and its
+logging are in [SECRETS.md](SECRETS.md#41-the-login-that-makes-registration-codes).
 
 **Velocity alerts.** `PolarisIssuanceVelocity`, `PolarisRevocationVelocity`,
 and `PolarisVerificationVelocity` fire when one agency's last hour exceeds an
@@ -1561,7 +1595,7 @@ fscrypt recipes with their verification step are all in
 
 The severity ladder, the decision tree, and the recovery procedures by
 failure class are [DR.md](DR.md); every alert has a runbook in
-[RUNBOOKS.md](RUNBOOKS.md). The three triage paths below are the ones that
+[RUNBOOKS.md](RUNBOOKS.md). The triage paths below are the ones that
 start from a symptom rather than an alert.
 
 ### Database unreachable
@@ -1629,10 +1663,135 @@ the app itself is down (see [DR.md](DR.md), section 4.1).
    template is section 8.4). If a new attack class was used, also update
    [DEVNOTES/known-gotchas.md](../../DEVNOTES/known-gotchas.md).
 
+### Suspected takeover of the application
+
+The edge stays shut from step 1 until step 6. Do not restart the host or
+`polaris.service` before that. If the host must restart, run
+`systemctl disable polaris` first, and enable it again at the end.
+
+Work in the install's checkout, as root, in one bash shell. The commands are the
+same on the single node, the blue-green profile and the HA profile:
+
+```bash
+source scripts/polaris-env.sh
+C="docker compose -f polaris_web/docker-compose.prod.yml -f polaris_web/docker-compose.bluegreen.yml -f polaris_web/docker-compose.ha.yml"
+sql() { $C exec -T "$1" psql -X -U postgres -d polaris -c "$2"; }
+```
+
+1. **Stop** the edge, the application and the pooler:
+
+   ```bash
+   $C stop caddy app app-green pgbouncer
+   ```
+
+2. **Keep the logs, then end the database sessions.** Repeat the second command
+   until it returns no row; on the HA profile, with `postgres2` as well:
+
+   ```bash
+   (umask 077; $C logs --no-color --timestamps caddy app app-green pgbouncer >> ~/takeover.log)
+   sql postgres "SELECT pid, client_addr, state, pg_terminate_backend(pid) AS ended FROM pg_stat_activity WHERE usename = 'polaris_app'"
+   ```
+
+   If the images are in doubt, run
+   `POLARIS_BUILD_ARGS=--no-cache ./scripts/polaris-image-build.sh --stack prod`
+   now, in a checkout you trust of the release that runs. If the host is in doubt,
+   this section is not enough: go to
+   [DR.md, section 4.7](DR.md#47-ransomware--encrypted-volume).
+
+3. **Change the database password.** On the HA profile make `postgres` the leader
+   first: the script writes through that member. `$P list` shows the leader, and
+   `$P switchover --primary postgres2 --candidate postgres` moves the lease to
+   it ([The HA profile](#the-ha-profile-living-with-patroni) defines `$P`).
+
+   ```bash
+   ./scripts/polaris-rotate-secret.sh polaris_db_password
+   ```
+
+4. **Withdraw** the sessions, the other secrets and the signing key:
+
+   ```bash
+   ./scripts/polaris-rotate-secret.sh polaris_secret_key --drop-old
+   ./scripts/polaris-rotate-secret.sh polaris_redis_password
+   ```
+
+   Replace the signing key and declare the old one compromised
+   ([KEY-CEREMONY.md](KEY-CEREMONY.md#the-old-key-may-be-known-to-somebody-else)).
+
+   Give every operator who signed in during the window a new password. Then lock
+   the accounts in doubt ([the section above](#suspected-operator-credential-compromise),
+   step 1), in this order, because a new password lifts a lock:
+
+   ```bash
+   docker compose -f polaris_web/docker-compose.prod.yml run --rm --no-deps -u root --entrypoint sh \
+     -v "$PWD/polaris_cli:/cli:ro" -v "$(polaris_secrets_dir)/polaris_db_root_password:/pw:ro" \
+     --cap-add DAC_READ_SEARCH -e POLARIS_DB_HOST=postgres -e POLARIS_DB_USER=postgres \
+     app -c 'POLARIS_DB_PASSWORD=$(cat /pw) exec python /cli/polaris.py user-passwd "$1"' sh <username>
+   ```
+
+   Give every enabled relying party a new secret in its own entry. The first line
+   lists them; repeat the others for each. The last one prints the party's name and
+   then its secret: without a name nothing was changed. Hand each party its secret
+   by the way you use for that.
+
+   ```bash
+   sql postgres "SELECT client_id, org_name, scope, last_used_at FROM RelyingParty WHERE enabled ORDER BY org_name"
+   SECRET=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+   HASH=$(printf %s "$SECRET" | $C exec -T app python -c 'import sys; from werkzeug.security import generate_password_hash as h; print(h(sys.stdin.read(), method="scrypt"))' | tail -n 1)
+   [[ $HASH =~ ^scrypt:[0-9:]+[$][A-Za-z0-9]+[$][0-9a-f]+$ ]] && sql postgres "UPDATE RelyingParty SET client_secret_hash = '$HASH' WHERE client_id = '<client_id>' RETURNING org_name" && echo "$SECRET"
+   ```
+
+5. **Review** the window:
+
+   - the sign-ins ([the section above](#suspected-operator-credential-compromise),
+     step 2, without the line on the user name) beside Caddy's lines in
+     `~/takeover.log`, and every lifecycle event (step 3 there);
+   - every operator's security keys, with that operator, and every holder key
+     recorded in the window, with its holder (`<window start>` is in UTC). The
+     last line removes a security key that nobody knows:
+
+     ```bash
+     sql postgres "SELECT u.username, c.device_label, c.enrolled_at, c.credential_id FROM OperatorWebauthnCredential c JOIN AppUser u USING (user_id) ORDER BY 1, 3"
+     sql postgres "SELECT token_id, event, recorded_at, left(public_key_hex, 16) AS key FROM HolderKeyEvent WHERE recorded_at >= '<window start>' ORDER BY recorded_at"
+     sql postgres "DELETE FROM OperatorWebauthnCredential WHERE credential_id = '<credential_id>'"
+     ```
+
+   - the constraints, the triggers and the row counts
+     ([the section below](#suspected-schema-tampering-dba-level-compromise),
+     steps 2 to 4);
+   - `Agency`, `AgencyTrustAttestation`, `IdentityToken` and `Individual` beside a
+     backup from before the window, by hand. Restore it on another machine into a
+     database of its own ([Restore](#restore), `--target=polaris_restored`), never
+     into the stack.
+
+6. **Open** when the way in is found and closed. If it reached further than the
+   edge and the application (the host, the secrets directory, a backup), close it
+   there and do steps 3 and 4 again first. If no release changes:
+
+   ```bash
+   docker start polaris-caddy
+   ```
+
+   For a corrected release, or after a build in step 2, run
+   `$C stop app app-green`, then deploy
+   ([Polaris version upgrade](#polaris-version-upgrade)): the deploy starts the
+   edge. If it ends with an error, run `$C stop caddy` at once.
+
+   Then replace the credentials that the old signing key signed, as
+   KEY-CEREMONY.md says.
+
+7. **Document:** record a dated post-mortem
+   ([DR.md, section 9, Post-incident review](DR.md)). When it is done, delete
+   `~/takeover.log`: it holds the address of everybody who used the edge.
+
 ### Suspected schema tampering (DBA-level compromise)
 
-1. **Stop writes:** `docker compose -f
-   polaris_web/docker-compose.prod.yml stop app`.
+1. **Stop writes:** stop the application, on the blue-green profile both of
+   them, and the pooler:
+
+   ```bash
+   source scripts/polaris-env.sh
+   docker compose -f polaris_web/docker-compose.prod.yml -f polaris_web/docker-compose.bluegreen.yml stop app app-green pgbouncer
+   ```
 
 2. **Verify constraints intact:**
 

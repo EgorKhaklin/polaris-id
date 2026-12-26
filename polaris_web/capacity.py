@@ -220,6 +220,11 @@ GROWTH = {
         "why": "a binding and a rotation per credential over its life, at the enrollment "
                "surge rate",
     },
+    "HolderRegistrationCode": {
+        "rate": lambda t: 2 * t["enrollment_surge"] / 86400.0,
+        "basis": ASSUMED,
+        "why": "a registration code per credential and one made again, at the enrollment surge rate",
+    },
     "CredentialCopy": {
         # A wallet copy lives at most thirty days (docs/design/oid4vci-issuer.md), so the
         # stress case is every holder keeping one and renewing it monthly. copy_id is 64-bit
@@ -290,6 +295,7 @@ BOUNDED = {
     "VerificationContext": "one row per verification context an authority defines",
     "AppUser": "one row per operator account",
     "RelyingParty": "one row per registered relying party",
+    "RelyingPartySubjectKey": "one row per registered relying party, and one more per renewal",
     "AgencyEvent": "changes to authorities, an administrative rate",
     "AppUserEvent": "changes to operator accounts, an administrative rate",
     "RelyingPartyEvent": "changes to relying parties, an administrative rate",

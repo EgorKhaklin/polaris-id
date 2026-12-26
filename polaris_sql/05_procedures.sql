@@ -2768,13 +2768,282 @@ COMMENT ON FUNCTION credential_copy_valid_indexes(INTEGER, DATE, INTEGER) IS
   'The indexes of one status list that read VALID now; every other index is published as 1.';
 
 -- ============================================================================
--- uc_record_holder_key_event (2026-10-01, review S2): the holder key register's only writer.
+-- The registration code of a first holder key (docs/design/holder-side-keys.md): one routine makes
+-- it, for the counter's login, and one spends it, for the application.
+-- ============================================================================
+
+-- The key that counts for the login step-up: the live one, when its chain began with a code. A
+-- rotation carries that on, because each is signed by the key before it. One row or none. It reads
+-- the latest event as it stands, not as of the transaction's start, so a routine that waited for
+-- the register's lock sees the change it waited for. A function and not a column of
+-- HolderKeyCurrent, because every fresh install replays the released migrations that define that
+-- view and retype the columns under it.
+CREATE OR REPLACE FUNCTION holder_key_by_code(p_token_id INTEGER)
+RETURNS TABLE (public_key_hex TEXT, algorithm VARCHAR(40))
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
+    SELECT k.public_key_hex, k.algorithm
+      FROM (SELECT e.public_key_hex, e.algorithm, e.event FROM HolderKeyEvent e
+             WHERE e.token_id = p_token_id
+             ORDER BY e.effective_at DESC, e.event_id DESC LIMIT 1) k
+     WHERE k.event <> 'revoked'
+       AND (SELECT b.code_id FROM HolderKeyEvent b
+             WHERE b.token_id = p_token_id AND b.event = 'bound'
+             ORDER BY b.effective_at DESC, b.event_id DESC LIMIT 1) IS NOT NULL
+$$;
+COMMENT ON FUNCTION holder_key_by_code(INTEGER) IS
+  'The credential''s live holder key if it was registered with a one-time code, or rotated from one '
+  'that was: the only key the login step-up accepts.';
+
+-- HMAC-SHA256 (RFC 2104) from the server's own sha256, so no extension is needed.
+CREATE OR REPLACE FUNCTION polaris_hmac_sha256(p_key BYTEA, p_message BYTEA) RETURNS BYTEA
+LANGUAGE plpgsql IMMUTABLE STRICT
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_block  BYTEA := CASE WHEN octet_length(p_key) > 64 THEN sha256(p_key) ELSE p_key END;
+    v_inner  BYTEA;
+    v_outer  BYTEA;
+BEGIN
+    v_block := v_block || decode(repeat('00', 64 - octet_length(v_block)), 'hex');
+    v_inner := v_block;
+    v_outer := v_block;
+    FOR i IN 0..63 LOOP
+        v_inner := set_byte(v_inner, i, get_byte(v_block, i) # 54);   -- 0x36
+        v_outer := set_byte(v_outer, i, get_byte(v_block, i) # 92);   -- 0x5c
+    END LOOP;
+    RETURN sha256(v_outer || sha256(v_inner || p_message));
+END$$;
+COMMENT ON FUNCTION polaris_hmac_sha256(BYTEA, BYTEA) IS
+  'HMAC-SHA256 over the server''s own sha256; held to the published vectors by test.';
+
+-- Make a code for a credential: called at the counter, where the person is. The caller made the
+-- code and sends the key derived from it, never the code. A live code made before is replaced at
+-- once. Refused for a credential that is not live, and while the live key was itself registered
+-- with a code: that key changes by its own signature, and after the holder revokes it a new code
+-- can be made. EXECUTE belongs to polaris_registrar (09_grants.sql).
+CREATE OR REPLACE FUNCTION uc_create_registration_code(
+    p_token_value  TEXT,
+    p_mac_key      BYTEA,
+    p_days         INTEGER DEFAULT 30
+) RETURNS TIMESTAMP
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET timezone = 'UTC'
+AS $$
+DECLARE
+    v_token_id  INTEGER;
+    v_now       TIMESTAMP := CURRENT_TIMESTAMP AT TIME ZONE 'UTC';
+    v_until     TIMESTAMP;
+BEGIN
+    IF p_days IS NULL OR p_days NOT BETWEEN 1 AND 90 THEN
+        RAISE EXCEPTION 'a registration code lives from 1 to 90 days' USING ERRCODE = 'check_violation';
+    END IF;
+    SELECT token_id INTO v_token_id FROM IdentityToken WHERE token_value = p_token_value;
+    -- The register's own lock, so a code is never made against a key that is changing.
+    PERFORM pg_advisory_xact_lock(hashtext('polaris.holder_key'), v_token_id);
+    IF NOT EXISTS (SELECT 1 FROM IdentityToken
+                    WHERE token_id = v_token_id AND status = 'ACTIVE'
+                      AND (expiration_date IS NULL OR expiration_date >= polaris_utc_date())) THEN
+        RAISE EXCEPTION 'a registration code is made only for a live credential' USING ERRCODE = 'check_violation';
+    END IF;
+    IF EXISTS (SELECT 1 FROM holder_key_by_code(v_token_id)) THEN
+        RAISE EXCEPTION 'the holder''s live key was registered with a code; it is rotated or revoked '
+                        'by its own signature' USING ERRCODE = 'check_violation';
+    END IF;
+    UPDATE HolderRegistrationCode SET replaced_at = v_now, mac_key = NULL
+     WHERE token_id = v_token_id AND spent_at IS NULL AND replaced_at IS NULL;
+    INSERT INTO HolderRegistrationCode (token_id, mac_key, created_at, expires_at)
+    VALUES (v_token_id, p_mac_key, v_now, v_now + make_interval(days => p_days))
+    RETURNING expires_at INTO v_until;
+    RETURN v_until;
+END$$;
+COMMENT ON FUNCTION uc_create_registration_code(TEXT, BYTEA, INTEGER) IS
+  'Records a one-time registration code for a live credential, by the key derived from it, and '
+  'returns when it runs out (30 days, 90 at most). Replaces an unused one. The counter''s login '
+  'polaris_registrar runs it; the application role cannot.';
+
+-- Register a holder key with a code. The statement (polaris-holder-registration/1) is the text the
+-- device sent, passed through unread by the application, and p_mac its HMAC-SHA256 under the key
+-- derived from the code, so nothing between the device and here can change the key it names. One
+-- refusal for a code that is missing, wrong, used, replaced or expired, and for a credential that
+-- cannot be registered: the answer says nothing about which. A key bound without a code is revoked
+-- and replaced in the same transaction; one registered with a code never is. Returns the
+-- credential's id.
+--
+-- The caller's session may have the server print the plans it makes, with their constants, so the
+-- routine prints none of its own, and the code's key is compared in an assignment, outside any
+-- query whose plan could hold it.
+CREATE OR REPLACE FUNCTION uc_register_holder(p_statement TEXT, p_mac BYTEA) RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET timezone = 'UTC'
+SET debug_print_parse = off
+SET debug_print_rewritten = off
+SET debug_print_plan = off
+AS $$
+DECLARE
+    v_fields     JSONB;
+    v_key        TEXT;
+    v_algorithm  TEXT;
+    v_token_id   INTEGER;
+    v_code       RECORD;
+    v_live       RECORD;
+    v_now        TIMESTAMP;
+    v_mac_holds  BOOLEAN;
+BEGIN
+    -- The format first: a malformed statement is the sender's mistake and costs the code nothing.
+    BEGIN
+        IF octet_length(p_mac) IS DISTINCT FROM 32 OR octet_length(p_statement) > 16384
+           OR (SELECT array_agg(k ORDER BY k) FROM json_object_keys(p_statement::json) k)
+              IS DISTINCT FROM ARRAY['format', 'holder_algorithm', 'holder_public_key_hex', 'leaves', 'token_value'] THEN
+            RAISE EXCEPTION USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+        v_fields := p_statement::jsonb;
+        IF v_fields -> 'format' IS DISTINCT FROM '"polaris-holder-registration/1"'::jsonb
+           OR v_fields -> 'leaves' IS DISTINCT FROM '{}'::jsonb          -- reserved: empty
+           OR jsonb_typeof(v_fields -> 'token_value') <> 'string'
+           OR jsonb_typeof(v_fields -> 'holder_public_key_hex') <> 'string'
+           OR jsonb_typeof(v_fields -> 'holder_algorithm') <> 'string' THEN
+            RAISE EXCEPTION USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+        v_key := v_fields ->> 'holder_public_key_hex';
+        v_algorithm := v_fields ->> 'holder_algorithm';
+        IF v_key !~ '^[0-9a-f]{64,}$' OR v_algorithm NOT IN ('ML-DSA-65', 'ML-DSA-87') THEN
+            RAISE EXCEPTION USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+    EXCEPTION WHEN data_exception THEN
+        RAISE EXCEPTION 'the registration statement is not a polaris-holder-registration/1 statement '
+                        'with empty leaves' USING ERRCODE = 'invalid_parameter_value';
+    END;
+
+    SELECT token_id INTO v_token_id FROM IdentityToken WHERE token_value = v_fields ->> 'token_value';
+    PERFORM pg_advisory_xact_lock(hashtext('polaris.holder_key'), v_token_id);
+    SELECT code_id, mac_key, expires_at INTO v_code FROM HolderRegistrationCode
+     WHERE token_id = v_token_id AND spent_at IS NULL AND replaced_at IS NULL FOR UPDATE;
+    -- The latest event under the lock, not HolderKeyCurrent: that view reads this transaction's
+    -- start, and a change that won the lock can be dated after it.
+    SELECT public_key_hex, algorithm, event, effective_at INTO v_live FROM HolderKeyEvent
+     WHERE token_id = v_token_id ORDER BY effective_at DESC, event_id DESC LIMIT 1;
+    v_now := GREATEST(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', v_live.effective_at);
+    -- Digests of the two values, so the comparison's time says nothing about either. Its own
+    -- statement, and FALSE where there is no code.
+    v_mac_holds := sha256(polaris_hmac_sha256(v_code.mac_key, convert_to(p_statement, 'UTF8')))
+                   IS NOT DISTINCT FROM sha256(p_mac);
+    IF v_code.code_id IS NULL
+       OR v_code.expires_at <= v_now
+       OR NOT v_mac_holds
+       OR NOT EXISTS (SELECT 1 FROM IdentityToken
+                       WHERE token_id = v_token_id AND status = 'ACTIVE'
+                         AND (expiration_date IS NULL OR expiration_date >= polaris_utc_date()))
+       OR EXISTS (SELECT 1 FROM holder_key_by_code(v_token_id)) THEN
+        RAISE EXCEPTION 'the registration is refused' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    UPDATE HolderRegistrationCode SET spent_at = v_now, mac_key = NULL WHERE code_id = v_code.code_id;
+    IF v_live.event <> 'revoked' THEN
+        INSERT INTO HolderKeyEvent (token_id, public_key_hex, algorithm, event, effective_at)
+        VALUES (v_token_id, v_live.public_key_hex, v_live.algorithm, 'revoked', v_now);
+    END IF;
+    INSERT INTO HolderKeyEvent (token_id, public_key_hex, algorithm, event, effective_at, code_id)
+    VALUES (v_token_id, v_key, v_algorithm, 'bound', v_now, v_code.code_id);
+    RETURN v_token_id;
+END$$;
+COMMENT ON FUNCTION uc_register_holder(TEXT, BYTEA) IS
+  'Registers the holder key a polaris-holder-registration/1 statement names, if p_mac is its '
+  'HMAC-SHA256 under the credential''s live code. Checks and spends the code under one lock, erases '
+  'its key, revokes a live key bound without a code, and gives one refusal whatever the reason.';
+
+-- ============================================================================
+-- The login subject (docs/design/auth-broker.md): what a relying party knows a holder by.
+-- ============================================================================
+
+-- The finished subjects of one credential at one relying party, for the application, which cannot
+-- read a key. The current one first; during a renewal's overlap the one it ends comes second. An
+-- empty key gives NULL: that party's subject is `polaris-pairwise/1`, a SHA3-256, which this server
+-- has no function for and which needs no key, so the caller computes it. A client id nobody has gives
+-- no row. As in uc_register_holder, no plan is printed and the key is used in an assignment, outside
+-- any query.
+CREATE OR REPLACE FUNCTION uc_login_subjects(p_client_id TEXT, p_token_value TEXT)
+RETURNS TABLE (version INTEGER, subject TEXT)
+LANGUAGE plpgsql STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET timezone = 'UTC'
+SET debug_print_parse = off
+SET debug_print_rewritten = off
+SET debug_print_plan = off
+AS $$
+DECLARE
+    v_key  RECORD;
+BEGIN
+    IF p_token_value IS NULL THEN
+        RAISE EXCEPTION 'a login subject needs a credential' USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    FOR v_key IN
+        SELECT k.version, k.key
+          FROM RelyingPartySubjectKey k JOIN RelyingParty r ON r.rp_id = k.rp_id
+         WHERE r.client_id = p_client_id
+           AND (k.ends_at IS NULL OR k.ends_at > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
+         ORDER BY k.version DESC
+    LOOP
+        version := v_key.version;
+        subject := encode(polaris_hmac_sha256(v_key.key, convert_to(
+            'polaris-login-subject/2|' || p_token_value || '|' || p_client_id, 'UTF8')), 'hex');
+        RETURN NEXT;
+    END LOOP;
+END$$;
+COMMENT ON FUNCTION uc_login_subjects(TEXT, TEXT) IS
+  'What one relying party knows a credential by: HMAC-SHA256 under that party''s own key, the current '
+  'one first, then the one a renewal is ending while its overlap lasts. NULL for an empty key. The '
+  'application role runs it and cannot read a key.';
+
+-- The next key for a relying party, at its request: an account it wrote down under the old subject is
+-- found again only while both are answered, so the party picks the length. The owner's act, with a
+-- reason (polaris.justification).
+CREATE OR REPLACE FUNCTION uc_renew_login_subject(p_client_id TEXT, p_overlap_days INTEGER)
+RETURNS TABLE (version INTEGER, previous_until TIMESTAMP)
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+SET timezone = 'UTC'
+AS $$
+DECLARE
+    v_rp_id  INTEGER;
+    v_now    TIMESTAMP := CURRENT_TIMESTAMP AT TIME ZONE 'UTC';
+BEGIN
+    IF p_overlap_days IS NULL OR p_overlap_days NOT BETWEEN 0 AND 366 THEN
+        RAISE EXCEPTION 'the overlap is 0 to 366 days' USING ERRCODE = 'check_violation';
+    END IF;
+    -- One renewal at a time: a second one waits here, and then sees the overlap the first one began.
+    SELECT r.rp_id INTO v_rp_id FROM RelyingParty r WHERE r.client_id = p_client_id FOR NO KEY UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no relying party has that client id' USING ERRCODE = 'no_data_found';
+    END IF;
+    IF EXISTS (SELECT 1 FROM RelyingPartySubjectKey k WHERE k.rp_id = v_rp_id AND k.ends_at > v_now) THEN
+        RAISE EXCEPTION 'the overlap of the last renewal is still running' USING ERRCODE = 'check_violation';
+    END IF;
+    UPDATE RelyingPartySubjectKey k SET ends_at = v_now + make_interval(days => p_overlap_days)
+     WHERE k.rp_id = v_rp_id AND k.ends_at IS NULL
+    RETURNING k.version + 1, k.ends_at INTO version, previous_until;
+    INSERT INTO RelyingPartySubjectKey (rp_id, version) VALUES (v_rp_id, uc_renew_login_subject.version);
+    RETURN NEXT;
+END$$;
+COMMENT ON FUNCTION uc_renew_login_subject(TEXT, INTEGER) IS
+  'Gives a relying party a new subject key, and answers the subject under the one before it too for '
+  '0 to 366 days. One renewal at a time. The owner''s; trg_login_subject_renewed records it.';
+
+-- ============================================================================
+-- uc_record_holder_key_event (2026-10-01, review S2): the holder key register's writer for a
+-- rotation and a revocation. A first binding is uc_register_holder's (above).
 --
 -- polaris_app held INSERT on HolderKeyEvent, so it could record any key for any credential:
 -- bind over a live key, rotate or revoke a key that was never bound, and date an event to
 -- any instant, effective_at being the inserter's to set. This routine sets the instant and
--- holds the register's order: 'bound' only while no key is live (the first binding, or the
--- first after a revocation), 'rotated' and 'revoked' only while one is, a revocation names
+-- holds the register's order: no 'bound', which takes a registration code, 'rotated' and
+-- 'revoked' only while a key is live, a revocation names
 -- the live key, and the credential is live (ACTIVE, not past its UTC expiry date, the test
 -- the application's _not_expired applies). Whether the HOLDER agreed to a rotation or a
 -- revocation, a signature by the live key, is checked by the caller, which can verify
@@ -2807,10 +3076,8 @@ BEGIN
       FROM HolderKeyCurrent WHERE token_id = p_token_id;
     -- Any other event, or none, is refused at the INSERT by the column's CHECK and NOT NULL.
     IF p_event = 'bound' THEN
-        IF FOUND AND v_live.event <> 'revoked' THEN
-            RAISE EXCEPTION 'a holder key is already bound to this credential; rotate it'
-                USING ERRCODE = 'check_violation';
-        END IF;
+        RAISE EXCEPTION 'a holder key is bound with a registration code: uc_register_holder'
+            USING ERRCODE = 'check_violation';
     ELSIF p_event IN ('rotated', 'revoked') THEN
         IF NOT FOUND OR v_live.event = 'revoked' THEN
             RAISE EXCEPTION 'no holder key is bound to this credential' USING ERRCODE = 'check_violation';
@@ -2835,8 +3102,8 @@ BEGIN
     RETURN v_id;
 END$$;
 COMMENT ON FUNCTION uc_record_holder_key_event(INTEGER, TEXT, VARCHAR, VARCHAR, TEXT) IS
-  'The only writer of HolderKeyEvent: sets the instant and holds bound / rotated / revoked in order '
-  'for a live credential. The caller verifies the holder''s consent (a change_proof signed by the live '
+  'Writes a rotation or a revocation to HolderKeyEvent: sets the instant and holds the order for a '
+  'live credential; a binding is uc_register_holder''s. The caller verifies the holder''s consent (a change_proof signed by the live '
   'key); p_signer_public_key_hex is that key, and a rotation or revocation is refused unless it is still '
   'the live key under the per-token lock, which closes the read-before-lock rotation race (review S1).';
 

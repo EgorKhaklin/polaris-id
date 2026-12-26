@@ -4,7 +4,7 @@
 wallet, an issuing authority, or a peer authority. **Job:** point you at the right door and the
 self-test that proves your integration before you touch a live instance.
 
-Version 1.1.0 is out, and today Polaris runs on test data;
+Version 1.1.1 is out, and today Polaris runs on test data;
 [PRODUCTION-READINESS.md](PRODUCTION-READINESS.md) is the bound on what it may be claimed to do. Two properties hold across every door: the
 verification path returns no personal data and keeps no who-verified-whom record, and authenticity
 is checkable offline against published keys with no Polaris code.

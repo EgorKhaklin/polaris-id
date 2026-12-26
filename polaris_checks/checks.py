@@ -3452,16 +3452,33 @@ def check_duress_alertable(root: pathlib.Path) -> list[Finding]:
         return _fail("duress_alert",
                      "the duress record must be written on a non-daemon thread (daemon=False): a "
                      "daemon thread is abandoned when a worker exits, losing a record in flight")
+    # The record begins at the close of the answer, and one whose answer is never closed at the exit.
+    m = re.search(r"def _check_and_record_duress\b.*?(?=\n\n\S|\Z)", app, re.S)
+    if not m or "@after_this_request" not in m.group(0) or ".call_on_close(" not in m.group(0) \
+            or "threading.Thread(" in m.group(0):
+        return _fail("duress_alert",
+                     "the duress record must begin when the server closes the answer (after_this_request, "
+                     "call_on_close), not while the request still runs")
+    m = re.search(r"(?m)^@atexit\.register\ndef \w+\(\):\n(?:(?: .*)?\n)*", app)
+    if not m or "_DURESS_WAITING" not in m.group(0) or "_record_duress_async(" not in m.group(0):
+        return _fail("duress_alert",
+                     "the records still waiting for their answer must be written when the process ends "
+                     "(atexit): a quick stop or the request timeout closes no answer")
     tests = _read(root, "polaris_web/test_app.py")
     if "def test_a_duress_record_survives_a_worker_exit" not in tests:
         return _fail("duress_alert",
                      "test_a_duress_record_survives_a_worker_exit must prove the record outlives the "
                      "request's worker")
+    for test in ("test_a_sign_ins_record_begins_once_the_answer_is_sent",
+                 "test_a_forms_record_begins_once_the_answer_is_sent",
+                 "test_a_record_still_waiting_is_written_before_the_worker_ends"):
+        if "def %s(" % test not in tests:
+            return _fail("duress_alert", "%s must prove when the record is written" % test)
     return _ok("duress_alert",
                "the duress signal is alertable: polaris_duress_events_total is on /metrics, incremented "
                "at the DuressEvent record site, and PolarisDuressEvent pages on it (runbook enforced by "
-               "check_alert_runbooks); the record is written on a non-daemon thread that a worker's "
-               "exit waits for")
+               "check_alert_runbooks); the record begins when the answer is closed, on a non-daemon "
+               "thread that a worker's exit waits for, and one still waiting is written at the exit")
 
 
 # ---------------------------------------------------------------------------
@@ -7073,7 +7090,7 @@ def check_db_secret_rotation_changes_both_or_neither(root: pathlib.Path) -> list
 
     Pinned, in the comment-stripped script: the running probe is retried; for the database
     secrets a stopped stack exits NON-ZERO before anything is written; and each ALTER USER
-    comes before the line that replaces the file.
+    comes before the line that replaces the file and goes on only on the server's ALTER ROLE.
     """
     name = "db_secret_rotation"
     raw = _read(root, "scripts/polaris-rotate-secret.sh")
@@ -7088,21 +7105,24 @@ def check_db_secret_rotation_changes_both_or_neither(root: pathlib.Path) -> list
     replace = sh.find('mv "${TARGET}.new" "${TARGET}"')
     if replace < 0:
         return _fail(name, "could not find the line that replaces the secret file")
-    for role in ("polaris_app", "postgres"):
+    for role in ("polaris_app", "postgres", "polaris_registrar"):
         at = sh.find("ALTER USER %s WITH PASSWORD" % role)
         if at < 0:
             return _fail(name, "the script no longer alters the %s role at all" % role)
         if at > replace:
             return _fail(name, "ALTER USER %s comes after the file is replaced, so a failure between "
                                "them leaves the file and the database disagreeing" % role)
+        if not re.match(r"[^|]*\| compose exec [^|]*\| grep -x 'ALTER ROLE' \|\| not_confirmed %s\n" % role, sh[at:]):
+            return _fail(name, "the script does not wait for the server's ALTER ROLE for %s: psql that is given "
+                               "nothing exits 0, and the file would change while the database kept the old value" % role)
     # Any branch naming both database secrets (the name-validation case at the top names them
     # too, with an empty body) that refuses a stopped stack with exit 1, before the file moves.
     branches = re.findall(r"polaris_db_password\|polaris_db_root_password\)(.*?);;", sh[:replace], re.S)
     if not any(re.search(r"RUNNING[^\n]*!=\s*1", b) and re.search(r"\bexit\s+1\b", b) for b in branches):
         return _fail(name, "a database secret is not refused (exit 1, nothing written) when the stack is "
                            "not running; its file would change while the database kept the old value")
-    return _ok(name, "a database password is refused when the stack is down, told to the database "
-                     "before the file changes, and the running probe is retried")
+    return _ok(name, "a database password is refused when the stack is down, told to the database and "
+                     "confirmed by it before the file changes, and the running probe is retried")
 
 
 _RAW_PREFIX = "https://raw.githubusercontent.com/EgorKhaklin/polaris-id/main/"
@@ -9052,6 +9072,7 @@ _SECRET_READERS = {
             "polaris_signing_key", "pgbouncer_server.crt", "pkcs11_pin", "aws_credentials"},
     "pgbouncer": {"polaris_db_password", "postgres_server.crt", "pgbouncer_server.crt", "pgbouncer_server.key"},
     "postgres": {"polaris_db_password", "polaris_db_root_password", "polaris_replicator_password",
+                 "polaris_registrar_password",
                  "polaris_patroni_restapi_password", "polaris_etcd_patroni_password", "postgres_server.crt",
                  "postgres_server.key", "pgbackrest_repo_creds.conf"},
     "migrate": {"polaris_db_root_password"},
@@ -9805,7 +9826,16 @@ def check_upgrade_drilled(root: pathlib.Path) -> list[Finding]:
                          ('raise SystemExit("the upgrade drill: a release that does not start")',
                           "deploy a release that cannot start"),
                          ('grep -q "Rolled back"', "require the deploy to roll it back"),
-                         ('[[ "${after}" == "${before}" ]]', "require the app back on the image it replaced")):
+                         ('[[ "${after}" == "${before}" ]]', "require the app back on the image it replaced"),
+                         ("WHERE rolname = 'polaris_registrar' AND rolcanlogin\") \\\n    || fail \"whether ${FROM} has",
+                          "read whether the previous release already has the counter's login"),
+                         ("\n    if counter; then fail ", "require the counter to refuse while its login has no password"),
+                         ('\n    grep -qF "${GIVE_PASSWORD[*]}" "${WORK}/counter.log" \\\n        || fail ',
+                          "require that refusal to name the command"),
+                         ('"${GIVE_PASSWORD[@]}") > "${WORK}/registrar.log"', "give the login its password as documented"),
+                         ('\ncounter || { cat "${WORK}/counter.log" >&2; fail ', "require a code after it"),
+                         ('\n[[ "${held}" == "${until} by polaris_registrar" ]] \\\n    || fail ',
+                          "require that code in the table")):
         if needle not in drill:
             return _fail(name, f"scripts/polaris-upgrade-drill.sh no longer does this: {what}")
     wf = _read(root, ".github/workflows/upgrade.yml")
@@ -9817,7 +9847,8 @@ def check_upgrade_drilled(root: pathlib.Path) -> list[Finding]:
                      "clean install of Engine 29), where a rollback by image ID found no image")
     return _ok(name,
                "CI upgrades the previous release's own try.sh stack to this commit the documented way and "
-               "requires nothing pending, every image rebuilt, and credentials from before and after verifying; "
+               "requires nothing pending, every image rebuilt, credentials from before and after verifying, and "
+               "no registration code before the counter's login has its password and one after; "
                "a release that cannot start is rolled back, on the containerd image store")
 
 # Lab record 017 (gate row OP-29): a PostgreSQL major-version upgrade is drilled as OPERATIONS.md writes it, there and
@@ -11016,6 +11047,19 @@ def check_zero_downtime_deploy(root: pathlib.Path) -> list[Finding]:
             or "sort -r" not in dep:
         return _fail("zero_downtime", "polaris-deploy.sh must honour POLARIS_COMPOSE_EXTRA, bring infrastructure up "
                      "first, migrate (expand), THEN roll app-green before app with health waits")
+    # A database container made anew can get another address, and the pooler keeps the old one: the deploy goes
+    # on only when a query reaches the writable database through the pooler, starts the pooler again only when
+    # none does, stops when still none does, and asks again where the script itself restarts PostgreSQL.
+    for needle in ("compose up -d --remove-orphans --no-deps postgres pgbouncer redis caddy\npooler_reaches_the_database\n",
+                   "SELECT NOT pg_is_in_recovery()", 'if [[ "${said}" == t ]]; then return 0; fi',
+                   "    if through_the_pooler 10; then return 0; fi\n", "    compose restart pgbouncer > /dev/null || true\n    if through_the_pooler 60; then\n",
+                   "        done\n        pooler_reaches_the_database\n    fi\n",
+                   'pgbouncer postgres" >&2\n    exit 1\n}\n'):
+        if needle not in dep:
+            return _fail("zero_downtime", f"polaris-deploy.sh must contain {needle!r}: the deploy goes on when a query reaches "
+                         "the writable database through the pooler, starts the pooler again only when none does, and else stops")
+    if '[ "$(pooler)" = "$POOL0" ] || fail' not in drill:
+        return _fail("zero_downtime", "polaris-rolling-drill.sh must hold that a deploy which leaves the database alone does not touch the pooler")
     if "recreate_apps" not in rot or "app(-green)?" not in rot:
         return _fail("zero_downtime", "polaris-rotate-secret.sh must recreate every app colour one at a time")
     for needle in ("drops\"] == 0", "drops\"] > 0", "compose stop", "polaris-deploy.sh prod"):
@@ -11047,6 +11091,11 @@ def check_zero_downtime_deploy(root: pathlib.Path) -> list[Finding]:
             return _fail("zero_downtime", f"polaris-window-drill.sh must contain {needle!r}: a configuration reload "
                          "under retrying traffic, judged by the traffic generator, and an edge recreation and a "
                          "database restart measured against ceilings")
+    for needle in ("compose rm -sf postgres", '[[ "$(pooler)" == "$pool_before" ]] || fail', '[[ "$(pooler)" != "$pool_before" ]] || fail',
+                   '[[ "$pg_now" != "$pg_address" && "$(address "$taken")" == "$pg_address" ]] || fail'):
+        if needle not in wdrill:
+            return _fail("zero_downtime", f"polaris-window-drill.sh must contain {needle!r}: a deploy that makes the database "
+                         "anew goes through at the address it had, with the pooler untouched, and at another one")
     # 2026-11-14: the reload is judged, not budgeted. A close before an answer is what a reload does
     # to a connection the old server accepted and had not answered, at most once per connection; the
     # generator retries it once, and the judge refuses any other class, any request still failed
@@ -11072,7 +11121,8 @@ def check_zero_downtime_deploy(root: pathlib.Path) -> list[Finding]:
     return _ok("zero_downtime", "blue-green profile behind a retrying edge with fast liveness, deploy migrates then rolls "
                "green/blue with health waits (rollback both), rotation rolls too, CI drills zero drops under "
                "traffic with a negative control, edge configuration changes are live reloads judged under "
-               "retrying traffic, and the edge and database recreation windows are measured against ceilings")
+               "retrying traffic, the edge and database recreation windows are measured against ceilings, and a "
+               "deploy goes on only when a query reaches the database through the pooler")
 
 
 def check_verification_load_certified(root: pathlib.Path) -> list[Finding]:
@@ -11986,8 +12036,8 @@ def check_restore_reconciled(root: pathlib.Path) -> list[Finding]:
     dr = _read_raw(root, "docs/operator/DR.md")
     sec = re.search(r"^### 4\.3 .*?(?=^### |\Z)", dr, re.S | re.M)
     body = sec.group(0) if sec else ""
-    tool_at, app_at = body.find("polaris-reconcile-restore.py"), body.find("$COMPOSE up -d app")
-    if tool_at < 0 or app_at < 0 or tool_at > app_at:
+    tool_at, app_up = body.find("polaris-reconcile-restore.py"), re.search(r"\$COMPOSE up -d (?:--wait )?app", body)
+    if tool_at < 0 or not app_up or tool_at > app_up.start():
         return _fail(name, "DR.md section 4.3 must run scripts/polaris-reconcile-restore.py before the app comes back")
     return _ok(name, f"a restore to an earlier point re-applies what was withdrawn after it, through the paths that "
                f"made it, before the app returns; REGISTRY decides all {len(tables)} tables; CI sees the hazard, "
@@ -13864,9 +13914,8 @@ def check_aor_surface_is_derived_from_the_schema(root: pathlib.Path) -> list:
 # v9.425: a decision about an outside relying party cannot be silent.
 #
 # A relying party is an organisation with standing to ask this system about people.
-# Registering one, turning off the zero-knowledge step-up its holders must satisfy,
-# and disabling or re-enabling it all used to write nothing anywhere; verified by
-# running them and watching every audit table stay at the same row count.
+# Registering one, turning off the step-up its holders must satisfy, and disabling or
+# re-enabling it are decisions about what it may learn of a person.
 #
 # trg_relying_party_audited now records each of those from the row diff, and the
 # database refuses a change that WEAKENS the policy without a stated reason. Both
@@ -13881,7 +13930,9 @@ def check_aor_surface_is_derived_from_the_schema(root: pathlib.Path) -> list:
 #: timestamp the application writes on every request. Everything else governs what the
 #: party may learn or how much it may ask, so the writer and the weakening predicate
 #: must both have a rule for it.
-_RP_BOOKKEEPING = ("rp_id", "client_id", "created_at", "last_used_at")
+#: require_zk is the previous release's name for require_holder_key: a BEFORE trigger keeps the two
+#: equal, so a change written to either is recorded under the new name. The check holds that trigger.
+_RP_BOOKKEEPING = ("rp_id", "client_id", "created_at", "last_used_at", "require_zk")
 
 
 def check_relying_party_decisions_cannot_be_silent(root: pathlib.Path) -> list[Finding]:
@@ -13943,6 +13994,14 @@ def check_relying_party_decisions_cannot_be_silent(root: pathlib.Path) -> list[F
             findings.extend(_fail(name, f"_rp_weakens has no rule for RelyingParty.{column}, so "
                                         f"a change to it is neither a weakening nor not one and "
                                         f"the justification gate lets it through"))
+
+    if "require_zk" in columns and not re.search(
+            r"CREATE TRIGGER trg_relying_party_step_up_mirror\s+BEFORE INSERT OR UPDATE OF "
+            r"require_zk, require_holder_key ON RelyingParty",
+            _strip_sql_comments(triggers), re.I):
+        findings.extend(_fail(name, "nothing keeps RelyingParty.require_zk equal to require_holder_key "
+                                    "(trg_relying_party_step_up_mirror), so a step-up dropped under the "
+                                    "previous release's name is recorded nowhere"))
 
     # An unclassified field must make the predicate return NULL. A FALSE fallback would
     # turn every future column into a silent one, which is the failure above with the
@@ -15310,6 +15369,14 @@ def check_duress_is_indistinguishable(root: pathlib.Path) -> list[Finding]:
          "the verification path never compares the page a coercer would see"),
         ("test_a_code_on_a_form_the_server_refuses_is_recorded",
          "no test types the code on a form the server refuses"),
+        ("test_a_code_beside_a_credential_that_is_not_active_is_recorded",
+         "no test signs in with the code and a credential that is not ACTIVE"),
+        ("test_a_code_beside_a_credential_that_is_not_proved_is_not_read",
+         "no test signs in with the code and a credential that is not genuine"),
+        ("test_a_code_beside_a_login_the_holder_did_not_prove_is_not_read",
+         "no test signs in with the code and without the holder's proof where one is asked for"),
+        ("test_a_code_beside_a_proved_login_is_recorded_whatever_the_credentials_state",
+         "no test signs in with the code, the holder's proof and a credential that is not ACTIVE"),
     ):
         if marker not in tests:
             findings.extend(_fail(name, why))
@@ -15333,6 +15400,21 @@ def check_duress_is_indistinguishable(root: pathlib.Path) -> list[Finding]:
          ("'the trust'", "'the use'", "'the date'", "assertEqual(wrote_for_right, (1, 0)",
           "assertEqual(right, wrong"),
          "the test of the refused form does not take each refusal and compare its answers"),
+        ("test_a_code_beside_a_credential_that_is_not_active_is_recorded",
+         ("'past its date'", "'DORMANT'", "'LOST'", "'REVOKED'", "wrote_for_right), (0, 0, 1)",
+          "assertEqual((right, wrong), (none, none)"),
+         "the sign-in's test does not take each state and compare its answers"),
+        ("test_a_code_beside_a_credential_that_is_not_proved_is_not_read",
+         ("assertEqual(with_code, without)", "(wrote, read.call_count), (0, 0)"),
+         "the sign-in's test does not show that a code beside an unproved credential is not read"),
+        ("test_a_code_beside_a_login_the_holder_did_not_prove_is_not_read",
+         ("'the party asks, no proof'", "'the party asks, another key'", "'the request asks, no proof'",
+          "'nobody asks, another key'", "assertEqual(with_code, without)", "(wrote, read.call_count), (0, 0)"),
+         "the step-up's test does not show that a code beside an unproved login is not read"),
+        ("test_a_code_beside_a_proved_login_is_recorded_whatever_the_credentials_state",
+         ("'past its date'", "'DORMANT'", "'LOST'", "'REVOKED'", "wrote_for_right), (0, 0, 1)",
+          "assertEqual((right, wrong), (none, none)"),
+         "the step-up's test does not take each state and compare its answers"),
     ):
         start = tests.find("def " + marker)
         end = tests.find("\n    def ", start + 1)
@@ -15352,6 +15434,22 @@ def check_duress_is_indistinguishable(root: pathlib.Path) -> list[Finding]:
         findings.extend(_fail(name, "the verification form refuses before it reads the duress code, or "
                                     "reads it for an authority the operator may not act for "
                                     "(verification_routes.py, verifications_new)"))
+
+    # The sign-in, the same way: the two refusals between the credential and the step are those of the
+    # credential and of the holder's proof, and the credential's state is judged after it.
+    login = _read(root, "polaris_web/rp_api.py")
+    login = login[login.find("def api_v1_auth_authorize("):] if "def api_v1_auth_authorize(" in login else ""
+    proof = re.search(r"(?m)^\s*row = _possession_authenticated\(", login)
+    step = re.search(r"(?m)^\s*_check_and_record_duress\(", login)
+    state = re.search(r"(?m)^\s*if _effective_status\(row\)", login)
+    if not (proof and step and state and proof.start() < step.start() < state.start()
+            and re.findall(r"(?m)^\s*return jsonify\(error='(\w+)'|^\s*return\b", login[proof.end():step.start()])
+            == ["not_verifiable", "insufficient_assurance"]
+            and "if not _login_proof_holds(" in login[proof.end():step.start()]):
+        findings.extend(_fail(name, "the sign-in reads the duress code before the login is proved, by the "
+                                    "credential and by the holder's proof where one is asked for or sent, or "
+                                    "judges the credential's state before it reads the code "
+                                    "(rp_api.py, api_v1_auth_authorize)"))
 
     if "POLARIS_DURESS_SYNC" not in _read_app(root):
         findings.extend(_fail(name, "the duress recording is no longer forced off the request "
@@ -17906,13 +18004,22 @@ def check_key_rotation_drilled(root: pathlib.Path) -> list[Finding]:
 # holder capabilities, derives the epoch leaf with the SAME recipe the issuer uses
 # (so membership proofs are for the real leaf), and that its behaviour — the
 # deniability property and a ZK proof that round-trips — is EXERCISED by a test the
-# coverage suite runs.
+# coverage suite runs, and that the tests which sign with liboqs run in the
+# pqc-real job, where a missing liboqs fails them.
 # Detection: test_checks adds a server import, drops a command, and removes the
-# deniability test / the coverage wiring.
+# deniability test / the coverage wiring / the pqc-real step / its variable.
 # ---------------------------------------------------------------------------
 _WALLET_FORBIDDEN_IMPORTS = ("psycopg2", "flask", "app", "pqc_signing", "custody",
                              "security", "observability", "zk", "anchoring", "webauthn_auth")
 _WALLET_COMMANDS = ("enroll", "show", "verify", "present", "prove-membership")
+_WALLET_SUITE = "python -m unittest test_wallet -v"
+
+
+def _step_command(step: str) -> str:
+    """A CI step's whole `run:` value on one line, the step read as the text after its `- `. A line indented deeper
+    than the key goes on with the value, as YAML reads it."""
+    m = re.search(r"(?m)^(?:        )?run:(.*(?:\n(?: {9}.*|#?))*)$", step)
+    return " ".join(w for w in m.group(1).split() if w != "#") if m else ""
 
 
 def check_holder_wallet(root: pathlib.Path) -> list[Finding]:
@@ -17954,9 +18061,35 @@ def check_holder_wallet(root: pathlib.Path) -> list[Finding]:
     if "test_wallet" not in cov:
         return _fail("holder_wallet",
                      "scripts/polaris-coverage.sh must run test_wallet so the holder surface is exercised in CI")
+    # The tests that sign with liboqs skip without it, and the coverage shards do not install it. The pqc-real job does,
+    # and runs the whole suite in a step that always runs, whose failure fails the job, and that needs the library.
+    job = _ci_jobs(_read(root, ".github/workflows/ci.yml")).get("pqc-real", "")
+    steps = [(s, _step_command(s)) for s in re.split(r"(?m)^      - ", job)]
+    steps = [(s, c) for s, c in steps if re.search(r"-m unittest\b.*\btest_wallet\b", c)]
+    if len(steps) != 1:
+        return _fail("holder_wallet",
+                     "the pqc-real CI job must run test_wallet, in one step; no other job runs the wallet's tests that "
+                     "sign with liboqs")
+    step, command = steps[0]
+    loose = _STEP_MAY_NOT_RUN_OR_FAIL.search(step)
+    problem = None
+    if command != _WALLET_SUITE:
+        problem = f"runs `{command}`, not `{_WALLET_SUITE}`: the whole suite, and its own exit code"
+    elif not re.search(r"(?m)^          POLARIS_REQUIRE_OQS:\s*['\"]1['\"]\s*$", step):
+        problem = "does not set POLARIS_REQUIRE_OQS to 1, so its tests skip where liboqs is missing"
+    elif loose:
+        problem = f"carries `{loose.group().strip()}`, so it may not run, or fail without failing its job"
+    elif re.search(r"(?m)^    continue-on-error:", job):
+        problem = "is in a job that carries `continue-on-error:`, so its failure does not count"
+    if problem:
+        return _fail("holder_wallet", f"the pqc-real CI job's step for test_wallet {problem}")
+    if 'environ.get("POLARIS_REQUIRE_OQS") == "1"' not in test:
+        return _fail("holder_wallet",
+                     "test_wallet.py must read POLARIS_REQUIRE_OQS and fail, not skip, without liboqs when it is 1")
     return _ok("holder_wallet",
                "the holder wallet is standalone (no server/DB), offers enroll/show/verify/present/prove-membership, "
-               "derives the epoch leaf with the issuer's recipe, and its deniability + ZK round-trip are tested in CI")
+               "derives the epoch leaf with the issuer's recipe, its deniability + ZK round-trip are tested in CI, and "
+               "the tests that sign with liboqs run in the pqc-real job, where a missing liboqs fails them")
 
 
 # ---------------------------------------------------------------------------
@@ -19015,6 +19148,17 @@ def check_holder_key_binding(root: pathlib.Path) -> list[Finding]:
                         ("_possession_authenticated", "binding must be proved by POSSESSION of the credential")):
         if needed not in app:
             return _fail("holder_key", f"{why} ({needed})")
+    # 2026-12-23. Possession is what every relying party sees, so it binds nothing by itself: a first
+    # key is registered with a one-time code its holder was given in person.
+    procs = _strip_sql_comments(_read(root, "polaris_sql/05_procedures.sql"))
+    event_fn = re.search(r"FUNCTION uc_record_holder_key_event\b.*?END\s*\$\$;", procs, re.S)
+    if "CREATE OR REPLACE FUNCTION uc_register_holder(" not in procs or not event_fn or not re.search(
+            r"IF p_event = 'bound' THEN\s+RAISE EXCEPTION", event_fn.group(0)):
+        return _fail("holder_key", "a holder key is bound by uc_register_holder and its one-time code alone; "
+                                   "uc_record_holder_key_event must refuse 'bound'")
+    if "uc_register_holder(" not in app or "registration_code_required" not in app:
+        return _fail("holder_key", "the holder-key route must register a first key through uc_register_holder and "
+                                   "answer a binding by possession alone with registration_code_required")
     # THE CONSTITUTIONAL GUARD. The holder proof's signed statement must not name the
     # presented code, in either implementation.
     verifier = _read(root, _VERIFIER_REL)
@@ -19060,9 +19204,124 @@ def check_holder_key_binding(root: pathlib.Path) -> list[Finding]:
                      "key, a replayed nonce, and a revoked binding")
     return _ok("holder_key",
                "a holder can hold a key: an append-only register binds a holder PUBLIC key to a credential by "
-               "possession, the issuer signs the binding, the holder signs a nonce-bound proof, the detached "
+               "possession and a one-time code handed over in person, the issuer signs the binding, the holder signs a nonce-bound proof, the detached "
                "verifier and both SDKs decide the chain offline and can require it, and the proof's statement "
                "does not name the presented code, so a coerced presentation stays indistinguishable (P9.1)")
+
+
+#: What polaris_registrar holds, all of it.
+_REGISTRAR_GRANTS = {"CONNECT ON DATABASE %I", "USAGE ON SCHEMA public",
+                     "EXECUTE ON FUNCTION uc_create_registration_code(TEXT, BYTEA, INTEGER)"}
+_REGISTRAR_SETTINGS = (("log_statement", "none"), ("log_min_duration_statement", "-1"), ("log_min_duration_sample", "-1"),
+                       ("log_transaction_sample_rate", "0"), ("log_min_error_statement", "panic"),
+                       ("track_activities", "off"), ("debug_print_parse", "off"), ("debug_print_rewritten", "off"),
+                       ("debug_print_plan", "off"))
+_REGISTRATION_MIGRATION = "polaris_sql/migrations/2026-12-24-015-login-step-up-by-the-holders-key.up.sql"
+
+
+def check_registration_codes_are_the_registrars(root: pathlib.Path) -> list[Finding]:
+    """The application can neither make a registration code nor read the key of one, and the login
+    that makes them can do nothing else (2026-12-23).
+
+    A first holder key is bound with a one-time code handed over in person. If the application could
+    make or read codes, the code would say nothing the application could not say for itself. So: the
+    REVOKEs stand in 09_grants.sql and in the migration alike (default privileges give the
+    application every new table and routine); its column grant leaves out mac_key and created_by; the
+    planner keeps no sample of mac_key, on a fresh database and on an upgraded one;
+    polaris_registrar is granted one routine and nothing else anywhere under polaris_sql/, and its
+    statements are kept out of the server's log; uc_register_holder, which the application runs, keeps
+    a code's key out of every query plan and prints none of its plans; no file of the application
+    names the login or its routine; its secret is named in no Compose service, chart template or
+    environment but the database's, and is given to the server as a verifier only."""
+    name = "registration_codes"
+    schema = _strip_sql_comments(_read(root, "polaris_sql/01_schema.sql"))
+    if "CREATE TABLE HolderRegistrationCode" not in schema or "CONSTRAINT chk_registration_code_key_erased" not in schema:
+        return _fail(name, "HolderRegistrationCode must exist and erase its key when a code ends "
+                           "(chk_registration_code_key_erased)")
+    unsampled = "ALTER TABLE HolderRegistrationCode ALTER COLUMN mac_key SET STATISTICS 0;"
+    for rel in ("polaris_sql/01_schema.sql", _REGISTRATION_MIGRATION):
+        if unsampled not in " ".join(_strip_sql_comments(_read(root, rel)).split()):
+            return _fail(name, f"{rel} must carry `{unsampled}`: the planner's row estimates are shown to any session, "
+                               "and they are worked out from the sample ANALYZE keeps of a column")
+    for rel in ("polaris_sql/09_grants.sql", _REGISTRATION_MIGRATION):
+        sql = " ".join(_strip_sql_comments(_read(root, rel)).split())
+        for needle in ("REVOKE ALL ON HolderRegistrationCode, HolderRegistrationCodeStatus FROM PUBLIC, polaris_app;",
+                       "REVOKE ALL ON SEQUENCE holderregistrationcode_code_id_seq FROM PUBLIC, polaris_app;",
+                       "REVOKE ALL ON FUNCTION uc_create_registration_code(TEXT, BYTEA, INTEGER) FROM PUBLIC, polaris_app;",
+                       "REVOKE ALL ON FUNCTION polaris_hmac_sha256(BYTEA, BYTEA) FROM PUBLIC, polaris_app;",
+                       "REVOKE ALL ON FUNCTION uc_register_holder(TEXT, BYTEA) FROM PUBLIC;"):
+            if needle not in sql:
+                return _fail(name, f"{rel} must carry `{needle}`: default privileges give the application every new object")
+        for key, value in _REGISTRAR_SETTINGS:
+            if f"('{key}', '{value}')" not in sql:
+                return _fail(name, f"{rel} must set {key} = {value} for polaris_registrar: what it sends is as good as the code")
+    for rel in ("polaris_sql/05_procedures.sql", _REGISTRATION_MIGRATION):
+        sql = " ".join(_strip_sql_comments(_read(root, rel)).split())
+        routine = re.search(r"CREATE OR REPLACE FUNCTION uc_register_holder\(.*?\bEND\$\$;", sql)
+        head, _, body = (routine.group(0) if routine else "").partition("AS $$")
+        if any(f"SET debug_print_{part} = off" not in head for part in ("parse", "rewritten", "plan")):
+            return _fail(name, f"{rel}: uc_register_holder must turn plan printing off for itself; a session of the "
+                               "application's can have the server print the plans it makes, constants included")
+        if re.findall(r"[^;]*\bmac_key\b[^;]*;", body) != [
+                " SELECT code_id, mac_key, expires_at INTO v_code FROM HolderRegistrationCode WHERE token_id = v_token_id "
+                "AND spent_at IS NULL AND replaced_at IS NULL FOR UPDATE;",
+                " v_mac_holds := sha256(polaris_hmac_sha256(v_code.mac_key, convert_to(p_statement, 'UTF8'))) "
+                "IS NOT DISTINCT FROM sha256(p_mac);",
+                " UPDATE HolderRegistrationCode SET spent_at = v_now, mac_key = NULL WHERE code_id = v_code.code_id;"]:
+            return _fail(name, f"{rel}: uc_register_holder must read the code's key, compare it in an assignment of its own "
+                               "and erase it, and nothing else: a condition with a query in it is planned with the key as "
+                               "a constant")
+    granted = set()
+    for path in sorted((root / "polaris_sql").rglob("*.sql")):
+        sql = " ".join(_strip_sql_comments(_read_path(path)).split())
+        rel = str(path.relative_to(root))
+        granted |= {m.strip() for m in re.findall(r"GRANT ((?:(?!GRANT |;).)*?) TO [^;']*?\bpolaris_registrar\b", sql, re.I)}
+        for m in re.findall(r"GRANT ((?:(?!GRANT |;).)*?) ON (?:TABLE )?HolderRegistrationCode TO ([^;]*);", sql, re.I):
+            if m[0] != "SELECT (code_id, token_id, created_at, expires_at, spent_at, replaced_at)" or m[1] != "polaris_app":
+                return _fail(name, f"{rel} grants {m[0]} on HolderRegistrationCode to {m[1]}; the application reads its "
+                                   "dates and nothing else, and no one is granted the key")
+    if granted != _REGISTRAR_GRANTS:
+        return _fail(name, f"polaris_registrar must hold exactly {sorted(_REGISTRAR_GRANTS)}; polaris_sql grants it {sorted(granted)}")
+    for path in sorted((root / "polaris_web").glob("*.py")):
+        if path.name.startswith("test_"):
+            continue
+        for word in ("polaris_registrar", "uc_create_registration_code"):
+            if word in _read_path(path):
+                return _fail(name, f"polaris_web/{path.name} names {word}: the application takes no part in making a code")
+    # The mount. Every use of the secret, by whichever name a file gives it, is the database's.
+    seen = 0
+    for path in sorted((root / "polaris_web").glob("docker-compose*.yml")):
+        service, section = None, None
+        for line in _read_path(path).splitlines():
+            head = re.match(r"^(\w[\w-]*):\s*$", line)
+            if head:
+                section, service = head.group(1), None
+            elif re.match(r"^  [\w-]+:\s*$", line):
+                service = line.strip().rstrip(":")
+            if re.search(r"registrar", line.split("#", 1)[0], re.I) and section == "services":
+                seen += 1
+                if _SECRET_READER_ALIASES.get(service, service) != "postgres":
+                    return _fail(name, f"polaris_web/{path.name}: the service {service!r} names the registrar's login or secret; "
+                                       "only the database's container may")
+    for path in sorted((root / "deploy/helm/polaris/templates").glob("*")):
+        if path.name not in ("postgres.yaml", "secret.yaml") and re.search(r"registrar", _read_path(path), re.I):
+            return _fail(name, f"deploy/helm/polaris/templates/{path.name} names the registrar's login or secret; only the "
+                               "database's pod may")
+    if seen < 2 or "polaris_registrar_password" not in _read(root, "deploy/helm/polaris/templates/postgres.yaml"):
+        return _fail(name, "the Compose file and the chart must give the database's container the registrar's password "
+                           "(POLARIS_REGISTRAR_PASSWORD_FILE), or no code can be made")
+    init = _read(root, "polaris_web/docker-init.sh")
+    if "ALTER ROLE polaris_registrar WITH LOGIN PASSWORD" not in init or re.search(
+            r"ALTER ROLE polaris_registrar[^\n]*REGISTRAR_PASSWORD", init):
+        return _fail(name, "docker-init.sh must give polaris_registrar its password as a verifier, never in the statement")
+    rotate = _read(root, "scripts/polaris-rotate-secret.sh")
+    if "ALTER USER polaris_registrar WITH PASSWORD '%s' LOGIN;\\n\" \"${VERIFIER}\"" not in rotate \
+            or "VERIFIER=$(printf '%s' \"${NEW_VALUE}\" | scram_verifier)" not in rotate:
+        return _fail(name, "polaris-rotate-secret.sh must give polaris_registrar its password as a verifier, on stdin, "
+                           "never in the statement or on a command line")
+    return _ok(name, "the application can neither make a registration code nor read the key of one; polaris_registrar runs one "
+                     "routine and nothing else, with its statements kept out of the server's log; and its secret reaches only "
+                     "the database's container")
 
 
 def check_attestation_signed(root: pathlib.Path) -> list[Finding]:
@@ -19400,7 +19659,7 @@ def check_broker_policy_bound(root: pathlib.Path) -> list[Finding]:
     and lets a request add a requirement but never remove one, and the authorization code is
     encrypted rather than merely signed, so a bearer learns nothing from it."""
     schema = _read(root, "polaris_sql/01_schema.sql")
-    for sym in ("require_zk          BOOLEAN", "required_enrollment VARCHAR(20)", "required_context_id INTEGER"):
+    for sym in ("require_holder_key  BOOLEAN", "required_enrollment VARCHAR(20)", "required_context_id INTEGER"):
         if sym not in schema:
             return _fail("broker_policy_bound", "01_schema.sql must hold the relying party's registered policy (%s)" % sym)
     if not (root / "polaris_sql" / "migrations" / "2026-09-09-006-relying-party-policy.up.sql").is_file() \
@@ -19409,7 +19668,7 @@ def check_broker_policy_bound(root: pathlib.Path) -> list[Finding]:
     app = _read_app(root)
     for sym in ("rp['required_context_id'] is not None and context_id != int(rp['required_context_id'])",
                 "for required in (rp['required_enrollment'], asked_enrollment):",
-                "if rp['require_zk'] or asked_zk:", "policy_violation",
+                "if rp['require_holder_key'] or asked_key or login_proof is not None:", "policy_violation",
                 "FROM TokenPermission WHERE token_id = %s AND context_id = %s"):
         if sym not in app:
             return _fail("broker_policy_bound", "the authorize route must apply the stored policy, let a request only add to "
@@ -19938,7 +20197,8 @@ def check_wallet_presentation(root: pathlib.Path) -> list[Finding]:
 def check_auth_broker(root: pathlib.Path) -> list[Finding]:
     """P8.4: the auth broker's protocol core -- authorization code + PKCE, a holder-side
     possession-authenticated authorize, an RP-side client-credentials exchange for an
-    issuing-agency-signed polaris-id-token/1, step-up by ZK proof, duress served identically --
+    issuing-agency-signed polaris-id-token/1, step-up by the holder's own registered key over this
+    one login (polaris-login-proof/1), duress served identically --
     with the vocation's guards pinned: the subject is derived PER RELYING PARTY (P9.4), the
     consumed-code register holds a hash and an instant (no record of who authenticated where), and a
     verify bearer cannot reach the broker (a running AC-6 adversary)."""
@@ -19949,20 +20209,35 @@ def check_auth_broker(root: pathlib.Path) -> list[Finding]:
                      ("polaris-id-token/1", "the ID token format"),
                      ("rp_auth.SCOPE_AUTHENTICATE", "the 'authenticate' scope gate"),
                      ("_possession_authenticated(token_value, presented)", "possession authentication of the holder"),
-                     ("'sub': _pairwise_subject(token_value, rp['client_id'])",
-                      "the subject is PER RELYING PARTY (P9.4). Until v9.353 this check pinned "
-                      "`sha3_256(token_value)`, which was the same value everywhere: it was "
-                      "pinning the defect. A global subject lets two relying parties join their "
-                      "user tables exactly, forever, without either doing anything wrong"),
+                     ("_login_subjects(token_value, rp['client_id'])",
+                      "the subject is PER RELYING PARTY (P9.4), made under that party's own key "
+                      "(check_pairwise_presentation holds the key). A global subject lets two relying "
+                      "parties join their user tables exactly, forever, without either doing anything wrong"),
+                     ("'sub': subjects[0]", "the ID token's subject is the current one"),
                      ("_pkce_challenge(verifier)", "PKCE binding"),
                      ("INSERT INTO AuthCodeConsumed (code_hash)", "single-use codes via the consumed-code register"),
                      ("_check_and_record_duress(row['token_id']", "duress served identically and recorded silently"),
-                     ("_zk_verify_and_consume(", "ZK step-up")):
+                     ("_login_proof_holds(", "the step-up by the holder's key"),
+                     ("_AUTH_ACR_HOLDER_KEY = 'polaris:possession+key'", "the step-up's acr"),
+                     ("holder_key_by_code(", "a step-up only by a key a registration code bound")):
         if sym not in app:
             return _fail("auth_broker", "polaris_web/app.py lacks %s (%s)" % (why, sym))
+    # 2026-12-23: the step-up is the holder's own registered key, and no acr says a membership proof was one.
+    if "polaris:possession+zk" in app:
+        return _fail("auth_broker", "the acr polaris:possession+zk is never minted: the step-up is the "
+                                    "holder's own registered key (polaris:possession+key)")
+    # The same eight fields on both sides, the relying party among them, and never the presented code: a
+    # proof that covered it would tell a login under duress from an ordinary one.
+    want = ("format", "token_value", "client_id", "context_id", "nonce", "code_challenge", "issued_at", "algorithm")
+    for src, fn, rel in ((app, "_login_proof_statement", "polaris_web/rp_api.py"),
+                         (_read(root, "scripts/polaris-wallet.py"), "_login_proof_canonical", "scripts/polaris-wallet.py")):
+        m = re.search(r"def %s\(.*?for k in\s*\(([^)]*)\)" % fn, src, re.S)
+        signed = tuple(re.findall(r"['\"]([a-z_]+)['\"]", m.group(1))) if m else ()
+        if signed != want:
+            return _fail("auth_broker", "%s's %s must sign exactly %s; it signs %s" % (rel, fn, list(want), list(signed)))
     # The authorize route writes nothing: no INSERT between its def and the token route's def.
     i0, i1 = app.find("def api_v1_auth_authorize():"), app.find("def api_v1_auth_token():")
-    if i0 < 0 or i1 < 0 or "INSERT INTO" in app[i0:i1].replace("INSERT INTO ZkVerificationNonce", ""):
+    if i0 < 0 or i1 < 0 or "INSERT INTO" in app[i0:i1]:
         return _fail("auth_broker", "the authorize route must write nothing (no record of who authenticated where)")
     schema = _read(root, "polaris_sql/01_schema.sql")
     m = re.search(r"CREATE TABLE AuthCodeConsumed \((.*?)\);", schema, re.S)
@@ -20004,7 +20279,8 @@ def check_auth_broker(root: pathlib.Path) -> list[Finding]:
         return _fail("auth_broker", "the holder wallet must be able to drive the authorize step (polaris-wallet.py login)")
     return _ok("auth_broker",
                "a holder authenticates to a relying party through Polaris by possession (authorization code + PKCE), "
-               "receiving an issuing-agency-signed ID token whose subject is a credential hash, with ZK step-up, "
+               "receiving an issuing-agency-signed ID token whose subject is that relying party's own, with a step-up signed "
+               "by the holder's own registered key over the relying party, its nonce and its PKCE challenge, "
                "duress served identically, no record of who authenticated where (only consumed code hashes), a "
                "verify bearer unable to reach the broker, and the flow proven over HTTP across two instances")
 
@@ -21495,17 +21771,19 @@ def check_scoped_nullifier(root: pathlib.Path) -> list[Finding]:
 def check_pairwise_presentation(root: pathlib.Path) -> list[Finding]:
     """No value a relying party keys its records by is stable across relying parties (P9.4).
 
-    The login token's subject used to be `SHA3-256(token_value)`: the same sixty-four
-    characters at every relying party in the system. Two of them comparing user tables
-    matched people exactly, forever, and neither had to do anything wrong, because the
-    identifier they were handed was a global one. The subject is the value a relying party
-    WRITES DOWN, and written-down values are the ones that get pooled, sold, subpoenaed and
-    breached, so this was the correlation handle that mattered most in practice.
+    The login token's subject is the value a relying party WRITES DOWN, and written-down
+    values are the ones that get pooled, sold, subpoenaed and breached, so it is the
+    correlation handle that matters most in practice. It is an HMAC under a random key of
+    that one relying party, over the token value and the client id: stable at one relying
+    party, so an account works, and at the next a value nobody who saw the credential can
+    compute. The key is a row of the owner's table RelyingPartySubjectKey, written by the
+    statement that registers the party. This check holds that the application role can
+    neither read nor renew a key, that it asks uc_login_subjects for the finished value, that
+    the unkeyed `polaris-pairwise/1` subject is used only where that routine answers NULL (a
+    party with an empty key), and that the owner has the command that renews one.
 
-    It is now `SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`: stable at one
-    relying party, so an account still works, and unrecognisable at the next. The same
-    derivation gives the presentation layer its handle, from the holder key rather than the
-    token value.
+    The presentation layer's handle is another thing: the verifier computes it by itself,
+    `SHA3-256("polaris-pairwise/1|" || value || "|" || scope)`, from the holder key.
 
     Two things this check refuses to let slide, because both would turn the guarantee back
     into a claim:
@@ -21531,10 +21809,57 @@ def check_pairwise_presentation(root: pathlib.Path) -> list[Finding]:
                      "the login subject is derived from the token value ALONE again; that is one "
                      "global identifier handed to every relying party, and two of them comparing "
                      "user tables match people exactly and forever")
-    if "_pairwise_subject(token_value, rp['client_id'])" not in app:
+    if "_login_subjects(token_value, rp['client_id'])" not in app or "'sub': subjects[0]" not in app:
         return _fail(name,
-                     "the subject must be scoped to the relying party's own client_id; a subject "
-                     "with no relying party in it is a global identifier whatever it is called")
+                     "the subject must be asked for at the relying party's own client_id "
+                     "(_login_subjects); a subject with no relying party in it is a global "
+                     "identifier whatever it is called")
+    asks = _fn_body(app, "_login_subjects")
+    if "FROM uc_login_subjects(%s, %s)" not in asks or "r['subject'] or _pairwise_subject(" not in asks:
+        return _fail(name, "_login_subjects must take the finished subject from uc_login_subjects, and use the "
+                           "unkeyed one only where that answers NULL")
+    if len(re.findall(r"(?<!def )\b_pairwise_subject\(", app)) != 1:
+        return _fail(name, "the unkeyed subject (_pairwise_subject) is for a relying party with an empty key, "
+                           "inside _login_subjects, and nothing else may call it")
+    if re.search(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:public\.)?RelyingPartySubjectKey\b", app, re.I):
+        return _fail(name, "no statement of the application's may name RelyingPartySubjectKey: it asks for finished subjects")
+
+    # The key: made by the database for every relying party, and no one's but the owner's.
+    schema = " ".join(_strip_sql_comments(_read(root, "polaris_sql/01_schema.sql")).split())
+    if not re.search(r"CREATE TABLE RelyingPartySubjectKey \((?:(?!\); ).)*\bkey BYTEA DEFAULT sha256\(", schema):
+        return _fail(name, "01_schema.sql must carry RelyingPartySubjectKey, whose key the database itself makes")
+    if not _trigger_created(_read(root, "polaris_sql/06_triggers.sql"), "trg_relying_party_subject_key"):
+        return _fail(name, "trg_relying_party_subject_key must give every relying party its key as it is registered; "
+                           "a command that had to remember it could forget it")
+    for rel in ("polaris_sql/01_schema.sql", _REGISTRATION_MIGRATION):
+        if "ALTER TABLE RelyingPartySubjectKey ALTER COLUMN key SET STATISTICS 0;" not in " ".join(
+                _strip_sql_comments(_read(root, rel)).split()):
+            return _fail(name, f"{rel} must keep the subject keys out of the planner's sample (SET STATISTICS 0)")
+    for rel in ("polaris_sql/09_grants.sql", _REGISTRATION_MIGRATION):
+        sql = " ".join(_strip_sql_comments(_read(root, rel)).split())
+        for needle in ("REVOKE ALL ON RelyingPartySubjectKey FROM PUBLIC, polaris_app;",
+                       "REVOKE ALL ON FUNCTION uc_renew_login_subject(TEXT, INTEGER) FROM PUBLIC, polaris_app;",
+                       "REVOKE ALL ON FUNCTION uc_login_subjects(TEXT, TEXT) FROM PUBLIC;"):
+            if needle not in sql:
+                return _fail(name, f"{rel} must carry `{needle}`: default privileges give the application every new object")
+    for path in sorted((root / "polaris_sql").rglob("*.sql")):
+        sql = " ".join(_strip_sql_comments(_read_path(path)).split())
+        if re.search(r"GRANT (?:(?!GRANT |;).)*? ON (?:TABLE |FUNCTION )?(?:RelyingPartySubjectKey|uc_renew_login_subject)\b",
+                     sql, re.I):
+            return _fail(name, f"{path.relative_to(root)} grants a right on the subject keys; they are the owner's alone")
+    for rel in ("polaris_sql/05_procedures.sql", _REGISTRATION_MIGRATION):
+        sql = " ".join(_strip_sql_comments(_read(root, rel)).split())
+        routine = re.search(r"CREATE OR REPLACE FUNCTION uc_login_subjects\(.*?\bEND\$\$;", sql)
+        head, _, body = (routine.group(0) if routine else "").partition("AS $$")
+        if "SECURITY DEFINER" not in head or any(
+                f"SET debug_print_{part} = off" not in head for part in ("parse", "rewritten", "plan")):
+            return _fail(name, f"{rel}: uc_login_subjects must run as the owner and print none of its plans")
+        if ("subject := encode(polaris_hmac_sha256(v_key.key, convert_to( 'polaris-login-subject/2|' || p_token_value "
+                "|| '|' || p_client_id, 'UTF8')), 'hex');") not in body:
+            return _fail(name, f"{rel}: uc_login_subjects must make the subject as the HMAC, under that party's key, of "
+                               "`polaris-login-subject/2|token_value|client_id`, in an assignment of its own")
+    if "'rp-subject-renew': cmd_rp_subject_renew" not in _read(root, "polaris_cli/polaris.py"):
+        return _fail(name, "the owner must be able to renew a relying party's subject key (polaris rp-subject-renew)")
 
     verifier = _read(root, _VERIFIER_REL)
     for needed, why in (("def pairwise_handle", "the detached verifier must derive the handle"),
@@ -21629,8 +21954,9 @@ def check_pairwise_presentation(root: pathlib.Path) -> list[Finding]:
 
     return _ok(name,
                "no value a relying party keys its records by is stable across relying parties: the "
-               "login subject and the presentation handle are both derived under the relying "
-               "party's own scope, a handle with no scope is refused rather than globalised, both "
+               "login subject is made under a key of that one relying party, which the application "
+               "cannot read, the presentation handle is derived under the verifier's own scope, a "
+               "handle with no scope is refused rather than globalized, both "
                "SDKs derive it identically, and the verdict states honestly whether the "
                "correlation it bounds is exposed (a plain credential) or bounded (the "
                "zero-knowledge form, whose handle is the scoped nullifier)")
@@ -27756,38 +28082,253 @@ def check_quantum_event_readiness(root: pathlib.Path) -> list[Finding]:
                "measures the rate and splits signing from database rather than estimating both")
 
 
+def _named_in_app(root: pathlib.Path, name: str) -> tuple[list, list]:
+    """Where the application defines the function `name`, as (module, node), and every other place that names it,
+    in code or as a string: 'FUNCTION in polaris_web/MODULE'."""
+    import ast
+    defined, uses = [], []
+    for module, text in _app_modules(root):
+        stack = [(ast.parse(text), "the module")]
+        while stack:
+            node, inside = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name == name:
+                    defined.append((module, node))
+                    continue
+                inside = node.name
+            named = (getattr(node, "id", None), getattr(node, "attr", None), getattr(node, "value", None),
+                     getattr(node, "name", None))
+            if name in [n for n in named if isinstance(n, str)]:
+                uses.append("%s in polaris_web/%s" % (inside, module))
+            stack += [(child, inside) for child in ast.iter_child_nodes(node)]
+    return defined, sorted(uses)
+
+
+_SESSIONS_CLASS = """
+class _Sessions(SecureCookieSessionInterface):
+    def open_session(self, app, request):
+        if request.path.startswith(_PUBLIC_API) and not self._asks_for_login(app, request):
+            return self.make_null_session(app)
+        return super().open_session(app, request)
+
+    @staticmethod
+    def _asks_for_login(app, request):
+        try:
+            endpoint = app.create_url_adapter(request).match()[0]
+        except HTTPException:
+            return False
+        return getattr(app.view_functions.get(endpoint), '%s', False)
+"""
+
+
+def _public_api_session_problem(root: pathlib.Path) -> str:
+    """What is wrong with the rule that a route below /api/v1 without an operator's login reads no operator's
+    session, or ''. The app's session interface opens an empty, read-only session for every request there but
+    one the router hands to a view the login guards mark. The scope and the session gate then see nobody
+    signed in and have no exception of their own. The set is the route table's: each route there either
+    carries the login guard or carries no guard and names no session, and one that is neither is a problem."""
+    import ast
+    api, module, opens = "/api/v1/", "the module in polaris_web/app.py", "open_session in polaris_web/app.py"
+    mark = "__polaris_requires_login__"
+    top = ast.parse(_read(root, "polaris_web/app.py")).body
+    for name, wanted in (("_PUBLIC_API", "_PUBLIC_API = '%s'" % api), ("session_interface", "app.session_interface = _Sessions()")):
+        found = [ast.unparse(n) for n in top if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and name in ast.unparse(n)]
+        if found != [wanted]:
+            return "polaris_web/app.py must say `%s`, once, for the routes below %s: %s" % (wanted, api, found)
+    for name, places in (("_PUBLIC_API", [module, opens]), ("make_null_session", [opens]), ("session_interface", [module]),
+                         ("_Sessions", [module, module]), ("_session", []),
+                         (mark, ["_asks_for_login in polaris_web/app.py", "decorator in polaris_web/security.py",
+                                 "login_required in polaris_web/security.py"])):
+        found = _named_in_app(root, name)[1]
+        if found != sorted(places):
+            return ("the app's session interface alone, and by the login guards' own mark, opens a request below %s without "
+                    "its session; %s is named by: %s" % (api, name, ", ".join(found) or "nothing"))
+    interface = [n for n in top if isinstance(n, ast.ClassDef) and n.name == "_Sessions"]
+    wanted = ast.parse(_SESSIONS_CLASS % mark).body
+    for c in interface + wanted:
+        for n in [c] + [f for f in c.body if isinstance(f, ast.FunctionDef)]:
+            n.body = n.body[1:] if ast.get_docstring(n) is not None else n.body
+    if [ast.dump(c) for c in interface] != [ast.dump(c) for c in wanted]:
+        return ("_Sessions must open an empty, read-only session below %s for every request but one the router hands to a view "
+                "behind the login, every other as Flask does, and change nothing else: %s"
+                % (api, [ast.unparse(c) for c in interface]))
+
+    public, guards = [], ("security.login_required", "security.csrf_protect", "security.require_role(")
+    for name in ("add_url_rule", "register_blueprint", "Blueprint"):
+        found = _named_in_app(root, name)[1]
+        if found:
+            return ("a route is registered by @app.route, where its guards are read, or a route below %s could be missed; %s is "
+                    "named by: %s" % (api, name, ", ".join(found)))
+    for where, text in _app_modules(root):
+        for view in ast.walk(ast.parse(text)):
+            if not isinstance(view, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            routes = [d for d in view.decorator_list if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
+                      and d.func.attr in ("route", "get", "post", "put", "patch", "delete")]
+            paths = [d.args[0].value if d.args and isinstance(d.args[0], ast.Constant) else None for d in routes]
+            if not any(path is None or str(path).startswith(api) for path in paths):
+                continue
+            others = [ast.unparse(d) for d in view.decorator_list if d not in routes]
+            asks = {getattr(n, "id", None) or getattr(n, "attr", None) for n in ast.walk(view)
+                    if isinstance(n, (ast.Name, ast.Attribute))} & {"session", "_operator_authority_permits", "current_user"}
+            plain = all(ast.unparse(d.func) == "app.route" and str(path).startswith(api) for d, path in zip(routes, paths))
+            if plain and guards[0] in others and all(o in guards or o.startswith(guards[2]) for o in others):
+                continue
+            if not plain or others or asks:
+                return ("a route below %s asks for an operator's login or reads no operator's session, and which one is read from "
+                        "its decorators. %s in polaris_web/%s is neither: routes %s, decorators %s, asks %s"
+                        % (api, view.name, where, paths, others, sorted(asks)))
+            public.append(view.name)
+    if not public:
+        return "no public route below %s was found, so nothing was judged" % api
+
+    judges = {name: _named_in_app(root, name)[0] for name in ("_apply_operator_scope", "validate_session")}
+    for name, found in judges.items():
+        if len(found) != 1:
+            return "%s must be defined once for a request below %s to be judged" % (name, api)
+    nodes = list(ast.walk(judges["_apply_operator_scope"][0][1]))
+    shape = (sorted(ast.unparse(n.test) for n in nodes if isinstance(n, (ast.If, ast.IfExp, ast.While))),
+             sorted(ast.unparse(n) for n in nodes if isinstance(n, ast.Assign) or (isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Name) and n.func.id.startswith("_apply"))),
+             sum(isinstance(n, ast.Return) for n in nodes))
+    if shape != (["agency_id is None", "not has_request_context()", "session.get('logged_in')"],
+                 ["_apply_request_settings(conn, '' if agency_id is None else str(int(agency_id)))",
+                  "agency_id = session.get('operator_agency_id') if session.get('logged_in') else None"], 1):
+        return ("_apply_operator_scope sets the scope of every request: the operator's authority, or the empty one where nobody "
+                "is signed in or the operator is bound to none, with no exception for a route (below %s there is no "
+                "session): %r" % (api, shape))
+    gate = [ast.unparse(n.test) for n in judges["validate_session"][0][1].body if isinstance(n, ast.If)
+            and re.search(r"\brequest\b", ast.unparse(n.test))]
+    if gate != ["not session.get('logged_in') or request.endpoint == 'static'"]:
+        return "validate_session lets pass who is not signed in and the static files, and no other endpoint: %s (%s)" % (gate, api)
+    return ""
+
+
+#: The one list on the way to a signature that a row policy can shorten, and its guard: the statement says the
+#: scope it ran under, and a list read under another authority's, or under one that cannot be read, is not signed.
+_FEED_READ = """
+try:
+    read = query(\'\'\'
+        SELECT NULLIF(current_setting('polaris.operator_agency_id', true), '') AS scope,
+               ARRAY(SELECT it.token_value
+                     FROM   RevocationList rl
+                     JOIN   IdentityToken it ON it.token_id = rl.token_id
+                     WHERE  it.issuing_agency_id = %s) AS revoked
+    \'\'\', (ag['agency_id'],), fetch='one', primary=True)
+except psycopg2.DataError:
+    raise _ListNotWhole from None
+if read['scope'] not in (None, str(ag['agency_id'])):
+    raise _ListNotWhole
+"""
+
+
+def _signed_rows_problem(root: pathlib.Path) -> str:
+    """What is wrong with the rows a signed statement is made from, or ''. A policy hides rows and says nothing, so a
+    list read under another authority's scope is short and looks whole. A statement on the way to a signature
+    therefore reads one credential, by its number or its value, and finds it or refuses; the revocation feed's
+    list is the one other. Its function reads it once, first of all, and refuses in the next line."""
+    import ast
+    feed, read = "_revocation_feed_body in polaris_web/rp_api.py", []
+    for route, where, statement in _signed_rows(root):
+        if where == feed:
+            read.append(statement)
+        elif not re.search(r"\btoken_(?:id|value) = %s", statement):
+            return ("%s signs, and %s reads rows a row policy can hold back, without saying under which scope: %s"
+                    % (route, where, statement))
+
+    def said(statements):
+        for n in statements:
+            for c in ast.walk(n):
+                if isinstance(c, ast.Constant) and isinstance(c.value, str):
+                    c.value = " ".join(c.value.split())
+        return [ast.dump(n) for n in statements]
+    wanted, body = ast.parse(_FEED_READ).body, []
+    for n in ast.parse(_read(root, "polaris_web/rp_api.py")).body:
+        if isinstance(n, ast.FunctionDef) and n.name == "_revocation_feed_body":
+            body = [s for s in n.body if not isinstance(s, (ast.Expr, ast.ImportFrom))][:len(wanted)]
+    if len(set(read)) != 1 or said(body) != said(wanted):
+        return ("_revocation_feed_body must read, first and in one statement, the scope and the list it signs, and refuse a "
+                "list whose scope is not the authority's own: %s" % _FEED_READ)
+    return ""
+
+
+def _signed_rows(root: pathlib.Path) -> list:
+    """(route, function, statement) for each statement over rows a policy can hold back, on the way of a route
+    that signs. The tables are the schema's CREATE POLICY lines, with the views and the routines that read
+    one with the caller's rights; a SECURITY DEFINER routine reads as the owner. Calls are followed by name
+    through the application's own modules, down to a `.sign(`."""
+    import ast
+    sql = "\n".join(re.sub(r"--[^\n]*", "", _read_path(p)) for p in sorted((root / "polaris_sql").glob("*.sql")))
+    held = {name.lower() for name in re.findall(r"CREATE POLICY \w+ ON (\w+)", sql)}
+    readers = {m.group(1).lower(): m.group(2) for m in re.finditer(r"CREATE (?:OR REPLACE )?VIEW\s+(\w+)(.*?);", sql, re.S)}
+    for m in re.finditer(r"CREATE (?:OR REPLACE )?(?:FUNCTION|PROCEDURE)\s+(\w+)\s*\((.*?)\$(\w*)\$(.*?)\$\3\$([^;]*);", sql, re.S):
+        if not re.search(r"SECURITY\s+DEFINER", m.group(2) + m.group(5)):
+            readers[m.group(1).lower()] = m.group(4)
+    words = {name: {w.lower() for w in re.findall(r"\w+", text)} for name, text in readers.items()}
+    grown = True
+    while grown:
+        grown = {name for name, used in words.items() if name not in held and used & held}
+        held |= grown
+
+    functions, calls, statements, signs, routes = {}, {}, {}, set(), []
+    modules = {name[:-3]: ast.parse(text) for name, text in _app_modules(root)}
+    for module, tree in modules.items():
+        for n in tree.body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                functions[(module, n.name)] = n
+    for module, tree in modules.items():
+        named = {a.asname or a.name: (n.module, a.name) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+        for (where, name), node in functions.items():
+            if where != module:
+                continue
+            here = calls[(module, name)] = set()
+            for n in ast.walk(node):
+                if isinstance(n, ast.Name):
+                    here |= {(module, n.id), named.get(n.id)} & set(functions)
+                elif isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
+                    here |= {(n.value.id, n.attr)} & set(functions)
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "sign":
+                    signs.add((module, name))
+            texts = [n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                     and re.search(r"\b(?:SELECT|CALL|FROM|JOIN)\b", n.value) and n.value != ast.get_docstring(node, clean=False)]
+            statements[(module, name)] = [" ".join(s.split()) for s in texts if held & {w.lower() for w in re.findall(r"\w+", s)}]
+            routes += [((module, name), d.args[0].value) for d in node.decorator_list if isinstance(d, ast.Call)
+                       and ast.unparse(d.func) == "app.route" and d.args and isinstance(d.args[0], ast.Constant)]
+    out = []
+    for view, path in routes:
+        seen, todo = set(), [view]
+        while todo:
+            f = todo.pop()
+            if f not in seen:
+                seen.add(f)
+                todo += calls[f]
+        if seen & signs:
+            out += [(path, "%s in polaris_web/%s.py" % (name, module), s) for module, name in sorted(seen)
+                    for s in statements[(module, name)]]
+    return out
+
+
 def _unscoped_read_problem(root: pathlib.Path) -> str:
     """What is wrong with the form's one read that carries no operator scope, or ''. The hash of a holder's
     duress code is read by _enrolled_duress_hash whichever authority issued the credential. It reads
     that column of one credential, and _check_and_record_duress alone uses it: a second caller would
     be a way round the policies."""
     import ast
-    read, sql, defined, uses = "_enrolled_duress_hash", "SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s", [], []
-    for module, text in _app_modules(root):
-        stack = [(ast.parse(text), "the module")]
-        while stack:
-            node, inside = stack.pop()
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if node.name == read:
-                    defined.append(node)
-                    continue
-                inside = node.name
-            named = (getattr(node, "id", None), getattr(node, "attr", None), getattr(node, "value", None),
-                     getattr(node, "name", None))
-            if read in [n for n in named if isinstance(n, str)]:
-                uses.append("%s in polaris_web/%s" % (inside, module))
-            stack += [(child, inside) for child in ast.iter_child_nodes(node)]
+    read, sql = "_enrolled_duress_hash", "SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s"
+    defined, uses = _named_in_app(root, read)
     if len(defined) != 1:
         return ("%s must be defined once: the hash of a holder's duress code is read without the operator's "
                 "scope, there and nowhere else" % read)
     if uses != ["_check_and_record_duress in polaris_web/app.py"]:
         return ("%s reads without the operator's scope and has one caller, _check_and_record_duress; it is used by: %s"
-                % (read, ", ".join(sorted(uses)) or "nothing"))
-    nodes = list(ast.walk(defined[0]))
+                % (read, ", ".join(uses) or "nothing"))
+    nodes = list(ast.walk(defined[0][1]))
     statements = [n.value for n in nodes if isinstance(n, ast.Constant) and isinstance(n.value, str)
                   and re.match(r"\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|CALL)\b", n.value)]
     if statements != [sql]:
         return "%s must read the hash of one credential and nothing else: %r" % (read, statements)
+    if "_apply_request_settings(conn)" not in [ast.unparse(n) for n in nodes if isinstance(n, ast.Call)]:
+        return "%s must start its connection with the empty scope: _apply_request_settings(conn)" % read
     scoped = {"get_db", "query", "_apply_operator_scope"} & {n.id for n in nodes if isinstance(n, ast.Name)}
     if scoped:
         return ("%s carries the operator's scope (%s), so the code of a credential another authority issued is "
@@ -27892,10 +28433,20 @@ def check_per_authority_isolation(root: pathlib.Path) -> list[Finding]:
                      "cross-authority read attributed to the wrong operator. If a pool is "
                      "introduced, reset the scope on checkout and say so here")
     scope = app.split("def _apply_operator_scope")[1].split("\ndef ")[0]
-    if "set_config(" not in scope or "%s" not in scope:
+    settings = app.split("def _apply_request_settings(conn, scope=''):")
+    if len(settings) != 2 or "set_config('polaris.operator_agency_id', %s, false)" not in settings[1].split("\ndef ")[0]:
         return _fail(name,
                      "the authority must be bound through set_config() rather than interpolated "
                      "into a SET statement")
+    import ast
+    made = [ast.unparse(n) for n in _named_in_app(root, "_apply_request_settings")[0][0][1].body
+            if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
+    if (len(made) != 4 or not made[0].startswith("if not has_request_context():") or "set_config(" not in made[2]
+            or (made[1], made[3]) != ("conn.autocommit = True", "conn.autocommit = False")):
+        return _fail(name,
+                     "a request's settings must be a transaction of their own (conn.autocommit on for that one "
+                     "statement and off after it): a setting made inside a transaction goes back when the transaction "
+                     "is rolled back, and the next statement on the connection runs without the operator's scope")
     if "int(agency_id)" not in scope:
         return _fail(name, "the authority must be coerced to an integer before it reaches SQL")
     if "session.get('operator_agency_id')" not in scope:
@@ -27904,7 +28455,8 @@ def check_per_authority_isolation(root: pathlib.Path) -> list[Finding]:
     if "session['operator_agency_id']" not in _read(root, "polaris_web/security.py"):
         return _fail(name, "login must record the operator's authority in the session")
 
-    problem = _unscoped_read_problem(root)
+    problem = (_unscoped_read_problem(root) or _public_api_session_problem(root)
+               or _signed_rows_problem(root))
     if problem:
         return _fail(name, problem)
 
@@ -27940,7 +28492,8 @@ def check_per_authority_isolation(root: pathlib.Path) -> list[Finding]:
                "enforces it rather than sixteen query bodies: the operator's authority comes from "
                "the authenticated session and is bound through set_config, every connection "
                "get_db hands out carries it, the form's one read without it (the hash of a holder's "
-               "duress code) has one caller, the unscoped default stays permissive, no policy "
+               "duress code) has one caller, below /api/v1 only a view behind the login has an operator's session, a signed list is read whole or not signed, "
+               "the unscoped default stays permissive, no policy "
                "casts an empty setting to INTEGER, and the drill asks as the application role and "
                "demonstrates the limit rather than stating it")
 
@@ -31254,6 +31807,7 @@ _BOUNDED_MUTATION_GUARDS = {
     "enforce_retention_policy_immutability",
     "enforce_token_signature_immutability",
     "enforce_epoch_immutability",
+    "enforce_registration_code_end",
 }
 
 
@@ -34194,6 +34748,7 @@ CHECKS: list[Callable[[pathlib.Path], list[Finding]]] = [
     check_verifier_instant_normalised,
     check_holder_side_prover,
     check_holder_key_binding,
+    check_registration_codes_are_the_registrars,
     check_attestation_signed,
     check_ship_tool,
     check_timestamp_transparency,

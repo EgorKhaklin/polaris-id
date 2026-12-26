@@ -41,6 +41,11 @@ correct for a single-authority instance. Every policy is permissive when the ses
 empty, so unauthenticated API paths, the relying-party surface and the test suites are
 unaffected by this change.
 
+A request sets the value itself, as the first statement on every connection it uses: the authority the
+signed-in operator is bound to, or the empty value. The scope shares the timeout's statement. The
+statement is a transaction of its own, so a rollback leaves both in place. What a connection was left
+with is therefore never what a request reads under.
+
 ## Holder isolation: one instance per authority
 
 Policies scope credentials and events by authority. **An individual is not owned by an
@@ -129,9 +134,27 @@ One read of an operator's form is made without the scope on purpose: the hash of
 holder typed. The code is the holder's, not the operator's, so `_enrolled_duress_hash` reads it
 whichever authority issued the credential. It returns the hash alone, its one caller compares it and
 answers the operator the same for every code, and the request's other reads keep the scope.
-`DuressEvent` has no policy of its own: `/duress` and `/api/duress/events` list a signal to a bound
-account when it can read the credential or its own authority made the verification, and name the
-holder only where it can read the credential.
+`DuressEvent` has no policy of its own: `/duress`, `/api/duress/events` and the overview's figures
+show a bound account a signal when it can read the credential or its own authority made the
+verification, and the holder's name only where it can read the credential. The overview looks for
+them among the newest signals; where it finds none there and older ones exist, it says that they are
+not counted and links the list.
+
+A route below `/api/v1` that asks for no operator's login has no operator's session at all. Its caller is
+a holder, a relying party or a stranger, whatever cookies the browser adds. The app's session interface
+asks the router which view a request reaches and the login guards' own mark whether that view asks for a
+login; where it does not, the session is empty and read-only. So the route's reads carry no scope, it is
+answered and logged as without the cookies, and the operator's session is neither renewed nor ended by
+it. Nobody is answered more there with an operator's session than without one, because the views ask
+nothing of a session. The two routes behind the login, `POST /api/v1/sign/<id>` and
+`POST /api/v1/exchange-receipt/<id>`, keep the operator's session and its scope.
+
+What an authority signs, it signs from whole rows. The one list a policy can shorten on the way to a
+signature is the revocation feed's, also in the status bundle and beside a signed document. The statement
+that reads it says the scope it ran under: under none, or the authority's own, the list is signed; under
+any other the answer is `503` and nothing is signed. Every other statement on the way to a signature
+reads one credential by its number or its value, and finds it or refuses. The session's rule and the
+feed's each hold where the other is taken out, and `check_per_authority_isolation` holds both.
 
 The general lesson: the policy is the guarantee only for a query that runs as the application
 role, under the operator's session, against the table itself. Every mechanism that changes one

@@ -3379,7 +3379,7 @@ def verify_id_token(tok, audience=None, nonce=None, now=None, trusted_anchors=No
     """Verify a polaris-id-token/1 OFFLINE (P8.4) as a relying party: the issuing agency's
     ML-DSA-65 signature (two witnesses); that it was issued to THIS audience and carries the
     nonce this login started with; freshness (iat <= now < exp); and, with trusted_anchors,
-    that the issuer is one the relying party trusts. The subject is a credential hash, never
+    that the issuer is one the relying party trusts. The subject is an opaque value, never
     a token or a person. No network."""
     if not isinstance(tok, dict):
         tok = {}
