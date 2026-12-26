@@ -56,8 +56,8 @@ curl -fsSLO $r/vectors/anchors/ml-dsa-65-issuer.json
 polaris-verify --pqc-provider auto --issuer-anchor ml-dsa-65-issuer.json --pack ml-dsa-65-valid.json
 ```
 
-It prints `signature_valid:  True` and `issuer_trusted:   True`, and exits 0. Walked 2026-12-23 as written,
-with `polaris-verify` 1.0.0rc10 in a clean Debian container with Python 3.12; the tampered vector beside it,
+It prints `signature_valid:  True` and `issuer_trusted:   True`, and exits 0. Walked 2026-12-26 from an
+empty directory, with `polaris-verify` 1.0.0rc11 and the system Python 3.9.6 on macOS; the tampered vector beside it,
 `ml-dsa-65-tampered-signature.json`, exited 2.
 
 ## 0. Prerequisites
