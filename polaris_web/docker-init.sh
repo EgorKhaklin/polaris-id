@@ -249,6 +249,10 @@ if [ -z "$MANAGED" ] && [ -n "$REPL_PWFILE" ] && [ -r "$REPL_PWFILE" ]; then
         echo "FATAL: the replication password must be at least 16 characters." >&2
         exit 2
     fi
+    if printf '%s' "$REPL_PW" | LC_ALL=C grep -q '[^ -~]'; then     # as polaris_app's, above
+        echo "FATAL: the replication password must be printable ASCII." >&2
+        exit 2
+    fi
     # The pg_hba CIDR is operator-controlled: 'samenet' covers a standby on the
     # same compose network; a remote standby needs its real CIDR. Validate it so
     # a bad value is a loud config error, not a corrupt pg_hba line.
@@ -264,10 +268,11 @@ if [ -z "$MANAGED" ] && [ -n "$REPL_PWFILE" ] && [ -r "$REPL_PWFILE" ]; then
         -c "ALTER SYSTEM SET hot_standby = on;" \
         -c "ALTER SYSTEM SET wal_log_hints = on;"
     # The replication role. docker-init runs once on a fresh data dir, so the role
-    # does not pre-exist; the secret is hex (no quote to escape), matching the
-    # polaris_app rotation above.
-    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" >/dev/null \
-        -c "CREATE ROLE polaris_replicator WITH LOGIN REPLICATION PASSWORD '$REPL_PW'"
+    # does not pre-exist. The server gets the password's verifier, on stdin, as for
+    # polaris_app above.
+    verifier=$(printf '%s' "$REPL_PW" | scram_verifier)
+    printf "CREATE ROLE polaris_replicator WITH LOGIN REPLICATION PASSWORD '%s';\n" "$verifier" \
+        | psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -q > /dev/null
     # Allow the replication role in pg_hba (idempotent: append only if absent).
     PG_HBA="${PGDATA:-/var/lib/postgresql/data}/pg_hba.conf"
     HBA_LINE="host replication polaris_replicator $REPL_CIDR scram-sha-256"

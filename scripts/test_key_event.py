@@ -18,8 +18,11 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import os
 import pathlib
 import re
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -30,6 +33,7 @@ KEY_EVENT = ROOT / "scripts" / "polaris-key-event.sh"
 RP_REGISTER = ROOT / "scripts" / "polaris-rp-register.sh"
 REGISTRATION_CODE = ROOT / "scripts" / "polaris-registration-code.sh"
 ROTATE_SECRET = ROOT / "scripts" / "polaris-rotate-secret.sh"
+DOCKER_INIT = ROOT / "polaris_web" / "docker-init.sh"
 KEY = "ab" * 1952                           # an ML-DSA-65 public key's length in hex: 3904
 OTHER = "cd" * 1952
 
@@ -50,7 +54,9 @@ if args[0] == "network":                        # the host's image lock (polaris
 if args[0] == "compose" and "ps" in args:
     print("running"); sys.exit(0)
 if "psql" in line and "ALTER USER" in line + stdin:
-    sys.exit(3 if os.environ.get("STUB_REFUSE") else 0)
+    if os.environ.get("STUB_REFUSE"):
+        sys.exit(3)
+    print("ALTER ROLE"); sys.exit(0)
 if "custody.py public-key" in line:
     if not os.environ.get("STUB_PK"):
         sys.stderr.write("custody: no signing key is configured\n"); sys.exit(3)
@@ -336,6 +342,189 @@ class RegistrationCodeTests(_Base):
             with self.subTest(args=args):
                 self.assertEqual(self.run_script(REGISTRATION_CODE, *args).returncode, 2)
         self.assertEqual(self.calls(), [])
+
+
+# The stand-in psql of the classes below: it runs the real one on the test's own server, and reads the
+# process list while that runs.
+SERVER_PSQL = r'''#!%(python)s
+import os, subprocess, sys
+sent = b"" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.buffer.read()
+p = subprocess.Popen([os.environ["STUB_PSQL"], "-X", "-h", os.environ["STUB_SOCKET"], "-p", os.environ["STUB_PORT"]]
+                     + sys.argv[1:], stdin=subprocess.PIPE)
+with open(os.environ["STUB_LOG"], "ab") as f:
+    f.write(subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, check=True).stdout)
+p.communicate(sent)
+sys.exit(p.returncode)
+'''
+
+# And the stand-in docker: `compose exec -T postgres psql ...` is that psql. The other calls answer that all is well.
+SERVER_DOCKER = r'''#!%(python)s
+import os, sys
+args = sys.argv[1:]
+if args[0] == "network":
+    print("lock-network" if args[1] in ("create", "ls") else "")
+elif "ps" in args:
+    print("running")
+elif "psql" in args:
+    if os.environ.get("STUB_LOSES") == "the statement":     # as `docker compose exec -T` does when its input is lost
+        os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+    if os.environ.get("STUB_LOSES") == "the answer":
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+    os.execvp("psql", args[args.index("psql"):])
+'''
+
+
+def _server_programs():
+    """The folder that holds initdb and pg_ctl, or None."""
+    beside = [os.path.dirname(os.path.realpath(found)) for found in map(shutil.which, ("initdb", "pg_ctl")) if found]
+    for folder in beside + sorted(map(str, pathlib.Path("/usr/lib/postgresql").glob("*/bin")), reverse=True):
+        if all(os.access(os.path.join(folder, x), os.X_OK) for x in ("initdb", "pg_ctl", "psql")):
+            return folder
+    return None
+
+
+class PasswordsOnAServerTests(_Base):
+    """The two scripts that set a role's password, against a PostgreSQL server of this test's own, which logs
+    its statements and asks every login over TCP for its password."""
+
+    FIRST = "the-first-password-of-this-test"
+
+    def setUp(self):
+        super().setUp()
+        programs = _server_programs()
+        if programs is None:
+            self.assertFalse(os.environ.get("CI"), "CI has to run this test, and finds no PostgreSQL server programs")
+            self.skipTest("needs PostgreSQL's server programs (initdb, pg_ctl)")
+        self.programs = pathlib.Path(programs)
+        self.home = pathlib.Path(tempfile.mkdtemp(prefix="polaris-rot-", dir="/tmp"))   # a socket's path has to be short
+        self.addCleanup(shutil.rmtree, self.home)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = str(s.getsockname()[1])
+        self.server_log = self.home / "server.log"
+        (self.home / "first").write_text(self.FIRST + "\n")
+        self.program("initdb", "-D", self.home / "data", "-U", "postgres", "--auth-local=trust", "--auth-host=scram-sha-256",
+                     "--pwfile", self.home / "first", "--no-sync")
+        self.program("pg_ctl", "-D", self.home / "data", "-l", self.server_log, "-w", "-o",
+                     "-c listen_addresses=127.0.0.1 -c port=%s -c unix_socket_directories=%s -c log_statement=ddl -c fsync=off"
+                     % (self.port, self.home), "start")
+        self.addCleanup(self.program, "pg_ctl", "-D", self.home / "data", "-m", "immediate", "-w", "stop")
+        self.sql("CREATE DATABASE polaris")
+        for name, text in (("docker", SERVER_DOCKER), ("psql", SERVER_PSQL)):
+            (self.bin / name).write_text(text % {"python": sys.executable})
+            (self.bin / name).chmod(0o755)
+        self.secrets = self.tmp / "secrets"
+        self.secrets.mkdir()
+        self.server = {"STUB_SOCKET": str(self.home), "STUB_PORT": self.port, "STUB_PSQL": str(self.programs / "psql")}
+
+    def sql(self, *statements):
+        self.program("psql", "-X", "-q", "-h", self.home, "-p", self.port, "-U", "postgres", "-v", "ON_ERROR_STOP=1",
+                     *[x for s in statements for x in ("-c", s)])
+
+    def program(self, name, *args):
+        r = subprocess.run([str(self.programs / name), *map(str, args)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, timeout=60) if name != "pg_ctl" else \
+            subprocess.run([str(self.programs / name), *map(str, args)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=60)       # the server keeps what it inherits open
+        self.assertEqual(r.returncode, 0, "%s: %s" % (name, r.stdout))
+
+    def signs_in(self, role, password, database="dbname=polaris", ask="SELECT current_user"):
+        r = subprocess.run([str(self.programs / "psql"), "-X", "-h", "127.0.0.1", "-p", self.port, "-U", role, "-d", database,
+                            "-Atc", ask], env={"PGPASSWORD": password, "PATH": os.environ["PATH"]},
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        if r.returncode:
+            self.assertIn("password authentication failed", r.stderr)
+        return r.returncode == 0
+
+    def assertOnlyItsVerifierWasSent(self, statement, password, said):
+        logged = [x for x in self.server_log.read_text().splitlines() if statement in x]
+        self.assertEqual(len(logged), 1, "the server logs the statement once, or this test reads nothing")
+        processes = self.log.read_text()
+        self.assertIn("%s -" % (self.bin / "psql"), processes, "the list is read while the script waits for psql, or this test reads nothing")
+        for where, text in (("the server's log", self.server_log.read_text()), ("the process list", processes),
+                            ("the script's output", said)):
+            self.assertNotIn(password, text, "%s holds the password" % where)
+        self.assertIn("PASSWORD 'SCRAM-SHA-256$", logged[0])
+
+    def test_a_rotated_password_is_in_no_log_and_in_no_process_list(self):
+        self.sql(*["CREATE ROLE %s LOGIN PASSWORD '%s'" % (role, self.FIRST) for role in ("polaris_app", "polaris_registrar")])
+        for secret, role in (("polaris_db_password", "polaris_app"), ("polaris_db_root_password", "postgres"),
+                             ("polaris_registrar_password", "polaris_registrar")):
+            with self.subTest(role):
+                self.assertTrue(self.signs_in(role, self.FIRST))
+                (self.secrets / secret).write_text(self.FIRST + "\n")
+                r = self.run_script(ROTATE_SECRET, secret, POLARIS_SECRETS_DIR=str(self.secrets), **self.server)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                password = (self.secrets / secret).read_text().strip()
+                self.assertRegex(password, "^[0-9a-f]{64}$")
+                self.assertOnlyItsVerifierWasSent("ALTER USER %s " % role, password, r.stdout + r.stderr)
+                self.assertTrue(self.signs_in(role, password), "the new password is refused")
+                self.assertFalse(self.signs_in(role, self.FIRST), "the old password still opens the database")
+
+    def test_the_file_changes_only_when_the_database_confirms_the_new_password(self):
+        """The statement does not reach the server, or its answer does not come back."""
+        roles = (("polaris_db_password", "polaris_app"), ("polaris_db_root_password", "postgres"),
+                 ("polaris_registrar_password", "polaris_registrar"))
+        self.sql(*["CREATE ROLE %s LOGIN PASSWORD '%s'" % (role, self.FIRST) for role in ("polaris_app", "polaris_registrar")])
+        for lost, old_signs_in in (("the statement", True), ("the answer", False)):
+            for secret, role in roles:
+                with self.subTest(role, lost=lost):
+                    (self.secrets / secret).write_text(self.FIRST + "\n")
+                    r = self.run_script(ROTATE_SECRET, secret, POLARIS_SECRETS_DIR=str(self.secrets), STUB_LOSES=lost, **self.server)
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn("the database did not confirm the new password; %s keeps the old one" % (self.secrets / secret), r.stderr)
+                    self.assertIn("\\password %s " % role, r.stderr)
+                    self.assertNotIn("Nothing was changed", r.stderr)
+                    self.assertNotIn("rotated", r.stdout)
+                    self.assertEqual((self.secrets / secret).read_text(), self.FIRST + "\n")
+                    self.assertEqual(self.signs_in(role, self.FIRST), old_signs_in)
+
+    def test_without_python3_the_script_says_so_and_touches_nothing(self):
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        for folder in ("/usr/bin", "/bin"):
+            for name in os.listdir(folder):
+                if not name.startswith("python") and not (tools / name).is_symlink():
+                    (tools / name).symlink_to(os.path.join(folder, name))
+        for secret in ("polaris_db_password", "polaris_db_root_password", "polaris_registrar_password"):
+            with self.subTest(secret):
+                (self.secrets / secret).write_text(self.FIRST + "\n")
+                r = self.run_script(ROTATE_SECRET, secret, POLARIS_SECRETS_DIR=str(self.secrets), **dict(self.server, PATH=str(tools)))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("error: python3 computes the password's SCRAM verifier and is not on PATH. Nothing was changed.", r.stderr)
+                self.assertEqual((self.secrets / secret).read_text(), self.FIRST + "\n")
+        self.assertFalse((self.secrets / ".archive").exists())
+
+    def _set_up(self, **given):
+        """docker-init.sh as the image runs it on a new database, with a package of SQL that only creates the counter's login."""
+        package = self.tmp / "sql"
+        package.mkdir(exist_ok=True)
+        (package / "00_load_all.sql").write_text("CREATE ROLE polaris_registrar NOLOGIN;\n")
+        files = {}
+        for name, password in given.items():
+            (self.secrets / name).write_text(password + "\n")
+            files["POLARIS_%s_PASSWORD_FILE" % name.upper()] = str(self.secrets / name)
+        return self.run_script(DOCKER_INIT, POSTGRES_USER="postgres", POSTGRES_DB="polaris", PGDATA=str(self.home / "data"),
+                               POLARIS_SQL_DIR=str(package), POLARIS_PGBACKREST_ENABLED="0", **files, **self.server)
+
+    def test_a_new_databases_passwords_are_in_no_log_and_in_no_process_list(self):
+        given = {name: hashlib.sha256(os.urandom(16)).hexdigest()[:48] for name in ("app", "registrar", "replicator")}
+        r = self._set_up(**given)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertOnlyItsVerifierWasSent("CREATE ROLE polaris_app ", given["app"], r.stdout + r.stderr)
+        self.assertOnlyItsVerifierWasSent("ALTER ROLE polaris_registrar ", given["registrar"], r.stdout + r.stderr)
+        self.assertOnlyItsVerifierWasSent("CREATE ROLE polaris_replicator ", given["replicator"], r.stdout + r.stderr)
+        for name, password in given.items():
+            standby = {"database": "replication=true", "ask": "IDENTIFY_SYSTEM"} if name == "replicator" else {}
+            self.assertTrue(self.signs_in("polaris_" + name, password, **standby), "%s's own password is refused" % name)
+            self.assertFalse(self.signs_in("polaris_" + name, self.FIRST, **standby), "%s signs in with another password" % name)
+
+    def test_a_standbys_password_libpq_would_rewrite_is_refused(self):
+        """The verifier is computed over the password's bytes, and libpq normalizes other characters before it proves them."""
+        r = self._set_up(replicator="a password\u00a0with sixteen")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("printable ASCII", r.stderr)
+        self.assertNotIn("CREATE ROLE polaris_replicator", self.server_log.read_text())
 
 
 if __name__ == "__main__":

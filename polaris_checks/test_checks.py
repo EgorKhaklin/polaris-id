@@ -16068,9 +16068,9 @@ def test_db_secret_rotation_changes_both_or_neither_check_discriminates(tmp_path
         "    return 1\n}\n"
         "case \"${SECRET}\" in\n    polaris_db_password|polaris_db_root_password)\n"
         "        if [[ \"${RUNNING}\" != 1 ]]; then\n            exit 1\n        fi\n"
-        "        psql -c \"ALTER USER polaris_app WITH PASSWORD 'x';\"\n"
-        "        psql -c \"ALTER USER polaris_registrar WITH PASSWORD 'x' LOGIN;\"\n"
-        "        psql -c \"ALTER USER postgres WITH PASSWORD 'x';\"\n        ;;\nesac\n"
+        "        printf \"ALTER USER polaris_app WITH PASSWORD '%s';\" \"$V\" | compose exec -T postgres psql | grep -x 'ALTER ROLE' || not_confirmed polaris_app\n"
+        "        printf \"ALTER USER polaris_registrar WITH PASSWORD '%s' LOGIN;\" \"$V\" | compose exec -T postgres psql | grep -x 'ALTER ROLE' || not_confirmed polaris_registrar\n"
+        "        printf \"ALTER USER postgres WITH PASSWORD '%s';\" \"$V\" | compose exec -T postgres psql | grep -x 'ALTER ROLE' || not_confirmed postgres\n        ;;\nesac\n"
         "mv \"${TARGET}.new\" \"${TARGET}\"\n"
     )
     f = tmp_path / "scripts" / "polaris-rotate-secret.sh"
@@ -16084,18 +16084,21 @@ def test_db_secret_rotation_changes_both_or_neither_check_discriminates(tmp_path
         return checks.check_db_secret_rotation_changes_both_or_neither(tmp_path)[0].level
 
     # the old order: the file first, the database after
-    old = GOOD.replace("        psql -c \"ALTER USER polaris_app WITH PASSWORD 'x';\"\n", "") \
-        + "psql -c \"ALTER USER polaris_app WITH PASSWORD 'x';\"\n"
+    app, = [line for line in GOOD.splitlines(True) if "ALTER USER polaris_app" in line]
+    old = GOOD.replace(app, "") + app
     assert level(old) == "FAIL", "must FAIL when the database is told after the file changes"
     assert level(GOOD.replace("            exit 1\n", "            exit 0\n")) == "FAIL", \
         "must FAIL when a stopped stack exits 0 with nothing applied"
     assert level(GOOD.replace("    for _ in 1 2 3; do\n", "    for _ in 1; do\n").replace("        sleep 2\n", "")) == "FAIL", \
         "must FAIL when the running probe is asked once"
-    assert level(GOOD.replace("# x\n", "") .replace("ALTER USER postgres", "-- ALTER USER postgres")
-                 .replace("        psql -c \"-- ALTER", "        # psql -c \"-- ALTER")) == "FAIL", \
+    assert level(GOOD.replace("        printf \"ALTER USER postgres", "        # printf \"ALTER USER postgres")) == "FAIL", \
         "must FAIL when the root password is no longer altered"
     assert level(GOOD.replace("ALTER USER polaris_registrar", "ALTER USER nobody")) == "FAIL", \
         "must FAIL when the registrar's password is no longer altered"
+    for role in ("polaris_app", "polaris_registrar", "postgres"):
+        for confirmed in (" | grep -x 'ALTER ROLE' || not_confirmed %s" % role, " || not_confirmed %s" % role):
+            assert level(GOOD.replace(confirmed, "")) == "FAIL", \
+                "must FAIL when the script goes on for %s without the server's answer" % role
 
 
 def test_stranger_pages_fetch_files_that_exist_check_discriminates(tmp_path):

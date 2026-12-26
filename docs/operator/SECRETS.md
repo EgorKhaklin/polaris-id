@@ -155,7 +155,12 @@ Common steps, in order:
    `polaris_db_password`, `polaris_db_root_password` and `polaris_registrar_password` a
    stopped stack is a refusal: the password lives in the database as well as in the file, the
    two must change together, and the script exits non-zero having changed nothing. For those
-   three it then runs the `ALTER USER`; if that fails, it stops there, and the old password still works everywhere.
+   three it needs `python3` on the host, and says so first if there is none. It then runs the
+   `ALTER USER`, which holds the password's SCRAM-SHA-256 verifier and reaches psql on standard
+   input, and goes on only when the server answers `ALTER ROLE`. Without that answer it stops
+   with an error, and the file keeps the old password. If the old one no longer signs in (the
+   change was made and the answer was lost), set the role back to the file's value with psql's
+   `\password`, then retry.
 4. Writes the replacement atomically, preserving the existing file's mode
    (`check_rotate_secret_preserves_mode` in
    [`polaris_checks/checks.py`](../../polaris_checks/checks.py) pins this).
@@ -198,12 +203,14 @@ way round, and a stack the script mistook for stopped (one empty `compose ps`, C
 restart failed every connection with `SASL authentication failed`. If the file write fails
 after the `ALTER USER` has succeeded (a full disk, a read-only mount), the database holds the
 new value and the file the old one. The script never prints a secret, so recover with the
-archived one: `ALTER USER` the role back to the value in `.archive/<name>.<timestamp>`, then
-retry.
+archived one: set the role back to the value in `.archive/<name>.<timestamp>` with psql's
+`\password`, which sends its verifier, then retry.
 
 Secrets the script does not cover: the replicator password and the
 pgBackRest S3 credentials are rotated by hand (change the credential at its
-source, rewrite the file, recreate the postgres container). Caddy renews its
+source, rewrite the file, recreate the postgres container). The replicator's
+is changed with psql's `\password polaris_replicator`, which asks for the new
+password and sends its verifier. Caddy renews its
 certificates itself; check the served certificate's expiry and Caddy's ACME
 log with:
 
@@ -421,8 +428,9 @@ the only response.
   `docker compose -f polaris_web/docker-compose.prod.yml logs caddy`.
 - The app emits structured log lines through `observability.structured_log`;
   request bodies and secrets are not fields of those events.
-- Postgres: if statement logging is on, keep `log_statement = 'mod'` rather
-  than `'all'`; parameterized queries keep values out of the statement text.
+- Postgres: leave statement logging as the release has it, off
+  (`log_statement = 'none'`). A logged statement holds the values it was sent
+  with, people's data included.
 
 If a log line does contain a secret: stop the service, rotate the secret,
 purge every log destination (file, syslog, aggregator), then close the gap
@@ -494,7 +502,7 @@ For secrets specifically:
 | Backup tarball intercepted | `POLARIS_BACKUP_KEY_FILE` so the tarball is encrypted before it leaves the host; rotate any secret an older plaintext backup could hold |
 | Compromised CI/CD pipeline | Platform secret store; audit access; rotate on suspicion |
 | Insider with prior secret access | Rotate on departure; record the rotation in the operator change log |
-| Postgres statement log leaks a password | `log_statement = 'mod'`, never `'all'`; review log redaction quarterly |
+| Postgres statement log leaks a password | Statement logging stays off ([section 6.2](#62-logs)), and a rotation sends the password's verifier ([section 4](#4-rotation)); review log redaction quarterly |
 | Dev secrets promoted to production | Separate directories and generators; `check_prod_app_password_synced` pins that the prod role is altered to the file-mounted secret. Nothing refuses a dev-valued file (`docker-init.sh` skips the `ALTER` when the file holds `polaris_dev_password`), so never copy dev secrets into the prod directory |
 | Caddy compromise leaks the TLS private key | Caddy re-issues; rotate the secrets that crossed TLS-terminated traffic |
 | A compromised application reads the secrets of the services beside it | Each container and pod mounts only its own secrets ([section 1](#1-the-secrets-matrix)); the app's are the session keys, its database and Redis passwords and the signing key |

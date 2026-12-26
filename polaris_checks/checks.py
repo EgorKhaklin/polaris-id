@@ -7090,7 +7090,7 @@ def check_db_secret_rotation_changes_both_or_neither(root: pathlib.Path) -> list
 
     Pinned, in the comment-stripped script: the running probe is retried; for the database
     secrets a stopped stack exits NON-ZERO before anything is written; and each ALTER USER
-    comes before the line that replaces the file.
+    comes before the line that replaces the file and goes on only on the server's ALTER ROLE.
     """
     name = "db_secret_rotation"
     raw = _read(root, "scripts/polaris-rotate-secret.sh")
@@ -7112,14 +7112,17 @@ def check_db_secret_rotation_changes_both_or_neither(root: pathlib.Path) -> list
         if at > replace:
             return _fail(name, "ALTER USER %s comes after the file is replaced, so a failure between "
                                "them leaves the file and the database disagreeing" % role)
+        if not re.match(r"[^|]*\| compose exec [^|]*\| grep -x 'ALTER ROLE' \|\| not_confirmed %s\n" % role, sh[at:]):
+            return _fail(name, "the script does not wait for the server's ALTER ROLE for %s: psql that is given "
+                               "nothing exits 0, and the file would change while the database kept the old value" % role)
     # Any branch naming both database secrets (the name-validation case at the top names them
     # too, with an empty body) that refuses a stopped stack with exit 1, before the file moves.
     branches = re.findall(r"polaris_db_password\|polaris_db_root_password\)(.*?);;", sh[:replace], re.S)
     if not any(re.search(r"RUNNING[^\n]*!=\s*1", b) and re.search(r"\bexit\s+1\b", b) for b in branches):
         return _fail(name, "a database secret is not refused (exit 1, nothing written) when the stack is "
                            "not running; its file would change while the database kept the old value")
-    return _ok(name, "a database password is refused when the stack is down, told to the database "
-                     "before the file changes, and the running probe is retried")
+    return _ok(name, "a database password is refused when the stack is down, told to the database and "
+                     "confirmed by it before the file changes, and the running probe is retried")
 
 
 _RAW_PREFIX = "https://raw.githubusercontent.com/EgorKhaklin/polaris-id/main/"

@@ -79,6 +79,15 @@ case "${SECRET}" in
         ;;
 esac
 
+case "${SECRET}" in
+    polaris_db_password|polaris_db_root_password|polaris_registrar_password)
+        command -v python3 > /dev/null || {
+            echo "error: python3 computes the password's SCRAM verifier and is not on PATH. Nothing was changed." >&2
+            exit 1
+        }
+        ;;
+esac
+
 # It recreates services from the host's image tags (building one if missing): not while a deploy or build runs.
 source "${SCRIPT_DIR}/polaris-host-lock.sh"
 polaris_host_lock "the rotation of ${SECRET}"
@@ -219,6 +228,14 @@ stack_running() {
 RUNNING=0
 stack_running && RUNNING=1
 
+not_confirmed() {  # ROLE: the answer can be lost before the change and after it, so this does not say which
+    rm -f "${ARCHIVE_PATH}"
+    echo "error: the database did not confirm the new password; ${TARGET} keeps the old one." >&2
+    echo "       If the old one no longer signs in, set it back: open psql as postgres in the postgres container," >&2
+    echo "       and give \password $1 the value in that file. Then run this again." >&2
+    exit 1
+}
+
 # A database password lives in two places, the secret file and the database, and they must
 # change together. So for those secrets the stack must be running, and the database
 # learns the new value FIRST: if that fails, nothing has changed and the old password still
@@ -233,20 +250,21 @@ case "${SECRET}" in
             echo "       Nothing was changed. Start the stack and run this again." >&2
             exit 1
         fi
+        # Every one as its verifier, on stdin: the server's log and a command line never hold the password.
+        # psql that is given nothing exits 0 as well, so only the server's own ALTER ROLE counts.
+        VERIFIER=$(printf '%s' "${NEW_VALUE}" | scram_verifier)
         if [[ "${SECRET}" == polaris_db_password ]]; then
             echo "  → updating polaris_app password in DB…"
-            compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1 \
-                -c "ALTER USER polaris_app WITH PASSWORD '${NEW_VALUE}';"
+            printf "ALTER USER polaris_app WITH PASSWORD '%s';\n" "${VERIFIER}" \
+                | compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1 | grep -x 'ALTER ROLE' || not_confirmed polaris_app
         elif [[ "${SECRET}" == polaris_registrar_password ]]; then
             echo "  → updating polaris_registrar password in DB…"
-            # As its verifier, on stdin: the server's log and a command line never hold the password.
-            VERIFIER=$(printf '%s' "${NEW_VALUE}" | scram_verifier)
             printf "ALTER USER polaris_registrar WITH PASSWORD '%s' LOGIN;\n" "${VERIFIER}" \
-                | compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1
+                | compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1 | grep -x 'ALTER ROLE' || not_confirmed polaris_registrar
         else
             echo "  → updating postgres superuser password…"
-            compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1 \
-                -c "ALTER USER postgres WITH PASSWORD '${NEW_VALUE}';"
+            printf "ALTER USER postgres WITH PASSWORD '%s';\n" "${VERIFIER}" \
+                | compose exec -T postgres psql -U postgres -d polaris -v ON_ERROR_STOP=1 | grep -x 'ALTER ROLE' || not_confirmed postgres
         fi
         ;;
     polaris_signing_key)

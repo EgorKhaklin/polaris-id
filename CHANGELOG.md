@@ -23,6 +23,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - A sign-in that names a context that does not exist is answered with `400 invalid_request`, and neither the credential, the holder's proof nor the code beside it is read.
 - `polaris-wallet login` names the relying party's client id and the context and asks the holder once before it signs or sends anything: only a typed yes goes on, and any other answer, or no terminal to ask on, sends nothing and exits with 4. A script that runs it passes `--yes`.
 - `polaris-wallet` takes a relying party's client id, nonce, challenge or scope whatever its first character is, a hyphen included.
+- `polaris-rotate-secret.sh`, and the setup of a new database, give the server each password as its SCRAM-SHA-256 verifier, on standard input, and the script goes on only when the database confirms the change. Whoever has, with an earlier release, rotated a database password or set up a database with a standby's login (`polaris_replicator`) rotates that password once more ([SECRETS.md](docs/operator/SECRETS.md#4-rotation)).
 
 ## v1.1.0 — 2026-12-26 (security fixes, two authorities that check one another's IDs, and a card without a phone)
 
