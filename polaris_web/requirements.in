@@ -45,7 +45,7 @@ pycparser==3.12
 typing_extensions==4.16.0
 
 # ---- Runtime: Prometheus client (v8.93 /metrics) ----
-prometheus_client>=0.26.0,<1.0
+prometheus_client>=0.27.0,<1.0
 
 # ---- Runtime: Redis client for cross-worker rate limiting (v9.40) ----
 # Auto-selected by security.py when POLARIS_REDIS_URL is set + the URL
@@ -57,7 +57,7 @@ prometheus_client>=0.26.0,<1.0
 # abuse drill runs the Lua sliding window through it). Exact pin, so the
 # image and the runner install the same client; 8.x speaks RESP3 by default
 # and retries by default, the latter overridden in security.py.
-redis==8.2.0
+redis==8.2.1
 
 # ---- Runtime: OpenTelemetry distributed tracing (v9.187, roadmap P1.6) ----
 # OPT-IN and optional at runtime, exactly like prometheus_client above:
