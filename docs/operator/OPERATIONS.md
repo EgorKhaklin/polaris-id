@@ -1595,7 +1595,7 @@ fscrypt recipes with their verification step are all in
 
 The severity ladder, the decision tree, and the recovery procedures by
 failure class are [DR.md](DR.md); every alert has a runbook in
-[RUNBOOKS.md](RUNBOOKS.md). The three triage paths below are the ones that
+[RUNBOOKS.md](RUNBOOKS.md). The triage paths below are the ones that
 start from a symptom rather than an alert.
 
 ### Database unreachable
@@ -1662,6 +1662,126 @@ the app itself is down (see [DR.md](DR.md), section 4.1).
    ([DR.md, section 9, Post-incident review](DR.md); the internal summary
    template is section 8.4). If a new attack class was used, also update
    [DEVNOTES/known-gotchas.md](../../DEVNOTES/known-gotchas.md).
+
+### Suspected takeover of the application
+
+The edge stays shut from step 1 until step 6. Do not restart the host or
+`polaris.service` before that. If the host must restart, run
+`systemctl disable polaris` first, and enable it again at the end.
+
+Work in the install's checkout, as root, in one bash shell. The commands are the
+same on the single node, the blue-green profile and the HA profile:
+
+```bash
+source scripts/polaris-env.sh
+C="docker compose -f polaris_web/docker-compose.prod.yml -f polaris_web/docker-compose.bluegreen.yml -f polaris_web/docker-compose.ha.yml"
+sql() { $C exec -T "$1" psql -X -U postgres -d polaris -c "$2"; }
+```
+
+1. **Stop** the edge, the application and the pooler:
+
+   ```bash
+   $C stop caddy app app-green pgbouncer
+   ```
+
+2. **Keep the logs, then end the database sessions.** Repeat the second command
+   until it returns no row; on the HA profile, with `postgres2` as well:
+
+   ```bash
+   (umask 077; $C logs --no-color --timestamps caddy app app-green pgbouncer >> ~/takeover.log)
+   sql postgres "SELECT pid, client_addr, state, pg_terminate_backend(pid) AS ended FROM pg_stat_activity WHERE usename = 'polaris_app'"
+   ```
+
+   If the images are in doubt, run
+   `POLARIS_BUILD_ARGS=--no-cache ./scripts/polaris-image-build.sh --stack prod`
+   now, in a checkout you trust of the release that runs. If the host is in doubt,
+   this section is not enough: go to
+   [DR.md, section 4.7](DR.md#47-ransomware--encrypted-volume).
+
+3. **Change the database password.** On the HA profile make `postgres` the leader
+   first: the script writes through that member. `$P list` shows the leader, and
+   `$P switchover --primary postgres2 --candidate postgres` moves the lease to
+   it ([The HA profile](#the-ha-profile-living-with-patroni) defines `$P`).
+
+   ```bash
+   ./scripts/polaris-rotate-secret.sh polaris_db_password
+   ```
+
+4. **Withdraw** the sessions, the other secrets and the signing key:
+
+   ```bash
+   ./scripts/polaris-rotate-secret.sh polaris_secret_key --drop-old
+   ./scripts/polaris-rotate-secret.sh polaris_redis_password
+   ```
+
+   Replace the signing key and declare the old one compromised
+   ([KEY-CEREMONY.md](KEY-CEREMONY.md#the-old-key-may-be-known-to-somebody-else)).
+
+   Give every operator who signed in during the window a new password. Then lock
+   the accounts in doubt ([the section above](#suspected-operator-credential-compromise),
+   step 1), in this order, because a new password lifts a lock:
+
+   ```bash
+   docker compose -f polaris_web/docker-compose.prod.yml run --rm --no-deps -u root --entrypoint sh \
+     -v "$PWD/polaris_cli:/cli:ro" -v "$(polaris_secrets_dir)/polaris_db_root_password:/pw:ro" \
+     --cap-add DAC_READ_SEARCH -e POLARIS_DB_HOST=postgres -e POLARIS_DB_USER=postgres \
+     app -c 'POLARIS_DB_PASSWORD=$(cat /pw) exec python /cli/polaris.py user-passwd "$1"' sh <username>
+   ```
+
+   Give every enabled relying party a new secret in its own entry. The first line
+   lists them; repeat the others for each. The last one prints the party's name and
+   then its secret: without a name nothing was changed. Hand each party its secret
+   by the way you use for that.
+
+   ```bash
+   sql postgres "SELECT client_id, org_name, scope, last_used_at FROM RelyingParty WHERE enabled ORDER BY org_name"
+   SECRET=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+   HASH=$(printf %s "$SECRET" | $C exec -T app python -c 'import sys; from werkzeug.security import generate_password_hash as h; print(h(sys.stdin.read(), method="scrypt"))' | tail -n 1)
+   [[ $HASH =~ ^scrypt:[0-9:]+[$][A-Za-z0-9]+[$][0-9a-f]+$ ]] && sql postgres "UPDATE RelyingParty SET client_secret_hash = '$HASH' WHERE client_id = '<client_id>' RETURNING org_name" && echo "$SECRET"
+   ```
+
+5. **Review** the window:
+
+   - the sign-ins ([the section above](#suspected-operator-credential-compromise),
+     step 2, without the line on the user name) beside Caddy's lines in
+     `~/takeover.log`, and every lifecycle event (step 3 there);
+   - every operator's security keys, with that operator, and every holder key
+     recorded in the window, with its holder (`<window start>` is in UTC). The
+     last line removes a security key that nobody knows:
+
+     ```bash
+     sql postgres "SELECT u.username, c.device_label, c.enrolled_at, c.credential_id FROM OperatorWebauthnCredential c JOIN AppUser u USING (user_id) ORDER BY 1, 3"
+     sql postgres "SELECT token_id, event, recorded_at, left(public_key_hex, 16) AS key FROM HolderKeyEvent WHERE recorded_at >= '<window start>' ORDER BY recorded_at"
+     sql postgres "DELETE FROM OperatorWebauthnCredential WHERE credential_id = '<credential_id>'"
+     ```
+
+   - the constraints, the triggers and the row counts
+     ([the section below](#suspected-schema-tampering-dba-level-compromise),
+     steps 2 to 4);
+   - `Agency`, `AgencyTrustAttestation`, `IdentityToken` and `Individual` beside a
+     backup from before the window, by hand. Restore it on another machine into a
+     database of its own ([Restore](#restore), `--target=polaris_restored`), never
+     into the stack.
+
+6. **Open** when the way in is found and closed. If it reached further than the
+   edge and the application (the host, the secrets directory, a backup), close it
+   there and do steps 3 and 4 again first. If no release changes:
+
+   ```bash
+   docker start polaris-caddy
+   ```
+
+   For a corrected release, or after a build in step 2, run
+   `$C stop app app-green`, then deploy
+   ([Polaris version upgrade](#polaris-version-upgrade)): the deploy starts the
+   edge. If it ends with an error, run `$C stop caddy` at once.
+
+   Then replace the credentials that the old signing key signed, as
+   KEY-CEREMONY.md says.
+
+7. **Document:** record a dated post-mortem
+   ([DR.md, section 9, Post-incident review](DR.md)). When it is done, delete
+   `~/takeover.log`: it holds the address of everybody who used the edge.
 
 ### Suspected schema tampering (DBA-level compromise)
 
