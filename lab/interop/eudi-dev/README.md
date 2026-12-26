@@ -311,8 +311,21 @@ have (`serve --claim`; the walk's `CLAIMS` passes them):
 
 The street address, house number, postal code and region stayed with the wallet. The verifier
 refuses a wallet that would send another value anyway (`claims`; unit tests, a wallet that
-ignores `values`). This PID carries no age statements, so `age_equal_or_over.18` is not
-exercised here; the same path and value check covers it in the package's tests.
+ignores `values`). That sample PID carries no age statements;
+[the next section](#over-18-and-nothing-else-2026-12-26) asks for one.
+
+## Over 18, and nothing else (2026-12-26)
+
+`PID_CLAIMS` says which claims eudi-dev's own issuer puts in the PID. Here it holds a name, a birth
+date and one age statement, and the verifier asks for the age statement alone:
+
+    EUDI_NATIVE=1 EUDI_ISSUER=1 CLAIMS=age_equal_or_over.18=true \
+      PID_CLAIMS='{"given_name":"Erika","family_name":"Mustermann","birthdate":"1964-08-12","age_equal_or_over":{"18":true}}' \
+      lab/interop/eudi-dev/run.sh
+
+Against eudi-dev v2.3.7 and `polaris-oid4vp` 1.5.0 from PyPI: accepted, all three controls refused. The
+claims the verifier received were `age_equal_or_over`, `cnf`, `exp`, `iat`, `iss`, `status` and `vct`: the
+name and the birth date stayed with the wallet.
 
 ## A captured presentation (2026-10-10)
 
