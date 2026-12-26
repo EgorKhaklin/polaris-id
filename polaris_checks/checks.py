@@ -17982,13 +17982,22 @@ def check_key_rotation_drilled(root: pathlib.Path) -> list[Finding]:
 # holder capabilities, derives the epoch leaf with the SAME recipe the issuer uses
 # (so membership proofs are for the real leaf), and that its behaviour — the
 # deniability property and a ZK proof that round-trips — is EXERCISED by a test the
-# coverage suite runs.
+# coverage suite runs, and that the tests which sign with liboqs run in the
+# pqc-real job, where a missing liboqs fails them.
 # Detection: test_checks adds a server import, drops a command, and removes the
-# deniability test / the coverage wiring.
+# deniability test / the coverage wiring / the pqc-real step / its variable.
 # ---------------------------------------------------------------------------
 _WALLET_FORBIDDEN_IMPORTS = ("psycopg2", "flask", "app", "pqc_signing", "custody",
                              "security", "observability", "zk", "anchoring", "webauthn_auth")
 _WALLET_COMMANDS = ("enroll", "show", "verify", "present", "prove-membership")
+_WALLET_SUITE = "python -m unittest test_wallet -v"
+
+
+def _step_command(step: str) -> str:
+    """A CI step's whole `run:` value on one line, the step read as the text after its `- `. A line indented deeper
+    than the key goes on with the value, as YAML reads it."""
+    m = re.search(r"(?m)^(?:        )?run:(.*(?:\n(?: {9}.*|#?))*)$", step)
+    return " ".join(w for w in m.group(1).split() if w != "#") if m else ""
 
 
 def check_holder_wallet(root: pathlib.Path) -> list[Finding]:
@@ -18030,9 +18039,35 @@ def check_holder_wallet(root: pathlib.Path) -> list[Finding]:
     if "test_wallet" not in cov:
         return _fail("holder_wallet",
                      "scripts/polaris-coverage.sh must run test_wallet so the holder surface is exercised in CI")
+    # The tests that sign with liboqs skip without it, and the coverage shards do not install it. The pqc-real job does,
+    # and runs the whole suite in a step that always runs, whose failure fails the job, and that needs the library.
+    job = _ci_jobs(_read(root, ".github/workflows/ci.yml")).get("pqc-real", "")
+    steps = [(s, _step_command(s)) for s in re.split(r"(?m)^      - ", job)]
+    steps = [(s, c) for s, c in steps if re.search(r"-m unittest\b.*\btest_wallet\b", c)]
+    if len(steps) != 1:
+        return _fail("holder_wallet",
+                     "the pqc-real CI job must run test_wallet, in one step; no other job runs the wallet's tests that "
+                     "sign with liboqs")
+    step, command = steps[0]
+    loose = _STEP_MAY_NOT_RUN_OR_FAIL.search(step)
+    problem = None
+    if command != _WALLET_SUITE:
+        problem = f"runs `{command}`, not `{_WALLET_SUITE}`: the whole suite, and its own exit code"
+    elif not re.search(r"(?m)^          POLARIS_REQUIRE_OQS:\s*['\"]1['\"]\s*$", step):
+        problem = "does not set POLARIS_REQUIRE_OQS to 1, so its tests skip where liboqs is missing"
+    elif loose:
+        problem = f"carries `{loose.group().strip()}`, so it may not run, or fail without failing its job"
+    elif re.search(r"(?m)^    continue-on-error:", job):
+        problem = "is in a job that carries `continue-on-error:`, so its failure does not count"
+    if problem:
+        return _fail("holder_wallet", f"the pqc-real CI job's step for test_wallet {problem}")
+    if 'environ.get("POLARIS_REQUIRE_OQS") == "1"' not in test:
+        return _fail("holder_wallet",
+                     "test_wallet.py must read POLARIS_REQUIRE_OQS and fail, not skip, without liboqs when it is 1")
     return _ok("holder_wallet",
                "the holder wallet is standalone (no server/DB), offers enroll/show/verify/present/prove-membership, "
-               "derives the epoch leaf with the issuer's recipe, and its deniability + ZK round-trip are tested in CI")
+               "derives the epoch leaf with the issuer's recipe, its deniability + ZK round-trip are tested in CI, and "
+               "the tests that sign with liboqs run in the pqc-real job, where a missing liboqs fails them")
 
 
 # ---------------------------------------------------------------------------

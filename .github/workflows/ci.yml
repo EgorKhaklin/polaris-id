@@ -3520,6 +3520,15 @@ jobs:
           # Runs SecondWitnessTests (skips unless BOTH libs present — they are here).
           python -m unittest test_pqc_signing -v
 
+      # This suite signs with liboqs: the holder's key for a binding, a rotation and a step-up, an authority's key for
+      # the epoch set the wallet checks. POLARIS_REQUIRE_OQS turns the skip without liboqs into a failure; the tests
+      # that need the polaris-zk binary skip in this job.
+      - name: The holder wallet's suite with liboqs (scripts/test_wallet.py)
+        working-directory: scripts
+        env:
+          POLARIS_REQUIRE_OQS: '1'
+        run: python -m unittest test_wallet -v
+
       # lab/interop/multipaz/probe (record 027): the probe's verifier takes the algorithm from the
       # key, never from the header, under each witness (liboqs and OpenSSL for ML-DSA-65,
       # cryptography for ES256). OQS_INSTALL_PATH names the liboqs the steps above built

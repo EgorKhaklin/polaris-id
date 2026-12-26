@@ -47,6 +47,28 @@ try:
     _HAVE_OQS = True
 except Exception:  # noqa: BLE001
     _HAVE_OQS = False
+# CI's Real PQC job installs liboqs and sets POLARIS_REQUIRE_OQS=1, so a runner where the library
+# cannot be imported fails the tests that sign with it instead of skipping them.
+_REQUIRE_OQS = os.environ.get("POLARIS_REQUIRE_OQS") == "1"
+
+
+def _needs_oqs(why):
+    """A test, or a class of them, that signs with liboqs. Without it: skipped for `why`, or failed
+    under POLARIS_REQUIRE_OQS=1."""
+    if _HAVE_OQS:
+        return lambda item: item
+    if not _REQUIRE_OQS:
+        return unittest.skip(why)
+
+    def missing(self):
+        self.fail("POLARIS_REQUIRE_OQS=1, but liboqs-python cannot be imported")
+
+    def failing(item):
+        if not isinstance(item, type):
+            return missing
+        item.setUp = missing
+        return item
+    return failing
 
 
 class HolderWalletTests(unittest.TestCase):
@@ -155,7 +177,7 @@ class HolderWalletTests(unittest.TestCase):
         "status": "active", "holder_public_key_hex":
             json.loads(body["registration"]["statement"])["holder_public_key_hex"]})
 
-    @unittest.skipUnless(_HAVE_OQS, "holder-keygen needs liboqs; CI runs it under the real-PQC interpreter")
+    @_needs_oqs("holder-keygen needs liboqs; CI runs it in the Real PQC job")
     def test_a_first_binding_sends_a_mac_made_with_the_code_and_never_the_code(self):
         self._enroll()
         code = self._registration_code()
@@ -188,7 +210,7 @@ class HolderWalletTests(unittest.TestCase):
             self.assertIn("check it against the slip", r.stderr)
         self.assertEqual(sent, [])
 
-    @unittest.skipUnless(_HAVE_OQS, "holder-keygen needs liboqs; CI runs it under the real-PQC interpreter")
+    @_needs_oqs("holder-keygen needs liboqs; CI runs it in the Real PQC job")
     def test_a_lost_answer_is_finished_with_the_same_code_and_the_same_key(self):
         """A code works once. If the instance registered the key and the answer was lost, a new key
         would be refused for good: the wallet sends the waiting key again, and when the code is
@@ -217,7 +239,7 @@ class HolderWalletTests(unittest.TestCase):
             self.assertEqual(json.load(f), waiting)
         self.assertFalse(os.path.exists(live + ".pending"))
 
-    @unittest.skipUnless(_HAVE_OQS, "holder-keygen needs liboqs; CI runs it under the real-PQC interpreter")
+    @_needs_oqs("holder-keygen needs liboqs; CI runs it in the Real PQC job")
     def test_a_refused_registration_leaves_no_key(self):
         self._enroll()
         url, _ = self._instance(
@@ -229,8 +251,7 @@ class HolderWalletTests(unittest.TestCase):
         for name in ("holder_key.json", "holder_key.json.pending", "holder_binding.json"):
             self.assertFalse(os.path.exists(os.path.join(self.wallet, name)), name)
 
-    @unittest.skipUnless(_HAVE_OQS, "holder-keygen needs liboqs before it reaches the rotation; "
-                                     "CI runs it under the real-PQC interpreter")
+    @_needs_oqs("holder-keygen needs liboqs before it reaches the rotation; CI runs it in the Real PQC job")
     def test_a_rotation_needs_the_live_key_and_never_loses_it(self):
         """2026-10-01 (review S1): a bound key is changed only by that key, so --rotate signs
         with the key on disk. With none it is refused before the network; with one, an instance
@@ -252,7 +273,7 @@ class HolderWalletTests(unittest.TestCase):
         self.assertTrue(os.path.exists(live + ".pending"), "the new key waits beside the live one")
         self.assertIn(".pending", r.stderr, "and the message says where")
 
-    @unittest.skipUnless(_HAVE_OQS, "a step-up needs liboqs; CI runs it under the real-PQC interpreter")
+    @_needs_oqs("a step-up needs liboqs; CI runs it in the Real PQC job")
     def test_a_step_up_names_the_relying_party_it_signs_for(self):
         self._enroll()
         url, sent = self._instance(("/api/v1/holder-key", 200, self._BOUND),
@@ -339,7 +360,7 @@ class HolderWalletTests(unittest.TestCase):
         self._enroll()
         self.assertEqual(["login_proof" in body for body in self._sent_on_a_yes_alone()], [False, False])
 
-    @unittest.skipUnless(_HAVE_OQS, "a step-up needs liboqs; CI runs it under the real-PQC interpreter")
+    @_needs_oqs("a step-up needs liboqs; CI runs it in the Real PQC job")
     def test_a_step_up_is_signed_and_sent_on_the_holders_yes_alone(self):
         self._enroll()
         url, _ = self._instance(("/api/v1/holder-key", 200, self._BOUND))
@@ -649,7 +670,7 @@ class GrantLimitsAreSignedAsVerifiersReadThem(unittest.TestCase):
             self._grant(float("nan"))
 
 
-@unittest.skipUnless(_HAVE_OQS, "liboqs-python is not installed")
+@_needs_oqs("liboqs-python is not installed")
 class ProveMembershipFromAnInstanceTests(unittest.TestCase):
     """prove-membership --from-instance, as a holder runs it against a stand-in authority.
     Before this change the fetched set was checked against no key, so a set re-signed with any key passed

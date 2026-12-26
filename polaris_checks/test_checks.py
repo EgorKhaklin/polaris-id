@@ -13187,12 +13187,25 @@ def test_holder_wallet_check_discriminates(tmp_path):
         "def test_present_and_duress_are_indistinguishable(self):\n    pass\n"
         "def test_prove_membership_roundtrips_through_polaris_zk(self):\n"
         "    assert bundle['verified']\n"
+        '_REQUIRE_OQS = os.environ.get("POLARIS_REQUIRE_OQS") == "1"\n'
     )
     COV = "run scripts unittest test_verify_load test_wallet\n"
+    REQUIRE = "        env:\n          POLARIS_REQUIRE_OQS: '1'\n"
+    CI = (
+        "jobs:\n"
+        "  pqc-real:\n"
+        "    steps:\n"
+        "      - name: Two witnesses\n"
+        "        run: python -m unittest test_pqc_signing -v\n"
+        "      - name: The wallet's suite\n"
+        "        working-directory: scripts\n" + REQUIRE +
+        "        run: python -m unittest test_wallet -v\n"
+    )
     good = {
         "scripts/polaris-wallet.py": WALLET,
         "scripts/test_wallet.py": TEST,
         "scripts/polaris-coverage.sh": COV,
+        ".github/workflows/ci.yml": CI,
     }
 
     def write(overrides=None):
@@ -13216,6 +13229,44 @@ def test_holder_wallet_check_discriminates(tmp_path):
     # 4. the coverage suite does not run the wallet test
     write({"scripts/polaris-coverage.sh": COV.replace("test_wallet", "test_other")})
     assert checks.check_holder_wallet(tmp_path)[0].level == "FAIL", "must FAIL when coverage does not run test_wallet"
+    # 5. the tests that sign with liboqs run in the pqc-real job: the whole suite, always, and its failure counts
+    RUN = "        run: python -m unittest test_wallet -v\n"
+    STEP = "      - name: The wallet's suite\n"
+    absent, unset = "must run test_wallet, in one step", "does not set POLARIS_REQUIRE_OQS to 1"
+    for why, ci, said in (
+            ("the pqc-real job does not run test_wallet", CI.replace("test_wallet", "test_other"), absent),
+            ("only a suite with a longer name runs", CI.replace("test_wallet", "test_wallet_copy"), absent),
+            ("the step runs in another job", CI.replace("  pqc-real:", "  test-core:"), absent),
+            ("the step runs something else", CI.replace(RUN, "        run: true\n"), absent),
+            ("two steps run it", CI + STEP + RUN, absent),
+            ("the step does not set the variable", CI.replace(REQUIRE, ""), unset),
+            ("the variable is not 1", CI.replace("OQS: '1'", "OQS: '0'"), unset),
+            ("another step sets the variable", CI.replace(REQUIRE, "").replace(
+                "      - name: Two witnesses\n", "      - name: Two witnesses\n" + REQUIRE), unset),
+            ("the step may not run", CI.replace(STEP, STEP + "        if: false\n"), "carries `if:`"),
+            ("the step may fail", CI.replace(STEP, STEP + "        continue-on-error: true\n"),
+             "carries `continue-on-error:`, so it may not run"),
+            ("the job may fail", CI.replace("  pqc-real:\n", "  pqc-real:\n    continue-on-error: true\n"),
+             "is in a job that carries `continue-on-error:`"),
+            ("its result is thrown away", CI.replace(RUN, RUN.replace(" -v\n", " -v || true\n")),
+             "runs `python -m unittest test_wallet -v || true`, not"),
+            ("its result is thrown away on the next line", CI.replace(RUN, RUN + "          || true\n"),
+             "runs `python -m unittest test_wallet -v || true`, not"),
+            ("a filter picks its tests", CI.replace(RUN, RUN.replace(" -v\n", " -k mistyped -v\n")),
+             "runs `python -m unittest test_wallet -k mistyped -v`, not"),
+            ("one test runs", CI.replace(RUN, RUN.replace("test_wallet", "test_wallet.HolderWalletTests.test_x")),
+             "runs `python -m unittest test_wallet.HolderWalletTests.test_x -v`, not")):
+        assert ci != CI, why
+        write({".github/workflows/ci.yml": ci})
+        found = checks.check_holder_wallet(tmp_path)[0]
+        assert found.level == "FAIL" and said in found.message, (why, found.message)
+    # The job's own `if:` is the changes job's to give, and stays allowed.
+    write({".github/workflows/ci.yml": CI.replace(
+        "  pqc-real:\n", "  pqc-real:\n    if: needs.changes.outputs.full == 'true'\n")})
+    assert checks.check_holder_wallet(tmp_path)[0].level == "OK", "must PASS with the job's own if"
+    write({"scripts/test_wallet.py": TEST.replace("POLARIS_REQUIRE_OQS", "POLARIS_OTHER")})
+    found = checks.check_holder_wallet(tmp_path)[0]
+    assert found.level == "FAIL" and "must read POLARIS_REQUIRE_OQS" in found.message
 
 
 def test_dyno_published_check_discriminates(tmp_path):
