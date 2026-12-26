@@ -1373,10 +1373,12 @@ wait
               "AND application_name LIKE 'polaris-restore-%%' AND query ~ '^\\s*(DROP|CREATE|COPY|ALTER)\\M' AND query !~ 'ON DATABASE');\n")
 
     def test_two_restores_of_one_target_never_work_at_the_same_time(self):
-        """Started together, and one 1.5 s after the other, while the application tries all the time to connect and to run the owner's purge."""
+        """Started together, and one 1.5 s after the other, while the application tries all the time to connect and to run the owner's purge.
+        The one that comes to its pg_restore waits there until the other has ended, so the two overlap on every machine."""
         for case, wait in (("together", 0), ("later", 1.5)):
             with self.subTest(case):
                 target = self.used("pair_" + case)
+                scripts, theres, goes = zip(*(self.paused(case + str(n), "run_pg_restore") for n in (1, 2)))
                 knocks = [subprocess.Popen(["bash", "-c", 'while :; do psql -X -w -q -d "$1" -c "$2"; done', "bash", target, self.PURGE], env=self.app_env,
                                            start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(2)]
 
@@ -1386,28 +1388,63 @@ wait
                             os.killpg(k.pid, signal.SIGKILL)
                         k.wait()
                 self.addCleanup(quiet)
-                watch, let_in = self.session("postgres", self.env), 0
+                watch, let_in, wrong, latest = self.session("postgres", self.env), 0, "", None
+                began, runs, start = [], [], time.monotonic()
                 with concurrent.futures.ThreadPoolExecutor(2) as pool:    # what they print is read while they work
-                    runs = [pool.submit(self.ended, self.start(target))]
-                    time.sleep(wait)
-                    runs.append(pool.submit(self.ended, self.start(target)))
-                    while not all(r.done() for r in runs):
+                    while len(runs) < 2 or not all(r.done() for r in runs):
                         watch.stdin.write(self.LET_IN % (target, target))
                         watch.stdin.flush()
                         let_in += watch.stdout.readline() == "t\n"
+                        while len(runs) < 2 and time.monotonic() >= start + wait * len(runs):
+                            began.append(self.start(target, scripts[len(runs)]))
+                            runs.append(pool.submit(self.ended, began[-1]))
+                        inside = sum(there.exists() for there in theres)
+                        if inside and latest is None:
+                            latest = time.monotonic() + 60
+                        if inside == 2:
+                            wrong = "both restores came to their pg_restore, and neither had ended"
+                        elif any(r.done() for r in runs):
+                            for go in goes:
+                                go.touch()
+                        elif inside and time.monotonic() > latest:
+                            wrong = "one restore is at its pg_restore, and in a minute the other neither ended nor came to its own"
+                        if wrong:
+                            for p in began:
+                                with contextlib.suppress(ProcessLookupError):
+                                    os.killpg(p.pid, signal.SIGKILL)
+                            break
                         time.sleep(0.02)
                 quiet()
+                self.assertEqual(wrong, "")
                 runs = [r.result() for r in runs]
                 self.assertEqual(self._psql(target, self.OLD_ROWS), str(self.OLD), "the application took rows of the audit log")
                 self.assertEqual(let_in, 0, "the application may connect while a pg_restore is at work")
                 refused = [r for r in runs if r.returncode != 0]
-                for r in refused:
-                    self.assertNotComplete(r, EXIT_CONNECTIONS, "another run of this script is at work in '%s'" % target, "nothing was restored")
-                self.assertGreater(len(refused), 0, "both ran")
+                self.assertGreater(len(refused), 0, "no restore was refused, and one was at its pg_restore until the other had ended")
+                for r in refused:    # by either text: the other one may end this one's session while it is connecting
+                    self.assertNotComplete(r, EXIT_CONNECTIONS, "nothing was restored")
+                    self.assertRegex(r.stderr, "another run of this script is at work in '{0}'|this run cannot keep a session of its own in '{0}'".format(target))
                 for r in runs:
                     if r not in refused:
                         self.assertIsTheBackup(r, target)
                 self.assertEqual(self.as_app(target, "SELECT 1").returncode, 0, "the application is locked out")
+
+    def test_a_restore_goes_on_when_the_one_it_saw_has_ended(self):
+        """The second looks while the first is at work, and looks again after its end."""
+        target = self.used("after")
+        script, at_work, finish = self.paused("after1", "run_pg_restore")
+        first = self.start(target, script)
+        self.until(at_work.exists, "the first, at its pg_restore", first)
+        pause, looked, look_again = self.pause("after2")
+        second = self.start(target, self.script("after2", 'eval "real_$(declare -f db_sql)"; db_sql() { real_db_sql "$@" || return; '
+                                                          "if [[ \"$2\" == \"${OTHER_RUNS}\" && ! -e '%s' ]]; then %s fi; }" % (looked, pause)))
+        self.until(looked.exists, "the second's first look", second)
+        finish.touch()
+        self.assertIsTheBackup(self.ended(first), target)
+        self.assertIsNone(second.poll(), "the second ended before it looked again")
+        look_again.touch()
+        self.assertIsTheBackup(self.ended(second), target)
+        self.assertEqual(self.as_app(target, "SELECT 1").returncode, 0, "the application is locked out")
 
     def test_the_application_cannot_pass_for_this_runs_session(self):
         """One of its sessions reads the name of the session that stays, takes it, and is there when the restore looks for its own."""
