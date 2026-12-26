@@ -21,3 +21,4 @@
 /* What a command prints is read, not copied: it wraps. */
 .guide main .said { white-space: pre-wrap; border-style: dashed; }
 @media (max-width: 900px) { .guide main .lines { font-size: 13px; padding: 1em; } }
+.guide .whole { white-space: nowrap; }

@@ -55,6 +55,7 @@ It prints a JSON verdict and exits 0. The tampered vectors beside it (`ml-dsa-65
 
 - [Check an EU digital identity wallet in Python](https://polaris-id.org/eu-wallet-python): a one-minute test, a short Python example and what is checked.
 - [Check that someone is over 18 without seeing their name](https://polaris-id.org/over-18-without-name): one question, one signed answer, and a one-minute test.
+- [Check an ID with a post-quantum signature, offline](https://polaris-id.org/post-quantum-signature): a genuine and a tampered example, and the key to check them with.
 - [README](https://github.com/EgorKhaklin/polaris-id/blob/main/README.md): what it is, what it was tested with and how to install the verifier.
 - [Stranger path](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/STRANGER-PATH.md): from a clean machine to an accepted presentation, with a ten-minute version.
 - [The constitution](https://github.com/EgorKhaklin/polaris-id/blob/main/MISSION.md): the vocation, the six rules, the five guarantees and the table of the ten constraints.

@@ -22,6 +22,7 @@ polaris/
 ├── ROADMAP.md                    ← the inventory of what is built, phase by phase
 ├── CHANGELOG.md                  ← every ship, never edited retroactively
 ├── CONTRIBUTING.md / SECURITY.md ← contributor guide; vulnerability disclosure
+├── AGENTS.md                     ← one page for coding assistants: what to use, and the rules for a change
 ├── CODE_OF_CONDUCT.md            ← the community standard, Contributor Covenant 3.0
 ├── GOVERNANCE.md                 ← how decisions are made, the roles, and continuity
 ├── CITATION.cff                  ← how to cite this work, and the shipped version
