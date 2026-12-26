@@ -7,7 +7,9 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ---
 
-## Unreleased
+## v1.1.1 — 2026-12-26 (security fixes to the sign-in)
+
+This release contains security fixes to the sign-in. Whoever runs 1.1.0 upgrades; whoever runs 1.0.0 upgrades to this release and then follows "Upgrading from 1.0.0" in [docs/operator/OPERATIONS.md](docs/operator/OPERATIONS.md#polaris-version-upgrade). Read the line marked Breaking before you upgrade: a relying party that asks for a login step-up, and a holder who registers a first key, need something they did not need in 1.1.0. After the deploy run `./scripts/polaris-rotate-secret.sh polaris_registrar_password` once: until then no registration code can be made.
 
 ### Security
 

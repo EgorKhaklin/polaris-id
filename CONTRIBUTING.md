@@ -176,4 +176,4 @@ Do not open a public issue for a vulnerability; see [SECURITY.md](SECURITY.md).
 [Apache 2.0](LICENSE). A changed version carries its own name ([TRADEMARKS.md](TRADEMARKS.md)). A version
 that weakens the constitution is not Polaris.
 
-*Maintainer: Egor Khaklin. Last updated: 2026-12-26 (v1.1.0).*
+*Maintainer: Egor Khaklin. Last updated: 2026-12-26 (v1.1.1).*

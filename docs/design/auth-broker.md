@@ -56,7 +56,7 @@ issuer trust.
 - **What the issuer's service sees and keeps.** At each login it sees which credential logs in to
   which relying party, because the holder names both in the request, and it keeps the hash of the
   used code with its instant, its servers' access lines (the route, the instant, the caller's address
-  and user agent), for about a minute the rate limiter's counters described below, and, when a duress
+  and user agent and, where a relying party authenticates with HTTP Basic, its client id), for about a minute the rate limiter's counters described below, and, when a duress
   code was given, the duress event, which names the credential and no relying party.
 - **No claim beyond the vocabulary.** The token carries the context, the disclosure level,
   the assurance reached (`acr`: possession, or possession plus a proof by the holder's

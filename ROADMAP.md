@@ -6,7 +6,7 @@ What Polaris has built. What it works with: [the record](lab/EXTERNAL-NOUNS.md).
 
 **Have, working, CI-proven:**
 
-- A 62-table constraint-enforced schema (69 in a migrated deployment) with append-only audit and 404 invariant checks (v1.1.0), each with a detection test.
+- A 62-table constraint-enforced schema (69 in a migrated deployment) with append-only audit and 404 invariant checks (v1.1.1), each with a detection test.
 - A 129-route application with WebAuthn operator MFA, per-agency quotas and the Atlas, a map of activity counts that withholds any count below five; an operator CLI.
 - ML-DSA-65 signing checked by two implementations, behind a custody interface (file, PKCS#11, KMS).
 - A Plonky2 ZK membership proof with an independent Python second witness.
