@@ -19,7 +19,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - An epoch is closed over the credentials of every authority: `POST /api/zk/epoch/close` answers an administrator account bound to one with `403` and writes nothing.
 - The overview counts, for an account bound to an authority, the duress signals `/duress` lists for it, and dates the latest of those; where it cannot count them within its bound it says so and links the list.
 - A login that does not meet its step-up is refused with `insufficient_assurance` before the credential's state, its contexts and the enrollment are judged.
-- A duress record is written once the answer has been sent; a worker that ends in the ordinary ways writes what it holds.
+- A duress record is written once the answer has been sent; a worker that ends in the ordinary ways writes what it holds, and a record that fails keeps no other from being written.
 - A sign-in that names a context that does not exist is answered with `400 invalid_request`, and neither the credential, the holder's proof nor the code beside it is read.
 - `polaris-wallet login` names the relying party's client id and the context and asks the holder once before it signs or sends anything: only a typed yes goes on, and any other answer, or no terminal to ask on, sends nothing and exits with 4. A script that runs it passes `--yes`.
 - `polaris-wallet` takes a relying party's client id, nonce, challenge or scope whatever its first character is, a hyphen included.

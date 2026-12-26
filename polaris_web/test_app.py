@@ -11446,6 +11446,84 @@ class DuressCodeAcrossAuthoritiesTests(PolarisTestCase):
                 self.assertEqual([scope for of_the_code, scope in carried if of_the_code], [None])
         self._as_each_role(form, pools=(0, 1))
 
+    # -- the writing of a signal -------------------------------------------------------------------------
+
+    @contextmanager
+    def _first_writer_cut(self):
+        """The first session that writes a signal is ended while it writes; those after it write undisturbed."""
+        import threading
+        import time
+        lock, cut, over = psycopg2.connect(**_OWNER_DB_CONFIG), [], threading.Event()
+
+        def end_the_first():
+            until = time.monotonic() + 30
+            with lock.cursor() as cur:
+                while not cut and not over.wait(0.02) and time.monotonic() < until:
+                    cur.execute("SELECT pid, pg_terminate_backend(pid) FROM pg_locks WHERE NOT granted "
+                                "AND relation = 'duressevent'::regclass "
+                                "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")
+                    cut.extend(cur.fetchall())
+            lock.rollback()
+        with lock.cursor() as cur:
+            cur.execute("LOCK TABLE DuressEvent IN EXCLUSIVE MODE")
+        ends = threading.Thread(target=end_the_first)
+        ends.start()
+        try:
+            yield
+        finally:
+            over.set()
+            ends.join()
+            lock.close()
+        self.assertEqual([ended for _pid, ended in cut], [True], 'one session was ended while it wrote')
+
+    def _written(self, write, asked_by):
+        """write() with one signal of credential 2 waiting for each of these authorities. The authorities
+        whose signals are on record afterwards, how many failures the log names, the errors that left
+        write() or a thread it started, and how many signals still wait."""
+        import io
+        import threading
+        last = _sql("SELECT coalesce(max(event_id), 0) AS n FROM DuressEvent", fetch='one')['n']
+        running, left, log = set(threading.enumerate()), [], io.StringIO()
+        with patch.dict(flask_app._DURESS_WAITING, {object(): (2, 1, a) for a in asked_by}, clear=True), \
+                patch.object(sys, 'stderr', log), \
+                patch.object(threading, 'excepthook', lambda args: left.append(args.exc_type.__name__)):
+            try:
+                write()
+            except Exception as exc:
+                left.append(type(exc).__name__)
+            for thread in set(threading.enumerate()) - running:
+                thread.join(30)
+            waiting = len(flask_app._DURESS_WAITING)
+        rows = _sql("SELECT requesting_agency_id AS a FROM DuressEvent WHERE event_id > %s ORDER BY event_id", (last,))
+        return [row['a'] for row in rows], log.getvalue().count('DURESS RECORD FAILED for token_id=2\n'), left, waiting
+
+    def test_a_signal_whose_connection_ends_is_logged_as_failed(self):
+        def begin():
+            flask_app._begin_duress_record(next(iter(flask_app._DURESS_WAITING)))
+
+        def signals(_role):
+            self.assertEqual(self._written(begin, [1]), ([1], 0, [], 0), 'control: a connection that stays')
+            with self._first_writer_cut():
+                self.assertEqual(self._written(begin, [1]), ([], 1, [], 0))
+        self._as_each_role(signals, pools=(0, 1))
+
+    def test_a_waiting_signal_that_fails_keeps_no_other_from_being_written(self):
+        """Three wait when the worker ends. The first loses its connection while it is written, or fails
+        in a way that is no database error; the other two are on record."""
+        def signals(_role):
+            with self._first_writer_cut():
+                self.assertEqual(self._written(flask_app._write_waiting_duress, [1, 3, 5]), ([3, 5], 1, [], 0))
+            real, asked = flask_app._record_duress_async, []
+
+            def record(*args):
+                asked.append(args)
+                if len(asked) == 1:
+                    raise RuntimeError('no database error')
+                return real(*args)
+            with patch.object(flask_app, '_record_duress_async', record):
+                self.assertEqual(self._written(flask_app._write_waiting_duress, [1, 3, 5]), ([3, 5], 1, [], 0))
+        self._as_each_role(signals, pools=(0, 1))
+
     # -- the signals page --------------------------------------------------------------------------------
 
     def _signals(self):

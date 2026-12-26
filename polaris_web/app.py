@@ -2777,7 +2777,10 @@ def _record_duress_async(token_id, context_id, requesting_agency_id):
             except Exception as _e:
                 sys.stderr.write("DURESS METRIC INCREMENT FAILED (alert may not fire): %s\n" % _e)
     except psycopg2.Error:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except psycopg2.Error:      # the connection is gone, and its transaction with it
+            pass
         sys.stderr.write(f"DURESS RECORD FAILED for token_id={token_id}\n")
     finally:
         conn.close()
@@ -2809,11 +2812,16 @@ def _begin_duress_record(key):
 
 @atexit.register
 def _write_waiting_duress():
-    """The worker ends with an answer still under way: the records that wait for it are written first."""
+    """The worker ends with an answer still under way: the records that wait for it are written first,
+    each also when the one before it failed."""
     for key in list(_DURESS_WAITING):
         record = _DURESS_WAITING.pop(key, None)
-        if record is not None:
+        if record is None:
+            continue
+        try:
             _record_duress_async(*record)
+        except Exception:
+            sys.stderr.write(f"DURESS RECORD FAILED for token_id={record[0]}\n")
 
 
 def _enrolled_duress_hash(token_id):

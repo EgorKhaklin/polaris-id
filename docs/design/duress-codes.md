@@ -39,7 +39,7 @@ for a coercer who does not know duress codes exist.
 The event is written off the request thread, from the moment the answer has been sent. That
 thread is not a daemon: a worker that stops (a deploy, a recycle) waits for a record still being
 written, and writes one whose answer is still under way, within gunicorn's 30-second graceful
-timeout.
+timeout. A record that fails keeps no other from being written.
 
 ## What the coercer sees
 
