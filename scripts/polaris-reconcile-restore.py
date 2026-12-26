@@ -713,7 +713,7 @@ def plan_relying_parties(ce, cr, ctx, listed):
                 for k in renewed[1:]:
                     cur.execute("INSERT INTO RelyingPartySubjectKey (rp_id, version, key, ends_at) "
                                 "VALUES (%s, %s, %s, %s)", (rp, k["version"], k["key"], k["ends_at"]))
-            items.append(Item("login-subject:%s" % r["client_id"], "relying-party", when.get(rp, ctx["t_at"]), subject,
+            items.append(Item("login-subject:%s" % r["client_id"], "relying-party", when.get(rp, ctx["t"]), subject,
                               put_back, "copy the party's rows of RelyingPartySubjectKey from the archive's end, then "
                                         "run this again"))
         if r["client_secret_hash"] != e["client_secret_hash"]:

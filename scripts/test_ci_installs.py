@@ -246,7 +246,7 @@ class WalletRequiresLiboqs(unittest.TestCase):
              "HolderWalletTests.test_a_mistyped_code_never_leaves_the_device")
 
     def run_suite(self, require):
-        tmp = pathlib.Path(tempfile.mkdtemp(prefix="polaris-no-liboqs-"))
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="polaris-oqs-stub-"))
         self.addCleanup(shutil.rmtree, tmp, True)
         (tmp / "oqs.py").write_text('raise ImportError("no liboqs here")\n')  # found first, installed or not
         env = {k: v for k, v in os.environ.items() if k != "POLARIS_REQUIRE_OQS"}

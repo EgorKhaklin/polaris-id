@@ -1658,7 +1658,7 @@ class RelyingPartyDecisionTests(CLIBaseTestCase):
             with open(os.path.join(tmp, 'systemctl'), 'w') as f:
                 f.write('#!/bin/sh\nexit 0\n')
             for name in os.listdir(tmp):
-                os.chmod(os.path.join(tmp, name), 0o755)
+                os.chmod(os.path.join(tmp, name), 0o700)
             env = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % tmp, 'HOME': tmp, 'POLARIS_ENV_FILE': '',
                    'REAL_PSQL': shutil.which('psql'), 'PGHOST': DB_CONFIG['host'], 'PGDATABASE': DB_CONFIG['database'],
                    'PGUSER': DB_CONFIG['user'], 'PGPASSWORD': DB_CONFIG['password'] or ''}
