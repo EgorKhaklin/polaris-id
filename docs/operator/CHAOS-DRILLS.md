@@ -77,3 +77,4 @@ is how long after the outage began that `PolarisAppDown` reached the sink
 | 2026-12-07T17:45Z | v1.0.0 | fcc696e | ci | A=6s B=3s C=11s D=2s E=2s | 123 | PASS | one colour: 0 drops; outage paged; postgres crash window 0.0s, partition window 43.4s; no app restart |
 | 2026-12-14T23:37Z | v1.0.0 | c53b8eb | ci | A=6s B=2s C=11s D=2s E=2s | 121 | PASS | one colour: 0 drops; outage paged; postgres crash window 0.8s, partition window 44.5s; no app restart |
 | 2026-12-21T13:40Z | v1.0.0 | ef0550b | ci | A=6s B=2s C=10s D=1s E=1s | 122 | PASS | one colour: 0 drops; outage paged; postgres crash window 0.0s, partition window 44.2s; no app restart |
+| 2026-12-28T15:02Z | v1.1.1 | f11e87a | ci | A=5s B=3s C=11s D=1s E=2s | 129 | PASS | one colour: 0 drops; outage paged; postgres crash window 0.8s, partition window 43.6s; no app restart |
