@@ -7,4 +7,4 @@
 #   pip-compile --generate-hashes --allow-unsafe --strip-extras \
 #       --output-file=requirements-pqc.txt requirements-pqc.in
 
-liboqs-python==0.16.0.2
+liboqs-python==0.17.0
