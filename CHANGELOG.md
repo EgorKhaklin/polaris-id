@@ -9,6 +9,10 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ## Unreleased
 
+### Security
+
+- The lab's cheqd walk installs tar 8.1.6: the oldest release clear of the six advisories published against 8.0.2 on 2026-12-29.
+
 ### Fixed
 
 - polaris-oid4vp moves to 1.5.1: the first commands of its README start the verifier as printed. Before, `serve` refused to start, because the command did not name the host the certificate was made for. The verifier itself is that of 1.5.0.
