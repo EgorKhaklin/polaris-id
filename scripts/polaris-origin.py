@@ -206,7 +206,7 @@ class Names:
         self.files, self.spelled, self.last = set(), {}, ""
 
     def take(self, name):
-        if name.lower() == LIST.lower():
+        if name.split("/")[0].lower() == LIST.lower():
             raise Refused("%s: a file under the name of the list" % shown(name))
         if kept_out(name):
             raise Refused("%s: a copy never holds a key, a password, a database or a backup" % shown(name))

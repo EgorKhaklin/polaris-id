@@ -21,7 +21,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp says, of a status list it obtained and refused for the certificate sent with it, that the list was obtained and refused, and says so when the organization is why, on the line of a presentation refused under `--require-status` too; the state is still `no_authority`. Before, `serve` and `verdict` said that nothing was fetched.
 - polaris-oid4vp says that nothing was fetched when a credential's status claim gives an empty address for its list. Before, `serve` and `verdict` said that a list was obtained.
 - An installation's `security.txt` says that its contact belongs to the authority that runs the installation.
-- The operator scripts read a line of `polaris.env` that has a blank before its `=`, as `polaris.service` does.
+- The operator scripts read a line of `polaris.env` that has a blank before its `=`, and the last of two lines for one name, as `polaris.service` does.
 
 ### Added
 

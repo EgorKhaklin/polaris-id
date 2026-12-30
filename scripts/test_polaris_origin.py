@@ -750,6 +750,14 @@ class NothingButTheSource(Project):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("refused: %s: a name too long" % name, r.stderr)
 
+    def test_a_folder_under_the_name_of_the_list_stops_it(self):
+        self.write(self.src, LIST + "/more.md", "x")
+        self.commit(self.src)
+        r = self.run_tool("make", self.file)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("refused: %s/more.md: a file under the name of the list" % LIST, r.stderr)
+        self.assertFalse(self.file.exists())
+
     def test_a_link_in_the_commit_stops_it(self):
         os.symlink("/etc/passwd", self.src / "docs" / "passwd")
         self.commit(self.src)
@@ -1800,6 +1808,14 @@ class TheTricks(Project):
 
     def test_a_second_list(self):
         self.refused(self.extra(entry(TOP + LIST, b"")), "the name of the list")
+
+    def test_a_folder_under_the_name_of_the_list(self):
+        """The list is unpacked first, and then nothing can be unpacked below it."""
+        for name in (LIST + "/more.md", LIST.lower() + "/docs/more.md"):
+            with self.subTest(name=name):
+                files = dict(self.contents(), **{name: b"x"})
+                self.refused(one_file(files), "%s: a file under the name of the list" % name)
+                self.refused(one_file(files, listed=self.contents()), "%s: a file under the name of the list" % name)
 
     def test_bytes_nobody_would_see(self):
         self.refused(self.good + b"hidden", "after the last file")
