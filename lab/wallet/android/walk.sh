@@ -16,7 +16,7 @@
 #                 and system-images;android-36;default;arm64-v8a, the plain image without a vendor's services
 #                 (--phone needs neither the emulator nor the image)
 #   JAVA_HOME     a JDK 21
-#   GRADLE        Gradle 8.14 or a later 8.x
+#   GRADLE        Gradle 9.6 or a later 9.x
 # The phone is made for this run in a directory of its own and removed after it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
