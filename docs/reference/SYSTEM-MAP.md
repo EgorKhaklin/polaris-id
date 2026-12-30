@@ -22,6 +22,7 @@ polaris/
 ├── ROADMAP.md                    ← the inventory of what is built, phase by phase
 ├── CHANGELOG.md                  ← every ship, never edited retroactively
 ├── CONTRIBUTING.md / SECURITY.md ← contributor guide; vulnerability disclosure
+├── AGENTS.md                     ← one page for coding assistants: what to use, and the rules for a change
 ├── CODE_OF_CONDUCT.md            ← the community standard, Contributor Covenant 3.0
 ├── GOVERNANCE.md                 ← how decisions are made, the roles, and continuity
 ├── CITATION.cff                  ← how to cite this work, and the shipped version
@@ -58,7 +59,7 @@ polaris/
 ├── polaris_checks/     ← the flat invariant layer that gates CI (README.md indexes it)
 ├── polaris_sim/        ← the national simulation and benchmark harness (a synthetic USA through the real pipeline)
 ├── polaris_card/       ← the physical token: the card profile as a normative encoding, its dependency-free reference codec, the software token emulator (ISO 7816-4 APDUs), and the published vectors an applet and a reader are written against
-├── packages/           ← the PRODUCT artifacts, versioned independently of the tree (polaris-oid4vp at 1.5.0, the rest release candidates; docs/RELEASING.md has each version)
+├── packages/           ← the PRODUCT artifacts, versioned independently of the tree (polaris-oid4vp at 1.5.1, the rest release candidates; docs/RELEASING.md has each version)
 │   ├── polaris-verify/ ← the primary external door: `pip install --pre polaris-verify`, a console command that
 │   │                     refuses to start until the run declares --pqc-provider or --dev-placeholder.
 │   │                     Canonical home of the detached verifier; scripts/polaris-verify.py is a shim onto it
