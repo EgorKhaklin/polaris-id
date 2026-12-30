@@ -21,6 +21,7 @@ import engine.vp.PID_TYPE
 import engine.vp.issueMdoc
 import engine.vp.issueSdJwt
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import org.junit.Before
 import org.junit.Rule
 import org.junit.rules.TestWatcher
@@ -82,12 +83,18 @@ abstract class Walk {
         }
     }
 
-    /** A wallet with two test IDs, whose keys are in this phone's key store, and the verifier as its network. */
-    protected fun hold(exchange: Exchange, callers: Callers = Callers(), registry: Registry = app.registry): PhoneWallet {
+    /**
+     * A wallet with two test IDs, whose keys are in this phone's key store, and the verifier as its network. The first ID
+     * cannot be shown without the claims named in [always].
+     */
+    protected fun hold(
+        exchange: Exchange, callers: Callers = Callers(), registry: Registry = app.registry, always: Set<String> = emptySet(),
+    ): PhoneWallet {
         val wallet = PhoneWallet(registry, exchange.setup, exchange, callers)
         runBlocking {
             val (id, idKey) = wallet.begin("dc+sd-jwt", PID_TYPE)
-            wallet.finish(id, issueSdJwt(PID_TYPE, idKey, PID_CLAIMS))
+            val plain = JsonObject(PID_CLAIMS.filterKeys { it in always })
+            wallet.finish(id, issueSdJwt(PID_TYPE, idKey, JsonObject(PID_CLAIMS - always), plain))
             val (license, licenseKey) = wallet.begin("mso_mdoc", MDL_TYPE)
             wallet.finish(license, issueMdoc(MDL_TYPE, licenseKey, MDL_ELEMENTS))
         }

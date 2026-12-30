@@ -179,6 +179,22 @@ class WalkTest : Walk() {
         for (value in listOf("Erika", "Mustermann")) assertFalse(value in all, value)
     }
 
+    /** Nothing was asked for, and the birth date leaves all the same: no line may say that nothing leaves. */
+    @Test
+    fun aBirthDateThatAlwaysLeavesIsShown() {
+        val exchange = Exchange(Templates.eudi(W.W1)).apply { remove("dcql_query/credentials/0/claims") }
+        hold(exchange, always = setOf("birthdate"))
+        open(exchange)
+        shows("title", R.string.ask_title, "Test Verifier Organization")
+        val all = device.wait(Until.findObject(own("screen")), WAIT).texts()
+        picture("no-details-birth-date")
+        val card = listOf(
+            "They asked for", "No details from your ID.",
+            "Leaves with it", "This ID cannot be shown without these.", "Date of birth", "1984-08-12",
+        )
+        assertEquals(card, all.drop(all.indexOf(card[0])).take(card.size))
+    }
+
     @Test
     fun aVehicleCategoryHasAWord() {
         val exchange = Exchange(Templates.eudi(W.W2)).apply {
