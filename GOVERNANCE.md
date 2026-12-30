@@ -54,9 +54,9 @@ own database and its own keys, and the running software calls no server of this 
 signature can be checked offline, against the authority's published keys, with software the checker
 already has.
 
-The source and its history, the documentation, the local gate that runs CI's test suites and the
-checks that fail when a guarantee stops holding are public, so a release can be built and tested
-from a copy of the repository.
+The source and its history, the documentation, the tests, the tools that run them and the checks
+that fail when a guarantee stops holding are public, so a release can be built and tested from a
+copy of the repository.
 
 The project's own accounts (the repository, the package registries and the site) are the
 maintainer's alone.

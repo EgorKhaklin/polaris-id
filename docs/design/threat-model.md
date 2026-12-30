@@ -150,8 +150,10 @@ manually `UPDATE`s `IdentityToken.status` from REVOKED back to ACTIVE.
 nor delete the audit row. The schema's owner can disable the trigger, so
 the evidence about an owner's act is what is held outside the database:
 the backups, and the signed revocation feeds others have already
-fetched, since a newer feed that drops a revocation is flagged as a
-rollback.
+fetched. The feed is built from `RevocationList`, so an ID put back to
+ACTIVE stays in it; if its row is taken out too,
+`check_revocation_progression` in `polaris-verify`, given an older and a
+newer feed, reports the missing revocation as a rollback.
 
 ### T-T2: replay of a captured verification request
 
