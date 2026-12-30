@@ -806,11 +806,17 @@ def _name(common_name, organization=None):
     return x509.Name(attributes)
 
 
+#: id-kp-oauthStatusSigning, the extended key usage IANA registers for signing status lists.
+STATUS_SIGNING = "1.3.6.1.5.5.7.3.45"
+
+
 def _cert(subject, key, issuer=None, issuer_key=None, *, ca=False, path_length=None,
-          usage="sign", not_after=None, san=None):
+          usage="sign", not_after=None, san=None, eku=None, eku_critical=True, extensions=()):
     """A certificate for `key` named `subject`, signed by `issuer_key` under `issuer`'s name, or
     self-signed without an issuer. A CA gets keyCertSign; a leaf gets digitalSignature ("sign"),
-    keyEncipherment alone ("encipher"), or no key usage at all (None)."""
+    keyEncipherment alone ("encipher"), or no key usage at all (None). `eku` lists the purposes of
+    an extended key usage, dotted, critical unless `eku_critical` is False; `extensions` holds
+    further (extension, critical) pairs."""
     now = datetime.datetime.now(datetime.timezone.utc)
     builder = (x509.CertificateBuilder()
                .subject_name(subject)
@@ -828,6 +834,12 @@ def _cert(subject, key, issuer=None, issuer_key=None, *, ca=False, path_length=N
             decipher_only=False), critical=True)
     if san:
         builder = builder.add_extension(x509.SubjectAlternativeName(san), critical=False)
+    if eku:
+        builder = builder.add_extension(
+            x509.ExtendedKeyUsage([x509.ObjectIdentifier(oid) for oid in eku]),
+            critical=eku_critical)
+    for extension, critical in extensions:
+        builder = builder.add_extension(extension, critical=critical)
     return builder.sign(key if issuer is None else issuer_key, hashes.SHA256())
 
 
@@ -988,7 +1000,7 @@ class AnchoredAuthorityTests(unittest.TestCase):
             with self.subTest(x5c=label):
                 verdict, _ = self.fetching(self.authority(),
                                            self.signed(self.pki.leaf_key, chain))
-                self.no_authority(verdict, "not one the stated status anchor certifies")
+                self.no_authority(verdict, "obtained and no certificate sent with it may sign it")
 
     # b2. An anchor that certifies the other is refused when stated.
     def test_b2_anchors_that_certify_each_other_or_are_one_are_refused(self):
@@ -1137,6 +1149,119 @@ class AnchoredAuthorityTests(unittest.TestCase):
                 verdict, _ = self.fetching(self.authority(), self.signed(key, chain))
                 self.no_authority(verdict, text)
 
+    # e2. The status signer's extended key usage. id-kp-oauthStatusSigning is the purpose the
+    # status-list draft registers for it, and a live list signer states it alone.
+    def test_e_a_signer_naming_the_status_signing_usage_may_sign_a_list(self):
+        for label, eku in (("alone", [STATUS_SIGNING]),
+                           ("beside another purpose", ["1.3.6.1.5.5.7.3.1", STATUS_SIGNING])):
+            for critical in (True, False):
+                with self.subTest(usage=label, critical=critical):
+                    key, signer = self.pki.signer_under_b(eku=eku, eku_critical=critical)
+                    verdict, asked = self.fetching(self.authority(), self.signed(key, [signer]))
+                    self.assertEqual(
+                        (verdict["checked"], verdict["status"], verdict["authority"]),
+                        (True, S.VALID, S.ANCHORED), verdict["reason"])
+                    self.assertEqual(asked, [STATUS_URI])
+
+    def test_e_every_usage_a_status_signer_could_name_before_is_still_one(self):
+        for label, eku in (("none stated", None), ("clientAuth", ["1.3.6.1.5.5.7.3.2"]),
+                           ("codeSigning", ["1.3.6.1.5.5.7.3.3"]),
+                           ("emailProtection", ["1.3.6.1.5.5.7.3.4"]),
+                           ("anyExtendedKeyUsage", ["2.5.29.37.0"]),
+                           ("the mdoc document signer", ["1.0.18013.5.1.2"]),
+                           ("the PID document signer", ["1.3.130.2.0.0.1.2"])):
+            with self.subTest(usage=label):
+                key, signer = self.pki.signer_under_b(eku=eku)
+                verdict, _ = self.fetching(self.authority(), self.signed(key, [signer]))
+                self.assertEqual((verdict["checked"], verdict["status"]), (True, S.VALID),
+                                 verdict["reason"])
+
+    def test_e_a_signer_naming_only_another_usage_is_refused_and_the_reason_names_it(self):
+        """One purpose was added, not its arc: the numbers on either side are refused too. An
+        extended key usage limits its certificate whether it is marked critical or not."""
+        for label, oid in (("serverAuth", "1.3.6.1.5.5.7.3.1"),
+                           ("timeStamping", "1.3.6.1.5.5.7.3.8"),
+                           ("OCSPSigning", "1.3.6.1.5.5.7.3.9"),
+                           ("oauthAccessTokenSigning", "1.3.6.1.5.5.7.3.39"),
+                           ("the number before", "1.3.6.1.5.5.7.3.44"),
+                           ("the number after", "1.3.6.1.5.5.7.3.46")):
+            for critical in (True, False):
+                with self.subTest(usage=label, critical=critical):
+                    key, signer = self.pki.signer_under_b(eku=[oid], eku_critical=critical)
+                    verdict, _ = self.fetching(self.authority(), self.signed(key, [signer]))
+                    self.no_authority(verdict, "the x5c leaf's extended key usage permits no "
+                                               "status list signing: %s" % oid)
+                    self.assertEqual(verdict["signer_refused"], S.SIGNER_NOT_ENTITLED)
+
+    def test_e_the_status_signing_usage_excuses_a_signer_from_no_other_rule(self):
+        """Each signer states id-kp-oauthStatusSigning and breaks one rule a list signer is held
+        to. Only the last is refused for the organization, and only it is said to be."""
+        now = datetime.datetime.now(datetime.timezone.utc)
+        hour = datetime.timedelta(hours=1)
+        unread = x509.UnrecognizedExtension(x509.ObjectIdentifier("1.3.6.1.4.1.99999.1"), b"\x05\x00")
+        under_a_key, under_ca_key, limited_key = _key(), _key(), _key()
+        under_a = _cert(_name("status list signer", ORG), under_a_key, self.pki.a, self.pki.a_key,
+                        eku=[STATUS_SIGNING])
+        under_a2 = _cert(_name("status list signer", ORG), under_ca_key, self.pki.a2,
+                         self.pki.a2_key, eku=[STATUS_SIGNING])
+        limited = _cert(_name("Name-Limited Status CA"), limited_key, ca=True, extensions=((
+            x509.NameConstraints(permitted_subtrees=[x509.DNSName("provider.example")],
+                                 excluded_subtrees=None), True),))
+        outside_key = _key()
+        outside = _cert(_name("status list signer", ORG), outside_key, limited, limited_key,
+                        san=[x509.DNSName("other.example")], eku=[STATUS_SIGNING])
+        ca_key = _key()
+        ca_leaf = _cert(_name("status list signer", ORG), ca_key, self.pki.bs, self.pki.bs_key,
+                        ca=True, eku=[STATUS_SIGNING])
+        ours, limited_entry = self.authority(), _anchored(self.pki.a, limited)
+        for label, authority, (key, signer), text in (
+                ("another anchor", ours, (under_ca_key, under_a2), "does not chain"),
+                ("the credential anchor", ours, (under_a_key, under_a), "does not chain"),
+                ("the credential anchor's twin", _anchored(self.pki.a, self.pki.a_twin),
+                 (under_a_key, under_a), "also chains to the credential anchor"),
+                ("a name outside the anchor's constraints", limited_entry, (outside_key, outside),
+                 "name constraints permit"),
+                ("a CA certificate", _anchored(self.pki.a, self.pki.bs), (ca_key, ca_leaf),
+                 "is a CA certificate"),
+                ("expired", ours, self.pki.signer_under_b(eku=[STATUS_SIGNING],
+                                                          not_after=now - hour), "validity period"),
+                ("a critical extension nobody reads", ours,
+                 self.pki.signer_under_b(eku=[STATUS_SIGNING], extensions=((unread, True),)),
+                 "critical extension"),
+                ("no digitalSignature", ours,
+                 self.pki.signer_under_b(eku=[STATUS_SIGNING], usage="encipher"),
+                 "digitalSignature"),
+                ("no key usage", ours,
+                 self.pki.signer_under_b(eku=[STATUS_SIGNING], usage=None), "states no key usage"),
+                ("another organization", ours,
+                 self.pki.signer_under_b(eku=[STATUS_SIGNING], organization="Other GmbH"),
+                 "organizationName")):
+            with self.subTest(case=label):
+                verdict, _ = self.fetching(authority, self.signed(key, [signer]))
+                self.no_authority(verdict, text)
+                self.assertEqual(verdict["signer_refused"],
+                                 S.SIGNER_ORGANIZATION if label == "another organization"
+                                 else S.SIGNER_NOT_ENTITLED)
+
+    def test_e_a_certificate_for_status_lists_alone_signs_a_list_and_no_credential(self):
+        """One certificate in both places, under one trusted anchor: the list it signs is read,
+        and the credential it signs is refused for its extended key usage."""
+        key, signer = self.pki.signer_under_b(eku=[STATUS_SIGNING])
+        read, _ = self.fetching(self.authority(), self.signed(key, [signer]))
+        self.assertEqual((read["checked"], read["status"]), (True, S.VALID), read["reason"])
+        for label, leaf_key, leaf in (("the list signer", key, signer),
+                                      ("the control", self.pki.signer_key, self.pki.signer)):
+            with self.subTest(signer=label):
+                verdict = verify_presentation(_x5c_presentation(leaf, leaf_key),
+                                              expected_nonce=NONCE, expected_audience=AUDIENCE,
+                                              trust_anchors=[self.pki.b])
+                if leaf is signer:
+                    self.assertEqual((verdict.authentic, verdict.code), (False, "issuer_key"))
+                    self.assertEqual(verdict.reason, "the x5c leaf's extended key usage permits no "
+                                                     "credential signing: %s" % STATUS_SIGNING)
+                else:
+                    self.assertTrue(verdict.authentic, verdict.reason)
+
     def test_e_the_status_anchor_sent_in_x5c_is_refused(self):
         """HAIP 1.0 6.1.1 keeps the anchor out of x5c. The status anchor here is a root, so a
         chain that sends it would verify if that rule were not applied."""
@@ -1185,7 +1310,7 @@ class AnchoredAuthorityTests(unittest.TestCase):
             with self.subTest(x5c=label):
                 verdict, _ = self.fetching(authority, self.signed(key, chain), anchor=ca,
                                            leaf=leaf)
-                self.no_authority(verdict, "not one the stated status anchor certifies")
+                self.no_authority(verdict, "obtained and no certificate sent with it may sign it")
                 self.assertIn(text, verdict["reason"])
 
     def test_m5_a_signer_that_also_chains_to_the_credential_anchor_is_refused(self):
@@ -1193,6 +1318,7 @@ class AnchoredAuthorityTests(unittest.TestCase):
         verdict, _ = self.fetching(authority, self.signed(self.pki.twin_signer_key,
                                                           [self.pki.twin_signer]))
         self.no_authority(verdict, "also chains to the credential anchor")
+        self.assertEqual(verdict["signer_refused"], S.SIGNER_NOT_ENTITLED)
 
     # M6. The signer's organization is the credential signer's.
     def test_m6_the_signer_is_of_the_credential_signers_organization(self):
@@ -1206,6 +1332,96 @@ class AnchoredAuthorityTests(unittest.TestCase):
                            authority=self.authority(), now=int(time.time()),
                            credential_anchor=self.pki.a)
         self.no_authority(verdict, "no credential signer's certificate")
+        self.assertEqual(verdict["signer_refused"], S.SIGNER_NOT_ENTITLED)
+
+    def test_m6_a_list_refused_for_the_organization_says_so_and_nothing_else(self):
+        """The shape of a list one body signs for another: the signer's certificate is right in
+        every other respect, chains to the stated status anchor, and names its own organization."""
+        key, signer = self.pki.signer_under_b(organization="Signing Agency", eku=[STATUS_SIGNING])
+        verdict, asked = self.fetching(self.authority(), self.signed(key, [signer]))
+        self.assertEqual(asked, [STATUS_URI])
+        said = ("a status list was obtained and no certificate sent with it may sign it: the x5c "
+                "leaf's organizationName ['Signing Agency'] is not the credential signer's ['%s']"
+                % ORG)
+        self.assertEqual(verdict["reason"], said)
+        self.no_authority(verdict, said)
+        self.assertEqual(verdict["signer_refused"], S.SIGNER_ORGANIZATION)
+        # The certificate is judged before the list's signature, and anybody may send a public
+        # certificate: the reason speaks of what was sent, and names nobody as having signed.
+        forged, _ = self.fetching(self.authority(), self.signed(_key(), [signer]))
+        self.assertEqual(forged, verdict)
+        # Beside an entry whose anchor did not certify the signer, the organization is still why.
+        two = _anchored(self.pki.a, self.pki.bs).state(
+            credential_anchor=self.pki.a, status_uri_prefix=PREFIX, status_anchor=self.pki.b, why=WHY)
+        verdict, _ = self.fetching(two, self.signed(key, [signer]))
+        self.no_authority(verdict, "does not chain to any configured trust anchor; the x5c leaf's "
+                                   "organizationName")
+        self.assertEqual(verdict["signer_refused"], S.SIGNER_ORGANIZATION)
+
+    # D. What a refusal says about the fetch is what happened.
+    def test_d_only_a_stated_status_anchor_refuses_a_fetched_list_as_no_authority(self):
+        """The README's row for `no_authority`: under a stated key or the credential's own, a
+        list that came and that another key signed failed its signature, and is `list_refused`."""
+        def under(signing_input, signature, header):
+            return S.sdjwt._verify_es256(self.pki.signer_key.public_key(), signing_input, signature)
+        issuer = "https://issuer.example"
+        for label, authority, options in (
+                ("stated", S.StatedAuthority().state(
+                    credential_issuer=issuer, status_uri=STATUS_URI, verify=under, why="stated"),
+                 {}),
+                ("same key", S.SameKeyAuthority(PREFIX, "stated"), {"issuer_key_verify": under})):
+            for signer, code in ((self.pki.signer_key, None), (_key(), "signature")):
+                with self.subTest(authority=label, code=code):
+                    spy = _Spy(self.signed(signer))
+                    verdict = S.decide_by_fetching(
+                        index=0, expected_uri=STATUS_URI, authority=authority, fetch=spy,
+                        credential_issuer=issuer, **options)
+                    self.assertEqual(spy.asked, [STATUS_URI])
+                    self.assertEqual((verdict["checked"], verdict["code"]), (code is None, code),
+                                     verdict["reason"])
+                    self.assertNotIn("signer_refused", verdict)
+                    self.assertEqual(S.sdjwt._answer_state(verdict),
+                                     S.sdjwt.CHECKED if code is None else S.sdjwt.LIST_REFUSED)
+
+    def test_d_only_a_list_that_was_not_fetched_is_said_not_to_have_been(self):
+        other_key, other = self.pki.signer_under_b(organization="Other GmbH")
+        tls_key, tls = self.pki.signer_under_b(eku=["1.3.6.1.5.5.7.3.1"])
+        for label, key, chain, refused in (
+                ("another organization", other_key, [other], S.SIGNER_ORGANIZATION),
+                ("another usage", tls_key, [tls], S.SIGNER_NOT_ENTITLED),
+                ("the issuance CA's leaf", self.pki.leaf_key, [self.pki.leaf],
+                 S.SIGNER_NOT_ENTITLED),
+                ("no x5c", self.pki.signer_key, None, S.SIGNER_NOT_ENTITLED)):
+            with self.subTest(fetched=label):
+                verdict, asked = self.fetching(self.authority(), self.signed(key, chain))
+                self.assertEqual(asked, [STATUS_URI])
+                self.no_authority(verdict, "a status list was obtained")
+                self.assertNotIn("fetched", verdict["reason"])
+                self.assertEqual(verdict["signer_refused"], refused)
+        for label, options in (("another credential anchor", dict(anchor=self.pki.a2)),
+                               ("a URI outside the prefix", dict(uri="https://other.example/x"))):
+            with self.subTest(not_fetched=label):
+                verdict, asked = self.fetching(self.authority(), self.signed(), **options)
+                self.assertEqual(asked, [])
+                self.no_authority(verdict, "so nothing was fetched")
+                self.assertNotIn("signer_refused", verdict)
+
+    def test_d_a_list_handed_to_decide_is_never_said_not_to_have_been_fetched(self):
+        """`decide` is given the token, so no refusal of its own may say that none was obtained."""
+        for label, authority in (("no anchor", self.authority()),
+                                 ("nobody stated", S.StatedAuthority())):
+            with self.subTest(case=label):
+                verdict = S.decide(self.signed(), index=0, expected_uri=STATUS_URI,
+                                   authority=authority, now=int(time.time()))
+                self.no_authority(verdict, "")
+                self.assertNotIn("fetched", verdict["reason"])
+                self.assertEqual(verdict["signer_refused"], S.SIGNER_NOT_ENTITLED)
+        spy = _Spy(self.signed())
+        verdict = S.decide_by_fetching(index=0, expected_uri=STATUS_URI, fetch=spy,
+                                       authority=self.authority())
+        self.assertEqual(spy.asked, [])
+        self.no_authority(verdict, "so nothing was fetched")
+        self.assertNotIn("signer_refused", verdict)
 
     # M4. No same-key branch.
     def test_m4_the_credential_issuers_own_key_is_no_grant_here(self):

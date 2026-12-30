@@ -64,6 +64,7 @@ from .sdjwt import (ALL_ENTRIES, NO_STATUS_CLAIM, PER_CREDENTIAL, TRANSACTION_DA
                     TransactionDataEntry, Verdict, REASON_MAX, bounded_reason,
                     verify_presentation)
 from . import cose, mdoc
+from .status import signer_refused_said
 
 #: How long an outstanding request stays answerable. A nonce that is accepted forever is not
 #: a nonce; this is the other half of the key binding JWT's own freshness check, on our side,
@@ -2226,7 +2227,8 @@ def _status_established(revocation):
 
 
 def _state_said(revocation):
-    """A revocation state as a refusal names it: the state, and the check that refused a list."""
+    """A revocation state as a refusal names it: the state, and the check that refused a list or
+    what was wrong with the certificate sent with one."""
     state = str(revocation.get("state"))
     if state == "checked":
         if revocation.get("stale") is True:
@@ -2236,7 +2238,8 @@ def _state_said(revocation):
                     "bound applies, so its age cannot be judged")
         return "checked, VALID, with no freshness stated"
     code = revocation.get("code")
-    return state if not code or code == state else "%s (%s)" % (state, code)
+    why = signer_refused_said(revocation) or (code if code != state else "")
+    return "%s (%s)" % (state, why) if why else state
 
 
 #: The codes `_status_refusal` refuses with.

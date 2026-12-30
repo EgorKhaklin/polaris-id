@@ -5043,6 +5043,24 @@ class RevocationStateInEveryOutputTests(unittest.TestCase):
                                                           "stated"),
                                        lambda uri: signed, same_key=True)
             return state(claim, resolver, None, None, key.public_key())
+
+        def never_asked(uri):
+            raise AssertionError("nothing is fetched here, and %r was" % uri)
+
+        def raising(**_):
+            raise RuntimeError("the table of who may publish is not there")
+
+        def anchored_state(**signer):
+            """A list fetched through the resolver --status-anchor builds, its signer under the
+            stated status anchor and refused there: `signer` is what is wrong with it."""
+            import test_status as ts
+            pki = ts._Pki()
+            key, certificate = pki.signer_under_b(**signer)
+            resolver = S.make_resolver(
+                ts._anchored(pki.a, pki.b, prefix="https://status.example/lists/"),
+                ts._Spy(ts._list_token(key, [certificate], uri=cls.URI,
+                                       statuses=[0] * (cls.IDX + 1))))
+            return state(claim, resolver, None, (pki.leaf, pki.a))
         cls.STATES = (
             ("no_status_claim", state({}), "no_status_claim",
              "the credential names no status list"),
@@ -5075,6 +5093,25 @@ class RevocationStateInEveryOutputTests(unittest.TestCase):
             ("no_authority", state(claim, no_authority), "no_authority",
              "no key is stated as entitled to publish this issuer's status, so nothing was "
              "fetched"),
+            ("no_authority, a signer of another organization",
+             anchored_state(organization="Signing Agency", eku=["1.3.6.1.5.5.7.3.45"]),
+             "no_authority",
+             "a status list was obtained and refused: the certificate sent with it does not state "
+             "the same organizationName as the credential signer's"),
+            ("no_authority, a signer of another usage",
+             anchored_state(eku=["1.3.6.1.5.5.7.3.1"]), "no_authority",
+             "a status list was obtained and refused: nothing sent with it shows a signer entitled "
+             "to publish this issuer's status"),
+            ("list_refused, no address to fetch", state(
+                {"status": {"status_list": {"uri": "", "idx": cls.IDX}}}, S.make_resolver(
+                    S.SameKeyAuthority("https://status.example/lists/", "stated"), never_asked,
+                    same_key=True)), "list_refused (uri)",
+             "the credential's status claim gives no address for its list, so nothing was fetched; "
+             "whether it is revoked is unknown"),
+            ("list_refused, nobody could say who may publish",
+             state(claim, S.make_resolver(raising, never_asked)), "list_refused (authority_error)",
+             "who may publish this issuer's status could not be established, so no status list is "
+             "evidence"),
             ("list_refused", state(claim, deciding(token(sub=cls.URI + "-other"))),
              "list_refused (sub_mismatch)",
              "a status list was obtained and failed a check, so it is not evidence"))
@@ -5138,6 +5175,45 @@ class RevocationStateInEveryOutputTests(unittest.TestCase):
         for document in (_result_of(400, refused), _verdict_json(refused)):
             self.assertEqual((document["revocation"]["state"], document["revocation"]["status"]),
                              ("checked", 1))
+
+    def test_a_line_refused_for_want_of_a_status_says_what_happened_to_the_list(self):
+        """Under --require-status the refusal's own reason is all the line prints. It read
+        `no_authority` alike whether nothing was fetched or a list came and was refused."""
+        from polaris_oid4vp.cli import _operator_line
+        from polaris_oid4vp.verifier import _status_refusal
+        said = "refused: status_required: a checked, VALID, fresh status is required, and the " \
+               "revocation state is "
+        lines = {}
+        for label, revocation, words, phrase in self.STATES:
+            refusal = _status_refusal(revocation, True)
+            if label.startswith("checked, fresh") or label == "checked, revoked":
+                continue
+            with self.subTest(state=label):
+                lines[label] = _operator_line(refusal)
+                self.assertFalse(self.leaks(lines[label]), lines[label])
+                if label.startswith("no_authority, a signer"):
+                    self.assertEqual(lines[label], "%sno_authority (%s)" % (said, phrase))
+                elif not label.startswith("checked"):
+                    self.assertEqual(lines[label], said + words)
+        self.assertEqual(len(set(lines.values())), len(lines))
+        self.assertEqual(sum(label.startswith("no_authority") for label in lines), 3)
+
+    def test_a_signer_refused_these_commands_do_not_know_is_no_statement_about_a_name(self):
+        """A relying party's own resolver may put anything there: the organization is said to
+        be why for its one value only, None is no list, and nothing raises."""
+        from polaris_oid4vp.cli import _revocation_phrase
+        from polaris_oid4vp.verifier import _state_said
+        phrases = {label: phrase for label, _, _, phrase in self.STATES}
+        unfetched, other = phrases["no_authority"], phrases["no_authority, a signer of another usage"]
+        for value, phrase in (("something new", other), (["organization"], other), (None, unfetched)):
+            with self.subTest(signer_refused=value):
+                revocation = {"state": "no_authority", "code": "no_authority", "signer_refused": value}
+                self.assertEqual(_revocation_phrase(revocation), phrase)
+                self.assertEqual(_state_said(revocation), "no_authority" if value is None
+                                 else "no_authority (%s)" % other)
+        checked = {"state": "unreachable", "code": "unreachable", "signer_refused": "organization"}
+        self.assertEqual((_revocation_phrase(checked), _state_said(checked)),
+                         (phrases["unreachable"], "unreachable"))
 
     def test_the_verdict_command_names_the_state(self):
         """End to end: the vector's credentials name no status list."""

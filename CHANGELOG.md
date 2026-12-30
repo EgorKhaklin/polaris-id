@@ -16,6 +16,10 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 ### Fixed
 
 - polaris-oid4vp moves to 1.5.1: the first commands of its README start the verifier as printed. Before, `serve` refused to start, because the command did not name the host the certificate was made for. The verifier itself is that of 1.5.0.
+- polaris-oid4vp moves to 1.5.2, with the next three lines.
+- polaris-oid4vp accepts, as the signer of a status list under a stated status anchor (`--status-anchor`), a certificate whose extended key usage names id-kp-oauthStatusSigning (1.3.6.1.5.5.7.3.45), the purpose IANA registers for it. Every other rule for a list signer stays, and a credential signed with a certificate that states only that purpose is refused as before.
+- polaris-oid4vp says, of a status list it obtained and refused for the certificate sent with it, that the list was obtained and refused, and says so when the organization is why, on the line of a presentation refused under `--require-status` too; the state is still `no_authority`. Before, `serve` and `verdict` said that nothing was fetched.
+- polaris-oid4vp says that nothing was fetched when a credential's status claim gives an empty address for its list. Before, `serve` and `verdict` said that a list was obtained.
 
 ### Added
 

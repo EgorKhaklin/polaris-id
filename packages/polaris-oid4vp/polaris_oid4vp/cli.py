@@ -58,6 +58,7 @@ from .sdjwt import (TRANSACTION_DATA_SCOPES, _es256_public_key, _not_an_es256_ve
                     b64u_decode)
 from .serve import (AGE_PAGE_PATH, CONTROL_PATH, DC_API_PAGE_PATH, REQUEST_PATH, RESPONSE_PATH, about_request,
                     control_token_problem, cors_origins_of, serve)
+from .status import signer_refused_said
 from .verifier import (CREDENTIAL_FORMATS, MDOC_FORMAT, SD_JWT_FORMAT, VERIFIER_INFO_PROFILES,
                        Verifier, claim_query, dc_api_client_metadata_of, mdoc_claim_query, operator_text,
                        logged_line, transaction_data_entries, verifier_info_entries,
@@ -687,11 +688,25 @@ _REVOCATION_PHRASES = {
     "list_refused": "a status list was obtained and failed a check, so it is not evidence",
 }
 
+#: What `list_refused` means under the codes a list need not have been obtained for: `uri` is
+#: answered before any fetch, and `authority_error` before it or after.
+_LIST_REFUSED_PHRASES = {
+    "uri": "the credential's status claim gives no address for its list, so nothing was fetched; "
+           "whether it is revoked is unknown",
+    "authority_error": "who may publish this issuer's status could not be established, so no "
+                       "status list is evidence",
+}
+
 
 def _revocation_phrase(revocation):
     """A fixed sentence for a revocation state, written here and never taken from the verdict's
     own reason: that quotes the status URI and the credential's index in the list."""
     state = revocation.get("state")
+    refused = signer_refused_said(revocation)
+    if refused:
+        return refused
+    if state == "list_refused" and revocation.get("code") in _LIST_REFUSED_PHRASES:
+        return _LIST_REFUSED_PHRASES[revocation["code"]]
     if state != "checked":
         return _REVOCATION_PHRASES.get(state, "the verdict's revocation state is not one this "
                                               "command describes")
