@@ -24,7 +24,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 ### Added
 
 - The site has three guides: [check an EU digital wallet in Python](https://polaris-id.org/eu-wallet-python), [check that somebody is over 18 without seeing the name](https://polaris-id.org/over-18-without-name), and [check an ID with a post-quantum signature, offline](https://polaris-id.org/post-quantum-signature).
-- The lab has a wallet of its own, on test IDs: an engine that answers an OpenID4VP 1.0 request from a link or a web page, and an Android app that shows who asks and every claim about the person that would leave, with its value, before it answers ([lab/wallet/android](lab/wallet/android/README.md)).
+- The lab has a wallet of its own, on test IDs: an engine that answers an OpenID4VP 1.0 request from a link or a web page, and an Android app that shows who asks and every claim about the person that would leave, with its value, before it answers ([lab/wallet/android](lab/wallet/android/README.md)). The phone's PIN, pattern or password opens an ID; whether a finger or a face does too is the holder's choice.
 
 ### Changed
 

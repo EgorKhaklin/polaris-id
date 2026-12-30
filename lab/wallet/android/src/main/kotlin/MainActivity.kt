@@ -43,5 +43,5 @@ class MainActivity : RequestActivity() {
         }
     }
 
-    private fun home() = show(Screen.Home(wallet.held().map { it.type }))
+    private fun home() = show(Screen.Home(wallet.held().map { it.type }, wallet.finger))
 }

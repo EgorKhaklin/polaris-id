@@ -26,8 +26,12 @@ class PhoneWallet(
     private val registry: Registry, val setup: Setup = Setup(emptyList()), val transport: Transport = HttpsTransport(),
     val callers: Callers = Callers(),
 ) {
-    private val custody = Custody(PhoneKeys())
+    private val keys = PhoneKeys()
+    private val custody = Custody(keys)
     private val store = Store(custody)
+
+    /** Whether the person lets a finger or a face open the IDs too. Like the IDs it is held in memory, and a new start is without it. */
+    var finger by keys::finger
 
     fun held() = store.read()
     suspend fun begin(format: String, type: String) = store.begin(format, type)
@@ -63,8 +67,8 @@ class WalletApp : Application() {
 
 /** What the person sees. */
 sealed interface Screen {
-    /** The IDs on this phone, by type. */
-    class Home(val types: List<String>) : Screen
+    /** The IDs on this phone, by type, and whether a finger or a face opens them too. */
+    class Home(val types: List<String>, val finger: Boolean) : Screen
     data object Working : Screen
     class Ask(val view: JsonObject, val digest: String) : Screen
 

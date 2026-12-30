@@ -6,6 +6,7 @@ import android.app.Activity
 import android.app.Application
 import android.app.KeyguardManager
 import android.content.Intent
+import android.hardware.biometrics.BiometricManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.credentials.provider.PendingIntentHandler
@@ -47,7 +48,7 @@ import kotlin.test.assertTrue
 /**
  * Chrome asks, the phone's credential service finds the wallet, and the wallet answers: on a phone in somebody's hand, by
  * walk.sh --phone. The page is served by this test on the phone's own loopback address, and the test plays issuer and
- * verifier. The person chooses the wallet where the phone asks and unlocks as they always do. The test never sees that.
+ * verifier. The person chooses the wallet where the phone asks and unlocks. The test never sees that.
  */
 @RunWith(AndroidJUnit4::class)
 class BrowserTest : Walk() {
@@ -97,6 +98,10 @@ class BrowserTest : Walk() {
     @Test
     fun aMultiSignedRequestIsAnswered() = answers(Call(W.W1, Kind.MULTI, ORIGIN), "Test Verifier Organization", "browser-multisigned")
 
+    /** The person lets a finger in, gets the IDs after that, and answers with the finger. */
+    @Test
+    fun anIdOpensToAFingerOnceThePersonChoseThat() = answers(Call(W.W2, Kind.SIGNED, ORIGIN), "Test Verifier Organization", "browser-finger", finger = true)
+
     /** What the page hears of a refused request and of a no must be the same. */
     @Test
     fun aRefusalAndANoAreTheSameToThePage() {
@@ -142,11 +147,11 @@ class BrowserTest : Walk() {
 
     // ------------------------------------------------------------------ the steps
 
-    private fun answers(call: Call, who: String, name: String) {
-        ask(call)
+    private fun answers(call: Call, who: String, name: String, finger: Boolean = false) {
+        ask(call, finger)
         asks(who, name)
         press("share")
-        say("Unlock with your finger, face or PIN.")
+        say(if (finger) "Unlock with your finger." else "Unlock with the phone's PIN, pattern or password. It should offer nothing else.")
         val answer = back(PERSON)
         assertEquals(setOf("protocol", "data"), answer.keys, "$answer")
         assertEquals(call.kind.protocol, answer.getValue("protocol").jsonPrimitive.content)
@@ -162,8 +167,8 @@ class BrowserTest : Walk() {
         assertEquals(listOf(Callers().service.name), starters.distinct().toList(), "the service itself started the wallet")
     }
 
-    private fun ask(call: Call) {
-        open(call)
+    private fun ask(call: Call, finger: Boolean = false) {
+        open(call, finger)
         assertNotNull(device.wait(Until.findObject(own("title")), PERSON), "the wallet came up")
         val handed = assertNotNull(asked.lastOrNull(), "the service handed over a request")
         fun ours(ids: List<String>) = ids.joinToString { if (it in app.registry.ids) "one of ours" else "another" }.ifEmpty { "none" }
@@ -174,9 +179,15 @@ class BrowserTest : Walk() {
     }
 
     /** Holds the test IDs, of which the phone's service is told, and has the page in Chrome ask. */
-    private fun open(call: Call) {
+    private fun open(call: Call, finger: Boolean = false) {
         call.exchange.policy = Policy(localhostOrigin = true)
-        hold(call.exchange)
+        if (finger) {
+            app.wallet = PhoneWallet(app.registry, call.exchange.setup, call.exchange)
+            letAFingerIn()
+            fill(app.wallet)
+        } else {
+            hold(call.exchange)
+        }
         assertEquals(2, app.registry.ids.size, "this phone has the credential service")
         page = page(call.request())
         run.targetContext.startActivity(
@@ -184,6 +195,16 @@ class BrowserTest : Walk() {
         )
         say("Chrome opens a page of this test. Press \"$BUTTON\", choose the Polaris Lab Wallet and go on.")
         device.wait(Until.findObject(By.pkg(Callers().browser.name).text(BUTTON)), WAIT)?.click()
+    }
+
+    /** The person turns the switch on themselves. */
+    private fun letAFingerIn() {
+        val strong = app.getSystemService(BiometricManager::class.java).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        assertEquals(BiometricManager.BIOMETRIC_SUCCESS, strong, "the phone knows a finger or a face")
+        run.targetContext.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        started()
+        say("Turn on \"${app.getString(R.string.finger)}\". The phone should ask for its PIN, pattern or password and take no finger.")
+        assertNotNull(device.wait(Until.findObject(own("finger").checked(true)), PERSON), "the switch is on")
     }
 
     /** What the page heard, without the time it took. */
