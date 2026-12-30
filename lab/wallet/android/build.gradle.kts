@@ -2,7 +2,7 @@
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 // The lab wallet as an Android app: the engine's own sources, the phone's key store and unlock, and the screens.
 plugins {
-    id("com.android.application") version "8.13.2"
+    id("com.android.application") version "9.5.3"
     kotlin("android") version "2.5.0"
 }
 
