@@ -13,6 +13,7 @@
     <string name="ask_unnamed">Who runs this website is not proven.</string>
     <string name="ask_goes_to">Your answer goes to %1$s</string>
     <string name="ask_asked">They asked for</string>
+    <string name="ask_nothing">No details from your ID, only that you have it.</string>
     <string name="ask_beside">Leaves with it</string>
     <string name="ask_beside_note">This ID cannot be shown without these.</string>
     <string name="ask_technical">Technical entries of the ID that leave too: %1$s</string>

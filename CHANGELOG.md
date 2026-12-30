@@ -11,7 +11,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Security
 
-- The lab's cheqd walk installs tar 8.1.6: the oldest release clear of the six advisories published against 8.0.2 on 2026-12-29.
+- The lab's cheqd walk installs tar 8.2.2, the oldest release with no published advisory on 2026-12-30.
 
 ### Fixed
 
@@ -20,6 +20,10 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp accepts, as the signer of a status list under a stated status anchor (`--status-anchor`), a certificate whose extended key usage names id-kp-oauthStatusSigning (1.3.6.1.5.5.7.3.45), the purpose IANA registers for it. Every other rule for a list signer stays, and a credential signed with a certificate that states only that purpose is refused as before.
 - polaris-oid4vp says, of a status list it obtained and refused for the certificate sent with it, that the list was obtained and refused, and says so when the organization is why, on the line of a presentation refused under `--require-status` too; the state is still `no_authority`. Before, `serve` and `verdict` said that nothing was fetched.
 - polaris-oid4vp says that nothing was fetched when a credential's status claim gives an empty address for its list. Before, `serve` and `verdict` said that a list was obtained.
+
+### Added
+
+- The site has three guides: [check an EU digital wallet in Python](https://polaris-id.org/eu-wallet-python), [check that somebody is over 18 without seeing the name](https://polaris-id.org/over-18-without-name), and [check an ID with a post-quantum signature, offline](https://polaris-id.org/post-quantum-signature).
 
 ## v1.1.1 — 2026-12-26 (security fixes to the sign-in)
 

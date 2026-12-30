@@ -20,6 +20,7 @@ object Words {
         "place_of_birth" to "Place of birth", "nationalities" to "Nationalities", "issuing_authority" to "Issued by",
         "issuing_country" to "Issuing country", "issue_date" to "Issued on", "expiry_date" to "Valid until", "picture" to "Picture",
         "portrait" to "Picture", "document_number" to "Document number", "driving_privileges" to "Vehicles you may drive",
+        "vehicle_category_code" to "Vehicle category",
         "un_distinguishing_sign" to "Country sign", "signature_usual_mark" to "Signature", "age_in_years" to "Age", "locality" to "Town", "region" to "Region", "country" to "Country",
         "address" to "Address", "street_address" to "Street", "postal_code" to "Postal code", "sex" to "Sex", "email" to "Email",
     )

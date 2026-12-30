@@ -54,10 +54,11 @@ IDs. Every library and build tool that Gradle downloads is held to the SHA-256 i
     bash lab/wallet/android/walk.sh PICTURES [TEST]
 
 `PICTURES` is the directory the screenshots are left in. A test that fails leaves a picture there too, with the window that was in
-front, and the phone's log. What the script needs is written at its top. It downloads nothing
-itself; Gradle fetches the libraries and its build tools. The walk runs inside the app's process and plays the issuer and the
-verifier with the engine's own test helpers, so the app has no entrance made for a test. It looks at the screen, presses the
-buttons, types the PIN into the system's prompt, and opens what left with the verifier's key
+front. A walk on the emulator that fails leaves a folder there, `stopped-` and the time: every look the script took at the start,
+the emulator's log and, if the phone still answers, its log and what it showed. What the script needs is written at its top. It
+downloads nothing itself; Gradle fetches the libraries and its build tools. The walk runs inside the app's process and plays the
+issuer and the verifier with the engine's own test helpers, so the app has no entrance made for a test. It looks at the screen,
+presses the buttons, types the PIN into the system's prompt, and opens what left with the verifier's key
 ([WalkTest.kt](src/androidTest/kotlin/WalkTest.kt)):
 
 - show, ask, unlock, answer, once with a PID as `dc+sd-jwt` and once with a mobile driver's license as `mso_mdoc`
@@ -70,6 +71,7 @@ buttons, types the PIN into the system's prompt, and opens what left with the ve
 - a second link while the person decides, and another once the request has ended
 - a start from the list of recent apps: nothing is fetched
 - a request for more than fits the screen, a picture among it
+- a request for no claims, which the screen says in words, and one for the vehicles a person may drive
 - the app as installed, without an anchor: refused
 
 [CallersTest](src/androidTest/kotlin/CallersTest.kt) starts the page route and looks at whom the app lets through, for which
