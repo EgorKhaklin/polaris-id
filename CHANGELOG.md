@@ -20,6 +20,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp accepts, as the signer of a status list under a stated status anchor (`--status-anchor`), a certificate whose extended key usage names id-kp-oauthStatusSigning (1.3.6.1.5.5.7.3.45), the purpose IANA registers for it. Every other rule for a list signer stays, and a credential signed with a certificate that states only that purpose is refused as before.
 - polaris-oid4vp says, of a status list it obtained and refused for the certificate sent with it, that the list was obtained and refused, and says so when the organization is why, on the line of a presentation refused under `--require-status` too; the state is still `no_authority`. Before, `serve` and `verdict` said that nothing was fetched.
 - polaris-oid4vp says that nothing was fetched when a credential's status claim gives an empty address for its list. Before, `serve` and `verdict` said that a list was obtained.
+- An installation's `security.txt` says that its contact belongs to the authority that runs the installation.
 
 ### Added
 
@@ -30,6 +31,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 - The verifier's container image installs polaris-oid4vp 1.5.2, by hash; its next tag is v1.5.2.
 - The emulated card answers in card profile version 2: it signs with a key made for the one reader's scope, or with the key its card object names, and every answer carries a seal that tells its authority which PIN was used. The verifier device checks that answer itself and is given the authorities' card keys per authority, as `card_keys`; migration 2026-12-30-010 words the comments of `CardPersonalization` to match and changes no row ([card-profile.md](docs/design/card-profile.md)).
+- Four scripts that no product code, test or CI job used are gone: `polaris-load-test.sh` (the generator it called, `scripts/polaris_load_gen.py`, stays), `polaris-make-vectors.py`, `polaris-mint-wallet-offer.py` and `polaris-check-inventory.py`.
 
 ## v1.1.1 — 2026-12-26 (security fixes to the sign-in)
 

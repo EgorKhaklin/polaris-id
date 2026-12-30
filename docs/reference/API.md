@@ -831,9 +831,9 @@ authority's whole list was not read.
 
 A relying party checks a foreign credential's non-revocation against it offline with
 `scripts/polaris-verify.py` (`verify_revocation_feed`, `is_revoked`), with no issuer
-contact. Because `RevocationList` is append-only the feed is monotone, so
-`check_revocation_progression` catches a **rollback** (a newer feed that drops a
-published revocation). The protocol is specified in
+contact. Because `RevocationList` is append-only the feed is monotone: a newer feed that drops a
+published revocation is a **rollback**, and `check_revocation_progression` does not accept it as the
+continuation of the older one. The protocol is specified in
 [inter-authority-protocol.md](../design/inter-authority-protocol.md).
 
 ### `GET /api/v1/federation-status-bundle/<agency_id>`

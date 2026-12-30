@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright 2026 Egor Khaklin and the Polaris contributors
--- AI-context: append-only enforcement, audit trigger, lifecycle event auto-emission. Audit trigger reads polaris.{actor_agency_id, reason_code} GUCs. See docs/design/concurrency.md.
+-- Append-only enforcement, the audit trigger, and the lifecycle events it emits. The audit trigger reads
+-- the settings polaris.actor_agency_id and polaris.reason_code. See docs/design/concurrency.md.
 -- ============================================================================
 -- POLARIS — IDENTITY TOKEN SYSTEM
 -- 06_triggers.sql : State-machine enforcement triggers

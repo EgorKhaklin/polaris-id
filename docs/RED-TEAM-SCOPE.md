@@ -4,7 +4,7 @@
 Polaris stack, and the operator who signs the statement of work.
 **Job:** define the engagement type, the adversaries to embody, the surfaces
 in and out of scope as they exist in the current tree, the deliverables the
-maintainers accept, and the disclosure timeline that applies to every finding.
+maintainer accepts, and the disclosure timeline that applies to every finding.
 
 **Status:** scope document. No engagement has been commissioned yet. The
 operator takes this document to a firm, negotiates terms, and runs the
@@ -303,7 +303,7 @@ break.
 
 - **Physical security** of the deployment host: rack access, physical
   tamper of an HSM. This belongs to the operator's facility, not to Polaris.
-- **Social engineering** of operators or maintainers.
+- **Social engineering** of operators or the maintainer.
 - **Volumetric denial of service.** Overwhelming the stack with traffic is
   out of scope. The system is designed for nation-scale steady state, not
   for a 100x burst; the edge rate limit and any upstream scrubbing are
@@ -362,7 +362,7 @@ this scope. The threat model already exists; the engagement tests it.
 
 ## Disclosure timeline
 
-Findings flow to the maintainers first, by the channel in
+Findings flow to the maintainer first, by the channel in
 [SECURITY.md](../SECURITY.md). The fix timeline follows the same policy:
 Critical within 14 days, High within 30, Medium within 90, Low within 180.
 Public disclosure defaults to 90 days from the initial report, extended for
@@ -373,8 +373,8 @@ consent, in [CHANGELOG.md](../CHANGELOG.md) at the patch ship.
 
 ## Maintainer commitments
 
-When an engagement against this scope returns findings, the maintainers
-commit to:
+When an engagement against this scope returns findings, the maintainer
+commits to:
 
 1. Record the decision and its rationale for every Critical or High finding,
    including any finding accepted without a fix.

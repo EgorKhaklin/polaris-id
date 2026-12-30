@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright 2026 Egor Khaklin and the Polaris contributors
 -- ============================================================================
--- AI-context: schema DDL. The partial unique index uq_one_active_per_person
+-- Before editing: the partial unique index uq_one_active_per_person
 --   is load-bearing for concurrency safety. Read:
 --     ../docs/design/concurrency.md  (partial unique index section)
 --   DROP TABLE CASCADE means data is wiped on reload. After any edit, also

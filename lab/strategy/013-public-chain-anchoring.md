@@ -1,9 +1,9 @@
 # 013: Anchoring the transparency logs on a public chain
 
-**Opened 2026-10-04.** STRATEGIC-BUILD under the [operating contract](../../docs/OPERATING-CONTRACT.md),
-on the owner's direction of 2026-10-04: an interest in blockchain integration, choosing "anchor the
-audit log on-chain" over trusting chain-based issuers by DID and a bridge to another identity
-network's zero-knowledge stack. State: OPEN. The falsifiers in section 6 were written before the build.
+**Opened 2026-10-04.** STRATEGIC-BUILD under the [operating contract](../../docs/OPERATING-CONTRACT.md).
+It commits one hash over the three transparency logs' signed tree heads to a public chain. The two
+alternatives were trusting chain-based issuers by DID and a bridge to another identity network's
+zero-knowledge stack. State: OPEN. The falsifiers in section 6 were written before the build.
 Step 1 passed on 2026-10-04 ([013/STEP1.md](013/STEP1.md)): Bitcoin block 969876. Step 2, the
 product record, built the same day ([013/STEP2.md](013/STEP2.md)); falsifiers 1, 2 and 4 held.
 
@@ -67,7 +67,7 @@ which stays offline against published keys. No chain enters a credential's trust
 
 ## 3. Who needs it?
 
-The owner's direction, and the class it serves: an auditor, regulator or relying party who must
+The class it serves: an auditor, regulator or relying party who must
 check an operator's audit history without trusting the operator or the witnesses the operator chose.
 
 ## 4. What already solves it?
