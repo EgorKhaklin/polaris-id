@@ -93,7 +93,9 @@ class Screens(private val activity: Activity) {
         for (credential in (screen.view["credentials"] as JsonArray).map { it as JsonObject }) card {
             line(Words.type(credential.text("type").orEmpty()), size = 18f, bold = true)
             heading(text(R.string.ask_asked))
-            Words.asked(credential).forEach(::claim)
+            val asked = Words.asked(credential)
+            if (asked.isEmpty()) line(text(R.string.ask_nothing))
+            asked.forEach(::claim)
             val beside = Words.beside(credential)
             if (beside.isNotEmpty()) {
                 heading(text(R.string.ask_beside))

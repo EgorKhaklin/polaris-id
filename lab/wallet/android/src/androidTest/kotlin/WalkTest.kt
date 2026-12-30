@@ -166,6 +166,33 @@ class WalkTest : Walk() {
         assertNotNull(device.findObject(By.textStartsWith("Technical entries")), "the last line")
     }
 
+    /** A verifier can ask whether there is such an ID, and for nothing in it. */
+    @Test
+    fun aRequestForNoDetailsSaysSo() {
+        val exchange = Exchange(Templates.eudi(W.W1)).apply { remove("dcql_query/credentials/0/claims") }
+        hold(exchange)
+        open(exchange)
+        shows("title", R.string.ask_title, "Test Verifier Organization")
+        val all = device.wait(Until.findObject(own("screen")), WAIT).texts()
+        picture("no-details")
+        assertEquals(app.getString(R.string.ask_nothing), all[all.indexOf(app.getString(R.string.ask_asked)) + 1])
+        for (value in listOf("Erika", "Mustermann")) assertFalse(value in all, value)
+    }
+
+    @Test
+    fun aVehicleCategoryHasAWord() {
+        val exchange = Exchange(Templates.eudi(W.W2)).apply {
+            set("dcql_query/credentials/0/claims", arr(obj("path" to arr(MDL_NAMESPACE, "driving_privileges"))))
+        }
+        hold(exchange)
+        open(exchange)
+        shows("title", R.string.ask_title, "Test Verifier Organization")
+        val all = device.wait(Until.findObject(own("screen")), WAIT).texts()
+        picture("vehicle-category")
+        assertEquals("Vehicle category: B", all[all.indexOf("Vehicles you may drive") + 1])
+        assertFalse(app.getString(R.string.ask_nothing) in all, "something was asked for")
+    }
+
     @Test
     fun aLinkIsRefusedWithoutAnAnchor() {
         app.wallet = PhoneWallet(app.registry)
