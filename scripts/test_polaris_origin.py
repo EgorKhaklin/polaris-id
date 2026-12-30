@@ -774,7 +774,8 @@ class TheFileIsItsMakersAlone(Project):
 
     def test_the_guide_says_who_can_read_it(self):
         guide = (ROOT / "docs" / "operator" / "LINUX-SERVER.md").read_text()
-        self.assertIn("Only the account that made the file can read it, `root` after `sudo`", " ".join(guide.split()))
+        self.assertIn("Only the account that made the file can read it, `root` after `sudo`. When you have looked through "
+                      "it and want to pass it on: `sudo chmod 644 /var/tmp/polaris-origin.tar`.", " ".join(guide.split()))
 
 
 class TheSameNumbersEverywhere(Project):

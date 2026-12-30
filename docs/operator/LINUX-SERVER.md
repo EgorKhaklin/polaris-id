@@ -226,10 +226,12 @@ Whose files they are, git does not know. `make` prints the addresses this folder
 to, and names each file that came with a commit on none of their branches. Where one of these addresses
 is your own, or was before, that tells nothing apart: an installation the installer cloned from your own
 checkout has fetched every commit of yours, so your files are in the file and are not named. Look through
-the list in the file, `polaris/ORIGIN.txt`, before you pass the file on. Only the account that made the
-file can read it, `root` after `sudo`, so copying it takes `sudo` too. Or take a list that somebody else
-made of the same version from a source that never was a file or a checkout of yours: `make FILE --list LIST`
-names what is beyond that list and leaves it out. An installation without git uses the list that came with
+the list in the file before you pass the file on:
+`sudo tar -xOf /var/tmp/polaris-origin.tar polaris/ORIGIN.txt` prints it. Only the account that made the
+file can read it, `root` after `sudo`. When you have looked through it and want to pass it on:
+`sudo chmod 644 /var/tmp/polaris-origin.tar`. Or take a list that somebody else made of the same version
+from a source that never was a file or a checkout of yours: `make FILE --list LIST` names what is beyond
+that list and leaves it out. An installation without git uses the list that came with
 its folder, `ORIGIN.txt`, or the one you name.
 
 **What `check` shows, and what it does not decide.** It compares a copy with a list: the one the copy
