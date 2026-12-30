@@ -758,6 +758,25 @@ class NothingButTheSource(Project):
         self.assertIn("refused: docs/passwd: ", r.stderr)
 
 
+class TheFileIsItsMakersAlone(Project):
+    """The guide says to look through the file before it is passed on, so until then nobody else reads it."""
+
+    def test_nobody_else_can_read_or_write_the_file(self):
+        """Under a mask that takes nothing away, and under the usual one."""
+        for mask in (0o000, 0o022):
+            with self.subTest(oct(mask)):
+                before = os.umask(mask)
+                try:
+                    self.make(self.tmp / ("origin-%o.tar" % mask))
+                finally:
+                    os.umask(before)
+                self.assertEqual(oct((self.tmp / ("origin-%o.tar" % mask)).stat().st_mode & 0o7777), "0o600")
+
+    def test_the_guide_says_who_can_read_it(self):
+        guide = (ROOT / "docs" / "operator" / "LINUX-SERVER.md").read_text()
+        self.assertIn("Only the account that made the file can read it, `root` after `sudo`", " ".join(guide.split()))
+
+
 class TheSameNumbersEverywhere(Project):
     """Test 2: elsewhere, with the original gone, check says unchanged and prints the same numbers."""
 

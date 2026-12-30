@@ -758,7 +758,8 @@ def make(args, out):
         listing = written(held.commit, rows)
         files = [(LIST, PLAIN, lambda: listing)] + [(name, rows[name][0], things[name].read) for name in sorted(rows)]
         try:
-            f = os.fdopen(os.open(args.file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), "wb")
+            # Its maker's alone: somebody has to look through it before it is passed on.
+            f = os.fdopen(os.open(args.file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
         except FileExistsError:
             raise Refused("%s: is there already, and nothing is written over" % shown(args.file))
         try:
