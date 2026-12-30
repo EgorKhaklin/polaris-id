@@ -1,7 +1,7 @@
 # Governance
 
-How decisions about Polaris are made, who does what, and how the project continues if its
-maintainer cannot.
+How decisions about Polaris are made, who does what, and what keeps running without the
+maintainer.
 
 ## Model
 
@@ -49,10 +49,14 @@ maintainer.
 
 ## Continuity
 
-The maintainer keeps what is needed to continue the project (the GitHub repository, the PyPI and
-npm package ownership, and the project site) with a designated trusted person, together with
-written permission to continue the project. If the maintainer is unable to continue, that person
-can create and close issues, accept changes and publish releases within a week.
+Polaris is built to run without its maintainer. Each authority runs its own installation, with its
+own database and its own keys, and the running software calls no server of this project. An ID's
+signature can be checked offline, against the authority's published keys, with software the checker
+already has.
 
-A handover rests on the documentation, the gate that reproduces CI locally, and the checks that fail
-when a guarantee stops holding.
+The source and its history, the documentation, the local gate that runs CI's test suites and the
+checks that fail when a guarantee stops holding are public, so a release can be built and tested
+from a copy of the repository.
+
+The project's own accounts (the repository, the package registries and the site) are the
+maintainer's alone.
