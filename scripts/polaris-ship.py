@@ -545,6 +545,7 @@ UNSHARDED_SUITES = {
     "lab/interop/eudi-dev/capture": ["test_capture"],
     "lab/interop/eudi-dev": ["test_walk"],
     "lab/interop/negative-vectors": ["test_vectors"],
+    "lab/interop/same-answer-vectors": ["test_vectors"],
     # Needs node and npm; packs and installs offline into a temporary project.
     "packages/polaris-negative-vectors": ["test_package"],
     "lab/interop/swiyu": ["test_swiyu"],
@@ -595,6 +596,7 @@ UNSHARDED_RUNNERS = {
     "lab/interop/eudi-dev/capture": ("unittest", None),
     "lab/interop/eudi-dev":     ("unittest", None),
     "lab/interop/negative-vectors": ("unittest", None),
+    "lab/interop/same-answer-vectors": ("unittest", None),
     "packages/polaris-negative-vectors": ("unittest", None),
     "lab/interop/swiyu":        ("unittest", None),
     "lab/interop/status-list/revoked": ("unittest", None),

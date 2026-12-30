@@ -15,7 +15,7 @@
 #   otherwise the EnvironmentFile of polaris.service, when that unit runs THIS checkout;
 #   otherwise none (a development or CI checkout, or a host without systemd).
 # It is read the way systemd reads it: one KEY=VALUE per line, lines starting with '#' or ';'
-# ignored, leading and trailing blanks trimmed, one pair of surrounding quotes removed, nothing
+# ignored, the blanks around the name and the value trimmed, one pair of surrounding quotes removed, nothing
 # expanded and nothing executed. A variable the caller has already set wins over the file.
 #
 # polaris_secrets_dir prints the directory compose reads the secrets from. With a sealed backend
@@ -51,7 +51,7 @@ polaris_load_env() {
         return 0
     fi
     while IFS= read -r line || [[ -n "${line}" ]]; do
-        [[ "${line}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+        [[ "${line}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]] || continue
         key="${BASH_REMATCH[1]}"
         val="${BASH_REMATCH[2]}"
         val="${val#"${val%%[![:space:]]*}"}"

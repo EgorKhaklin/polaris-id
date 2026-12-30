@@ -473,12 +473,12 @@ class SecretsStayWithTheirInstallation(unittest.TestCase):
 
     # --- without root --------------------------------------------------------------------------------------
 
-    def closed(self, server, path, source=None):
+    def closed(self, server, path, source=None, *args):
         """What it says while PATH is closed to the one who starts it, as root's 0700 folder is."""
         mode = stat.S_IMODE(path.stat().st_mode)
         path.chmod(0)
         try:
-            said = self.stopped(server, source)
+            said = self.stopped(server, source, *args)
         finally:
             path.chmod(mode)
         self.assertIn("sudo", said)
@@ -503,6 +503,16 @@ class SecretsStayWithTheirInstallation(unittest.TestCase):
             with self.subTest(path.name):
                 self.assertIn(str(path), self.closed(server, path, self.clean))
 
+    @unittest.skipIf(os.geteuid() == 0, "root may look into every folder")
+    def test_a_source_it_may_not_look_at_is_not_called_absent(self):
+        """The folder --source names lies in one that is closed: then it is not known what the folder holds."""
+        source = self.tmp / "above" / "copy"
+        shutil.copytree(self.another(), source, symlinks=True)
+        server = self.server("server")
+        for path in (source, source.parent):
+            with self.subTest(path.name):
+                self.assertIn(str(path), self.closed(server, path, self.clean, "--source", str(source)))
+
     # --- the domain ----------------------------------------------------------------------------------------
 
     def test_settings_with_another_domain_stop_it_and_both_are_named(self):
@@ -511,7 +521,8 @@ class SecretsStayWithTheirInstallation(unittest.TestCase):
                           ("POLARIS_DOMAIN=old.example.org\n", "old.example.org"),
                           ('POLARIS_DOMAIN="old.example.org" \n', "old.example.org"),
                           ("  POLARIS_DOMAIN= 'old.example.org'\n", "old.example.org"),
-                          ("POLARIS_DOMAIN=%s\nPOLARIS_DOMAIN=old.example.org\n" % DOMAIN, "old.example.org")):
+                          ("POLARIS_DOMAIN=%s\nPOLARIS_DOMAIN=old.example.org\n" % DOMAIN, "old.example.org"),
+                          ("POLARIS_DOMAIN=%s\nPOLARIS_DOMAIN \t= old.example.org\n" % DOMAIN, "old.example.org")):
             with self.subTest(text[-60:]):
                 path = self.settings(server, text)
                 said = self.stopped(server)
@@ -542,13 +553,16 @@ class SecretsStayWithTheirInstallation(unittest.TestCase):
         self.assertEqual(self.installed(server, domain="localhost"), FOUND)
 
     def test_the_domain_is_read_as_systemd_reads_it(self):
-        """A comment does not count, the last line does, and quotes and blanks around it are not part of it."""
+        """A comment does not count, the last line does, and quotes and blanks around it are not part of it. A blank
+        before the = is not part of the name."""
         server = self.server("server", self.clean)
         path = self.settings(server, 'POLARIS_DOMAIN=old.example.org\nPOLARIS_DOMAIN="%s" \n#POLARIS_DOMAIN=older.example.org\n'
                              % DOMAIN)
         before = path.read_bytes()
         self.installed(server)
         self.assertEqual(path.read_bytes(), before)
+        self.settings(server, "POLARIS_DOMAIN = %s\n" % DOMAIN)
+        self.installed(server)
 
     def test_without_a_domain_it_asks_for_one_as_before(self):
         server = self.server("server", self.clean)

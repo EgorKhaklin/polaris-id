@@ -233,12 +233,12 @@ must_see() {  # PATH
 }
 
 # ENV_FILE is not overwritten, so the stack runs with the domain in it, whatever this run was given. It is read
-# as systemd reads it: the last line counts, without the blanks and quotes around the value.
+# as systemd reads it: the last line counts, without the blanks around the name and the value and the quotes.
 EXAMPLE_DOMAIN=polaris.example.org
 check_domain() {
     local has
     [ -r "$ENV_FILE" ] || stop "this user may not read $ENV_FILE. Run this again with sudo."
-    has=$(sed -n 's/^[[:space:]]*POLARIS_DOMAIN=//p' "$ENV_FILE" | tail -n 1 | sed -e 's/^[[:space:]]*//' \
+    has=$(sed -n 's/^[[:space:]]*POLARIS_DOMAIN[[:space:]]*=//p' "$ENV_FILE" | tail -n 1 | sed -e 's/^[[:space:]]*//' \
         -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")
     if [ "$has" = "$EXAMPLE_DOMAIN" ]; then
         has="has POLARIS_DOMAIN=$has, the example's,"
@@ -262,6 +262,7 @@ refuse_copied_secrets() {
     must_see "$INSTALL_DIR/polaris_web"
     if [ ! -d "$INSTALL_DIR/polaris_web" ]; then
         folder=$(app_source)
+        case "$folder" in *://*) ;; *) must_see "$folder" ;; esac
         if [ ! -d "$folder" ] || [ -d "$folder/.git" ]; then return 0; fi
     fi
     must_see "$folder/polaris_web/secrets"

@@ -47,6 +47,7 @@ def python_adapter(path):
     if spec is None or spec.loader is None:
         raise OSError("%s is not a Python file" % path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # a dataclass in it looks its own module up there
     sys.path.insert(0, os.path.dirname(os.path.abspath(path)))  # an adapter may import what stands beside it
     spec.loader.exec_module(module)
     return module.adapter

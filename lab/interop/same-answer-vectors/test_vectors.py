@@ -405,6 +405,17 @@ class TheRunner(unittest.TestCase):
             self.assertTrue(out.endswith("20 cases: 20 judged in full, 0 only on answer, 0 not judged; 17 twins judged\n"
                                          "done\n"), out)
 
+    def test_an_adapter_may_hold_a_dataclass_whose_annotations_are_text(self):
+        """`dataclasses` looks the adapter's module up by its name."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "held.py")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("from __future__ import annotations\nimport sys\nfrom dataclasses import dataclass\n\n"
+                         "sys.path.insert(0, %r)\nimport example_adapter\n\n\n@dataclass\nclass Held:\n    case: dict\n\n\n"
+                         "def adapter(case):\n    return example_adapter.adapter(Held(case).case)\n" % HERE)
+            code, out, err = self.main("--adapter", path)
+            self.assertEqual((code, err), (0, ""))
+
     def test_the_controls_run_first_in_each_layer(self):
         self.assertEqual([r["row"] for r in run(example.adapter, ["dcql"])["results"]][:1], ["dcql-two-claims"])
         doc = dict(DOC, cases=DOC["cases"][::-1])

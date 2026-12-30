@@ -53,6 +53,7 @@ ENV_FILE = "\n".join([
     "POLARIS_INLINE=v # systemd keeps this",
     "POLARIS_NEVER_RUN=$(touch {canary})",
     "  POLARIS_INDENTED=ok",
+    "POLARIS_SPACED \t= a blank before the sign",
     "not a variable line",
     "POLARIS_SECRETS_DIR=",
     "POLARIS_LAST=no-newline",
@@ -148,7 +149,7 @@ class LoaderTests(_Base):
     def test_the_named_file_is_parsed_the_way_systemd_reads_it(self):
         got, r = self._load("POLARIS_DOMAIN", "POLARIS_COMPOSE_EXTRA", "WEB_CONCURRENCY", "POLARIS_QUOTED",
                             "POLARIS_TRAILING", "POLARIS_LEADING", "POLARIS_INLINE", "POLARIS_INDENTED",
-                            "POLARIS_SECRETS_DIR", "POLARIS_LAST", POLARIS_ENV_FILE=str(self.env_file))
+                            "POLARIS_SPACED", "POLARIS_SECRETS_DIR", "POLARIS_LAST", POLARIS_ENV_FILE=str(self.env_file))
         self.assertEqual(got["POLARIS_DOMAIN"], "[polaris.example.org]")
         self.assertEqual(got["POLARIS_COMPOSE_EXTRA"], "[-f docker-compose.citest.yml]")
         self.assertEqual(got["WEB_CONCURRENCY"], "[6]")
@@ -157,6 +158,7 @@ class LoaderTests(_Base):
         self.assertEqual(got["POLARIS_LEADING"], "[y]")
         self.assertEqual(got["POLARIS_INLINE"], "[v # systemd keeps this]")
         self.assertEqual(got["POLARIS_INDENTED"], "[ok]")
+        self.assertEqual(got["POLARIS_SPACED"], "[a blank before the sign]")
         self.assertEqual(got["POLARIS_SECRETS_DIR"], "[]", "an empty value is set, and empty")
         self.assertEqual(got["POLARIS_LAST"], "[no-newline]", "a last line without a newline is read")
         self.assertIn("polaris-env: read %s" % self.env_file, r.stderr)
