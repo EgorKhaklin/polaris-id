@@ -63,12 +63,16 @@ finish() {
   if [ -n "$HAND" ] && [ -n "$INSTALLED" ]; then
     for app in "$APP.test" "$APP"; do "$ADB" -s "$SERIAL" uninstall "$app" >/dev/null 2>&1 || true; done
   fi
-  # A phone that no longer answers must not keep the clean-up waiting: half a minute, then on.
+  # A phone that no longer answers must not keep the clean-up waiting: half a minute, then on. The records are collected in
+  # a process group of their own (set -m), so that the end reaches the command that waits for the phone too.
   if [ "$code" != 0 ] && [ -n "$PHONE" ]; then
-    { keep || true; } > /dev/null 2>&1 &
+    set -m
+    { keep || true; } < /dev/null > /dev/null 2>&1 &
     keeping=$!
+    set +m
     for _ in $(seq 1 30); do kill -0 "$keeping" 2>/dev/null || break; sleep 1; done
-    kill "$keeping" 2>/dev/null || true
+    kill -- "-$keeping" 2>/dev/null || true
+    wait "$keeping" 2>/dev/null || true
   fi
   if [ -n "$PHONE" ] && kill -0 "$PHONE" 2>/dev/null; then
     "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
@@ -85,8 +89,7 @@ stop() { echo "RESULT: FAIL, $1" >&2; exit 1; }
 # showed at the end. PHONE is the emulator of this run: the log and the screen of a phone in someone's hand stay theirs.
 keep() {
   local left
-  left="$PICTURES/stopped-$(date -u +%Y%m%dT%H%M%SZ)"
-  mkdir -p "$left"
+  left=$(mktemp -d "$PICTURES/stopped-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
   cp "$WORK/start.log" "$left/start.log"
   cp "$WORK/phone.log" "$left/emulator.log"
   kill -0 "$PHONE" || return 0
@@ -184,6 +187,9 @@ stays 25 is_open type_pin && stays 60 is_locked press_sleep && stays 25 is_open 
 # Navigation by gestures: on this image the three buttons are white on a white band.
 "$ADB" -s "$SERIAL" shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
 for a in window_animation_scale transition_animation_scale animator_duration_scale; do "$ADB" -s "$SERIAL" shell settings put global $a 0; done
+# This debug image times its own animations, and that code can end the system's interface with a null pointer (FrameTracker):
+# it starts again and locks the phone over whatever test runs. A release image has it off by default, and this phone has it off too.
+"$ADB" -s "$SERIAL" shell device_config put interaction_jank_monitor enabled false || stop "the phone did not take the setting"
 # The home screen may come up late too, over whatever is there by then, and it may go away again for a moment.
 is_home() { saw=$(front); case $saw in *com.android.launcher3*) ;; *) return 1 ;; esac; }
 press_home() { "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_HOME; }
