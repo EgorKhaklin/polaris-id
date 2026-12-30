@@ -14,7 +14,7 @@ when something externally observable changes.
 | Artifact | Registry | Name | On the registry | Before it |
 |---|---|---|---|---|
 | `packages/polaris-verify/` | PyPI | `polaris-verify` | 1.0.0rc11, 2026-12-26 | 1.0.0rc10, 2026-10-28 |
-| `packages/polaris-oid4vp/` | PyPI | `polaris-oid4vp` | 1.5.0, 2026-12-17 | 1.4.0, 2026-11-26 |
+| `packages/polaris-oid4vp/` | PyPI | `polaris-oid4vp` | 1.5.2, 2026-12-30 | 1.5.1, 2026-12-30 |
 | `sdk/python/` | PyPI | `polaris-sdk-python` | 1.0.0rc11, 2026-12-26 | 1.0.0rc10, 2026-10-28 |
 | `polaris_cli/` | PyPI | `polaris-id-cli` | 1.0.0rc3, 2026-12-26 | 1.0.0rc2, 2026-12-26 |
 | `sdk/typescript/` | npm | `polaris-sdk-ts` | 1.0.0-rc.11, 2026-10-28 | 1.0.0-rc.10, 2026-10-28 |
@@ -394,6 +394,8 @@ worse state to be in than three runs.
 | 51873300051 | 2026-12-26 | `polaris-id-cli` 1.0.0rc2 | approved at the environment gate, published by trusted publishing from main (06f2fa8e); read back from the live registry: PyPI serves exactly the two files the build job attached to the run (wheel sha256 7a4be79c57a6489d29bafe1dbac5c833d4425c33db98630bc91202064f9f9ca6, sdist sha256 e96116fea97b0e78c4057ea8f382788dc7a6f6f2bdad8a17709d3c37399a9999); installed into a clean environment outside the tree, `--version` checked |
 | 51940210711 | 2026-12-26 | dry run | built every artifact on the release's merge commit (ece7f9d0) and proved each installs; nothing published |
 | 51940449739 | 2026-12-26 | `polaris-id-cli` 1.0.0rc3 | approved at the environment gate, published by trusted publishing from main (ece7f9d0); read back from the live registry: PyPI serves exactly the two files the build job attached to the run (wheel sha256 1def5e45d9a5bdbaf87eccdb215cee85bc8ebe87239804995d026411ed0ac780, sdist sha256 42f49795424bef4e639d29254915f9cd55bf142c256910f0add9164799549442); installed into a clean environment outside the tree, `--version` checked |
+| 52647311520 | 2026-12-30 | `polaris-oid4vp` 1.5.1 | dispatched from main (497955d6, pull request 827 with 113 checks green); approved at the environment gate, published by trusted publishing; read back from the live registry: PyPI serves exactly the two files the build job attached to the run (wheel sha256 20bb539082cd5e833c483914fc7b3f5d534bc53e706357ee1195d8ef56a3f4e4, sdist sha256 ca5e5832b77201b441e6079f013031c3a3213eaa48b4111381eb66602673025d), a bare `pip install polaris-oid4vp` in a new virtual environment installs 1.5.1 under Python 3.12.16, and the first commands of the package's page, run as printed in an empty home, start the verifier |
+| 52667472506 | 2026-12-30 | `polaris-oid4vp` 1.5.2 | dispatched from main (d298db81, pull request 829 with 64 checks green); approved at the environment gate, published by trusted publishing; read back from the live registry: PyPI serves exactly the two files the build job attached to the run (wheel sha256 26c39ebcc7780f7c8736c3cc104c2bccbab08d51c4956a1db67b4c4778cdd390, sdist sha256 b7aebef8f699566e6fa79e92263e55519c6a04f817305c5bc325a4a401d69413), a bare `pip install polaris-oid4vp` in a new virtual environment installs 1.5.2 under Python 3.12.16, and docs/STRANGER-PATH.md was walked with it |
 
 The first dry run was once cited as cover for all four artifacts, and it had not built one of
 them. A dry run that did not build the thing being published is a rehearsal of a different
