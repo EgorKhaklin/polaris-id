@@ -121,6 +121,25 @@ class BrowserTest : Walk() {
         assertEquals(refused, declined)
     }
 
+    /**
+     * The phone lists the wallet to the page only while the person allows it: not before, and not after they took it back. In
+     * between it does, or the test could not see the difference. This asks the phone's service itself what it still holds.
+     * Each time the page has to hear a no at the end, or a page that never asked would pass for one that was shown nothing.
+     */
+    @Test
+    fun thePhoneListsTheWalletOnlyWhileItMay() {
+        for (allowed in listOf(false, true, false)) {
+            open(Call(W.W1, Kind.UNSIGNED, ORIGIN), allowed = allowed, person = "Touch nothing until this test is over.")
+            val listed = device.wait(Until.hasObject(By.textContains(app.getString(R.string.app_name))), 30_000) == true
+            say("Allowed: $allowed. The phone lists the wallet: $listed.")
+            assertEquals(allowed, listed, "the phone lists the wallet")
+            if (heard.peek() == null) device.pressBack()
+            val end = back()
+            assertTrue("error" in end, "the page hears a no: $end")
+        }
+        assertEquals(0, asked.size, "nobody picked it")
+    }
+
     /** What a page learns if no ID fits. This writes down what it saw. All it asks for is that no answer came. */
     @Test
     fun whatAPageHearsIfNothingFits() {
@@ -178,22 +197,29 @@ class BrowserTest : Walk() {
         assertNotNull(app.wallet.picked(handed.picked), "STOP: the service names another entry than it was given")
     }
 
-    /** Holds the test IDs, of which the phone's service is told, and has the page in Chrome ask. */
-    private fun open(call: Call, finger: Boolean = false) {
+    /**
+     * Holds the test IDs, of which the phone's service is told if that is [allowed], and has the page in Chrome ask. The one who
+     * holds the phone is told to do what [person] says.
+     */
+    private fun open(
+        call: Call,
+        finger: Boolean = false,
+        allowed: Boolean = true,
+        person: String = "Press \"$BUTTON\", choose the Polaris Lab Wallet and go on.",
+    ) {
         call.exchange.policy = Policy(localhostOrigin = true)
-        if (finger) {
-            app.wallet = PhoneWallet(app.registry, call.exchange.setup, call.exchange)
-            letAFingerIn()
-            fill(app.wallet)
-        } else {
-            hold(call.exchange)
-        }
-        assertEquals(2, app.registry.ids.size, "this phone has the credential service")
+        app.wallet = PhoneWallet(app.registry, call.exchange.setup, call.exchange)
+        if (finger) letAFingerIn()
+        fill(app.wallet)
+        home()
+        if (app.wallet.pages != allowed) press("pages")
+        switched("pages", allowed)
+        assertEquals(if (allowed) 2 else 0, app.registry.ids.size, "this phone has the credential service")
         page = page(call.request())
         run.targetContext.startActivity(
             Intent(Intent.ACTION_VIEW, Uri.parse("$ORIGIN/")).setPackage(Callers().browser.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
-        say("Chrome opens a page of this test. Press \"$BUTTON\", choose the Polaris Lab Wallet and go on.")
+        say("Chrome opens a page of this test. $person")
         device.wait(Until.findObject(By.pkg(Callers().browser.name).text(BUTTON)), WAIT)?.click()
     }
 

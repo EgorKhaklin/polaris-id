@@ -33,10 +33,14 @@ class PhoneWallet(
     /** Whether the person lets a finger or a face open the IDs too. Like the IDs it is held in memory, and a new start is without it. */
     var finger by keys::finger
 
+    /** Whether web pages may ask for the IDs through the phone. Until the person says so, the phone's service is told nothing of them. */
+    val pages get() = registry.open
+    suspend fun pages(on: Boolean) = if (on) registry.allow(held()) else registry.clear()
+
     fun held() = store.read()
     suspend fun begin(format: String, type: String) = store.begin(format, type)
 
-    /** The one way an ID gets in. The phone's service is told of every change. */
+    /** The one way an ID gets in. The phone's service is told of every change, if the person allows that. */
     suspend fun finish(ref: String, credential: String) {
         store.finish(ref, credential)
         registry.offer(held())
@@ -67,8 +71,8 @@ class WalletApp : Application() {
 
 /** What the person sees. */
 sealed interface Screen {
-    /** The IDs on this phone, by type, and whether a finger or a face opens them too. */
-    class Home(val types: List<String>, val finger: Boolean) : Screen
+    /** The IDs on this phone, by type, whether a finger or a face opens them too, and whether web pages may ask for them. */
+    class Home(val types: List<String>, val finger: Boolean, val pages: Boolean) : Screen
     data object Working : Screen
     class Ask(val view: JsonObject, val digest: String) : Screen
 

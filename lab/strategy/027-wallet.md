@@ -239,3 +239,13 @@ Rules of the lab wallet on a phone, each with the test that holds it, in
 5. **The issuer does not learn the choice.** `whoIssuesAnIdLearnsNothingOfTheChoice`
 
 Falsifiers (a) to (d) are unchanged.
+
+## Amendment, 2026-12-30 (second): what the phone is told
+
+One more rule of the lab wallet on a phone, held by [RegistryTest](../wallet/android/src/androidTest/kotlin/RegistryTest.kt):
+
+6. **The phone's credential service hears of an ID only while the holder allows it.** The default is no. A yes taken back
+   takes every entry back. `theServiceIsToldOnlyWhatThePersonAllows`, `theSwitchIsThePersons`,
+   `turnedOffItEndsEvenIfTheScreenIsGone`
+
+Falsifiers (a) to (d) are unchanged.

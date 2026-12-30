@@ -39,6 +39,9 @@ import kotlin.test.assertTrue
 /** A service that keeps for the test what it was given, last first. [takes] is whether it does what it is asked. */
 class Told(var takes: Boolean = true) : Service {
     val given = ArrayDeque<List<DigitalCredentialEntry>>()
+
+    /** What it holds now. */
+    val holds get() = given.firstOrNull().orEmpty()
     override suspend fun register(entries: List<DigitalCredentialEntry>) = takes.also { if (it) given.addFirst(entries) }
     override suspend fun clear() = takes.also { if (it) given.addFirst(emptyList()) }
 }
@@ -111,6 +114,17 @@ abstract class Walk {
             wallet.finish(license, issueMdoc(MDL_TYPE, licenseKey, MDL_ELEMENTS))
         }
     }
+
+    /** The list of IDs as it is now. The one that was on the screen before is gone first, or the test would read that. */
+    protected fun home() {
+        device.pressHome()
+        assertTrue(device.wait(Until.gone(own("title")), WAIT), "the app is out of sight")
+        run.targetContext.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        started()
+    }
+
+    protected fun switched(name: String, on: Boolean) =
+        assertNotNull(device.wait(Until.findObject(own(name).checked(on)), WAIT), "the switch $name is ${if (on) "on" else "off"}")
 
     /** The consent screen, which must show who asks and each claim with its value. */
     protected fun asks(who: String, name: String? = null) {
