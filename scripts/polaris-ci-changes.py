@@ -260,6 +260,7 @@ ALLOWLIST = (
     "lab/interop/requirements.in",
     "lab/interop/requirements.txt",
     "lab/interop/response-uri-statuses/",
+    "lab/interop/same-answer-vectors/",
     "lab/interop/sd-jwt-ref/",
     "lab/interop/spruceid/",
     "lab/interop/status-list/",

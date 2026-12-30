@@ -11,6 +11,7 @@ week.
 |---|---|
 | [altid](altid/README.md), [axle](axle/README.md), [cheqd](cheqd/README.md), [credo](credo/README.md), [erica](erica/README.md), [eudi-dev](eudi-dev/README.md), [eudi-ios](eudi-ios/README.md), [eudi-issuer](eudi-issuer/README.md), [eudi-kt](eudi-kt/README.md), [irmago](irmago/README.md), [multipaz](multipaz/README.md), [oid4vcgo](oid4vcgo/README.md), [procivis](procivis/README.md), [protocolsoup](protocolsoup/README.md), [spruceid](spruceid/README.md), [swiyu](swiyu/README.md), [vck](vck/README.md), [waltid](waltid/README.md), [yivi](yivi/README.md) | One outside implementation each: how it was run and what happened |
 | [negative-vectors](negative-vectors/README.md) | Refusal vectors that any verifier can run |
+| [same-answer-vectors](same-answer-vectors/README.md) | 20 OpenID4VP requests with their expected answers, to compare two programs on: DCQL selection and the mdoc SessionTranscript |
 | [mdoc](mdoc/README.md) | mdoc presentations decided offline, with a second witness |
 | [status-list](status-list/README.md), [transaction-data](transaction-data/README.md) | Outside Token Status Lists and published `transaction_data` vectors, decided by the package |
 | [response-uri-statuses](response-uri-statuses/README.md), [browser-cors](browser-cors/README.md) | What the Response URI answers, and a browser reading `serve --cors-origin` |
