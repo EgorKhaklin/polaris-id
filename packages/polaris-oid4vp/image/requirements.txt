@@ -167,9 +167,9 @@ cryptography==50.0.2 \
     --hash=sha256:fa8f5efb344d6908a1ce62f4a24e2e5780f825d6f53f5f50ec5ffacac72936cb \
     --hash=sha256:fdd28f912fccfec1846a94e2e1e8f9b0012f557f0c46fe4f3eb0d7a87afcf90b
     # via polaris-oid4vp
-polaris-oid4vp==1.5.0 \
-    --hash=sha256:7dcc31fee0149b5a682c62012838ee6c70478513c091694bb53d785120001f2a \
-    --hash=sha256:c59e0140e7f41cf85a650a39cb81a61c0a605402e7b7db3ebf9ee80918fb31c2
+polaris-oid4vp==1.5.2 \
+    --hash=sha256:26c39ebcc7780f7c8736c3cc104c2bccbab08d51c4956a1db67b4c4778cdd390 \
+    --hash=sha256:b7aebef8f699566e6fa79e92263e55519c6a04f817305c5bc325a4a401d69413
     # via -r requirements.in
 pycparser==3.12 \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \

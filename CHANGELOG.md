@@ -26,6 +26,10 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - The site has three guides: [check an EU digital wallet in Python](https://polaris-id.org/eu-wallet-python), [check that somebody is over 18 without seeing the name](https://polaris-id.org/over-18-without-name), and [check an ID with a post-quantum signature, offline](https://polaris-id.org/post-quantum-signature).
 - The lab has a wallet of its own, on test IDs: an engine that answers an OpenID4VP 1.0 request from a link or a web page, and an Android app that shows who asks and every claim about the person that would leave, with its value, before it answers ([lab/wallet/android](lab/wallet/android/README.md)).
 
+### Changed
+
+- The verifier's container image installs polaris-oid4vp 1.5.2, by hash; its next tag is v1.5.2.
+
 ## v1.1.1 — 2026-12-26 (security fixes to the sign-in)
 
 This release contains security fixes to the sign-in. Whoever runs 1.1.0 upgrades; whoever runs 1.0.0 upgrades to this release and then follows "Upgrading from 1.0.0" in [docs/operator/OPERATIONS.md](docs/operator/OPERATIONS.md#polaris-version-upgrade). Read the line marked Breaking before you upgrade: a relying party that asks for a login step-up, and a holder who registers a first key, need something they did not need in 1.1.0. After the deploy run `./scripts/polaris-rotate-secret.sh polaris_registrar_password` once: until then no registration code can be made.
