@@ -10,6 +10,9 @@ The public suites test acceptance well and refusal thinly, and a protocol-level 
 refusal: OpenID4VP 1.0 lets a verifier answer a bad presentation with a 2xx and decide later. A vector run
 against the verification function sees the verdict directly.
 
+Requests with their expected answers, to compare two programs on, are in the
+[same-answer vectors](../same-answer-vectors/README.md).
+
 ## The vectors
 
 Two **controls** come first: valid presentations, one with the issuer key in an `x5c` chain, one given as

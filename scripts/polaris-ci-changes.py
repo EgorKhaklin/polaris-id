@@ -69,7 +69,11 @@ CLASSIFIED_EVENTS = ("pull_request",)
 #: its path, by a directory above it, or by a join of path segments that reaches it.
 #: Deliberately absent, because a skippable job reads them: lab/strategy/006/ (the Linux install
 #: job runs issue_and_pack.py), docs/operator/OPERATIONS.md (scripts/test_restore_schema_check.py
-#: runs the commands it gives for after a restore), and everything outside docs/, site/, lab/ and the prose files.
+#: runs the commands it gives for after a restore), docs/operator/LINUX-SERVER.md
+#: (scripts/test_linux_install.py holds the installer to it, and scripts/test_polaris_origin.py runs
+#: its command blocks), MISSION.md (the Linux install job runs polaris-origin.py check, which reads
+#: its table of ten and answers 1 where it cannot), and everything outside docs/, site/, lab/ and the
+#: prose files.
 ALLOWLIST = (
     # The top-level prose files.
     "CHANGELOG.md",
@@ -77,7 +81,6 @@ ALLOWLIST = (
     "CODE_OF_CONDUCT.md",
     "CONTRIBUTING.md",
     "GOVERNANCE.md",
-    "MISSION.md",
     "README.md",
     "ROADMAP.md",
     "SECURITY.md",
@@ -210,7 +213,6 @@ ALLOWLIST = (
     "docs/operator/INSTALL.md",
     "docs/operator/KEY-CEREMONY.md",
     "docs/operator/KUBERNETES.md",
-    "docs/operator/LINUX-SERVER.md",
     "docs/operator/PILOT.md",
     "docs/operator/PRIVACY.md",
     "docs/operator/QUANTUM-EVENT.md",
@@ -259,6 +261,7 @@ ALLOWLIST = (
     "lab/interop/requirements.in",
     "lab/interop/requirements.txt",
     "lab/interop/response-uri-statuses/",
+    "lab/interop/same-answer-vectors/",
     "lab/interop/sd-jwt-ref/",
     "lab/interop/spruceid/",
     "lab/interop/status-list/",
@@ -460,6 +463,7 @@ ALWAYS_RUN_ONLY = {
     "scripts/polaris-tree-gate.py": "the local hooks; run by test_tree_gate under the coverage shards",
     "scripts/test_tree_gate.py": "the coverage shards",
     "scripts/test_polaris_start.py": "the coverage shards",
+    "scripts/test_polaris_origin.py": "the coverage shards",
 }
 
 #: Files no job of this workflow executes: local tools, configuration other services read, and

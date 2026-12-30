@@ -2813,6 +2813,9 @@ jobs:
             echo "::error::the installer under sudo did not receive POLARIS_DOMAIN and POLARIS_COMPOSE_EXTRA"; exit 1
           fi
 
+      - name: the installed source is what its commit holds
+        run: sudo /opt/polaris/scripts/polaris-origin.py check
+
       - name: systemd owns the stack (active, timers scheduled, backup runs, restart survives)
         run: |
           set -e
@@ -4233,6 +4236,10 @@ jobs:
       # certificate defect shown to be the only one.
       - name: The negative vectors (lab/interop/negative-vectors), each verdict reached
         run: python -m unittest lab/interop/negative-vectors/test_vectors.py
+      # lab/interop/same-answer-vectors: 20 OpenID4VP requests with their expected answers:
+      # no drift from the generator, every transcript computed twice, and each of 26 listed mistakes noticed.
+      - name: The same-answer vectors (lab/interop/same-answer-vectors), each listed mistake noticed
+        run: python -m unittest lab/interop/same-answer-vectors/test_vectors.py
       # packages/polaris-negative-vectors: the two vector files as a data-only npm package. Staged byte
       # for byte from the lab, packed, installed into an empty project and read through its exports;
       # a staged copy with one byte changed, a file added or a script added is refused.

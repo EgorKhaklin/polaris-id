@@ -14,13 +14,17 @@
 #             apt/dnf repositories with the signing key's fingerprint verified.
 #             Never `curl | sh`. Skipped when `docker compose` already works.
 #   app       The repository at /opt/polaris (POLARIS_INSTALL_DIR), the prod
-#             images built, secrets generated (scripts/polaris-generate-secrets.sh,
-#             if-missing), /etc/polaris/polaris.env written (if missing), the
-#             systemd units installed and enabled, the stack started, migrations
+#             images built, /etc/polaris/polaris.env written (if missing),
+#             secrets generated (scripts/polaris-generate-secrets.sh, if-missing),
+#             the systemd units installed and enabled, the stack started, migrations
 #             + DB objects synced, the TLS edge asserted to serve a public route,
 #             and /api/health asserted healthy at the app's own address (the edge
 #             refuses it from outside POLARIS_METRICS_ALLOW). --no-start stops
-#             after installing the units.
+#             after installing the units. Before its first step it stops when the
+#             folder already holds a signing key or a session key and the server
+#             has no such polaris.env, as after copying a folder from another
+#             server; and when the domain given here is the example's or not the
+#             one in that file.
 #
 # Options / env:
 #   --domain <fqdn>        or POLARIS_DOMAIN (required for the app stage)
@@ -65,7 +69,7 @@ while [ $# -gt 0 ]; do
         --stage=*) STAGE="${1#*=}"; shift ;;
         --no-start) NO_START=1; shift ;;
         --skip-build) SKIP_BUILD=1; shift ;;
-        -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
         *) echo "install: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -199,6 +203,93 @@ migrate_stack() {
 # ---------------------------------------------------------------------------
 # app
 # ---------------------------------------------------------------------------
+# Where the repository comes from when INSTALL_DIR does not hold it yet.
+app_source() {
+    local src="$SOURCE"
+    if [ -z "$src" ] && [ -f "$SELF_ROOT/polaris_web/docker-compose.prod.yml" ]; then src="$SELF_ROOT"; fi
+    printf '%s\n' "${src:-$GIT_URL}"
+}
+
+stop() { die "stopped, nothing was changed: $*"; }
+
+# What must be so before the first step. ENV_FILE is how a server that has an installation is known: it lies
+# outside the folder, so a copy of the folder does not bring it; and stage_app writes it right before the
+# secrets, so without it there is no key that this script made, also when a run stops there.
+check_before_start() {
+    must_see "$ENV_FILE"
+    if [ -f "$ENV_FILE" ]; then check_domain; else refuse_copied_secrets; fi
+    if [ "$DOMAIN" = "$EXAMPLE_DOMAIN" ]; then
+        stop "this run was given $DOMAIN, the example's domain
+  Give this server's own domain (POLARIS_DOMAIN or --domain), then run this again."
+    fi
+}
+
+# What lies in a folder this user may not look into reads as missing: then nothing is concluded from it.
+must_see() {  # PATH
+    local above
+    above=$(dirname "$1")
+    while [ ! -e "$above" ]; do above=$(dirname "$above"); done
+    [ -x "$above" ] || stop "this user may not look into $above, so it is not known whether $1 is there. Run this again with sudo."
+}
+
+# ENV_FILE is not overwritten, so the stack runs with the domain in it, whatever this run was given. It is read
+# as systemd reads it: the last line counts, without the blanks around the name and the value and the quotes.
+EXAMPLE_DOMAIN=polaris.example.org
+check_domain() {
+    local has
+    [ -r "$ENV_FILE" ] || stop "this user may not read $ENV_FILE. Run this again with sudo."
+    has=$(sed -n 's/^[[:space:]]*POLARIS_DOMAIN[[:space:]]*=//p' "$ENV_FILE" | tail -n 1 | sed -e 's/^[[:space:]]*//' \
+        -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")
+    if [ "$has" = "$EXAMPLE_DOMAIN" ]; then
+        has="has POLARIS_DOMAIN=$has, the example's,"
+    elif [ -z "$DOMAIN" ] || [ "$has" = "$DOMAIN" ]; then
+        return 0
+    elif [ -n "$has" ]; then
+        has="has POLARIS_DOMAIN=$has,"
+    else
+        has="has no POLARIS_DOMAIN,"
+    fi
+    stop "$ENV_FILE $has and this run was given ${DOMAIN:-none}
+  Both must be this server's own domain. Correct the file (sudo -e $ENV_FILE) or the domain you give, then run this again."
+}
+
+# The signing key and the session key are one authority's, and a copied folder brings them along:
+# polaris-generate-secrets.sh keeps each secret it finds. Only these two names count, also sealed, archived or
+# prepared: an operator may put the backup fragment (docs/operator/DR.md) or an old database password
+# (docs/operator/OPERATIONS.md) in place first. A clone brings none: git ignores these folders.
+refuse_copied_secrets() {
+    local folder="$INSTALL_DIR" stores=() name found aside n=1 make way
+    must_see "$INSTALL_DIR/polaris_web"
+    if [ ! -d "$INSTALL_DIR/polaris_web" ]; then
+        folder=$(app_source)
+        case "$folder" in *://*) ;; *) must_see "$folder" ;; esac
+        if [ ! -d "$folder" ] || [ -d "$folder/.git" ]; then return 0; fi
+    fi
+    must_see "$folder/polaris_web/secrets"
+    for name in secrets secrets.sealed secrets.sealed.prev; do
+        if [ -e "$folder/polaris_web/$name" ]; then stores+=("$folder/polaris_web/$name"); fi
+    done
+    if [ "${#stores[@]}" = 0 ]; then return 0; fi
+    found=$(find -L "${stores[@]}" \( -name 'polaris_signing_key*' -o -name 'polaris_secret_key*' \) -type f -size +0c) \
+        || stop "the secrets in $folder/polaris_web could not all be looked at; the line above says where. Run this again with sudo."
+    if [ -z "$found" ]; then return 0; fi
+    found=$(printf '%s\n' "$found" | LC_ALL=C sort)
+
+    way="Start the installer of a clean copy of the source, one without polaris_web/secrets, in place of $folder."
+    if [ "$folder" = "$INSTALL_DIR" ]; then
+        aside="${INSTALL_DIR%/}.copied"
+        while [ -e "$aside" ] || [ -L "$aside" ]; do n=$((n + 1)); aside="${INSTALL_DIR%/}.copied-$n"; done
+        printf -v way 'First move this folder away. Do not delete it:\n      sudo mv %q %q\n    %s' "${INSTALL_DIR%/}" "$aside" \
+            "Then start the installer of a clean copy of the source, one without polaris_web/secrets."
+    fi
+    printf -v make 'sudo install -D -m 0600 %q %q' "$folder/deploy/linux/polaris.env.example" "$ENV_FILE"
+    stop "this server has no $ENV_FILE, and $folder already holds secrets of an installation, among them ${found%%$'\n'*}
+  A new authority makes secrets of its own. $way
+  Only if these secrets are this authority's own: put its polaris.env at $ENV_FILE. If it never had that file, make it:
+      $make
+    Then set POLARIS_DOMAIN and this authority's other settings in it (sudo -e $ENV_FILE), and run this again."
+}
+
 stage_app() {
     log "app"
     [ -n "$DOMAIN" ] || die "POLARIS_DOMAIN (or --domain) is required for the app stage"
@@ -208,9 +299,8 @@ stage_app() {
     if [ -d "$INSTALL_DIR/polaris_web" ]; then
         skip "$INSTALL_DIR already holds Polaris (upgrades: docs/operator/LINUX-SERVER.md, Upgrade)"
     else
-        local src="${SOURCE:-}"
-        if [ -z "$src" ] && [ -f "$SELF_ROOT/polaris_web/docker-compose.prod.yml" ]; then src="$SELF_ROOT"; fi
-        [ -n "$src" ] || src="$GIT_URL"
+        local src
+        src=$(app_source)
         mkdir -p "$(dirname "$INSTALL_DIR")"
         if [ -d "$src" ]; then
             if [ -d "$src/.git" ]; then git clone -q "$src" "$INSTALL_DIR"; else cp -a "$src" "$INSTALL_DIR"; fi
@@ -233,13 +323,8 @@ stage_app() {
         ok "production images built"
     fi
 
-    # 3. Secrets (if-missing; 0700 dir, file modes chosen by the generator). Each step here stops the
-    # install when it fails: inside an && list, as until 2026-10-10, set -e does not.
-    ( cd "$INSTALL_DIR" && bash scripts/polaris-generate-secrets.sh >/dev/null ) \
-        || die "the secrets were not generated (cd $INSTALL_DIR && bash scripts/polaris-generate-secrets.sh)"
-    ok "secrets present under polaris_web/secrets/"
-
-    # 4. The EnvironmentFile.
+    # 3. The EnvironmentFile, before a key is made (check_before_start) and not earlier: it is never overwritten,
+    # so a run that stops at the images leaves the domain to the next one.
     if [ -f "$ENV_FILE" ]; then
         skip "$ENV_FILE exists (not overwriting)"
     else
@@ -249,6 +334,17 @@ stage_app() {
               "$INSTALL_DIR/deploy/linux/polaris.env.example" > "$ENV_FILE" )
         ok "$ENV_FILE written (POLARIS_DOMAIN=$DOMAIN)"
     fi
+
+    # 4. Secrets (if-missing; 0700 dir, file modes chosen by the generator). Each step here stops the
+    # install when it fails: inside an && list, as until 2026-10-10, set -e does not.
+    local key_note="the signing key was made now"
+    if [ -s "$INSTALL_DIR/polaris_web/secrets/polaris_signing_key" ]; then
+        key_note="the signing key was found there, not made now"
+    fi
+    ( cd "$INSTALL_DIR" && bash scripts/polaris-generate-secrets.sh >/dev/null ) \
+        || die "the secrets were not generated (cd $INSTALL_DIR && bash scripts/polaris-generate-secrets.sh)"
+    [ -s "$INSTALL_DIR/polaris_web/secrets/polaris_signing_key" ] || key_note="there is no signing key there yet"
+    ok "secrets present under polaris_web/secrets/; $key_note"
 
     # 5. systemd units, rendered with the real paths.
     install -m 0755 -d "$SYSTEMD_DIR"
@@ -313,13 +409,14 @@ stage_app() {
     printf '    1. the first administrator:\n'
     printf '         cd %s && sudo scripts/polaris-create-operator.sh --username NAME --role admin \\\n' "$INSTALL_DIR"
     printf '           --password-file FILE --reason "the first administrator of this install" --target=docker-stack\n'
-    printf '    2. register the signing key this install minted, for each authority that issues (1 in the\n'
-    printf '       notional data); until then every relying party refuses its credentials:\n'
+    printf '    2. register the signing key this install signs with, for each authority that issues (1 in\n'
+    printf '       the notional data); until then every relying party refuses its credentials:\n'
     printf '         cd %s && sudo scripts/polaris-key-event.sh register 1 --current\n' "$INSTALL_DIR"
     printf '    Relying parties are registered with scripts/polaris-rp-register.sh, and the one-time code a\n'
     printf '    holder registers their key with is made at the counter by scripts/polaris-registration-code.sh.\n\n'
 }
 
+case "$STAGE" in app|all) check_before_start ;; esac
 case "$STAGE" in
     packages) stage_packages ;;
     app)      stage_app ;;

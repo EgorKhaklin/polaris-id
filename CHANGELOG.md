@@ -12,6 +12,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 ### Security
 
 - The lab's cheqd walk installs tar 8.2.2, the oldest release with no published advisory on 2026-12-30.
+- The lab's Credo and cheqd walks install ws 8.23.2, and the cheqd walk ws 7.5.15 beside it: the fixed releases for GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr.
 
 ### Fixed
 
@@ -21,14 +22,18 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 - polaris-oid4vp says, of a status list it obtained and refused for the certificate sent with it, that the list was obtained and refused, and says so when the organization is why, on the line of a presentation refused under `--require-status` too; the state is still `no_authority`. Before, `serve` and `verdict` said that nothing was fetched.
 - polaris-oid4vp says that nothing was fetched when a credential's status claim gives an empty address for its list. Before, `serve` and `verdict` said that a list was obtained.
 - An installation's `security.txt` says that its contact belongs to the authority that runs the installation.
+- The operator scripts read a line of `polaris.env` that has a blank before its `=`, and the last of two lines for one name, as `polaris.service` does.
 
 ### Added
 
+- `scripts/polaris-origin.py` writes the source of an installation into one file with a list of every file's hashes, prints the addresses the folder fetched from or pushed to, and names the files of commits that are on none of their branches. A file or a folder is checked on another Linux or Mac machine without a network: the command answers `unchanged`, or names each file that differs from the list or is missing, and each extra file, or folder that holds one, outside the places an installation keeps for itself, which it names. What lies in one of these, `.git`, can start a program at the next git command, so a folder from somebody else is unpacked from the file and not taken over with its `.git`. It prints R, one number for the constitution's articles, its five rows marked Constitutional and version 1 of the formats, in digits two people can read to each other by telephone ([LINUX-SERVER.md](docs/operator/LINUX-SERVER.md#check-that-the-source-is-unchanged)).
 - The site has three guides: [check an EU digital wallet in Python](https://polaris-id.org/eu-wallet-python), [check that somebody is over 18 without seeing the name](https://polaris-id.org/over-18-without-name), and [check an ID with a post-quantum signature, offline](https://polaris-id.org/post-quantum-signature).
 - The lab has a wallet of its own, on test IDs: an engine that answers an OpenID4VP 1.0 request from a link or a web page, and an Android app that shows who asks and every claim about the person that would leave, with its value, before it answers ([lab/wallet/android](lab/wallet/android/README.md)). The phone's PIN, pattern or password opens an ID; whether a finger or a face does too is the holder's choice, and so is whether the phone's credential service learns which kinds of ID there are.
+- The lab has 20 OpenID4VP 1.0 requests with their expected answers, to compare two programs on: which credential and claims answer a DCQL query, and the bytes of the SessionTranscript in Appendix B.2.6 ([lab/interop/same-answer-vectors](lab/interop/same-answer-vectors/README.md)).
 
 ### Changed
 
+- `deploy/linux/install.sh` stops before its first step when the folder already holds a signing key or a session key and the server has no `/etc/polaris/polaris.env`, as after copying one authority's folder to another server, and when the domain given is the example's or not the one in that file. The message says how to go on. A run that goes on says whether the signing key was found or made now ([LINUX-SERVER.md](docs/operator/LINUX-SERVER.md)).
 - The verifier's container image installs polaris-oid4vp 1.5.2, by hash; its next tag is v1.5.2.
 - The emulated card answers in card profile version 2: it signs with a key made for the one reader's scope, or with the key its card object names, and every answer carries a seal that tells its authority which PIN was used. The verifier device checks that answer itself and is given the authorities' card keys per authority, as `card_keys`; migration 2026-12-30-010 words the comments of `CardPersonalization` to match and changes no row ([card-profile.md](docs/design/card-profile.md)).
 - Four scripts that no product code, test or CI job used are gone: `polaris-load-test.sh` (the generator it called, `scripts/polaris_load_gen.py`, stays), `polaris-make-vectors.py`, `polaris-mint-wallet-offer.py` and `polaris-check-inventory.py`.

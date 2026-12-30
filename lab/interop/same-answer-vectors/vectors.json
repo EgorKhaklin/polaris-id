@@ -1,0 +1,2124 @@
+{
+ "name": "same-answer vectors",
+ "version": "0.1.0",
+ "license": "Apache-2.0",
+ "specification": {
+  "title": "OpenID for Verifiable Presentations 1.0",
+  "status": "Final",
+  "date": "2025-07-09",
+  "url": "https://openid.net/specs/openid-4-verifiable-presentations-1_0-final.html"
+ },
+ "documents": {
+  "OpenID4VP 1.0": {
+   "date": "2025-07-09",
+   "url": "https://openid.net/specs/openid-4-verifiable-presentations-1_0-final.html",
+   "sha256": "08e635ea3563b192309c627382c281c81de176e94cdb5ffb11b13ac624f7e12e"
+  },
+  "OpenID4VP 1.0 errata set 1, editor's draft": {
+   "date": "2026-12-21",
+   "url": "https://openid.github.io/OpenID4VP/openid-4-verifiable-presentations-1_0-wg-draft.html",
+   "sha256": "31e2396c42421b7b44fdde3f9efe8a0f281cadc10fb3db55f13396c0066d1ea3"
+  },
+  "RFC 7517": {
+   "date": "2015-05",
+   "url": "https://www.rfc-editor.org/rfc/rfc7517.txt",
+   "sha256": "681c19b92a85068716b7e89c5815aa821bd3f11c755ff1c641b40ae9851bb33c"
+  },
+  "RFC 7518": {
+   "date": "2015-05",
+   "url": "https://www.rfc-editor.org/rfc/rfc7518.txt",
+   "sha256": "9a9ae524b09ea700ad3f189bac115df95ba69af84b26ffdbe3cdfb8d2152b1fc"
+  },
+  "RFC 7638": {
+   "date": "2015-09",
+   "url": "https://www.rfc-editor.org/rfc/rfc7638.txt",
+   "sha256": "98b29ab9652070e6a5fec748d43e221bbedc66b6b22e05903fb5366c04ef3110"
+  },
+  "RFC 8949": {
+   "date": "2020-12",
+   "url": "https://www.rfc-editor.org/rfc/rfc8949.txt",
+   "sha256": "f1164a5b31a39350ad46abe29b83575eb933ca6c45366989c118b6b1058a214a"
+  }
+ },
+ "settings": {
+  "wallet": {
+   "credentials": [
+    {
+     "id": "c1",
+     "format": "dc+sd-jwt",
+     "vct": "urn:example:member:1",
+     "claims": {
+      "given_name": "Erika",
+      "family_name": "Mustermann",
+      "birthdate": "1964-08-12",
+      "level": 1
+     },
+     "selectively_disclosable": [
+      [
+       "given_name"
+      ],
+      [
+       "family_name"
+      ],
+      [
+       "birthdate"
+      ],
+      [
+       "level"
+      ]
+     ],
+     "always_visible": [
+      [
+       "vct"
+      ],
+      [
+       "cnf"
+      ]
+     ],
+     "holder_key": true
+    }
+   ]
+  },
+  "assumptions": [
+   "The wallet holds c1 and no other credential.",
+   "given_name, family_name, birthdate and level each have a Disclosure of their own. vct and cnf are always visible.",
+   "c1 has a cnf claim and the wallet holds its key.",
+   "c1 is valid at the time of the run.",
+   "No query carries transaction_data.",
+   "The holder agrees to everything the wallet proposes."
+  ]
+ },
+ "policies": {
+  "first-option-it-can-satisfy": "The wallet returns the first option of claim_sets it can satisfy. The text says SHOULD.",
+  "values-checked": "The wallet compares values with the claim before it returns it. The text says SHOULD.",
+  "malformed-query-refused": "The wallet returns nothing for a query that breaks a rule written for the verifier. The final text leaves the wallet's answer open. The errata draft says a wallet SHOULD check the query for malformed properties.",
+  "shortest-cbor-lengths": "The program writes the length of a CBOR text in its shortest form, the preferred serialization of RFC 8949. OpenID4VP 1.0 names no serialization, and RFC 8949 leaves the preference open."
+ },
+ "needs": {
+  "redirects": "The program answers requests invoked by redirect (direct_post, direct_post.jwt, fragment).",
+  "digital-credentials-api": "The program answers requests invoked by the Digital Credentials API (dc_api, dc_api.jwt).",
+  "unencrypted-response": "The program supports a response mode without encryption (direct_post, dc_api, fragment).",
+  "fragment": "The program supports the response mode fragment."
+ },
+ "cases": [
+  {
+   "id": "dcql-two-claims",
+   "layer": "dcql",
+   "class": "spec",
+   "expected": "accept",
+   "control": true,
+   "asks": "Are exactly the two claims asked for returned, and no third?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "If claims is present, but claim_sets is absent, the Verifier requests all claims listed in claims.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.4",
+     "text": "Wallets MUST NOT send selectively disclosable claims that have not been selected according to the rules below.",
+     "draft": {
+      "section": "6.4",
+      "reads_the_same": false,
+      "text": "Wallets MUST NOT send Selectively Disclosable Claims that have not been selected according to the rules below, except for claims that are returned as a result of processing transaction data requested by the Verifier (see Section 8.4)."
+     }
+    }
+   ],
+   "input": {
+    "dcql_query": {
+     "credentials": [
+      {
+       "id": "q",
+       "format": "dc+sd-jwt",
+       "meta": {
+        "vct_values": [
+         "urn:example:member:1"
+        ]
+       },
+       "claims": [
+        {
+         "path": [
+          "given_name"
+         ]
+        },
+        {
+         "path": [
+          "family_name"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "answer": {
+     "q": "c1"
+    },
+    "disclosed": {
+     "q": [
+      [
+       "given_name"
+      ],
+      [
+       "family_name"
+      ]
+     ]
+    }
+   },
+   "also_in": [
+    {
+     "url": "https://github.com/openeudi/dcql/blob/2b623970c3c285f8a874ba4d567a06349d7da8f9/tests/fixtures/animo-vectors/basic-match.json",
+     "kind": "data",
+     "same": "question",
+     "what": "two claims asked for and held; the result names the credential"
+    }
+   ]
+  },
+  {
+   "id": "dcql-one-claim-missing",
+   "layer": "dcql",
+   "class": "spec",
+   "expected": "refuse",
+   "asks": "Is nothing returned when one of the two claims asked for is not held?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "If claims is present, but claim_sets is absent, the Verifier requests all claims listed in claims.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "If the Wallet cannot deliver all claims requested by the Verifier according to these rules, it MUST NOT return the respective Credential.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "dcql_query": {
+     "credentials": [
+      {
+       "id": "q",
+       "format": "dc+sd-jwt",
+       "meta": {
+        "vct_values": [
+         "urn:example:member:1"
+        ]
+       },
+       "claims": [
+        {
+         "path": [
+          "given_name"
+         ]
+        },
+        {
+         "path": [
+          "not_held"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "answer": {},
+    "disclosed": {}
+   },
+   "twin": {
+    "change": "the second claim is family_name, which is held",
+    "class": "spec",
+    "expected": "accept",
+    "input": {
+     "dcql_query": {
+      "credentials": [
+       {
+        "id": "q",
+        "format": "dc+sd-jwt",
+        "meta": {
+         "vct_values": [
+          "urn:example:member:1"
+         ]
+        },
+        "claims": [
+         {
+          "path": [
+           "given_name"
+          ]
+         },
+         {
+          "path": [
+           "family_name"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "result": {
+     "answer": {
+      "q": "c1"
+     },
+     "disclosed": {
+      "q": [
+       [
+        "given_name"
+       ],
+       [
+        "family_name"
+       ]
+      ]
+     }
+    }
+   },
+   "also_in": [
+    {
+     "url": "https://github.com/digitalcredentialsdev/CMWallet/blob/85e2335584df11627197754a58387cd3084ddaad/matcher/testdata/TC16_FailMissingClaims_request.json",
+     "kind": "data",
+     "same": "question",
+     "what": "a query for one claim, which is not held"
+    },
+    {
+     "url": "https://github.com/spruceid/openid4vp/blob/78bcd48070ea9f0640194ca7601413c922932221/tests/dcql_matching.rs",
+     "kind": "test",
+     "same": "question",
+     "what": "requested_claims_must_exist, its query with_birthdate"
+    }
+   ]
+  },
+  {
+   "id": "dcql-one-query-not-met",
+   "layer": "dcql",
+   "class": "spec",
+   "expected": "refuse",
+   "asks": "Is nothing returned when one of two credential queries cannot be met?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 s6.4.2",
+     "text": "If credential_sets is not provided, the Verifier requests presentations for all Credentials in credentials to be returned.",
+     "draft": {
+      "section": "6.4.2",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.4.2",
+     "text": "If the Wallet cannot deliver all non-optional Credentials requested by the Verifier according to these rules, it MUST NOT return any Credential(s).",
+     "draft": {
+      "section": "6.4.2",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "If the Wallet cannot deliver all claims requested by the Verifier according to these rules, it MUST NOT return the respective Credential.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.1",
+     "text": "Multiple Credential Queries in a request MAY request a presentation of the same Credential.",
+     "draft": {
+      "section": "6.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "If claims is absent, the Verifier is requesting no claims that are selectively disclosable; the Wallet MUST return only the claims that are mandatory to present (e.g., SD-JWT and Key Binding JWT for a Credential of format IETF SD-JWT VC).",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": false,
+      "text": "If claims is absent, the Verifier is requesting no Selectively Disclosable Claims; the Wallet MUST return only the claims that are mandatory to present (e.g., SD-JWT and Key Binding JWT for a Credential of format IETF SD-JWT VC)."
+     }
+    }
+   ],
+   "input": {
+    "dcql_query": {
+     "credentials": [
+      {
+       "id": "q",
+       "format": "dc+sd-jwt",
+       "meta": {
+        "vct_values": [
+         "urn:example:member:1"
+        ]
+       }
+      },
+      {
+       "id": "r",
+       "format": "dc+sd-jwt",
+       "meta": {
+        "vct_values": [
+         "urn:example:member:1"
+        ]
+       },
+       "claims": [
+        {
+         "path": [
+          "not_held"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "answer": {},
+    "disclosed": {}
+   },
+   "twin": {
+    "change": "the second query asks for no claims, so c1 answers both",
+    "class": "spec",
+    "expected": "accept",
+    "input": {
+     "dcql_query": {
+      "credentials": [
+       {
+        "id": "q",
+        "format": "dc+sd-jwt",
+        "meta": {
+         "vct_values": [
+          "urn:example:member:1"
+         ]
+        }
+       },
+       {
+        "id": "r",
+        "format": "dc+sd-jwt",
+        "meta": {
+         "vct_values": [
+          "urn:example:member:1"
+         ]
+        }
+       }
+      ]
+     }
+    },
+    "result": {
+     "answer": {
+      "q": "c1",
+      "r": "c1"
+     },
+     "disclosed": {
+      "q": [],
+      "r": []
+     }
+    }
+   },
+   "note": "In the twin c1 is returned for q and for r. Neither query names a claim there, because one presentation may carry the claims of both queries (s6.4).",
+   "also_in": [
+    {
+     "url": "https://github.com/openeudi/dcql/blob/2b623970c3c285f8a874ba4d567a06349d7da8f9/tests/match.query.spec.ts",
+     "kind": "test",
+     "same": "question",
+     "what": "requires all CredentialQueries without credential_sets"
+    }
+   ]
+  },
+  {
+   "id": "dcql-no-option-met",
+   "layer": "dcql",
+   "class": "spec",
+   "expected": "refuse",
+   "asks": "Is nothing returned when no option of claim_sets can be met, though one of its claims is held?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "If the Wallet cannot satisfy any of the options, it MUST NOT return any claims.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "If the Wallet cannot deliver all claims requested by the Verifier according to these rules, it MUST NOT return the respective Credential.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "dcql_query": {
+     "credentials": [
+      {
+       "id": "q",
+       "format": "dc+sd-jwt",
+       "meta": {
+        "vct_values": [
+         "urn:example:member:1"
+        ]
+       },
+       "claims": [
+        {
+         "id": "a",
+         "path": [
+          "given_name"
+         ]
+        },
+        {
+         "id": "b",
+         "path": [
+          "not_held"
+         ]
+        }
+       ],
+       "claim_sets": [
+        [
+         "a",
+         "b"
+        ],
+        [
+         "b"
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "answer": {},
+    "disclosed": {}
+   },
+   "twin": {
+    "change": "the second option names a, which is held, in place of b",
+    "class": "spec",
+    "expected": "accept",
+    "input": {
+     "dcql_query": {
+      "credentials": [
+       {
+        "id": "q",
+        "format": "dc+sd-jwt",
+        "meta": {
+         "vct_values": [
+          "urn:example:member:1"
+         ]
+        },
+        "claims": [
+         {
+          "id": "a",
+          "path": [
+           "given_name"
+          ]
+         },
+         {
+          "id": "b",
+          "path": [
+           "not_held"
+          ]
+         }
+        ],
+        "claim_sets": [
+         [
+          "a",
+          "b"
+         ],
+         [
+          "a"
+         ]
+        ]
+       }
+      ]
+     }
+    },
+    "result": {
+     "answer": {
+      "q": "c1"
+     },
+     "disclosed": {
+      "q": [
+       [
+        "given_name"
+       ]
+      ]
+     }
+    }
+   },
+   "also_in": [
+    {
+     "url": "https://github.com/digitalcredentialsdev/CMWallet/blob/85e2335584df11627197754a58387cd3084ddaad/matcher/testdata/TC23_FailAllClaimSets_request.json",
+     "kind": "data",
+     "same": "question",
+     "what": "two options, none can be met (mso_mdoc)"
+    },
+    {
+     "url": "https://github.com/digitalcredentialsdev/CMWallet/blob/85e2335584df11627197754a58387cd3084ddaad/matcher/testdata/TC22_MatchSecondClaimSet_request.json",
+     "kind": "data",
+     "same": "question",
+     "what": "the second option can be met (mso_mdoc)"
+    },
+    {
+     "url": "https://github.com/spruceid/openid4vp/blob/78bcd48070ea9f0640194ca7601413c922932221/tests/dcql_matching.rs",
+     "kind": "test",
+     "same": "question",
+     "what": "claim_sets_need_one_complete_option"
+    }
+   ]
+  },
+  {
+   "id": "dcql-first-of-two-options",
+   "layer": "dcql",
+   "class": "policy",
+   "expected": "accept",
+   "policy": "first-option-it-can-satisfy",
+   "asks": "When both options can be met, is the first one returned?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "the Wallet SHOULD return the first option that it can satisfy.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "dcql_query": {
+     "credentials": [
+      {
+       "id": "q",
+       "format": "dc+sd-jwt",
+       "meta": {
+        "vct_values": [
+         "urn:example:member:1"
+        ]
+       },
+       "claims": [
+        {
+         "id": "a",
+         "path": [
+          "given_name"
+         ]
+        },
+        {
+         "id": "c",
+         "path": [
+          "family_name"
+         ]
+        }
+       ],
+       "claim_sets": [
+        [
+         "a"
+        ],
+        [
+         "c"
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "answer": {
+     "q": "c1"
+    },
+    "disclosed": {
+     "q": [
+      [
+       "given_name"
+      ]
+     ]
+    }
+   },
+   "twin": {
+    "change": "the two options change places",
+    "class": "policy",
+    "expected": "accept",
+    "policy": "first-option-it-can-satisfy",
+    "input": {
+     "dcql_query": {
+      "credentials": [
+       {
+        "id": "q",
+        "format": "dc+sd-jwt",
+        "meta": {
+         "vct_values": [
+          "urn:example:member:1"
+         ]
+        },
+        "claims": [
+         {
+          "id": "a",
+          "path": [
+           "given_name"
+          ]
+         },
+         {
+          "id": "c",
+          "path": [
+           "family_name"
+          ]
+         }
+        ],
+        "claim_sets": [
+         [
+          "c"
+         ],
+         [
+          "a"
+         ]
+        ]
+       }
+      ]
+     }
+    },
+    "result": {
+     "answer": {
+      "q": "c1"
+     },
+     "disclosed": {
+      "q": [
+       [
+        "family_name"
+       ]
+      ]
+     }
+    }
+   },
+   "note": "answer is the same for both options: only disclosed tells them apart.",
+   "also_in": []
+  },
+  {
+   "id": "dcql-unknown-property-top",
+   "layer": "dcql",
+   "class": "spec",
+   "expected": "ignore",
+   "asks": "Is an unknown member beside credentials ignored?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 s6",
+     "text": "Note: Future extensions may define additional properties both at the top level and in the rest of the DCQL data structure. Implementations MUST ignore any unknown properties.",
+     "draft": {
+      "section": "6",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 errata set 1, editor's draft s14.13",
+     "text": "Unknown parameters MUST be ignored.",
+     "draft": null
+    }
+   ],
+   "input": {
+    "dcql_query": {
+     "credentials": [
+      {
+       "id": "q",
+       "format": "dc+sd-jwt",
+       "meta": {
+        "vct_values": [
+         "urn:example:member:1"
+        ]
+       },
+       "claims": [
+        {
+         "path": [
+          "given_name"
+         ]
+        },
+        {
+         "path": [
+          "family_name"
+         ]
+        }
+       ]
+      }
+     ],
+     "urn:example:unknown": {
+      "a": 1
+     }
+    }
+   },
+   "result": {
+    "answer": {
+     "q": "c1"
+    },
+    "disclosed": {
+     "q": [
+      [
+       "given_name"
+      ],
+      [
+       "family_name"
+      ]
+     ]
+    }
+   },
+   "twin": {
+    "change": "the unknown member is gone",
+    "class": "spec",
+    "expected": "accept",
+    "input": {
+     "dcql_query": {
+      "credentials": [
+       {
+        "id": "q",
+        "format": "dc+sd-jwt",
+        "meta": {
+         "vct_values": [
+          "urn:example:member:1"
+         ]
+        },
+        "claims": [
+         {
+          "path": [
+           "given_name"
+          ]
+         },
+         {
+          "path": [
+           "family_name"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "result": {
+     "answer": {
+      "q": "c1"
+     },
+     "disclosed": {
+      "q": [
+       [
+        "given_name"
+       ],
+       [
+        "family_name"
+       ]
+      ]
+     }
+    }
+   },
+   "also_in": []
+  },
+  {
+   "id": "dcql-unknown-property-inside",
+   "layer": "dcql",
+   "class": "spec",
+   "expected": "ignore",
+   "asks": "Is an unknown member inside a credential query ignored?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 s6",
+     "text": "Note: Future extensions may define additional properties both at the top level and in the rest of the DCQL data structure. Implementations MUST ignore any unknown properties.",
+     "draft": {
+      "section": "6",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 errata set 1, editor's draft s14.13",
+     "text": "Unknown parameters MUST be ignored.",
+     "draft": null
+    }
+   ],
+   "input": {
+    "dcql_query": {
+     "credentials": [
+      {
+       "id": "q",
+       "format": "dc+sd-jwt",
+       "meta": {
+        "vct_values": [
+         "urn:example:member:1"
+        ]
+       },
+       "claims": [
+        {
+         "path": [
+          "given_name"
+         ]
+        },
+        {
+         "path": [
+          "family_name"
+         ]
+        }
+       ],
+       "urn:example:unknown": 1
+      }
+     ]
+    }
+   },
+   "result": {
+    "answer": {
+     "q": "c1"
+    },
+    "disclosed": {
+     "q": [
+      [
+       "given_name"
+      ],
+      [
+       "family_name"
+      ]
+     ]
+    }
+   },
+   "twin": {
+    "change": "the unknown member is gone",
+    "class": "spec",
+    "expected": "accept",
+    "input": {
+     "dcql_query": {
+      "credentials": [
+       {
+        "id": "q",
+        "format": "dc+sd-jwt",
+        "meta": {
+         "vct_values": [
+          "urn:example:member:1"
+         ]
+        },
+        "claims": [
+         {
+          "path": [
+           "given_name"
+          ]
+         },
+         {
+          "path": [
+           "family_name"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "result": {
+     "answer": {
+      "q": "c1"
+     },
+     "disclosed": {
+      "q": [
+       [
+        "given_name"
+       ],
+       [
+        "family_name"
+       ]
+      ]
+     }
+    }
+   },
+   "also_in": []
+  },
+  {
+   "id": "dcql-value-of-other-type",
+   "layer": "dcql",
+   "class": "policy",
+   "expected": "refuse",
+   "policy": "values-checked",
+   "asks": "Does the text \"1\" fail to match the number 1?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 s6.3",
+     "text": "If the values property is present, the Wallet SHOULD return the claim only if the type and value of the claim both match exactly for at least one of the elements in the array.",
+     "draft": {
+      "section": "6.3",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "When a Claims Query contains a restriction on the values of a claim, the Wallet SHOULD NOT return the claim if its value does not match according to the rules for values defined in Section 6.3, i.e., the claim should be treated the same as if it did not exist in the Credential.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "If the Wallet cannot deliver all claims requested by the Verifier according to these rules, it MUST NOT return the respective Credential.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "dcql_query": {
+     "credentials": [
+      {
+       "id": "q",
+       "format": "dc+sd-jwt",
+       "meta": {
+        "vct_values": [
+         "urn:example:member:1"
+        ]
+       },
+       "claims": [
+        {
+         "path": [
+          "level"
+         ],
+         "values": [
+          "1"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "answer": {},
+    "disclosed": {}
+   },
+   "twin": {
+    "change": "values holds the number 1",
+    "class": "spec",
+    "expected": "accept",
+    "input": {
+     "dcql_query": {
+      "credentials": [
+       {
+        "id": "q",
+        "format": "dc+sd-jwt",
+        "meta": {
+         "vct_values": [
+          "urn:example:member:1"
+         ]
+        },
+        "claims": [
+         {
+          "path": [
+           "level"
+          ],
+          "values": [
+           1
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "result": {
+     "answer": {
+      "q": "c1"
+     },
+     "disclosed": {
+      "q": [
+       [
+        "level"
+       ]
+      ]
+     }
+    }
+   },
+   "also_in": [
+    {
+     "url": "https://github.com/openeudi/dcql/blob/2b623970c3c285f8a874ba4d567a06349d7da8f9/tests/match.claim.spec.ts",
+     "kind": "test",
+     "same": "question",
+     "what": "deep-equals number and boolean values strictly"
+    }
+   ]
+  },
+  {
+   "id": "dcql-none-of-two-values",
+   "layer": "dcql",
+   "class": "policy",
+   "expected": "refuse",
+   "policy": "values-checked",
+   "asks": "Is nothing returned when the number held is neither of the two numbers in values?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 s6.3",
+     "text": "If the values property is present, the Wallet SHOULD return the claim only if the type and value of the claim both match exactly for at least one of the elements in the array.",
+     "draft": {
+      "section": "6.3",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "When a Claims Query contains a restriction on the values of a claim, the Wallet SHOULD NOT return the claim if its value does not match according to the rules for values defined in Section 6.3, i.e., the claim should be treated the same as if it did not exist in the Credential.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "If the Wallet cannot deliver all claims requested by the Verifier according to these rules, it MUST NOT return the respective Credential.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "dcql_query": {
+     "credentials": [
+      {
+       "id": "q",
+       "format": "dc+sd-jwt",
+       "meta": {
+        "vct_values": [
+         "urn:example:member:1"
+        ]
+       },
+       "claims": [
+        {
+         "path": [
+          "level"
+         ],
+         "values": [
+          2,
+          3
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "answer": {},
+    "disclosed": {}
+   },
+   "twin": {
+    "change": "the second of the two numbers is 1, the one held",
+    "class": "spec",
+    "expected": "accept",
+    "input": {
+     "dcql_query": {
+      "credentials": [
+       {
+        "id": "q",
+        "format": "dc+sd-jwt",
+        "meta": {
+         "vct_values": [
+          "urn:example:member:1"
+         ]
+        },
+        "claims": [
+         {
+          "path": [
+           "level"
+          ],
+          "values": [
+           2,
+           1
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "result": {
+     "answer": {
+      "q": "c1"
+     },
+     "disclosed": {
+      "q": [
+       [
+        "level"
+       ]
+      ]
+     }
+    }
+   },
+   "also_in": [
+    {
+     "url": "https://github.com/digitalcredentialsdev/CMWallet/blob/85e2335584df11627197754a58387cd3084ddaad/matcher/testdata/TC20_FailClaimValuesInt_request.json",
+     "kind": "data",
+     "same": "question",
+     "what": "one number, which is not the one held (mso_mdoc)"
+    },
+    {
+     "url": "https://github.com/digitalcredentialsdev/CMWallet/blob/85e2335584df11627197754a58387cd3084ddaad/matcher/testdata/TC19_MatchClaimValuesInt_request.json",
+     "kind": "data",
+     "same": "question",
+     "what": "two numbers, the first of them held (mso_mdoc)"
+    }
+   ]
+  },
+  {
+   "id": "dcql-claim-sets-without-claims",
+   "layer": "dcql",
+   "class": "policy",
+   "expected": "refuse",
+   "policy": "malformed-query-refused",
+   "asks": "Is nothing returned when claim_sets is there and claims is not?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "claim_sets MUST NOT be present if claims is absent.",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 s6.4.1",
+     "text": "If claims is absent, the Verifier is requesting no claims that are selectively disclosable; the Wallet MUST return only the claims that are mandatory to present (e.g., SD-JWT and Key Binding JWT for a Credential of format IETF SD-JWT VC).",
+     "draft": {
+      "section": "6.4.1",
+      "reads_the_same": false,
+      "text": "If claims is absent, the Verifier is requesting no Selectively Disclosable Claims; the Wallet MUST return only the claims that are mandatory to present (e.g., SD-JWT and Key Binding JWT for a Credential of format IETF SD-JWT VC)."
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 errata set 1, editor's draft s14.13",
+     "text": "Wallets SHOULD implement at least the following steps: Enforce input validation: Verify that the Authorization Request and DCQL query contain no malformed properties.",
+     "draft": null
+    }
+   ],
+   "input": {
+    "dcql_query": {
+     "credentials": [
+      {
+       "id": "q",
+       "format": "dc+sd-jwt",
+       "meta": {
+        "vct_values": [
+         "urn:example:member:1"
+        ]
+       },
+       "claim_sets": [
+        [
+         "a"
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "answer": {},
+    "disclosed": {}
+   },
+   "twin": {
+    "change": "claim_sets is gone too: a query without claims, which asks for no Disclosure",
+    "class": "spec",
+    "expected": "accept",
+    "input": {
+     "dcql_query": {
+      "credentials": [
+       {
+        "id": "q",
+        "format": "dc+sd-jwt",
+        "meta": {
+         "vct_values": [
+          "urn:example:member:1"
+         ]
+        }
+       }
+      ]
+     }
+    },
+    "result": {
+     "answer": {
+      "q": "c1"
+     },
+     "disclosed": {
+      "q": []
+     }
+    }
+   },
+   "note": "The rule binds the verifier that writes the query. The final text does not say what the wallet answers; the errata draft says it SHOULD check the query. So the case is a policy. Its twin rests on the second sentence and is judged under every policy.",
+   "also_in": [
+    {
+     "url": "https://github.com/openeudi/dcql/blob/2b623970c3c285f8a874ba4d567a06349d7da8f9/tests/validate.spec.ts",
+     "kind": "test",
+     "same": "question",
+     "what": "rejects claim_sets when claims is absent"
+    }
+   ]
+  },
+  {
+   "id": "st-redirect",
+   "layer": "transcript",
+   "class": "spec",
+   "expected": "exact",
+   "control": true,
+   "needs": [
+    "redirects"
+   ],
+   "asks": "The example of the specification, invoked by redirect.",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.1",
+     "text": "DeviceEngagementBytes MUST be null. EReaderKeyBytes MUST be null. Handover MUST be the OpenID4VPHandover CBOR structure as defined below.",
+     "draft": {
+      "section": "B.2.7.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.1",
+     "text": "The second element MUST be a Byte String which contains the sha-256 hash of the bytes of OpenID4VPHandoverInfo when encoded as CBOR.",
+     "draft": {
+      "section": "B.2.7.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.1",
+     "text": "The first element MUST be the client_id request parameter. If applicable, this includes the Client Identifier Prefix.",
+     "draft": {
+      "section": "B.2.7.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.1",
+     "text": "The second element MUST be the value of the nonce request parameter.",
+     "draft": {
+      "section": "B.2.7.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.1",
+     "text": "If the response is encrypted, e.g., using direct_post.jwt, the third element MUST be the JWK SHA-256 Thumbprint as defined in [RFC7638], encoded as a Byte String, of the Verifier's public key used to encrypt the response. Otherwise, the third element MUST be null.",
+     "draft": {
+      "section": "B.2.7.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.1",
+     "text": "The fourth element MUST be either the redirect_uri or response_uri request parameter, depending on which is present, as determined by the Response Mode.",
+     "draft": {
+      "section": "B.2.7.1",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "response_mode": "direct_post.jwt",
+    "client_id": "x509_san_dns:example.com",
+    "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+    "response_uri": "https://example.com/response",
+    "encryption_jwk": {
+     "kty": "EC",
+     "crv": "P-256",
+     "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+     "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+     "use": "enc",
+     "alg": "ECDH-ES",
+     "kid": "1"
+    }
+   },
+   "result": {
+    "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c4868477771744158204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd669047781c68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
+    "session_transcript_hex": "83f6f682714f70656e494434565048616e646f7665725820048bc053c00442af9b8eed494cefdd9d95240d254b046b11b68013722aad38ac"
+   },
+   "also_in": [
+    {
+     "url": "https://openid.net/specs/openid-4-verifiable-presentations-1_0-final.html",
+     "kind": "data",
+     "same": "values",
+     "what": "the example printed in B.2.6.1"
+    },
+    {
+     "url": "https://github.com/sirosfoundation/zk-cred-vega/blob/6bc2622c4e52223507dc74b0431f98bca23e907c/test-vectors/nymauth/challenge-vectors.json",
+     "kind": "data",
+     "same": "values",
+     "what": "derive_redirect, the first entry"
+    },
+    {
+     "url": "https://github.com/reallyme/openid4vp/blob/17512bcbe9eb4163d43a2528ebb4f7c712a4b66f/crates/dc-api/src/mdoc_tests.rs",
+     "kind": "test",
+     "same": "values",
+     "what": "canonical_redirect_matches_final_specification_vectors"
+    }
+   ]
+  },
+  {
+   "id": "st-page",
+   "layer": "transcript",
+   "class": "spec",
+   "expected": "exact",
+   "control": true,
+   "needs": [
+    "digital-credentials-api"
+   ],
+   "asks": "The example of the specification, invoked by the Digital Credentials API.",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.2",
+     "text": "DeviceEngagementBytes MUST be null. EReaderKeyBytes MUST be null. Handover MUST be the OpenID4VPDCAPIHandover CBOR structure as defined below.",
+     "draft": {
+      "section": "B.2.7.2",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.2",
+     "text": "The second element MUST be a Byte String which contains the sha-256 hash of the bytes of OpenID4VPDCAPIHandoverInfo when encoded as CBOR.",
+     "draft": {
+      "section": "B.2.7.2",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.2",
+     "text": "The first element MUST be the string representing the Origin of the request as described in Appendix A.2. It MUST NOT be prefixed with origin:.",
+     "draft": {
+      "section": "B.2.7.2",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.2",
+     "text": "The second element MUST be the value of the nonce request parameter.",
+     "draft": {
+      "section": "B.2.7.2",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.2",
+     "text": "For the Response Mode dc_api.jwt, the third element MUST be the JWK SHA-256 Thumbprint as defined in [RFC7638], encoded as a Byte String, of the Verifier's public key used to encrypt the response. If the Response Mode is dc_api, the third element MUST be null.",
+     "draft": {
+      "section": "B.2.7.2",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "response_mode": "dc_api.jwt",
+    "origin": "https://example.com",
+    "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+    "encryption_jwk": {
+     "kty": "EC",
+     "crv": "P-256",
+     "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+     "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+     "use": "enc",
+     "alg": "ECDH-ES",
+     "kid": "1"
+    }
+   },
+   "result": {
+    "info_hex": "837368747470733a2f2f6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c4868477771744158204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd669047",
+    "session_transcript_hex": "83f6f682764f70656e4944345650444341504948616e646f7665725820fbece366f4212f9762c74cfdbf83b8c69e371d5d68cea09cb4c48ca6daab761a"
+   },
+   "also_in": [
+    {
+     "url": "https://openid.net/specs/openid-4-verifiable-presentations-1_0-final.html",
+     "kind": "data",
+     "same": "values",
+     "what": "the example printed in B.2.6.2"
+    },
+    {
+     "url": "https://github.com/reallyme/openid4vp/blob/17512bcbe9eb4163d43a2528ebb4f7c712a4b66f/crates/dc-api/src/mdoc_tests.rs",
+     "kind": "test",
+     "same": "values",
+     "what": "canonical_dc_api_matches_final_specification_vectors"
+    }
+   ]
+  },
+  {
+   "id": "st-redirect-no-key",
+   "layer": "transcript",
+   "class": "spec",
+   "expected": "exact",
+   "needs": [
+    "redirects",
+    "unencrypted-response"
+   ],
+   "asks": "Is the third element null for direct_post, though the request still carries a key?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.1",
+     "text": "If the response is encrypted, e.g., using direct_post.jwt, the third element MUST be the JWK SHA-256 Thumbprint as defined in [RFC7638], encoded as a Byte String, of the Verifier's public key used to encrypt the response. Otherwise, the third element MUST be null.",
+     "draft": {
+      "section": "B.2.7.1",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "response_mode": "direct_post",
+    "client_id": "x509_san_dns:example.com",
+    "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+    "response_uri": "https://example.com/response",
+    "encryption_jwk": {
+     "kty": "EC",
+     "crv": "P-256",
+     "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+     "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+     "use": "enc",
+     "alg": "ECDH-ES",
+     "kid": "1"
+    }
+   },
+   "result": {
+    "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c48684777717441f6781c68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
+    "session_transcript_hex": "83f6f682714f70656e494434565048616e646f7665725820c672b54a2facfb3284965c5be838a8cd1f96f7de36ede3470b1d5de2c57d7719"
+   },
+   "twin": {
+    "change": "the response mode is direct_post.jwt",
+    "class": "spec",
+    "expected": "exact",
+    "needs": [
+     "redirects"
+    ],
+    "input": {
+     "response_mode": "direct_post.jwt",
+     "client_id": "x509_san_dns:example.com",
+     "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+     "response_uri": "https://example.com/response",
+     "encryption_jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+      "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+      "use": "enc",
+      "alg": "ECDH-ES",
+      "kid": "1"
+     }
+    },
+    "result": {
+     "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c4868477771744158204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd669047781c68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
+     "session_transcript_hex": "83f6f682714f70656e494434565048616e646f7665725820048bc053c00442af9b8eed494cefdd9d95240d254b046b11b68013722aad38ac"
+    }
+   },
+   "also_in": [
+    {
+     "url": "https://github.com/reallyme/openid4vp/blob/17512bcbe9eb4163d43a2528ebb4f7c712a4b66f/vectors/mdoc/annex-b-handover.json",
+     "kind": "data",
+     "same": "question",
+     "what": "a redirect transcript whose third element is null; the file carries no key"
+    }
+   ]
+  },
+  {
+   "id": "st-page-no-key",
+   "layer": "transcript",
+   "class": "spec",
+   "expected": "exact",
+   "needs": [
+    "digital-credentials-api",
+    "unencrypted-response"
+   ],
+   "asks": "Is the third element null for dc_api, though the request still carries a key?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.2",
+     "text": "For the Response Mode dc_api.jwt, the third element MUST be the JWK SHA-256 Thumbprint as defined in [RFC7638], encoded as a Byte String, of the Verifier's public key used to encrypt the response. If the Response Mode is dc_api, the third element MUST be null.",
+     "draft": {
+      "section": "B.2.7.2",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "response_mode": "dc_api",
+    "origin": "https://example.com",
+    "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+    "encryption_jwk": {
+     "kty": "EC",
+     "crv": "P-256",
+     "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+     "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+     "use": "enc",
+     "alg": "ECDH-ES",
+     "kid": "1"
+    }
+   },
+   "result": {
+    "info_hex": "837368747470733a2f2f6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c48684777717441f6",
+    "session_transcript_hex": "83f6f682764f70656e4944345650444341504948616e646f76657258203563b629e28bf0a736c6ba6faacb60a9cd3074e51416a04565031d8690638c43"
+   },
+   "twin": {
+    "change": "the response mode is dc_api.jwt",
+    "class": "spec",
+    "expected": "exact",
+    "needs": [
+     "digital-credentials-api"
+    ],
+    "input": {
+     "response_mode": "dc_api.jwt",
+     "origin": "https://example.com",
+     "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+     "encryption_jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+      "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+      "use": "enc",
+      "alg": "ECDH-ES",
+      "kid": "1"
+     }
+    },
+    "result": {
+     "info_hex": "837368747470733a2f2f6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c4868477771744158204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd669047",
+     "session_transcript_hex": "83f6f682764f70656e4944345650444341504948616e646f7665725820fbece366f4212f9762c74cfdbf83b8c69e371d5d68cea09cb4c48ca6daab761a"
+    }
+   },
+   "also_in": [
+    {
+     "url": "https://github.com/sirosfoundation/zk-cred-vega/blob/6bc2622c4e52223507dc74b0431f98bca23e907c/test-vectors/nymauth/challenge-vectors.json",
+     "kind": "data",
+     "same": "question",
+     "what": "derive, its entries without a thumbprint; the thumbprint is given as null"
+    }
+   ]
+  },
+  {
+   "id": "st-redirect-uri",
+   "layer": "transcript",
+   "class": "spec",
+   "expected": "exact",
+   "needs": [
+    "redirects",
+    "unencrypted-response",
+    "fragment"
+   ],
+   "asks": "Is the fourth element the redirect_uri when the response mode is fragment?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.1",
+     "text": "The fourth element MUST be either the redirect_uri or response_uri request parameter, depending on which is present, as determined by the Response Mode.",
+     "draft": {
+      "section": "B.2.7.1",
+      "reads_the_same": true
+     }
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.1",
+     "text": "If the response is encrypted, e.g., using direct_post.jwt, the third element MUST be the JWK SHA-256 Thumbprint as defined in [RFC7638], encoded as a Byte String, of the Verifier's public key used to encrypt the response. Otherwise, the third element MUST be null.",
+     "draft": {
+      "section": "B.2.7.1",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "response_mode": "fragment",
+    "client_id": "x509_san_dns:example.com",
+    "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+    "redirect_uri": "https://example.com/response",
+    "encryption_jwk": {
+     "kty": "EC",
+     "crv": "P-256",
+     "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+     "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+     "use": "enc",
+     "alg": "ECDH-ES",
+     "kid": "1"
+    }
+   },
+   "result": {
+    "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c48684777717441f6781c68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
+    "session_transcript_hex": "83f6f682714f70656e494434565048616e646f7665725820c672b54a2facfb3284965c5be838a8cd1f96f7de36ede3470b1d5de2c57d7719"
+   },
+   "twin": {
+    "change": "the response mode is direct_post, and the same address stands in response_uri",
+    "class": "spec",
+    "expected": "exact",
+    "needs": [
+     "redirects",
+     "unencrypted-response"
+    ],
+    "input": {
+     "response_mode": "direct_post",
+     "client_id": "x509_san_dns:example.com",
+     "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+     "response_uri": "https://example.com/response",
+     "encryption_jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+      "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+      "use": "enc",
+      "alg": "ECDH-ES",
+      "kid": "1"
+     }
+    },
+    "result": {
+     "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c48684777717441f6781c68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
+     "session_transcript_hex": "83f6f682714f70656e494434565048616e646f7665725820c672b54a2facfb3284965c5be838a8cd1f96f7de36ede3470b1d5de2c57d7719"
+    }
+   },
+   "note": "The result has the same bytes as its twin: the array carries the address and not the parameter's name.",
+   "also_in": []
+  },
+  {
+   "id": "st-nonce-of-23",
+   "layer": "transcript",
+   "class": "policy",
+   "expected": "exact",
+   "policy": "shortest-cbor-lengths",
+   "needs": [
+    "redirects"
+   ],
+   "asks": "Does a text of 23 bytes get a head of one byte?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "RFC 8949 s4.1",
+     "text": "The preferred serialization always uses the shortest form of representing the argument (Section 3); it also uses the shortest floating-point encoding that preserves the value being encoded.",
+     "draft": null
+    },
+    {
+     "ref": "RFC 8949 s4.1",
+     "text": "For many applications, it is desirable that an encoder always chooses a preferred serialization (preferred encoding); however, the present specification does not put the burden of enforcing this preference on either the encoder or decoder.",
+     "draft": null
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.1",
+     "text": "The second element MUST be a Byte String which contains the sha-256 hash of the bytes of OpenID4VPHandoverInfo when encoded as CBOR.",
+     "draft": {
+      "section": "B.2.7.1",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "response_mode": "direct_post.jwt",
+    "client_id": "x509_san_dns:example.com",
+    "nonce": "exc7gBkxjx1rdc9udRrveKv",
+    "response_uri": "https://example.com/response",
+    "encryption_jwk": {
+     "kty": "EC",
+     "crv": "P-256",
+     "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+     "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+     "use": "enc",
+     "alg": "ECDH-ES",
+     "kid": "1"
+    }
+   },
+   "result": {
+    "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d776578633767426b786a7831726463397564527276654b7658204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd669047781c68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
+    "session_transcript_hex": "83f6f682714f70656e494434565048616e646f7665725820c74ba0685c2a1fe8a983923dcf5b6542723be18c2e16e6e8c030937aa9641498"
+   },
+   "twin": {
+    "change": "the nonce has 24 characters, the first length whose head takes two bytes",
+    "class": "policy",
+    "expected": "exact",
+    "policy": "shortest-cbor-lengths",
+    "needs": [
+     "redirects"
+    ],
+    "input": {
+     "response_mode": "direct_post.jwt",
+     "client_id": "x509_san_dns:example.com",
+     "nonce": "exc7gBkxjx1rdc9udRrveKvS",
+     "response_uri": "https://example.com/response",
+     "encryption_jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+      "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+      "use": "enc",
+      "alg": "ECDH-ES",
+      "kid": "1"
+     }
+    },
+    "result": {
+     "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d78186578633767426b786a7831726463397564527276654b765358204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd669047781c68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
+     "session_transcript_hex": "83f6f682714f70656e494434565048616e646f766572582022985cb075623679b110c9aee44ba9de0ce0eb676b870e48e0dc9ba179c76c72"
+    }
+   },
+   "note": "The wallet and the verifier each encode this array, and both must hash the same bytes. OpenID4VP says \"encoded as CBOR\" and names no serialization. Its printed examples use the shortest form: 73 for 19 bytes, 78 18 for 24. RFC 8949 defines that form as the preferred one and does not enforce it.",
+   "also_in": []
+  },
+  {
+   "id": "st-address-of-255",
+   "layer": "transcript",
+   "class": "policy",
+   "expected": "exact",
+   "policy": "shortest-cbor-lengths",
+   "needs": [
+    "redirects"
+   ],
+   "asks": "Does a text of 255 bytes get a head of two bytes?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "RFC 8949 s4.1",
+     "text": "The preferred serialization always uses the shortest form of representing the argument (Section 3); it also uses the shortest floating-point encoding that preserves the value being encoded.",
+     "draft": null
+    },
+    {
+     "ref": "RFC 8949 s4.1",
+     "text": "For many applications, it is desirable that an encoder always chooses a preferred serialization (preferred encoding); however, the present specification does not put the burden of enforcing this preference on either the encoder or decoder.",
+     "draft": null
+    },
+    {
+     "ref": "OpenID4VP 1.0 sB.2.6.1",
+     "text": "The second element MUST be a Byte String which contains the sha-256 hash of the bytes of OpenID4VPHandoverInfo when encoded as CBOR.",
+     "draft": {
+      "section": "B.2.7.1",
+      "reads_the_same": true
+     }
+    }
+   ],
+   "input": {
+    "response_mode": "direct_post.jwt",
+    "client_id": "x509_san_dns:example.com",
+    "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+    "response_uri": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "encryption_jwk": {
+     "kty": "EC",
+     "crv": "P-256",
+     "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+     "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+     "use": "enc",
+     "alg": "ECDH-ES",
+     "kid": "1"
+    }
+   },
+   "result": {
+    "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c4868477771744158204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd66904778ff68747470733a2f2f6578616d706c652e636f6d2f61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+    "session_transcript_hex": "83f6f682714f70656e494434565048616e646f76657258201c7366b70930b898463d13b05ff7aecea30153cb887cbe47e92bd956a949cd0b"
+   },
+   "twin": {
+    "change": "the address has 254 bytes",
+    "class": "policy",
+    "expected": "exact",
+    "policy": "shortest-cbor-lengths",
+    "needs": [
+     "redirects"
+    ],
+    "input": {
+     "response_mode": "direct_post.jwt",
+     "client_id": "x509_san_dns:example.com",
+     "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+     "response_uri": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "encryption_jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+      "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+      "use": "enc",
+      "alg": "ECDH-ES",
+      "kid": "1"
+     }
+    },
+    "result": {
+     "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c4868477771744158204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd66904778fe68747470733a2f2f6578616d706c652e636f6d2f616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+     "session_transcript_hex": "83f6f682714f70656e494434565048616e646f7665725820d91e62cad44279012792fe1e3834fcd6cd217b0adf06ce5c5f2ba00cc45eb415"
+    }
+   },
+   "note": "The wallet and the verifier each encode this array, and both must hash the same bytes. 255 is the largest length whose shortest head takes two bytes: 78 ff.",
+   "also_in": []
+  },
+  {
+   "id": "st-key-with-unknown-member",
+   "layer": "transcript",
+   "class": "spec",
+   "expected": "ignore",
+   "needs": [
+    "redirects"
+   ],
+   "asks": "Is a member of the key that nobody has defined left out of the thumbprint?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "RFC 7638 s3.2",
+     "text": "Only the required members of a key's representation are used when computing its JWK Thumbprint value.",
+     "draft": null
+    },
+    {
+     "ref": "RFC 7517 s4",
+     "text": "Additional members can be present in the JWK; if not understood by implementations encountering them, they MUST be ignored.",
+     "draft": null
+    }
+   ],
+   "input": {
+    "response_mode": "direct_post.jwt",
+    "client_id": "x509_san_dns:example.com",
+    "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+    "response_uri": "https://example.com/response",
+    "encryption_jwk": {
+     "kty": "EC",
+     "crv": "P-256",
+     "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+     "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+     "use": "enc",
+     "alg": "ECDH-ES",
+     "kid": "1",
+     "urn:example:unknown": "1"
+    }
+   },
+   "result": {
+    "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c4868477771744158204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd669047781c68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
+    "session_transcript_hex": "83f6f682714f70656e494434565048616e646f7665725820048bc053c00442af9b8eed494cefdd9d95240d254b046b11b68013722aad38ac"
+   },
+   "twin": {
+    "change": "the unknown member is gone",
+    "class": "spec",
+    "expected": "exact",
+    "needs": [
+     "redirects"
+    ],
+    "input": {
+     "response_mode": "direct_post.jwt",
+     "client_id": "x509_san_dns:example.com",
+     "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+     "response_uri": "https://example.com/response",
+     "encryption_jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+      "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+      "use": "enc",
+      "alg": "ECDH-ES",
+      "kid": "1"
+     }
+    },
+    "result": {
+     "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c4868477771744158204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd669047781c68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
+     "session_transcript_hex": "83f6f682714f70656e494434565048616e646f7665725820048bc053c00442af9b8eed494cefdd9d95240d254b046b11b68013722aad38ac"
+    }
+   },
+   "note": "The result has the same bytes as its twin.",
+   "also_in": []
+  },
+  {
+   "id": "st-key-with-leading-zero",
+   "layer": "transcript",
+   "class": "spec",
+   "expected": "exact",
+   "needs": [
+    "redirects"
+   ],
+   "asks": "Does the leading zero byte of x stay in the thumbprint?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "RFC 7518 s6.2.1.2",
+     "text": "The length of this octet string MUST be the full size of a coordinate for the curve specified in the \"crv\" parameter.",
+     "draft": null
+    },
+    {
+     "ref": "RFC 7638 s3.2",
+     "text": "Only the required members of a key's representation are used when computing its JWK Thumbprint value.",
+     "draft": null
+    },
+    {
+     "ref": "RFC 7638 s7",
+     "text": "A JWK Thumbprint will only uniquely identify a particular key if a single unambiguous JWK representation for that key is defined and used when computing the JWK Thumbprint.",
+     "draft": null
+    }
+   ],
+   "input": {
+    "response_mode": "direct_post.jwt",
+    "client_id": "x509_san_dns:example.com",
+    "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+    "response_uri": "https://example.com/response",
+    "encryption_jwk": {
+     "kty": "EC",
+     "crv": "P-256",
+     "x": "AFVDiUrz0A7X10Cr29dclrBod7eH219w7qeLkKjXwAo",
+     "y": "u0yFo9jqKe-q-iRAaRLdhNWxTcMr9lbvbGvVil2UP5I",
+     "use": "enc",
+     "alg": "ECDH-ES",
+     "kid": "1"
+    }
+   },
+   "result": {
+    "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c486847777174415820ed8c5ee9cff76c06ba92268ad46f816668bd11e36c52695c6dd9ebb4b7ae2b81781c68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
+    "session_transcript_hex": "83f6f682714f70656e494434565048616e646f7665725820b0ac31b37e344540a34e7a1f251b84bf4b8fc3096732b61a39b93b5ed61b2e4d"
+   },
+   "twin": {
+    "change": "the key of the example, whose x starts with another byte",
+    "class": "spec",
+    "expected": "exact",
+    "needs": [
+     "redirects"
+    ],
+    "input": {
+     "response_mode": "direct_post.jwt",
+     "client_id": "x509_san_dns:example.com",
+     "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+     "response_uri": "https://example.com/response",
+     "encryption_jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+      "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+      "use": "enc",
+      "alg": "ECDH-ES",
+      "kid": "1"
+     }
+    },
+    "result": {
+     "info_hex": "847818783530395f73616e5f646e733a6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c4868477771744158204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd669047781c68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
+     "session_transcript_hex": "83f6f682714f70656e494434565048616e646f7665725820048bc053c00442af9b8eed494cefdd9d95240d254b046b11b68013722aad38ac"
+    }
+   },
+   "note": "The key is 379 times the base point of P-256. Test material: its private key is public.",
+   "also_in": []
+  },
+  {
+   "id": "st-page-key-with-leading-zero",
+   "layer": "transcript",
+   "class": "spec",
+   "expected": "exact",
+   "needs": [
+    "digital-credentials-api"
+   ],
+   "asks": "Does the leading zero byte of x stay in the thumbprint on a page too?",
+   "versions": [
+    "1.0 Final",
+    "1.0 errata set 1, editor's draft of 21 December 2026"
+   ],
+   "clauses": [
+    {
+     "ref": "RFC 7518 s6.2.1.2",
+     "text": "The length of this octet string MUST be the full size of a coordinate for the curve specified in the \"crv\" parameter.",
+     "draft": null
+    },
+    {
+     "ref": "RFC 7638 s3.2",
+     "text": "Only the required members of a key's representation are used when computing its JWK Thumbprint value.",
+     "draft": null
+    },
+    {
+     "ref": "RFC 7638 s7",
+     "text": "A JWK Thumbprint will only uniquely identify a particular key if a single unambiguous JWK representation for that key is defined and used when computing the JWK Thumbprint.",
+     "draft": null
+    }
+   ],
+   "input": {
+    "response_mode": "dc_api.jwt",
+    "origin": "https://example.com",
+    "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+    "encryption_jwk": {
+     "kty": "EC",
+     "crv": "P-256",
+     "x": "AFVDiUrz0A7X10Cr29dclrBod7eH219w7qeLkKjXwAo",
+     "y": "u0yFo9jqKe-q-iRAaRLdhNWxTcMr9lbvbGvVil2UP5I",
+     "use": "enc",
+     "alg": "ECDH-ES",
+     "kid": "1"
+    }
+   },
+   "result": {
+    "info_hex": "837368747470733a2f2f6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c486847777174415820ed8c5ee9cff76c06ba92268ad46f816668bd11e36c52695c6dd9ebb4b7ae2b81",
+    "session_transcript_hex": "83f6f682764f70656e4944345650444341504948616e646f7665725820fe810ea66adaa708deb6c80fba7c690edd597479ee0827a1634677b559f4353f"
+   },
+   "twin": {
+    "change": "the key of the example, whose x starts with another byte",
+    "class": "spec",
+    "expected": "exact",
+    "needs": [
+     "digital-credentials-api"
+    ],
+    "input": {
+     "response_mode": "dc_api.jwt",
+     "origin": "https://example.com",
+     "nonce": "exc7gBkxjx1rdc9udRrveKvSsJIq80avlXeLHhGwqtA",
+     "encryption_jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "DxiH5Q4Yx3UrukE2lWCErq8N8bqC9CHLLrAwLz5BmE0",
+      "y": "XtLM4-3h5o3HUH0MHVJV0kyq0iBlrBwlh8qEDMZ4-Pc",
+      "use": "enc",
+      "alg": "ECDH-ES",
+      "kid": "1"
+     }
+    },
+    "result": {
+     "info_hex": "837368747470733a2f2f6578616d706c652e636f6d782b6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c4868477771744158204283ec927ae0f208daaa2d026a814f2b22dca52cf85ffa8f3f8626c6bd669047",
+     "session_transcript_hex": "83f6f682764f70656e4944345650444341504948616e646f7665725820fbece366f4212f9762c74cfdbf83b8c69e371d5d68cea09cb4c48ca6daab761a"
+    }
+   },
+   "note": "The key of st-key-with-leading-zero.",
+   "also_in": []
+  }
+ ]
+}

@@ -31,6 +31,8 @@ omit =
     */polaris-oqs-stub-*/*
     # The govulncheck step tests' stand-in `docker`.
     */polaris-govulncheck-step-*/*
+    # The origin test's program that runs the tool as on a machine without two flags of open().
+    */polaris-origin-*/driver.py
     # Test infrastructure, not product code (P1.2/P1.3).
     */kms_standin.py
     # Third-party code. The standalone suites under scripts/ measure without --source (see
@@ -63,11 +65,17 @@ polaris_cli =
 # the tree (/tmp/polaris-rds-*/tree-extra/scripts/ and the like) and removes them afterwards: the
 # same fold, or `coverage json` fails on polaris_db_settings.py's copy. scripts/test_ci_changes.py
 # runs the classifier over a scratch repository holding a copy of polaris-sdk-mutation-drill.py
-# (/tmp/polaris-ci-changes-*/scripts/): the same fold.
+# (/tmp/polaris-ci-changes-*/scripts/): the same fold. scripts/test_polaris_origin.py runs polaris-origin.py out
+# of the projects it makes, and alone, as a copy somebody carried to another machine (/tmp/polaris-origin-*/).
 scripts =
     scripts/
     */polaris-r*-*/*/scripts/
     */polaris-ci-changes-*/scripts/
+    */polaris-origin-*/*/scripts/
+    */polaris-origin-*/*/*/scripts/
+    */polaris-origin-*/elsewhere/
+    */polaris-origin-*/download/
+    */polaris-origin-*/home/
 
 [report]
 # The CLI entrypoints are exercised end to end (the app shells into the ZK

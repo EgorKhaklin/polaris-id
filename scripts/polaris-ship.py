@@ -515,7 +515,7 @@ UNSHARDED_SUITES = {
                 "test_verify_conformance", "test_verify_p9", "test_verify_refusals",
                 "test_conformance_runner", "test_ship_tool", "test_pgbouncer_entrypoint",
                 "test_sbom_enrich", "test_issuance_scope", "test_pin_chart_images", "test_release_tag_guard",
-                "test_chain_anchor_tool",
+                "test_chain_anchor_tool", "test_polaris_origin",
                 "test_migrate_runner", "test_coverage_script",
                 "test_trigger_drill", "test_procedure_drill", "test_oid4vp_drill",
                 "test_oid4vp_conformance_drill", "test_sdk_drill", "test_app_drill",
@@ -526,7 +526,7 @@ UNSHARDED_SUITES = {
                 "test_event_partition_migration", "test_database_settings", "test_db_state", "test_db_reference", "test_operator_data",
                 "test_pgbackrest_conf", "test_db_init", "test_dev_tunnel", "test_tree_gate",
                 "test_transparency_tools", "test_govulncheck_gate", "test_window_traffic", "test_ci_installs",
-                "test_caddy_vex_premise", "test_helm_chart", "test_polaris_start"],
+                "test_caddy_vex_premise", "test_helm_chart", "test_polaris_start", "test_linux_install"],
     # The standalone packages. 2026-09-17: none of these was named here, and
     # `check_local_gate_covers_ci` did not notice because it compared this list against
     # `polaris-coverage.sh` instead of against the workflow that gates the push. Nine
@@ -545,6 +545,7 @@ UNSHARDED_SUITES = {
     "lab/interop/eudi-dev/capture": ["test_capture"],
     "lab/interop/eudi-dev": ["test_walk"],
     "lab/interop/negative-vectors": ["test_vectors"],
+    "lab/interop/same-answer-vectors": ["test_vectors"],
     # Needs node and npm; packs and installs offline into a temporary project.
     "packages/polaris-negative-vectors": ["test_package"],
     "lab/interop/swiyu": ["test_swiyu"],
@@ -595,6 +596,7 @@ UNSHARDED_RUNNERS = {
     "lab/interop/eudi-dev/capture": ("unittest", None),
     "lab/interop/eudi-dev":     ("unittest", None),
     "lab/interop/negative-vectors": ("unittest", None),
+    "lab/interop/same-answer-vectors": ("unittest", None),
     "packages/polaris-negative-vectors": ("unittest", None),
     "lab/interop/swiyu":        ("unittest", None),
     "lab/interop/status-list/revoked": ("unittest", None),

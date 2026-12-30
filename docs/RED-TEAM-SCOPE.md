@@ -362,9 +362,12 @@ this scope. The threat model already exists; the engagement tests it.
 
 ## Disclosure timeline
 
-Findings flow to the maintainer first, by the channel in
-[SECURITY.md](../SECURITY.md). The fix timeline follows the same policy:
-Critical within 14 days, High within 30, Medium within 90, Low within 180.
+A finding in the software goes to the maintainer first, by the channel in
+[SECURITY.md](../SECURITY.md). A finding in the installation, such as its
+settings, its keys or its host, goes to the authority that commissioned the
+engagement. For a finding in the software, the fix timeline follows the same
+policy: Critical within 14 days, High within 30, Medium within 90, Low within
+180.
 Public disclosure defaults to 90 days from the initial report, extended for
 Critical findings as the patch warrants. The firm is credited, with its
 consent, in [CHANGELOG.md](../CHANGELOG.md) at the patch ship.

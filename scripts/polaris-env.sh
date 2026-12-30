@@ -14,9 +14,9 @@
 #   POLARIS_ENV_FILE, when it is set (set and empty: no file);
 #   otherwise the EnvironmentFile of polaris.service, when that unit runs THIS checkout;
 #   otherwise none (a development or CI checkout, or a host without systemd).
-# It is read the way systemd reads it: one KEY=VALUE per line, lines starting with '#' or ';'
-# ignored, leading and trailing blanks trimmed, one pair of surrounding quotes removed, nothing
-# expanded and nothing executed. A variable the caller has already set wins over the file.
+# It is read the way systemd reads it: one KEY=VALUE per line, the last line for a name counts, lines starting
+# with '#' or ';' ignored, the blanks around the name and the value trimmed, one pair of surrounding quotes
+# removed, nothing expanded and nothing executed. A variable the caller has already set wins over the file.
 #
 # polaris_secrets_dir prints the directory compose reads the secrets from. With a sealed backend
 # (age, awskms) POLARIS_SECRETS_DIR must name the tmpfs the store is unsealed into: polaris.service
@@ -43,7 +43,7 @@ polaris_env_file() {
 }
 
 polaris_load_env() {
-    local file line key val
+    local file line key val from_file=" "
     file=$(polaris_env_file)
     [[ -n "${file}" ]] || return 0
     if [[ ! -r "${file}" ]]; then
@@ -51,7 +51,7 @@ polaris_load_env() {
         return 0
     fi
     while IFS= read -r line || [[ -n "${line}" ]]; do
-        [[ "${line}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+        [[ "${line}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]] || continue
         key="${BASH_REMATCH[1]}"
         val="${BASH_REMATCH[2]}"
         val="${val#"${val%%[![:space:]]*}"}"
@@ -60,8 +60,9 @@ polaris_load_env() {
         else
             val="${val%"${val##*[![:space:]]}"}"
         fi
-        [[ -n "${!key+x}" ]] && continue
+        [[ -n "${!key+x}" && "${from_file}" != *" ${key} "* ]] && continue
         export "${key}=${val}"
+        from_file="${from_file}${key} "
     done < "${file}"
     POLARIS_ENV_LOADED="${file}"
     echo "polaris-env: read ${file}" >&2
