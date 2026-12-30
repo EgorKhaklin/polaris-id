@@ -222,6 +222,18 @@ class DecideCwtTests(unittest.TestCase):
         key, ds = make_ds()
         self.refused(decide(token(key=key, chain=der(ds))), "signer", "1.0.18013.5.1.2")
 
+    def test_a_signer_naming_the_status_signing_usage_is_accepted(self):
+        """No extended key usage is asked of an mdoc's list signer and only the document signer's
+        is refused, so id-kp-oauthStatusSigning (1.3.6.1.5.5.7.3.45) is no obstacle to either list."""
+        key = ec.generate_private_key(P256)
+        cert = make_cert("Test Status List Signer", key.public_key(), "Test IACA", IACA_KEY, usage="sign",
+                         ski=True, eku=[mdoc_status.sdjwt.x509.ObjectIdentifier("1.3.6.1.5.5.7.3.45")])
+        for mechanism in mdoc_status.MECHANISMS:
+            with self.subTest(mechanism=mechanism):
+                verdict = decide(token(mechanism, key=key, chain=der(cert)), mechanism)
+                self.assertEqual((verdict["checked"], verdict["status"]), (True, status.INVALID),
+                                 verdict["reason"])
+
     def test_a_ca_leaf_is_refused(self):
         key = ec.generate_private_key(P256)
         cert = make_cert("Signer CA", key.public_key(), "Test IACA", IACA_KEY, ca=True, usage="ca", ski=True)

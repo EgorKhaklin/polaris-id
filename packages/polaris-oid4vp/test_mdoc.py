@@ -1473,6 +1473,15 @@ class DeviceResponseTests(MdocCase):
                 self.refused("issuer_key", "extended key usage permits no",
                              mint(doctype=PID, items=(el("family_name", "x", PID),), ds=ds, ds_key=key))
 
+    def test_a_status_list_signers_usage_is_not_a_document_signers(self):
+        """id-kp-oauthStatusSigning names a signer of status lists. A certificate that states it
+        alone signs no MSO, for the mDL's profile or for a docType without one."""
+        key, ds = make_ds(eku=[x509.ObjectIdentifier("1.3.6.1.5.5.7.3.45")])
+        for response in (mint(ds=ds, ds_key=key),
+                         mint(doctype=PID, items=(el("family_name", "x", PID),), ds=ds, ds_key=key)):
+            self.refused("issuer_key", "extended key usage permits no MSO signing: "
+                                       "1.3.6.1.5.5.7.3.45", response)
+
     def test_an_mdl_ds_issued_through_an_intermediate_is_refused(self):
         root, cas, ds, ds_key = self.chain_of(1)
         chain = [der(ds), der(cas[0])]
