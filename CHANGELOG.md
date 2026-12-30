@@ -11,11 +11,15 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Security
 
-- The lab's cheqd walk installs tar 8.1.6: the oldest release clear of the six advisories published against 8.0.2 on 2026-12-29.
+- The lab's cheqd walk installs tar 8.2.2, the oldest release with no published advisory on 2026-12-30.
 
 ### Fixed
 
 - polaris-oid4vp moves to 1.5.1: the first commands of its README start the verifier as printed. Before, `serve` refused to start, because the command did not name the host the certificate was made for. The verifier itself is that of 1.5.0.
+
+### Added
+
+- The site has three guides: [check an EU digital wallet in Python](https://polaris-id.org/eu-wallet-python), [check that somebody is over 18 without seeing the name](https://polaris-id.org/over-18-without-name), and [check an ID with a post-quantum signature, offline](https://polaris-id.org/post-quantum-signature).
 
 ## v1.1.1 — 2026-12-26 (security fixes to the sign-in)
 
