@@ -36,14 +36,46 @@ does, in order:
    installer refuses a key that does not match its family). It never pipes a
    download into a shell. Skipped if `docker compose` already works.
 2. **app**: the repository at `/opt/polaris` (it is already there if you cloned
-   as above), the production images built, secrets generated into
-   `polaris_web/secrets/` (a 0700 directory; see [`SECRETS.md`](SECRETS.md)),
-   `/etc/polaris/polaris.env` written from
+   as above), the production images built, `/etc/polaris/polaris.env` written from
    [`deploy/linux/polaris.env.example`](../../deploy/linux/polaris.env.example),
+   secrets generated into
+   `polaris_web/secrets/` (a 0700 directory; see [`SECRETS.md`](SECRETS.md)),
    the systemd units installed and enabled, the stack started, migrations and
    database objects synced, the TLS edge asserted to serve a public route, and
    `/api/health` asserted healthy at the app's own address (the edge answers
    the health paths 404 from outside).
+
+Run it with `sudo`. When the folder already holds a signing key or a session key and the server has no
+`/etc/polaris/polaris.env`, the script stops before its first step: it installs no package, writes no
+file and starts no service. A folder copied from another server brings the secrets of the authority
+there. The message names one of the secrets it found; there can be others. Go on in one of three ways.
+
+- **A new authority** makes secrets of its own. If the message names a file in `/opt/polaris`, first
+  move that folder away. Do not delete it:
+
+  ```bash
+  sudo mv /opt/polaris /opt/polaris.copied
+  ```
+
+  Then install from a clean copy of the source, as with the three commands above. The moved folder
+  still holds the other authority's secrets: let nobody but root read it.
+- **The same authority on another server**: put its `polaris.env` at `/etc/polaris/polaris.env`,
+  then its folder with `polaris_web/secrets/` at `/opt/polaris`, and run the script there.
+- **An authority whose server has its own secrets and never had that file**, for example because you
+  started its Compose stack by hand or made the secrets first: make the file from
+  [`deploy/linux/polaris.env.example`](../../deploy/linux/polaris.env.example), set `POLARIS_DOMAIN`
+  and your other settings in it, and run the script again. The secrets stay.
+
+  ```bash
+  sudo install -D -m 0600 /opt/polaris/deploy/linux/polaris.env.example /etc/polaris/polaris.env
+  sudo -e /etc/polaris/polaris.env
+  ```
+
+Give your server's own domain in the third command: with the example's `polaris.example.org` the script
+stops before its first step. When the server has `/etc/polaris/polaris.env`, the script keeps it as it
+is, and the `POLARIS_DOMAIN` in it must be the one you give. If it is another one, or still the
+example's, the script stops there too and names both. When it goes on, its line about the secrets says
+whether the signing key was found there or made now.
 
 Expect 5 to 10 minutes on first run (the app image builds liboqs for ML-DSA-65).
 It ends with:
@@ -69,7 +101,7 @@ sudo scripts/polaris-key-event.sh register 1 --current
 The first creates the administrator: production disables the seeded demo accounts at first boot,
 so `/login` refuses everyone until one exists
 ([`DEPLOYMENT.md`](DEPLOYMENT.md#the-first-operator-account)). The second registers the signing key
-this install minted, for authority 1 (the issuer in the notional data), read from the running app's
+this install signs with, for authority 1 (the issuer in the notional data), read from the running app's
 own key store ([`DEPLOYMENT.md`](DEPLOYMENT.md#the-signing-keys-registration)). Until it is
 registered, a relying party's verification of every credential the stack issues answers "not a
 verifiable presentation"; it registers the key from its first signature, so a credential issued

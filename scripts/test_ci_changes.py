@@ -84,9 +84,10 @@ class WhatAChangeMaySkip(unittest.TestCase):
         # test_app opens docs/design/substrate.md and docs/reference/openapi.yaml (and test_app runs
         # in the application-role and real-PQC jobs); the DR drill writes docs/operator/DR-DRILLS.md; the Linux install
         # job runs lab/strategy/006/issue_and_pack.py, so that directory is off the allowlist,
-        # its prose included.
+        # its prose included; test_linux_install holds the installer to docs/operator/LINUX-SERVER.md.
         for p in ("docs/design/substrate.md", "docs/reference/openapi.yaml", "docs/operator/DR-DRILLS.md",
-                  "lab/strategy/006/issue_and_pack.py", "lab/strategy/006/README.md"):
+                  "lab/strategy/006/issue_and_pack.py", "lab/strategy/006/README.md",
+                  "docs/operator/LINUX-SERVER.md"):
             r = classify([p])
             self.assertTrue(r["full"], p)
             self.assertFalse(ch.allowlisted(p), p)

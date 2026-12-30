@@ -69,7 +69,9 @@ CLASSIFIED_EVENTS = ("pull_request",)
 #: its path, by a directory above it, or by a join of path segments that reaches it.
 #: Deliberately absent, because a skippable job reads them: lab/strategy/006/ (the Linux install
 #: job runs issue_and_pack.py), docs/operator/OPERATIONS.md (scripts/test_restore_schema_check.py
-#: runs the commands it gives for after a restore), and everything outside docs/, site/, lab/ and the prose files.
+#: runs the commands it gives for after a restore), docs/operator/LINUX-SERVER.md
+#: (scripts/test_linux_install.py holds the installer to it), and everything outside docs/, site/,
+#: lab/ and the prose files.
 ALLOWLIST = (
     # The top-level prose files.
     "CHANGELOG.md",
@@ -210,7 +212,6 @@ ALLOWLIST = (
     "docs/operator/INSTALL.md",
     "docs/operator/KEY-CEREMONY.md",
     "docs/operator/KUBERNETES.md",
-    "docs/operator/LINUX-SERVER.md",
     "docs/operator/PILOT.md",
     "docs/operator/PRIVACY.md",
     "docs/operator/QUANTUM-EVENT.md",

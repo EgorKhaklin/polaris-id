@@ -526,7 +526,7 @@ UNSHARDED_SUITES = {
                 "test_event_partition_migration", "test_database_settings", "test_db_state", "test_db_reference", "test_operator_data",
                 "test_pgbackrest_conf", "test_db_init", "test_dev_tunnel", "test_tree_gate",
                 "test_transparency_tools", "test_govulncheck_gate", "test_window_traffic", "test_ci_installs",
-                "test_caddy_vex_premise", "test_helm_chart", "test_polaris_start"],
+                "test_caddy_vex_premise", "test_helm_chart", "test_polaris_start", "test_linux_install"],
     # The standalone packages. 2026-09-17: none of these was named here, and
     # `check_local_gate_covers_ci` did not notice because it compared this list against
     # `polaris-coverage.sh` instead of against the workflow that gates the push. Nine
