@@ -24,6 +24,10 @@
 -- legal_name='Adrian Vasquez' returns no rows because that token (T1) is
 -- in RESERVE state and has produced no verification events yet; this is
 -- intentional and demonstrates the schema's strictness.
+--
+-- Every end date here and in 10_auth.sql is in 2035 or later, so the sample does not run out while
+-- somebody uses it. SampleDataEndsTests (polaris_web/test_app.py) fails when one is less than a
+-- year ahead. The one nearer date is ECDSA-P256's own deprecation date.
 -- ============================================================================
 
 -- Wipe before insert. Order matters: junctions first, then records, then the
@@ -151,7 +155,7 @@ VALUES
 -- ============================================================================
 -- IDENTITY TOKENS (5 rows)
 -- One token per individual.
---   T1: Egor — RESERVE (newly provisioned, awaits biometric enrollment)
+--   T1: Adrian, RESERVE (newly provisioned, awaits biometric enrollment)
 --   T2: Maria — ACTIVE, signed under ML-DSA-65
 --   T3: James — ACTIVE, signed under ML-DSA-87 (high assurance)
 --   T4: Priya — ACTIVE, filed under SLH-DSA-128s (registry diversity; no SLH-DSA signer is wired)
@@ -165,7 +169,7 @@ INSERT INTO IdentityToken
      individual_id, issuing_agency_id, algorithm_id, predecessor_token_id,
      activation_sequence, status, issued_date, activated_date, expiration_date)
 VALUES
-    -- T1: Egor (RESERVE, no biometric enrollment yet)
+    -- T1: Adrian (RESERVE, no biometric enrollment yet)
     ('TKN-PA-2026-000001', 'SN-PA-001', 'TitanQ-3',
      'NONE',    NULL,             NULL,    NULL,
      1, 2, 1, NULL,
@@ -266,15 +270,15 @@ INSERT INTO DeviceBinding
      authorized_date, expires_date, status)
 VALUES
     (2, 'PHONE',  'SE-AAPL-A18-7e3f9a4b1d27c08e9a7e1ae3b8bc5e4c', 'SECURE_ENCLAVE',
-     '2026-01-23 10:00:00', '2027-01-23 10:00:00', 'ACTIVE'),
+     '2026-01-23 10:00:00', '2035-01-23 10:00:00', 'ACTIVE'),
     (2, 'WATCH',  'SE-AAPL-S10-9f2e8d4c1b7a3e5f9c8b2d1a4e7f6c3b', 'SECURE_ENCLAVE',
-     '2026-01-25 14:30:00', '2027-01-25 14:30:00', 'ACTIVE'),
+     '2026-01-25 14:30:00', '2035-01-25 14:30:00', 'ACTIVE'),
     (3, 'PHONE',  'SE-GOOG-T8-a7b2c5d8e1f4a7b2c5d8e1f4a7b2c5d8',  'TITAN_SECURITY',
-     '2026-02-04 09:15:00', '2027-02-04 09:15:00', 'ACTIVE'),
+     '2026-02-04 09:15:00', '2035-02-04 09:15:00', 'ACTIVE'),
     (3, 'TABLET', 'SE-MSFT-S10-d4e7a1c8b5f2e9d6a3c0b7e4f1d8a5c2', 'TRUSTED_PLATFORM_MODULE',
-     '2026-02-05 16:45:00', '2027-02-05 16:45:00', 'ACTIVE'),
+     '2026-02-05 16:45:00', '2035-02-05 16:45:00', 'ACTIVE'),
     (4, 'PHONE',  'SE-AAPL-A19-c8b5f2e9d6a3c0b7e4f1d8a5c2e9d6a3', 'SECURE_ENCLAVE',
-     '2026-02-11 12:00:00', '2027-02-11 12:00:00', 'ACTIVE');
+     '2026-02-11 12:00:00', '2035-02-11 12:00:00', 'ACTIVE');
 
 -- ============================================================================
 -- BLOCKCHAIN ANCHORS (2 rows)
@@ -436,13 +440,13 @@ INSERT INTO IssuerDiscretionPolicy
 -- explicitly does NOT auto-derive enrollment from token state — these
 -- have to be hand-recorded as the policy events they represent.
 --
--- Individuals 1-4 (Egor / Maria / James / Priya) have non-terminal
+-- Individuals 1-4 (Adrian / Maria / James / Priya) have non-terminal
 -- tokens → ENROLLED.
 -- Individual 5 (David Okafor) was ENROLLED, then his token was
 -- administratively revoked → LAPSED.
 INSERT INTO EnrollmentStatusEvent
     (individual_id, status, transition_reason, recorded_by_agency_id, notes) VALUES
-    (1, 'ENROLLED', 'TOKEN_ISSUED',       2, 'Egor enrolled at PA Identity Bureau (T1 RESERVE).'),
+    (1, 'ENROLLED', 'TOKEN_ISSUED',       2, 'Adrian enrolled at PA Identity Bureau (T1 RESERVE).'),
     (2, 'ENROLLED', 'TOKEN_ISSUED',       3, 'Maria enrolled at CA Identity Office (T2 ACTIVE).'),
     (3, 'ENROLLED', 'TOKEN_ISSUED',       1, 'James enrolled at Federal Identity Service (T3 ACTIVE).'),
     (4, 'ENROLLED', 'TOKEN_ISSUED',       1, 'Priya enrolled at Federal Identity Service (T4 ACTIVE).'),

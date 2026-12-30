@@ -1,8 +1,7 @@
 # 008: Polaris at population scale
 
-**Opened 2026-10-01.** STRATEGIC-BUILD under the [operating contract](../../docs/OPERATING-CONTRACT.md),
-on the owner's direction of 2026-10-01: Polaris is to hold eight billion credentials and more, for
-as long as it runs. State: OPEN. The falsifiers in section 10 were written before the changes they
+**Opened 2026-10-01.** STRATEGIC-BUILD under the [operating contract](../../docs/OPERATING-CONTRACT.md).
+Subject: pages that cost the same at any size. State: OPEN. The falsifiers in section 10 were written before the changes they
 judge; sections 11 to 14 record what they found. Steps 1 to 3 (the Overview, the operation
 forms, the lists and record pages) and the first part of step 4 (the enrolment summary, the
 signals queue) are done; the Atlas, the SQL console's bounds, the revocation procedure's counts
@@ -12,8 +11,8 @@ and the 64-bit keys are next.
 
 ## The finding that started it
 
-The [capacity model](../../docs/design/capacity-model.md) sizes every id space against the
-roadmap's planning target, 350M persons, and on every push it reports that
+The [capacity model](../../docs/design/capacity-model.md) sizes every id space against its
+planning target, 350M persons, and on every push it reports that
 `Individual.individual_id` and `IdentityToken.token_id` are 32-bit `SERIAL`s lasting about 29
 years at the stated enrollment rate. It reports that and decides nothing. ROADMAP.md marks P2,
 "Scale architecture (1 to 10M persons, HA)", as built.

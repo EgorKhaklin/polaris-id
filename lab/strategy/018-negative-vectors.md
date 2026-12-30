@@ -4,6 +4,10 @@
 valuable to someone who never installs Polaris. State: OPEN. The falsifiers in section 10 were written before the
 build. Step 9's first set is [lab/interop/negative-vectors](../interop/negative-vectors/README.md).
 
+**Update 2026-12-24:** the six-week falsifier of section 10 did not fire: an outside project's CI
+has run the vectors since 2026-10-16, and further projects since
+([the scoreboard](../EXTERNAL-NOUNS.md#use)).
+
 ---
 
 ## 1. What capability is being considered?

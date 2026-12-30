@@ -115,6 +115,8 @@ If, by 2026-12-31, no external party has used the dev tunnel to reach a Polaris 
 wallet (a row on the scoreboard), it reverts to lab and the product keeps only the production origin
 path.
 
+*Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
+
 ## 11. What the falsifiers found (the verifier dev tunnel, 2026-10-02)
 
 Run on one machine. `cloudflared tunnel --url http://localhost:9444` returned a public

@@ -1,56 +1,51 @@
+{# An authority: a new one, or a change to one (administrators only). A refused form keeps what was
+   typed; what was wrong is the flash message above it. CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}{{ action }} Agency{% endblock %}
+{% import "_ui.html" as ui with context %}
+{% block title %}{% if row %}Edit authority #{{ row.agency_id }}{% else %}Add an authority{% endif %}{% endblock %}
 {% block content %}
-<h1>{{ action }} Agency{% if row %} #{{ row.agency_id }}{% endif %}</h1>
+{% set was = request.form if request.method == 'POST' else (row or {}) %}
+{% set level = (was.authorization_level or '')|string %}
+{% if row %}
+{{ ui.page_head('Edit authority #%d'|format(row.agency_id), lede='Change the record of %s.'|format(row.name)) }}
+{% else %}
+{{ ui.page_head('Add an authority', lede='An office that will issue, verify, revoke or witness. It cannot be deleted afterwards.') }}
+{% endif %}
 
-<form method="post" class="standard narrow">
+<form method="post" class="form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% call ui.field('name', 'Name') %}
+    <input type="text" id="name" name="name" required maxlength="200" autocomplete="off" value="{{ was.name }}">
+    {% endcall %}
     <div class="form-row">
-        <div class="form-group full">
-            <label for="name">Agency Name</label>
-            <input type="text" id="name" name="name" required maxlength="200"
-                   value="{{ row.name if row else '' }}">
-        </div>
+        {% call ui.field('agency_type', 'Type') %}
+        <select id="agency_type" name="agency_type" required>
+            {% if not was.agency_type %}<option value="">Choose&hellip;</option>{% endif %}
+            {% for opt in ['FEDERAL', 'STATE', 'COUNTY', 'PRIVATE', 'MUNICIPAL'] %}
+            <option value="{{ opt }}"{% if was.agency_type == opt %} selected{% endif %}>{{ opt|capitalize }}</option>
+            {% endfor %}
+        </select>
+        {% endcall %}
+        {% call ui.field('jurisdiction', 'Jurisdiction', help='US for a federal office, or a state such as US-PA.') %}
+        <input type="text" id="jurisdiction" name="jurisdiction" required maxlength="10" autocomplete="off"
+               aria-describedby="jurisdiction-help" value="{{ was.jurisdiction }}">
+        {% endcall %}
+        {% call ui.field('authorization_level', 'Level', help='1 is a limited verifier, 5 a federal issuer.') %}
+        <select id="authorization_level" name="authorization_level" required aria-describedby="authorization_level-help">
+            {% if not level %}<option value="">Choose&hellip;</option>{% endif %}
+            {% for n in ['1', '2', '3', '4', '5'] %}
+            <option value="{{ n }}"{% if level == n %} selected{% endif %}>{{ n }}</option>
+            {% endfor %}
+        </select>
+        {% endcall %}
     </div>
-
-    <div class="form-row">
-        <div class="form-group">
-            <label for="agency_type">Agency Type</label>
-            <select id="agency_type" name="agency_type" required>
-                {% for opt in ['FEDERAL', 'STATE', 'COUNTY', 'PRIVATE', 'MUNICIPAL'] %}
-                    <option value="{{ opt }}" {% if row and row.agency_type == opt %}selected{% endif %}>{{ opt }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="form-group">
-            <label for="jurisdiction">Jurisdiction</label>
-            <input type="text" id="jurisdiction" name="jurisdiction" required maxlength="10"
-                   placeholder="e.g. US, US-PA"
-                   value="{{ row.jurisdiction if row else '' }}">
-            <span class="help">Federal: 'US'; State: 'US-PA', 'US-CA', etc.</span>
-        </div>
-        <div class="form-group">
-            <label for="authorization_level">Authorization Level</label>
-            <select id="authorization_level" name="authorization_level" required>
-                {% for n in [1, 2, 3, 4, 5] %}
-                    <option value="{{ n }}" {% if row and row.authorization_level == n %}selected{% elif not row and n == 3 %}selected{% endif %}>{{ n }}</option>
-                {% endfor %}
-            </select>
-            <span class="help">1 = limited verifier; 5 = federal issuer</span>
-        </div>
-        <div class="form-group">
-            <label for="justification">Justification</label>
-            <textarea id="justification" name="justification" required minlength="20"
-                      rows="3" maxlength="500"
-                      placeholder="Why this authority exists, or why its level is changing"></textarea>
-            <span class="help">At least 20 characters. Creating an authority, or raising the
-            level it operates at, is recorded with this reason and cannot be un-recorded.</span>
-        </div>
-    </div>
-
+    {% call ui.field('justification', 'Why', help='At least 20 characters. Adding an authority, or raising its level or changing its type or jurisdiction, is recorded with this reason, and the record cannot be taken back.') %}
+    <textarea id="justification" name="justification" required minlength="20" rows="3" maxlength="500"
+              aria-describedby="justification-help">{{ request.form.justification }}</textarea>
+    {% endcall %}
     <div class="form-actions">
-        <button type="submit" class="btn">{{ action }}</button>
-        <a href="{{ url_for('agencies_list') }}" class="btn btn-secondary">Cancel</a>
+        <button type="submit" class="btn btn-primary">{{ 'Save the changes' if row else 'Add this authority' }}</button>
+        <a href="{{ url_for('agencies_list') }}" class="btn btn-ghost">Cancel</a>
     </div>
 </form>
 {% endblock %}

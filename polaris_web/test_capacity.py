@@ -275,15 +275,14 @@ class RealSchemaTests(unittest.TestCase):
         self.assertEqual(near["width"], "SERIAL")
         self.assertFalse(near["exhausts_within_horizon"])
 
-    def test_every_target_is_quoted_from_the_roadmap(self):
-        roadmap = os.path.join(os.path.dirname(REAL_SCHEMA), "..", "ROADMAP.md")
-        with open(os.path.normpath(roadmap)) as fh:
-            import re
-            text = re.sub(r"\s+", " ", fh.read())
+    def test_every_target_is_quoted_from_the_page_that_states_it(self):
+        page = os.path.join(os.path.dirname(REAL_SCHEMA), "..", "docs", "design", "capacity-model.md")
+        with open(os.path.normpath(page)) as fh:
+            text = " ".join(line[1:].strip() for line in fh if line.startswith(">"))
         for key, target in capacity.TARGETS.items():
             import re as _re
             quote = _re.sub(r"\s+", " ", target["quote"])
-            self.assertIn(quote, text, f"{key} is not the roadmap's own words")
+            self.assertIn(quote, text, f"{key} is not the page's own words")
 
     def test_a_met_verdict_carries_what_it_rests_on(self):
         """A verdict and its assumption travel together or the verdict cannot be graded."""

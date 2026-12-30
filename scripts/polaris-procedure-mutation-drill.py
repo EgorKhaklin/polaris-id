@@ -186,9 +186,13 @@ def _env() -> dict:
 
 
 def _connect(env):
-    return psycopg2.connect(host=env["POLARIS_DB_HOST"], port=env["POLARIS_DB_PORT"],
+    conn = psycopg2.connect(host=env["POLARIS_DB_HOST"], port=env["POLARIS_DB_PORT"],
                             dbname=env["POLARIS_DB_NAME"], user=env["POLARIS_DB_USER"],
                             password=env.get("POLARIS_DB_PASSWORD") or None)
+    # A catalog read must not leave a transaction open: every suite run reloads 09_grants.sql, which waits
+    # until each open transaction of the database has ended (WAIT).
+    conn.autocommit = True
+    return conn
 
 
 def _definitions(conn) -> dict:

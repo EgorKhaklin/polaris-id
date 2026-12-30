@@ -408,7 +408,7 @@ def _server_env(args):
     if args.fault == "redis":
         env["POLARIS_REDIS_URL"] = "redis://127.0.0.1:%d/0" % args.redis_port
     if sys.platform == "darwin":
-        # As polaris_mac_launch.sh has done since v8.99. Without it, a worker the master forks
+        # Without it, a worker the master forks
         # AFTER start-up dies at once on macOS ("+[NSCharacterSet initialize] may have been in
         # progress in another thread when fork() was called ... Crashing instead"), so one
         # killed worker became a crash loop of respawns: 34 in 8 seconds, measured 2026-09-28.

@@ -74,8 +74,8 @@ what does not, and the evidence for each row.
 
 The candidate stays a candidate: no outside operator reaches a running instance without the author.
 
-Update 2026-10-11: the tree moved to 1.0.0 on another route: IDFoundry/OID4VCgo's CI runs the
-verifier, polaris-oid4vp, daily ([the scoreboard](../EXTERNAL-NOUNS.md#use)).
+Update 2026-10-11: the tree moved to 1.0.0 on another route, the verifier's
+([a run by another project](../EXTERNAL-NOUNS.md#use)).
 This record's case for operability stands.
 
 ## 8. What other work would be delayed?
@@ -91,6 +91,7 @@ behaviour only under `POLARIS_ENV=production`.
 
 - **Nobody uses it.** If no named operator outside the project attempts an install from release
   artifacts by 2027-01-15, stop after the single-host node and record why.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 - **It is not plug-and-play.** If an install on a fresh host from release artifacts needs more than
   five operator inputs or fifteen minutes, packaging is not the gap; record what is.
 - **The gate says more than its evidence.** If a PASS row's citation stops resolving, the check

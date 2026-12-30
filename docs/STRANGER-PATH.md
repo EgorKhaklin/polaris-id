@@ -56,8 +56,8 @@ curl -fsSLO $r/vectors/anchors/ml-dsa-65-issuer.json
 polaris-verify --pqc-provider auto --issuer-anchor ml-dsa-65-issuer.json --pack ml-dsa-65-valid.json
 ```
 
-It prints `signature_valid:  True` and `issuer_trusted:   True`, and exits 0. Walked 2026-12-23 as written,
-with `polaris-verify` 1.0.0rc10 in a clean Debian container with Python 3.12; the tampered vector beside it,
+It prints `signature_valid:  True` and `issuer_trusted:   True`, and exits 0. Walked 2026-12-26 from an
+empty directory, with `polaris-verify` 1.0.0rc11 and the system Python 3.9.6 on macOS; the tampered vector beside it,
 `ml-dsa-65-tampered-signature.json`, exited 2.
 
 ## 0. Prerequisites
@@ -179,12 +179,6 @@ From the verifier's terminal, which is the line that matters:
 
 That is a credential presented by software written by someone else, signed with a key that
 never left their wallet, and accepted. **You are done.**
-
-If you are not this repository's author, one more step is worth more to the project than
-anything in it: open an issue at <https://github.com/EgorKhaklin/polaris-id/issues> saying it
-worked, on what platform, and on what date. A stranger's accepted presentation is the evidence
-the project's scoreboard ([lab/EXTERNAL-NOUNS.md](../lab/EXTERNAL-NOUNS.md)) is still missing,
-and it records a row only with a name and a date, so say whether you are willing to be named.
 
 ## 8. If anything failed
 

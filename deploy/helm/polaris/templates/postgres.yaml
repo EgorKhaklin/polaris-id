@@ -170,6 +170,7 @@ spec:
             - {name: POLARIS_ENV, value: production}
             - {name: POLARIS_APP_PASSWORD_FILE, value: /run/secrets/polaris_db_password}
             - {name: POLARIS_REPLICATOR_PASSWORD_FILE, value: /run/secrets/polaris_replicator_password}
+            - {name: POLARIS_REGISTRAR_PASSWORD_FILE, value: /run/secrets/registrar/polaris_registrar_password}
             - {name: POLARIS_PGBACKREST_ENABLED, value: {{ ternary "1" "0" .Values.pgbackrest.enabled | quote }}}
             {{- if .Values.pgbackrest.enabled }}
             - {name: POLARIS_PGBACKREST_S3_BUCKET, value: {{ .Values.pgbackrest.s3.bucket | quote }}}
@@ -190,6 +191,7 @@ spec:
             - {name: secrets, mountPath: /run/secrets/polaris_db_root_password, subPath: polaris_db_root_password, readOnly: true}
             - {name: secrets, mountPath: /run/secrets/polaris_db_password, subPath: polaris_db_password, readOnly: true}
             - {name: secrets, mountPath: /run/secrets/polaris_replicator_password, subPath: polaris_replicator_password, readOnly: true}
+            - {name: registrar, mountPath: /run/secrets/registrar, readOnly: true}
             - {name: secrets, mountPath: /etc/polaris-pg-certs/server.crt, subPath: postgres_server.crt, readOnly: true}
             - {name: secrets, mountPath: /etc/polaris-pg-certs/server.key, subPath: postgres_server.key, readOnly: true}
             - {name: secrets, mountPath: /etc/pgbackrest/conf.d/repo-creds.conf, subPath: pgbackrest_repo_creds.conf, readOnly: true}
@@ -226,6 +228,15 @@ spec:
               - {key: postgres_server.crt, path: postgres_server.crt}
               - {key: postgres_server.key, path: postgres_server.key}
               - {key: pgbackrest_repo_creds.conf, path: pgbackrest_repo_creds.conf}
+        # The login that makes registration codes: read once, at the first init. Optional, so a Secret
+        # an operator made before this key existed still starts the pod; no other pod names it.
+        - name: registrar
+          secret:
+            secretName: {{ include "polaris.secretName" . }}
+            defaultMode: 0440
+            optional: true
+            items:
+              - {key: polaris_registrar_password, path: polaris_registrar_password}
   volumeClaimTemplates:
     - metadata:
         name: data

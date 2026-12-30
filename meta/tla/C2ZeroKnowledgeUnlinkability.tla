@@ -9,17 +9,22 @@
  would prove a CHECK constraint holds, which it does by construction, and
  would say nothing about whether the holder is identifiable.
 
- THE PROPERTY WORTH PROVING is what an observer with EVERY recorded row can
- conclude. Polaris records two things per zero-knowledge verification: the
- event (no token_id) and a consumed nonce in ZkVerificationNonce, keyed by
- (epoch_id, context_id, nonce). The scoped nullifier (P9.3) is that nonce, and
- it is derived from the holder's own secret:
+ THE PROPERTY WORTH PROVING is what an observer with EVERY record can conclude,
+ where the records are the verification events (no token_id) and the nullifiers
+ that relying parties have kept. A proof bundle carries a scoped nullifier
+ (P9.3), derived from the holder's own secret:
 
      nullifier = Poseidon(secret || scope || epoch_id)
 
- So the recorded value DOES vary with the holder. That is deliberate: it is how
- one relying party refuses a second claim from the same person. The question is
- whether it lets two relying parties compare notes.
+ A relying party that enforces one person once keeps the nullifiers it has seen
+ for its scope and the epoch, and compares a new one with them (the SDKs'
+ nullifiers_link and nullifiersLink). That value DOES vary with the holder, and
+ that is deliberate: it is how one relying party refuses a second claim from the
+ same person. The question is whether it lets two relying parties compare notes.
+
+ ZkVerificationNonce is a separate mechanism and is not modeled here. It stores
+ the caller's nonce, keyed by (epoch_id, context_id, nonce), so that one proof is
+ accepted once; it holds no value derived from the holder.
 
  THREE PROPERTIES, and the tension between them is the whole design:
 
@@ -47,8 +52,8 @@
  unlinkability. It proves nothing about Poseidon.
 
  MODELS: chk_disclosure_token_consistency IN polaris_sql/01_schema.sql
- MODELS: ZkVerificationNonce IN polaris_sql/01_schema.sql
  MODELS: nullifier IN polaris_zk/src/lib.rs
+ MODELS: nullifiers_link IN sdk/python/polaris_verify/__init__.py
  ***************************************************************************)
 
 EXTENDS Naturals, FiniteSets
@@ -67,9 +72,9 @@ ASSUME
 
 VARIABLES
     events,     \* recorded verification events
-    nonces      \* consumed nonces, as the verifier that recorded them holds them
+    nullifiers  \* seen nullifiers, as the verifier that kept them holds them
 
-vars == << events, nonces >>
+vars == << events, nullifiers >>
 
 (***************************************************************************
  The nullifier, modelled as an injective function of its inputs rather than
@@ -81,25 +86,25 @@ Nullifier(h, v, e) ==
 
 TypeOK ==
     /\ events \subseteq [verifier : Verifiers, epoch : Epochs]
-    /\ nonces \subseteq [verifier : Verifiers, value : (Holders \X Nat \X Epochs)]
+    /\ nullifiers \subseteq [verifier : Verifiers, value : (Holders \X Nat \X Epochs)]
 
 Init ==
     /\ events = {}
-    /\ nonces = {}
+    /\ nullifiers = {}
 
 (***************************************************************************
  A holder proves membership to a verifier. What is RECORDED is the event
- (carrying no holder) and the consumed nullifier. The holder is a parameter
- of the action and appears in no recorded field except through the
+ (carrying no holder) and the nullifier the verifier keeps. The holder is a
+ parameter of the action and appears in no recorded field except through the
  nullifier, which is the whole question.
  ***************************************************************************)
 Prove(h, v, e) ==
     /\ h \in Holders /\ v \in Verifiers /\ e \in Epochs
-    \* Anti-replay: the same nullifier cannot be consumed twice by the same
-    \* verifier, which is ZkVerificationNonce's primary key.
-    /\ ~ \E n \in nonces : n.verifier = v /\ n.value = Nullifier(h, v, e)
+    \* One person once: a verifier refuses a nullifier it already keeps for
+    \* this epoch.
+    /\ ~ \E n \in nullifiers : n.verifier = v /\ n.value = Nullifier(h, v, e)
     /\ events' = events \cup {[verifier |-> v, epoch |-> e]}
-    /\ nonces' = nonces \cup {[verifier |-> v, value |-> Nullifier(h, v, e)]}
+    /\ nullifiers' = nullifiers \cup {[verifier |-> v, value |-> Nullifier(h, v, e)]}
 
 Next == \E h \in Holders, v \in Verifiers, e \in Epochs : Prove(h, v, e)
 
@@ -127,7 +132,7 @@ OneVerifierRecognisesARepeat ==
  they saw the same person: no value recorded by one appears in another's.
  ***************************************************************************)
 NoTwoVerifiersCanLink ==
-    \A n1, n2 \in nonces :
+    \A n1, n2 \in nullifiers :
         n1.verifier /= n2.verifier => n1.value /= n2.value
 
 ============================================================================

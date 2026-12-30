@@ -62,7 +62,7 @@ Two verifiers who kept their transcripts link on any one of them in a single str
 comparison, and both of their verifiers had told them the correlation was bounded.
 
 This is the shape the lab exists to catch. A mechanism was present, so the property was
-assumed. The nullifier bounds what a verifier should **store**; it says nothing about what
+assumed. A scoped handle bounds what a verifier should **store**; it says nothing about what
 it was **shown**, and only the second one is a fact about the transcript.
 
 **The fix.** `bounded` now requires a scoped nullifier *and* the absence of any field that
@@ -411,15 +411,14 @@ The handles differ, as the design intends. The **absence** does not. A colluding
 fingerprint of the holder's device state, and the bit is worth more to the adversary the
 rarer it is, because the set it names is small.
 
-**The cause is fixed, and the message now says what the state costs.** `holder-keygen`
-catches `URLError` and tells the holder the key is saved, the wallet is half-bound, the
-missing field is visible at every relying party, and how to finish. Pinned by
-`test_an_unreachable_instance_explains_the_half_bound_wallet`, which asserts the message and
-not merely the exit code, and which fails when the handler is removed.
+**The cause is fixed.** `holder-keygen` keeps a new key in `holder_key.json.pending` until the
+instance has answered that it is bound, so a binding nobody answered leaves no key a presentation
+could prove with. Pinned by
+`test_a_lost_answer_is_finished_with_the_same_code_and_the_same_key`, which asserts that no key is
+in use after an unanswered call.
 
-**Scope.** The bit still exists for any wallet already in that state; the message is for the
-next holder, not the previous one. The other seven conditionals are verifier-controlled, which
-means they do not separate holders answering the SAME request. Field ordering does not vary
+**Scope.** The bit exists for a wallet that holds a key and no binding of it. The other seven
+conditionals are verifier-controlled, which means they do not separate holders answering the SAME request. Field ordering does not vary
 in the shipped builder, which emits a dict literal in source order. Format minor version is
 one value today.
 

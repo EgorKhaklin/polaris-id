@@ -67,8 +67,12 @@ carries as much context as it can.
 
 `polaris-purge.sh` reads those cutoffs back and passes them to
 `uc_archive_purge` as `p_class_cutoffs`, in the order token lifecycle,
-verification, enrollment, auth audit. The coverage pre-check counts per class
-at that class's own cutoff.
+verification, enrollment, auth audit. The coverage pre-check compares, per class
+at that class's own cutoff, the rows the procedure would delete with the rows the
+archive holds, by id and timestamp. The comparison and the deletion are one
+transaction, committed only when each table lost exactly as many rows as were
+compared. A row the procedure would delete and the archive does not hold stops
+the purge, which prints the table, the counts and the first ids.
 
 The procedure does not resolve the cutoffs itself, and the reason matters:
 `retention_cutoff()` is relative to `now()`, so re-resolving at purge time
@@ -102,9 +106,9 @@ deletes did not. It does now, before anything is deleted.
 
 The limit worth stating: the manifest is not signed, so an edit to both the
 CSVs and their recorded hashes passes that check. What still catches it is the
-coverage pre-check, which compares the manifest's row counts against the live
-database, and the checkpoint, which records the tarball hash in an append-only
-row.
+coverage pre-check, which compares the CSVs' rows with the live database's by id
+and timestamp, and the checkpoint, which records the tarball hash in an
+append-only row.
 
 ## Why the decision is append-only
 

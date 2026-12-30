@@ -11,6 +11,7 @@ body:
         - polaris-verify (the offline verifier)
         - polaris-oid4vp (the OpenID4VP verifier)
         - polaris-sdk-python or polaris-sdk-ts
+        - polaris-id-cli (the command line)
         - The server, the schema or the operator application
         - Something else
     validations:

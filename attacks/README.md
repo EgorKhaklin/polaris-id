@@ -8,9 +8,10 @@ the defense *fails* to stop it. The rule is simple:
 
 This is the opposite of a check that greps for a string. A grep proves a line
 exists; an attack proves the defense *holds* when something hostile is thrown at
-it. The two suites run in CI on every push (`polaris-verify.py`'s witnesses in the
-`pqc-real` job for the crypto suite, the app + Postgres in the `test` job for the
-db suite), and `check_attacks_run` keeps them wired.
+it. The three suites run in CI: the crypto suite in the `pqc-real` job, against
+`polaris-verify.py`'s witnesses, and the db and controls suites in the `test-core` job,
+against the app + Postgres. `check_attacks_run` keeps the crypto and db suites wired,
+and `check_controls_as_attacks` the controls suite.
 
 ## Run them
 
@@ -39,6 +40,8 @@ defenses actually held.
 | `wrong_key` | a genuine signature against an unrelated public key | rejected |
 | `placeholder_relabeled_as_real` | the dev SHA3 placeholder relabeled `ML-DSA-65` | a SHA3 binding is never accepted as a signature |
 | `empty_signature` | an empty signature | rejected |
+| `wrong_length_public_key` | a public key that is not ML-DSA-65's 1952 bytes (empty, and 32 random bytes) | refused before any witness runs: the empty one as missing, the other by the size check |
+| `wrong_length_signature` | a signature that is not ML-DSA-65's 3309 bytes (empty, and 10 random bytes) | refused before any witness runs: the empty one as missing, the other by the size check |
 | `outsider_accepted_by_federation_set` | an issuer outside the federation, presented to a party trusting a 2-issuer set | the outsider's key is not in the set; `issuer_trusted` is False (the cross-issuer boundary, PE.3) |
 | `witnesses_disagree_under_fuzz` | many random rounds (genuine, tampered, wrong-key, garbage) verified under liboqs and cryptography **separately** | the two witnesses return the same verdict every time — verify-at-use trusts one witness only because the two never disagree; a divergence is the break |
 | `app_two_witness_verify_rejects_tamper` | a tampered signature into the app's own `verify_stored_signature(both)` | both witnesses reject it |
@@ -63,6 +66,8 @@ SC as attacks, not a control-mapping document):
 | `ia2_forged_session_grants_access` | IA-2 | a forged/tampered `polaris_session` cookie does not authenticate |
 | `sc5_login_rate_limit_bypassed` | SC-5 | per-IP login attempts are rate-limited (a 429 after the limit) |
 | `sc23_csrf_protected_write_without_token` | SC-23 | a state-changing POST without a valid CSRF token is rejected (403) |
+| `ac6_rp_credential_reaches_operator_surface` | AC-6 | a relying party's bearer token gets no answer from the operator pages, the Atlas, a credential's export or the auth broker's token endpoint |
+| `ac6_rp_verdict_leaks_personal_data` | AC-6 | the `/api/v1/verify` verdict carries no personal-data field |
 
 ## The positive control
 
@@ -70,7 +75,7 @@ Every adversary here reports a defense holding by OBSERVING something: a verdict
 status, a database row. A harness that observes nothing reports every defense holding, and the
 last line of the run is the same either way:
 
-    OK: all 21 attacks failed to break their defense.
+    OK: all N attacks failed to break their defense.
 
 So each suite declares a `positive_control()` and the runner refuses to read anything else
 until it passes. The crypto one forces `verify_pack` to accept a tampered signature and

@@ -21,12 +21,16 @@
         return; // page does not have the form; nothing to do
     }
 
+    var said = hint.textContent;
+
     function update() {
         var level = disclosure.value;
         if (token) {
             token.disabled = (level === 'ZERO_KNOWLEDGE');
         }
-        if (level === 'ZERO_KNOWLEDGE') {
+        if (!level) {
+            hint.textContent = said;    // nothing chosen yet: the page's own sentence stands
+        } else if (level === 'ZERO_KNOWLEDGE') {
             hint.textContent = token
                 ? 'Zero-knowledge: the credential above is not recorded with this event.'
                 : 'Zero-knowledge: no credential is recorded with this event.';

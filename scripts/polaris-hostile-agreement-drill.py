@@ -61,6 +61,9 @@ PRESENTER = {
     "holder-chain": ["credential", "binding", "proof"],
     "timestamp-anchor": ["timestamp"],
     "cross-authority": ["pack", "manifests", "revocation_feed"],
+    # The trust list is the relying party's own choice, but it is fetched from its publisher, so
+    # what arrives is hostile input too.
+    "cross-authority-trust-list": ["pack", "manifests", "trust_list"],
 }
 
 
@@ -184,7 +187,8 @@ def _ts(payload):
 
 _FILES = {"pack": "pack_file", "assertion": "assertion_file", "object": "object_file", "grant": "grant_file",
           "revocation": "revocation_file", "agent_proof": "proof_file", "binding": "binding_file",
-          "credential": "credential_file", "timestamp": "timestamp_file", "revocation_feed": "feed_file"}
+          "credential": "credential_file", "timestamp": "timestamp_file", "revocation_feed": "feed_file",
+          "trust_list": "trust_list_file"}
 
 
 def _detached(name, payload):

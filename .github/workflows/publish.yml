@@ -175,7 +175,8 @@ jobs:
           NPM_VERSION: "12.1.0"
           NPM_INTEGRITY: "sha512-Fyhu62pNx70YCs/5+dEmJQTFVmSKwvo5CA0qvBkGDRpob42MJ6G2RQ2tdxeKM4nYnIZDqkYAxEgqtoejn9QGtQ=="
         run: |
-          curl -fsSLo "$RUNNER_TEMP/npm.tgz" "https://registry.npmjs.org/npm/-/npm-$NPM_VERSION.tgz"
+          curl -fsSLo "$RUNNER_TEMP/npm.tgz" --retry 5 --retry-delay 3 --retry-all-errors \
+            "https://registry.npmjs.org/npm/-/npm-$NPM_VERSION.tgz"
           got="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/npm.tgz" | base64 -w0)"
           [ "$got" = "$NPM_INTEGRITY" ] \
             || { echo "::error::npm $NPM_VERSION does not match its pinned integrity"; exit 1; }

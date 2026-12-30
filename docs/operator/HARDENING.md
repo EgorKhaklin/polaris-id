@@ -225,6 +225,11 @@ What each control does:
 - **Idle timeout.** A session with no request for the configured minutes ends
   on its next request (`SESSION_EXPIRED`). The cookie's own 8-hour lifetime,
   refreshed on every request, still applies on top.
+- **A route under `/api/v1` without a login is no request of the session.** A
+  holder's sign-in, a feed or a verification may be asked from a browser that
+  carries an operator's cookie. The cookie is not read there: the request
+  neither renews nor ends the session. The next request to any other route
+  does, as described here.
 - **Revocation.** A deactivated account's live sessions end on their next
   request (`SESSION_REVOKED`); `polaris-id user-passwd` and
   `polaris-id user-deactivate` revoke them immediately; logout revokes its own row;

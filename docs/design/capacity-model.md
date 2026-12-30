@@ -1,7 +1,7 @@
 # The national capacity model
 
 **Reader:** the operator or assessor asking whether this system can run a country, and the
-reviewer checking whether the answer was arrived at honestly. **Job:** validate the roadmap's
+reviewer checking whether the answer was arrived at honestly. **Job:** validate
 four stated planning targets, say which figures rest on a measurement and which on an
 assumption, and name what stops the system reaching them.
 
@@ -12,8 +12,7 @@ numbers under it are [BENCHMARK.md](../reference/BENCHMARK.md).
 
 ## 1. What the model found
 
-The roadmap states four targets and says in the same sentence that they are "to be validated,
-not asserted":
+Four planning targets, to be validated, not asserted:
 
 > 350M persons; 5,000 sustained and 50,000 peak verifications/s nationally across federated
 > instances; an enrollment surge of 200,000/day sustained during rollout years; 99.99%
@@ -21,9 +20,12 @@ not asserted":
 
 The signature cost clears every throughput target by more than an order of magnitude. The
 service around it does not: measured end to end on one 8-core machine (2026-09-27,
-[lab/evaluation](../../lab/evaluation/README.md)), `POST /api/v1/verify` served 155 to 165 per
-second with 4 or 8 workers, and the signature was 0.14 ms of a 17.8 ms request. Most of the rest
-is a new database connection per statement, three per verification.
+[lab/evaluation](../../lab/evaluation/README.md)) without the connection pool,
+`POST /api/v1/verify` served 155 to 165 per second with 4 or 8 workers, and the signature was
+0.14 ms of a 17.8 ms request. Most of the rest was a new database connection per statement,
+three per verification. With the pool, through the production path, a 4-vCPU host served 170 to
+195 per second with a vCPU or more for the app
+([2026-10-08](../reference/PERFORMANCE-BASELINE.md)).
 
 | Target | What it costs | Source |
 | --- | --- | --- |
@@ -50,8 +52,8 @@ the question.
 Most capacity arithmetic depends on a growth assumption somebody can argue with. Two of these
 do not, which is why they were acted on rather than filed.
 
-**`VerificationEvent.event_id`** grows one row per verification, and the rate is the roadmap's
-own stated target. There is no modelling step between the schema and the answer.
+**`VerificationEvent.event_id`** grows one row per verification, and the rate is the
+stated target. There is no modeling step between the schema and the answer.
 
 **`TokenStateEpochLeaf.leaf_id`** holds one row per token per epoch, so its exhaustion point is
 a COUNT OF CLOSURES rather than a duration: a 350M-credential population exhausts a 32-bit leaf

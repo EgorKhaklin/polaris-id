@@ -13,10 +13,10 @@ when something externally observable changes.
 
 | Artifact | Registry | Name | On the registry | Before it |
 |---|---|---|---|---|
-| `packages/polaris-verify/` | PyPI | `polaris-verify` | 1.0.0rc10, 2026-10-28 | 1.0.0rc9, 2026-10-28 |
+| `packages/polaris-verify/` | PyPI | `polaris-verify` | 1.0.0rc11, 2026-12-26 | 1.0.0rc10, 2026-10-28 |
 | `packages/polaris-oid4vp/` | PyPI | `polaris-oid4vp` | 1.5.0, 2026-12-17 | 1.4.0, 2026-11-26 |
-| `sdk/python/` | PyPI | `polaris-sdk-python` | 1.0.0rc10, 2026-10-28 | 1.0.0rc9, 2026-10-28 |
-| `polaris_cli/` | PyPI | `polaris-id-cli` | 1.0.0rc1, 2026-09-30 | none, the first |
+| `sdk/python/` | PyPI | `polaris-sdk-python` | 1.0.0rc11, 2026-12-26 | 1.0.0rc10, 2026-10-28 |
+| `polaris_cli/` | PyPI | `polaris-id-cli` | 1.0.0rc3, 2026-12-26 | 1.0.0rc2, 2026-12-26 |
 | `sdk/typescript/` | npm | `polaris-sdk-ts` | 1.0.0-rc.11, 2026-10-28 | 1.0.0-rc.10, 2026-10-28 |
 
 > **2026-10-04:** `polaris-oid4vp` 1.0.0rc16, approved at the environment gate and read back from PyPI:
@@ -132,7 +132,7 @@ pip install --pre polaris-sdk-python
 npm install polaris-sdk-ts@next
 ```
 
-`polaris-oid4vp` is at 1.0.0. The others take `--pre` because their current version is a release
+`polaris-oid4vp` has full releases, so pip installs the newest. The others take `--pre` because their current version is a release
 candidate and pip skips pre-releases unless told; without it pip installs 0.1.0, the previous release, which also works. npm refuses to
 publish a prerelease without a dist-tag, so a candidate goes out under `next`: `latest` stays
 on the last full release, and the candidate is `polaris-sdk-ts@next`.
@@ -163,8 +163,7 @@ install is a clone: `cd sdk/typescript && npm ci`, then `npm install
 ## What the version number says
 
 The packages went to 1.0.0-rc.1 on 15 September 2026 (`1.0.0rc1` in the Python metadata, which
-is how PEP 440 spells the same thing). The go-forward contract names five conditions for calling anything
-1.0.0, and all five hold:
+is how PEP 440 spells the same thing). Five conditions hold for 1.0.0:
 
 1. A clean-machine install works: the product boundary drill, on every push and before every
    publish, and the registry installs above.
@@ -174,15 +173,11 @@ is how PEP 440 spells the same thing). The go-forward contract names five condit
    on 2026-09-15.
 4. A named external conformance suite has been run: the OpenID Foundation's hosted suite,
    `oid4vp-1final-verifier-haip-test-plan`, across the open internet.
-5. That result is published where it is not green: 7 PASSED, 4 REVIEW, in the README, on the
-   site and in the scoreboard. REVIEW is not PASSED.
+5. That result is published: of 11 modules, 7 PASSED and 4 in REVIEW, where the suite asks a person
+   to look at a screenshot ([the record](../lab/EXTERNAL-NOUNS.md#conformance-profile)).
 
-Why a candidate and not 1.0.0: the contract's 90-day objective also asks for an operator who
-is not the author to have used the verifier. A release candidate was the number that said both
-things at once. That operator makes 1.0.0; a defect found in the candidate made the next
-candidate, which is what rc.2 was. Nothing else did. The condition was met on 2026-10-11:
-IDFoundry/OID4VCgo's CI has run polaris-oid4vp since that day, now every day ([the scoreboard](../lab/EXTERNAL-NOUNS.md#use)), and the tree and polaris-oid4vp moved to 1.0.0.
-The other four packages keep their release candidates.
+1.0.0 went out on 2026-10-11: the tree and polaris-oid4vp. The other four packages keep their release
+candidates.
 The next candidate is cut as a release, one tag and one GitHub Release that collect every defect
 fixed since the last one, and not per fix (2026-09-26; rc.4 to rc.62 moved per fix, untagged, and
 v1.0.0-rc.62 was released as one candidate covering all of them).
@@ -393,6 +388,12 @@ worse state to be in than three runs.
 | 45832933999 | 2026-11-26 | `polaris-oid4vp` 1.4.0 | dispatched from main (fb6b4555); approved at the environment gate, published by trusted publishing; read back from the live registry: PyPI serves exactly the two files the build job attached to the run (wheel sha256 f78c0332c16c3169fbdbcd838ab03c77fe1472a0e4fcc7a0732976627999fa0b, sdist sha256 036c88871ed052fb275b8191fcb25c3843ff9781ef4b3a77d902b0e2ea63956a), and a bare `pip install polaris-oid4vp` in a new virtual environment under Python 3.9.6 installs 1.4.0; the stranger's path, walked from empty directories outside the tree, installed 1.4.0 from PyPI, its one-minute script accepted with all three controls refused, with Docker and without, and its ten-minute half answered `200 authentic` |
 | 45846835481 | 2026-11-26 | `polaris-negative-vectors` 0.1.1 | staged by the `polaris-negative-vectors (npm)` target from main (32a683bb); approved by the maintainer with a second factor, live on 2026-11-27 under `latest` with SLSA provenance; read back from the live registry: shasum 8efb99282134a26e85d354dbd932259b487532d7, and the tarball's `vectors.json` and `mdoc-vectors.json` are the tracked files' blobs at that commit (095267bb, ada8bc8a) |
 | 50085813934 | 2026-12-17 | `polaris-oid4vp` 1.5.0 | after dry run 50078860958 on the same commit; dispatched from main (81cc1d80, 73 checks green); approved at the environment gate, published by trusted publishing; read back from the live registry: PyPI serves exactly the two files the build job attached to the run (wheel sha256 7dcc31fee0149b5a682c62012838ee6c70478513c091694bb53d785120001f2a, sdist sha256 c59e0140e7f41cf85a650a39cb81a61c0a605402e7b7db3ebf9ee80918fb31c2), and a bare `pip install polaris-oid4vp` from an empty directory installs 1.5.0 under Python 3.9.6 and 3.12.16, whose console answers `--help` and whose `serve --help` names `--status-same-key-prefix` and `--mdoc-status` |
+| 51872700139 | 2026-12-26 | dry run | built every artifact on the release's merge commit (06f2fa8e) and proved each installs; nothing published |
+| 51872929839 | 2026-12-26 | `polaris-verify` 1.0.0rc11 | approved at the environment gate, published by trusted publishing from main (06f2fa8e); read back from the live registry: PyPI serves exactly the two files the build job attached to the run (wheel sha256 5a689a46151af557a027e49dcb2a125542c60e1055de25ced063e40ba9b0e945, sdist sha256 07bccb38e5dcc66ef83c23170a898f41f008f9ee3a5a40e479013face0474234); installed into a clean environment outside the tree, where it accepts the published vector and refuses the tampered one |
+| 51873128285 | 2026-12-26 | `polaris-sdk-python` 1.0.0rc11 | approved at the environment gate, published by trusted publishing from main (06f2fa8e); read back from the live registry: PyPI serves exactly the two files the build job attached to the run (wheel sha256 5e658465bafa670452a1b78abbe5feae6d1c10d69eacdacb0b4702755f7da626, sdist sha256 1f4bb6f14883665c305a65912232088ff9da3abec97da9943764aeccdb703084); installed into a clean environment outside the tree |
+| 51873300051 | 2026-12-26 | `polaris-id-cli` 1.0.0rc2 | approved at the environment gate, published by trusted publishing from main (06f2fa8e); read back from the live registry: PyPI serves exactly the two files the build job attached to the run (wheel sha256 7a4be79c57a6489d29bafe1dbac5c833d4425c33db98630bc91202064f9f9ca6, sdist sha256 e96116fea97b0e78c4057ea8f382788dc7a6f6f2bdad8a17709d3c37399a9999); installed into a clean environment outside the tree, `--version` checked |
+| 51940210711 | 2026-12-26 | dry run | built every artifact on the release's merge commit (ece7f9d0) and proved each installs; nothing published |
+| 51940449739 | 2026-12-26 | `polaris-id-cli` 1.0.0rc3 | approved at the environment gate, published by trusted publishing from main (ece7f9d0); read back from the live registry: PyPI serves exactly the two files the build job attached to the run (wheel sha256 1def5e45d9a5bdbaf87eccdb215cee85bc8ebe87239804995d026411ed0ac780, sdist sha256 42f49795424bef4e639d29254915f9cd55bf142c256910f0add9164799549442); installed into a clean environment outside the tree, `--version` checked |
 
 The first dry run was once cited as cover for all four artifacts, and it had not built one of
 them. A dry run that did not build the thing being published is a rehearsal of a different
@@ -441,6 +442,8 @@ here records the earlier version's digests that no tag names any more.
 | Run | Date | Tag | What happened |
 |---|---|---|---|
 | 38131951637 | 2026-10-11 | v1.0.0 | dispatched on the tag and approved at the `ghcr` environment; the tag guard proceeded for each image (the tag was absent); published polaris-app `sha256:0368d5eb21a1bf391db166abca2af97d3b769de7ca342c02ea4f8631ff419a05`, polaris-caddy `sha256:147cfdc0abd76c09ffca19eefb31850cf5cc6a89a222c1d6d136b580cea474f2`, polaris-pgbouncer `sha256:29ad959d93b21d22dc9838e9cd86dfe8367f53d3c77a8a6f0c1bfff71253b768`, polaris-postgres `sha256:7568d73a3ceb2e9eccb4bb655a1cec59e3a948b5e92ad7808229e34913c1ecc6`, polaris-etcd `sha256:9329f0e6600ae7badd0ae3740a03cbd4ac9d19c96bdc65c223ba26975ebbb285` and the chart 1.0.0 `sha256:4ced715b9c22c25903259229dce74fa9f4cd5d3737bfac9e2f378350be8cce6f`; the run's verify job passed with both controls refused. Verified again from outside the run, anonymously (no registry login, cosign 3.1.3): each digest under the tag is the one above, each index's signature and SLSA provenance and each architecture's SBOM verify against the tag's identity, and so does the chart's signature; with a GitHub login, `gh attestation verify` passes and refuses provenance asked of an architecture's digest or under another tag |
+| 51869399461 | 2026-12-26 | v1.1.0 | dispatched on the tag and approved at the `ghcr` environment; published polaris-app `sha256:c8862ebae11ee2a05def7547e69a49d2ad86c40654524862572939955a3680f8`, polaris-caddy `sha256:72dc39163e8b3ede2119c6f883669706ee823e6a16a17502dd1d89d7cf05da9b`, polaris-pgbouncer `sha256:6efa97ffeb5bcc785d0aef38296e3744476296a123bda176c7d98c4936e6dba6`, polaris-postgres `sha256:8069d9c8291e36544d6b5f3cbfa9dafd59c269abf470c2af666fa517f6389296`, polaris-etcd `sha256:64f6178e09db3016cb60d3b426c8944e029065d107d56b28cf4514d6e7c20756` and the chart 1.1.0 `sha256:1d0c4898c350e40c995c522805793c1c663cb5032aa58b055781b93560c01570`; the run's verify job passed with both controls refused for each image and the chart's control refused. Read again from outside the run, with no registry login: each digest under the tag is the one above, and each image's index names amd64 and arm64 |
+| 51937518064 | 2026-12-26 | v1.1.1 | dispatched on the tag and approved at the `ghcr` environment; published polaris-app `sha256:728c0c720365991db4684e0fb958c4756d6381b20fa1f6f5ce4a767b7f3df5eb`, polaris-caddy `sha256:81ca77345850d1113580d58e054cdb5b53891df6fc58a95634bbb66af0caf1fd`, polaris-pgbouncer `sha256:2afd887ba60db9ff1f7cb26e2a0053a14c2d1cbb5fce3194d7d83336f50979ef`, polaris-postgres `sha256:16f58de47d7932cedf1c0e58e8b5316534f274ae4d363eebdbfd9f269d885e1b`, polaris-etcd `sha256:22481816dfa83fb91968941e85d4072e16fc82c7104fbe08302b16540b9dad16` and the chart 1.1.1 `sha256:0a27599eb0d479e784337d3599c972de65013d73d1cb0c56c4093b1d54540802`; the run's verify job passed with both controls refused for each image and the chart's control refused. Read again from outside the run, with no registry login: each digest under the tag is the one above, and each image's index names amd64 and arm64 |
 
 The commit that adds a publish to this record also brings SECURITY.md's images paragraph and
 VERIFY-RELEASE.md's status line to that release.
@@ -484,7 +487,5 @@ guard runs before the index is joined, and a publish that fails part way is fini
 
 ## After publishing
 
-Record it in [`lab/EXTERNAL-NOUNS.md`](../lab/EXTERNAL-NOUNS.md). Being installable is not
-external use and does not fill in a scoreboard row on its own: a registry download count is
-not a person. The rows that count are a named wallet, a named conformance profile with a
-score, a named relying party, and a defect filed by somebody who is not the author.
+A version run against an outside implementation gets a dated row in
+[what Polaris works with](../lab/EXTERNAL-NOUNS.md).

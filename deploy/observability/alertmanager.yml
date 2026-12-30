@@ -2,14 +2,17 @@
 #
 # A real, amtool-validated Alertmanager config. Prometheus (prometheus.yml)
 # sends the Polaris alerts here; this routes them to ONE receiver, `pager`, a
-# generic webhook that every pager product accepts (PagerDuty Events v2,
-# Opsgenie, Splunk On-Call, a Slack/Teams incoming webhook, or your own bridge).
+# generic webhook. The webhook posts Alertmanager's own JSON, so it is for a
+# receiver that takes that JSON: a bridge of your own, or a product's
+# Alertmanager integration URL. PagerDuty, Slack and Microsoft Teams take their
+# own message formats: use the native block for the one you run, sketched under
+# the receiver, in place of the webhook.
 #
 # THE PAGER URL IS A SECRET (it usually embeds the integration/routing key).
 # It is never written into this file: `url_file` reads it from a file the
 # operator mounts at /etc/alertmanager/secrets/pager_webhook_url (one line, the
 # URL). The same rule applies to the native integrations sketched at the bottom:
-# routing_key_file / api_key_file / api_url_file, never inline keys.
+# routing_key_file / api_key_file / api_url_file / webhook_url_file, never inline.
 #
 # The duress route is the point of this file. PolarisDuressEvent means a person
 # may be under coercion right now: no grouping wait, no batching interval, and
@@ -55,8 +58,10 @@ receivers:
         send_resolved: true
         # 0 = never truncate the alert list in one notification.
         max_alerts: 0
-    # Native integrations, if you prefer them to a webhook. Secrets stay in
-    # mounted files. Uncomment ONE block and mount the file it names.
+    # Native integrations: each builds its product's own message. Secrets stay
+    # in mounted files. Comment out webhook_configs above, uncomment ONE block
+    # and mount the file it names; under the observability overlay, its volume
+    # line replaces the pager_webhook_url line on the alertmanager service.
     # pagerduty_configs:
     #   - routing_key_file: /etc/alertmanager/secrets/pagerduty_routing_key
     #     severity: '{{ if eq .CommonLabels.severity "sev1" }}critical{{ else }}warning{{ end }}'
@@ -65,6 +70,9 @@ receivers:
     # slack_configs:
     #   - api_url_file: /etc/alertmanager/secrets/slack_webhook_url
     #     channel: '#polaris-oncall'
+    # Microsoft Teams, through a Workflows webhook:
+    # msteamsv2_configs:
+    #   - webhook_url_file: /etc/alertmanager/secrets/teams_workflow_url
 
 inhibit_rules:
   # If the app is down, "its info gauge is absent" is the same fact; page once.

@@ -124,7 +124,7 @@ jobs:
           EOF
           r=https://raw.githubusercontent.com/EgorKhaklin/polaris-id/main
           while read -r t; do
-            curl -fsSLO "$r/vectors/$t"
+            curl -fsSLO --retry 5 --retry-delay 3 --retry-all-errors "$r/vectors/$t"
             set +e
             polaris-verify --pqc-provider auto --issuer-anchor ml-dsa-65-issuer.json --pack "$t" --json > /dev/null
             rc=$?

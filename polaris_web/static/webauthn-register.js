@@ -49,11 +49,11 @@
     function beginCeremony() {
         clearError();
         if (!window.PublicKeyCredential) {
-            setError('WebAuthn is not supported in this browser.');
+            setError('This browser cannot use a security key.');
             return;
         }
         btn.disabled = true;
-        setStatus('Requesting registration challenge from server…');
+        setStatus('Getting ready…');
 
         var deviceLabel = (label && label.value) ? label.value.trim() : '';
 
@@ -68,10 +68,10 @@
             if (!r.ok) { throw new Error('server refused challenge (HTTP ' + r.status + ')'); }
             return r.json();
         }).then(function (options) {
-            setStatus('Touch your security key, or follow your platform authenticator prompt…');
+            setStatus('Touch your key, or follow what your browser asks.');
             return runCreate(options);
         }).then(function (attestation) {
-            setStatus('Verifying attestation…');
+            setStatus('Checking your key…');
             attestation.device_label = deviceLabel;
             return fetch('/auth/webauthn/register/finish', {
                 method: 'POST',
@@ -87,17 +87,17 @@
             return r.json().then(function (body) { return { ok: r.ok, body: body }; });
         }).then(function (res) {
             if (!res.ok || !res.body || res.body.error) {
-                setError('Enrollment failed: ' + (res.body && res.body.error ? res.body.error : 'unknown error'));
+                setError('The key was not registered: ' + (res.body && res.body.error ? res.body.error : 'unknown error'));
                 btn.disabled = false;
-                setStatus('Press the button to retry.');
+                setStatus('Press the button to try again.');
                 return;
             }
-            setStatus('Credential enrolled. Reloading…');
+            setStatus('Your key is registered. Loading the list again…');
             window.location.reload();
         }).catch(function (e) {
             setError(String(e && e.message ? e.message : e));
             btn.disabled = false;
-            setStatus('Press the button to retry.');
+            setStatus('Press the button to try again.');
         });
     }
 

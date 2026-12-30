@@ -28,8 +28,9 @@ caller asks for a genuine signature alone with `signature_only=True`); assertion
 ACTIVE and **bound** to this credential -- the same token value and the same signing key, so
 a stranger's or another credential's assertion buys nothing; the expected context, if any.
 `usable_offline` is the conjunction. The presentation code is reported present or absent
-and never interpreted: a duress presentation is indistinguishable at the verifier by design,
-because the code is matched only by the issuer, out of sight.
+and never interpreted: the verifier cannot tell a duress code from any other code, by design.
+A duress code records a signal where the issuing authority reads it: at the holder's sign-in
+(`polaris-wallet login --code`) and on the authority's verification form.
 
 ## Transfer: QR and NFC
 

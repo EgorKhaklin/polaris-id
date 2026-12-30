@@ -67,7 +67,15 @@ def _health_check_database():
             "WHERE table_schema = 'public'",
             fetch='one',
         )
-        latency_ms = round((_time.time() - t0) * 1000.0, 1)
+        elapsed = _time.time() - t0
+        # One sample per answered probe for polaris_db_query_latency_seconds,
+        # which PolarisHighDBLatency and the database SLO read.
+        if _PROM_AVAILABLE:
+            try:
+                _app._METRICS_DB_LATENCY.observe(elapsed)
+            except Exception:
+                pass
+        latency_ms = round(elapsed * 1000.0, 1)
         table_count = int(row['n']) if row else 0
         status = 'healthy'
         if latency_ms > 500:
@@ -178,7 +186,7 @@ def _health_check_zk_binary():
     """Check the Plonky2 ZK prover binary's presence and reachability.
 
     The binary is bundled at /opt/polaris/zk in the production image
-    (Dockerfile.prod). For dev, the launcher sets POLARIS_ZK_BINARY to a
+    (Dockerfile.prod). In development, POLARIS_ZK_BINARY names a
     cargo-built target. Absence is NOT unhealthy at the overall level — ZK
     is an optional Arc D primitive — but it is reported as degraded so
     operators see it.

@@ -136,8 +136,10 @@ Written 2026-12-09, before any vetting or build. The two numbers were proposed t
   round.
 - **(e) Crowd-out.** In any four weeks in which most development commits are issuer work and the
   [scoreboard](../EXTERNAL-NOUNS.md)'s external rows gain nothing: stop and ask the owner.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 - **(f) A record, not a kill.** If no outside wallet obtains a credential from the certified issuer by the release
   after the certification, the scoreboard carries the blank, as 005's criterion 4 did.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 
 ## Decision (2026-12-16)
 

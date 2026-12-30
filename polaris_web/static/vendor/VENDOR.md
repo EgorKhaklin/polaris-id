@@ -5,7 +5,7 @@ Each entry names its upstream release and licence; the fonts are byte for byte a
 
 | Asset | Source | Licence | Use |
 |---|---|---|---|
-| MapLibre GL JS 5.24.0 | https://github.com/maplibre/maplibre-gl-js | BSD-3-Clause AND MIT AND ISC AND BSD-2-Clause AND 0BSD | carried since v9.248; the Atlas globe |
+| MapLibre GL JS 5.24.2 | https://github.com/maplibre/maplibre-gl-js (npm maplibre-gl-5.24.2.tgz: dist/maplibre-gl.js, dist/maplibre-gl.css; sha512-DDk/s+91kHQ7FTz967meLpVdb1+H0g8Sn6izPaT7Mlm2LUcOk+VqcMjiTxoMuWsnvTnrkcIEgDSx7hIVAcqWWQ==) | BSD-3-Clause AND MIT AND ISC AND BSD-2-Clause AND 0BSD | the Atlas map, unmodified |
 | Inter 4.1 | https://github.com/rsms/inter/releases/tag/v4.1 (Inter-4.1.zip: web/InterVariable.woff2, LICENSE.txt) | OFL-1.1 | the console's text face, unmodified |
 | JetBrains Mono 2.304 | https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304 (fonts/webfonts/*.woff2, OFL.txt) | OFL-1.1 | identifiers, hashes and instants, unmodified |
 | Cinzel | https://github.com/google/fonts/tree/main/ofl/cinzel (Cinzel[wght].ttf, git blob d218a0b9) | OFL-1.1 | the POLARIS wordmark only, unmodified |
@@ -25,4 +25,4 @@ Each entry names its upstream release and licence; the fonts are byte for byte a
 | `lucide/LICENSE` | 3208 | `b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57` |
 | `lucide/sprite.svg` | 17996 | `af4e80bb5a2260e335bbfd06fe927d0db5618e3158415441c8591999c7ef6af7` |
 | `maplibre-gl.css` | 70024 | `ab1e70d59ec40465bae7e7030da2f3ccf28133fd502e62bd598eefbadfd7a732` |
-| `maplibre-gl.js` | 1056837 | `45a9b07a9189ce56054c620a947ccf41e291e58c95e9b61533b740aaa65ee5cb` |
+| `maplibre-gl.js` | 1060736 | `e9981d3455ab05bc493f11b7ec16148d4445335722dc1f48effb8abccf896db9` |

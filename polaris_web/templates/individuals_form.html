@@ -1,36 +1,37 @@
+{# A person's record: a new one, or a correction (administrators only). A refused form keeps what was
+   typed; what was wrong is the flash message above it. CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}{{ action }} Individual{% endblock %}
+{% import "_ui.html" as ui with context %}
+{% block title %}{% if row %}Edit person #{{ row.individual_id }}{% else %}Add a person{% endif %}{% endblock %}
 {% block content %}
-<h1>{{ action }} Individual{% if row %} #{{ row.individual_id }}{% endif %}</h1>
+{% set was = request.form if request.method == 'POST' else (row or {}) %}
+{% if row %}
+{{ ui.page_head('Edit person #%d'|format(row.individual_id), lede='Correct the record of %s.'|format(row.legal_name)) }}
+{% else %}
+{{ ui.page_head('Add a person', lede='Makes a record of who someone is, and nothing else.') }}
+<div class="callout" role="note">{{ ui.icon('info') }}<p>To give someone their first credential, <a href="{{ url_for('uc1_issue') }}">issue it</a> instead: that
+    makes their record and the credential in one step, and never adds to a record made here.
+    A record made here gets a credential only through a <a href="{{ url_for('uc9_queue') }}">recovery</a>.</p></div>
+{% endif %}
 
-<form method="post" class="standard narrow">
+<form method="post" class="form narrow">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% call ui.field('legal_name', 'Legal name') %}
+    <input type="text" id="legal_name" name="legal_name" required maxlength="200" autocomplete="off"
+           value="{{ was.legal_name }}">
+    {% endcall %}
     <div class="form-row">
-        <div class="form-group">
-            <label for="legal_name">Legal Name</label>
-            <input type="text" id="legal_name" name="legal_name" required maxlength="200"
-                   value="{{ row.legal_name if row else '' }}">
-        </div>
-        <div class="form-group">
-            <label for="date_of_birth">Date of Birth</label>
-            <input type="date" id="date_of_birth" name="date_of_birth" required
-                   value="{{ row.date_of_birth if row else '' }}">
-        </div>
+        {% call ui.field('date_of_birth', 'Date of birth') %}
+        <input type="date" id="date_of_birth" name="date_of_birth" required value="{{ was.date_of_birth }}">
+        {% endcall %}
+        {% call ui.field('jurisdiction', 'Jurisdiction', help='Country and state, such as US-PA.') %}
+        <input type="text" id="jurisdiction" name="jurisdiction" required maxlength="10" autocomplete="off"
+               aria-describedby="jurisdiction-help" value="{{ was.jurisdiction }}">
+        {% endcall %}
     </div>
-
-    <div class="form-row">
-        <div class="form-group">
-            <label for="jurisdiction">Jurisdiction</label>
-            <input type="text" id="jurisdiction" name="jurisdiction" required maxlength="10"
-                   placeholder="e.g. US-PA"
-                   value="{{ row.jurisdiction if row else '' }}">
-            <span class="help">ISO 3166-2 code (e.g. US-PA, US-CA, US-NY)</span>
-        </div>
-    </div>
-
     <div class="form-actions">
-        <button type="submit" class="btn">{{ action }}</button>
-        <a href="{{ url_for('individuals_list') }}" class="btn btn-secondary">Cancel</a>
+        <button type="submit" class="btn btn-primary">{{ 'Save the changes' if row else 'Add this person' }}</button>
+        <a href="{{ url_for('individuals_list') }}" class="btn btn-ghost">Cancel</a>
     </div>
 </form>
 {% endblock %}

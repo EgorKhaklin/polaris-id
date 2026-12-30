@@ -84,20 +84,20 @@ def main():
     v = V.verify_id_token(tok, audience=RP, nonce=NONCE, trusted_anchors=[ISS["key_hex"]])
     tampered = dict(tok); tampered["enrollment"] = "EXEMPT"
     expired = token(iat=now - timedelta(hours=1))
-    stepped = token(acr="polaris:possession+zk")
+    stepped = token(acr="polaris:possession+key")
 
     checks = [
         ("the ID token is authentic (two witnesses)", v["token_authentic"], True),
         ("it was issued to THIS relying party and carries ITS nonce", (v["audience_matches"], v["nonce_matches"]), (True, True)),
         ("it is fresh and the issuer is trusted", (v["fresh"], v["issuer_trusted"]), (True, True)),
-        ("the subject is a credential hash, never a token or a person",
+        ("the subject is an opaque value, never a token or a person",
          (len(v["sub"]) == 64 and all(c in "0123456789abcdef" for c in v["sub"]), "TKN-HOLDER-1" not in json.dumps(tok)), (True, True)),
         ("a token for ANOTHER relying party is refused (audience)", V.verify_id_token(tok, audience="rp_other_client_000000001")["audience_matches"], False),
         ("a token with another login's nonce is refused (nonce)", V.verify_id_token(tok, nonce="nonce-other")["nonce_matches"], False),
         ("an expired token is authentic but not fresh", (V.verify_id_token(expired)["token_authentic"], V.verify_id_token(expired)["fresh"]), (True, False)),
         ("a tampered token is not authentic", V.verify_id_token(tampered)["token_authentic"], False),
         ("a token from an issuer the relying party does not trust", V.verify_id_token(tok, trusted_anchors=[STRANGER["key_hex"]])["issuer_trusted"], False),
-        ("a step-up token names its assurance (acr)", V.verify_id_token(stepped)["acr"], "polaris:possession+zk"),
+        ("a step-up token names its assurance (acr)", V.verify_id_token(stepped)["acr"], "polaris:possession+key"),
         ("hostile input does not crash the verifier", V.verify_id_token("nope")["token_authentic"], False),
     ]
 
@@ -109,7 +109,7 @@ def main():
         print("  %-72s %-10s %-10s %s" % (label, str(got), str(expected), "OK" if ok else "WRONG"))
     if ok_all:
         print("\nOK: a relying party verifies an ID token offline under real ML-DSA-65 -- signature, audience, nonce, "
-              "freshness, issuer trust -- with a subject that is a credential hash and never a token; wrong audience, "
+              "freshness, issuer trust -- with a subject that is an opaque value and never a token; wrong audience, "
               "wrong nonce, expiry, tampering, an untrusted issuer and hostile input are all refused.")
         return 0
     print("\nFAIL: an ID-token verdict was wrong.", file=sys.stderr)

@@ -2,14 +2,11 @@
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 /* polaris_web/static/sql-console.js
  *
- * Example-query click-to-paste for /sql.
+ * Example queries for /sql: each one gets a button that copies it into the
+ * #sql field, ready to edit and run. A click on the query itself does the same.
  *
- * When the user clicks an example <pre> element, copy its textContent
- * into the #sql textarea so they can immediately edit + run it.
- *
- * v8.46: externalized from sql_console.html inline `onclick=`
- * attribute. The handler is now attached via addEventListener,
- * since inline `onclick=` is blocked under `script-src 'self'`.
+ * Attached with addEventListener, since an inline `onclick=` is blocked under
+ * `script-src 'self'`. Without this script the examples are plain text to copy.
  *
  * No external dependencies.
  */
@@ -18,11 +15,20 @@
     if (!target) {
         return; // page does not have the SQL console
     }
-    var examples = document.querySelectorAll('.example-list .example-item pre');
-    examples.forEach(function (pre) {
-        pre.addEventListener('click', function () {
+    document.querySelectorAll('.example-list .example-item').forEach(function (item) {
+        var pre = item.querySelector('pre');
+        var label = item.querySelector('.ex-label');
+        function use() {
             target.value = pre.textContent;
             target.focus();
-        });
+        }
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm';
+        button.textContent = 'Use this query';
+        if (label) button.setAttribute('aria-label', 'Use this query: ' + label.textContent);
+        button.addEventListener('click', use);
+        pre.addEventListener('click', use);
+        item.appendChild(button);
     });
 })();

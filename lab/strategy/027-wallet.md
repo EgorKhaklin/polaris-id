@@ -18,10 +18,12 @@ added at adoption on 2026-12-16, before any vetting.
 
 - **(a) Who needs it.** A named outside party (a holder, an issuer, a relying party or a reviewer) runs the wallet or
   its engine by 2027-02-15. If none does, the wallet stays in lab/ and is not submitted for certification.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 - **(b) The presentation half.** Step 3 (the OpenID4VP HAIP wallet plan) green locally by 2027-02-01, before the kill
   line of 2027-03-12.
 - **(c) Crowd-out.** In any four weeks in which most development commits are wallet work and the
   [scoreboard](../EXTERNAL-NOUNS.md)'s external rows gain nothing: stop and ask the owner.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 - **(d) Vetting.** An outside wallet library passes section 5's vetting (licence, HAIP coverage, code) before any
   build on it; if none passes, stop and bring the owner the cost of writing the standard-format core ourselves.
 

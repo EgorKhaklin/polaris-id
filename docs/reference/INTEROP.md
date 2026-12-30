@@ -74,7 +74,7 @@ rows above (eudi-dev's PID provider, Procivis, vck, Credo, OID4VCgo) are verifie
 | OpenID Foundation conformance suite, hosted | 2026-09-15; 2026-09-24 | plan `oid4vp-1final-verifier-haip-test-plan`, Verifier, `sd_jwt_vc`, `direct_post.jwt`, on 0.1.0 and on 1.0.0rc7 | 11 of 11 modules finished, both times | the author | [SPEC-COMPLIANCE](SPEC-COMPLIANCE.md#openid-certified), [the Foundation's listing](https://openid.net/certification/certified-oid4vp-haip-final/) |
 | OpenID Foundation conformance suite, its newest images | 2026-10-04; weekly | the HAIP verifier plan's `sd_jwt_vc` modules, on this repository's runner | passed on 2026-12-08 | the author | [the wallet canary](https://github.com/EgorKhaklin/polaris-id/actions/runs/48111449610) |
 | OpenID Foundation suite's wallet (Nimbus JOSE) | every test run | a `direct_post.jwt` response it built, replayed in the package's tests | decrypts and verifies; tampered copies are refused | the author | [test_conformance_capture.py](../../packages/polaris-oid4vp/test_conformance_capture.py) |
-| Project Wycheproof | every push | the ML-DSA-65 verify vectors at 613a2e44cb64, under both signature implementations | 58 of 58 | the author | [the scoreboard](../../lab/EXTERNAL-NOUNS.md#outside-test-corpus) |
+| Project Wycheproof | every push | the ML-DSA-65 verify vectors at 613a2e44cb64, under both signature implementations | 58 of 58 | the author | [the record](../../lab/EXTERNAL-NOUNS.md#outside-test-corpus) |
 | IETF Token Status List draft-21, and `@sd-jwt/jwt-status-list` 0.19.0 | 2026-10-04 | the draft's vectors and signed example, and lists the library signed | every status matched | the author | [status-list](../../lab/interop/status-list/README.md) |
 | SIROS `transaction_data` vectors | 2026-10-10 | the published vectors of wallet-frontend #354 and #361 | passed | the author | [transaction-data](../../lab/interop/transaction-data/README.md) |
 
@@ -120,5 +120,5 @@ Defects found in a row's implementation and reported in public, with their state
 | EU reference PID issuer | [issue 662](https://github.com/eu-digital-identity-wallet/eudi-srv-pid-issuer/issues/662): its docker-compose test keystore's `mso_mdoc` signing certificate lacks the ISO 18013-5 Annex B extensions | open |
 | Axle | [pull request 93](https://github.com/openwallet-foundation-labs/axle/pull/93): Bouncy Castle in its Kotlin test dependencies to 1.86, as the walk lifts it | open |
 
-Dated runs, earlier versions included, are kept in the
-[scoreboard](../../lab/EXTERNAL-NOUNS.md#wallets).
+Dated runs, earlier versions included, are kept in
+[what Polaris works with](../../lab/EXTERNAL-NOUNS.md#wallets).

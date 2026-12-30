@@ -111,7 +111,7 @@ break.
 
 - **Every route in the application**, which since 2026-09-18 is
   [app.py](../polaris_web/app.py) plus the route modules split out of it:
-  [rp_api.py](../polaris_web/rp_api.py) (the 36 `/api/v1` routes),
+  [rp_api.py](../polaris_web/rp_api.py) (the `/api/v1` routes),
   [atlas_routes.py](../polaris_web/atlas_routes.py),
   [operator_routes.py](../polaris_web/operator_routes.py),
   [use_case_routes.py](../polaris_web/use_case_routes.py),
@@ -152,8 +152,8 @@ break.
   honoured only behind `POLARIS_TRUST_PROXY`
   ([HARDENING.md](operator/HARDENING.md) section 13). Attempt to spoof an
   allowed address and to use the policy as a password oracle.
-- **CSRF and the security headers.** `csrf_protect`, `reject_cross_site`,
-  and `apply_security_headers` in
+- **CSRF and the security headers.** `csrf_protect` and
+  `apply_security_headers` in
   [security.py](../polaris_web/security.py); the CSP forbids inline scripts
   (C5).
 - **Atlas APIs** (`/api/atlas/*`): bounded result sets (C8). Attempt an
@@ -208,9 +208,10 @@ break.
   [polaris_sql/migrations](../polaris_sql/migrations/README.md)). Attempt to
   roll the schema back below the WebAuthn, session-registry, or quota
   migrations and operate the app against it.
-- The `polaris_app` role grants in [09_grants.sql](../polaris_sql/09_grants.sql):
-  privilege beyond `SELECT`, `INSERT`, `UPDATE`, `DELETE` on the application
-  tables.
+- The `polaris_app` role grants in [09_grants.sql](../polaris_sql/09_grants.sql).
+  The file grants `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the tables and then
+  revokes writes table by table, so most tables end up read-only to the role. A
+  finding is any privilege the role holds beyond what the whole file leaves it.
 
 ### Key custody
 

@@ -1,55 +1,64 @@
 {% extends "base.html" %}
 {% block title %}Sign in{% endblock %}
+{% block head %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='night.css') }}?v={{ polaris_version }}">
+{% endblock %}
 {% block public %}
-<main id="main" class="auth" tabindex="-1">
-    <section class="auth-brand" aria-label="Polaris">
-        <div class="auth-ident">
-            <img src="{{ url_for('static', filename='brand/polaris-logo.png') }}" alt="The Polaris seal" width="104" height="104">
-            <span class="wordmark">POLARIS</span>
-            <p>The issuing authority's console: credentials issued and kept current here, verifiable
-               by anyone, offline, against the authority's published keys.</p>
-            <div class="env-badge">Pre-pilot · <span class="ver">v{{ polaris_version }}</span></div>
-        </div>
-        <div class="auth-maker">
+{# The door: one picture from the project site, the night vigil, and the form in its dark half.
+   The page is dark in both themes, because the picture is. CSP C5: no inline script or style. #}
+<main id="main" class="door night" tabindex="-1">
+    <picture class="night-view" aria-hidden="true">
+        <source type="image/avif" srcset="{{ url_for('static', filename='night/vigil.avif') }}">
+        <img src="{{ url_for('static', filename='night/vigil.webp') }}" alt="" width="1672" height="941" fetchpriority="high">
+    </picture>
+
+    <section class="night-brand" aria-label="Polaris">
+        <img class="mark" src="{{ url_for('static', filename='brand/polaris-mark.webp') }}" alt="" width="52" height="52">
+        <span class="wordmark">POLARIS</span>
+    </section>
+
+    <section class="door-form" aria-labelledby="signin-h">
+        {% include "_flash.html" %}
+        <h1 id="signin-h">Sign in</h1>
+        <p class="lede">If you have registered a security key, it is asked for next.</p>
+
+        <form method="post" class="login-form" autocomplete="off" spellcheck="false" novalidate>
+            {# Decoy fields defeat Chrome/Edge autofill even when autocomplete=off #}
+            <input type="text" name="prevent_autofill" autocomplete="off"
+                   class="decoy" tabindex="-1" aria-hidden="true">
+            <input type="password" name="prevent_autofill_pw" autocomplete="new-password"
+                   class="decoy" tabindex="-1" aria-hidden="true">
+
+            <div class="login-error" id="loginError" role="alert" aria-live="polite"></div>
+
+            <div class="form-group">
+                <label for="username">Username</label>
+                <input type="text" id="username" name="username" autofocus
+                       autocomplete="off" autocapitalize="none"
+                       maxlength="50" pattern="[a-z0-9._-]{3,50}"
+                       value="{{ username }}">
+            </div>
+            <div class="form-group">
+                <label for="password">Password</label>
+                <input type="password" id="password" name="password"
+                       autocomplete="new-password"
+                       maxlength="128">
+            </div>
+            <button type="submit" class="btn btn-primary btn-lg btn-block">Sign in</button>
+        </form>
+
+        <p class="door-note">Authorized staff only. Every sign-in, and every attempt that fails,
+           is recorded.</p>
+    </section>
+
+    <section class="door-foot" aria-label="About this console">
+        <p>The issuing authority's own office: credentials are issued, looked up and ended here.</p>
+        <div class="door-marks">
             <a class="maker" href="https://github.com/EgorKhaklin" rel="noopener" aria-label="Khaklin Technologies">
                 <span class="maker-lockup" aria-hidden="true"></span>
             </a>
-        </div>
-    </section>
-
-    <section class="auth-form">
-        <div class="auth-card">
-            {% include "_flash.html" %}
-            <h1>Sign in</h1>
-            <p class="lede">With your operator account. If you have registered a security key, it is asked for next.</p>
-
-            <form method="post" class="login-form" autocomplete="off" spellcheck="false" novalidate>
-                {# Decoy fields defeat Chrome/Edge autofill even when autocomplete=off #}
-                <input type="text" name="prevent_autofill" autocomplete="off"
-                       style="display:none" tabindex="-1" aria-hidden="true">
-                <input type="password" name="prevent_autofill_pw" autocomplete="new-password"
-                       style="display:none" tabindex="-1" aria-hidden="true">
-
-                <div class="login-error" id="loginError" role="alert" aria-live="polite"></div>
-
-                <div class="form-group">
-                    <label for="username">Username</label>
-                    <input type="text" id="username" name="username" autofocus
-                           autocomplete="off"
-                           maxlength="50" pattern="[a-z0-9._-]{3,50}"
-                           value="{{ username }}">
-                </div>
-                <div class="form-group">
-                    <label for="password">Password</label>
-                    <input type="password" id="password" name="password"
-                           autocomplete="new-password"
-                           maxlength="128">
-                </div>
-                <button type="submit" class="btn btn-primary btn-lg btn-block">Sign in</button>
-            </form>
-
-            <p class="auth-note">Authorized use only. Every authentication event is recorded in the
-               audit log.</p>
+            {% if test_system %}<span class="test-mark">Test system</span>{% endif %}
+            <span class="env-version">v{{ polaris_version }}</span>
         </div>
     </section>
 </main>

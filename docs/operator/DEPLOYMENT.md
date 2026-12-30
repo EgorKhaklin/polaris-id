@@ -9,7 +9,7 @@ the init script, and the compose stack read.
 
 | Path | Use it when | Runbook |
 |---|---|---|
-| macOS evaluation launcher | A laptop, a demo, a first look. Docker Desktop only; seeded demo accounts; port 2222. | [`INSTALL.md`](INSTALL.md) |
+| Your own computer | A first look or a demo. Needs Docker only; three test accounts; `http://localhost:2222`, answered to that computer only. | [`INSTALL.md`](INSTALL.md) |
 | Single-host Docker Compose | One host you administer by hand: Caddy TLS edge, gunicorn, PgBouncer, PostgreSQL 16 with pgBackRest, Redis. The reference production path. | This page, below |
 | Scripted Linux server under systemd | A fresh Debian, Ubuntu, or RHEL-family host. One script installs Docker, secrets, `polaris.env`, the compose stack as `polaris.service`, and the backup timers. Upgrades on that host use the compose path below. | [`LINUX-SERVER.md`](LINUX-SERVER.md), then [`HARDENING.md`](HARDENING.md) |
 | Helm reference profile | An authority whose platform is a Kubernetes cluster with an enforcing CNI. | [`KUBERNETES.md`](KUBERNETES.md) |
@@ -86,7 +86,12 @@ plus whatever overlays `POLARIS_COMPOSE_EXTRA` names. In order:
    (app, edge, pooler, database, etcd) built by
    [`scripts/polaris-image-build.sh`](../../scripts/polaris-image-build.sh) `--stack prod`.
 5. Infrastructure up (`postgres`, `pgbouncer`, `redis`, `caddy`) without
-   touching the app containers, so the running app keeps serving.
+   touching the app containers, so the running app keeps serving. A database
+   container that is made anew can get another address, so a query has to reach
+   the database through the pooler before the deploy goes on. When none does
+   within 10 seconds, the pooler is started again; when still none does, the
+   deploy stops here and says so. A pooler that reaches the database is not
+   touched.
 6. Migrations applied and database objects synced against the running server
    (`polaris-migrate.sh --up` and `--sync-objects`, both piped over stdin into
    the postgres container). WAL archiving is on by default
@@ -107,8 +112,8 @@ plus whatever overlays `POLARIS_COMPOSE_EXTRA` names. In order:
    re-tag.
 
 `staging` runs the identical flow; point `POLARIS_DOMAIN` at the staging
-hostname yourself, the script does not derive it; `dev` delegates
-to the macOS launcher.
+hostname yourself, the script does not derive it; `dev` starts
+the laptop stack (`polaris.sh`).
 
 ### Zero-downtime deploys (blue-green profile)
 
@@ -204,7 +209,7 @@ a real admin exists. Create it with
 
 The seeded credentials themselves live in the SQL seed
 ([`polaris_sql/10_auth.sql`](../../polaris_sql/10_auth.sql)) and in
-[`INSTALL.md`](INSTALL.md), where they belong: the evaluation launcher.
+[`INSTALL.md`](INSTALL.md), the guide to the laptop stack.
 
 ### The signing key's registration
 
@@ -248,6 +253,17 @@ once (only the secret's scrypt hash is kept):
 ./scripts/polaris-rp-register.sh "<organization>" --justification "<why, at least 20 characters>"
 ```
 
+### Registration codes for holder keys
+
+A holder registers their own key with a one-time code handed over in person.
+[`scripts/polaris-registration-code.sh`](../../scripts/polaris-registration-code.sh) makes one as the
+login `polaris_registrar`, through the postgres container, and prints it once
+([OPERATIONS.md](OPERATIONS.md), [SECRETS.md](SECRETS.md#41-the-login-that-makes-registration-codes)):
+
+```bash
+./scripts/polaris-registration-code.sh "<credential>"
+```
+
 ## Environment variables
 
 Every row is read by [`polaris_web/app.py`](../../polaris_web/app.py),
@@ -269,11 +285,11 @@ the remaining variables come from the shell or `polaris.env`.
 | `POLARIS_TRUSTED_PROXIES` | The edge's: the L7 load balancer in front of it, by address range (`10.0.0.0/8`, or several separated by spaces). Its `X-Forwarded-For` is then read right to left past those hops only, so the app is told the client's own address and a client cannot forge it (`scripts/polaris-client-ip-drill.sh`). Behind an L4 balancer that rewrites source addresses (SNAT), name it in `POLARIS_EDGE_PROXY_PROTOCOL_FROM` instead, or keep the address on the balancer (on Kubernetes the chart's Service uses `externalTrafficPolicy: Local`). | unset: no proxy trusted |
 | `POLARIS_EDGE_PROXY_PROTOCOL_FROM` | The edge's: the L4 balancers that send a PROXY protocol header (v1 or v2) with each connection, by address range. The edge reads the client's address from their header and parses none from any other source, so a client that sends its own fails the TLS handshake (`scripts/polaris-client-ip-drill.sh`). Turn PROXY protocol on at the balancer first; until it sends the header, a named balancer's connections read as its own address. The chart's value is `edge.proxyProtocolFrom`. | unset: none is read |
 | `POLARIS_DEMO_MODE` | Serves the public synthetic walkthrough at `/demo` and the landing page's demo call to action. Defaults to on outside production and is ignored under `POLARIS_ENV=production`, so real records are never advertised as notional. | on outside production, off in production |
-| `POLARIS_LAUNCHER_WATCH` | Turns on the macOS launcher's browser-presence beacon and its two control routes (`/api/heartbeat`, `/api/quit`). Set by the launcher and the dev compose; a server deployment leaves it off and the routes answer 404. | off |
-| `POLARIS_DEPLOYMENT_LABEL` | The provenance label a production Atlas shows (an operator-chosen deployment name, for example `COUNTY OF EXAMPLE`). Outside production the Atlas labels itself `NOTIONAL DATA`; in production with no label it shows none. | unset |
+| `POLARIS_DEPLOYMENT_LABEL` | The provenance label a production Atlas shows (an operator-chosen deployment name, for example `COUNTY OF EXAMPLE`). Outside production the Atlas shows none, and every page carries the mark "Test system"; in production with no label it shows none. | unset |
 | `POLARIS_METRICS_ALLOW` | Which clients the edge lets reach `/metrics`, `/api/metrics` and the health answers (`/api/health`, `/api/health/ready`, `/api/health/live`); everyone else gets 404. The metrics surfaces carry the duress signal, the health answers report every component, and none authenticates. Caddy syntax, a CIDR such as `10.20.0.0/16`; a Prometheus or a probe on the stack's network asks `app:8000` directly instead. | unset: no client (behind a load balancer or NAT every internet client is a private address) |
 | `POLARIS_DB_PASSWORD` / `POLARIS_DB_PASSWORD_FILE` | `polaris_app` role password. The file form wins. | dev fallback; prod compose mounts `/run/secrets/polaris_db_password` |
 | `POLARIS_APP_PASSWORD` / `POLARIS_APP_PASSWORD_FILE` | `docker-init.sh` only, first boot: rotates the `polaris_app` role to this value. Refused under 16 characters; under 24 it must also carry a digit, a letter, and a symbol. | unset; prod compose points the file form at the same DB-password secret |
+| `POLARIS_REGISTRAR_PASSWORD_FILE` | `docker-init.sh` only, first boot: gives the login `polaris_registrar`, which makes registration codes, the password in this file and its right to log in. Refused under 24 characters. Unset, the role cannot log in. | unset; prod compose mounts `/run/secrets/polaris_registrar_password` into the postgres container alone |
 | `POLARIS_RATE_LIMIT_BACKEND` | `auto` / `memory` / `redis`. `auto` picks Redis when `POLARIS_REDIS_URL` is set, otherwise in-memory. | `auto` |
 | `POLARIS_REDIS_URL` | Redis URL, e.g. `redis://127.0.0.1:6379/0`. Required for accurate per-IP limits when more than one worker runs. | unset; prod compose sets `redis://redis:6379/0` |
 | `POLARIS_WORKERS` / `WEB_CONCURRENCY` | gunicorn worker count; `POLARIS_WORKERS` wins over `WEB_CONCURRENCY`. `gunicorn.conf.py` re-exports the resolved value as `POLARIS_WORKERS` so `security.py` can warn on a multi-worker in-memory limiter. | 4 |
@@ -337,8 +353,8 @@ a production database):
 export POLARIS_DB_HOST=localhost POLARIS_DB_NAME=polaris_test POLARIS_DB_USER=postgres   # the role that owns polaris_test
 (cd polaris_sql && psql -h "$POLARIS_DB_HOST" -U "$POLARIS_DB_USER" -d polaris_test -f 00_load_all.sql) | grep 'Total: [0-9]'   # 91 tests, 91 passed, 0 failed (2026-12-23)
 ./scripts/polaris-migrate.sh --up                               # the suites need the migrations
-(cd polaris_web && python3 -m pytest test_app.py -q)            # Web: 467 passed, 12 skipped (v9.236)
-(cd polaris_cli && python3 -m pytest test_cli.py -q)            # CLI: 79 passed (v9.236)
+(cd polaris_web && python3 -m pytest test_app.py -q)
+(cd polaris_cli && python3 -m pytest test_cli.py -q)
 python3 -m polaris_checks.run                                   # C1-C10 invariant layer, must end "0 fail"
 ```
 

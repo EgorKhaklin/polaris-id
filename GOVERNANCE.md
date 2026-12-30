@@ -5,13 +5,14 @@ maintainer cannot.
 
 ## Model
 
-Polaris has one maintainer, Egor Khaklin, who makes the final decision on every change. Decisions
-are not made by preference. They are made against these documents, stronger first:
+Polaris has one maintainer, Egor Khaklin, who writes and reviews the changes and makes the final
+decision on each. Every change passes the required checks before it merges. Decisions are not made by
+preference. They are made against these documents, stronger first:
 
 1. [MISSION.md](MISSION.md), the constitution. It is amended only by a recorded decision of the
    maintainer, logged in the changelog.
-2. The [operating contract](docs/OPERATING-CONTRACT.md): what work qualifies at all, and what a
-   version means.
+2. [How work is chosen](docs/OPERATING-CONTRACT.md): what work is done, and what a version number
+   means.
 3. The published contracts: [SECURITY.md](SECURITY.md), the wire and API references, the
    conformance suite, and the packages on the registries.
 4. The machine-enforced checks, which fail the build when a guarantee stops holding. A check is
@@ -42,8 +43,9 @@ needs. Access is removed when the role ends.
 Every change reaches `main` through a pull request. Review checks that the change carries a test
 that fails without it, that the gate and the required checks pass, that no constraint in
 [MISSION.md](MISSION.md) is weakened, that every commit is signed off, and that any changelog line is
-short and accurate. While Polaris has one maintainer, the reviewer is the author; approval by a
-person other than the author becomes a rule once there is a second maintainer.
+short and accurate. Every change passes the required checks before it merges, the maintainer's own
+included. Approval by a person other than the author becomes a rule once there is a second
+maintainer.
 
 ## Continuity
 
@@ -52,5 +54,5 @@ npm package ownership, and the project site) with a designated trusted person, t
 written permission to continue the project. If the maintainer is unable to continue, that person
 can create and close issues, accept changes and publish releases within a week.
 
-The bus factor is one today. What lowers the cost of a handover: the documentation, the gate that
-reproduces CI locally, and the checks that fail when a guarantee stops holding.
+A handover rests on the documentation, the gate that reproduces CI locally, and the checks that fail
+when a guarantee stops holding.

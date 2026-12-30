@@ -11,13 +11,12 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin and the Polaris contributors"
 SPDX-License-Identifier = "Apache-2.0"
 
-# The brand files: the Polaris logo and star mark, the site's icon and mark (the logo's sun), the owl
-# emblem, and the Khaklin Technologies lockup. The license covers the files, not the names and marks
-# they carry (TRADEMARKS.md).
+# The brand files: the Polaris logo (the sun) as the mark and the icons of the site and the office,
+# the earlier logo that released links still point at, the owl emblem, and the Khaklin Technologies
+# lockup. The license covers the files, not the names and marks they carry (TRADEMARKS.md).
 [[annotations]]
 path = ["site/polaris_logo_clean.png", "site/polaris_logo.webp", "site/favicon.ico", "site/icon-*.png", "site/mark.webp",
-        "polaris_web/static/favicon.svg", "docs/assets/seal.svg", "site/khaklin.svg", "site/wordmark.svg",
-        "site/hero/coin-*"]
+        "polaris_web/static/brand/polaris-mark.webp", "polaris_web/static/brand/icon-*.png", "docs/assets/seal.svg", "site/khaklin.svg", "site/wordmark.svg"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "Apache-2.0"
@@ -39,20 +38,25 @@ SPDX-FileCopyrightText = "Internet.nl"
 SPDX-License-Identifier = "LicenseRef-Internet.nl-Badge"
 
 # The Polaris card reference design (PC-0001) in pictures: the renders, the frames of its motion and
-# the drawing sheets under site/card/, and the link card that shows it. All rights reserved.
+# the drawing sheets under site/card/, the link card that shows it, and the card on the office's
+# first page. All rights reserved.
 [[annotations]]
-path = ["site/card/**", "site/og.png", "site/share/polaris-*.jpg", ".github/social-preview.jpg"]
+path = ["site/card/**", "site/og.png", "site/share/polaris-*.jpg", ".github/social-preview.jpg",
+        "polaris_web/static/night/card.webp"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "LicenseRef-Polaris-Card-All-Rights-Reserved"
 
 # Original pictures of the night cathedral, including the
-# architectural plates, drawings, reliefs and images used on shared links.
+# architectural plates, drawings, reliefs, images used on shared links and
+# the copies the office shows (polaris_web/static/night/).
 # The separate source materials keep their upstream terms. See
 # DEVNOTES/courtyard/credits.md for the sources and the rendering process.
 [[annotations]]
 path = ["site/cathedral/**", "site/share/contact-*.jpg",
-        "site/share/privacy-*.jpg", "site/share/rights-*.jpg", "site/share/missing-*.jpg"]
+        "site/share/privacy-*.jpg", "site/share/rights-*.jpg", "site/share/missing-*.jpg",
+        "polaris_web/static/night/archive.webp", "polaris_web/static/night/desk.*",
+        "polaris_web/static/night/vigil.*"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Egor Khaklin"
 SPDX-License-Identifier = "LicenseRef-Polaris-Site-Art-All-Rights-Reserved"
@@ -112,8 +116,8 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2020 The Cinzel Project Authors"
 SPDX-License-Identifier = "OFL-1.1"
 
-# MapLibre GL JS 5.24.0, byte for byte its npm build. Sources: its LICENSE.txt (MapLibre, and the code it holds
-# from mapbox-gl-js, glfx.js and d3-color) and its v5.24.0 lockfile. The bundled packages are the 17 that the
+# MapLibre GL JS 5.24.2, byte for byte its npm build. Sources: its LICENSE.txt (MapLibre, and the code it holds
+# from mapbox-gl-js, glfx.js and d3-color) and its v5.24.2 lockfile. The bundled packages are the 17 that the
 # build's own sourcemap, dist/maplibre-gl.js.map, names as sources; each holder is from that package's LICENSE
 # at its locked version. @maplibre/mlt is offered as "MIT OR Apache-2.0" and is taken here under MIT.
 [[annotations]]
@@ -124,7 +128,7 @@ SPDX-FileCopyrightText = ["2020-2025 MapLibre contributors", "2014-2025 Mapbox",
                           "2017-2018 Vladimir Agafonkin", "2011 Gary Court", "Microsoft Corporation"]
 SPDX-License-Identifier = "BSD-3-Clause AND MIT AND ISC AND BSD-2-Clause AND 0BSD"
 
-# MapLibre GL JS 5.24.0's stylesheet, MapLibre's own and mapbox-gl-js's.
+# MapLibre GL JS 5.24.2's stylesheet, MapLibre's own and mapbox-gl-js's.
 [[annotations]]
 path = ["polaris_web/static/vendor/maplibre-gl.css"]
 precedence = "closest"

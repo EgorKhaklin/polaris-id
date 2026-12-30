@@ -11,8 +11,9 @@ import { verifyAuthenticity, PolarisVerifier, pairwiseHandle, handlesLink,
          verifyExchangeRequest, verifyExchangeReceipt, verifyExchangeMint,
          verifyInclusion, verifyStatusAssertion, verifyIdToken, verifyHolder, verifyTimestampAnchor,
          verifySignedArtifact, verifyCosignature,
-         verifyAttestation, verifyCrossAuthority,
+         verifyAttestation, verifyCrossAuthority, keyStatusAt,
          __canonicalJsonForTest, __isoToEpochForTest, __hexInForTest, expiresIn, tokenValueSerialProblem } from "../src/index.ts";
+import { decide } from "../src/conformance.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const vec = (n: string) => JSON.parse(readFileSync(join(ROOT, "vectors", n), "utf8"));
@@ -43,7 +44,7 @@ test("a presentation that names a credential and supplies none is not read as a 
   // and rejected by the Python SDK. A `credential` key that is present decides; a bare pack,
   // with no such key, is still the credential itself.
   const v = new PolarisVerifier();
-  const pack = vec("ml-dsa-65-valid.json");
+  const { format, ...pack } = vec("ml-dsa-65-valid.json"); // a pack's format is not a presentation's
   assert.equal((await v.verifyPresentation(pack)).decision, "provisional");
   for (const credential of [null, "", 0, false]) {
     assert.equal((await v.verifyPresentation({ ...pack, credential })).decision, "reject", String(credential));
@@ -77,6 +78,15 @@ test("an agent proof's nonce, action and grant id are read as text, and must be 
   assert.equal(agentProofProves({ ...proof, service_nonce: 1.5 }, grant, "read", "1.5"), false, "a fraction is not text");
   assert.equal(agentProofProves({ ...proof, grant_id: undefined }, { ...grant, grant_id: undefined }, "read", 0), false,
                "a proof that names no grant binds none");
+});
+
+test("a pairwise handle needs text that has a UTF-8 encoding", () => {
+  for (const [name, scope] of [["\ud800", "s"], ["a\udfffb", "s"], ["ab", "\ud800"], ["ab", "s\udc00"]]) {
+    assert.equal(pairwiseHandle(name, scope), null, JSON.stringify([name, scope]));
+  }
+  // The control: a surrogate pair and U+FFFD itself are text, hashed as they stand.
+  assert.equal(pairwiseHandle("\u{1f600}", "\ufffd"), Buffer.from(
+    sha3_256(Buffer.from("polaris-pairwise/1|\u{1f600}|\ufffd", "utf8"))).toString("hex"));
 });
 
 test("a pairwise handle trims ASCII whitespace only", () => {
@@ -309,6 +319,48 @@ test("a grant speaks for a principal only under an active binding", () => {
 });
 
 // The exchange in use (1.0.0-rc.64): the same questions the detached verifier answers.
+test("the conformance adapter gives a grant's handle only for a bound key", () => {
+  // conformance/SPEC.md: the handle is "of the bound holder key", so it is null when
+  // `principal_bound` is false.
+  const conf = (n: string) => JSON.parse(readFileSync(join(ROOT, "conformance", "vectors", n), "utf8"));
+  const own = conf("grant-principal-binding-active.json");
+  const other = conf("trust-root-binding-windowed.json");
+  const base = { artifact: "agent-grant-use", grant: conf("grant-principal-grant.json"),
+    credential: conf("grant-principal-credential.json"), binding: own,
+    verifier_scope: "https://rp.example", now: "2026-05-01T00:00:30Z" };
+  const said = (change: object) => {
+    const v: any = decide({ ...base, ...change });
+    return [v.principal_bound, v.pairwise_handle, v.correlation];
+  };
+  assert.deepEqual(said({}), [true, pairwiseHandle(own.holder_public_key_hex, "https://rp.example"), "exposed"]);
+  for (const [label, change] of [
+    ["another holder's genuine binding", { binding: other }],
+    ["a grant by a key no issuer bound", { grant: conf("grant-principal-grant-stranger.json") }],
+    ["a binding its issuer did not sign", { binding: { ...own, signature_hex: other.signature_hex } }],
+    ["an object with a format and a key, unsigned",
+      { binding: { format: own.format, holder_public_key_hex: own.holder_public_key_hex } }],
+    ["not an object", { binding: "binding" }],
+  ] as [string, object][]) {
+    assert.deepEqual(said(change), [false, null, "exposed"], label);
+  }
+  assert.equal(said({ verifier_scope: null })[1], null);
+  assert.deepEqual(said({ verifier_scope: "\ud800" }), [true, null, "exposed"]);
+
+  // Every one-field change of what the grant's holder sends, and of the scope, gets a verdict.
+  const odd = [null, true, 0, 7, 1.5, "", "  ", "ab", [], [1], {}, { a: 1 }, "\ud800"];
+  const changes: object[] = [];
+  for (const value of odd) {
+    for (const part of ["grant", "binding", "credential", "verifier_scope"]) changes.push({ [part]: value });
+    for (const part of ["grant", "binding", "credential"] as const) {
+      for (const field of Object.keys(base[part])) changes.push({ [part]: { ...base[part], [field]: value } });
+    }
+  }
+  assert.ok(changes.length > 400);
+  for (const change of changes) {
+    assert.doesNotThrow(() => said(change), JSON.stringify(change).slice(0, 120));
+  }
+});
+
 const xch = (n: string) => JSON.parse(readFileSync(join(ROOT, "conformance", "vectors", `exchange-use-${n}.json`), "utf8"));
 const XNOW = "2026-05-01T00:00:30Z";
 
@@ -1464,6 +1516,107 @@ test("a transplanted artifact signature is not a credential", () => {
   assert.match(v.note ?? "", /not a credential serial/);
 });
 
+// WIRE-SPEC section 6: a consumer MUST reject an artifact whose major it does not implement. Before
+// this change nothing here read a pack's `format`, so a pack naming major 2 was authentic, alone and
+// inside every decision that reads a pack. The signature covers token_value alone, so every pack here
+// is genuine and only its `format` differs. A pack that states none is read as version 1 (3.7).
+const PACK_FORMAT = "polaris-authenticity-pack/1";
+const OTHER_PACK_FORMATS: unknown[] = [
+  "polaris-authenticity-pack/2", "polaris-trust-list/1", PACK_FORMAT + " ", PACK_FORMAT.toUpperCase(), "", null,
+  1, 1.5, true, false, [], [PACK_FORMAT], {}, { format: PACK_FORMAT }];
+
+test("every path that reads a pack accepts this format or none and refuses any other", async () => {
+  const decisions = async (stated: { format?: unknown }) => {
+    const restated = (p: any) => { const { format, ...rest } = p; return { ...rest, ...stated }; };
+    const pack = restated(vec("ml-dsa-65-valid.json"));
+    const verifier = new PolarisVerifier({ anchors: [pack.public_key_hex] });
+    return {
+      "alone": verifyAuthenticity(pack).authentic,
+      "in a presentation": (await verifier.verifyPresentation({ credential: pack })).decision === "provisional",
+      "as the presentation": (await verifier.verifyPresentation(pack)).decision === "provisional",
+      "as a foreign credential": verifyCrossAuthority(restated(FED.pack), FED._fixture.context_id, [FED.manifests.base],
+        [FED.trusted_anchor], null, FED._fixture.now).decision === "accept",
+      "in a holder chain": verifyHolder(restated(EARLY.credential), EARLY.binding, EARLY.proof, "held-out-nonce", 1,
+        "2026-05-01T00:00:10Z").proved,
+      "under an agent grant": grantPrincipalBound(conf("grant-principal-grant.json"),
+        conf("grant-principal-binding-active.json"), restated(conf("grant-principal-credential.json")), "2026-05-01T00:00:30Z"),
+    };
+  };
+  const all = (d: Record<string, boolean>, want: boolean) => Object.fromEntries(Object.keys(d).map((k) => [k, want]));
+  for (const stated of [{ format: PACK_FORMAT }, {}]) {
+    const got = await decisions(stated);
+    assert.deepEqual(got, all(got, true), JSON.stringify(stated));
+  }
+  for (const format of OTHER_PACK_FORMATS) {
+    const got = await decisions({ format });
+    assert.deepEqual(got, all(got, false), JSON.stringify(format));
+  }
+});
+
+test("a pack that names another format is refused with that reason", async () => {
+  const note = "not a polaris-authenticity-pack/1";
+  for (const format of OTHER_PACK_FORMATS) {
+    const pack = { ...vec("ml-dsa-65-valid.json"), format };
+    assert.deepEqual(verifyAuthenticity(pack, [pack.public_key_hex]),
+                     { authentic: false, issuerTrusted: null, algorithm: "ML-DSA-65", note }, JSON.stringify(format));
+    assert.deepEqual((await new PolarisVerifier().verifyPresentation({ credential: pack })).reasons, [note]);
+  }
+});
+
+// 2026-12-24: a presentation is one format and names one credential. A `format` it states is held to
+// polaris-presentation/1, as polaris-verify holds it; a token_value beside the credential must
+// be the credential's own; and the verdict names the credential it decided on.
+const WRAPPER = JSON.parse(readFileSync(join(ROOT, "sdk", "testdata", "presentation-wrapper.json"), "utf8"));
+const presented = (c: any) => c.without_credential ? c.outside : { ...c.outside, credential: vec("ml-dsa-65-valid.json") };
+
+test("the wrapper around a credential: every shared case", async () => {
+  // sdk/testdata/presentation-wrapper.json: the Python SDK runs the same ones.
+  const pack = vec("ml-dsa-65-valid.json");
+  for (const c of WRAPPER.cases) {
+    const v = await new PolarisVerifier().verifyPresentation(presented(c));
+    assert.deepEqual([v.decision, v.authentic, v.tokenValue],
+                     [c.decision, c.authentic, c.names_the_credential ? pack.token_value : null], c.name);
+    if ("reason" in c) assert.deepEqual(v.reasons, [c.reason], c.name);
+  }
+});
+
+test("a refused wrapper is refused before the issuer is asked", async () => {
+  for (const c of WRAPPER.cases) {
+    let asked = 0;
+    const v = new PolarisVerifier({ issuerUrl: "https://x" });
+    (v as any).onlineStatus = async () => { asked++; return { currently_authoritative: true, status: "ACTIVE" }; };
+    const out = await v.verifyPresentation(presented(c));
+    assert.deepEqual([out.decision, asked], c.decision === "provisional" ? ["accept", 1] : ["reject", 0], c.name);
+  }
+});
+
+test("the verdict names the credential on every path", async () => {
+  const pack = vec("ml-dsa-65-valid.json");
+  const paths: [string, (() => Promise<any>) | null, string[] | null, string][] = [
+    ["offline", null, null, "provisional"],
+    ["an anchor that is not its issuer", null, ["00"], "reject"],
+    ["online, authoritative", async () => ({ currently_authoritative: true }), null, "accept"],
+    ["online, revoked", async () => ({ currently_authoritative: false, status: "REVOKED" }), null, "reject"],
+    ["online, no answer", async () => { throw new Error("connection refused"); }, null, "reject"]];
+  for (const [path, status, anchors, decision] of paths) {
+    for (const presentation of [{ format: "polaris-presentation/1", credential: pack }, pack]) {
+      const v = new PolarisVerifier({ issuerUrl: status ? "https://x" : undefined, anchors });
+      (v as any).onlineStatus = status;
+      const out = await v.verifyPresentation(presentation);
+      assert.deepEqual([out.decision, out.tokenValue], [decision, pack.token_value], path);
+    }
+  }
+});
+
+test("a verdict on no authentic credential names none", async () => {
+  const forged = vec("ml-dsa-65-tampered-signature.json");
+  for (const presentation of [{ credential: forged }, forged, { credential: null, token_value: "SOMEBODY-ELSE" },
+                              "SOMEBODY-ELSE", null, [forged]]) {
+    const out = await new PolarisVerifier().verifyPresentation(presentation);
+    assert.deepEqual([out.decision, out.authentic, out.tokenValue], ["reject", false, null], JSON.stringify(presentation)?.slice(0, 60));
+  }
+});
+
 test("an artifact whose format is not a string, or names a prototype member, is unknown", () => {
   const conf = (n: string) => JSON.parse(readFileSync(join(ROOT, "conformance", "vectors", n), "utf8"));
   const ck = conf("epoch-checkpoint-valid.json");
@@ -1974,6 +2127,329 @@ test("a real federation manifest decides as before", async () => {
   }
 });
 
+
+// WIRE-SPEC section 4, rule 4: verifyCrossAuthority reads the relying party's trust list for the
+// issuer's key and for the key of the authority that vouches for the issuer, as polaris-verify
+// does. H and K are trusted authorities, L the list's publisher, also trusted, I the issuer both
+// vouch for, X an issuer H vouches for and no list carries, S a stranger, R a second active root of
+// H. The Python SDK carries the same cases (TrustListGuardsTheDecisionTests).
+const TL_COMPROMISED = { status: "compromised", compromised_at: "2026-04-01T00:00:00Z" };
+const TL_RETIRED = { status: "retired", retired_at: "2026-04-01T00:00:00Z" };
+const TL_UNREADABLE = "the supplied trust list has an entry whose key cannot be read";
+const TL_ISSUER = "the issuer key is listed COMPROMISED by a trusted trust list";
+const TL_VOUCHER = "the key of the authority that vouches for this issuer is listed COMPROMISED by a trusted trust list";
+
+async function tlFixture() {
+  const names = ["H", "K", "L", "I", "X", "S", "R"];
+  const key: Record<string, any> = {}, who: Record<string, any> = {};
+  for (const [i, n] of names.entries()) {
+    key[n] = await xaKey(61 + i);
+    who[n] = { agency_id: i + 1, name: n };
+  }
+  const manifest = (n: string, issuers: string[]) =>
+    key[n].sign(xaManifest(who[n], [key[n].pk], issuers.map((i) => xaEdge(key[i].pk))));
+  const h = manifest("H", ["I", "X"]), k = manifest("K", ["I"]);
+  const pack: Record<string, any> = { I: key.I.pack("XA-LIST-I"), X: key.X.pack("XA-LIST-X") };
+  // A manifest of H with two active roots, signed by the first, H, carrying edges [issuer, signer].
+  const byTwoRoots = (...edges: [string, string | null][]) =>
+    key.H.sign(xaManifest(who.H, [key.H.pk, key.R.pk], edges.map(([i, s]) => xaEdge(key[i].pk, s ? key[s] : undefined))));
+  // `before` and `after` are further entries, [key, changes], under another agency.
+  type More = [string, any][];
+  const trustList = (changed: Record<string, any> = {}, signer = "L", issued = XA_ISSUED, expires = XA_EXPIRES,
+                     before: More = [], after: More = []) => {
+    const more = (entries: More) => entries.map(([n, c]) => ({ agency_id: 77, public_key_hex: key[n].pk, status: "active", ...c }));
+    const keys: any[] = [...more(before), ...["H", "K", "L", "I"].map((n) => ({ agency_id: who[n].agency_id, public_key_hex: key[n].pk,
+      status: "active", registered_at: "2026-01-01T00:00:00Z", ...(changed[n] ?? {}) })), ...more(after)];
+    if (signer === "S") keys.push({ agency_id: who.S.agency_id, public_key_hex: key.S.pk, status: "active" } as any);
+    return key[signer].sign({ format: "polaris-trust-list/1", publisher: who[signer], keys, issued_at: issued,
+                              expires_at: expires, algorithm: "ML-DSA-65" });
+  };
+  const verdict = (tl: any, o: { who?: string; manifests?: any[]; now?: string; strict?: any } = {}) =>
+    verifyCrossAuthority(pack[o.who ?? "I"], 1, o.manifests ?? [h], [key.H.pk, key.K.pk, key.L.pk], null,
+                         o.now ?? XA_NOW, o.strict ?? false, tl);
+  const also = (before: More, after: More, changed: Record<string, any> = {}) =>
+    trustList(changed, "L", XA_ISSUED, XA_EXPIRES, before, after);
+  return { key, who, h, k, pack, trustList, also, byTwoRoots, verdict };
+}
+const tlSaid = (v: any) => [v.decision, v.reason ?? null, v.keyStatus, v.voucherKeyStatus];
+
+test("a trust list refuses a compromised issuer key and a compromised voucher key", async () => {
+  const f = await tlFixture();
+  let v = f.verdict(f.trustList({ I: TL_COMPROMISED }));
+  assert.deepEqual(tlSaid(v), ["reject", TL_ISSUER, "compromised", "active"]);
+  assert.equal(v.issuerTrusted, false);
+  const voucher = f.trustList({ H: TL_COMPROMISED });
+  for (const [who, listed] of [["I", "active"], ["X", "unlisted"]] as [string, string][]) {
+    v = f.verdict(voucher, { who });
+    assert.deepEqual(tlSaid(v), ["reject", TL_VOUCHER, listed, "compromised"], "issuer " + who);
+    assert.deepEqual([v.issuerTrusted, v.via ?? null, v.attestationSigned ?? null], [false, null, null]);
+  }
+  v = f.verdict(f.trustList({ H: TL_COMPROMISED, I: TL_COMPROMISED }));
+  assert.deepEqual(tlSaid(v), ["reject", TL_ISSUER, "compromised", "compromised"], "both");
+});
+
+test("a refused voucher is passed over for another that vouches", async () => {
+  const f = await tlFixture();
+  for (const state of [TL_COMPROMISED, { status: "suspended" }]) {
+    for (const manifests of [[f.h, f.k], [f.k, f.h]]) {
+      const v = f.verdict(f.trustList({ H: state }), { manifests });
+      assert.deepEqual(tlSaid(v), ["accept", null, "active", "active"], state.status);
+      assert.deepEqual(v.via, f.who.K);
+    }
+  }
+});
+
+test("the first voucher refused is the one named", async () => {
+  // In the order the manifests, and the attestations in each, were given.
+  const f = await tlFixture();
+  const tl = f.trustList({ H: TL_COMPROMISED, K: { status: "suspended" } });
+  const two = f.also([], [["R", TL_COMPROMISED], ["S", { status: "suspended" }]]);
+  const oneManifest = (...signers: string[]) => [f.key.H.sign(xaManifest(f.who.H, [f.key.H.pk, f.key.R.pk, f.key.S.pk],
+    signers.map((s) => xaEdge(f.key.I.pk, f.key[s]))))];
+  for (const [label, given, manifests, word] of [
+    ["H, K", tl, [f.h, f.k], "compromised"], ["K, H", tl, [f.k, f.h], "unknown"],
+    ["R, S", two, oneManifest("R", "S"), "compromised"], ["S, R", two, oneManifest("S", "R"), "unknown"],
+  ] as [string, any, any[], string][]) {
+    const v = f.verdict(given, { manifests });
+    assert.deepEqual([v.decision, v.keyStatus, v.voucherKeyStatus], ["reject", "active", word], label);
+    assert.match(v.reason ?? "", word === "compromised" ? /listed COMPROMISED/ : /does not recognize/, label);
+  }
+});
+
+test("a retirement or registration that cannot be read counts against the key, and refuses nothing", async () => {
+  const f = await tlFixture();
+  const early = "2026-04-01T00:00:00Z", late = "2027-01-01T00:00:00Z";
+  for (const bad of ["soon", "", 5, false]) {
+    for (const [state, word] of [
+      [{ retired_at: bad }, "retired"], [{ retired_at: bad, registered_at: late }, "unlisted"],
+      [{ registered_at: bad }, "unlisted"], [{ registered_at: bad, retired_at: early }, "retired"],
+      [{ registered_at: bad, retired_at: late }, "unlisted"], [{ registered_at: bad, retired_at: bad }, "retired"],
+      [{ registered_at: bad, status: "retired" }, "retired"],
+    ] as [any, string][]) {
+      const label = JSON.stringify(state);
+      assert.deepEqual(tlSaid(f.verdict(f.trustList({ I: state }))), ["accept", null, word, "active"], label);
+      assert.deepEqual(tlSaid(f.verdict(f.trustList({ H: state }))), ["accept", null, "active", word], label);
+    }
+    for (const [status, word] of [["compromised", "compromised"], ["suspended", "unknown"]]) {
+      const v = f.verdict(f.trustList({ I: { registered_at: bad, status } }));
+      assert.deepEqual([v.decision, v.keyStatus], ["reject", word], status + " " + JSON.stringify(bad));
+    }
+  }
+  const none = f.verdict(f.trustList({ I: { registered_at: null, retired_at: null, compromised_at: null } }));
+  assert.deepEqual(tlSaid(none), ["accept", null, "active", "active"], "null is absent, not unreadable");
+});
+
+test("a trust list that is not usable is never read as no list", async () => {
+  const f = await tlFixture();
+  const good = f.trustList();
+  for (const [label, tl] of [
+    ["forged", { ...good, signature_hex: f.h.signature_hex }],
+    ["edited", { ...good, keys: good.keys.slice(0, -1) }],
+    ["stale", f.trustList({}, "L", "2026-04-01T00:00:00Z", "2026-04-02T00:00:00Z")],
+    ["published by a stranger", f.trustList({}, "S")],
+    ["another artifact", f.h], ["an empty object", {}], ["not an object", "x"], ["an empty list", []], ["false", false],
+  ] as [string, any][]) {
+    const v = f.verdict(tl);
+    assert.deepEqual(tlSaid(v), ["reject", "the supplied trust list is not authentic, fresh and trusted", null, null], label);
+    assert.equal(v.issuerTrusted, false, label);
+  }
+});
+
+test("a status word outside the vocabulary is refused for either key", async () => {
+  const f = await tlFixture();
+  for (const status of ["COMPROMISED", "suspended", null, 1]) {
+    let v = f.verdict(f.trustList({ I: { status } }));
+    assert.deepEqual([v.decision, v.keyStatus, v.voucherKeyStatus], ["reject", "unknown", "active"], String(status));
+    assert.match(v.reason ?? "", /gives this issuer key a status this verifier does not recognize/);
+    v = f.verdict(f.trustList({ H: { status } }));
+    assert.deepEqual([v.decision, v.keyStatus, v.voucherKeyStatus], ["reject", "active", "unknown"], String(status));
+    assert.match(v.reason ?? "", /gives the key of the authority that vouches for this issuer a status/);
+  }
+});
+
+test("a compromise counts from its own instant", async () => {
+  const f = await tlFixture();
+  const at = { status: "compromised", compromised_at: "2026-05-01T12:00:00Z" };
+  for (const [who, reason] of [["I", TL_ISSUER], ["H", TL_VOUCHER]] as [string, string][]) {
+    const tl = f.trustList({ [who]: at });
+    assert.deepEqual(tlSaid(f.verdict(tl)), ["accept", null, "active", "active"], who);
+    const after = f.verdict(tl, { now: "2026-05-01T20:00:00Z" });
+    assert.deepEqual([after.decision, after.reason], ["reject", reason], who);
+  }
+});
+
+test("a trust list that carries a key for two agencies is read from every entry", async () => {
+  const f = await tlFixture();
+  const later = { registered_at: "2027-01-01T00:00:00Z" };
+  for (const [label, one, other, word] of [
+    ["active, compromised", {}, TL_COMPROMISED, "compromised"],
+    ["retired, compromised", TL_RETIRED, TL_COMPROMISED, "compromised"],
+    ["not registered yet, compromised", later, TL_COMPROMISED, "compromised"],
+    ["active, an unknown word", {}, { status: "suspended" }, "unknown"],
+    ["retired, active", TL_RETIRED, {}, "active"],
+    ["not registered yet, retired", later, TL_RETIRED, "retired"],
+  ] as [string, any, any, string][]) {
+    const decision = ["compromised", "unknown"].includes(word) ? "reject" : "accept";
+    for (const key of ["I", "H"]) {
+      const want = key === "I" ? [decision, word, "active"] : [decision, "active", word];
+      for (const tl of [f.also([[key, one]], [], { [key]: other }), f.also([], [[key, one]], { [key]: other })]) {
+        const v = f.verdict(tl);
+        assert.deepEqual([v.decision, v.keyStatus, v.voucherKeyStatus], want, key + ": " + label);
+      }
+    }
+  }
+});
+
+test("a compromise counts whatever else its entry in the trust list says", async () => {
+  const f = await tlFixture();
+  const ahead = "2027-01-01T00:00:00Z";
+  for (const [label, state, word] of [
+    ["registered ahead", { ...TL_COMPROMISED, registered_at: ahead }, "compromised"],
+    ["the word active", { ...TL_COMPROMISED, status: "active" }, "compromised"],
+    ["the word retired", { ...TL_COMPROMISED, status: "retired" }, "compromised"],
+    ["an unreadable instant", { compromised_at: "soon" }, "compromised"],
+    ["an unknown word, registered ahead", { status: "suspended", registered_at: ahead }, "unknown"],
+  ] as [string, any, string][]) {
+    let v = f.verdict(f.trustList({ I: state }));
+    assert.deepEqual([v.decision, v.keyStatus, v.voucherKeyStatus], ["reject", word, "active"], label);
+    v = f.verdict(f.trustList({ H: state }));
+    assert.deepEqual([v.decision, v.keyStatus, v.voucherKeyStatus], ["reject", "active", word], label);
+  }
+});
+
+test("a trust list is read for the key that signed the edge too", async () => {
+  const f = await tlFixture();
+  const manifests = [f.byTwoRoots(["I", "R"], ["X", "R"])];
+  for (const strict of [false, true]) {
+    for (const [state, want] of [
+      [[["R", {}]], ["accept", null, "active", "active"]],
+      [[["R", TL_COMPROMISED]], ["reject", TL_VOUCHER, "active", "compromised"]],
+      [[["R", TL_RETIRED]], ["accept", null, "active", "retired"]],
+      [[], ["accept", null, "active", "unlisted"]],
+    ] as [[string, any][], any[]][]) {
+      assert.deepEqual(tlSaid(f.verdict(f.also([], state), { manifests, strict })), want);
+    }
+    // The other way round: an edge under the good root does not clear the manifest's key.
+    assert.deepEqual(tlSaid(f.verdict(f.also([], [["R", {}]], { H: TL_COMPROMISED }), { manifests, strict })),
+                     ["reject", TL_VOUCHER, "active", "compromised"]);
+    assert.deepEqual(tlSaid(f.verdict(f.also([], [["R", {}]], { H: TL_RETIRED }), { manifests, strict })),
+                     ["accept", null, "active", "retired"]);
+    assert.deepEqual(tlSaid(f.verdict(f.also([], [["R", TL_COMPROMISED]]), { manifests, strict, who: "X" })),
+                     ["reject", TL_VOUCHER, "unlisted", "compromised"]);
+  }
+  const tl = f.also([], [["R", TL_COMPROMISED]]);
+  for (const [label, others, via] of [
+    ["another edge of the same manifest", [f.byTwoRoots(["I", "R"], ["I", "H"])], "H"],
+    ["an unsigned edge", [f.byTwoRoots(["I", "R"], ["I", null])], "H"],
+    ["another authority", [f.byTwoRoots(["I", "R"]), f.k], "K"],
+  ] as [string, any[], string][]) {
+    const v = f.verdict(tl, { manifests: others });
+    assert.deepEqual(tlSaid(v), ["accept", null, "active", "active"], label);
+    assert.deepEqual(v.via, f.who[via], label);
+  }
+});
+
+test("a trust list with an entry that names no readable key is not usable", async () => {
+  const f = await tlFixture();
+  const k = f.key.I.pk;
+  for (const bad of [" " + k, k + "\n", "0x" + k, [k], "", null, 7]) {
+    const v = f.verdict(f.trustList({ I: { ...TL_COMPROMISED, public_key_hex: bad } }));
+    assert.deepEqual(tlSaid(v), ["reject", TL_UNREADABLE, null, null], String(bad).slice(0, 6));
+  }
+  const good = f.trustList();
+  for (const junk of [null, "x", 1, []]) {
+    const v = f.verdict(f.key.L.sign({ ...good, keys: [junk, ...good.keys] }));
+    assert.deepEqual(tlSaid(v), ["reject", TL_UNREADABLE, null, null], JSON.stringify(junk));
+  }
+  const upper = f.verdict(f.trustList({ I: { ...TL_COMPROMISED, public_key_hex: k.toUpperCase() } }));
+  assert.deepEqual(tlSaid(upper), ["reject", TL_ISSUER, "compromised", "active"], "upper case is readable");
+  const odd = f.verdict(f.also([], [["I", { ...TL_COMPROMISED, public_key_hex: k.slice(0, -1) }]]));
+  assert.deepEqual(tlSaid(odd), ["accept", null, "active", "active"], "hex digits that are no key");
+});
+
+test("a trust list in the place of requireSignedAttestation is refused", async () => {
+  const f = await tlFixture();
+  const manifests = [f.byTwoRoots(["I", "H"])];
+  for (const wrong of [JSON.parse(JSON.stringify(f.trustList({ H: TL_COMPROMISED }))), {}, []]) {
+    const v = f.verdict(undefined, { manifests, strict: wrong });
+    assert.deepEqual(tlSaid(v), ["reject", "requireSignedAttestation is a yes or no and was given an object; " +
+      "the trust list is the last argument", null, null]);
+  }
+  assert.equal(f.verdict(undefined, { manifests, strict: true }).decision, "accept", "control");
+});
+
+test("an accept says what the list knew of both keys, and no list leaves both empty", async () => {
+  const f = await tlFixture();
+  const retired = TL_RETIRED;
+  for (const [label, who, tl, issuer, voucher] of [
+    ["both active", "I", f.trustList(), "active", "active"],
+    ["an unlisted issuer", "X", f.trustList(), "unlisted", "active"],
+    ["a retired issuer key", "I", f.trustList({ I: retired }), "retired", "active"],
+    ["a retired voucher key", "I", f.trustList({ H: retired }), "active", "retired"],
+    ["null", "I", null, null, null], ["undefined", "I", undefined, null, null],
+  ] as [string, string, any, string | null, string | null][]) {
+    assert.deepEqual(tlSaid(f.verdict(tl, { who })), ["accept", null, issuer, voucher], label);
+  }
+  const nobody = f.verdict(f.trustList(), { who: "X", manifests: [f.k] });
+  assert.deepEqual([nobody.decision, nobody.keyStatus, nobody.voucherKeyStatus], ["reject", "unlisted", null]);
+  for (const v of [verifyCrossAuthority({}, 1, [f.h], [], null, XA_NOW, false, f.trustList()),
+                   verifyCrossAuthority(f.pack.I, 1, [f.h], null, null, XA_NOW, false, f.trustList())]) {
+    assert.deepEqual([v.decision, v.keyStatus, v.voucherKeyStatus], ["reject", null, null], "an early refusal");
+  }
+});
+
+test("keyStatusAt reads a key's status at an instant", () => {
+  const list = (entry: any) => ({ keys: [null, { public_key_hex: "AB", ...entry }] });
+  const T = "2026-05-01T12:00:00Z", BEFORE = "2026-05-01T11:59:59Z";
+  for (const [label, entry, at, want] of [
+    ["active", { status: "active", registered_at: T }, T, "active"],
+    ["before its registration", { status: "active", registered_at: T }, BEFORE, null],
+    ["retired from its instant", { status: "retired", retired_at: T }, T, "retired"],
+    ["before it retired", { status: "retired", retired_at: T }, BEFORE, "active"],
+    ["retired with no instant", { status: "retired" }, BEFORE, "retired"],
+    ["compromised from its instant", { status: "compromised", compromised_at: T }, T, "compromised"],
+    ["before the compromise", { status: "compromised", compromised_at: T }, BEFORE, "active"],
+    ["retired, then compromised", { status: "compromised", retired_at: T, compromised_at: "2026-06-01T00:00:00Z" }, T, "retired"],
+    ["compromised with no instant", { status: "compromised" }, BEFORE, "compromised"],
+    ["compromised at an unreadable instant", { status: "compromised", compromised_at: "yesterday" }, BEFORE, "compromised"],
+    ["an instant with no offset is UTC", { status: "compromised", compromised_at: "2026-05-01T12:00:00" }, BEFORE, "active"],
+    ["an instant with an offset", { status: "compromised", compromised_at: "2026-05-01T14:00:00+02:00" }, T, "compromised"],
+    ["a word outside the vocabulary", { status: "suspended" }, T, "unknown"],
+    ["the same before its registration", { status: "suspended", registered_at: T }, BEFORE, "unknown"],
+    ["compromised before its registration", { status: "compromised", registered_at: T, compromised_at: BEFORE }, BEFORE, "compromised"],
+    ["the word active, compromised from its instant", { status: "active", compromised_at: T }, T, "compromised"],
+    ["the word active, before that instant", { status: "active", compromised_at: T }, BEFORE, "active"],
+    ["the word active, retired from its instant", { status: "active", retired_at: T }, T, "retired"],
+    ["a retirement that cannot be read", { status: "active", registered_at: T, retired_at: "soon" }, T, "retired"],
+    ["the same before the registration", { status: "active", registered_at: T, retired_at: "soon" }, BEFORE, null],
+    ["a registration that cannot be read", { status: "active", registered_at: "" }, T, null],
+    ["the same, retired from its instant", { status: "active", registered_at: "soon", retired_at: T }, T, "retired"],
+    ["the same, before it retired", { status: "retired", registered_at: "soon", retired_at: T }, BEFORE, null],
+    ["the same, retired with no instant", { status: "retired", registered_at: "soon" }, BEFORE, "retired"],
+    ["neither can be read", { status: "active", registered_at: "soon", retired_at: "soon" }, BEFORE, "retired"],
+    ["a registration that cannot be read, compromised", { status: "active", registered_at: "soon", compromised_at: T }, T, "compromised"],
+    ["the same with an unknown word", { status: "suspended", registered_at: "soon" }, T, "unknown"],
+    ["null is absent, not unreadable", { status: "active", registered_at: null, retired_at: null, compromised_at: null }, T, "active"],
+    ["no offset is UTC, to the second", { status: "active", registered_at: "2026-05-01T12:00:00" }, T, "active"],
+    ["the same a second before", { status: "active", registered_at: "2026-05-01T12:00:00" }, BEFORE, null],
+    ["an instant asked that does not parse", { status: "active" }, "never", null],
+  ] as [string, any, string, string | null][]) {
+    assert.equal(keyStatusAt(list(entry), "ab", at), want, label);
+  }
+  // Every two entries for one key: the first of these words that either gives is the answer.
+  const gives: [string | null, any][] = [["compromised", { status: "compromised" }], ["unknown", { status: "suspended" }],
+    ["active", { status: "active" }], ["retired", { status: "retired" }], [null, { status: "active", registered_at: "2027-01-01" }]];
+  for (const [i, [one, a]] of gives.entries()) for (const [j, [other, b]] of gives.entries()) {
+    const keys = [{ public_key_hex: "ab", ...a }, { public_key_hex: "cd", status: "compromised" }, { public_key_hex: "AB", ...b }];
+    assert.equal(keyStatusAt({ keys }, "ab", T), gives[Math.min(i, j)][0], one + " then " + other);
+  }
+  assert.equal(keyStatusAt(list({ status: "active" }), "ab"), "active", "now, when no instant is asked");
+  assert.equal(keyStatusAt(list({ status: "active" }), "cd", T), null, "a key the list does not carry");
+  for (const [tl, k] of [[null, "ab"], ["x", "ab"], [{}, "ab"], [{ keys: 1 }, "ab"],
+                         [{ keys: [{ public_key_hex: null, status: "active" }] }, null]] as [any, any][]) {
+    assert.equal(keyStatusAt(tl, k, T), null);
+  }
+});
 // 2026-10-29: a red-team pass re-signed a hostile field under a key the verifier checks, so the
 // signature verifies and only the rule behind it can refuse. Each answer is the detached
 // verifier's, which already gave it; the Python SDK carries the same cases

@@ -53,7 +53,7 @@ namespace with no meaning.
 
 **It never carries `token_value`,** and this is load-bearing rather than tidy. The token value
 is the stable identifier P9.4 spent a ship bounding: the presentation layer derives a
-per-relying-party handle precisely so two of them cannot join their records. An mdoc carrying
+per-relying-party handle, so that two of them are given different values for one credential. An mdoc carrying
 the token value would hand that identifier back in a different encoding, and the reader would
 have no way to know it had been given something the presentation layer withholds.
 

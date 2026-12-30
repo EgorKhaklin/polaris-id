@@ -637,6 +637,32 @@ class ServeCommandHeldOutTests(unittest.TestCase):
                 self.assertEqual(rc, 0, err)
                 self.assertIn("kwargs", seen)
 
+    def test_the_readmes_first_commands_start_the_verifier_as_printed(self):
+        """2026-12-26. The README's first block made the certificate for verifier.example and started
+        serve with no --host, which refuses that certificate: whoever copied it met exit 2. The
+        block's own words run here, and every serve in the README names the host its keygen does."""
+        import shlex
+        readme = (pathlib.Path(__file__).parent / "README.md").read_text(encoding="utf-8")
+        blocks = [b.replace("\\\n", " ") for b in re.findall(r"```bash\n(.*?)```", readme, flags=re.S)]
+        said = [shlex.split(line)[1:] for b in blocks for line in b.splitlines()
+                if line.startswith("polaris-oid4vp ")]
+        makes, starts = [[w for w in said if w[0] == verb] for verb in ("keygen", "serve")]
+        self.assertEqual(len(makes), 1)
+        host = makes[0][makes[0].index("--host") + 1]
+        self.assertGreaterEqual(len(starts), 2)
+        for words in starts:
+            with self.subTest(words=words):
+                self.assertIn("--host", words)
+                self.assertEqual(words[words.index("--host") + 1], host)
+        keygen(self.tmp, host)
+        words = starts[0][1:]
+        self.assertEqual(words[:2], ["--pki", "./pki"])
+        jwks = self._jwks_file({"keys": [self.jwk]})
+        rc, seen, out, err = self._serve(*[jwks if w == "issuers.json" else w for w in words[2:]])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("polaris-oid4vp serving on https://%s:9443" % host, out)
+        self.assertIn("kwargs", seen)
+
     def test_under_tls_behind_a_public_base_url_the_listener_certificate_is_not_held(self):
         """With --public-base-url a wallet reaches the verifier through a proxy or a tunnel and
         meets that certificate, not tls.pem, and a proxy that verifies its upstream checks the

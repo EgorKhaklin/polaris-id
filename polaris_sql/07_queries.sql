@@ -220,10 +220,7 @@ ORDER BY alg.deprecation_date NULLS LAST, it.token_id;
 --
 -- Returns COUNTS ONLY by (jurisdiction, status). Per-individual enumeration
 -- is deliberately NOT a first-class query: an admin who needs it must write
--- the join against IndividualCurrentEnrollment directly, which leaves a
--- trace in AuthAuditLog. The asymmetry is the design — making the
--- aggregate-policy use case frictionless and the per-person enumeration
--- deliberate.
+-- the join against IndividualCurrentEnrollment directly.
 -- ============================================================================
 
 -- 2026-10-02 (lab/strategy/008, step 4): read from the maintained counts. Grouping

@@ -15,7 +15,7 @@ Configuration, from the environment:
     CHECKIN_ISSUER_CA   the issuer CA to trust (PEM); defaults to the Yivi Attestation Providers CA
     CHECKIN_ISSUER      the one issuer accepted under it; defaults to Yivi's own, https://is.yivi.app
     CHECKIN_EVENT       an event name over the headline, e.g. Technology Club (optional)
-    CHECKIN_LOGO        the emblem on the desk (webp); defaults to the site's, site/polaris_logo.webp
+    CHECKIN_LOGO        the emblem on the desk (webp); defaults to the site's, site/mark.webp
 
 Nothing is written anywhere, and no access log is kept. An attempt lives in memory for its
 request's lifetime plus a minute, and holds only its outcome: the domain, or the refusal.
@@ -234,7 +234,7 @@ def create_app(public_url, client_cert_pem, client_key_pem, allowed, issuer_anch
 def from_env():
     pki = pathlib.Path(os.environ["CHECKIN_PKI"])
     ca = pathlib.Path(os.environ.get("CHECKIN_ISSUER_CA") or HERE / "yivi-attestation-providers-ca.pem")
-    emblem = pathlib.Path(os.environ.get("CHECKIN_LOGO") or HERE.parents[3] / "site" / "polaris_logo.webp")
+    emblem = pathlib.Path(os.environ.get("CHECKIN_LOGO") or HERE.parents[3] / "site" / "mark.webp")
     return create_app(os.environ["CHECKIN_PUBLIC_URL"], (pki / "client.pem").read_bytes(),
                       (pki / "client-key.pem").read_bytes(),
                       os.environ["CHECKIN_ALLOWED"].split(","),

@@ -129,7 +129,7 @@ guide describes how a subscriber presents a wallet-held credential over a federa
 | The assertion has a bounded lifetime and a verifier-set ceiling on it | MET | `check:offline_verification` |
 | An assertion cannot be replayed: single-use codes are consumed | MET | `check:auth_broker` |
 | A relying party verifies the assertion offline, with no call back to the issuer | MET | `drill:scripts/polaris-offline-status-drill.py` |
-| Pairwise subject identifiers, so two relying parties cannot correlate a holder | MET | `check:pairwise_presentation` |
+| Pairwise subject identifiers: each relying party is given its own | MET | `check:pairwise_presentation` |
 | The trust list is signed and its key lifecycle is explicit | MET | `check:trust_lifecycle` |
 | Federation is explicitly non-transitive | MET | `check:federation_topology` |
 | Assertion encrypted to the relying party, which FAL2 requires | GAP | Assertions are signed and not encrypted. They are fetched over TLS to a registered client and carry no personal data by construction, so the confidentiality FAL2 asks of the assertion is provided by the channel rather than by the assertion. That is a different property and the row says so rather than claiming FAL2. |

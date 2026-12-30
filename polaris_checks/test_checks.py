@@ -378,6 +378,42 @@ def test_changelog_version_mismatch_fails(tmp_path):
         "1.0.0 is not 1.0.0-rc.1; the whole string is the version"
 
 
+def test_pages_name_the_version_that_is_out_check_discriminates(tmp_path):
+    head = "## v2.1.0 \u2014 2030-01-02 (a subtitle)\n\n- A line.\n\n## v2.0.0 \u2014 2029-01-01\n"
+    good = {page: "It is an ID. Version 2.1.0 is\nout. It runs.\n" for page in checks._PAGES_THAT_SAY_WHAT_IS_OUT}
+    good["CHANGELOG.md"] = "## Unreleased\n\n- A line.\n\n" + head
+    good["CITATION.cff"] += 'version: "2.1.0"\ndate-released: "2030-01-02"\n'
+    good["codemeta.json"] += '"version": "2.1.0",\n"datePublished": "2030-01-02",\n'
+    good["site/index.html"] += '{"version":"2.1.0"}\n'
+
+    def finding(**changed):
+        for page, text in {**good, **{k.replace("__", "/"): v for k, v in changed.items()}}.items():
+            (tmp_path / page).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / page).write_text(text)
+        return checks.check_pages_name_the_version_that_is_out(tmp_path)[0]
+
+    def broken(page, old, new):
+        assert good[page].count(old) == 1, (page, old)
+        out = finding(**{page: good[page].replace(old, new)})
+        assert out.level == "FAIL" and page in out.message, "%s with %r must FAIL: %s" % (page, new, out.message)
+
+    assert finding().level == "OK", finding().message
+    for page in checks._PAGES_THAT_SAY_WHAT_IS_OUT:
+        broken(page, "Version 2.1.0 is\nout", "Version 2.0.0 is\nout")
+        broken(page, "Version 2.1.0 is\nout", "It is\nout")
+        assert finding(**{page: good[page] + "Version 1.0.0 is out.\n"}).level == "FAIL", page + ": a second, older sentence"
+    broken("CITATION.cff", '"2.1.0"', '"2.0.0"')
+    broken("CITATION.cff", "2030-01-02", "2029-01-01")
+    broken("codemeta.json", '"2.1.0"', '"2.0.0"')
+    broken("codemeta.json", "2030-01-02", "2029-01-01")
+    broken("site/index.html", '"2.1.0"', '"2.0.0"')
+    broken("site/index.html", '"version":"2.1.0"', '"name":"2.1.0"')
+    broken("CHANGELOG.md", "## v2.1.0 \u2014 2030-01-02 (a subtitle)\n\n- A line.\n\n## v2.0.0 \u2014 2029-01-01\n", "")
+    # What is being prepared is not out yet; what was released is.
+    assert finding(**{"CHANGELOG.md": "## v2.2.0-rc.1 \u2014 2030-02-02\n\n" + head}).level == "OK", "a pre-release is not out"
+    assert finding(**{"CHANGELOG.md": "## v2.2.0 \u2014 2030-02-02\n\n" + head}).level == "FAIL", "the pages lag a release"
+
+
 def test_debug_artifact_check_fails(tmp_path):
     (tmp_path / "polaris_web").mkdir()
     mod = tmp_path / "polaris_web" / "x.py"
@@ -1698,8 +1734,13 @@ def test_holder_key_binding_check_discriminates(tmp_path):
         'polaris_sql/01_schema.sql': "CREATE TABLE HolderKeyEvent (id SERIAL);\nCREATE VIEW HolderKeyCurrent AS SELECT 1;\n",
         'polaris_sql/06_triggers.sql': "CREATE TRIGGER trg_holder_key_append_only BEFORE UPDATE OR DELETE ON HolderKeyEvent;\n",
         'polaris_sql/09_grants.sql': "REVOKE UPDATE ON 'holderkeyevent' FROM polaris_app;\n",
+        'polaris_sql/05_procedures.sql': (
+            "CREATE OR REPLACE FUNCTION uc_register_holder(p TEXT, m BYTEA) RETURNS INTEGER AS $$ BEGIN END$$;\n"
+            "CREATE OR REPLACE FUNCTION uc_record_holder_key_event(p_event TEXT) RETURNS BIGINT AS $$\nBEGIN\n"
+            "    IF p_event = 'bound' THEN\n        RAISE EXCEPTION 'with a code';\n    END IF;\nEND$$;\n"),
         'polaris_web/app.py': ("def _holder_binding_statement(b):\n    pass\n" + (proof_stmt % "statement")
-                               + "def api_v1_holder_key_bind():\n    _possession_authenticated(t, s)\n"),
+                               + "def api_v1_holder_key_bind():\n    _possession_authenticated(t, s)\n"
+                               + "    query('SELECT uc_register_holder(%s, %s)')\n    error = 'registration_code_required'\n"),
         'packages/polaris-verify/polaris_verify_cli/verifier.py': ((proof_stmt % "canonical")
                                       + "def verify_holder_binding(b):\n    pass\ndef verify_holder_proof(p):\n    pass\n"
                                       + "require_holder_proof = False\nverifier_nonce = None\n"),
@@ -1726,6 +1767,13 @@ def test_holder_key_binding_check_discriminates(tmp_path):
     # 2. binding stops being proved by possession of the credential
     write({"polaris_web/app.py": good["polaris_web/app.py"].replace("_possession_authenticated", "session_user")})
     assert checks.check_holder_key_binding(tmp_path)[0].level == "FAIL", "must FAIL without the possession proof"
+    # 2b. 2026-12-23: a first key bound by possession alone, in the route or in the procedure
+    write({"polaris_web/app.py": good["polaris_web/app.py"].replace("uc_register_holder(", "uc_record_holder_key_event(")})
+    assert checks.check_holder_key_binding(tmp_path)[0].level == "FAIL", "must FAIL if the route binds without a code"
+    write({"polaris_sql/05_procedures.sql": good["polaris_sql/05_procedures.sql"].replace(
+        "        RAISE EXCEPTION 'with a code';\n", "        -- RAISE EXCEPTION 'with a code';\n        NULL;\n")})
+    assert checks.check_holder_key_binding(tmp_path)[0].level == "FAIL", "must FAIL if the event routine binds a first key"
+    write()
     # 3. the proof stops being bound to the verifier's nonce -- a captured proof replays
     write({"packages/polaris-verify/polaris_verify_cli/verifier.py": good["packages/polaris-verify/polaris_verify_cli/verifier.py"].replace("verifier_nonce", "whenever")})
     assert checks.check_holder_key_binding(tmp_path)[0].level == "FAIL", "must FAIL without the nonce binding"
@@ -1745,6 +1793,73 @@ def test_holder_key_binding_check_discriminates(tmp_path):
     c["cases"] = [x for x in c["cases"] if x["expect"]["proved"] is not False]
     write({"conformance/cases.json": _json.dumps(c)})
     assert checks.check_holder_key_binding(tmp_path)[0].level == "FAIL", "must FAIL without the failure cases"
+
+
+def test_registration_codes_are_the_registrars_check_discriminates(tmp_path):
+    """2026-12-23. The real files pass; each way the application could come to make or read a
+    registration code, or be handed the login that does, fails."""
+    import shutil
+    shutil.copytree(REPO / "polaris_sql", tmp_path / "polaris_sql")
+    shutil.copytree(REPO / "deploy/helm/polaris/templates", tmp_path / "deploy/helm/polaris/templates")
+    (tmp_path / "polaris_web").mkdir()
+    for p in [*(REPO / "polaris_web").glob("docker-compose*.yml"), *(REPO / "polaris_web").glob("*.py"),
+              REPO / "polaris_web/docker-init.sh"]:
+        shutil.copy(p, tmp_path / "polaris_web" / p.name)
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(REPO / "scripts/polaris-rotate-secret.sh", tmp_path / "scripts")
+
+    def result():
+        return checks.check_registration_codes_are_the_registrars(tmp_path)[0]
+    assert result().level == "OK", result().message
+    GRANTS, MIGRATION = "polaris_sql/09_grants.sql", checks._REGISTRATION_MIGRATION
+    PROCEDURES, ROTATE = "polaris_sql/05_procedures.sql", "scripts/polaris-rotate-secret.sh"
+    COMPOSE = "polaris_web/docker-compose.prod.yml"
+    code_revoke = "REVOKE ALL ON FUNCTION uc_create_registration_code(TEXT, BYTEA, INTEGER) FROM PUBLIC, polaris_app;"
+    table_revoke = "REVOKE ALL ON HolderRegistrationCode, HolderRegistrationCodeStatus FROM PUBLIC, polaris_app;"
+    column = "GRANT SELECT (code_id, token_id, created_at,"
+    unsampled = "ALTER TABLE HolderRegistrationCode ALTER COLUMN mac_key SET STATISTICS 0;"
+    for rel, old, new, why in (
+            (GRANTS, code_revoke, "-- " + code_revoke, "the application keeps EXECUTE on the routine that makes codes"),
+            (MIGRATION, code_revoke, "", "an upgraded database keeps that EXECUTE"),
+            (GRANTS, table_revoke, "", "the application keeps the table"),
+            (MIGRATION, table_revoke, "", "an upgraded database's application keeps the table"),
+            (GRANTS, column, "GRANT SELECT (mac_key, code_id, token_id, created_at,", "the application reads a code's key"),
+            (GRANTS, "GRANT USAGE ON SCHEMA public TO polaris_registrar;",
+             "GRANT USAGE ON SCHEMA public TO polaris_registrar;\nGRANT SELECT ON IdentityToken TO polaris_registrar;",
+             "the registrar reads a table"),
+            (GRANTS, "('log_min_error_statement', 'panic')", "('log_min_error_statement', 'error')",
+             "a refused statement of the registrar's is logged with its key"),
+            (GRANTS, "('debug_print_plan', 'off')", "('debug_print_plan', 'on')", "a printed plan of the registrar's holds the key"),
+            (PROCEDURES, "SET debug_print_plan = off\n", "", "the routine the application runs may print its plans"),
+            (MIGRATION, "SET debug_print_rewritten = off\n", "", "an upgraded database's routine may print its queries"),
+            (PROCEDURES, "OR NOT v_mac_holds", "OR sha256(polaris_hmac_sha256(v_code.mac_key, convert_to(p_statement, 'UTF8'))) "
+             "IS DISTINCT FROM sha256(p_mac)", "the key is compared inside a planned condition"),
+            (MIGRATION, "OR NOT v_mac_holds", "OR v_code.mac_key IS NULL", "an upgraded database's plans hold the key"),
+            (ROTATE, "'%s' LOGIN;\\n\" \"${VERIFIER}\"", "'%s' LOGIN;\\n\" \"${NEW_VALUE}\"", "a rotation puts the password in the statement"),
+            (ROTATE, "| scram_verifier)", "| cat)", "a rotation's verifier is the password itself"),
+            ("polaris_sql/01_schema.sql", "CONSTRAINT chk_registration_code_key_erased", "CONSTRAINT chk_other",
+             "a used code keeps its key"),
+            ("polaris_sql/01_schema.sql", unsampled, "-- " + unsampled, "the planner keeps a sample of the keys"),
+            ("polaris_sql/01_schema.sql", unsampled, unsampled.replace("0;", "1;"), "the planner keeps a small sample of the keys"),
+            (MIGRATION, unsampled, "", "an upgraded database's planner keeps a sample of the keys"),
+            ("polaris_web/rp_api.py", "import ", "X = 'uc_create_registration_code'\nimport ", "the application calls the routine"),
+            (COMPOSE, "      - polaris_secret_key\n", "      - polaris_secret_key\n      - polaris_registrar_password\n",
+             "the application's container mounts the secret"),
+            (COMPOSE, "      POLARIS_SECRET_KEY_FILE:", "      REGISTRAR_LOGIN: polaris_registrar\n      POLARIS_SECRET_KEY_FILE:",
+             "the application's container is told of the login"),
+            ("deploy/helm/polaris/templates/app.yaml", "polaris_redis_password, path: polaris_redis_password}",
+             "polaris_redis_password, path: polaris_redis_password}\n                    - {key: polaris_registrar_password, path: p}",
+             "the application's pod mounts the secret"),
+            ("deploy/helm/polaris/templates/postgres.yaml", "polaris_registrar_password", "x", "the database's pod does not get it"),
+            ("polaris_web/docker-init.sh", "WITH LOGIN PASSWORD '%s';\\n\" \\\n", "WITH LOGIN PASSWORD '$REGISTRAR_PASSWORD';\\n\" \\\n",
+             "the init puts the password itself in the statement")):
+        path = tmp_path / rel
+        good = path.read_text()
+        assert old in good, f"the fixture drifted: {old!r} is no longer in {rel}"
+        path.write_text(good.replace(old, new) if rel.endswith("postgres.yaml") else good.replace(old, new, 1))
+        assert result().level == "FAIL", "must FAIL when " + why
+        path.write_text(good)
+    assert result().level == "OK", result().message
 
 
 def test_attestation_signed_check_discriminates(tmp_path):
@@ -1876,7 +1991,7 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
     base_tables = ("tokenlifecycleevent verificationevent enrollmentstatusevent "
                    "anchorbatch tokenstateepochleaf duressevent authauditlog "
                    "individualerasureevent", "exchangereceiptlog", "exchangenonce", "authcodeconsumed", "authoritykeyevent", "timestamplog", "holderkeyevent", "chainanchor",
-                   "backupevent", "restorerecord")
+                   "backupevent", "restorerecord", "agencyevent", "appuserevent", "relyingpartyevent")
 
     def write(grants, mig_revoke, proc_definer, uc11_definer=True, uc10_definer=True, uc9r_definer=True,
               hk_definer=True, hk_path=True, uc9r_standing=True):
@@ -1923,6 +2038,12 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", \
         "must FAIL when the REVOKE omits an append-only table"
 
+    # 2026-12-23: each administrative record is one the REVOKE must name.
+    for left_out in ("agencyevent", "appuserevent", "relyingpartyevent"):
+        write(good_grants.replace(", " + left_out, ""), True, True)
+        r = checks.check_aor_privilege_boundary(tmp_path)[0]
+        assert r.level == "FAIL" and left_out in r.message, left_out + " left out of the REVOKE must FAIL"
+
     # 3. Grants/migration fine, but uc_archive_purge is not SECURITY DEFINER -> FAIL.
     write(good_grants, True, False)
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", \
@@ -1935,13 +2056,16 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
 
     # rc.40: the partitions and the lifecycle log.
     lock = ("CREATE OR REPLACE FUNCTION polaris_lock_event_partitions() RETURNS INTEGER AS $$\n"
-            "  WHERE p.relname IN ('tokenlifecycleevent', 'verificationevent', "
+            "  WHERE p.relnamespace = 'public'::regnamespace\n"
+            "    AND p.relname IN ('tokenlifecycleevent', 'verificationevent', "
             "'enrollmentstatusevent', 'authauditlog')\n"
             "  EXECUTE format('REVOKE ALL ON %I FROM polaris_app', v);\n$$;\n")
     detach_revoke = "        EXECUTE format('REVOKE ALL ON %I FROM polaris_app', v);\n"
     ensure = ("CREATE OR REPLACE PROCEDURE uc_ensure_event_partitions(n integer) AS $$\nBEGIN\n"
               "    PERFORM polaris_lock_event_partitions();\nEND $$;\n"
               "CREATE OR REPLACE PROCEDURE uc_detach_event_partitions_before(c timestamptz) AS $$\nBEGIN\n"
+              "  WHERE parent.relnamespace = 'public'::regnamespace\n"
+              "    AND parent.relname IN ('tokenlifecycleevent')\n"
               + detach_revoke + "END $$;\n")
     epochs = ("REVOKE INSERT, UPDATE, DELETE ON TokenStateEpoch FROM polaris_app;\n"
               "REVOKE INSERT ON TokenStateEpochLeaf FROM polaris_app;\n"
@@ -1964,13 +2088,53 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
                          "RefereeVouching", "EnrollmentProofing", "EnrollmentEvidence",
                          "IssuerDiscretionPolicy", "AgencyQuota",
                          "AppUser", "AuthorityKeyEvent", "CardPersonalization", "RetentionPolicy", "RelyingParty")))
-    full = (good_grants + "SELECT polaris_lock_event_partitions();\n"
-            "REVOKE INSERT ON TokenLifecycleEvent FROM polaris_app;\n" + epochs)
+    records = "REVOKE INSERT ON AgencyEvent, AppUserEvent, RelyingPartyEvent, EnrollmentStatusEvent FROM polaris_app;\n"
+    # 2026-12-24: the grant on all tables and what it leaves of Agency.
+    lent = "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO polaris_app;\n"
+    narrow = ("REVOKE INSERT ON Agency FROM polaris_app;\n"
+              "GRANT INSERT (name, agency_type, jurisdiction, authorization_level) ON Agency TO polaris_app;\n")
+    blanket = lent + narrow
+    created = "INSERT INTO Agency (name, agency_type, jurisdiction, authorization_level)"
+    console, cli = tmp_path / "polaris_web" / "operator_routes.py", tmp_path / "polaris_cli" / "polaris.py"
+    for f in (console, cli):
+        f.parent.mkdir()
+        f.write_text("cur.execute('''" + created + " VALUES (%s, %s, %s, %s)''')\n")
+    step = mig / "2026-12-24-010-authority-created-without-a-key.up.sql"
+    step.write_text("DO $$\nBEGIN\n" + narrow + "END$$;\n")
+    routines = ("DO $$\nBEGIN\n    FOR v IN SELECT 1 LOOP\n        EXECUTE format('REVOKE EXECUTE ON ROUTINE %s FROM polaris_app', v);\n"
+                "    END LOOP;\nEND$$;\n")
+    closed = "DO $$\nBEGIN\n    REVOKE CREATE ON SCHEMA public FROM polaris_app;\n    COMMIT;\nEND$$;\n"
+    full = (closed + "BEGIN;\n" + blanket + good_grants + "SELECT polaris_lock_event_partitions();\n"
+            "REVOKE INSERT ON TokenLifecycleEvent FROM polaris_app;\n" + records + epochs + routines + "COMMIT;\n")
     (sql / "01_schema.sql").write_text(lock + ensure)
-    immutable = ("CREATE OR REPLACE FUNCTION enforce_attestation_immutability()\nRETURNS TRIGGER AS $$\nBEGIN\n"
-                 "  IF current_user <> (SELECT pg_get_userbyid(p.proowner) FROM pg_proc p\n"
-                 "     WHERE p.proname = 'uc10_revoke_attestation') THEN RAISE EXCEPTION 'x'; END IF;\n"
-                 "END$$;\n"
+    # 2026-12-23. The rules that admit the owner's routines, and the four recorders, which run as it.
+    owner = "(SELECT pg_get_userbyid(c.relowner) FROM pg_class c\n        WHERE c.oid = TG_RELID)"
+    purge = ("CREATE OR REPLACE FUNCTION reject_audit_modification()\nRETURNS TRIGGER AS $$\nBEGIN\n"
+             "  IF TG_OP = 'DELETE' THEN\n    v_purge_in_progress := current_setting('polaris.purge_in_progress', true);\n"
+             "    IF v_purge_in_progress = 'TRUE'\n       AND current_user = " + owner + " THEN\n      RETURN OLD;\n"
+             "    END IF;\n  END IF;\n  RAISE EXCEPTION 'x';\nEND;\n$$;\n")
+    velocity = ("CREATE OR REPLACE FUNCTION enforce_revocation_velocity_bound()\nRETURNS TRIGGER AS $$\nBEGIN\n"
+                "  IF NEW.status <> 'REVOKED' THEN RETURN NEW; END IF;\n"
+                "  IF current_setting('polaris.revoke_check_done', true) = '1'\n     AND current_user = " + owner
+                + " THEN\n    RETURN NEW;\n  END IF;\n  RAISE EXCEPTION 'x';\nEND$$;\n")
+    attested = ("CREATE OR REPLACE FUNCTION enforce_attestation_immutability()\nRETURNS TRIGGER AS $$\nBEGIN\n"
+                "  IF (NEW.revocation_date IS DISTINCT FROM OLD.revocation_date\n"
+                "      OR NEW.revocation_reason IS DISTINCT FROM OLD.revocation_reason)\n"
+                "     AND current_user IS DISTINCT FROM\n         " + owner + " THEN RAISE EXCEPTION 'x'; END IF;\n"
+                "  RETURN NEW;\nEND$$;\n")
+    event_guard = ("CREATE OR REPLACE FUNCTION enforce_event_written_by_its_recorder()\nRETURNS TRIGGER AS $$\nBEGIN\n"
+                   "  IF pg_trigger_depth() < 2\n     OR current_user IS DISTINCT FROM\n        " + owner
+                   + " THEN\n    RAISE EXCEPTION 'x';\n  END IF;\n  NEW.db_role := session_user;\n  RETURN NEW;\nEND;\n$$;\n")
+    status_guard = ("CREATE OR REPLACE FUNCTION enforce_enrollment_status_written_by_its_recorder()\nRETURNS TRIGGER AS $$\n"
+                    "BEGIN\n  IF current_user IS DISTINCT FROM\n        " + owner + "\n"
+                    "     OR (pg_trigger_depth() < 2\n         AND session_user::name <> (SELECT pg_get_userbyid(relowner)"
+                    " FROM pg_class\n           WHERE oid = 'EnrollmentStatusEvent'::regclass)) THEN\n"
+                    "    RAISE EXCEPTION 'x';\n  END IF;\n  RETURN NEW;\nEND;\n$$;\n")
+    recorders = "".join("CREATE OR REPLACE FUNCTION %s() RETURNS TRIGGER\nLANGUAGE plpgsql\nSECURITY DEFINER\n"
+                        "SET search_path = public, pg_temp\nAS $$\nBEGIN\n  RETURN NEW;\nEND$$;\n" % r
+                        for r in ("record_agency_change", "record_app_user_change", "record_relying_party_change",
+                                  "seed_default_enrollment_status"))
+    immutable = (purge + velocity + attested + event_guard + status_guard + recorders +
                  "CREATE OR REPLACE FUNCTION enforce_token_binding_owner_only()\nRETURNS TRIGGER AS $$\nBEGIN\n"
                  "  IF current_user = (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID)"
                  " THEN RETURN NEW; END IF;\n"
@@ -2047,17 +2211,90 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", \
         "must FAIL when the uc10 procedures run with the caller's rights"
     write(full, True, True)
-    (sql / "06_triggers.sql").write_text(immutable.replace("uc10_revoke_attestation", "somebody_else"))
-    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the trigger does not ask for the revocation procedure's owner"
-    (sql / "06_triggers.sql").write_text(immutable)
+
+    # 8a. 2026-12-23: a rule asks who owns the table the trigger fires on, never who owns a routine it
+    # finds by name. Each of the three in its former words, and each other way to look one up.
+    def judged(text):
+        (sql / "06_triggers.sql").write_text(text)
+        return checks.check_aor_privilege_boundary(tmp_path)[0]
+
+    def by_name(routine):
+        return "(SELECT pg_get_userbyid(p.proowner) FROM pg_proc p\n        WHERE p.proname = '%s' LIMIT 1)" % routine
+    for part, fn, routine in ((purge, "reject_audit_modification", "uc_archive_purge"),
+                              (velocity, "enforce_revocation_velocity_bound", "uc8_revoke_token"),
+                              (attested, "enforce_attestation_immutability", "uc10_revoke_attestation")):
+        r = judged(immutable.replace(part, part.replace(owner, by_name(routine))))
+        assert r.level == "FAIL" and fn in r.message and "by name" in r.message, fn + " looking its routine up must FAIL"
+        for lookup in ("'%s'::regproc" % routine, "to_regproc('%s')" % routine, "to_regprocedure('%s()')" % routine,
+                       "(SELECT 1 FROM information_schema.routines)"):
+            r = judged(immutable.replace(part, part.replace("BEGIN\n", "BEGIN\n  v := " + lookup + ";\n", 1)))
+            assert r.level == "FAIL" and "by name" in r.message, lookup + " must FAIL"
+        r = judged(immutable.replace(part, part.replace("BEGIN\n", "BEGIN\n  -- once: pg_proc.proname = 'x'\n", 1)))
+        assert r.level == "OK", "a comment is not a lookup"
+        for looser in ("(SELECT session_user)", owner.replace("TG_RELID", "'Agency'::regclass"),
+                       owner.replace("c.relowner", "10"), owner.replace("c.oid = TG_RELID", "c.relname = TG_TABLE_NAME"),
+                       owner + " OR TRUE"):
+            r = judged(immutable.replace(part, part.replace(owner, looser)))
+            assert r.level == "FAIL" and fn in r.message, (fn, looser)
+        assert judged(immutable.replace(part, "")).level == "FAIL", fn + " gone must FAIL"
+    assert judged(immutable.replace(attested, attested.replace("IS DISTINCT FROM\n         (", "= ("))).level == "FAIL", \
+        "the comparison turned round must FAIL"
+    assert judged(immutable.replace(purge, purge.replace("  RAISE EXCEPTION 'x';\nEND", "  RETURN NEW;\nEND"))).level == "FAIL", \
+        "a second way out of the append-only rule must FAIL"
+    # Another trigger function, in another file or in a migration from this one on, counts too.
+    look = ("CREATE OR REPLACE FUNCTION another_rule()\nRETURNS TRIGGER AS $$\nBEGIN\n"
+            "  IF current_user <> " + by_name("uc_x") + " THEN RAISE EXCEPTION 'x'; END IF;\n  RETURN NEW;\nEND;\n$$;\n")
+    (sql / "12_v7_constraints.sql").write_text(look)
+    assert "12_v7_constraints.sql:another_rule" in judged(immutable).message
+    (sql / "12_v7_constraints.sql").unlink()
+    (mig / "2027-01-01-001-later.up.sql").write_text(look)
+    assert "2027-01-01-001-later.up.sql:another_rule" in judged(immutable).message
+    (mig / "2027-01-01-001-later.up.sql").rename(mig / "2026-09-24-014-released.up.sql")
+    assert judged(immutable).level == "OK", "a released migration is not edited; a later copy settles it"
+    (mig / "2026-09-24-014-released.up.sql").unlink()
+
+    # 8a, the records: who may write one, who the recorder runs as, and whose name db_role is.
+    for part, was, now in ((event_guard, "\n     OR current_user IS DISTINCT FROM\n        " + owner, ""),
+                           (event_guard, "pg_trigger_depth() < 2\n     OR ", ""),
+                           (event_guard, "     OR current_user", "     AND current_user"),
+                           (event_guard, "  NEW.db_role := session_user;\n", ""),
+                           (event_guard, "NEW.db_role := session_user", "NEW.db_role := current_user"),
+                           (status_guard, "current_user IS DISTINCT FROM\n        " + owner + "\n     OR ", ""),
+                           (status_guard, "\n     OR (", "\n     AND (")):
+        assert part.count(was) == 1, was
+        assert judged(immutable.replace(part, part.replace(was, now))).level == "FAIL", (was, now)
+    for i in range(4):
+        parts = recorders.split("SECURITY DEFINER\n")
+        weak = "SECURITY DEFINER\n".join(parts[:i + 1]) + "SECURITY DEFINER\n".join([""] + parts[i + 1:])[len("SECURITY DEFINER\n"):]
+        assert weak.count("SECURITY DEFINER") == 3
+        r = judged(immutable.replace(recorders, weak))
+        assert r.level == "FAIL" and "SECURITY DEFINER" in r.message, "a recorder that runs as its caller must FAIL"
+    assert judged(immutable).level == "OK"
+    for table in ("AgencyEvent", "AppUserEvent", "RelyingPartyEvent", "EnrollmentStatusEvent"):
+        left = ", ".join(t for t in ("AgencyEvent", "AppUserEvent", "RelyingPartyEvent", "EnrollmentStatusEvent") if t != table)
+        write(full.replace(records, "REVOKE INSERT ON " + left + " FROM polaris_app;\n"), True, True)
+        r = checks.check_aor_privilege_boundary(tmp_path)[0]
+        assert r.level == "FAIL" and "REVOKE INSERT ON " + table in r.message, table
+    write(records + full.replace(records, ""), True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", "a REVOKE before the blanket grant must FAIL"
+    write(full.replace(records, "-- " + records), True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", "a REVOKE in a comment must FAIL"
+    write(full, True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK"
+    # 8a, the partition routines: the schema's own tables, not whatever carries an event table's name.
+    for text in (lock.replace("  WHERE p.relnamespace = 'public'::regnamespace\n    AND ", "  WHERE ") + ensure,
+                 lock + ensure.replace("  WHERE parent.relnamespace = 'public'::regnamespace\n    AND ", "  WHERE ")):
+        assert text != lock + ensure
+        (sql / "01_schema.sql").write_text(text)
+        assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", "a parent found by its name alone must FAIL"
+    (sql / "01_schema.sql").write_text(lock + ensure)
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK"
 
     # 8b. 1.0.0-rc.56: the credential's binding columns. The guard gone, narrowed to status
     # alone, or no longer asking for the owner: each FAILs.
     for broken in (immutable.split("CREATE OR REPLACE FUNCTION enforce_token_binding_owner_only")[0],
                    immutable.replace("BEFORE UPDATE ON IdentityToken", "BEFORE UPDATE OF status ON IdentityToken"),
-                   immutable.replace("c.relowner", "c.relname"),
+                   immutable.replace("(c.relowner) FROM pg_class c WHERE", "(c.relname) FROM pg_class c WHERE"),
                    # 1.0.0-rc.57: the register guard gone, or no longer refusing a compromised key.
                    immutable.split("CREATE OR REPLACE FUNCTION enforce_agency_key_registered")[0],
                    immutable.replace("'retired', 'compromised'", "'retired'")):
@@ -2105,6 +2342,106 @@ def test_aor_privilege_boundary_check_discriminates(tmp_path):
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "FAIL", \
         "must FAIL when uc_record_holder_key_event leaves search_path to the caller"
     write(full, True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK"
+
+    # 12. 2026-12-24: an authority is created without a key. What the role may insert into Agency is what the
+    # product writes, by the file every deploy runs, by the migration, and by nothing after them.
+    def refused(why, said):
+        r = checks.check_aor_privilege_boundary(tmp_path)[0]
+        assert r.level == "FAIL" and said in r.message, (why, r.message)
+    key, narrower = "authorization_level, signing_public_key_hex)", "then REVOKE INSERT ON Agency and GRANT INSERT on the columns"
+    for why, block in (
+            ("no narrowing at all", lent),
+            ("the table's grant left", blanket.replace("REVOKE INSERT ON Agency FROM polaris_app;\n", "")),
+            ("the key's column granted", blanket.replace("authorization_level)", key)),
+            ("the number's column granted", blanket.replace("(name,", "(agency_id, name,")),
+            ("a column the product writes left out", blanket.replace(", authorization_level)", ")")),
+            ("the grant first, the REVOKE after it", blanket.replace(narrow, "".join(reversed(narrow.splitlines(True))))),
+            ("the narrowing in a comment", blanket.replace("REVOKE", "-- REVOKE").replace("GRANT INSERT (", "-- GRANT INSERT (")),
+            ("the narrowing before the grant", narrow + lent)):
+        assert block != blanket, why
+        write(full.replace(blanket, block), True, True)
+        refused(why, narrower)
+    for again in ("GRANT INSERT ON Agency TO polaris_app;\n", lent, "GRANT ALL ON TABLE public.Agency TO PUBLIC;\n",
+                  "GRANT SELECT, INSERT (signing_public_key_hex) ON Individual, Agency TO polaris_app;\n"):
+        write(full.replace(good_grants, again + good_grants), True, True)
+        refused(again, "a second time")
+    write(full.replace(good_grants, good_grants + "GRANT INSERT ON AgencyNote TO polaris_app;\nGRANT SELECT ON Agency TO polaris_app;\n"),
+          True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK", "another table's grant, or a read, is not this one"
+    # The file gives its rights, and narrows them, in one transaction: from the first grant to the last line, whoever's they are.
+    assert full.count("BEGIN;\n") == 1 and full.count("\nCOMMIT;\n") == 1 and full.index(routines) > full.index(epochs)
+    middle, last = good_grants, "\nCOMMIT;\n"
+    reader = ("GRANT CREATE ON SCHEMA public TO polaris_console_reader;\n",
+              "ALTER FUNCTION console_read(TEXT) OWNER TO polaris_console_reader;\n",
+              "REVOKE CREATE ON SCHEMA public FROM polaris_console_reader;\n")
+    lending = full.replace(last, "\n" + "".join(reader) + "COMMIT;\n-- The last line.\n")
+    write(lending, True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK", "the console reader's steps before the COMMIT"
+    for why, text, said in (
+            ("no BEGIN", full.replace("BEGIN;\n", ""), "it holds COMMIT;"),
+            ("neither", full.replace("BEGIN;\n", "").replace(last, "\n"), "it holds neither"),
+            ("no COMMIT", full.replace(last, "\n"), "it holds BEGIN;"),
+            ("COMMIT too early", full.replace(last, "\n").replace(epochs, "COMMIT;\n" + epochs), "stands REVOKE INSERT, UPDATE, DELETE ON TokenStateEpoch"),
+            ("COMMIT before the block that takes the routines back", full.replace(last, "\n").replace(routines, "COMMIT;\n" + routines),
+             "after COMMIT; stands DO $$"),
+            ("COMMIT before the partitions", full.replace(last, "\n").replace("SELECT polaris_lock", "COMMIT;\nSELECT polaris_lock"),
+             "after COMMIT; stands SELECT polaris_lock_event_partitions("),
+            *[("COMMIT before the reader's step: " + step, lending.replace("COMMIT;\n", "").replace(step, "COMMIT;\n" + step),
+               "after COMMIT; stands " + step.split(";")[0]) for step in reader],
+            ("a read granted after the COMMIT", full + "GRANT SELECT ON Agency TO polaris_console_reader;\n",
+             "after COMMIT; stands GRANT SELECT ON Agency"),
+            ("a block after the COMMIT", full + "DO $$ BEGIN PERFORM 1; END $$;\n", "after COMMIT; stands DO $$"),
+            ("the reader's loan before the BEGIN", full.replace("BEGIN;\n", reader[0] + "BEGIN;\n"), "before BEGIN; stands GRANT CREATE ON SCHEMA public"),
+            ("a second COMMIT in the middle", full.replace(middle, middle + "COMMIT;\n"), "it holds BEGIN; COMMIT; COMMIT;"),
+            ("a COMMIT and a new BEGIN in the middle", full.replace(middle, middle + "COMMIT; BEGIN;\n"), "it holds BEGIN; COMMIT; BEGIN; COMMIT;"),
+            ("a REVOKE after the COMMIT", full + "REVOKE SELECT ON EnrollmentCurrent FROM polaris_app;\n", "stands REVOKE SELECT ON EnrollmentCurrent"),
+            ("a REVOKE from two roles after it", full + "REVOKE SELECT ON EnrollmentCurrent FROM PUBLIC, polaris_app;\n", "stands REVOKE SELECT"),
+            ("a general grant before the BEGIN", full.replace("BEGIN;\n", "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;\nBEGIN;\n"),
+             "stands GRANT EXECUTE ON ALL FUNCTIONS"),
+            ("one table's grant before the BEGIN", full.replace("BEGIN;\n", "GRANT UPDATE ON AppUser TO polaris_app;\nBEGIN;\n"),
+             "stands GRANT UPDATE ON AppUser"),
+            ("ROLLBACK", full.replace(middle, middle + "ROLLBACK;\n"), "it holds BEGIN; ROLLBACK; COMMIT;"),
+            ("END, which commits", full.replace(middle, middle + "end ;\n"), "it holds BEGIN; END; COMMIT;"),
+            ("a COMMIT that opens the next", full.replace(last, "\nCOMMIT AND CHAIN;\n"), "it holds BEGIN; COMMIT AND CHAIN;"),
+            ("\\c", full.replace(middle, middle + "\\c -\n"), "stands \\c"),
+            ("\\i", full.replace(middle, middle + "\\i 10_auth.sql\n"), "stands \\i"),
+            ("COMMIT after a psql command", full.replace(middle, middle + "\\echo x\nCOMMIT;\n"), "stands \\echo"),
+            ("a COMMIT in a block", full.replace(routines, routines.replace("    END LOOP;\n", "    END LOOP;\n    COMMIT;\n")), "stands COMMIT"),
+            ("a BEGIN in a comment", full.replace("BEGIN;\n", "-- BEGIN;\n"), "it holds COMMIT;")):
+        assert text != full, why
+        write(text, True, True)
+        refused(why, "in one transaction")
+        refused(why, said)
+    write(full.replace("BEGIN;\n", "BEGIN ;\n").replace(middle, "-- COMMIT;\n" + middle), True, True)
+    assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK", "a comment ends no transaction"
+    write(full, True, True)
+    was = step.read_text()
+    for gone in ("", was.replace("REVOKE INSERT ON Agency FROM polaris_app;\n", ""), was.replace("authorization_level)", key)):
+        assert gone != was
+        step.write_text(gone)
+        refused(gone, step.name)
+    step.write_text(was)
+    for f in (mig / "2027-01-01-001-later.up.sql", sql / "12_v7_constraints.sql"):
+        for wide in ("GRANT INSERT ON Agency TO polaris_app;\n", narrow.replace("authorization_level)", key), lent):
+            f.write_text(wide)
+            refused(wide, f.name)
+        f.write_text(narrow)
+        assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK", "the same four columns again are no wider"
+        f.unlink()
+    for f in (console, cli):
+        was = f.read_text()
+        for written in (was.replace("authorization_level)", key), "INSERT INTO Agency VALUES (DEFAULT, %s)\n"):
+            f.write_text(written)
+            refused(written, "without a key")
+        f.write_text(was.replace("authorization_level)", "authorization_level, contact)"))
+        refused("a column the product begins to write", narrower)
+        f.write_text(was)
+    console.write_text("")
+    cli.write_text("")
+    refused("no insert found: the comparison would hold of nothing", "without a key")
+    for f in (console, cli):
+        f.write_text("cur.execute('''" + created + " VALUES (%s, %s, %s, %s)''')\n")
     assert checks.check_aor_privilege_boundary(tmp_path)[0].level == "OK"
 
 
@@ -2335,122 +2672,112 @@ def test_zk_anti_replay_check_discriminates(tmp_path):
         "must PASS when the nonce is consumed and replays are rejected"
 
 
-def test_thesis_terminus_check_discriminates(tmp_path):
-    web = tmp_path / "polaris_web"
-    docs = tmp_path / "docs"
-    web.mkdir(); docs.mkdir()
+#: What the launcher's checks read, copied from the tree: each case below changes one of these.
+_LAUNCHER_FILES = ("polaris.sh", "polaris_web/docker-compose.yml", "polaris_web/Dockerfile", "polaris_web/app.py",
+                   "scripts/polaris-migrate.sh", "scripts/polaris-test.sh", "scripts/polaris-preflight.sh",
+                   ".gitignore", ".dockerignore")
 
-    RETIRED = ("**Status:** INCONCLUSIVE — retired.\nThe v9.40 terminus passed; "
-               "the strong claim is retired permanently.\n")
-    OPEN = "**Status:** HYPOTHESIS-NOT-VERIFIED.\nawaiting a cold read.\n"
 
-    def write(version, thesis):
-        (web / "__version__.py").write_text(f'__version__: str = "{version}"\n')
-        (docs / "THESIS.md").write_text(thesis)
+def _launcher_tree(tmp_path, rel=None, old=None, new=None):
+    """The launcher and the files its checks read, with `old` replaced by `new` in `rel`."""
+    here = pathlib.Path(__file__).resolve().parent.parent
+    for name in _LAUNCHER_FILES:
+        text = (here / name).read_text()
+        if name == rel:
+            assert text.count(old) == 1, "%r must occur once in %s, not %d times" % (old, rel, text.count(old))
+            text = text.replace(old, new)
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    return tmp_path
 
-    # 1. The v9.40 terminus fired under the old version scheme and is permanent: a
-    #    version reset (9.467 became 1.0.0-rc.1) must not quietly reopen it. An open
-    #    THESIS fails whatever the version string says.
-    write("1.0.0-rc.1", OPEN)
-    assert checks.check_thesis_terminus_honest(tmp_path)[0].level == "FAIL", \
-        "the terminus is permanent; a version-scheme reset must not reopen the thesis"
 
-    # 2. Past v9.40 but status still the open 'HYPOTHESIS-NOT-VERIFIED' -> FAIL.
-    write("9.90", OPEN)
-    assert checks.check_thesis_terminus_honest(tmp_path)[0].level == "FAIL", \
-        "past v9.40 the open status must fail"
-
-    # 3. Past v9.40, retired language but the 'until a real cold read happens' softener remains -> FAIL.
-    write("9.90", RETIRED + "we keep the status honest until a real cold read happens.\n")
-    assert checks.check_thesis_terminus_honest(tmp_path)[0].level == "FAIL", \
-        "the open 'until a real cold read happens' softener must fail past v9.40"
-
-    # 4. Past v9.40 but no terminus / retirement language at all -> FAIL.
-    write("9.90", "**Status:** an experiment.\nstill thinking about it.\n")
-    assert checks.check_thesis_terminus_honest(tmp_path)[0].level == "FAIL", \
-        "past v9.40, missing the terminus + retirement language must fail"
-
-    # 5. Past v9.40 with proper retired/inconclusive framing -> OK.
-    write("9.90", RETIRED)
-    assert checks.check_thesis_terminus_honest(tmp_path)[0].level == "OK", \
-        "past v9.40 the retired/inconclusive framing must pass"
+def _launcher_check_detects(tmp_path, fn, cases):
+    """`fn` passes on the tree's own files, and fails, saying why, on each (file, old, new, why)."""
+    assert fn(_launcher_tree(tmp_path))[0].level == "OK", "%s must PASS on the tree's files" % fn.__name__
+    for rel, old, new, why in cases:
+        out = fn(_launcher_tree(tmp_path, rel, old, new))
+        assert out[0].level == "FAIL" and why in out[0].message, \
+            "%s must FAIL and say %r when %r becomes %r, not %s" % (fn.__name__, why, old[:50], new[:50], out[0])
+    _launcher_tree(tmp_path)
+    (tmp_path / "polaris.sh").unlink()
+    assert fn(tmp_path)[0].level == "FAIL", "%s must FAIL without polaris.sh" % fn.__name__
 
 
 def test_launcher_current_check_discriminates(tmp_path):
-    GOOD = (
-        'req="$WEB_DIR/requirements.txt"\n'
-        'pip install --quiet -r "$req"\n'
-        'build_zk_binary() { cargo build --release --bin polaris-zk; export POLARIS_ZK_BINARY; }\n'
-        'run_tests() { python -m polaris_checks.run; python -m unittest '
-        'test_check_constraints test_invariants_property test_redaction_property test_app; }\n')
-
-    def write(sh):
-        (tmp_path / "polaris_mac_launch.sh").write_text(sh)
-
-    # 1. Hardcoded pip list, no requirements.txt -> FAIL.
-    write("pip install flask psycopg2-binary gunicorn werkzeug webauthn\n"
-          "polaris_checks test_check_constraints test_invariants_property test_redaction_property polaris-zk\n")
-    assert checks.check_launcher_current(tmp_path)[0].level == "FAIL", \
-        "must FAIL on a hardcoded pip list"
-
-    # 2. Installs from requirements.txt but the test command omits canonical suites -> FAIL.
-    write('pip install -r requirements.txt\nrun_tests() { python test_app.py; }\npolaris-zk\n')
-    assert checks.check_launcher_current(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the test command omits the canonical suites"
-
-    # 3. Deps + suites fine but no ZK binary reference -> FAIL.
-    write('pip install -r requirements.txt\n'
-          'run_tests(){ polaris_checks.run test_check_constraints test_invariants_property test_redaction_property; }\n')
-    assert checks.check_launcher_current(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the launcher never builds/references the ZK binary"
-
-    # 4. All three present -> OK.
-    write(GOOD)
-    assert checks.check_launcher_current(tmp_path)[0].level == "OK", \
-        "must PASS when deps come from requirements.txt, the suite is canonical, and ZK is built"
+    assert checks.check_launcher_current(_launcher_tree(tmp_path))[0].level == "OK", "must PASS on the tree's files"
+    bring = "bring_up() { compose up -d --build ||"
+    cases = [("polaris.sh", bring, "bring_up() { %s; compose up -d --build ||" % cmd, "must install nothing")
+             for cmd in ("brew install postgresql@16", "pip3 install flask", "sudo true", "cargo build --release")]
+    cases += [
+        ("polaris.sh", bring, "bring_up() { compose up -d ||", "must carry --build"),
+        ("polaris.sh", bring, "# compose up -d --build\nbring_up() { compose up -d ||", "must carry --build"),
+        ("polaris.sh", bring, "bring_up() { compose up -d --build --no-build ||", "must carry --build"),
+        ("polaris_web/Dockerfile", "--require-hashes -r /tmp/requirements.txt", "flask psycopg2-binary gunicorn",
+         "hardcoded list"),
+        ("polaris_web/Dockerfile", "--require-hashes -r /tmp/requirements.txt", "-r /tmp/requirements.txt",
+         "--require-hashes"),
+        ("scripts/polaris-test.sh", "test_invariants_property test_redaction_property)", "test_redaction_property)",
+         "test_invariants_property"),
+    ]
+    _launcher_check_detects(tmp_path, checks.check_launcher_current, cases)
+    # The preflight names the check layer twice, the second time over a pristine copy.
+    _launcher_tree(tmp_path)
+    preflight = tmp_path / "scripts/polaris-preflight.sh"
+    preflight.write_text(preflight.read_text().replace("-m polaris_checks.run", "-V"))
+    out = checks.check_launcher_current(tmp_path)
+    assert out[0].level == "FAIL" and "polaris_checks" in out[0].message, "must FAIL when the preflight skips the checks"
 
 
 def test_launcher_refreshes_code_check_discriminates(tmp_path):
-    sh = tmp_path / "polaris_mac_launch.sh"
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    mig = scripts / "polaris-migrate.sh"
-
-    GOOD_SYNC = ('sync_db_docker() {\n'
-                 '    polaris-migrate.sh --target=dev-stack --up\n'
-                 '    polaris-migrate.sh --target=dev-stack --sync-objects\n'
-                 '}\n')
-    GOOD_NATIVE = 'launch_native() {\n    polaris-migrate.sh --sync-objects\n}\n'
-    GOOD_MIG = 'OBJECT_FILES=(\n    05_procedures.sql\n    11_atlas.sql\n)\n'
-
-    # The v9.159 regression: the string "11_atlas.sql" present (native path),
-    # but launch_docker never syncs. The old presence-grep passed this for
-    # months while the default path shipped stale functions.
-    mig.write_text(GOOD_MIG)
-    sh.write_text(GOOD_SYNC + GOOD_NATIVE +
-                  'launch_docker() {\n    docker compose up -d\n}\n')
-    assert checks.check_launcher_refreshes_code(tmp_path)[0].level == "FAIL", \
-        "must FAIL when launch_docker never calls sync_db_docker"
-
-    # Docker path syncs but only ONE half (objects without migrations).
-    sh.write_text('sync_db_docker() {\n'
-                  '    polaris-migrate.sh --target=dev-stack --sync-objects\n'
-                  '}\n' + GOOD_NATIVE +
-                  'launch_docker() {\n    sync_db_docker\n}\n')
-    assert checks.check_launcher_refreshes_code(tmp_path)[0].level == "FAIL", \
-        "must FAIL when sync_db_docker skips the migration half"
-
+    assert checks.check_launcher_refreshes_code(_launcher_tree(tmp_path))[0].level == "OK", "must PASS on the tree's files"
+    step = "    step Database sync_database || fail"
+    _launcher_check_detects(tmp_path, checks.check_launcher_refreshes_code, [
+        ("polaris.sh", step, "    : || fail", "must run sync_database after bring_up"),
+        ("polaris.sh", step, "    # step Database sync_database || fail", "must run sync_database after bring_up"),
+        ("polaris.sh", step, "    step Database sync_database || say", "stop when it fails"),
+        ("polaris.sh", "    session_secret\n", "    session_secret\n    page_answers && return 0\n",
+         "can leave before sync_database"),
+        ("polaris.sh", "--target=dev-stack --up \\\n", "--target=dev-stack --status \\\n", "BOTH halves"),
+        ("polaris.sh", "--target=dev-stack --sync-objects", "--target=dev-stack --up", "BOTH halves"),
+        ("polaris.sh", "--target=dev-stack --up \\\n        &&", "--target=dev-stack --up \\\n        ||",
+         "only after the first succeeds"),
+        ("polaris.sh", "--target=dev-stack --sync-objects", "--target=docker-stack --sync-objects", "BOTH halves"),
+    ])
     # The migrate tool itself lost the atlas file from its object list.
-    mig.write_text('OBJECT_FILES=(\n    05_procedures.sql\n)\n')
-    sh.write_text(GOOD_SYNC + GOOD_NATIVE +
-                  'launch_docker() {\n    sync_db_docker\n}\n')
+    _launcher_tree(tmp_path)
+    mig = tmp_path / "scripts/polaris-migrate.sh"
+    mig.write_text(mig.read_text().replace("11_atlas.sql", "11_other.sql"))
     assert checks.check_launcher_refreshes_code(tmp_path)[0].level == "FAIL", \
         "must FAIL when --sync-objects no longer covers 11_atlas.sql"
 
-    # Both paths sync through the one tool, and the tool covers the atlas -> OK.
-    mig.write_text(GOOD_MIG)
-    assert checks.check_launcher_refreshes_code(tmp_path)[0].level == "OK", \
-        "must PASS when both launcher paths sync migrations + objects via the migrate tool"
+
+def test_laptop_stack_answers_this_computer_check_discriminates(tmp_path):
+    fn = checks.check_laptop_stack_answers_this_computer
+    compose, app = "polaris_web/docker-compose.yml", "polaris_web/app.py"
+    port = '      - "${POLARIS_BIND_ADDRESS:-127.0.0.1}:${POLARIS_HOST_PORT:-5000}:5000"\n'
+    bind = "bind_address = os.environ.get('POLARIS_BIND_ADDRESS') or '127.0.0.1'"
+    run = "app.run(host=bind_address, port=port, debug=False)"
+    _launcher_check_detects(tmp_path, fn, [
+        (compose, port, '      - "${POLARIS_HOST_PORT:-5000}:5000"\n', "it has: - "),
+        (compose, port, '      - "5000:5000"\n', "it has: - "),
+        (compose, port, '      - "0.0.0.0:5000:5000"\n', "0.0.0.0"),
+        (compose, port, '      - "${POLARIS_BIND_ADDRESS:-0.0.0.0}:${POLARIS_HOST_PORT:-5000}:5000"\n', "0.0.0.0"),
+        (compose, port, '      - "[::]:5000:5000"\n', "it has: - "),
+        (compose, port, port + '      - "5000"\n', "it has: - "),
+        (compose, port, "      - target: 5000\n        published: 5000\n", "it has: - "),
+        (compose, "    ports:\n" + port, "    ports: ['5000:5000']\n", "it has: "),
+        (compose, "    ports:\n" + port, "    network_mode: host\n", "publishes no port"),
+        (compose, "    # ports:\n    #   - \"5432:5432\"\n", "    ports:\n      - \"5432:5432\"\n", "5432"),
+        (app, bind, "bind_address = os.environ.get('POLARIS_BIND_ADDRESS') or '0.0.0.0'", "app.run(host=bind_address)"),
+        (app, bind, bind + "\n    bind_address = '0.0.0.0'", "app.run(host=bind_address)"),
+        (app, run, "app.run(host='0.0.0.0', port=port, debug=False)", "app.run(host=bind_address)"),
+        (app, run, "app.run(port=port, debug=False)", "app.run(host=bind_address)"),
+        (app, run, "pass  # " + run, "no app.run() start line"),
+        ("polaris.sh", 'ADDRESS="${POLARIS_BIND_ADDRESS:-127.0.0.1}"', 'ADDRESS="${POLARIS_BIND_ADDRESS:-0.0.0.0}"',
+         "must hand the stack"),
+    ])
+    _launcher_tree(tmp_path, compose, port, '      - "127.0.0.1:5000:5000"\n')
+    assert fn(tmp_path)[0].level == "OK", "must PASS on the loopback address written out"
 
 
 def test_migrate_docker_stdin_check_discriminates(tmp_path):
@@ -2630,10 +2957,13 @@ def test_operability_gate_check_discriminates(tmp_path):
     rows.insert(3, "| OP-4 | Readiness reflects what this instance can serve, and a shared failure does not empty the "
                    "pool | PASS | `check:health_liveness_readiness_split` |")
     rows.insert(4, "| OP-5 | An instance crash costs no request | PASS | `drill:scripts/polaris-rolling-drill.sh` |")
-    rows[-1] = "| OP-11 | Real identity data | FAIL | external review, DPIA, pilot |"
+    STATUS = ("**Status (v1.0.0):** Polaris runs end to end, every code change is tested, and today it runs on\n"
+              "test data. Still to come before real people's data: an outside security review, a data protection\n"
+              "assessment and the authority's own decisions below. The first use with real people is a pilot, with\n"
+              "people who agreed to it.")
 
-    def doc(rows, totals="11 criteria: 2 PASS, 0 PARTIAL, 9 FAIL, 0 UNKNOWN."):
-        return ("**Status: not production-ready for real identity data.**\n\n"
+    def doc(rows, totals="11 criteria: 2 PASS, 0 PARTIAL, 9 FAIL, 0 UNKNOWN.", status=STATUS):
+        return (status + "\n\n"
                 "## Operability gate\n\nIt is not readiness for real identity data.\n\n"
                 + totals + "\n\n| ID | Criterion | Status | Evidence |\n|---|---|---|---|\n"
                 + "\n".join(rows) + "\n\n## The rule\n")
@@ -2664,11 +2994,47 @@ def test_operability_gate_check_discriminates(tmp_path):
     assert checks.check_operability_gate(tmp_path)[0].level == "FAIL", \
         "must FAIL when the stated totals disagree with the rows"
 
-    ready.write_text(doc([r.replace("| Real identity data | FAIL | external review, DPIA, pilot |",
-                                    "| Real identity data | PASS | `file:docs/PRODUCTION-READINESS.md` |")
-                          for r in rows], totals="11 criteria: 3 PASS, 0 PARTIAL, 8 FAIL, 0 UNKNOWN."))
-    assert checks.check_operability_gate(tmp_path)[0].level == "FAIL", \
-        "must FAIL when real identity data is PASS while the status line says it is not"
+    # No row of the gate answers for real people's data, under any status: the status paragraph does.
+    for state, totals in (("PASS", "11 criteria: 3 PASS, 0 PARTIAL, 8 FAIL, 0 UNKNOWN."),
+                          ("FAIL", "11 criteria: 2 PASS, 0 PARTIAL, 9 FAIL, 0 UNKNOWN."),
+                          ("UNKNOWN", "11 criteria: 2 PASS, 0 PARTIAL, 8 FAIL, 1 UNKNOWN.")):
+        for criterion in ("Real identity data", "It holds real people's data"):
+            ready.write_text(doc(rows[:-1] + ["| OP-11 | %s | %s | `file:docs/PRODUCTION-READINESS.md` |" % (criterion, state)],
+                                 totals=totals))
+            found = checks.check_operability_gate(tmp_path)[0]
+            assert found.level == "FAIL" and "status paragraph" in found.message, (state, criterion, found)
+    # The status paragraph names the test data and every condition still to come, above the first section.
+    for why, status in (("no status paragraph", ""),
+                        ("the test data gone", STATUS.replace("today it runs on\ntest data", "it is ready")),
+                        ("the outside review gone", STATUS.replace("an outside security review, ", "")),
+                        ("the data protection assessment gone", STATUS.replace(", a data protection\nassessment", "")),
+                        ("the pilot gone", STATUS.replace(" is a pilot, with", " is with")),
+                        ("the people's agreement gone", STATUS.replace("\npeople who agreed to it", " people")),
+                        ("the authority's decisions gone", STATUS.replace(" and the authority's own decisions below", "")),
+                        ("the conditions in another paragraph", STATUS.replace(" Still to come", "\n\nStill to come")),
+                        ("the true status in a comment", "**Status (v1.0.0):** Polaris is ready for real people's data. <!-- "
+                         + STATUS + " -->"),
+                        ("the true status in a comment of its own", "**Status (v1.0.0):** Polaris is ready for real people's "
+                         "data.\n\n<!--\n\n" + STATUS + "\n\n-->"),
+                        ("the only status in a comment", "<!--\n\n" + STATUS + "\n\n-->\n\nPolaris is ready for real "
+                         "people's data."),
+                        ("the only status in a hidden tag", "<div hidden>\n\n" + STATUS + "\n\n</div>"),
+                        ("the only status in a code block", "```\n" + STATUS + "\n\n```"),
+                        ("a second status", STATUS + "\n\n**Status:** Polaris is ready for real people's data."),
+                        ("the status taken back before it", STATUS.replace(
+                            "Polaris runs end", "Polaris is ready for real people's data. It is no longer true that Polaris runs end")),
+                        ("the status taken back between", STATUS.replace("\ntest data.", "\ntest data no longer.")),
+                        ("the status taken back after it", STATUS + " None of this holds any more."),
+                        ("words in the version's place", STATUS.replace("(v1.0.0)", "(v1.0.0, ready for real people's data)")),
+                        ("the paragraph below the first section", "## Facts\n\n" + STATUS)):
+        assert status != STATUS, why
+        ready.write_text(doc(rows, status=status))
+        found = checks.check_operability_gate(tmp_path)[0]
+        assert found.level == "FAIL" and "status paragraph" in found.message, (why, found)
+    ready.write_text(doc(rows, status=STATUS.replace("v1.0.0", "v1.1.0-rc.1")))
+    assert checks.check_operability_gate(tmp_path)[0].level == "OK", "the version number is held elsewhere, not here"
+    ready.write_text(doc(rows))
+    assert checks.check_operability_gate(tmp_path)[0].level == "OK", "must PASS with the status paragraph whole"
 
     # Review of the OP-2/OP-6 rows: a PASS rests on the evidence pinned for it, and every table line is counted.
     (tmp_path / "scripts" / "polaris-zone-loss-drill.sh").write_text("#!/bin/sh\n")
@@ -3683,7 +4049,7 @@ def test_supply_chain_pins_holds_every_script_pin_to_the_dependabot_pin(tmp_path
     assert good.count(pin) == 2, "the fixture drifted: polaris-deploy.sh no longer pins alpine:3.25 twice"
     deploy.write_text(good.replace(pin, f"alpine:3.25@sha256:{'d' * 64}", 1))
     found = checks.check_supply_chain_pins(tmp_path)[0]
-    assert found.level == "FAIL" and ("scripts/polaris-deploy.sh:289 pins alpine:3.25 at dddddddddddd, but "
+    assert found.level == "FAIL" and ("scripts/polaris-deploy.sh:288 pins alpine:3.25 at dddddddddddd, but "
                                       "polaris_web/Dockerfile.etcd pins it at 694479177966") in found.message, \
         f"must FAIL, naming both files, on a script no workflow calls: {found.message}"
     deploy.write_text(good)
@@ -5047,8 +5413,8 @@ def test_helm_upgrade_migrates_check_discriminates(tmp_path):
            "scripts/polaris-migrate.sh /usr/local/bin/polaris-migrate.sh", "must FAIL when the runner is not beside "
            "the migrations in the image")
     broken(".dockerignore", "!scripts/polaris-migrate.sh", "", "must FAIL when the build context leaves the runner out")
-    broken("scripts/polaris-migrate.sh", "    validate_filenames\n    require_readable_registry\n\n    local pending=()",
-           "    validate_filenames\n\n    local pending=()", "must FAIL when --up plans without reading the registry")
+    broken("scripts/polaris-migrate.sh", "    validate_filenames\n    require_the_owners_schema\n    require_readable_registry\n",
+           "    validate_filenames\n    require_the_owners_schema\n", "must FAIL when --up plans without reading the registry")
     drill = "scripts/polaris-helm-upgrade-drill.sh"
     broken(drill, 'helm upgrade "${REL}" "${ROOT}/deploy/helm/polaris"', 'helm install "${REL}" "${ROOT}/deploy/helm/polaris"',
            "must FAIL when the drill does not upgrade")
@@ -5206,9 +5572,17 @@ def test_restore_reconciled_check_discriminates(tmp_path):
            "must FAIL when the reconciled state is not compared with the archive's end")
     broken(".github/workflows/ci.yml", "bash scripts/polaris-pitr-drill.sh --no-build --reconcile", "true",
            "must FAIL when CI does not run the reconciliation")
-    broken("docs/operator/DR.md", "# 5. Restore the archive's end beside it",
-           "$COMPOSE up -d app\n# 5. Restore the archive's end beside it",
-           "must FAIL when the runbook brings the app back before reconciling")
+    runbook = tmp_path / "docs/operator/DR.md"
+    shipped = runbook.read_text()
+    assert shipped.count("$COMPOSE up -d --wait app\n") == 1, "the fixture drifted: step 8 no longer waits for the app"
+    for up in ("$COMPOSE up -d --wait app\n", "$COMPOSE up -d app\n"):
+        runbook.write_text(shipped.replace("$COMPOSE up -d --wait app\n", up))
+        assert checks.check_restore_reconciled(tmp_path)[0].level == "OK", f"must PASS when step 8 says {up!r}"
+        for early in ("$COMPOSE up -d --wait app\n", "$COMPOSE up -d app\n"):
+            broken("docs/operator/DR.md", "# 5. Restore the archive's end beside it",
+                   early + "# 5. Restore the archive's end beside it",
+                   f"must FAIL when the runbook brings the app back before reconciling, with {early!r}")
+        broken("docs/operator/DR.md", up, "", "must FAIL when the runbook does not bring the app back")
 
 
 def test_infra_alerts_check_discriminates(tmp_path):
@@ -5395,6 +5769,19 @@ def test_upgrade_drilled_check_discriminates(tmp_path):
            "must FAIL when the drill does not require the rollback")
     broken(drill, '[[ "${after}" == "${before}" ]]', "true",
            "must FAIL when the drill does not require the app back on the image it replaced")
+    # The counter: no code before its login has a password, one after the documented command.
+    broken(drill, "had_registrar=$(sql \"SELECT count(*) FROM pg_roles WHERE rolname = 'polaris_registrar' AND rolcanlogin\")",
+           "had_registrar=$(echo 1)", "must FAIL when the drill does not read which of the two cases it runs")
+    broken(drill, "    if counter; then fail ", "    if false; then fail ",
+           "must FAIL when a code made before the password passes")
+    broken(drill, '    grep -qF "${GIVE_PASSWORD[*]}" "${WORK}/counter.log"', "    true",
+           "must FAIL when the refusal need not name the command")
+    broken(drill, '"${GIVE_PASSWORD[@]}") > "${WORK}/registrar.log"', 'true) > "${WORK}/registrar.log"',
+           "must FAIL when the drill does not give the login its password as documented")
+    broken(drill, '\ncounter || { cat "${WORK}/counter.log" >&2; fail ', '\ncounter || { cat "${WORK}/counter.log" >&2; echo ',
+           "must FAIL when no code after the password passes")
+    broken(drill, '[[ "${held}" == "${until} by polaris_registrar" ]]', "true",
+           "must FAIL when the code need not stand in the table")
     broken(".github/workflows/upgrade.yml", '["containerd-snapshotter"] = True', '["containerd-snapshotter"] = False',
            "must FAIL when CI drills on the classic image store, where the bare ID still resolves")
 
@@ -7638,11 +8025,31 @@ def test_duress_alertable_check_discriminates(tmp_path):
         "    observability.record_duress_event(individual_id=token_id)\n"
         "    _METRICS_DURESS.inc()\n"
         "\n\n"
-        "def other():\n    pass\n"
+        "def _begin_duress_record(key):\n"
         "    threading.Thread(\n        target=_record_duress_async,\n        args=(t, c, a),\n"
         "        daemon=False,\n    ).start()\n"
+        "\n\n"
+        "@atexit.register\n"
+        "def _write_waiting_duress():\n"
+        "    for key in list(_DURESS_WAITING):\n"
+        "        _record_duress_async(*_DURESS_WAITING.pop(key))\n"
+        "\n\n"
+        "def _check_and_record_duress(token_id, context_id, requesting_agency_id, duress_input):\n"
+        "    _DURESS_WAITING[key] = (token_id, context_id, requesting_agency_id)\n"
+        "\n"
+        "    @after_this_request\n"
+        "    def begin(response):\n"
+        "        response.call_on_close(lambda: _begin_duress_record(key))\n"
+        "        return response\n"
+        "\n\n"
+        "def other():\n    pass\n"
     )
-    (web / "test_app.py").write_text("def test_a_duress_record_survives_a_worker_exit(self):\n    pass\n")
+    GOOD_TESTS = "".join("def %s(self):\n    pass\n" % name for name in (
+        "test_a_duress_record_survives_a_worker_exit",
+        "test_a_sign_ins_record_begins_once_the_answer_is_sent",
+        "test_a_forms_record_begins_once_the_answer_is_sent",
+        "test_a_record_still_waiting_is_written_before_the_worker_ends"))
+    (web / "test_app.py").write_text(GOOD_TESTS)
     GOOD_ALERTS = ("- alert: PolarisDuressEvent\n"
                    "  expr: increase(polaris_duress_events_total[5m]) > 0\n")
 
@@ -7675,11 +8082,34 @@ def test_duress_alertable_check_discriminates(tmp_path):
     assert checks.check_duress_alertable(tmp_path)[0].level == "FAIL", \
         "must FAIL when the duress record is written on a daemon thread"
 
-    # 6. the effect test is gone -> FAIL.
+    # 6. an effect test is gone -> FAIL.
     write()
-    (web / "test_app.py").write_text("def unrelated():\n    pass\n")
-    assert checks.check_duress_alertable(tmp_path)[0].level == "FAIL", \
-        "must FAIL when nothing proves the record outlives the worker"
+    for name in re.findall(r"def (\w+)", GOOD_TESTS):
+        (web / "test_app.py").write_text(GOOD_TESTS.replace(name, "test_unrelated"))
+        found = checks.check_duress_alertable(tmp_path)[0]
+        assert (found.level, name in found.message) == ("FAIL", True), "must FAIL without " + name
+    (web / "test_app.py").write_text(GOOD_TESTS)
+
+    # 7. the record begins while the request still runs -> FAIL.
+    for a, b in (("    @after_this_request\n", ""),
+                 ("        response.call_on_close(lambda: _begin_duress_record(key))\n", "        _begin_duress_record(key)\n"),
+                 ("    _DURESS_WAITING[key] = (token_id, context_id, requesting_agency_id)\n",
+                  "    threading.Thread(target=_record_duress_async, daemon=False).start()\n")):
+        assert GOOD_APP.count(a) == 1
+        write(app=GOOD_APP.replace(a, b))
+        found = checks.check_duress_alertable(tmp_path)[0]
+        assert (found.level, "closes the answer" in found.message) == ("FAIL", True), \
+            "must FAIL when the record does not wait for the close: " + a
+
+    # 8. a record still waiting is abandoned at the exit -> FAIL.
+    for a, b in (("@atexit.register\n", ""), ("        _record_duress_async(*_DURESS_WAITING.pop(key))\n", "        pass\n")):
+        assert GOOD_APP.count(a) == 1
+        write(app=GOOD_APP.replace(a, b))
+        found = checks.check_duress_alertable(tmp_path)[0]
+        assert (found.level, "atexit" in found.message) == ("FAIL", True), \
+            "must FAIL when the exit writes no waiting record: " + a
+    write()
+    assert checks.check_duress_alertable(tmp_path)[0].level == "OK", "control: the fixture passes again"
 
 
 def test_prod_fail_closed_check_discriminates(tmp_path):
@@ -9276,7 +9706,19 @@ def test_zero_downtime_deploy_check_discriminates(tmp_path):
              "reverse_proxy {$POLARIS_UPSTREAMS:app:8000} {\n  lb_try_duration 15s\n  health_uri /api/health/ready\n}\n")
     COMPOSE = ("services:\n  app:\n    container_name: polaris-app\n    healthcheck:\n      test: x\n    stop_grace_period: 35s\n"
                "  pgbouncer:\n    image: y\n  caddy:\n    environment:\n      POLARIS_UPSTREAMS: \"${POLARIS_UPSTREAMS:-app:8000}\"\n")
-    DEPLOY = ("read -r -a COMPOSE_EXTRA <<< \"${POLARIS_COMPOSE_EXTRA:-}\"\ncompose up -d --no-deps postgres pgbouncer redis caddy\n"
+    POOLER_PINS = ("compose up -d --remove-orphans --no-deps postgres pgbouncer redis caddy\npooler_reaches_the_database\n",
+                   "SELECT NOT pg_is_in_recovery()", 'if [[ "${said}" == t ]]; then return 0; fi',
+                   "    if through_the_pooler 10; then return 0; fi\n",
+                   "    compose restart pgbouncer > /dev/null || true\n    if through_the_pooler 60; then\n",
+                   "        done\n        pooler_reaches_the_database\n    fi\n",
+                   'pgbouncer postgres" >&2\n    exit 1\n}\n')
+    DEPLOY = ("read -r -a COMPOSE_EXTRA <<< \"${POLARIS_COMPOSE_EXTRA:-}\"\n"
+              "through_the_pooler() {\n    said=$(psql -c \"SELECT NOT pg_is_in_recovery()\")\n"
+              "    if [[ \"${said}\" == t ]]; then return 0; fi\n}\n"
+              "pooler_reaches_the_database() {\n    if through_the_pooler 10; then return 0; fi\n"
+              "    compose restart pgbouncer > /dev/null || true\n    if through_the_pooler 60; then\n        return 0\n    fi\n    echo \"logs pgbouncer postgres\" >&2\n    exit 1\n}\n"
+              "compose up -d --remove-orphans --no-deps postgres pgbouncer redis caddy\npooler_reaches_the_database\n"
+              "    if archive_mode_is_off; then\n        for i in 1 2; do\n            sleep 1\n        done\n        pooler_reaches_the_database\n    fi\n"
               "compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --address unix//config/admin.sock\n"
               "polaris-migrate.sh --up --target=docker-stack\nwait_healthy() { :; }\n"
               "mapfile -t APP_SERVICES < <(compose config --services | grep -E '^app(-green)?$' | sort -r)\n")
@@ -9285,7 +9727,12 @@ def test_zero_downtime_deploy_check_discriminates(tmp_path):
     WINDOW = ("traffic_start \"$WORK/reload.json\" --retry\ncaddy reload\nreloads=$((reloads + 1))\n"
               "verdict=$(python3 \"$TRAFFIC\" --judge-reload \"$WORK/reload.json\" \"$reloads\") \\\n"
               "    || fail \"configuration reload under traffic: ${verdict}\"\n"
-              "compose up -d --no-deps --force-recreate caddy\nEDGE_CEILING=30\ncompose restart -t 10 postgres\nDB_CEILING=60\n")
+              "compose up -d --no-deps --force-recreate caddy\nEDGE_CEILING=30\ncompose restart -t 10 postgres\nDB_CEILING=60\n"
+              "compose rm -sf postgres\n[[ \"$(pooler)\" == \"$pool_before\" ]] || fail \"touched\"\n"
+              "[[ \"$pg_now\" != \"$pg_address\" && \"$(address \"$taken\")\" == \"$pg_address\" ]] || fail \"the same address\"\n"
+              "[[ \"$(pooler)\" != \"$pool_before\" ]] || fail \"shows nothing\"\n")
+    WINDOW_ADDRESS = ("compose rm -sf postgres", '[[ "$(pooler)" == "$pool_before" ]] || fail', '[[ "$(pooler)" != "$pool_before" ]] || fail',
+                      '[[ "$pg_now" != "$pg_address" && "$(address "$taken")" == "$pg_address" ]] || fail')
     TRAFFIC_PINS = ('RETRIED = ("closed_no_response", "closed_before_request")', "SERVED_FLOOR = 40",
                     '        phase = "body"\n', 'if stats["retry"] is not True:',
                     'if not (isinstance(stats["served"], int) and stats["served"] >= SERVED_FLOOR):',
@@ -9312,6 +9759,7 @@ def test_zero_downtime_deploy_check_discriminates(tmp_path):
         "scripts/polaris-deploy.sh": DEPLOY,
         "scripts/polaris-rotate-secret.sh": "recreate_apps() { compose config --services | grep -E '^app(-green)?$'; }\n",
         "scripts/polaris-rolling-drill.sh": ("bash scripts/polaris-deploy.sh prod --no-pull\nassert s[\"drops\"] == 0\n"
+                                             "[ \"$(pooler)\" = \"$POOL0\" ] || fail \"touched\"\n"
                                              "compose stop -t 1 app app-green\nassert s[\"drops\"] > 0\n"),
         "scripts/polaris-window-drill.sh": WINDOW,
         "scripts/polaris-window-traffic.py": TRAFFIC,
@@ -9356,6 +9804,21 @@ def test_zero_downtime_deploy_check_discriminates(tmp_path):
     # A deploy that never reloads the edge silently ignores a Caddyfile change.
     write({"scripts/polaris-deploy.sh": DEPLOY.replace("compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --address unix//config/admin.sock\n", "")})
     assert checks.check_zero_downtime_deploy(tmp_path)[0].level == "FAIL", "must FAIL when the deploy does not reload the edge"
+    # A deploy that goes on with a pooler that asks the database's old address, or touches one that reaches it: each
+    # pinned line, removed, is a FAIL, and so is each line of the two drills that hold it.
+    for pin in POOLER_PINS:
+        assert DEPLOY.count(pin) == 1
+        write({"scripts/polaris-deploy.sh": DEPLOY.replace(pin, "compose up -d --no-deps postgres pgbouncer redis caddy\n" if "caddy" in pin else "")})
+        out = checks.check_zero_downtime_deploy(tmp_path)[0]
+        assert out.level == "FAIL" and repr(pin) in out.message, "must FAIL when the deploy drops %r" % pin
+    for pin in WINDOW_ADDRESS:
+        assert WINDOW.count(pin) == 1
+        write({"scripts/polaris-window-drill.sh": WINDOW.replace(pin, "")})
+        out = checks.check_zero_downtime_deploy(tmp_path)[0]
+        assert out.level == "FAIL" and repr(pin) in out.message, "must FAIL when the drill drops %r" % pin
+    write({"scripts/polaris-rolling-drill.sh": good["scripts/polaris-rolling-drill.sh"].replace('[ "$(pooler)" = "$POOL0" ] || fail "touched"\n', "")})
+    out = checks.check_zero_downtime_deploy(tmp_path)[0]
+    assert out.level == "FAIL" and "does not touch the pooler" in out.message, "must FAIL when no drill holds the pooler untouched"
     # A window drill that measures nothing.
     write({"scripts/polaris-window-drill.sh": "echo windows are fine\n"})
     assert checks.check_zero_downtime_deploy(tmp_path)[0].level == "FAIL", "must FAIL when the windows are not measured"
@@ -12152,17 +12615,17 @@ def test_public_claims_honest_holds_a_description_that_says_certified_to_its_sco
 
 
 def test_public_claims_honest_refuses_production_ready_unless_negated(tmp_path):
-    # The readiness ledger bounds what may be claimed (docs/PRODUCTION-READINESS.md: not production-ready for real
-    # identity data). No outward surface or published README says the term, in either order, unless the word right
-    # before it takes it back; the one other sentence that may say it is MISSION.md's own, pinned word for word.
+    # The readiness ledger bounds what may be claimed (docs/PRODUCTION-READINESS.md: what still comes before real
+    # people's data). No outward surface or published README says the term, in either order, unless the word right
+    # before it takes it back. MISSION.md states the status instead, pinned word for word.
     check = checks.check_public_claims_honest
     surfaces = checks._OUTWARD_SURFACES + checks._PUBLISHED_READMES + ("polaris_cli/README.md",)
     assert len(set(surfaces)) == 16 and {"packages/polaris-oid4vp/README.md", "polaris_cli/README.md",
                                          "packages/polaris-negative-vectors/README.md"} <= set(surfaces), surfaces
-    PINNED = ('- The bound on what this repository may claim is\n'
-              '  [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). "Production\n'
-              '  ready" is not a phrase this project applies to itself until the decisions\n'
-              '  listed there are recorded as made for a named deployment.\n')
+    PINNED = ("**Polaris runs end to end today, on test data.**\n\n"
+              "Version 1.0.0 is out. Before real people's\ndata goes in, the authority records its decision on each point of\n"
+              "[a written list](docs/PRODUCTION-READINESS.md#decisions-only-the-operator-can-make)\n"
+              "for its own installation, an outside penetration test included.\n")
     BASE = {"README.md": "# POLARIS\n\nPre-pilot, on notional data.\n",
             "site/index.html": '<title>Polaris ID</title>\n<meta property="og:title" content="Polaris ID">\n'
                                "<body><h1>Proof over trust.</h1></body>\n",
@@ -12188,8 +12651,8 @@ def test_public_claims_honest_refuses_production_ready_unless_negated(tmp_path):
         return found[0].level == "FAIL" and found[0].message.startswith(rel + ":")
 
     ok = run()
-    assert ok[0].level == "OK", "must PASS the surfaces that do not say it, and MISSION.md's pinned sentence"
-    assert "the 3 outward surfaces and published READMEs read say production-ready 1 time(s)" in ok[0].message, ok
+    assert ok[0].level == "OK", "must PASS the surfaces that do not say it, and MISSION.md's pinned status"
+    assert "the 3 outward surfaces and published READMEs read say production-ready 0 time(s)" in ok[0].message, ok
     assert run(base={k: v for k, v in BASE.items() if k != "MISSION.md"})[0].level == "OK", \
         "must PASS a tree with no MISSION.md to hold the pin to"
 
@@ -12223,17 +12686,33 @@ def test_public_claims_honest_refuses_production_ready_unless_negated(tmp_path):
                  '"Production ready" is not an exaggeration.'):
         assert fails("README.md", text), text
 
-    # The pinned sentence passes in MISSION.md alone and word for word, and it must still be there.
-    pinned = checks._READY_CLAIM_PINNED[0][1]
-    assert fails("README.md", pinned), "must FAIL on MISSION.md's sentence in another file"
-    assert fails("MISSION.md", pinned.replace("named deployment", "deployment")), "must FAIL on a changed copy"
-    changed = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.replace("named deployment", "deployment")}))
-    assert changed[0].level == "FAIL" and changed[0].message.startswith("MISSION.md:"), changed
+    # MISSION.md states what Polaris runs on today and what comes before real people's data, each sentence whole.
+    assert [pin[0] for pin in checks._STATUS_PINNED] == ["MISSION.md"] * 2
+    for why, old, new in (
+            ("the test data is dropped", ", on test data.", "."),
+            ("the status is changed", "on test data", "for real people"),
+            ("the status is taken back", "**Polaris runs", "It is no longer true that **Polaris runs"),
+            ("the outside test is dropped", ", an outside penetration test included.", "."),
+            ("the record of the decisions is dropped", "records its decision on each point of", "settles"),
+            ("the installation is dropped", "\nfor its own installation,", ","),
+            ("the link to the list is dropped", "](docs/PRODUCTION-READINESS.md#decisions-only-the-operator-can-make)", "]"),
+            ("the order is turned round", "Before real people's", "After real people's"),
+            ("the sentence runs on", "test included.", "test included, or not.")):
+        assert PINNED.count(old) == 1, why
+        found = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.replace(old, new)}))
+        assert found[0].level == "FAIL" and "no longer says the pinned sentence" in found[0].message, (why, found)
     gone = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\nNo such sentence.\n"}))
     assert gone[0].level == "FAIL" and "no longer says the pinned sentence" in gone[0].message, gone
+    elsewhere = run("README.md", PINNED, base=dict(BASE, **{"MISSION.md": "# Mission\n\nNo such sentence.\n"}))
+    assert elsewhere[0].level == "FAIL", "the status in another file does not stand for MISSION.md's"
     beside = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.rstrip("\n") + " Polaris is production-ready.\n"}))
     assert beside[0].level == "FAIL" and beside[0].message.startswith("MISSION.md:"), \
-        "the pin covers its own sentence, not a claim beside it in the same paragraph"
+        "the pin excuses no claim beside it in the same paragraph"
+    # The sentence that could say the term until 2026-12-24 passes nowhere now, MISSION.md included.
+    retired = ('"Production ready" is not a phrase this project applies to itself until the decisions listed there are '
+               "recorded as made for a named deployment.")
+    for rel in ("MISSION.md", "README.md"):
+        assert fails(rel, retired), "must FAIL on the retired sentence in " + rel
     # A denial of the quoted term is a common way to affirm it, so no grammar admits one, in MISSION.md or elsewhere.
     for rel in ("MISSION.md", "README.md"):
         for text in ('"Production-ready" is not an overstatement for Polaris.',
@@ -12254,13 +12733,13 @@ def test_public_claims_honest_reads_the_readiness_term_as_a_reader_sees_it(tmp_p
     # A page, CITATION.cff and NOTICE are read whole, so a sentence their lines fold is one sentence, reported on
     # the line the term starts on. Entities are decoded; a dash, a minus sign or a no-break space between the two
     # words is still the word; a tag that is not a formatting tag parts the words on its two sides, so a negation
-    # on one side takes nothing back on the other; and MISSION.md's pinned sentence passes only as a sentence of
-    # its own.
+    # on one side takes nothing back on the other; and MISSION.md's pinned status counts only as sentences of
+    # their own.
     check = checks.check_public_claims_honest
-    PINNED = ('- The bound on what this repository may claim is\n'
-              '  [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). "Production\n'
-              '  ready" is not a phrase this project applies to itself until the decisions\n'
-              '  listed there are recorded as made for a named deployment.\n')
+    PINNED = ("**Polaris runs end to end today, on test data.**\n\n"
+              "Version 1.0.0 is out. Before real people's\ndata goes in, the authority records its decision on each point of\n"
+              "[a written list](docs/PRODUCTION-READINESS.md#decisions-only-the-operator-can-make)\n"
+              "for its own installation, an outside penetration test included.\n")
     BASE = {"README.md": "# POLARIS\n\nPre-pilot, on notional data.\n",
             "site/index.html": '<title>Polaris ID</title>\n<meta property="og:title" content="Polaris ID">\n'
                                "<body><h1>Proof over trust.</h1></body>\n",
@@ -12281,7 +12760,7 @@ def test_public_claims_honest_reads_the_readiness_term_as_a_reader_sees_it(tmp_p
         found = run(rel, text)
         return found.level == "FAIL" and found.message.startswith(rel + ":" + ("" if line is None else "%d " % line))
 
-    assert run().level == "OK", "must PASS the surfaces that do not say it, and MISSION.md's pinned sentence"
+    assert run().level == "OK", "must PASS the surfaces that do not say it, and MISSION.md's pinned status"
     page = "site/index.html"
     # A: a sentence a page, a citation or a notice folds across its lines is one sentence, on the line it starts on.
     assert fails(page, "<p>Polaris is production\nready.</p>", line=5), "must read a page whole"
@@ -12311,14 +12790,16 @@ def test_public_claims_honest_reads_the_readiness_term_as_a_reader_sees_it(tmp_p
     assert fails(page, "<p>Polaris is production<br>ready.</p>"), "a line break is white space"
     assert run(page, "<p>Polaris is <em>not</em> production-ready.</p>").level == "OK", "a formatting tag parts nothing"
 
-    # C: the pinned sentence passes only as a sentence of its own: nothing before it but whole sentences.
-    pinned = checks._READY_CLAIM_PINNED[0][1]
-    prefixed = run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.replace(
-        '. "Production', '. It is no longer true that "Production')}))
-    assert prefixed.level == "FAIL" and prefixed.message.startswith("MISSION.md:"), prefixed
-    assert fails("MISSION.md", "Read this: it is false that " + pinned), "must FAIL on the pin inside a sentence"
-    assert run("MISSION.md", "See the ledger. " + pinned).level == "OK", "after a whole sentence it is the pin"
-    assert run("MISSION.md", "The bound: " + pinned).level == "OK", "after a colon it is the pin"
+    # C: a pinned sentence counts only as a sentence of its own: nothing before it but whole sentences.
+    def mission(old, new):
+        assert PINNED.count(old) == 1, old
+        return run(base=dict(BASE, **{"MISSION.md": "# Mission\n\n" + PINNED.replace(old, new)}))
+
+    for new in ("Version 1.0.0 is out. It is no longer true that Before", "Version 1.0.0 is out, and Before"):
+        found = mission("Version 1.0.0 is out. Before", new)
+        assert found.level == "FAIL" and "no longer says the pinned sentence" in found.message, (new, found)
+    assert mission("Version 1.0.0 is out. Before", "Before").level == "OK", "at the start of its block it is the pin"
+    assert mission("Version 1.0.0 is out. Before", "The bound: Before").level == "OK", "after a colon it is the pin"
 
     # G: an attribute value is read whether or not it is quoted.
     assert fails(page, '<img src="card.png" alt=production-ready>'), "must read an unquoted attribute value"
@@ -12747,12 +13228,25 @@ def test_holder_wallet_check_discriminates(tmp_path):
         "def test_present_and_duress_are_indistinguishable(self):\n    pass\n"
         "def test_prove_membership_roundtrips_through_polaris_zk(self):\n"
         "    assert bundle['verified']\n"
+        '_REQUIRE_OQS = os.environ.get("POLARIS_REQUIRE_OQS") == "1"\n'
     )
     COV = "run scripts unittest test_verify_load test_wallet\n"
+    REQUIRE = "        env:\n          POLARIS_REQUIRE_OQS: '1'\n"
+    CI = (
+        "jobs:\n"
+        "  pqc-real:\n"
+        "    steps:\n"
+        "      - name: Two witnesses\n"
+        "        run: python -m unittest test_pqc_signing -v\n"
+        "      - name: The wallet's suite\n"
+        "        working-directory: scripts\n" + REQUIRE +
+        "        run: python -m unittest test_wallet -v\n"
+    )
     good = {
         "scripts/polaris-wallet.py": WALLET,
         "scripts/test_wallet.py": TEST,
         "scripts/polaris-coverage.sh": COV,
+        ".github/workflows/ci.yml": CI,
     }
 
     def write(overrides=None):
@@ -12776,6 +13270,44 @@ def test_holder_wallet_check_discriminates(tmp_path):
     # 4. the coverage suite does not run the wallet test
     write({"scripts/polaris-coverage.sh": COV.replace("test_wallet", "test_other")})
     assert checks.check_holder_wallet(tmp_path)[0].level == "FAIL", "must FAIL when coverage does not run test_wallet"
+    # 5. the tests that sign with liboqs run in the pqc-real job: the whole suite, always, and its failure counts
+    RUN = "        run: python -m unittest test_wallet -v\n"
+    STEP = "      - name: The wallet's suite\n"
+    absent, unset = "must run test_wallet, in one step", "does not set POLARIS_REQUIRE_OQS to 1"
+    for why, ci, said in (
+            ("the pqc-real job does not run test_wallet", CI.replace("test_wallet", "test_other"), absent),
+            ("only a suite with a longer name runs", CI.replace("test_wallet", "test_wallet_copy"), absent),
+            ("the step runs in another job", CI.replace("  pqc-real:", "  test-core:"), absent),
+            ("the step runs something else", CI.replace(RUN, "        run: true\n"), absent),
+            ("two steps run it", CI + STEP + RUN, absent),
+            ("the step does not set the variable", CI.replace(REQUIRE, ""), unset),
+            ("the variable is not 1", CI.replace("OQS: '1'", "OQS: '0'"), unset),
+            ("another step sets the variable", CI.replace(REQUIRE, "").replace(
+                "      - name: Two witnesses\n", "      - name: Two witnesses\n" + REQUIRE), unset),
+            ("the step may not run", CI.replace(STEP, STEP + "        if: false\n"), "carries `if:`"),
+            ("the step may fail", CI.replace(STEP, STEP + "        continue-on-error: true\n"),
+             "carries `continue-on-error:`, so it may not run"),
+            ("the job may fail", CI.replace("  pqc-real:\n", "  pqc-real:\n    continue-on-error: true\n"),
+             "is in a job that carries `continue-on-error:`"),
+            ("its result is thrown away", CI.replace(RUN, RUN.replace(" -v\n", " -v || true\n")),
+             "runs `python -m unittest test_wallet -v || true`, not"),
+            ("its result is thrown away on the next line", CI.replace(RUN, RUN + "          || true\n"),
+             "runs `python -m unittest test_wallet -v || true`, not"),
+            ("a filter picks its tests", CI.replace(RUN, RUN.replace(" -v\n", " -k mistyped -v\n")),
+             "runs `python -m unittest test_wallet -k mistyped -v`, not"),
+            ("one test runs", CI.replace(RUN, RUN.replace("test_wallet", "test_wallet.HolderWalletTests.test_x")),
+             "runs `python -m unittest test_wallet.HolderWalletTests.test_x -v`, not")):
+        assert ci != CI, why
+        write({".github/workflows/ci.yml": ci})
+        found = checks.check_holder_wallet(tmp_path)[0]
+        assert found.level == "FAIL" and said in found.message, (why, found.message)
+    # The job's own `if:` is the changes job's to give, and stays allowed.
+    write({".github/workflows/ci.yml": CI.replace(
+        "  pqc-real:\n", "  pqc-real:\n    if: needs.changes.outputs.full == 'true'\n")})
+    assert checks.check_holder_wallet(tmp_path)[0].level == "OK", "must PASS with the job's own if"
+    write({"scripts/test_wallet.py": TEST.replace("POLARIS_REQUIRE_OQS", "POLARIS_OTHER")})
+    found = checks.check_holder_wallet(tmp_path)[0]
+    assert found.level == "FAIL" and "must read POLARIS_REQUIRE_OQS" in found.message
 
 
 def test_dyno_published_check_discriminates(tmp_path):
@@ -13475,6 +14007,7 @@ def test_wire_spec_check_discriminates(tmp_path):
 
 def test_trust_lifecycle_check_discriminates(tmp_path):
     # v9.328 (P8.7b): the trust-service lifecycle; each perturbation removes one leg.
+    import json
     APP = ("@app.route('/api/v1/trust-list/<int:agency_id>')\ndef api_v1_trust_list(agency_id):\n"
            "    _trust_list_statement(body)  polaris-trust-list/1 ; AuthorityKeyCurrent\n"
            "    'anchors': [{'status': k['status']} for k in _authority_keys(agency_id, ag['signing_public_key_hex'])]\n"
@@ -13483,8 +14016,41 @@ def test_trust_lifecycle_check_discriminates(tmp_path):
     VER = ("import json\ndef _trust_list_canonical(t): return b''\ndef verify_trust_list(t, **k): return {}\n"
            "def key_status_at(t, k, i=None): return None\n"
            "def registry_key_status(r, k): return None\n"
-           "def verify_cross_authority(p, c, m, trust_list=None): return ['listed COMPROMISED']\n"
+           "def verify_cross_authority(p, c, m, trust_list=None):\n"
+           "    listed = _ListedKeys(trust_list)\n"
+           "    issuer, voucher_key_status = listed.status(p), listed.voucher(m)\n"
+           "    return listed.refusal(issuer, voucher_key_status) or 'vouches for this issuer is listed COMPROMISED'\n"
+           "def verify_cross_authority_via_bundle(p, c, m, b, trust_list=None):\n"
+           "    return verify_cross_authority(p, c, m, trust_list=trust_list)\n"
+           "def verify_cross_authority_zk(z, e, c, m, trust_list=None):\n"
+           "    listed = _ListedKeys(trust_list)\n"
+           "    return listed.refusal(listed.status(e), listed.voucher(m))\n"
            "def verify_signed_document(d, trust_list=None): return {'signer_key_status_per_trust_list': None}\n")
+    SDK_PY = ('_F = {"polaris-trust-list/1": ["format"]}\ndef key_status_at(t, k, i=None): return None\n'
+              "def verify_cross_authority(p, c, m, trust_list=None):\n"
+              "    voucher_key_status = 'vouches for this issuer is listed COMPROMISED'\n")
+    SDK_TS = ('const F = {"polaris-trust-list/1": ["format"]};\nexport function keyStatusAt(t: any, k: any) { return null; }\n'
+              "export function verifyCrossAuthority(p: any, c: any, trustList?: any) {\n"
+              '  const voucherKeyStatus = "vouches for this issuer is listed COMPROMISED";\n}\n')
+    WIRE = ("polaris-trust-list/1\nthe\n   key of the authority that vouches for the issuer\n"
+            "Rule 4 holds in every form of the decision\n")
+    DRILL = ("COMPROMISE\nV.key_status_at(tl, k, t)\nV.verify_cross_authority(p)\nV.verify_cross_authority_via_bundle(p)\n"
+             "V.verify_cross_authority_zk(p)['voucher_key_status']\n")
+    FUZZ = 'V.verify_trust_list(o)\n"cross_authority+trust-list" "via_bundle+trust-list" "cross_authority_zk+trust-list"\n'
+
+    def cases(*outcomes, **named):
+        rows = [("case-%d" % n, o) for n, o in enumerate(outcomes)] + [
+            ("cross-authority-trust-list-" + n.replace("_", "-"), o) for n, o in named.items() if o]
+        return json.dumps({"cases": [{"artifact": "trust-list"}] + [
+            {"name": n, "artifact": "cross-authority-trust-list",
+             "expect": {"decision": d, "key_status": i, "voucher_key_status": v}} for n, (d, i, v) in rows]}, indent=2)
+    OUTCOMES = [("accept", "active", "active"), ("reject", "compromised", "active"), ("reject", "active", "compromised")]
+    NAMED = {"issuer_key_listed_twice": OUTCOMES[1], "issuer_key_listed_twice_reversed": OUTCOMES[1],
+             "voucher_key_listed_twice": OUTCOMES[2], "voucher_key_listed_twice_reversed": OUTCOMES[2],
+             "edge_signed_by_compromised_root": OUTCOMES[2], "manifest_signed_by_compromised_root": OUTCOMES[2],
+             "compromised_without_instant": OUTCOMES[1], "compromise_unreadable": OUTCOMES[1],
+             "key_in_upper_case": OUTCOMES[1], "retirement_unreadable": ("accept", "retired", "unlisted"),
+             "registration_unreadable": ("accept", "unlisted", "retired"), "instants_without_offset": OUTCOMES[0]}
     good = {
         'polaris_sql/01_schema.sql': "CREATE TABLE AuthorityKeyEvent (event VARCHAR(20) CONSTRAINT chk_authority_key_event CHECK (x));\n",
         'polaris_sql/03_view.sql': "CREATE OR REPLACE VIEW AuthorityKeyCurrent AS SELECT 1;\n",
@@ -13494,12 +14060,12 @@ def test_trust_lifecycle_check_discriminates(tmp_path):
         'packages/polaris-verify/polaris_verify_cli/verifier.py': VER,
         'polaris_cli/polaris.py': "'key-register' 'key-retire' 'key-compromise'\n",
         'polaris_web/test_canonical_equivalence.py': "flask_app._trust_list_statement\n",
-        'docs/reference/WIRE-SPEC.md': "polaris-trust-list/1\n",
-        'conformance/cases.json': '{"cases": [{"artifact": "trust-list"}]}\n',
-        'sdk/python/polaris_verify/__init__.py': '"polaris-trust-list/1": ["format"]\n',
-        'sdk/typescript/src/index.ts': '"polaris-trust-list/1": ["format"]\n',
-        'scripts/polaris-verifier-fuzz.py': "V.verify_trust_list(o)\n",
-        'scripts/polaris-trust-lifecycle-drill.py': "COMPROMISE\nV.key_status_at(tl, k, t)\n",
+        'docs/reference/WIRE-SPEC.md': WIRE,
+        'conformance/cases.json': cases(*OUTCOMES, **NAMED),
+        'sdk/python/polaris_verify/__init__.py': SDK_PY,
+        'sdk/typescript/src/index.ts': SDK_TS,
+        'scripts/polaris-verifier-fuzz.py': FUZZ,
+        'scripts/polaris-trust-lifecycle-drill.py': DRILL,
         '.github/workflows/ci.yml': '      - run: python scripts/polaris-trust-lifecycle-drill.py\n',
         'scripts/polaris-federation-instances-drill.py': "'/api/v1/trust-list/1'; 'INSERT INTO AuthorityKeyEvent'; V.verify_cross_authority(p, c, m, trust_list=tl)\n",
         'docs/reference/DATA-MODEL.md': "##`AuthorityKeyEvent`\n",
@@ -13529,6 +14095,59 @@ def test_trust_lifecycle_check_discriminates(tmp_path):
     assert checks.check_trust_lifecycle(tmp_path)[0].level == "FAIL", "must FAIL if compromise recovery is not drilled"
     write({'scripts/polaris-federation-instances-drill.py': "# no compromise across instances\n"})
     assert checks.check_trust_lifecycle(tmp_path)[0].level == "FAIL", "must FAIL if not proven across two instances"
+
+    # The list in every form of the decision, for both keys (WIRE-SPEC section 4, rule 4). Each
+    # perturbation leaves the rest of the fixture whole, so its own message must be the one given.
+    verifier = 'packages/polaris-verify/polaris_verify_cli/verifier.py'
+    py, ts = 'sdk/python/polaris_verify/__init__.py', 'sdk/typescript/src/index.ts'
+
+    def must_fail(overrides, message):
+        for rel, body in overrides.items():
+            assert body != good[rel], "the perturbation of %s changed nothing" % rel
+        write(overrides)
+        got = checks.check_trust_lifecycle(tmp_path)[0]
+        assert got.level == "FAIL" and message in got.message, \
+            "expected a FAIL naming %r, got %s: %s" % (message, got.level, got.message)
+
+    must_fail({verifier: VER.replace("m, b, trust_list=None", "m, b, other=None")},
+              "verify_cross_authority_via_bundle in polaris-verify takes no trust_list")
+    must_fail({verifier: VER.replace("e, c, m, trust_list=None", "e, c, m, other=None")},
+              "verify_cross_authority_zk in polaris-verify takes no trust_list")
+    must_fail({verifier: VER.replace("listed.status(p), listed.voucher(m)", "listed.status(p), None")},
+              "verify_cross_authority in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("listed.status(p), listed.voucher(m)", "listed.status(p), listed.status(m)")},
+              "verify_cross_authority in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("listed.status(p), listed.voucher(m)", "None, listed.voucher(m)")},
+              "verify_cross_authority in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("(p, c, m, trust_list=trust_list)", "(p, c, m, trust_list=None)")},
+              "verify_cross_authority_via_bundle in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("listed.refusal(listed.status(e), listed.voucher(m))", "(listed.status(e), listed.voucher(m))")},
+              "verify_cross_authority_zk in polaris-verify does not read the trust list for both keys")
+    must_fail({verifier: VER.replace("vouches for this issuer is", "is")}, "must refuse on the voucher's key")
+    must_fail({py: SDK_PY.replace("m, trust_list=None", "m")}, "the Python SDK's verify_cross_authority")
+    must_fail({py: SDK_PY.replace("def key_status_at", "def _key_status_at")}, "the Python SDK's verify_cross_authority")
+    must_fail({py: SDK_PY.replace("voucher_key_status", "status")}, "must refuse on the voucher's key")
+    must_fail({ts: SDK_TS.replace("trustList?: any", "other?: any")}, "the TypeScript SDK's verifyCrossAuthority")
+    must_fail({ts: SDK_TS.replace("export function keyStatusAt", "function keyStatusAt")}, "the TypeScript SDK's verifyCrossAuthority")
+    must_fail({ts: SDK_TS.replace("voucherKeyStatus", "status")}, "must refuse on the voucher's key")
+    # An answer no case expects any more, beside the named cases, which expect each of them too.
+    for outcome in OUTCOMES:
+        must_fail({'conformance/cases.json': cases(*[o for o in OUTCOMES if o != outcome], **NAMED)},
+                  "no other cross-authority-trust-list conformance case expects %s with the issuer's key %s and the voucher's %s" % outcome)
+    for name, outcome in NAMED.items():
+        message = "conformance case cross-authority-trust-list-%s must expect %s with the issuer's key %s and the voucher's %s" % (
+            (name.replace("_", "-"),) + outcome)
+        must_fail({'conformance/cases.json': cases(*OUTCOMES, **{**NAMED, name: None})}, message)
+        other = OUTCOMES[2] if outcome == OUTCOMES[0] else OUTCOMES[0]
+        must_fail({'conformance/cases.json': cases(*OUTCOMES, **{**NAMED, name: other})}, message)
+    must_fail({'scripts/polaris-trust-lifecycle-drill.py': DRILL.replace("_via_bundle(", "(")},
+              "through verify_cross_authority_via_bundle")
+    must_fail({'scripts/polaris-verifier-fuzz.py': FUZZ.replace("_zk+trust-list", "_zk")},
+              "hostile trust lists to verify_cross_authority_zk")
+    must_fail({'docs/reference/WIRE-SPEC.md': WIRE.replace("that vouches for the issuer", "")},
+              "the wire spec must state the trust list rule")
+    must_fail({'docs/reference/WIRE-SPEC.md': WIRE.replace("in every form", "in one form")},
+              "the wire spec must state the trust list rule")
 
 
 def test_wallet_presentation_check_discriminates(tmp_path):
@@ -13592,13 +14211,21 @@ def test_auth_broker_check_discriminates(tmp_path):
         "@app.route('/api/v1/auth/authorize', methods=['POST'])\n"
         "def api_v1_auth_authorize():\n"
         "    rp_auth.SCOPE_AUTHENTICATE; row = _possession_authenticated(token_value, presented)\n"
-        "    _check_and_record_duress(row['token_id'], c, a, code); _zk_verify_and_consume(1, 2, 3, b)\n"
-        "    code = {'sub': _pairwise_subject(token_value, rp['client_id'])}\n"
+        "    _check_and_record_duress(row['token_id'], c, a, code); _login_proof_holds(1, 2, 3)\n"
+        "    subjects = _login_subjects(token_value, rp['client_id'])\n"
+        "    code = {'sub': subjects[0]}\n"
         "@app.route('/api/v1/auth/token', methods=['POST'])\n"
         "def api_v1_auth_token():\n"
         "    _pkce_challenge(verifier); query('INSERT INTO AuthCodeConsumed (code_hash) VALUES (%s)')\n"
         "    _id_token_statement(tok)  polaris-id-token/1\n"
+        "_AUTH_ACR_HOLDER_KEY = 'polaris:possession+key'\n"
+        "query('SELECT 1 FROM holder_key_by_code(%s)')\n"
     )
+    PROOF = ("def %s(body):\n    s = {k: body.get(k) for k in\n"
+             "         ('format', 'token_value', 'client_id', 'context_id', 'nonce', 'code_challenge',\n"
+             "          'issued_at', 'algorithm')}\n")
+    APP += PROOF % "_login_proof_statement"
+    WALLET = "def cmd_login(args): pass\n" + PROOF % "_login_proof_canonical"
     good = {
         'polaris_web/app.py': APP,
         'polaris_sql/01_schema.sql': "CREATE TABLE AuthCodeConsumed (\n    code_hash CHAR(64) PRIMARY KEY,\n    consumed_at TIMESTAMP\n);\n",
@@ -13617,7 +14244,7 @@ def test_auth_broker_check_discriminates(tmp_path):
         '.github/workflows/ci.yml': '      - run: python scripts/polaris-auth-broker-drill.py\n',
         'scripts/polaris-federation-instances-drill.py': "'/api/v1/auth/authorize'; '/api/v1/auth/token'; 'code_verifier'; 'invalid_grant'\n",
         'polaris_web/test_app.py': "class AuthBrokerTests(PolarisTestCase):\n    def t(self): DuressEvent\n",
-        'scripts/polaris-wallet.py': "def cmd_login(args): pass\n",
+        'scripts/polaris-wallet.py': WALLET,
     }
 
     def write(overrides=None):
@@ -13628,13 +14255,26 @@ def test_auth_broker_check_discriminates(tmp_path):
 
     write()
     assert checks.check_auth_broker(tmp_path)[0].level == "OK", "must PASS on the full fixture"
+    # 2026-12-23: the step-up is the holder's own act for this one login.
+    for old, new, why in (("_login_proof_holds(", "_zk_verify_and_consume(", "a membership proof steps a login up"),
+                          ("holder_key_by_code(", "HolderKeyCurrent(", "a key no code registered steps a login up"),
+                          ("'polaris:possession+key'\n", "'polaris:possession+key'\nx = 'polaris:possession+zk'\n",
+                           "the old acr is minted"),
+                          ("'client_id', 'context_id'", "'context_id'", "the proof does not name the relying party"),
+                          ("'issued_at', 'algorithm'", "'issued_at', 'presented_code', 'algorithm'",
+                           "the proof covers the presented code")):
+        assert old in APP, old
+        write({'polaris_web/app.py': APP.replace(old, new)})
+        assert checks.check_auth_broker(tmp_path)[0].level == "FAIL", "must FAIL if " + why
+    write({'scripts/polaris-wallet.py': WALLET.replace("'nonce', ", "")})
+    assert checks.check_auth_broker(tmp_path)[0].level == "FAIL", "must FAIL if the wallet signs another statement"
     # v9.353 (P9.4): the subject must be derived PER RELYING PARTY. The raw token value is
     # the obvious break; the subtler one is a global hash, which looks like a hash and is
     # still one identifier handed to everybody.
-    write({'polaris_web/app.py': APP.replace("_pairwise_subject(token_value, rp['client_id'])", "token_value")})
+    write({'polaris_web/app.py': APP.replace("'sub': subjects[0]", "'sub': token_value")})
     assert checks.check_auth_broker(tmp_path)[0].level == "FAIL", "must FAIL if the subject is the raw token value"
-    write({'polaris_web/app.py': APP.replace("_pairwise_subject(token_value, rp['client_id'])",
-                                             "hashlib.sha3_256(token_value.encode()).hexdigest()")})
+    write({'polaris_web/app.py': APP.replace("_login_subjects(token_value, rp['client_id'])",
+                                             "[hashlib.sha3_256(token_value.encode()).hexdigest()]")})
     assert checks.check_auth_broker(tmp_path)[0].level == "FAIL", \
         "must FAIL if the subject is a GLOBAL hash: the same value at every relying party"
     write({'polaris_web/app.py': APP.replace("def api_v1_auth_authorize():\n", "def api_v1_auth_authorize():\n    query('INSERT INTO LoginLog (sub, rp) VALUES (1, 2)')\n")})
@@ -15142,15 +15782,26 @@ def test_exchange_trust_directional_check_discriminates(tmp_path):
 def test_ltv_timestamp_trust_check_discriminates(tmp_path):
     # v9.334: long-term validity needs a trusted, independent timestamp authority.
     VER = ("import json\ndef verify_signed_document(doc, now=None, trusted_anchors=None, document_bytes=None, trust_list=None, timestamp_anchors=None):\n"
-           "    tv = verify_timestamp(ts, anchor_keys=timestamp_anchors)\n"
            "    L = {\"timestamp_authority_trusted\": None, \"timestamp_independent\": None}\n"
-           "    ok = L[\"timestamp_authority_trusted\"] is True and L[\"timestamp_independent\"]\n")
+           "    for ts in stamps:\n"
+           "        tv = verify_timestamp(ts, anchor_keys=timestamp_anchors)\n"
+           "        signers = listed.owners(signer_key)\n"
+           "        entry = {\"independent\": bool(ts_key) and ts_key != signer_key and signers.isdisjoint(listed.owners(ts_key))}\n"
+           "        entry[\"note\"] = _timestamp_fault(entry)\n"
+           "        entry[\"qualifies\"] = entry[\"note\"] is None\n"
+           "        if entry[\"qualifies\"]:\n"
+           "            good.append(entry)\n"
+           "def _timestamp_fault(entry):\n"
+           "    if entry[\"trusted\"] is None: return 'no anchors'\n"
+           "    if not entry[\"trusted\"]: return 'not trusted'\n"
+           "    if not entry[\"independent\"]: return 'the signer made it'\n")
     good = {
         'packages/polaris-verify/polaris_verify_cli/verifier.py': VER,
         'polaris_web/app.py': "tid = fields.get('timestamp_agency_id')\n",
         'scripts/polaris-document-signing-drill.py': "SELF-issued timestamp; does NOT trust; without trusted timestamp-authority anchors\n",
         'scripts/polaris-trust-lifecycle-drill.py': "V.verify_signed_document(doc, timestamp_anchors=TSA)\n",
-        'docs/reference/WIRE-SPEC.md': "MUST come from a timestamp authority the verifier trusts\n",
+        'scripts/polaris-timestamp-transparency-drill.py': "THE SIGNER'S OWN TIMESTAMP\n",
+        'docs/reference/WIRE-SPEC.md': "MUST come from a timestamp authority the verifier trusts; the list MUST give the two\nkeys no `name` in common\n",
         'docs/design/document-signing.md': "timestamp_anchors\n",
         'docs/reference/API.md': "timestamp_agency_id\n",
     }
@@ -15164,12 +15815,24 @@ def test_ltv_timestamp_trust_check_discriminates(tmp_path):
     assert first.level == "OK", "must PASS on the full fixture: " + first.message
     write({'packages/polaris-verify/polaris_verify_cli/verifier.py': VER.replace("verify_timestamp(ts, anchor_keys=timestamp_anchors)", "verify_timestamp(ts)")})
     assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL if the timestamp is verified without anchors"
-    write({'packages/polaris-verify/polaris_verify_cli/verifier.py': VER.replace(' and L["timestamp_independent"]', "")})
-    assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL if a self-issued timestamp counts"
+    for part, what in (('if not entry["independent"]', "a self-issued timestamp"), ('if not entry["trusted"]', "an untrusted timestamp"),
+                       ('if entry["trusted"] is None', "a timestamp nobody was named to trust"),
+                       (" and ts_key != signer_key", "a timestamp under the signing key"),
+                       (" and signers.isdisjoint(listed.owners(ts_key))", "a timestamp under another key of the signer's authority"),
+                       ("listed.owners(signer_key)", "a timestamp of the signer's authority by the signer's own word"),
+                       ('entry["qualifies"] = entry["note"] is None', "a timestamp with a fault"),
+                       ('        if entry["qualifies"]:\n', "every timestamp"), ('entry["note"] = _timestamp_fault(entry)', "a timestamp nobody judged")):
+        assert VER.count(part) == 1, part
+        write({'packages/polaris-verify/polaris_verify_cli/verifier.py': VER.replace(part, "        if True:\n" if part.endswith("\n") else "if False")})
+        assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL if %s counts" % what
     write({'scripts/polaris-document-signing-drill.py': "only the happy path\n"})
     assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the negative drill cases"
     write({'docs/reference/WIRE-SPEC.md': "any authentic timestamp\n"})
     assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the normative rule"
+    write({'docs/reference/WIRE-SPEC.md': "MUST come from a timestamp authority the verifier trusts\n"})
+    assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the rule on the signer's other keys"
+    write({'scripts/polaris-timestamp-transparency-drill.py': "only the happy path\n"})
+    assert checks.check_ltv_timestamp_trust(tmp_path)[0].level == "FAIL", "must FAIL without the drill's row for them"
 
 
 def test_qr_resource_bounds_check_discriminates(tmp_path):
@@ -15206,9 +15869,9 @@ def test_broker_policy_bound_check_discriminates(tmp_path):
            "    if not query(\"SELECT 1 FROM TokenPermission WHERE token_id = %s AND context_id = %s\", (t, c)):\n"
            "        return jsonify(error='forbidden'), 403\n"
            "    for required in (rp['required_enrollment'], asked_enrollment):\n        pass\n"
-           "    if rp['require_zk'] or asked_zk:\n        pass\n")
+           "    if rp['require_holder_key'] or asked_key or login_proof is not None:\n        pass\n")
     good = {
-        'polaris_sql/01_schema.sql': "    require_zk          BOOLEAN      NOT NULL DEFAULT FALSE,\n    required_enrollment VARCHAR(20)\n"
+        'polaris_sql/01_schema.sql': "    require_holder_key  BOOLEAN      NOT NULL DEFAULT FALSE,\n    required_enrollment VARCHAR(20)\n"
                                      "        CONSTRAINT chk_rp_required_enrollment CHECK (required_enrollment IS NULL OR required_enrollment IN ('PENDING_ENROLLMENT', 'ENROLLED', 'EXEMPT')),\n"
                                      "    required_context_id INTEGER      REFERENCES VerificationContext(context_id)\n",
         'polaris_sql/migrations/2026-09-09-006-relying-party-policy.up.sql': "ALTER TABLE RelyingParty ADD COLUMN IF NOT EXISTS require_zk BOOLEAN;\n",
@@ -15219,7 +15882,7 @@ def test_broker_policy_bound_check_discriminates(tmp_path):
         'polaris_cli/polaris.py': "sub.add_parser('rp-policy')\n",
         'docs/design/auth-broker.md': "the registered policy binds\n",
         'docs/reference/API.md': "403 policy_violation\n",
-        'docs/reference/DATA-MODEL.md': "require_zk, required_enrollment, required_context_id\n",
+        'docs/reference/DATA-MODEL.md': "require_holder_key, required_enrollment, required_context_id\n",
     }
     def write(overrides=None):
         files = dict(good); files.update(overrides or {})
@@ -15229,7 +15892,7 @@ def test_broker_policy_bound_check_discriminates(tmp_path):
     write()
     first = checks.check_broker_policy_bound(tmp_path)[0]
     assert first.level == "OK", "must PASS on the full fixture: " + first.message
-    write({'polaris_web/app.py': APP.replace("rp['require_zk'] or asked_zk", "asked_zk")})
+    write({'polaris_web/app.py': APP.replace("rp['require_holder_key'] or asked_key", "asked_key")})
     assert checks.check_broker_policy_bound(tmp_path)[0].level == "FAIL", "must FAIL if the holder request alone decides the step-up"
     # 2026-09-30: the registered status shadowed the requested one, with the loop line still present.
     write({'polaris_web/app.py': APP + "    required = rp['required_enrollment'] or body.get('required_enrollment')\n"})
@@ -15446,8 +16109,9 @@ def test_db_secret_rotation_changes_both_or_neither_check_discriminates(tmp_path
         "    return 1\n}\n"
         "case \"${SECRET}\" in\n    polaris_db_password|polaris_db_root_password)\n"
         "        if [[ \"${RUNNING}\" != 1 ]]; then\n            exit 1\n        fi\n"
-        "        psql -c \"ALTER USER polaris_app WITH PASSWORD 'x';\"\n"
-        "        psql -c \"ALTER USER postgres WITH PASSWORD 'x';\"\n        ;;\nesac\n"
+        "        printf \"ALTER USER polaris_app WITH PASSWORD '%s';\" \"$V\" | compose exec -T postgres psql | grep -x 'ALTER ROLE' || not_confirmed polaris_app\n"
+        "        printf \"ALTER USER polaris_registrar WITH PASSWORD '%s' LOGIN;\" \"$V\" | compose exec -T postgres psql | grep -x 'ALTER ROLE' || not_confirmed polaris_registrar\n"
+        "        printf \"ALTER USER postgres WITH PASSWORD '%s';\" \"$V\" | compose exec -T postgres psql | grep -x 'ALTER ROLE' || not_confirmed postgres\n        ;;\nesac\n"
         "mv \"${TARGET}.new\" \"${TARGET}\"\n"
     )
     f = tmp_path / "scripts" / "polaris-rotate-secret.sh"
@@ -15461,16 +16125,21 @@ def test_db_secret_rotation_changes_both_or_neither_check_discriminates(tmp_path
         return checks.check_db_secret_rotation_changes_both_or_neither(tmp_path)[0].level
 
     # the old order: the file first, the database after
-    old = GOOD.replace("        psql -c \"ALTER USER polaris_app WITH PASSWORD 'x';\"\n", "") \
-        + "psql -c \"ALTER USER polaris_app WITH PASSWORD 'x';\"\n"
+    app, = [line for line in GOOD.splitlines(True) if "ALTER USER polaris_app" in line]
+    old = GOOD.replace(app, "") + app
     assert level(old) == "FAIL", "must FAIL when the database is told after the file changes"
     assert level(GOOD.replace("            exit 1\n", "            exit 0\n")) == "FAIL", \
         "must FAIL when a stopped stack exits 0 with nothing applied"
     assert level(GOOD.replace("    for _ in 1 2 3; do\n", "    for _ in 1; do\n").replace("        sleep 2\n", "")) == "FAIL", \
         "must FAIL when the running probe is asked once"
-    assert level(GOOD.replace("# x\n", "") .replace("ALTER USER postgres", "-- ALTER USER postgres")
-                 .replace("        psql -c \"-- ALTER", "        # psql -c \"-- ALTER")) == "FAIL", \
+    assert level(GOOD.replace("        printf \"ALTER USER postgres", "        # printf \"ALTER USER postgres")) == "FAIL", \
         "must FAIL when the root password is no longer altered"
+    assert level(GOOD.replace("ALTER USER polaris_registrar", "ALTER USER nobody")) == "FAIL", \
+        "must FAIL when the registrar's password is no longer altered"
+    for role in ("polaris_app", "polaris_registrar", "postgres"):
+        for confirmed in (" | grep -x 'ALTER ROLE' || not_confirmed %s" % role, " || not_confirmed %s" % role):
+            assert level(GOOD.replace(confirmed, "")) == "FAIL", \
+                "must FAIL when the script goes on for %s without the server's answer" % role
 
 
 def test_stranger_pages_fetch_files_that_exist_check_discriminates(tmp_path):
@@ -15507,7 +16176,15 @@ def test_timestamp_transparency_check_discriminates(tmp_path):
            "            'transparency_logs': [_LOG_ID, _RECEIPT_LOG_ID, _TIMESTAMP_LOG_ID],\n    if fields.get('anchor_timestamp') is True:\n")
     VER = ("def timestamp_hash(ts): pass\ndef verify_timestamp_anchor(ts, log_key=None, trusted_witnesses=None, threshold=1): pass\n"
            "def verify_signed_document(doc, timestamp_quorum=1, require_anchored=False): pass\n"
-           "L = {\"timestamp_authority_key_status_per_trust_list\": None, \"independent_timestamps\": 0}\ndef attach_ltv(doc, timestamps=None): pass\n")
+           "L = {\"timestamp_authority_key_status_per_trust_list\": None, \"independent_timestamps\": 0}\ndef attach_ltv(doc, timestamps=None): pass\n"
+           "made = _parse_iso(ts.get(\"issued_at\"))\nword = listed.used_by(ts.get(\"authority\"), ts_key, made)\n"
+           "met = _fewest_authorities(frozenset(keys)) >= quorum\ndecided = next((e for e in existed if suffices(signer_evidence(e[0]))), None)\n"
+           "if made > when: pass\n"
+           "_SIGNED_AT_TOLERANCE_SECONDS = 300\nsigned_at = _parse_iso(doc.get(\"signed_at\"))\n"
+           "before_signing = (signed_at - made).total_seconds() > _SIGNED_AT_TOLERANCE_SECONDS\n"
+           "def _timestamp_fault(entry, before_signing):\n    if before_signing:\n        return 'before'\n")
+    DRILL = ("AFTER THE THEFT; SPLIT VIEW; QUORUM; the residual risk, stated; STOLEN KEYS, A QUORUM; STOLEN KEYS, AN ANCHOR; "
+             "AT ITS OWN INSTANT: a timestamp; BEFORE THE SIGNING: a document\n")
     good = {
         'polaris_sql/01_schema.sql': "CREATE TABLE TimestampLog (chk_timestamp_log_hash)\n",
         'polaris_sql/06_triggers.sql': ("CREATE TRIGGER trg_timestamp_log_append_only\n"
@@ -15519,12 +16196,14 @@ def test_timestamp_transparency_check_discriminates(tmp_path):
         'polaris_sql/migrations/2026-09-09-007-timestamp-log.down.sql': "DROP TABLE IF EXISTS TimestampLog;\n",
         'polaris_web/app.py': APP,
         'packages/polaris-verify/polaris_verify_cli/verifier.py': VER,
-        'scripts/polaris-timestamp-transparency-drill.py': "AFTER THE THEFT; SPLIT VIEW; QUORUM; the residual risk, stated\n",
+        'scripts/polaris-timestamp-transparency-drill.py': DRILL,
+        'scripts/test_verify_refusals.py': "def test_every_order_and_choice_of_timestamps_agrees_with_the_rule(self): pass\n",
         '.github/workflows/ci.yml': "      - run: python scripts/polaris-timestamp-transparency-drill.py\n",
         'scripts/polaris-federation-instances-drill.py': '{"anchor": True}; V.verify_timestamp_anchor(x)\n',
         'polaris_web/test_app.py': "class TimestampLogTests: pass  retains nothing\n",
         'polaris_web/test_check_constraints.py': '"TimestampLog",\n',
-        'docs/reference/WIRE-SPEC.md': "`anchor` polaris-timestamp-log quorum\n",
+        'docs/reference/WIRE-SPEC.md': "`anchor` polaris-timestamp-log quorum. The verdict names\nthe earliest such T. One more than five minutes before the\n"
+                                       "document's own `signed_at` MUST NOT count\n",
         'docs/design/timestamp-transparency.md': "Timestamp transparency\n",
         'docs/design/timestamp-authority.md': "keeps no per-request record unless the caller asks for an anchor\n",
         'docs/PRODUCTION-READINESS.md': "one digest per anchored timestamp\n",
@@ -15551,6 +16230,28 @@ def test_timestamp_transparency_check_discriminates(tmp_path):
     assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL if the verifier cannot check an anchor"
     write({'scripts/polaris-timestamp-transparency-drill.py': "# happy path only\n"})
     assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL without the stolen-key drill"
+    # Each timestamp counts at its own instant: every part of that rule in the verifier, its test, its drill rows and its text.
+    verifier = 'packages/polaris-verify/polaris_verify_cli/verifier.py'
+    for rel, text, part, gone in (
+            (verifier, VER, 'made = _parse_iso(ts.get("issued_at"))', "made = instant"),
+            (verifier, VER, "ts_key, made)", "ts_key, instant)"),
+            (verifier, VER, "_fewest_authorities(frozenset(keys)) >= quorum", "len(keys) >= quorum"),
+            (verifier, VER, "suffices(signer_evidence(e[0]))", "suffices(signer_evidence(first))"),
+            (verifier, VER, "if made > when: pass", "# if made > when: pass"),
+            (verifier, VER, "SECONDS = 300", "SECONDS = 86400"),
+            (verifier, VER, 'signed_at = _parse_iso(doc.get("signed_at"))', "signed_at = made"),
+            (verifier, VER, "(signed_at - made).total_seconds() > ", "(made - signed_at).total_seconds() > "),
+            (verifier, VER, "    if before_signing:\n", "    if False:\n"),
+            ('scripts/test_verify_refusals.py', good['scripts/test_verify_refusals.py'], "every_order_and_choice", "one_order"),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "STOLEN KEYS, A QUORUM; ", ""),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "STOLEN KEYS, AN ANCHOR; ", ""),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "AT ITS OWN INSTANT: a timestamp", ""),
+            ('scripts/polaris-timestamp-transparency-drill.py', DRILL, "BEFORE THE SIGNING: a document", ""),
+            ('docs/reference/WIRE-SPEC.md', good['docs/reference/WIRE-SPEC.md'], "the earliest such T", "an instant"),
+            ('docs/reference/WIRE-SPEC.md', good['docs/reference/WIRE-SPEC.md'], "MUST NOT count", "counts")):
+        assert text.count(part) == 1, part
+        write({rel: text.replace(part, gone)})
+        assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL without: " + part
     write({'docs/design/timestamp-authority.md': "keeps no per-request record\n"})
     assert checks.check_timestamp_transparency(tmp_path)[0].level == "FAIL", "must FAIL if the promise is not restated honestly"
 
@@ -15792,9 +16493,34 @@ def test_pairwise_presentation_check_discriminates(tmp_path):
         '    if zk: v["correlation"] = "bounded"\n'
         '    else: v["correlation"] = "exposed"\n'
         "    return v\n")
+    APP = ("def _pairwise_subject(token_value, client_id):\n    return ''\n"
+           "def _login_subjects(token_value, client_id):\n"
+           "    rows = query('SELECT subject FROM uc_login_subjects(%s, %s)', (client_id, token_value))\n"
+           "    return [r['subject'] or _pairwise_subject(token_value, client_id) for r in rows]\n"
+           "def authorize():\n"
+           "    subjects = _login_subjects(token_value, rp['client_id'])\n"
+           "    code = {'sub': subjects[0]}\n")
+    UNSAMPLED = "ALTER TABLE RelyingPartySubjectKey ALTER COLUMN key SET STATISTICS 0;\n"
+    ROUTINE = ("CREATE OR REPLACE FUNCTION uc_login_subjects(p_client_id TEXT, p_token_value TEXT)\n"
+               "LANGUAGE plpgsql STABLE\nSECURITY DEFINER\nSET debug_print_parse = off\n"
+               "SET debug_print_rewritten = off\nSET debug_print_plan = off\nAS $$\nBEGIN\n"
+               "    subject := encode(polaris_hmac_sha256(v_key.key, convert_to(\n"
+               "        'polaris-login-subject/2|' || p_token_value || '|' || p_client_id, 'UTF8')), 'hex');\nEND$$;\n")
+    REVOKES = ("REVOKE ALL ON RelyingPartySubjectKey FROM PUBLIC, polaris_app;\n"
+               "REVOKE ALL ON FUNCTION uc_renew_login_subject(TEXT, INTEGER) FROM PUBLIC, polaris_app;\n"
+               "REVOKE ALL ON FUNCTION uc_login_subjects(TEXT, TEXT) FROM PUBLIC;\n"
+               "GRANT EXECUTE ON FUNCTION uc_login_subjects(TEXT, TEXT) TO polaris_app;\n")
+    MIGRATION = checks._REGISTRATION_MIGRATION
     good = {
-        'polaris_web/app.py': ("def _pairwise_subject(token_value, client_id):\n    return ''\n"
-                               "code = {'sub': _pairwise_subject(token_value, rp['client_id'])}\n"),
+        'polaris_web/app.py': APP,
+        'polaris_sql/01_schema.sql': ("CREATE TABLE RelyingPartySubjectKey (\n    rp_id INTEGER NOT NULL,\n"
+                                      "    key BYTEA DEFAULT sha256(uuid_send(gen_random_uuid()))\n);\n" + UNSAMPLED),
+        'polaris_sql/05_procedures.sql': ROUTINE,
+        'polaris_sql/06_triggers.sql': ("CREATE TRIGGER trg_relying_party_subject_key\n    AFTER INSERT ON RelyingParty\n"
+                                        "    FOR EACH ROW EXECUTE FUNCTION give_relying_party_a_subject_key();\n"),
+        'polaris_sql/09_grants.sql': REVOKES,
+        MIGRATION: UNSAMPLED + ROUTINE + REVOKES,
+        'polaris_cli/polaris.py': "COMMANDS = {\n    'rp-subject-renew': cmd_rp_subject_renew,\n}\n",
         'packages/polaris-verify/polaris_verify_cli/verifier.py': good_verify,
         'sdk/python/polaris_verify/__init__.py': "def pairwise_handle(k, s):\n    return None\n",
         'sdk/typescript/src/index.ts': "export function pairwiseHandle(k, s) { return null; }\n",
@@ -15811,17 +16537,39 @@ def test_pairwise_presentation_check_discriminates(tmp_path):
     write()
     assert checks.check_pairwise_presentation(tmp_path)[0].level == "OK", "the well-formed tree must PASS"
 
-    # The global subject returns: one identifier handed to every relying party.
-    write({'polaris_web/app.py': ("def _pairwise_subject(token_value, client_id):\n    return ''\n"
-                                  "code = {'sub': hashlib.sha3_256(token_value.encode()).hexdigest()}\n")})
-    assert checks.check_pairwise_presentation(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the login subject is derived from the token value alone"
+    def refuses(rel, old, new, why):
+        assert old in good[rel], old
+        write({rel: good[rel].replace(old, new)})
+        assert checks.check_pairwise_presentation(tmp_path)[0].level == "FAIL", "must FAIL when " + why
 
-    # The subject stops being scoped to the relying party.
-    write({'polaris_web/app.py': ("def _pairwise_subject(token_value, client_id):\n    return ''\n"
-                                  "code = {'sub': _pairwise_subject(token_value, 'polaris')}\n")})
-    assert checks.check_pairwise_presentation(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the subject is not scoped to the relying party's client_id"
+    web, grants, routines = 'polaris_web/app.py', 'polaris_sql/09_grants.sql', 'polaris_sql/05_procedures.sql'
+    refuses(web, "subjects[0]", "hashlib.sha3_256(token_value.encode()).hexdigest()",
+            "the login subject is derived from the token value alone")
+    refuses(web, "_login_subjects(token_value, rp['client_id'])", "_login_subjects(token_value, 'polaris')",
+            "the subject is not asked for at the relying party's own client_id")
+    refuses(web, "r['subject'] or _pairwise_subject(", "_pairwise_subject(",
+            "every relying party gets the subject anyone who saw the credential can compute")
+    refuses(web, "    code = {", "    x = _pairwise_subject(token_value, 'rp')\n    code = {",
+            "the unkeyed subject has a second caller")
+    refuses(web, "    code = {", "    query('SELECT key FROM RelyingPartySubjectKey')\n    code = {",
+            "the application reads a key")
+    refuses('polaris_sql/01_schema.sql', " DEFAULT sha256(uuid_send(gen_random_uuid()))", "",
+            "the key is left to whoever writes the row")
+    refuses('polaris_sql/06_triggers.sql', "trg_relying_party_subject_key", "trg_something_else",
+            "a relying party can be registered without a key")
+    for rel in (grants, MIGRATION):
+        for line in REVOKES.splitlines()[:3]:
+            refuses(rel, line, "", "%s leaves out `%s`" % (rel, line))
+    refuses(grants, "GRANT EXECUTE", "GRANT SELECT ON RelyingPartySubjectKey TO polaris_app;\nGRANT EXECUTE",
+            "a later line grants the keys back")
+    for rel in ('polaris_sql/01_schema.sql', MIGRATION):
+        refuses(rel, UNSAMPLED, "", "the planner samples the keys")
+    for rel in (routines, MIGRATION):
+        refuses(rel, "SECURITY DEFINER\n", "", "the routine cannot read the key for the application")
+        refuses(rel, "SET debug_print_plan = off\n", "", "a session can have the routine's plans printed")
+        refuses(rel, "v_key.key, ", "'polaris', ", "the subject is not made with the relying party's key")
+        refuses(rel, "|| p_client_id", "|| 'polaris'", "the subject does not name the relying party")
+    refuses('polaris_cli/polaris.py', "rp-subject-renew", "rp-something", "the owner cannot renew a key")
 
     # THE SPECIFICATION LOSES THE DELIMITERS, which is what happened on 2026-09-18 in four
     # places at once: two design records, the roadmap row and this check's own docstring. The
@@ -16155,6 +16903,7 @@ def test_status_distribution_check_discriminates(tmp_path):
         "    resp.headers['Cache-Control'] = 'no-store'\n    return resp\n"
         "\ndef api_v1_status_assertion():\n    return _private_artifact(body)\n"
         "\n@app.route('/x')\ndef api_v1_holder_key_bind():\n    return _private_artifact(b)\n"
+        "\n@app.route('/w')\ndef api_v1_holder_binding():\n    return _private_artifact(b)\n"
         "\n@app.route('/y')\ndef api_v1_timestamp(agency_id):\n    return _private_artifact(ts)\n"
         "\n@app.route('/z')\ndef feeds():\n"
         + "".join("    return _public_artifact(b%d)\n" % i for i in range(7))
@@ -16222,6 +16971,12 @@ def test_status_distribution_check_discriminates(tmp_path):
         "def api_v1_timestamp(agency_id):\n    return jsonify(ts)")})
     assert checks.check_status_distribution(tmp_path)[0].level == "FAIL", \
         "must FAIL when a per-holder timestamp is returned without the never-cached form"
+    write({'polaris_web/app.py': APP.replace(
+        "def api_v1_holder_binding():\n    return _private_artifact(b)",
+        "def api_v1_holder_binding():\n    return jsonify(b)")})
+    found = checks.check_status_distribution(tmp_path)[0]
+    assert found.level == "FAIL" and "api_v1_holder_binding" in found.message, \
+        "must FAIL when a fetched holder binding is returned without the never-cached form"
 
     # The private form stops being no-store.
     write({'polaris_web/app.py': APP.replace(
@@ -16953,6 +17708,13 @@ def test_enrollment_code_check_discriminates(tmp_path):
           '       OR NEW.individual_id IS DISTINCT FROM OLD.individual_id\n', '')
     assert checks.check_enrollment_code(tmp_path)[0].level == "FAIL", \
         "a door that lets a code be re-pointed at another person must FAIL"
+    # The same with LANGUAGE after the body: the check stops at the $$ that closes it.
+    dst = tmp_path / 'polaris_sql/06_triggers.sql'
+    head, body = dst.read_text().split('CREATE OR REPLACE FUNCTION enrollment_code_one_way_door()', 1)
+    body = body.replace('LANGUAGE plpgsql\n', '', 1).replace('\n$$;', '\n$$ LANGUAGE plpgsql;', 1)
+    dst.write_text(head + 'CREATE OR REPLACE FUNCTION enrollment_code_one_way_door()' + body)
+    assert checks.check_enrollment_code(tmp_path)[0].level == "FAIL", \
+        "the same door with LANGUAGE after its body must FAIL"
 
     # A BOUND NOTHING COUNTS TOWARD.
     write('polaris_web/enrollment_code.py', 'SET    attempts = attempts + 1',
@@ -17134,7 +17896,7 @@ def test_capacity_model_check_discriminates(tmp_path):
     # without the check noticing.
     import shutil
     srcs = ['polaris_web/capacity.py', 'polaris_sql/01_schema.sql',
-            'docs/reference/BENCHMARK.md', 'ROADMAP.md']
+            'docs/reference/BENCHMARK.md', 'docs/design/capacity-model.md']
 
     def write(rel=None, old=None, new=None):
         for f in srcs:
@@ -17166,11 +17928,18 @@ def test_capacity_model_check_discriminates(tmp_path):
     assert checks.check_capacity_model(tmp_path)[0].level == "FAIL", \
         "a measured constant that is not in BENCHMARK.md must FAIL"
 
-    # A TARGET THAT IS NO LONGER THE ROADMAP'S. A model validating something nobody is
+    # A TARGET THAT IS NO LONGER THE STATED ONE. A model validating something nobody is
     # planning for validates nothing.
     write('polaris_web/capacity.py', '"quote": "350M persons"', '"quote": "400M persons"')
     assert checks.check_capacity_model(tmp_path)[0].level == "FAIL", \
-        "a target not quoted from ROADMAP.md must FAIL"
+        "a target the page does not state must FAIL"
+    write('docs/design/capacity-model.md', '> 350M persons; 5,000', '> 400M persons; 5,000')
+    assert checks.check_capacity_model(tmp_path)[0].level == "FAIL", \
+        "a target reworded on the page and not in the model must FAIL"
+    # The words elsewhere on the page do not stand in for the statement.
+    write('docs/design/capacity-model.md', '> 350M persons; 5,000', '350M persons.\n\n> 5,000')
+    assert checks.check_capacity_model(tmp_path)[0].level == "FAIL", \
+        "a target outside the quoted block must FAIL"
 
     # AN UNVALIDATED TARGET REPORTED MET. Checked by RUNNING the model: an earlier draft
     # looked for a mention of UNVALIDATED_LINKS, and disabling the branch left the mention
@@ -18484,7 +19253,32 @@ def test_accessibility_check_discriminates(tmp_path):
              + "".join('    ("/p%d", "page %d"),\n' % (i, i) for i in range(10))
              + '    ("/login", "login"),\n    ("/atlas", "atlas"),\n]\n'
              '\ntotals = {"critical": 0, "serious": 0}\n'
-             '_row("the engine is new enough to HAVE the WCAG 2.2 rules", True, True)\n')
+             '_row("the engine is new enough to HAVE the WCAG 2.2 rules", True, True)\n'
+             'SIGNED_OUT = ("/", "/login")\n'
+             'THEMES = ("dark", "light")\n'
+             'NOT_AUDITED = {"/metrics": "not a page"}\n'
+             'ROUTES_HELPER = "rules = app.url_map.iter_rules()"\n'
+             'def _routes(paths):\n    return {}\n'
+             'def _sign_in(page):\n    page.fill("input", "x")\n'
+             'def _audit_pages(page, surfaces, axe, findings, failed):\n'
+             '    for path, label in surfaces:\n'
+             '      for theme in THEMES:\n'
+             '        if response is None or response.status != 200 or final != expected:\n'
+             '            failed.append(path)\n'
+             '            continue\n'
+             '        findings[(path, theme)] = []\n'
+             'def main():\n'
+             '    served = _routes([p for p, _ in SURFACES])\n'
+             '    unlisted = sorted(set(rules) - set(matched.values()) - set(NOT_AUDITED))\n'
+             '    _row("routes", unlisted, [])\n'
+             '    signed_out = [s for s in SURFACES if s[0] in SIGNED_OUT]\n'
+             '    _audit_pages(page, signed_out, axe, findings, failed)\n'
+             '    _sign_in(page)\n'
+             '    signed_in = [s for s in SURFACES if s[0] not in SIGNED_OUT]\n'
+             '    _audit_pages(page, signed_in, axe, findings, failed)\n'
+             '    wanted = len(SURFACES) * len(THEMES)\n'
+             '    _row("all audited", wanted > 0 and len(findings) == wanted, True)\n'
+             '    _row("answered", failed, [])\n')
     RUNNER = ('AXE_VERSION="${POLARIS_AXE_VERSION:-4.13.0}"\n'
               'npm install --no-save --silent "axe-core@${AXE_VERSION}"\n')
     DOC = ("A green run is a floor, not conformance.\n"
@@ -18549,6 +19343,40 @@ def test_accessibility_check_discriminates(tmp_path):
         write({'scripts/polaris-accessibility-drill.py': DRILL.replace(page, '("/other"')})
         assert checks.check_accessibility(tmp_path)[0].level == "FAIL", \
             f"the list must include {page}"
+
+    # WHAT THE DRILL SAYS IT AUDITS. Each of these printed a clean run for pages nobody saw.
+    before = "    _audit_pages(page, signed_out, axe, findings, failed)\n"
+    signing = "    _sign_in(page)\n"
+    for old, new, expected, how in (
+            (before + signing, signing + before, "BEFORE", "the sign-in audited after signing in"),
+            (before, "", "BEFORE", "the signed-out pages never audited"),
+            ('("/", "/login")', '("/",)', "BEFORE", "/login not among the signed-out pages"),
+            (signing, '    page.fill("u", "x")\n' + signing, "BEFORE", "signed in by hand first"),
+            (" or response.status != 200", "", "answers 200", "the status never looked at"),
+            (" or final != expected", "", "answers 200", "the final address never looked at"),
+            ("            continue\n", "", "answers 200", "a wrong page audited all the same"),
+            ('    _row("answered", failed, [])\n', "", "answers 200", "a wrong answer only noted"),
+            ("app.url_map.iter_rules()", "[]", "url_map", "the routes never read"),
+            (" - set(NOT_AUDITED)", " - set(rules)", "url_map", "no route can be unlisted"),
+            ('    _row("routes", unlisted, [])\n', "", "url_map", "an unlisted route only noted"),
+            ("if response is None or response.status != 200",
+             "# response.status != 200\n        if response is None", "answers 200",
+             "the judgment left in a comment"),
+            ("    _audit_pages(page, signed_in, axe, findings, failed)\n", "", "both themes",
+             "the console never audited"),
+            ("if s[0] not in SIGNED_OUT]\n", "if s[0] not in SIGNED_OUT][:1]\n", "both themes",
+             "the signed-in list cut to its first page"),
+            ('("dark", "light")', '("dark",)', "both themes", "one theme"),
+            ('("dark", "light")', '()', "both themes", "no theme"),
+            ("for theme in THEMES:", "for theme in THEMES[:1]:", "both themes", "one theme used"),
+            ("        findings[(path, theme)] = []\n", "        pass\n", "both themes",
+             "findings never kept"),
+            ('    _row("all audited", wanted > 0 and len(findings) == wanted, True)\n', "",
+             "both themes", "the number of audits only noted")):
+        assert DRILL.count(old) == 1, how
+        write({'scripts/polaris-accessibility-drill.py': DRILL.replace(old, new)})
+        finding = checks.check_accessibility(tmp_path)[0]
+        assert finding.level == "FAIL" and expected in finding.message, (how, finding.message)
 
     # THE DOCUMENT that lets a green run be quoted as conformance.
     for phrase in ("A green run is a floor, not conformance.",
@@ -19732,10 +20560,68 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
            "        _apply_operator_scope(conn)\n        return conn\n"
            "    conn = connect()\n    _apply_operator_scope(conn)\n    return conn\n"
            "\ndef _apply_operator_scope(conn):\n"
-           "    agency_id = session.get('operator_agency_id')\n"
-           "    cur.execute(\"SELECT set_config('polaris.operator_agency_id', %s, false)\",\n"
-           "                (str(int(agency_id)),))\n")
-    SECURITY = "session['operator_agency_id'] = user.get('agency_id')\n"
+           "    if not has_request_context():\n        return\n"
+           "    agency_id = session.get('operator_agency_id') if session.get('logged_in') else None\n"
+           "    try:\n        _apply_request_settings(conn, '' if agency_id is None else str(int(agency_id)))\n"
+           "    except ValueError:\n        conn.close()\n        raise\n"
+           "\ndef _apply_request_settings(conn, scope=''):\n"
+           "    if not has_request_context():\n        return\n"
+           "    conn.autocommit = True\n"
+           "    cur.execute(\"SELECT set_config('statement_timeout', %s, false), \"\n"
+           "                \"set_config('polaris.operator_agency_id', %s, false)\", (TIMEOUT, scope))\n"
+           "    conn.autocommit = False\n"
+           "\n_PUBLIC_API = '/api/v1/'\n"
+           "\nclass _Sessions(SecureCookieSessionInterface):\n"
+           "    \"\"\"Sessions.\"\"\"\n\n"
+           "    def open_session(self, app, request):\n"
+           "        if request.path.startswith(_PUBLIC_API) and not self._asks_for_login(app, request):\n"
+           "            return self.make_null_session(app)\n"
+           "        return super().open_session(app, request)\n\n"
+           "    @staticmethod\n"
+           "    def _asks_for_login(app, request):\n"
+           "        \"\"\"The router's answer.\"\"\"\n"
+           "        try:\n"
+           "            endpoint = app.create_url_adapter(request).match()[0]\n"
+           "        except HTTPException:\n"
+           "            return False\n"
+           "        return getattr(app.view_functions.get(endpoint), '__polaris_requires_login__', False)\n"
+           "\napp.session_interface = _Sessions()\n"
+           "\ndef _enrolled_duress_hash(token_id):\n    conn = connect()\n    try:\n        _apply_request_settings(conn)\n"
+           "        row = _run_query(conn, 'SELECT duress_code_hash FROM IdentityToken WHERE token_id = %s',\n"
+           "                         (token_id,), 'one')\n"
+           "    finally:\n        conn.close()\n    return row['duress_code_hash'] if row else None\n"
+           "\ndef _check_and_record_duress(token_id, code):\n"
+           "    check_password_hash(_enrolled_duress_hash(token_id) or BALLAST, code)\n")
+    FEED = """SELECT NULLIF(current_setting('polaris.operator_agency_id', true), '') AS scope,
+               ARRAY(SELECT it.token_value
+                     FROM   RevocationList rl
+                     JOIN   IdentityToken it ON it.token_id = rl.token_id
+                     WHERE  it.issuing_agency_id = %s) AS revoked"""
+    RP_API = ("import pqc_signing\n"
+              "@app.route('/api/v1/auth/authorize', methods=['POST'])\n"
+              "def api_v1_auth_authorize():\n    row = _possession_authenticated(token_value, presented)\n"
+              "    return jsonify(code=code)\n"
+              "\ndef _possession_authenticated(token_value, presented):\n"
+              "    return query('SELECT status FROM IdentityToken WHERE token_value = %s', (token_value,))\n"
+              "\ndef _revocation_feed_body(ag, now):\n"
+              '    """The feed."""\n    try:\n        read = query("""' + FEED + '""", (ag["agency_id"],), fetch="one", primary=True)\n'
+              "    except psycopg2.DataError:      # no number\n        raise _ListNotWhole from None\n"
+              "    if read['scope'] not in (None, str(ag['agency_id'])):\n        raise _ListNotWhole\n"
+              "    return pqc_signing.signature_over_message(read)\n"
+              "\n@app.route('/api/v1/revocation-feed/<int:agency_id>')\n"
+              "def api_v1_revocation_feed(agency_id):\n    return _revocation_feed_body(agency_id, now)\n"
+              "\n@app.route('/api/v1/sign/<int:agency_id>', methods=['POST'])\n"
+              "@security.login_required\n@security.require_role('admin')\n@security.csrf_protect\n"
+              "def api_v1_sign(agency_id):\n"
+              "    return _operator_authority_permits(agency_id) or _revocation_feed_body(agency_id, now)\n")
+    PQC = "def signature_over_message(message, agency_id=None):\n    return key(agency_id).sign(message)\n"
+    SECURITY = ("session['operator_agency_id'] = user.get('agency_id')\n"
+                "\ndef validate_session(get_conn):\n"
+                "    if not session.get('logged_in') or request.endpoint == 'static':\n        return None\n"
+                "\ndef login_required(view_func):\n    def wrapped(*args):\n        return view_func(*args)\n"
+                "    wrapped.__polaris_requires_login__ = True\n    return wrapped\n"
+                "\ndef require_role(*roles):\n    def decorator(view_func):\n"
+                "        view_func.__polaris_requires_login__ = True\n        return view_func\n    return decorator\n")
     DRILL = ('cur.execute("SET LOCAL ROLE polaris_app")\n'
              'an UNSCOPED session sees every credential (the default)\n'
              '...not even by naming the other authority explicitly\n'
@@ -19746,6 +20632,8 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
         'polaris_sql/01_schema.sql': SCHEMA,
         MIG: GOOD_POLICY,
         'polaris_web/app.py': APP,
+        'polaris_web/rp_api.py': RP_API,
+        'polaris_web/pqc_signing.py': PQC,
         'polaris_web/security.py': SECURITY,
         'scripts/polaris-authority-isolation-drill.py': DRILL,
         'docs/design/per-authority-isolation.md': DOC,
@@ -19825,6 +20713,156 @@ def test_per_authority_isolation_check_discriminates(tmp_path):
                                              "request.args.get('agency_id')")})
     assert checks.check_per_authority_isolation(tmp_path)[0].level == "FAIL", \
         "the authority must come from the authenticated session, never from the request"
+
+    # THE SETTINGS AND A ROLLBACK. Made inside a transaction, they go back with it.
+    ON, OFF = "    conn.autocommit = True\n", "    conn.autocommit = False\n"
+    assert APP.count(ON) == APP.count(OFF) == 1
+    SETS = APP.split(ON)[1].split(OFF)[0]
+    for text, why in (
+            (APP.replace(ON, "").replace(OFF, ""), "settings inside the request's transaction"),
+            (APP.replace(ON, ""), "a transaction that is never its own"),
+            (APP.replace(OFF, ""), "a connection whose later statements have no transaction"),
+            (APP.replace(ON + SETS + OFF, ON + OFF + SETS), "settings made after it"),
+            (APP.replace(ON, "    if scope:\n        conn.autocommit = True\n"), "one kind of scope alone")):
+        write({'polaris_web/app.py': text})
+        found = checks.check_per_authority_isolation(tmp_path)[0]
+        assert found.level == "FAIL" and "a transaction of their own" in found.message, (why, found.message)
+    write()
+
+    # THE ONE READ WITHOUT THE SCOPE: the hash of a holder's duress code. One caller, one column of
+    # one credential, on a connection it closes.
+    for files, why in (
+            ({'polaris_web/app.py': APP + "\ndef a_page(token_id):\n    return _enrolled_duress_hash(token_id)\n"},
+             "a second caller"),
+            ({'polaris_web/app.py': APP + "\nthe_same_read = _enrolled_duress_hash\n"}, "a second name for it"),
+            ({'polaris_web/routes.py': "from app import _enrolled_duress_hash\n"}, "another module that takes it"),
+            ({'polaris_web/routes.py': "import app\ndef page(n):\n    return app._enrolled_duress_hash(n)\n"},
+             "a caller in another module"),
+            ({'polaris_web/app.py': APP.replace("_enrolled_duress_hash(token_id) or BALLAST", "BALLAST")}, "no caller"),
+            ({'polaris_web/app.py': APP.replace("SELECT duress_code_hash", "SELECT *")}, "a wider read"),
+            ({'polaris_web/app.py': APP.replace("    try:\n        _apply_request_settings(conn)\n", "    try:\n")},
+             "a connection that keeps the scope it came with"),
+            ({'polaris_web/app.py': APP.replace("    conn = connect()\n    try:\n        _apply_request", "    conn = get_db()\n    try:\n        _apply_request")},
+             "the read under the operator's scope"),
+            ({'polaris_web/app.py': APP.replace("    finally:\n        conn.close()\n",
+                                                "    finally:\n        pass\n")}, "a connection left open")):
+        write(files)
+        found = checks.check_per_authority_isolation(tmp_path)[0]
+        assert found.level == "FAIL" and "_enrolled_duress_hash" in found.message, why
+        (tmp_path / 'polaris_web/routes.py').unlink(missing_ok=True)
+    write()
+    assert checks.check_per_authority_isolation(tmp_path)[0].level == "OK"
+
+    # BELOW /api/v1 A REQUEST HAS NO OPERATOR'S SESSION unless the router hands it to a view behind the login. One
+    # session interface that the app uses, the set from the route table and the guards, and no exception of
+    # their own in the scope and the gate. A route that is neither kind is refused.
+    def changed(old, new, text=APP):
+        assert text.count(old) == 1, old
+        return text.replace(old, new)
+    BELOW, USED = "request.path.startswith(_PUBLIC_API)", "\napp.session_interface = _Sessions()\n"
+    PUBLIC = "@app.route('/api/v1/auth/authorize', methods=['POST'])\n"
+    GUARDS = "@security.login_required\n@security.require_role('admin')\n@security.csrf_protect\n"
+    SCOPED = "    agency_id = session.get('operator_agency_id') if session.get('logged_in') else None\n"
+    for module, text, why in (
+            ('app.py', changed(USED, ""), "a session interface the app does not use"),
+            ('app.py', APP + USED, "an interface set twice"),
+            ('app.py', APP + "app.session_interface = SecureCookieSessionInterface()\n", "Flask's own put back"),
+            ('app.py', changed("            return self.make_null_session(app)\n", "            return self.session_class()\n"),
+             "a session the request can write to"),
+            ('app.py', changed(BELOW, "request.path == '/api/v1/auth/authorize'"), "one route alone"),
+            ('app.py', changed(BELOW, BELOW + " and 'registry' not in request.path"), "one route let out"),
+            ('app.py', changed(" and not self._asks_for_login(app, request)", ""), "the views behind the login without theirs"),
+            ('app.py', changed("            return False\n", "            return True\n"), "a session where the router finds no view"),
+            ('app.py', changed(".match()[0]", ".match(method='POST')[0]"), "a match that is not the request's"),
+            ('app.py', changed("_PUBLIC_API = '/api/v1/'", "_PUBLIC_API = '/api/v1/auth/'"), "a narrower path"),
+            ('app.py', changed("_PUBLIC_API = '/api/v1/'\n", "_PUBLIC_API = '/api/v1/'\n_PUBLIC_API += 'x'\n"), "a path that changes"),
+            ('app.py', changed("        return super().open_session(app, request)\n",
+                               "        return super().open_session(app, request)\n"
+                               "    def save_session(self, app, session, response):\n        pass\n"),
+             "an interface that changes something else"),
+            ('app.py', changed(SCOPED, "    if request.path.startswith('/api/v1/'):\n        return\n" + SCOPED),
+             "an exception in the scope beside it"),
+            ('app.py', changed("if session.get('logged_in') else", "if session.get('logged_in') and not request.args.get('all') else"),
+             "a scope the request can drop"),
+            ('app.py', changed("agency_id = session.get('operator_agency_id') if", "agency_id = scoped and session.get('operator_agency_id') if"),
+             "a scope something else can drop"),
+            ('app.py', changed(SCOPED, SCOPED + "    if agency_id is None:\n        return\n"), "a request that keeps the connection's scope"),
+            ('app.py', changed("_apply_request_settings(conn, '' if agency_id is None else str(int(agency_id)))",
+                               "_apply_request_settings(conn, '' if agency_id else str(int(agency_id)))"), "a scope never put on"),
+            ('security.py', changed("request.endpoint == 'static'", "request.endpoint in ('static', 'tokens_list')", SECURITY),
+             "a gate that lets another endpoint pass"),
+            ('security.py', SECURITY + "\ndef validate_session(get_conn):\n    return None\n", "a second gate"),
+            ('security.py', changed("    wrapped.__polaris_requires_login__ = True\n    return wrapped\n",
+                                    "    return wrapped\n", SECURITY), "a login guard that leaves no mark"),
+            ('rp_api.py', changed("    return jsonify", "    who = session.get('username')\n    return jsonify", RP_API),
+             "a public view that asks the session"),
+            ('rp_api.py', changed(PUBLIC, PUBLIC + "@security.require_role('admin')\n", RP_API), "a role without the login"),
+            ('rp_api.py', changed(PUBLIC, PUBLIC + "@sometimes_login\n", RP_API), "a guard nobody knows"),
+            ('rp_api.py', changed(GUARDS, "@security.csrf_protect\n", RP_API), "a view that lost its login"),
+            ('rp_api.py', changed(GUARDS, "", RP_API), "a view that lost its guards and still asks for its operator"),
+            ('rp_api.py', changed(PUBLIC, PUBLIC + "@app.route('/tokens')\n", RP_API), "a second route outside"),
+            ('rp_api.py', changed(PUBLIC, "@app.post('/api/v1/auth/authorize')\n", RP_API), "a route no other check reads"),
+            ('rp_api.py', changed(PUBLIC, "@app.route(PATH, methods=['POST'])\n", RP_API), "a path that is not written out"),
+            ('rp_api.py', "def something_else():\n    pass\n", "no route"),
+            ('routes.py', "import rp_api\napp.add_url_rule('/api/v1/x', 'x', rp_api.api_v1_auth_authorize)\n",
+             "a route registered another way"),
+            ('routes.py', "def mark(view):\n    view.__polaris_requires_login__ = True\n    return view\n", "the mark without the guard"),
+            ('routes.py', "from flask.globals import request_ctx\ndef page():\n    request_ctx._session = {}\n",
+             "another place that takes the session"),
+            ('routes.py', "from app import app\napp.session_interface = Other()\n", "another module that sets the interface")):
+        write({'polaris_web/' + module: text})
+        found = checks.check_per_authority_isolation(tmp_path)[0]
+        assert found.level == "FAIL" and "/api/v1/" in found.message, (why, found.message)
+        (tmp_path / 'polaris_web/routes.py').unlink(missing_ok=True)
+
+    # WHAT IS SIGNED IS READ WHOLE. A policy hides rows and says nothing, so on the way to a signature a statement reads
+    # one credential, or it is the feed's, which reads the scope with the list and refuses another authority's.
+    SIGNED = ("import pqc_signing\n@app.route('/api/%s')\ndef a_statement():\n    rows = query('%s')\n"
+              "    return pqc_signing.signature_over_message(rows)\n")
+    LIST = "SELECT token_value FROM IdentityToken WHERE issuing_agency_id = %s"
+    GUARD = "    if read['scope'] not in (None, str(ag['agency_id'])):\n        raise _ListNotWhole\n"
+    ROUTINE = ("CREATE FUNCTION live_tokens() RETURNS SETOF INTEGER LANGUAGE sql %s AS $$\n"
+               "    SELECT token_id FROM IdentityToken\n$$;\n")
+    VIEW = "CREATE VIEW v_live AS SELECT token_id FROM IdentityToken;\nCREATE VIEW v_two AS SELECT * FROM v_live;\n"
+    schema = 'polaris_sql/01_schema.sql'
+    for files, wrong, why in (
+            ({'polaris_web/rp_api.py': changed(FEED, LIST, RP_API)}, True, "a list that does not say its scope"),
+            ({'polaris_web/rp_api.py': changed(GUARD, "", RP_API)}, True, "no refusal"),
+            ({'polaris_web/rp_api.py': changed(GUARD, GUARD.replace("raise _ListNotWhole", "log('not whole')"), RP_API)}, True,
+             "a refusal that signs"),
+            ({'polaris_web/rp_api.py': changed(GUARD, GUARD.replace("read['scope']", "session.get('operator_agency_id')"), RP_API)}, True,
+             "the scope of the session in place of the connection's"),
+            ({'polaris_web/rp_api.py': changed("raise _ListNotWhole from None", "read = {'scope': None, 'revoked': []}", RP_API)}, True,
+             "a scope that cannot be read taken for none"),
+            ({'polaris_web/rp_api.py': changed(GUARD, "    read = query(sql)\n" + GUARD, RP_API)}, True, "a second read of the list"),
+            ({'polaris_web/rp_api.py': changed(GUARD, GUARD + "    read = query('%s')\n" % LIST, RP_API)}, True, "a read after the refusal"),
+            ({'polaris_web/rp_api.py': changed(GUARD, "    leaves = read\n" + GUARD, RP_API)}, True, "a step before the refusal"),
+            ({'polaris_web/rp_api.py': RP_API.replace("_revocation_feed_body", "_feed")}, True, "no feed"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', LIST)}, True, "another public list"),
+            ({'polaris_web/routes.py': SIGNED.replace("def a_st", "@security.login_required\ndef a_st") % ('live', LIST)}, True,
+             "a list an operator's page signs"),
+            ({'polaris_web/routes.py': "from rp_api import _rows\n" + SIGNED.replace("query('%s')", "_rows()%.0s") % ('v1/live', ''),
+              'polaris_web/rp_api.py': RP_API + "\ndef _rows():\n    return query('%s')\n" % LIST}, True, "a list another module reads"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', "SELECT count(*) FROM v_two"), schema: SCHEMA + VIEW}, True,
+             "a list through two views"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', "SELECT * FROM live_tokens()"), schema: SCHEMA + ROUTINE % ''}, True,
+             "a list through a routine with the caller's rights"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', "SELECT * FROM Thing"),
+              schema: SCHEMA + "CREATE POLICY thing_isolation ON Thing USING (true);\n"}, True, "a table that got a policy"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', "SELECT * FROM Thing")}, False, "a table without one"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/live', "SELECT * FROM live_tokens()"),
+              schema: SCHEMA + ROUTINE % 'SECURITY DEFINER'}, False, "a routine that reads as the owner"),
+            ({'polaris_web/routes.py': SIGNED % ('v1/one', "SELECT status FROM IdentityToken WHERE token_id = %s")}, False,
+             "one credential"),
+            ({'polaris_web/routes.py': SIGNED.replace("pqc_signing.signature_over_message(rows)", "jsonify(rows)") % ('v1/live', LIST)}, False,
+             "a list nobody signs")):
+        write(files)
+        found = checks.check_per_authority_isolation(tmp_path)[0]
+        assert (found.level == "FAIL") == wrong, (why, found.message)
+        assert not wrong or "signs, and" in found.message or "_revocation_feed_body must" in found.message, (why, found.message)
+        (tmp_path / 'polaris_web/routes.py').unlink(missing_ok=True)
+    write()
+    assert checks.check_per_authority_isolation(tmp_path)[0].level == "OK"
 
     # A DRILL RUN AS THE OWNER passes whatever the policies say: owner and superuser both
     # bypass row-level security.
@@ -20626,8 +21664,7 @@ def test_route_guards_check_discriminates(tmp_path):
 
 
 def test_csrf_exemptions_check_discriminates(tmp_path):
-    SEC = ("def csrf_protect(f):\n    wrapped.__polaris_csrf_protected__ = True\n    return wrapped\n\n\n"
-           "def reject_cross_site(f):\n    wrapped.__polaris_rejects_cross_site__ = True\n    return wrapped\n")
+    SEC = ("def csrf_protect(f):\n    wrapped.__polaris_csrf_protected__ = True\n    return wrapped\n")
     SUITE = ("class CrossSiteDefenceMatrixTests:\n"
              "    CSRF_EXEMPT = {\n"
              + "".join("        '/api/v1/e%d': 'machine API, no session',\n" % i for i in range(16))
@@ -20654,8 +21691,6 @@ def test_csrf_exemptions_check_discriminates(tmp_path):
     # the guards stop publishing what they enforce
     write({"polaris_web/security.py": SEC.replace("__polaris_csrf_protected__", "_csrf")})
     assert checks.check_csrf_exemptions_do_not_trust_the_session(tmp_path)[0].level == "FAIL", "must FAIL when the CSRF guard is not readable from the route table"
-    write({"polaris_web/security.py": SEC.replace("__polaris_rejects_cross_site__", "_xs")})
-    assert checks.check_csrf_exemptions_do_not_trust_the_session(tmp_path)[0].level == "FAIL", "must FAIL when the cross-site guard is not readable from the route table"
     # the declared exemptions go away
     write({"polaris_web/test_app.py": SUITE.replace("CSRF_EXEMPT", "SOME_LIST")})
     assert checks.check_csrf_exemptions_do_not_trust_the_session(tmp_path)[0].level == "FAIL", "must FAIL without the declared exemptions"
@@ -20996,6 +22031,21 @@ def test_immutability_guards_derived_check_discriminates(tmp_path):
         assert checks.check_immutability_guards_are_derived_from_the_schema(tmp_path)[0].level == "OK", \
             "must PASS when every guard is either swept or covered by a named test"
 
+        # A recorder that asks whose table it fires on refuses no edit; a guard that asks it still does.
+        asks = "BEGIN\n    " + checks._ASKS_WHOSE_TABLE.replace(" FROM (", " FROM\n       (") + "\n"
+        recorder = (guard("record_gadget").replace("BEGIN\n", asks)
+                    .replace("    RAISE EXCEPTION 'this table is append-only';\n", "    -- append-only elsewhere\n"))
+        assert "'delete'" in recorder.lower() and "append-only" in recorder and "RAISE EXCEPTION" in recorder
+        write(sql_body=sql + recorder + trigger("trg_gadget", "gadget", "record_gadget"))
+        assert checks.check_immutability_guards_are_derived_from_the_schema(tmp_path)[0].level == "OK", \
+            "must PASS on a recorder whose only refusal is of a table that is not its owner's"
+        write(sql_body=sql + guard("enforce_gadget").replace("BEGIN\n", asks)
+              + trigger("trg_gadget", "gadget", "enforce_gadget"))
+        out = checks.check_immutability_guards_are_derived_from_the_schema(tmp_path)
+        assert out[0].level == "FAIL" and "enforce_gadget" in out[0].message, \
+            "must FAIL on an unclassified guard that also asks whose table it fires on"
+        write()
+
         # The bespoke guard is not classified at all: the failure this check exists for.
         checks.BESPOKE_IMMUTABILITY_GUARDS.clear()
         out = checks.check_immutability_guards_are_derived_from_the_schema(tmp_path)
@@ -21059,7 +22109,7 @@ def test_relying_party_decisions_check_discriminates(tmp_path):
     """A policy column the writer or the weakening rule does not know about must fail."""
     COLUMNS = ("rp_id", "client_id", "client_secret_hash", "org_name", "scope", "enabled",
                "created_at", "last_used_at", "rate_limit_per_min", "require_zk",
-               "required_enrollment", "required_context_id")
+               "required_enrollment", "required_context_id", "require_holder_key")
     DECISIONS = [c for c in COLUMNS if c not in checks._RP_BOOKKEEPING]
 
     SCHEMA = ("CREATE TABLE RelyingParty (\n"
@@ -21098,7 +22148,10 @@ def test_relying_party_decisions_check_discriminates(tmp_path):
     TRIG = ("DROP TRIGGER IF EXISTS trg_relying_party_audited ON RelyingParty;\n"
             "CREATE TRIGGER trg_relying_party_audited\n"
             "    AFTER INSERT OR UPDATE ON RelyingParty\n"
-            "    FOR EACH ROW EXECUTE FUNCTION record_relying_party_change();\n")
+            "    FOR EACH ROW EXECUTE FUNCTION record_relying_party_change();\n"
+            "CREATE TRIGGER trg_relying_party_step_up_mirror\n"
+            "    BEFORE INSERT OR UPDATE OF require_zk, require_holder_key ON RelyingParty\n"
+            "    FOR EACH ROW EXECUTE FUNCTION mirror_relying_party_step_up();\n")
 
     TESTS = "class TestRelyingPartyDecisionsAreRecorded:\n    pass\n"
 
@@ -21126,6 +22179,11 @@ def test_relying_party_decisions_check_discriminates(tmp_path):
 
     write()
     assert level() == "OK", "must PASS on the good fixture"
+
+    # Nothing keeps require_zk equal to the column the writer records.
+    write(triggers=PRED + WRITER + TRIG.replace("CREATE TRIGGER trg_relying_party_step_up_mirror",
+                                                "-- CREATE TRIGGER trg_relying_party_step_up_mirror"))
+    assert level("recorded nowhere") == "FAIL", "must FAIL when nothing mirrors require_zk"
 
     # A new policy column the writer never looks at: it would change silently.
     extra = SCHEMA.replace("    client_secret_hash VARCHAR(40),\n",
@@ -22200,16 +23258,58 @@ def test_duress_indistinguishable_check_discriminates(tmp_path):
     BROKER = ("def test_duress_is_served_identically_and_recorded_silently(self):\n"
               "    self.assertEqual(jw['acr'], jd['acr'])\n"
               "    self.assertEqual(len(r_wrong.get_data()), len(r_duress.get_data()))\n")
-    VERIFY = ("def test_a_duress_verification_is_served_identically(self):\n"
-              "    mask = lambda r: sub(r.get_data(as_text=True))\n"
-              "    self.assertEqual(len(plain.get_data()), len(duress.get_data()))\n")
+    VERIFY = ("    def test_a_duress_verification_is_served_identically(self):\n"
+              "        data = {'disclosure_level': 'SELECTIVE', 'outcome': 'SUCCESS'}\n"
+              "        self.assertEqual((plain_signals, duress_signals), (0, 1))\n"
+              "        self.assertEqual((1, plain.get_data()),\n"
+              "                         (1, duress.get_data()),\n"
+              "                         'differs')\n"
+              "        self.assertEqual(lines(plain_page), lines(duress_page))\n"
+              "    def test_a_code_on_a_form_the_server_refuses_is_recorded(self):\n"
+              "        for refused_for in ('the trust', 'the use', 'the date'):\n"
+              "            self.assertEqual(wrote_for_right, (1, 0), 'one signal')\n"
+              "            self.assertEqual(right, wrong, 'the answer')\n"
+              "    def test_a_code_beside_a_credential_that_is_not_active_is_recorded(self):\n"
+              "        for state in ('past its date', 'DORMANT', 'LOST', 'REVOKED'):\n"
+              "            self.assertEqual((a, b, wrote_for_right), (0, 0, 1))\n"
+              "            self.assertEqual((right, wrong), (none, none))\n"
+              "    def test_a_code_beside_a_credential_that_is_not_proved_is_not_read(self):\n"
+              "        self.assertEqual(with_code, without)\n"
+              "        self.assertEqual((wrote, read.call_count), (0, 0))\n")
+    STEP_UP = ("class LoginStepUpTests:\n"
+               "    def test_a_code_beside_a_login_the_holder_did_not_prove_is_not_read(self):\n"
+               "        for what in ('the party asks, no proof', 'the party asks, another key',\n"
+               "                     'the request asks, no proof', 'nobody asks, another key'):\n"
+               "            self.assertEqual(with_code, without)\n"
+               "            self.assertEqual((wrote, read.call_count), (0, 0))\n"
+               "    def test_a_code_beside_a_proved_login_is_recorded_whatever_the_credentials_state(self):\n"
+               "        for state in ('past its date', 'DORMANT', 'LOST', 'REVOKED'):\n"
+               "            self.assertEqual((a, b, wrote_for_right), (0, 0, 1))\n"
+               "            self.assertEqual((right, wrong), (none, none))\n")
+    VERIFY += STEP_UP
     APP = "if os.environ.get('POLARIS_DURESS_SYNC') == '1':\n    fail()\n"
+    LOGIN = ("def api_v1_auth_authorize():\n"
+             "    row = _possession_authenticated(token_value, presented)\n"
+             "    if row is None:\n        return jsonify(error='not_verifiable'), 400\n"
+             "    if rp['require_holder_key'] or login_proof is not None:\n"
+             "        if not _login_proof_holds(login_proof, row['token_id'], login):\n"
+             "            return jsonify(error='insufficient_assurance'), 403\n"
+             "    if presented_code:\n"
+             "        _check_and_record_duress(row['token_id'], context_id, agency, presented_code)\n"
+             "    if _effective_status(row) != 'ACTIVE':\n        return jsonify(error='forbidden'), 403\n")
+    FORM = ("def verifications_new():\n"
+            "    if _denied:\n        return _denied\n"
+            "    _check_and_record_duress(token, context, verifier, code)\n"
+            "    if refused:\n"
+            "        return redirect(_back_to_the_form(token))\n")
 
-    def write(tests=None, app=None):
+    def write(tests=None, app=None, form=None, login=None):
         (tmp_path / "polaris_web").mkdir(parents=True, exist_ok=True)
         (tmp_path / "polaris_web" / "test_app.py").write_text(
             (BROKER + VERIFY) if tests is None else tests)
         (tmp_path / "polaris_web" / "app.py").write_text(APP if app is None else app)
+        (tmp_path / "polaris_web" / "verification_routes.py").write_text(FORM if form is None else form)
+        (tmp_path / "polaris_web" / "rp_api.py").write_text(LOGIN if login is None else login)
 
     def level(msg_contains=None):
         out = checks.check_duress_is_indistinguishable(tmp_path)
@@ -22235,10 +23335,83 @@ def test_duress_indistinguishable_check_discriminates(tmp_path):
     assert level("body length or the assurance level") == "FAIL", \
         "must FAIL when the broker test compares key names but not the body"
 
-    write(tests=BROKER + VERIFY.replace("    self.assertEqual(len(plain.get_data()), "
-                                        "len(duress.get_data()))\n", ""))
-    assert level("byte for byte") == "FAIL", \
-        "must FAIL when the verification test does not compare the page"
+    for gone in ("(1, plain.get_data()),", "(1, duress.get_data()),",
+                 "lines(plain_page), lines(duress_page)"):
+        write(tests=BROKER + VERIFY.replace(gone, "pass"))
+        assert level("byte for byte") == "FAIL", \
+            "must FAIL when the verification test does not compare the page: " + gone
+
+    # Two equal refusals, on which no code is read, are equal whatever the code was.
+    for gone in ("'SELECTIVE'", "'SUCCESS'", "(plain_signals, duress_signals), (0, 1)"):
+        write(tests=BROKER + VERIFY.replace(gone, "None"))
+        assert level("does not show that the code was read") == "FAIL", \
+            "must FAIL when nothing shows that the code was read: " + gone
+
+    write(tests=BROKER + VERIFY.replace("test_a_code_on_a_form_the_server_refuses_is_recorded",
+                                        "test_something_else"))
+    assert level("on a form the server refuses") == "FAIL", \
+        "must FAIL when no test types the code on a refused form"
+    for gone in ("'the trust'", "'the use'", "'the date'", "assertEqual(wrote_for_right, (1, 0)",
+                 "assertEqual(right, wrong"):
+        write(tests=BROKER + VERIFY.replace(gone, "None"))
+        assert level("does not take each refusal") == "FAIL", \
+            "must FAIL when a refusal or its comparison is gone: " + gone
+
+    # The step below a refusal, and no step at all.
+    step = "    _check_and_record_duress(token, context, verifier, code)\n"
+    for refusal in ("redirect(_back_to_the_form(token))", "redirect(url_for('verifications_new'))"):
+        write(form=FORM.replace(step, "    if refused:\n        return %s\n" % refusal + step))
+        assert level("refuses before it reads the duress code") == "FAIL", \
+            "must FAIL when a refusal stands above the step: " + refusal
+    denied = "    if _denied:\n        return _denied\n"
+    write(form=FORM.replace(denied, "").replace(step, step + denied))
+    assert level("the operator may not act for") == "FAIL", \
+        "must FAIL when the code is read before the authority is asked"
+    write(form=FORM.replace(step, "    #" + step.lstrip(" ")))
+    assert level("refuses before it reads the duress code") == "FAIL", \
+        "must FAIL when the step is only a comment"
+    write(form=FORM.replace("    _check_and_record_duress(token, context, verifier, code)\n", ""))
+    assert level("refuses before it reads the duress code") == "FAIL", \
+        "must FAIL when the form does not read the code"
+
+    # The sign-in: the state judged first, the code read before the credential or before the holder's
+    # proof, a proof that is not asked, another refusal between them, no step at all, and no test of
+    # either side.
+    step = ("    if presented_code:\n"
+            "        _check_and_record_duress(row['token_id'], context_id, agency, presented_code)\n")
+    judged = "    if _effective_status(row) != 'ACTIVE':\n        return jsonify(error='forbidden'), 403\n"
+    proof = "    row = _possession_authenticated(token_value, presented)\n"
+    held = ("    if rp['require_holder_key'] or login_proof is not None:\n"
+            "        if not _login_proof_holds(login_proof, row['token_id'], login):\n"
+            "            return jsonify(error='insufficient_assurance'), 403\n")
+    for wrong in (LOGIN.replace(judged, "").replace(step, judged + step),
+                  LOGIN.replace(step, "").replace(proof, step + proof),
+                  LOGIN.replace(step, "").replace(held, step + held),
+                  LOGIN.replace(held, ""),
+                  LOGIN.replace("if not _login_proof_holds(login_proof, row['token_id'], login):", "if not login_proof:"),
+                  LOGIN.replace(step, "    if not permitted:\n        return jsonify(error='forbidden'), 403\n" + step),
+                  LOGIN.replace(step, "    if not permitted:\n        return refused\n" + step),
+                  LOGIN.replace(step, "")):
+        assert wrong != LOGIN
+        write(login=wrong)
+        assert level("the sign-in reads the duress code before") == "FAIL", "must FAIL on: " + wrong
+    for name, said in (("test_a_code_beside_a_credential_that_is_not_active_is_recorded", "the code and a credential that is not ACTIVE"),
+                       ("test_a_code_beside_a_credential_that_is_not_proved_is_not_read", "that is not genuine"),
+                       ("test_a_code_beside_a_login_the_holder_did_not_prove_is_not_read", "without the holder's proof"),
+                       ("test_a_code_beside_a_proved_login_is_recorded_whatever_the_credentials_state",
+                        "the holder's proof and a credential that is not ACTIVE")):
+        write(tests=BROKER + VERIFY.replace(name, "test_something_else"))
+        assert level(said) == "FAIL", "must FAIL without " + name
+    sign_in = VERIFY[:-len(STEP_UP)]
+    for whole, whose in ((sign_in, "the sign-in's test"), (STEP_UP, "the step-up's test")):
+        for needle, said in (("'LOST', ", " does not take each state"), ("wrote_for_right), (0, 0, 1)", " does not take each state"),
+                             ("(right, wrong), (none, none)", " does not take each state"),
+                             ("with_code, without", " does not show"), ("read.call_count), (0, 0)", " does not show")):
+            assert whole.count(needle) == 1, needle
+            write(tests=BROKER + VERIFY.replace(whole, whole.replace(needle, "x")))
+            assert level(whose + said) == "FAIL", "must FAIL when %s does not compare %s" % (whose, needle)
+    write(tests=BROKER + VERIFY.replace("'nobody asks, another key'", "'x'"))
+    assert level("the step-up's test does not show") == "FAIL", "must FAIL when a proof that was only sent is not tried"
 
     # The recording moves back onto the request thread.
     write(app="nothing here\n")
@@ -22456,6 +23629,16 @@ def test_local_gate_covers_ci_check_discriminates(tmp_path):
                '                    "polaris_web": ["test_capacity"]}\n' + RUNNERS)
     assert level("polaris_sim.test_sim") == "FAIL", \
         "must read a sharded `mine && run` line and FAIL on the suite it names"
+
+    # A command over several lines is read whole, and one the shell would end early is refused.
+    LONG = COV + 'mine && run_standalone "$ROOT/scripts" unittest test_app \\\n    test_capacity %s\n    test_cli\n'
+    write(cov=LONG % '\\')
+    assert level() == "OK", "a command over three lines must PASS"
+    write(cov=LONG % 'test_unheard_of \\')
+    assert level("test_unheard_of") == "FAIL", "must read the second line of a command"
+    for end in ('\\ test_app', '\\ ', '\\\t'):
+        write(cov=LONG % end)
+        assert level("polaris-coverage.sh:5 has a blank after a backslash") == "FAIL", end
 
     # The 2026-09-17 shape, and the one the old check could not see: the suite runs in the
     # WORKFLOW and appears nowhere in coverage.sh. Reading coverage.sh alone reports OK.
@@ -25906,293 +27089,54 @@ def test_checks_are_detection_tested_check_discriminates(tmp_path):
         "must FAIL rather than report coverage when CHECKS cannot be parsed"
 
 
-# ---------------------------------------------------------------------------
-# The launcher-watch surface. Six guards whose tests were deleted as collateral
-# in v9.55 and whose failure class came back 104 days later.
-# ---------------------------------------------------------------------------
-_GOOD_LAUNCHER = """#!/usr/bin/env bash
-#  WATCH MODE (default for `up` and `rebuild`)
-#      The launcher tears the stack down automatically when:
-#        - You close the Polaris browser tab/window
-#        - The heartbeat goes stale for >180 seconds (browser crash / network)
-
-rotate_session_secret_if_unset() {
-    if [ -n "${POLARIS_SECRET_KEY:-}" ]; then
-        return 0
-    fi
-    local secret_file="$state_dir/secret_key"
-    if [ -f "$secret_file" ] && [ -s "$secret_file" ]; then
-        POLARIS_SECRET_KEY="$(cat "$secret_file")"
-        export POLARIS_SECRET_KEY
-        return 0
-    fi
-    ( umask 077; printf '%s' "$POLARIS_SECRET_KEY" > "$secret_file" )
-    chmod 600 "$secret_file" 2>/dev/null || true
-}
-
-launch_docker() {
-    if docker_app_healthy; then
-        ok "Polaris stack already running and up-to-date"
-        rotate_session_secret_if_unset
-        docker compose up -d --force-recreate --no-deps app
-        return 0
-    fi
-    rotate_session_secret_if_unset
-    docker_compose_up_with_heal
-}
-
-launch_native() {
-    if native_running; then
-        log "Native Polaris already running (pid $prev_pid), restarting to apply session secret"
-        kill "$prev_pid" 2>/dev/null || true
-        rm -f "$PID_FILE"
-    fi
-    clear_stale_pid
-    rotate_session_secret_if_unset
-}
-
-watch_browser_presence() {
-    local stale_threshold="${POLARIS_WATCH_STALE:-180}"
-    while true; do
-        if [[ -f "$QUIT_FILE" ]]; then
-            rm -f "$QUIT_FILE"
-            hb_now=$(file_mtime "$HEARTBEAT_FILE")
-            if (( hb_now > 0 && now - hb_now < 15 )); then
-                continue
-            fi
-            _teardown_once
-            exit 0
-        fi
-        if (( hb_age > stale_threshold )); then
-            _teardown_once
-            exit 0
-        fi
-    done
-}
-"""
-
-_GOOD_HEARTBEAT = """/* heartbeat.js
- * v8.51: visibility + focus + pageshow listeners added.
- * v8.55: REMOVED the `pagehide` / `beforeunload` listeners and the
- * `farewell()` function that called sendBeacon('/api/quit'). Both events
- * fire on every navigation, so beforeunload made a click look like a close.
- */
-function beat() { fetch('/api/heartbeat', {method: 'POST'}); }
-function beatOnReturn() { if (document.visibilityState === 'visible') { beat(); } }
-document.addEventListener('visibilitychange', beatOnReturn);
-window.addEventListener('focus', beat);
-window.addEventListener('pageshow', beat);
-// v8.55: pagehide / beforeunload listeners deliberately ABSENT.
-setInterval(beat, 10000);
-"""
-
-_GOOD_COMPOSE = """services:
-  app:
-    environment:
-      POLARIS_SECRET_KEY:  ${POLARIS_SECRET_KEY:-dev-secret-rotate-in-production}
-"""
-
-
-def _launcher_tree(tmp_path, launcher=None, heartbeat=None, compose=None):
-    (tmp_path / "polaris_web" / "static").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "polaris_mac_launch.sh").write_text(
-        _GOOD_LAUNCHER if launcher is None else launcher)
-    (tmp_path / "polaris_web" / "static" / "heartbeat.js").write_text(
-        _GOOD_HEARTBEAT if heartbeat is None else heartbeat)
-    (tmp_path / "polaris_web" / "docker-compose.yml").write_text(
-        _GOOD_COMPOSE if compose is None else compose)
-    return tmp_path
-
-
-def test_launcher_stale_threshold_check_detects_its_absence(tmp_path):
-    fn = checks.check_launcher_stale_threshold_survives_tab_throttling
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    # Below the floor: 45s is the pre-v8.51 value a throttled tab trips.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER
-                   .replace("POLARIS_WATCH_STALE:-180", "POLARIS_WATCH_STALE:-45")
-                   .replace("stale for >180 seconds", "stale for >45 seconds"))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "two missed beats" in out[0].message, \
-        "must FAIL when the threshold drops under the throttling floor"
-
-    # The drift this was written for: the header keeps the old number.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(
-        "stale for >180 seconds", "stale for >45 seconds"))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "tells the reader" in out[0].message, \
-        "must FAIL when the documented threshold disagrees with the default"
-
-    # A header that stops stating the number stops being comparable.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(
-        "stale for >180 seconds", "stale eventually"))
-    assert fn(tmp_path)[0].level == "FAIL", \
-        "must FAIL when the header no longer states a threshold"
-
-    # Vacuity: an empty launcher is not a passing door.
-    _launcher_tree(tmp_path, launcher="")
-    assert fn(tmp_path)[0].level == "FAIL", "an empty launcher must not read as OK"
-
-
-def test_heartbeat_foreground_check_detects_its_absence(tmp_path):
-    fn = checks.check_heartbeat_beats_on_foreground_return
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    for ev in ("visibilitychange", "focus", "pageshow"):
-        _launcher_tree(tmp_path, heartbeat=_GOOD_HEARTBEAT.replace(
-            "addEventListener('%s'" % ev, "addEventListener('unused_%s'" % ev))
-        out = fn(tmp_path)
-        assert out[0].level == "FAIL" and ev in out[0].message, \
-            "must FAIL and name the missing %s listener" % ev
-
-    # The defect the restored test had: listeners commented out still "appear".
-    commented = _GOOD_HEARTBEAT.replace(
-        "document.addEventListener('visibilitychange', beatOnReturn);",
-        "// document.addEventListener('visibilitychange', beatOnReturn);")
-    _launcher_tree(tmp_path, heartbeat=commented)
-    assert fn(tmp_path)[0].level == "FAIL", \
-        "a commented-out listener must not satisfy the check; the old test read it as present"
-
-    # Listening without reading visibilityState beats on the way out too.
-    _launcher_tree(tmp_path, heartbeat=_GOOD_HEARTBEAT.replace(
-        "if (document.visibilityState === 'visible') { beat(); }", "beat();"))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "visibilityState" in out[0].message, \
-        "must FAIL when visibilitychange is wired without reading visibilityState"
-
-    _launcher_tree(tmp_path, heartbeat="")
-    assert fn(tmp_path)[0].level == "FAIL", "an empty heartbeat.js must not read as OK"
-
-
-def test_heartbeat_quit_on_navigation_check_detects_its_absence(tmp_path):
-    fn = checks.check_heartbeat_does_not_quit_on_navigation
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    for ev in ("pagehide", "beforeunload"):
-        _launcher_tree(tmp_path, heartbeat=_GOOD_HEARTBEAT
-                       + "window.addEventListener('%s', farewell);\n" % ev)
-        out = fn(tmp_path)
-        assert out[0].level == "FAIL" and ev in out[0].message, \
-            "must FAIL when %s is wired again" % ev
-
-    # The file NAMES both events in its rationale block; that must not trip it.
-    assert "pagehide" in _GOOD_HEARTBEAT and "beforeunload" in _GOOD_HEARTBEAT, \
-        "the good fixture must exercise the comment-stripping, or this proves nothing"
-
-    # Anti-vacuity: absence is the guarantee, so a file wiring nothing must FAIL.
-    _launcher_tree(tmp_path, heartbeat="function beat() {}\n")
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "no listeners at all" in out[0].message, \
-        "a heartbeat that registers nothing must not pass a check about what it registers"
-
-
 def test_launcher_secret_on_running_check_detects_its_absence(tmp_path):
-    fn = checks.check_launcher_applies_session_secret_when_already_running
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    perturbations = (
-        # The v8.58 bug: the short-circuit branch stops establishing the secret. The
-        # fresh-start path below it still calls the helper, which is exactly why a
-        # function-scoped check stayed green here and the branch has to be the scope.
-        ('        ok "Polaris stack already running and up-to-date"\n'
-         "        rotate_session_secret_if_unset\n",
-         '        ok "Polaris stack already running and up-to-date"\n',
-         "returns without calling"),
-        ("--force-recreate --no-deps app", "app", "force-recreate"),
-        ("--force-recreate --no-deps app", "--force-recreate app", "--no-deps"),
-        # The native half of v8.58 was an early return, and is fixed by falling through.
-        ('        kill "$prev_pid" 2>/dev/null || true\n',
-         "        return 0\n", "returns early"),
-        ('        kill "$prev_pid" 2>/dev/null || true\n', "", "does not kill"),
-    )
-    for old, new, needle in perturbations:
-        _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(old, new, 1))
-        out = fn(tmp_path)
-        assert out[0].level == "FAIL" and needle in out[0].message, \
-            "must FAIL and say %r when %r becomes %r" % (needle, old[:40], new[:40])
-
-    # Scoped to the BRANCH: the strings existing elsewhere is not the property.
-    elsewhere = _GOOD_LAUNCHER.replace(
-        "        docker compose up -d --force-recreate --no-deps app\n", "")
-    elsewhere += "\n# docs: we used to run docker compose up --force-recreate --no-deps app\n"
-    _launcher_tree(tmp_path, launcher=elsewhere)
-    assert fn(tmp_path)[0].level == "FAIL", \
-        "the old test passed on the string existing anywhere in the file; this must not"
-
-    _launcher_tree(tmp_path, launcher="")
-    assert fn(tmp_path)[0].level == "FAIL", "an empty launcher must not read as OK"
-
-
-def test_launcher_beacon_defers_to_heartbeat_check_detects_its_absence(tmp_path):
-    fn = checks.check_launcher_quit_beacon_defers_to_fresh_heartbeat
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    # The 2026-09-15 bug exactly: honour the beacon without reading the heartbeat.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(
-        '            hb_now=$(file_mtime "$HEARTBEAT_FILE")\n'
-        "            if (( hb_now > 0 && now - hb_now < 15 )); then\n"
-        "                continue\n"
-        "            fi\n", ""))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "HEARTBEAT_FILE" in out[0].message, \
-        "must FAIL when the beacon branch tears down without reading the heartbeat"
-
-    # Reading the heartbeat and then ignoring it is the shape of a guard that is not one.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(
-        "                continue\n", "                log 'still beating'\n"))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "never continues" in out[0].message, \
-        "must FAIL when a fresh beat is measured and then not acted on"
-
-    # No beacon branch at all means the shape has moved; that is a failure, not a pass.
-    _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace('-f "$QUIT_FILE"', '-f "$OTHER"'))
-    assert fn(tmp_path)[0].level == "FAIL", "a missing beacon branch must not read as OK"
-
-    _launcher_tree(tmp_path, launcher="")
-    assert fn(tmp_path)[0].level == "FAIL", "an empty launcher must not read as OK"
+    assert checks.check_launcher_applies_session_secret_when_already_running(_launcher_tree(tmp_path))[0].level == "OK", \
+        "must PASS on the tree's files"
+    call, bring = "    session_secret\n", "bring_up() { compose up -d --build ||"
+    _launcher_check_detects(tmp_path, checks.check_launcher_applies_session_secret_when_already_running, [
+        ("polaris.sh", call, "", "without calling session_secret first"),
+        ("polaris.sh", call, "    # session_secret\n", "without calling session_secret first"),
+        ("polaris.sh", call, "    page_answers && return 0\n    session_secret\n", "can leave before the stack"),
+        ("polaris.sh", call, "    session_secret; page_answers && exit 0\n    session_secret\n",
+         "can leave before the stack"),
+        ("polaris.sh", "    step Polaris bring_up || fail", "    : || fail", "never runs bring_up"),
+        ("polaris.sh", bring, "bring_up() { compose up -d --build --no-recreate ||", "with another key is recreated"),
+        ("polaris.sh", bring, "bring_up() { compose up -d --build --no-deps db ||", "with another key is recreated"),
+        ("polaris.sh", bring, "bring_up() { compose up -d --build --force-recreate ||", "the database with them"),
+        ("polaris.sh", bring, "bring_up() { compose down; compose up -d --build ||", "the database with them"),
+        ("polaris.sh", "    export POLARIS_SECRET_KEY\n", "", "does not end by exporting"),
+        ("polaris.sh", "    export POLARIS_SECRET_KEY\n", "    # export POLARIS_SECRET_KEY\n", "does not end by exporting"),
+    ])
+    # The order is the property: the key established after the stack is up reaches nothing.
+    tree = _launcher_tree(tmp_path, "polaris.sh", call, "")
+    sh = tree / "polaris.sh"
+    sh.write_text(sh.read_text().replace("    step Page page_answers", "    session_secret\n    step Page page_answers"))
+    out = checks.check_launcher_applies_session_secret_when_already_running(tmp_path)
+    assert out[0].level == "FAIL" and "first" in out[0].message, "must FAIL when the key comes after the stack"
 
 
 def test_launcher_secret_persistence_check_detects_its_absence(tmp_path):
-    fn = checks.check_launcher_persists_session_secret_securely
-    _launcher_tree(tmp_path)
-    assert fn(tmp_path)[0].level == "OK", "must PASS on the good fixture"
-
-    perturbations = (
-        ('    if [ -f "$secret_file" ] && [ -s "$secret_file" ]; then',
-         "    if false; then", "never tests for an existing secret file"),
-        ('        POLARIS_SECRET_KEY="$(cat "$secret_file")"',
-         "        POLARIS_SECRET_KEY=generated", "does not read the persisted secret back"),
-        ("""    ( umask 077; printf '%s' "$POLARIS_SECRET_KEY" > "$secret_file" )""",
-         "    :", "never writes the generated secret"),
-    )
-    for old, new, needle in perturbations:
-        _launcher_tree(tmp_path, launcher=_GOOD_LAUNCHER.replace(old, new, 1))
-        out = fn(tmp_path)
-        assert out[0].level == "FAIL" and needle in out[0].message, \
-            "must FAIL with %r when %r becomes %r" % (needle, old[:40], new[:30])
-
-    # The mode is part of the guarantee: /tmp is multi-user.
-    loose = _GOOD_LAUNCHER.replace("( umask 077; printf", "( printf").replace(
-        '    chmod 600 "$secret_file" 2>/dev/null || true\n', "")
-    _launcher_tree(tmp_path, launcher=loose)
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "multi-user" in out[0].message, \
-        "must FAIL when the secret file is created world-readable"
-
-    # A hardcoded compose literal makes every install share one signing key.
-    _launcher_tree(tmp_path, compose=_GOOD_COMPOSE.replace(
-        "${POLARIS_SECRET_KEY:-dev-secret-rotate-in-production}", "dev-secret"))
-    out = fn(tmp_path)
-    assert out[0].level == "FAIL" and "environment" in out[0].message, \
-        "must FAIL when compose hardcodes the key instead of reading the environment"
-
-    _launcher_tree(tmp_path, launcher="")
-    assert fn(tmp_path)[0].level == "FAIL", "an empty launcher must not read as OK"
+    write = "( umask 077; set -C; od -An -tx1 -N32"
+    _launcher_check_detects(tmp_path, checks.check_launcher_persists_session_secret_securely, [
+        ("polaris.sh", 'if [ ! -s "$secret_file" ]; then', "if true; then", "never tests for an existing secret file"),
+        ("polaris.sh", 'POLARIS_SECRET_KEY="$(cat "$secret_file")"', "POLARIS_SECRET_KEY=generated",
+         "does not read the persisted secret back"),
+        ("polaris.sh", """| tr -d ' \\n' > "$secret_file" )""", "| tr -d ' \\n' )", "never writes the generated secret"),
+        ("polaris.sh", write, "( set -C; od -An -tx1 -N32", "under umask 077 and set -C"),
+        ("polaris.sh", write, "( umask 077; od -An -tx1 -N32", "under umask 077 and set -C"),
+        ("polaris.sh", write, "# " + write, "never writes the generated secret"),
+        ("polaris.sh", ' && [ -s "$secret_file" ]', "", "comes out empty is not refused"),
+        ("polaris.sh", '        chmod 600 "$secret_file"\n', "", "mode 600"),
+        ("polaris.sh", 'if [ -L "$secret_file" ] || {', "if {", "is not refused"),
+        ("polaris.sh", '[ ! -O "$secret_file" ]', "false", "is not refused"),
+        ("polaris.sh", 'fail "$secret_file is not a file this account made."',
+         'say "$secret_file is not a file this account made."', "is not refused"),
+        (".gitignore", "\npolaris-state/\n", "\n", ".gitignore does not leave out"),
+        (".dockerignore", "\npolaris-state/\n", "\n", ".dockerignore does not leave out"),
+        # A literal in the compose file makes every install share one signing key.
+        ("polaris_web/docker-compose.yml", "${POLARIS_SECRET_KEY:-dev-secret-rotate-in-production}", "dev-secret",
+         "environment"),
+    ])
 
 
 def test_documented_test_citations_check_detects_its_absence(tmp_path):
@@ -26235,36 +27179,6 @@ def test_documented_test_citations_check_detects_its_absence(tmp_path):
     out = fn(tmp_path)
     assert out[0].level == "FAIL" and "no test function is defined" in out[0].message, \
         "an empty tree must FAIL rather than pass by finding no evidence"
-
-
-def test_launcher_checks_do_not_read_commented_out_code(tmp_path):
-    """Commenting the line out has to remove the property, not just hide it.
-
-    check_launcher_persists_session_secret_securely read the launcher through _read_raw and
-    survived exactly this in polaris-check-mutation-drill.py: every line carrying its search
-    strings commented out, and the check still green. That is the failure _read exists to
-    prevent, and the reason `# temporarily disabled: <the thing>` is the shape to test for.
-    The header sentence in the first case stays readable on purpose, since that check compares
-    prose against code and blanking the prose would remove the half it compares against.
-    """
-    cases = (
-        (checks.check_launcher_stale_threshold_survives_tab_throttling,
-         '    local stale_threshold="${POLARIS_WATCH_STALE:-180}"'),
-        (checks.check_launcher_applies_session_secret_when_already_running,
-         "        docker compose up -d --force-recreate --no-deps app"),
-        (checks.check_launcher_quit_beacon_defers_to_fresh_heartbeat,
-         '            hb_now=$(file_mtime "$HEARTBEAT_FILE")'),
-        (checks.check_launcher_persists_session_secret_securely,
-         """    ( umask 077; printf '%s' "$POLARIS_SECRET_KEY" > "$secret_file" )"""),
-    )
-    for fn, line in cases:
-        _launcher_tree(tmp_path)
-        assert fn(tmp_path)[0].level == "OK", "%s must PASS on the good fixture" % fn.__name__
-        assert _GOOD_LAUNCHER.count(line) == 1, "fixture line %r must be unique" % line[:40]
-        _launcher_tree(tmp_path,
-                       launcher=_GOOD_LAUNCHER.replace(line, "    # " + line.lstrip(), 1))
-        assert fn(tmp_path)[0].level == "FAIL", \
-            "%s passed with %r commented out" % (fn.__name__, line.strip()[:50])
 
 
 def test_package_readme_version_check_detects_its_absence(tmp_path):
@@ -26974,8 +27888,487 @@ def test_definer_routines_pin_search_path_check_discriminates(tmp_path):
     f.write_text(good.replace("SET search_path = public, pg_temp\n", ""))
     r = checks.check_definer_routines_pin_search_path(tmp_path)[0]
     assert r.level == "FAIL" and "05_procedures.sql:f" in r.message, "an unpinned definer must FAIL"
+
+    # 2026-12-23: the routines a trigger function or a definer calls name the path too.
+    def helper(name, path="SET search_path = public, pg_temp\n", lang="plpgsql", body="RETURN a;", tail=""):
+        return ("CREATE OR REPLACE FUNCTION %s(a INTEGER) RETURNS INTEGER\n%s%sAS $$ BEGIN %s END; $$%s;\n"
+                % (name, "" if tail else "LANGUAGE " + lang + "\n", path, body, tail))
+    calls = good.replace("RETURN a;", "RETURN helps(a);")
+    fires = ("CREATE OR REPLACE FUNCTION t() RETURNS TRIGGER LANGUAGE plpgsql SET search_path = public, pg_temp\n"
+             "AS $$ BEGIN PERFORM helps(1); RETURN NEW; END; $$;\n")
+    triggers = tmp_path / "polaris_sql" / "06_triggers.sql"
+
+    def judged(text, elsewhere=""):
+        f.write_text(text)
+        triggers.write_text(elsewhere)
+        return checks.check_definer_routines_pin_search_path(tmp_path)[0]
+    for label, text, elsewhere in (
+            ("a named path", calls, helper("helps")),
+            ("the options after the body", calls, helper("helps", "", tail=" LANGUAGE plpgsql SET search_path = public, pg_temp")),
+            ("an sql helper", calls, helper("helps", lang="sql")),
+            ("one that reads the catalog alone", calls, helper("helps", "SET search_path = pg_catalog, pg_temp\n", lang="sql")),
+            ("a helper nobody calls", good, helper("helps", "")),
+            ("a call in a comment", good.replace("BEGIN", "BEGIN\n-- helps(1)\n"), helper("helps", ""))):
+        r = judged(text, elsewhere)
+        assert r.level == "OK", label + " must PASS: " + r.message
+    for label, text, elsewhere in (
+            ("a definer calls it", calls, helper("helps", "")),
+            ("a trigger function calls it", good + fires, helper("helps", "")),
+            ("an sql helper", calls, helper("helps", "", lang="sql")),
+            ("temporary tables first", calls, helper("helps", "SET search_path = pg_temp, public\n")),
+            ("the catalog, then temporary tables", calls, helper("helps", "SET search_path = pg_catalog, pg_temp, public\n")),
+            ("no path after the body", calls, helper("helps", "", tail=" LANGUAGE plpgsql")),
+            ("through an sql routine", calls, helper("helps", lang="sql", body="SELECT deeper(a);") + helper("deeper", ""))):
+        r = judged(text, elsewhere)
+        lacks = "deeper" if "deeper" in elsewhere else "helps"
+        assert r.level == "FAIL" and "does not name its path: " + lacks + "." in r.message, label + ": " + r.message
+    triggers.unlink()
     f.write_text("CREATE OR REPLACE FUNCTION g() RETURNS INTEGER LANGUAGE sql AS $$ SELECT 1 $$;\n")
     assert checks.check_definer_routines_pin_search_path(tmp_path)[0].level == "FAIL", "none found is vacuous"
+
+
+def test_trigger_functions_name_their_path_check_discriminates(tmp_path):
+    sql = tmp_path / "polaris_sql"
+    mig = sql / "migrations"
+    mig.mkdir(parents=True)
+    f = sql / "06_triggers.sql"
+    line = "SET search_path = public, pg_temp\n"
+
+    def fn(name, option=line, tail="", tag=""):
+        return ("CREATE OR REPLACE FUNCTION %s()\nRETURNS TRIGGER\nLANGUAGE plpgsql\n%sAS $%s$\nBEGIN\n"
+                "  RETURN NEW;\nEND;\n$%s$%s;\n" % (name, option, tag, tag, tail))
+
+    def level():
+        return checks.check_trigger_functions_name_their_path(tmp_path)[0]
+    plain = "CREATE OR REPLACE FUNCTION g() RETURNS INTEGER LANGUAGE sql AS $$ SELECT 1 $$;\n"
+    good = fn("a") + fn("b", "SET timezone = 'UTC'\n" + line) + plain
+    f.write_text(good)
+    assert level().level == "OK", "every CREATE with the line must PASS, and a plain function is not judged"
+    f.write_text(good + fn("c", "", tail=" LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp'", tag="body"))
+    assert level().level == "OK", "the line after the body, and a tagged body, must PASS"
+    for label, option in (("no line", ""), ("the line in a comment", "-- " + line), ("another setting", "SET timezone = 'UTC'\n"),
+                          ("temporary tables first", "SET search_path = pg_temp, public\n"),
+                          ("the schema alone", "SET search_path = public\n"),
+                          ("a longer path", "SET search_path = public, pg_temp, other\n"),
+                          ("one quoted name", "SET search_path = 'public, pg_temp'\n"),
+                          ("a second setting after it", line + "SET search_path = public\n")):
+        f.write_text(good + fn("c", option))
+        r = level()
+        assert r.level == "FAIL" and "06_triggers.sql:c" in r.message, label + " must FAIL and name the function"
+    f.write_text(good + fn("c", "SECURITY DEFINER\n"))
+    assert level().level == "FAIL", "a definer without the line must FAIL"
+    f.write_text(good)
+    (sql / "00_migrations_table.sql").write_text(fn("d", ""))
+    assert "00_migrations_table.sql:d" in level().message, "every schema file counts"
+    (sql / "00_migrations_table.sql").unlink()
+
+    # The migrations: judged by the state they leave, in the order they run.
+    old, new = mig / "2026-01-01-001-old.up.sql", mig / "2026-12-23-001-new.up.sql"
+    old.write_text(fn("a", ""))
+    r = level()
+    assert r.level == "FAIL" and "2026-01-01-001-old.up.sql:a" in r.message, "a migration that leaves one without must FAIL"
+    new.write_text("ALTER FUNCTION a() SET search_path = public, pg_temp;\n")
+    assert level().level == "OK", "a later migration that settles it must PASS"
+    new.write_text("DO $$ BEGIN\n  IF to_regprocedure('a()') IS NOT NULL THEN\n"
+                   "    ALTER FUNCTION a() SET search_path = public, pg_temp;\n  END IF;\nEND$$;\n")
+    assert level().level == "OK", "the same inside a DO block must PASS"
+    new.write_text("-- ALTER FUNCTION a() SET search_path = public, pg_temp;\n")
+    assert level().level == "FAIL", "a commented-out ALTER must FAIL"
+    new.write_text("ALTER FUNCTION a() SET search_path = pg_temp, public;\n")
+    assert level().level == "FAIL", "an ALTER to another path must FAIL"
+    new.write_text("ALTER FUNCTION a() SET search_path = public, pg_temp;\n" + fn("a", ""))
+    assert level().level == "FAIL", "a CREATE OR REPLACE after the ALTER drops the setting and must FAIL"
+    new.write_text(fn("a"))
+    assert level().level == "OK", "a later CREATE with the line must PASS"
+    new.write_text(fn("a") + "ALTER FUNCTION public.a() RESET ALL;\n")
+    assert level().level == "FAIL", "a RESET after it must FAIL"
+    new.write_text("DROP FUNCTION IF EXISTS a();\n")
+    assert level().level == "OK", "a function a later migration drops is not judged"
+    old.unlink()
+    new.write_text(fn("e", ""))
+    assert "2026-12-23-001-new.up.sql:e" in level().message, "a new trigger function without the line must FAIL"
+    (mig / "2026-12-23-001-new.down.sql").write_text(fn("a", ""))
+    new.write_text(fn("e"))
+    assert level().level == "OK", "a revert file is not a state the migrations leave"
+    new.unlink()
+
+    f.write_text(good + "CREATE FUNCTION h() RETURNS TRIGGER LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;';\n")
+    assert level().level == "FAIL" and "cannot read" in level().message, "a form it cannot read must FAIL"
+    # The statement the look at the schema names for a superuser is text of a HINT; the same text elsewhere is judged.
+    named = "$settle$ CREATE OR REPLACE FUNCTION %s RETURNS trigger AS %L $settle$"
+    f.write_text(good + "-- LOOK: begin\nDO $$ BEGIN v := " + named + "; END$$;\n-- LOOK: end\n")
+    assert level().level == "OK", level().message
+    f.write_text(good + "-- LOOK: begin\n-- LOOK: end\nDO $$ BEGIN EXECUTE " + named + "; END$$;\n")
+    assert level().level == "FAIL" and "cannot read" in level().message, "outside the look it must FAIL"
+    f.write_text(plain)
+    assert level().level == "FAIL", "no trigger function is vacuous"
+
+
+def test_definer_triggers_ask_for_the_table_check_discriminates(tmp_path):
+    sql = tmp_path / "polaris_sql"
+    mig = sql / "migrations"
+    mig.mkdir(parents=True)
+
+    def level():
+        return checks.check_definer_triggers_ask_for_the_table(tmp_path)[0]
+    asks = ("    IF current_user IS DISTINCT FROM\n"
+            "       (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN\n"
+            "        RAISE EXCEPTION 'this rule fires only on the schema''s own tables'\n"
+            "            USING ERRCODE = 'insufficient_privilege';\n    END IF;\n")
+    declares = ("DECLARE\n    v_kind TEXT := TG_ARGV[0];  -- 'issue' | 'revoke'\n    v_status VARCHAR(20);\n"
+                "    v_actor VARCHAR(100) := NULLIF(current_setting('polaris.actor', true), '');\n")
+    write = "    INSERT INTO Record (a) VALUES (CASE WHEN NEW.a > 1 THEN 1 ELSE 2 END);\n"
+    nested = "    BEGIN\n        " + write.strip() + "\n    EXCEPTION WHEN unique_violation THEN\n        NULL;\n    END;\n"
+
+    def fn(name="a", first=asks, runs="SECURITY DEFINER\n", declare=declares, then=write + nested, catch=""):
+        return ("CREATE OR REPLACE FUNCTION %s()\nRETURNS TRIGGER\nLANGUAGE plpgsql\n%sSET search_path = public, pg_temp\n"
+                "AS $$\n%sBEGIN\n    -- whose table\n%s%s    RETURN NEW;\n%sEND;\n$$;\n" % (name, runs, declare, first, then, catch))
+    canon = sql / "06_triggers.sql"
+    canon.write_text(fn() + fn("b", declare="") + fn("c", first="", runs=""))
+    r = level()
+    assert r.level == "OK" and "each of the 2 " in r.message, r.message
+
+    for label, text in (
+            ("no question", fn(first="")),
+            ("a comment", fn(first="".join("    -- " + ln + "\n" for ln in asks.splitlines()))),
+            ("asked by the table's name", fn(first=asks.replace("c.oid = TG_RELID", "c.relname = TG_TABLE_NAME"))),
+            ("asked by a routine's name", fn(first=asks.replace("SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID",
+                                                                "SELECT pg_get_userbyid(p.proowner) FROM pg_proc p WHERE p.proname = 'a'"))),
+            ("asked of a helper", fn(first="    PERFORM only_on_our_tables(TG_RELID);\n")),
+            ("another catalog", fn(first=asks.replace("pg_catalog.pg_class", "pg_class"))),
+            ("the session's role", fn(first=asks.replace("current_user", "session_user"))),
+            ("the comparison turned", fn(first=asks.replace("IS DISTINCT FROM", "IS NOT DISTINCT FROM"))),
+            ("a weaker condition", fn(first=asks.replace("TG_RELID) THEN", "TG_RELID) AND TG_OP = 'DELETE' THEN"))),
+            ("a warning", fn(first=asks.replace("RAISE EXCEPTION", "RAISE WARNING"))),
+            ("after the first write", fn(first=write + asks)),
+            ("after a condition", fn(first="    IF NEW.a = 1 THEN\n        RETURN NEW;\n    END IF;\n" + asks)),
+            ("a read in a declaration", fn(declare=declares + "    v_a INTEGER := (SELECT max(a) FROM Record);\n")),
+            ("a call in a declaration", fn(declare=declares + "    v_a INTEGER := next_number();\n")),
+            ("caught by its own block", fn(catch="EXCEPTION WHEN OTHERS THEN\n    RETURN NEW;\n")),
+            ("in a nested block that catches it", fn(first="    BEGIN\n" + asks + "    EXCEPTION WHEN OTHERS THEN NULL;\n    END;\n"))):
+        canon.write_text(fn("b") + text)
+        r = level()
+        assert r.level == "FAIL" and "06_triggers.sql:a" in r.message, label + " must FAIL"
+    canon.write_text(fn())
+
+    # The migrations are judged by the state they leave: a later one settles what an earlier one made.
+    (mig / "2026-01-01-001-a.up.sql").write_text(fn(first="") + fn("d", first=""))
+    assert level().level == "FAIL"
+    last = mig / "2026-01-02-001-b.up.sql"
+    last.write_text(fn())
+    r = level()
+    assert r.level == "FAIL" and "2026-01-01-001-a.up.sql:d" in r.message and ":a " not in r.message, r.message
+    last.write_text(fn() + "ALTER FUNCTION d() SECURITY INVOKER;\n")
+    assert level().level == "OK"
+    last.write_text(fn() + "DROP FUNCTION d();\n")
+    assert level().level == "OK"
+    last.write_text(fn() + "DROP FUNCTION d();\n" + fn("e", first="", runs="") + "ALTER FUNCTION e() SECURITY DEFINER;\n")
+    r = level()
+    assert r.level == "FAIL" and "2026-01-02-001-b.up.sql:e" in r.message, "one made to run as its owner later"
+    for f in mig.glob("*"):
+        f.unlink()
+    canon.write_text(fn(runs="", first=""))
+    assert level().level == "FAIL", "no SECURITY DEFINER trigger function is vacuous"
+
+
+def test_trigger_functions_are_the_owners_alone_check_discriminates(tmp_path):
+    sql = tmp_path / "polaris_sql"
+    mig = sql / "migrations"
+    mig.mkdir(parents=True)
+
+    def level():
+        return checks.check_trigger_functions_are_the_owners_alone(tmp_path)[0]
+
+    def fn(name):
+        return ("CREATE OR REPLACE FUNCTION %s()\nRETURNS TRIGGER\nLANGUAGE plpgsql\nSET search_path = public, pg_temp\n"
+                "AS $$\nBEGIN\n  RETURN NEW;\nEND;\n$$;\n" % name)
+    everyone = "    REVOKE CREATE ON SCHEMA public FROM PUBLIC;\n"
+    the_app = "    IF v_app THEN\n        REVOKE CREATE ON SCHEMA public FROM polaris_app;\n    END IF;\n"
+    revoke = everyone + the_app
+    app_reads = ("       OR (CASE WHEN v_app THEN has_schema_privilege('polaris_app', 'public', 'CREATE') "
+                 "ELSE FALSE END)\n")
+    stays = ("    IF has_schema_privilege('public', 'public', 'CREATE')\n" + app_reads
+             + "       OR NOT has_schema_privilege(v_owner, 'public', 'CREATE') THEN\n"
+             "        RAISE EXCEPTION 'only % may create in the schema public', v_owner;\n    END IF;\n")
+    path = "    SET LOCAL search_path TO pg_catalog, pg_temp;\n"
+    owner = ("    v_owner := coalesce((SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = "
+             "to_regclass('public.identitytoken')),\n                        current_user);\n")
+    there = "    v_app := to_regrole('polaris_app') IS NOT NULL;\n"
+    schema = ("DO $$\nDECLARE\n    v_owner NAME;\n    v_app   BOOLEAN;\nBEGIN\n" + path + owner + there + revoke + stays
+              + "    COMMIT;\nEND$$;\n")
+    defaults = "ALTER DEFAULT PRIVILEGES IN SCHEMA public\n    GRANT EXECUTE ON FUNCTIONS TO polaris_app;\n"
+    general = "    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;\n"
+    where = "         WHERE p.pronamespace = 'public'::regnamespace AND p.prorettype = 'trigger'::regtype\n"
+    take = "        EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, polaris_app', v_sig);\n"
+    block = ("DO $$\nDECLARE\n    v_sig TEXT;\nBEGIN\n" + general + "    FOR v_sig IN\n"
+             "        SELECT p.oid::regprocedure::text\n          FROM pg_proc p\n" + where + "    LOOP\n" + take
+             + "    END LOOP;\nEND$$;\n")
+    lend = ("DO $$\nDECLARE\n    v_sig TEXT;\nBEGIN\n    FOR v_sig IN\n        SELECT p.oid::regprocedure::text\n"
+            "          FROM pg_proc p WHERE p.prosecdef AND p.prorettype <> 'trigger'::regtype\n    LOOP\n"
+            "        EXECUTE format('REVOKE EXECUTE ON ROUTINE %s FROM PUBLIC', v_sig);\n"
+            "        EXECUTE format('GRANT EXECUTE ON ROUTINE %s TO polaris_app', v_sig);\n    END LOOP;\nEND$$;\n")
+    good = schema + defaults + block + lend
+    grants, late = sql / "09_grants.sql", sql / "12_v7_constraints.sql"
+    grants.write_text(good)
+    (sql / "00_load_all.sql").write_text("\\i 06_triggers.sql\n\\i 09_grants.sql\n\\i 10_auth.sql\n\\i 09_grants.sql\n"
+                                         "\\i 12_v7_constraints.sql\n")
+    (sql / "06_triggers.sql").write_text(fn("a"))
+    settled = fn("b") + "REVOKE EXECUTE ON FUNCTION b() FROM PUBLIC, polaris_app;\n"
+    late.write_text(settled)
+    assert level().level == "OK", level().message
+
+    for label, text in (
+            ("no block", good.replace(block, "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;\n")),
+            ("no REVOKE in the loop", good.replace(take, "        NULL;\n")),
+            ("the block in comments", good.replace(block, "".join("-- " + l + "\n" for l in block.splitlines()))),
+            ("PUBLIC keeps it", good.replace("%s FROM PUBLIC, polaris_app'", "%s FROM polaris_app'")),
+            ("polaris_app keeps it", good.replace("%s FROM PUBLIC, polaris_app'", "%s FROM PUBLIC'")),
+            ("a narrower list", good.replace(where, where.replace("\n", " AND p.prosecdef\n"))),
+            ("another schema's", good.replace("p.pronamespace = 'public'", "p.pronamespace = 'other'")),
+            ("the grant outside the block", good.replace(block, general + block.replace(general, ""))),
+            ("a second general grant after it", good + "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO polaris_app;\n"),
+            ("the grant after the loop", good.replace(general, "").replace("    END LOOP;\nEND$$;\nDO", "    END LOOP;\n" + general + "END$$;\nDO")),
+            ("the default privileges after it", schema + block + defaults + lend),
+            ("the definer loop lends them", good.replace(" AND p.prorettype <> 'trigger'::regtype", "")),
+            ("an early RETURN", good.replace(general, general + "    RETURN;\n")),
+            ("a condition on the REVOKE", good.replace(take, "        IF FALSE THEN\n" + take + "        END IF;\n")),
+            ("one given back by name", good + "GRANT EXECUTE ON FUNCTION a() TO polaris_app;\n"),
+            ("no REVOKE CREATE", good.replace(schema, "")),
+            ("PUBLIC still creates", good.replace(everyone, "")),
+            ("polaris_app still creates", good.replace(the_app, "")),
+            ("the REVOKE alone", good.replace(schema, revoke)),
+            ("the right not read back", good.replace(stays, "")),
+            ("read back before the REVOKE", good.replace(revoke + stays, stays + revoke)),
+            ("PUBLIC's right not read back", good.replace("has_schema_privilege('public', 'public', 'CREATE')\n       OR (CASE", "(CASE")),
+            ("polaris_app's right not read back", good.replace(app_reads, "")),
+            ("the owner's right not read back", good.replace("\n       OR NOT has_schema_privilege(v_owner, 'public', 'CREATE')", "")),
+            ("read back under the schema's path", good.replace(path, "")),
+            ("the path set after the owner is read", good.replace(path + owner, owner + path)),
+            ("another table's owner", good.replace("public.identitytoken", "identitytoken")),
+            ("a warning", good.replace("RAISE EXCEPTION 'only", "RAISE WARNING 'only")),
+            ("the error caught", good.replace(stays, stays + "EXCEPTION WHEN OTHERS THEN NULL;\n")),
+            ("CREATE given back", good + "GRANT CREATE ON SCHEMA public TO polaris_app;\n"),
+            ("CREATE given back in a list", good + "GRANT USAGE, CREATE ON SCHEMA public TO polaris_app;\n")):
+        assert text != good, label
+        grants.write_text(text)
+        assert level().level == "FAIL", label + " must FAIL"
+    grants.write_text(good + "GRANT CREATE ON SCHEMA public TO polaris_console_reader;\n")
+    assert level().level == "OK", "the console reader's own CREATE, taken back in the next statements, is not this rule's"
+    grants.write_text(good + "GRANT EXECUTE ON FUNCTION console_read(TEXT) TO polaris_app;\n")
+    assert level().level == "OK", "a function that is no trigger function may be granted by name"
+    grants.write_text(good)
+
+    # A file loaded after the grants makes its own; a migration from this one on gives none back.
+    for label, text in (("no REVOKE", fn("b")), ("PUBLIC keeps it", fn("b") + "REVOKE EXECUTE ON FUNCTION b() FROM polaris_app;\n"),
+                        ("before the CREATE", "REVOKE EXECUTE ON FUNCTION b() FROM PUBLIC, polaris_app;\n" + fn("b")),
+                        ("another function's", fn("b") + "REVOKE EXECUTE ON FUNCTION c() FROM PUBLIC, polaris_app;\n")):
+        late.write_text(text)
+        r = level()
+        assert r.level == "FAIL" and "12_v7_constraints.sql:b" in r.message, label
+    late.write_text(settled)
+    later = mig / "2027-01-01-001-later.up.sql"
+    later.write_text("GRANT EXECUTE ON FUNCTION b() TO PUBLIC;\n")
+    r = level()
+    assert r.level == "FAIL" and "2027-01-01-001-later.up.sql" in r.message
+    later.write_text(fn("c"))
+    assert level().level == "OK", "a new one is covered when the deploy runs 09_grants.sql"
+    later.unlink()
+
+    (sql / "00_load_all.sql").write_text("\\i 06_triggers.sql\n")
+    assert level().level == "FAIL", "a load order without the grants is vacuous"
+    (sql / "00_load_all.sql").write_text("\\i 09_grants.sql\n")
+    (sql / "06_triggers.sql").unlink()
+    late.unlink()
+    assert level().level == "FAIL", "no trigger function is vacuous"
+    grants.unlink()
+    assert level().level == "FAIL", "no grants file must FAIL"
+
+
+def test_the_schema_holds_its_owners_objects_check_discriminates(tmp_path):
+    """On the tree's own files, copied, and each part of the mechanism taken away in turn."""
+    import shutil
+    root = checks.pathlib.Path(checks.__file__).resolve().parents[1]
+    up = "polaris_sql/migrations/2026-12-23-020-rules-rest-on-the-schemas-own-objects.up.sql"
+    files = ("polaris_sql/09_grants.sql", up, "scripts/polaris-migrate.sh", "scripts/polaris-db-init.sh", "scripts/polaris-restore.sh")
+    for rel in files:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(root / rel, tmp_path / rel)
+
+    def level():
+        return checks.check_the_schema_holds_its_owners_objects(tmp_path)[0]
+    assert level().level == "OK", level().message
+    grants, migration, migrate, init, restore = files
+    both = (grants, migration)
+    first = "    SET LOCAL search_path TO pg_catalog, pg_temp;\n    IF v_schema IS DISTINCT FROM"
+    kinds = ["FROM " + cat for cat in checks._LOOK_KINDS]
+    text = (root / grants).read_text()
+    close = text[text.index("-- CLOSE: begin\n"):text.index("-- CLOSE: end\n") + len("-- CLOSE: end\n")]
+    wait = text[text.index("-- WAIT: begin\n"):text.index("-- WAIT: end\n") + len("-- WAIT: end\n")]
+    runner_takes = "    [[ \"${DRY_RUN}\" -eq 0 ]] || first=\"LOOK\"\n"
+    cases = [("no marks", both, "-- LOOK: begin\n", ""),
+             ("nobody's right taken first", (grants,), close, ""),
+             ("no wait", (grants,), wait, ""),
+             ("the wait before the right is taken", (grants,), text[text.index(close):text.index(wait) + len(wait)], wait + close),
+             ("the right taken and not committed", (grants,), "    COMMIT;\nEND$$;\n-- CLOSE: end", "END$$;\n-- CLOSE: end"),
+             ("a wait that does not raise", (grants,), "RAISE EXCEPTION 'a transaction is still open", "RAISE WARNING 'a transaction is still open"),
+             ("a wait that ends early", (grants,), "        EXIT WHEN v_left IS NULL;\n", "        EXIT;\n"),
+             ("prepared transactions left out", (grants,), "FROM pg_prepared_xacts", "FROM (SELECT 1 WHERE FALSE) n"),
+             ("a wait for the current role's alone", (grants,), "AND a.usesysid IS NOT NULL", "AND a.usename = current_user"),
+             ("a wait under the schema's path", (grants,), "    SET LOCAL search_path TO pg_catalog, pg_temp;\n    v_open", "    v_open"),
+             ("no path", both, first, first[first.index("    IF v_schema"):]),
+             ("the schema's path", both, first, first.replace("pg_catalog,", "public,")),
+             ("a session that makes its objects elsewhere", both, "IF v_schema IS DISTINCT FROM 'public' THEN", "IF v_schema IS NULL THEN"),
+             ("a look that runs what it names", both, "    IF v_others IS NOT NULL THEN\n", "    EXECUTE v_moves;\n    IF v_others IS NOT NULL THEN\n"),
+             ("a trigger's function anywhere", both, "         WHERE NOT t.cloned AND (p.pronamespace <> 'public'::regnamespace OR p.proowner <> v_owner)\n",
+              "         WHERE FALSE\n"),
+             ("a constraint that calls another role's", both, "    IF v_held IS NOT NULL THEN\n", "    IF FALSE THEN\n"),
+             ("a range type's functions their maker's", both, "p.oid, p.pronamespace, t.typowner, 'ROUTINE'", "p.oid, p.pronamespace, p.proowner, 'ROUTINE'"),
+             ("what hangs on another object left out", both, "(d.deptype = 'e' OR (d.deptype IN ('a', 'i') AND", "(d.deptype IN ('e', 'i') OR (d.deptype = 'a' AND"),
+             ("a multirange type left out", both, "AND NOT EXISTS (SELECT 1 FROM pg_range g WHERE g.rngmultitypid = m.objid)", ""),
+             ("a constraint that calls a range type's function", both, "         WHERE d.classid = 'pg_proc'::regclass AND d.deptype = 'i'\n    ), made",
+              "         WHERE FALSE\n    ), made"),
+             ("a constraint that casts to another role's type", both, "        SELECT 'pg_type'::regclass::oid, oid FROM types\n        UNION ALL\n", ""),
+             ("a schema that exists", both, "WHERE NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = s.free) ORDER", "ORDER"),
+             ("a schema nobody makes", both, "THEN 'CREATE SCHEMA ' || v_to || '; ' END", "THEN '' END"),
+             ("the relations before what names them", both, "ORDER BY kind NOT IN ('OPERATOR', 'ROUTINE'), kind, identity)", "ORDER BY kind, identity)"),
+             ("constraints left out", both, "WHEN 'pg_constraint'::regclass THEN", "WHEN 'pg_opclass'::regclass THEN"),
+             ("views left out", both, "THEN (SELECT ev_class FROM pg_rewrite WHERE oid = d.objid)", "THEN NULL"),
+             ("conditions of triggers left out", both, "WHEN 'pg_trigger'::regclass THEN (", "WHEN 'pg_opclass'::regclass THEN ("),
+             ("a name passed on as it is", both, "i.identity !~ '[^A-Za-z0-9_.,()\\[\\] ]' AS plain", "TRUE AS plain"),
+             ("a name shown as it is", both, "regexp_replace(identity, '[^A-Za-z0-9_.,()\\[\\] ]', '?', 'g')", "identity"),
+             ("a warning", both, "RAISE EXCEPTION 'every object", "RAISE WARNING 'every object"),
+             ("the error caught", both, "    PERFORM set_config('search_path', v_path, true);\nEND$$;\n-- LOOK: end",
+              "EXCEPTION WHEN OTHERS THEN NULL;\nEND$$;\n-- LOOK: end"),
+             ("an early RETURN", both, "    IF v_others IS NOT NULL THEN\n", "    RETURN;\n    IF v_others IS NOT NULL THEN\n"),
+             ("a grant before it", (grants,), "-- LOOK: begin\n", "GRANT USAGE ON SCHEMA public TO polaris_app;\n-- LOOK: begin\n"),
+             ("the migration's own words", (migration,), "'every object in the schema", "'each object in the schema"),
+             ("a statement before it in the migration", (migration,), "-- LOOK: begin\n", "SELECT 1;\n-- LOOK: begin\n"),
+             ("a runner that takes the look alone", (migrate,), "first=\"CLOSE\"", "first=\"LOOK\""),
+             ("a dry run that writes", (migrate,), runner_takes, ""),
+             ("files under the role's own path", (migrate,), " -c \"${PATH_IS_PUBLIC}\" -f \"$1\"", " -f \"$1\""),
+             ("a runner that goes on", (migrate,), "    if ! out=$(run_psql_file \"${sql_tmp}\" 2>&1); then",
+              "    if out=$(run_psql_file \"${sql_tmp}\" 2>&1); then"),
+             ("a sync that does not look", (migrate,), "    [[ \"${DRY_RUN}\" -eq 1 ]] || require_the_owners_schema\n", ""),
+             ("an initialization that does not look", (init,), "if ! left=\"$(psql -X -v ON_ERROR_STOP=1 -qtA -c \"${look}\" 2>&1)\"; then", "if false; then"),
+             ("an initialization that does not wait", (init,), "! left=\"$(psql -X -v ON_ERROR_STOP=1 -qtA -c \"${waited}\" 2>&1)\"; then", "false; then"),
+             ("an initialization under the role's own path", (init,), "export PGOPTIONS=\"${PGOPTIONS:-} -c search_path=public\"\n", ""),
+             ("an initialization's queries under the schema's path", (init,), " -c search_path=pg_catalog", "")]
+    looks, stop = checks._RESTORE_LOOKS[2], '        exit "${EXIT_NOT_THE_OWNERS}"\n'
+    cases += [("a restore that does not look", (restore,), looks, "if false; then"),
+              ("one that looks and goes on", (restore,), stop + "    fi\n    echo", "    fi\n    echo"),
+              ("one that passes first", (restore,), '    step "4.7/6"', '    EVERY_CHECK_PASSED=1\n    step "4.7/6"'),
+              ("one with a query after the look", (restore,), "    EVERY_CHECK_PASSED=1\n", '    db_sql "${TARGET_DB}" "SELECT 1"\n    EVERY_CHECK_PASSED=1\n'),
+              ("one that begins without the look", (restore,), stop + '    fi\n\n    step "3.5/6"', '    fi\n\n    step "3.5/6"'),
+              ("one that reads it when the data is in", (restore,), "    keep_the_application_out\n\n", "\n")]
+    cases += [("no " + k, both, k, k.replace("FROM ", "FROM other_")) for k in kinds]
+    for label, where, old, new in cases:
+        for rel in where:
+            text = (root / rel).read_text()
+            assert old in text, label + ": the fixture is stale"
+            at = text.index("-- LOOK: begin\n") if old in kinds else 0
+            (tmp_path / rel).write_text(text[:at] + text[at:].replace(old, new))
+        assert level().level == "FAIL", label + " must FAIL"
+        for rel in where:
+            shutil.copy(root / rel, tmp_path / rel)
+    for fn in ("do_up", "do_down"):
+        text = (root / migrate).read_text()
+        at = text.index("\n    require_the_owners_schema\n", text.index("\n" + fn + "() {"))
+        (tmp_path / migrate).write_text(text[:at] + text[at:].replace("\n    require_the_owners_schema\n", "\n", 1))
+        assert level().level == "FAIL" and fn in level().message, fn + " that does not look must FAIL"
+    shutil.copy(root / migrate, tmp_path / migrate)
+    assert level().level == "OK", "the fixture is whole again"
+    (tmp_path / grants).unlink()
+    assert level().level == "FAIL", "no grants file must FAIL"
+
+
+def test_the_partition_query_is_the_tested_one_check_discriminates(tmp_path):
+    page = tmp_path / "docs" / "operator" / "OPERATIONS.md"
+    suite = tmp_path / "scripts" / "test_sync_objects_parity.py"
+    page.parent.mkdir(parents=True)
+    suite.parent.mkdir()
+    query = "SELECT c.oid\n  FROM pg_inherits i\n WHERE c.relowner <> p.relowner;\n"
+    text = ("```sql\nSELECT 1;\n```\n- **Who makes them.** This lists every partition with another owner:\n\n  ```sql\n"
+            + "".join("  " + ln + "\n" for ln in query.splitlines()) + "  ```\n- **Next.** More.\n")
+    code = 'class T:\n    OTHER_OWNERS = """\n' + query + '"""\n\n    def t(self):\n        run(self.OTHER_OWNERS)\n'
+
+    def level(p=text, s=code):
+        page.write_text(p)
+        suite.write_text(s)
+        return checks.check_the_partition_query_is_the_tested_one(tmp_path)[0].level
+    assert level() == "OK"
+    assert level(text.replace("partition with another", "partition\n  with another")) == "OK", "the note may wrap"
+    for label, p, s in (("another query in the document", text.replace("<> p.relowner", "= p.relowner"), code),
+                        ("another query in the suite", text, code.replace("pg_inherits", "pg_class")),
+                        ("no query under the note", text.replace("  ```sql\n  SELECT c.oid", "  ```\n  SELECT c.oid"), code),
+                        ("the query under another note", text.replace(":\n\n  ```sql", ".\n- **Other.** Here:\n\n  ```sql"), code),
+                        ("no note", text.replace("lists every partition with another owner", "lists partitions"), code),
+                        ("a query nothing runs", text, code.replace("run(self.OTHER_OWNERS)", "pass"))):
+        assert (p, s) != (text, code), label
+        assert level(p, s) == "FAIL", label + " must FAIL"
+
+
+def test_the_grants_have_one_source_check_discriminates(tmp_path):
+    def level():
+        return checks.check_the_grants_have_one_source(tmp_path)[0].level
+    assert level() == "FAIL", "nothing to read must FAIL"
+    grants = tmp_path / "polaris_sql" / "09_grants.sql"
+    other = tmp_path / "scripts" / "polaris-other.sh"
+    grants.parent.mkdir()
+    other.parent.mkdir()
+    held = [line for line in (REPO / "polaris_sql" / "09_grants.sql").read_text(encoding="utf-8").splitlines()
+            if " ON ALL " in line and line.endswith("IN SCHEMA public TO polaris_app;")]
+    assert len(held) == 3, held
+    grants.write_text("\n".join(held) + "\n")
+    assert level() == "FAIL", "no shell script must FAIL"
+    other.write_text('psql -c "GRANT INSERT ON drill TO polaris_app"\n')
+    assert level() == "OK", checks.check_the_grants_have_one_source(tmp_path)[0].message
+    # The one place has to hold them: found by the check mutation drill, 2026-12-24, which commented every such
+    # line out and saw the check pass.
+    for line in held:
+        for what, text in (("commented out", "-- " + line), ("in a block comment", "/* " + line + " */"), ("gone", "")):
+            grants.write_text("\n".join(text if one == line else one for one in held) + "\n")
+            assert level() == "FAIL", "a general grant %s must FAIL: %s" % (what, line)
+            assert line.strip() in checks.check_the_grants_have_one_source(tmp_path)[0].message
+    grants.write_text("\n".join(held) + "\n")
+    assert level() == "OK"
+    for text in ("GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO polaris_app;",
+                 "GRANT EXECUTE\n  ON ALL FUNCTIONS IN SCHEMA public TO PUBLIC;",
+                 "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO polaris_app;"):
+        other.write_text("psql <<EOF\n" + text + "\nEOF\n")
+        assert level() == "FAIL", text + " in a script must FAIL"
+    other.write_text("true\n")
+    assert level() == "OK"
+    # What is named with its reason, in the script that holds it: once, as it is written, and nowhere else.
+    line = "            EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %s GRANT %s ON %s TO %s', r.owner, entry.privileges, r.kind, entry.grantee);\n"
+    (rel, lines, source, why), = checks._GRANTS_POSTGRESQL_GIVES_ITSELF
+    real = (REPO / rel).read_text(encoding="utf-8")
+    assert why and lines.count(line) == 1
+    named = tmp_path / rel
+    named.write_text(real)
+    assert level() == "OK", checks.check_the_grants_have_one_source(tmp_path)[0].message
+    for what, broken in {
+            "a second such line": real.replace(line, line * 2),
+            "a grant on all tables further down": real + "GRANT SELECT ON ALL TABLES IN SCHEMA public TO polaris_app;\n",
+            "the line with other text": real.replace(line, line.replace("GRANT %s ON", "GRANT ALL ON")),
+            "a second such line elsewhere": real + line,
+            "the lines twice": real + lines,
+            "the line for the application's role": real.replace(line, line.replace("entry.grantee", "'polaris_app'")),
+            "that one as a second": real + line.replace("entry.grantee", "'polaris_app'"),
+            "other rights": real.replace(line, line.replace("entry.privileges", "'ALL'")),
+            "another list to grant": real.replace("FROM aclexplode(r.builtin) x GROUP BY 1", "FROM aclexplode(r.acl) x GROUP BY 1"),
+            "another default": real.replace(source, source.replace("d.defaclrole)", "'polaris_app'::regrole)"))}.items():
+        assert broken != real, what
+        named.write_text(broken)
+        assert level() == "FAIL", what
+        if broken.startswith(real):
+            said = checks.check_the_grants_have_one_source(tmp_path)[0].message
+            assert "%s:%d" % (rel, broken.count("\n", 0, broken.rindex("GRANT")) + 1) in said, (what, said)
+    named.unlink()
+    other.write_text(lines + source)
+    assert level() == "FAIL", "the named lines in another script must FAIL"
+    other.write_text("true\n")
+    grants.unlink()
+    assert level() == "FAIL", "no 09_grants.sql must FAIL"
 
 
 def test_views_run_as_their_caller_check_discriminates(tmp_path):
@@ -27908,6 +29301,22 @@ def test_check_mutation_drill_reaches_the_trivy_gate_of_check_image_cve_scanning
         "with the gate's lines commented out, the check must fail"
 
 
+def test_check_mutation_drill_reads_past_a_text_longer_than_a_file_name(tmp_path, monkeypatch):
+    # 2026-12-24: a check came to hold a list of queries, the longest over a thousand characters, and
+    # the drill, which asks of each text in a list whether it is a file, ended with "File name too long".
+    drill = _check_mutation_drill()
+    query = "SELECT " + "a_column, " * 120 + "1"
+    (tmp_path / "polaris_checks").mkdir()
+    (tmp_path / "README.md").write_text("text\n")
+    (tmp_path / "polaris_checks" / "checks.py").write_text(
+        f"_LISTS = ({query!r}, 'README.md', 'no\\0file')\n\n\n"
+        f"def check_it(root):\n    for rel in ({query!r}, 'README.md'):\n        _read(root, rel)\n")
+    monkeypatch.setattr(drill, "ROOT", tmp_path)
+    assert drill._module_path_tuples() == {"_LISTS": ["README.md"]}
+    fn = ast.parse((tmp_path / "polaris_checks" / "checks.py").read_text()).body[1]
+    assert drill.reads_of(fn) == ["README.md"]
+
+
 def test_check_mutation_drill_follows_a_shared_core(tmp_path):
     # 2026-11-15: check_release_images_signed's body became _signed_image_release, a core it shares
     # with the polaris-oid4vp image's release check. The drill reads a check's own function, so it
@@ -28152,3 +29561,201 @@ def test_negative_vectors_readme_counts_discriminates(tmp_path):
         write()
         (tmp_path / rel).unlink()
         assert result().level == "FAIL", "must FAIL with %s deleted" % rel
+
+
+def test_answers_never_become_sql_check_discriminates(tmp_path):
+    """An answer of the stack expanded inside an SQL text fails, in each way a script can hold one and
+    write one; the same value given to psql as a variable, or printed, does not."""
+    from polaris_checks import checks
+    script = tmp_path / "scripts" / "polaris-x.sh"
+    script.parent.mkdir(parents=True)
+
+    def result(body, name="polaris-x.sh"):
+        for old in script.parent.iterdir():
+            old.unlink()
+        (script.parent / name).write_text("#!/usr/bin/env bash\n" + body)
+        return checks.check_answers_never_become_sql(tmp_path)[0]
+
+    run = 'run_psql() {\n    docker compose exec -T postgres psql -U postgres "$@"\n}\n'
+    app = 'HASH=$(printf \'%s\' "$PW" | docker compose -f "$F" exec -T app python -c "x")\n'
+    into = "INSERT INTO AppUser (password_hash) VALUES "
+    rows = run + 'rows=$(run_psql -c "SELECT tablename FROM pg_tables")\n'
+    good = {
+        "a psql variable": run + app + "run_psql -v h=\"${HASH}\" <<'SQL'\n" + into + "(:'h');\nSQL\n",
+        "a printed answer": run + 'N=$(run_psql -c "SELECT count(*) FROM Agency")\necho "updated: ${N}, see UPDATE in the manual"\n'
+                                  'cat <<DONE\nThe table takes no\nUPDATE; it holds ${N} rows.\nDONE\n',
+        "the script's own value": run + 'DAYS="$1"\nrun_psql -c "SELECT now() - interval \'${DAYS} days\'"\n',
+        "a question whose answer is printed": run + app + 'echo "$(run_psql -c "SELECT 1") ${HASH}"\n',
+        "a commented line": run + app + '# run_psql -c "SELECT \'${HASH}\'"\n',
+        "the script's own list": run + 'for t in agency token; do\n    run_psql -c "SELECT count(*) FROM $t"\ndone\n',
+        "a function given the script's own value": 'count() {\n    psql -c "SELECT count(*) FROM $1"\n}\nN=$(count agency)\necho "$N"\n',
+        "a sentence in lower case": run + 'N=$(run_psql -c "SELECT 1")\necho "${N} rows: update the table, then delete what is left"\n',
+        "a loop that prints": run + 'run_psql -c "SELECT 1" | while read -r n; do\n    echo "$n"\ndone\n',
+    }
+    for why, body in good.items():
+        assert result(body).level == "OK", (why, result(body).message)
+    bad = {
+        "a heredoc": app + "psql <<SQL\n" + into + "('${HASH}');\nSQL\n",
+        "a heredoc into a file": app + 'cat > "$TMP" <<EOF\n' + into + "('$HASH');\nEOF\npsql -f \"$TMP\"\n",
+        "a -c string": app + 'psql -c "' + into + "('${HASH}')\"\n",
+        "a text built first": app + 'sql="UPDATE AppUser SET password_hash = \'${HASH}\'"\npsql -c "$sql"\n',
+        "a here-string": app + 'psql <<< "' + into + "('${HASH}')\"\n",
+        "a function that asks": run + 'ID=$(run_psql -c "SELECT user_id FROM AppUser LIMIT 1")\nrun_psql -c "DELETE FROM t WHERE id = ${ID}"\n',
+        "a copy of an answer": run + 'row=$(run_psql -c "SELECT 1")\nID="${row}"\nrun_psql -c "SELECT * FROM t WHERE id = ${ID}"\n',
+        "a quoted command": 'ID="$(psql -tAc "SELECT 1")"\npsql -c "CALL uc_x(${ID})"\n',
+        "read from a command": run + 'read -r a b < <(run_psql -c "SELECT 1, 2")\npsql -c "DROP TABLE t_${b}"\n',
+        "read in a loop": run + 'while IFS= read -r t; do\n    psql -c "DROP TABLE ${t}"\ndone < <(run_psql -c "SELECT tablename FROM pg_tables")\n',
+        "nested in a string": app + 'echo "got $(psql -c "SELECT \'${HASH}\'")"\n',
+        "read in a loop from a kept answer": rows + 'while IFS= read -r t; do\n    psql -c "DROP TABLE ${t}"\ndone <<< "$rows"\n',
+        "read once from a kept answer": rows + 'IFS="|" read -r a b <<< "${rows}"\npsql -c "DROP TABLE t_${b}"\n',
+        "for over a command": run + 'for t in $(run_psql -c "SELECT 1"); do\n    psql -c "DROP TABLE $t"\ndone\n',
+        "for over a kept answer": rows + 'for t in ${rows}; do\n    psql -c "DROP TABLE $t"\ndone\n',
+        "a pipe into a loop": run + 'run_psql -c "SELECT 1" \\\n    | sort | while read -r t; do\n    psql -c "DROP TABLE $t"\ndone\n',
+        "mapfile": run + 'mapfile -t all < <(run_psql -c "SELECT 1")\npsql -c "DROP TABLE ${all[0]}"\n',
+        "backticks": 'ID=`psql -tAc "SELECT 1"`\npsql -c "DROP TABLE t_${ID}"\n',
+        "lower case": rows + 'psql -c "delete from t where id = ${rows}"\n',
+        "a value through a function": rows + 'trim() {\n    echo "${1# }"\n}\nID=$(trim "${rows}")\npsql -c "DROP TABLE t_${ID}"\n',
+        "a function's argument": rows + 'drop() {\n    psql -c "DROP TABLE $1"\n}\ndrop "${rows}"\n',
+        "all of a function's arguments": rows + 'drop() {\n    psql -c "DROP TABLE $*"\n}\ndrop t "${rows}"\n',
+        "a text around an answer": rows + 'where="id = ${rows}"\npsql -c "SELECT * FROM t WHERE ${where}"\n',
+        "a variable that names psql": 'PSQL="${POLARIS_PSQL:-psql}"\nID=$("$PSQL" -tAc "SELECT 1")\n"$PSQL" -c "DROP TABLE t_${ID}"\n',
+        "GRANT": rows + 'psql -c "GRANT CONNECT ON DATABASE polaris TO ${rows}"\n',
+        "REVOKE": rows + 'psql -c "REVOKE ALL ON SCHEMA public FROM ${rows}"\n',
+        "SET ROLE": rows + 'psql -c "SET ROLE ${rows}"\n',
+        "SET SESSION AUTHORIZATION": rows + 'psql -c "SET SESSION AUTHORIZATION ${rows}"\n',
+        "SET LOCAL": rows + 'psql -c "SET LOCAL ROLE ${rows}"\n',
+        "SET search_path": rows + 'psql -c "SET search_path = ${rows}"\n',
+        "DO": rows + 'psql -c "DO \\$\\$ BEGIN PERFORM f(\'${rows}\'); END \\$\\$"\n',
+        "WITH": rows + 'psql -c "WITH x AS (VALUES (\'${rows}\')) TABLE x"\n',
+        "COPY from": rows + 'psql -c "COPY ${rows} FROM STDIN"\n',
+        "COPY to": rows + 'psql -c "COPY t TO \'${rows}\'"\n',
+        "ANALYZE": rows + 'psql -c "ANALYZE ${rows}"\n',
+        "VACUUM": rows + 'psql -c "VACUUM ${rows}"\n',
+        "REFRESH": rows + 'psql -c "REFRESH MATERIALIZED VIEW ${rows}"\n',
+        "REINDEX": rows + 'psql -c "REINDEX TABLE ${rows}"\n',
+        "COMMENT ON": rows + 'psql -c "COMMENT ON TABLE t IS \'${rows}\'"\n',
+        "ALTER SYSTEM": rows + 'psql -c "ALTER SYSTEM SET x = \'${rows}\'"\n',
+        "ALTER DEFAULT PRIVILEGES": rows + 'psql -c "ALTER DEFAULT PRIVILEGES FOR ROLE ${rows} ${WHAT}"\n',
+        "ALTER SEQUENCE": rows + 'psql -c "ALTER SEQUENCE ${rows} RESTART"\n',
+        "ALTER PROCEDURE": rows + 'psql -c "ALTER PROCEDURE ${rows} OWNER TO x"\n',
+        "ALTER ROUTINE": rows + 'psql -c "ALTER ROUTINE ${rows} OWNER TO x"\n',
+        "ALTER MATERIALIZED VIEW": rows + 'psql -c "ALTER MATERIALIZED VIEW ${rows} OWNER TO x"\n',
+        "ALTER POLICY": rows + 'psql -c "ALTER POLICY ${rows} ON t RENAME TO x"\n',
+        "a container's own name": app.replace("compose -f \"$F\" exec -T app", "exec polaris-app") + 'psql -c "DROP TABLE t_${HASH}"\n',
+        "exec with a variable of the environment": app.replace("exec -T app", 'exec -T -e P="$PW" app') + 'psql -c "DROP TABLE t_${HASH}"\n',
+        "exec with an option in quotes": app.replace("exec -T app", 'exec -T -e "P=a $PW" app') + 'psql -c "DROP TABLE t_${HASH}"\n',
+        "exec with a long option": app.replace("exec -T app", "exec --user=polaris app") + 'psql -c "DROP TABLE t_${HASH}"\n',
+        "docker compose run": app.replace("exec -T app", "run --rm app") + 'psql -c "DROP TABLE t_${HASH}"\n',
+        "a function that calls one that asks": run + 'ask() {\n    run_psql -tA "$@"\n}\nID=$(ask -c "SELECT 1")\nask -c "DROP TABLE t_${ID}"\n',
+    }
+    for why, body in bad.items():
+        got = result(body)
+        assert got.level == "FAIL" and "polaris-x.sh:" in got.message, (why, got.message)
+    # a drill runs on a stack it makes; a tree whose scripts ask nothing measures nothing
+    assert "nothing measures nothing" in result(bad["a heredoc"], "polaris-x-drill.sh").message
+    assert result("echo hello\n").level == "FAIL"
+
+
+def test_an_answer_named_as_harmless_is_held_to_its_lines(tmp_path):
+    """Each answer that may stand in an SQL text, in the script that holds it: accepted as the script is
+    written, and a finding again when its line changes, when a line it rests on changes, when another line
+    gives the variable an answer, and in any other script."""
+    from polaris_checks import checks
+    named = checks._ANSWERS_THAT_MAY_STAND_IN_SQL
+    folder = tmp_path / "scripts"
+    folder.mkdir()
+
+    def level(text, name):
+        for old in folder.iterdir():
+            old.unlink()
+        (folder / name).write_text(text, encoding="utf-8")
+        got = checks.check_answers_never_become_sql(tmp_path)[0]
+        return got.level, got.message
+
+    def changed(text, line):
+        out = [ln + "  # x" if ln.strip() == line else ln for ln in text.split("\n")]
+        assert out != text.split("\n"), line
+        return "\n".join(out)
+
+    assert len({entry[:3] for entry in named}) == len(named) and all(entry[4] for entry in named)
+    for rel in sorted({entry[0] for entry in named}):
+        text, name = (REPO / rel).read_text(encoding="utf-8"), pathlib.Path(rel).name
+        mine = [entry for entry in named if entry[0] == rel]
+        got = level(text, name)
+        assert got[0] == "OK" and "but for %d named" % len(mine) in got[1], (rel, got)
+        assert level(text, "polaris-other.sh")[0] == "FAIL", rel
+        for _, var, line, rests, _ in mine:
+            for one in (line, *rests):
+                got = level(changed(text, one), name)
+                assert got[0] == "FAIL" and "(%s)" % var in got[1], (rel, var, one, got)
+            got = level(text + '\n%s=$(psql -c "SELECT 1")\n' % var, name)
+            assert got[0] == "FAIL" and "(%s)" % var in got[1], (rel, var, got)
+
+
+def test_restore_queries_fix_their_path_check_discriminates(tmp_path):
+    """Built from the scripts themselves: each place that puts the path before a query, taken away."""
+    from polaris_checks import checks
+    real = {n: (REPO / "scripts" / ("polaris-%s.sh" % n)).read_text(encoding="utf-8") for n in ("env", "restore", "backup")}
+    (tmp_path / "scripts").mkdir()
+
+    def result(name=None, old=None, new=None):
+        for n, text in real.items():
+            if n == name and old is not None:
+                assert old in text, old
+                text = text.replace(old, new, 1)
+            (tmp_path / "scripts" / ("polaris-%s.sh" % n)).write_text(text, encoding="utf-8")
+        return checks.check_restore_queries_fix_their_path(tmp_path)[0]
+
+    assert result().level == "OK", result().message
+    assert checks.check_restore_queries_fix_their_path(tmp_path)[0].level == "OK"
+    path, given = '"${POLARIS_SQL_PATH} $2"', ' -c "${POLARIS_SQL_PATH}" -c "${SETTINGS_QUERY}"'
+    host = real["restore"].index(path, real["restore"].index(path) + 1)
+    first, second = (real["backup"].index(given, at) for at in (0, real["backup"].index(given) + 1))
+    for name, old, new in (
+            ("restore", path, '"$2"'),                                                      # the stack's
+            ("restore", real["restore"][host - 200:host + len(path)],
+             real["restore"][host - 200:host] + '"$2"'),                                    # the host's
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\npsql -X -c "SELECT 1"\n'),   # a query beside db_sql
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nn=$(docker compose exec -T postgres \\\n    psql -c "SELECT 1")\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nPOLARIS_SQL_PATH=""\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nn=$(/usr/bin/psql -X -c "SELECT 1")\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nn=$("psql" -X -c "SELECT 1")\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nother() { local POLARIS_SQL_PATH=""; db_sql "$@"; }\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nunset POLARIS_SQL_PATH\n'),
+            ("restore", '-c "SET idle_session_timeout = 0; SET tcp_keepalives_idle = 60" -f -', '-c "SELECT count(*) FROM pg_stat_activity" -f -'),   # the session that stays, asked
+            ("restore", 'SET tcp_keepalives_idle = 60" -f -', 'SET tcp_keepalives_idle = 60" -c "SELECT 1" -f -'),
+            ("restore", "; SET tcp_keepalives_idle = 60", ""),                                                          # and cut for its silence
+            ("restore", "SET idle_session_timeout = 0; ", ""),
+            ("restore", 'psql -U postgres -d "${TARGET_DB}" -X -qAt -c "SET idle', 'psql -U postgres -c "SELECT 1" -d "${TARGET_DB}" -X -qAt -c "SET idle'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\necho "SELECT 1;" >&4\n'),                              # and through its pipe
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\ncat query.sql > "${WORK}/stay"\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\ncat query.sql > /dev/fd/4\n'),
+            ("restore", '            psql -U "${PGUSER:-postgres}" -d "${TARGET_DB}" -X -qAt -c "SET idle', '            true -U "${PGUSER:-postgres}" -d "${TARGET_DB}" -X -qAt -c "SET idle'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\ndb_sql polaris "SET search_path = public; SELECT 1"\n'),
+            ("restore", "CONNECT_FACTS=$(cat <<'SQL'\n", "CONNECT_FACTS=$(cat <<'SQL'\nSET search_path = public;\n"),
+            ("backup", "\nset -euo pipefail\n", "\nset -euo pipefail\nunset POLARIS_SQL_PATH\n"),
+            ("env", "= pg_catalog, pg_temp;", "= public, pg_temp;"),
+            ("env", "= pg_catalog, pg_temp;", "= pg_catalog, public;"),
+            ("env", "POLARIS_SQL_PATH=", "POLARIS_SQL_WAY="),
+            ("env", "SET search_path TO public;", "SET search_path TO public, pg_catalog;"),                             # the look's
+            ("env", "POLARIS_LOOK_PATH=", "POLARIS_LOOK_WAY="),
+            ("env", '"SET search_path TO public;"\n', '"SET search_path TO public;"\ntrue; POLARIS_LOOK_PATH="SET search_path TO other;"\n'),
+            ("env", '"SET search_path TO public;"\n', '"SET search_path TO public;"\ndeclare POLARIS_SQL_PATH=""\n'),
+            ("env", '"SET search_path TO public;"\n', '"SET search_path TO public;"\nunset POLARIS_SQL_PATH\n'),
+            ("env", '"SET search_path TO public;"\n', '"SET search_path TO public;"\nprintf -v POLARIS_LOOK_PATH %s ""\n'),
+            ("restore", " -v ON_ERROR_STOP=1 -F", " -F"),                                                                # a failed query that counts as passed
+            ("restore", 'psql -U "${PGUSER:-postgres}" -d "$1" -X -qAt -v ON_ERROR_STOP=1 -F', 'psql -U "${PGUSER:-postgres}" -d "$1" -X -qAt -F'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\ndb_sql polaris "${POLARIS_LOOK_PATH} SELECT 1"\n'),
+            ("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\nPOLARIS_LOOK_PATH="SET search_path TO other;"\n'),
+            ("restore", '    step "4.7/6"', '    THE_LOOK="SELECT 1"\n    step "4.7/6"'),
+            ("restore", '"${POLARIS_LOOK_PATH} ${THE_LOOK}"', '"${POLARIS_LOOK_PATH} ${THE_LOOK} SELECT 1"'),
+            ("restore", '"${POLARIS_LOOK_PATH} ${THE_LOOK}"', '"${POLARIS_LOOK_PATH} SELECT 1"'),
+            ("backup", real["backup"][first - 60:first + len(given)], real["backup"][first - 60:first] + ' -c "${SETTINGS_QUERY}"'),
+            ("backup", real["backup"][second - 60:second + len(given)], real["backup"][second - 60:second] + ' -c "${SETTINGS_QUERY}"')):
+        got = result(name, old, new)
+        assert got.level == "FAIL", (name, new[-80:], got.message)
+    assert result().level == "OK"
+    # A line that only prints a command is no query.
+    assert result("restore", "\nSCRATCH_DB=\"\"\n", '\nSCRATCH_DB=""\necho "psql -d polaris"\n').level == "OK"
+    (tmp_path / "scripts" / "polaris-backup.sh").unlink()
+    assert checks.check_restore_queries_fix_their_path(tmp_path)[0].level == "FAIL"

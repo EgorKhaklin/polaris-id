@@ -3,12 +3,12 @@
 """
 witness2.py - the second witness for Polaris's zero-knowledge verdict.
 
-Polaris's ZK trust today rests on a single Rust verifier (polaris_zk verify()).
+The verdict the application acts on is the Rust verifier's (polaris_zk verify()).
 A verdict only one program can check is a promise, not a proof. This is the
 second program: an independent re-derivation, in a different language and number
 representation, that must agree with the Rust verifier ACCEPT/REJECT on every
-honest and adversarial case. The discipline is Glass's Pentecost pattern, scoped
-to what a statement-level witness can honestly model.
+honest and adversarial case, within what a statement-level witness can honestly
+model.
 
 WHAT THIS TWO-WITNESSES (and what it does not)
 ----------------------------------------------
@@ -69,7 +69,7 @@ def check_claim(witness: dict, committed: dict, claimed: dict) -> dict:
     witness   - the inclusion witness the proof attests:
                 {"leaf_hash", "leaf_index", "proof_path": [hex x TREE_DEPTH]}
     committed - the public inputs the proof was actually built with (ground
-                truth the prover committed to): the four _PI_FIELDS.
+                truth the prover committed to): the _PI_FIELDS.
     claimed   - the public inputs the verifier is being asked to accept (the
                 bundle's public_inputs; may be tampered relative to committed).
 

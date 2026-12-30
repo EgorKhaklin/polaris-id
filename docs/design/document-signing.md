@@ -48,9 +48,10 @@ container is not covered by the old evidence, because the timestamp binds the si
 independent of the signer, and since v9.334 that is not optional for the strong claim:
 `verify_signed_document(..., timestamp_anchors=[...])` names the timestamp authorities the
 verifier trusts (a set distinct from the signer anchors), and `valid_long_term` requires the
-timestamp trusted AND signed by a key distinct from the signer's. An authentic timestamp is
-not a trusted one (anyone can sign one), and a signer's own timestamp is backdatable by whoever
-holds the key, so the embedded self-timestamp the signing route attaches by default is
+timestamp trusted AND signed by a key that is not the signer's: another than the signing key and, with
+a trust list, one that the list does not give to the signer's own authority. An authentic timestamp is
+not a trusted one (anyone can sign one), and a signer can backdate its own under each of its keys, so
+the embedded self-timestamp the signing route attaches by default is
 convenience evidence; `timestamp_agency_id` lets an operator take the timestamp from another
 federated agency of the instance at signing. A verifier given no timestamp anchors reports the
 facts and claims nothing. Since v9.341 the verifier also takes `require_anchored` (with
@@ -58,6 +59,48 @@ facts and claims nothing. Since v9.341 the verifier also takes `require_anchored
 the trust list; `anchor_timestamp: true` at signing anchors the embedded timestamp. Under
 `require_anchored` it needs `timestamp_log_key`, the key that signs the log's heads: with none,
 nothing is anchored. See [timestamp-transparency.md](timestamp-transparency.md).
+
+A container may carry several timestamps, and each shows one thing: that the signature existed by the
+instant it states. The document is valid long term at the earliest instant of one of them by which
+enough different authorities (`timestamp_quorum`, one by default) and, under `require_anchored`, an
+anchored timestamp have stamped it, and at which the signer's evidence holds. `ltv.instant` names that
+instant, which can be another than the first timestamp's. The evidence is not signed, so the order of
+the timestamps decides nothing, and each entry of `ltv.timestamps` in the verdict says whether that
+timestamp counted and, if not, why. A timestamp more than five minutes before the document's own
+`signed_at` does not count, so keep the signing host's clock within five minutes of the timestamp
+authorities'. By default one authority is enough: the verifier then takes the word
+of each authority it trusts, and any of their timestamps at which the evidence holds will do, because
+whoever hands over a container can leave the others out. The verdict names the one it rests on.
+
+Give the verifier a trust list: it is what tells the verifier of a stolen signer's key, and since when.
+Take the list from its publisher, never with the document, and take a stolen key out of `trusted_anchors`.
+A quorum completed after the manifest's window, or an anchored timestamp made after it, needs a list
+that has the signer's key active at that instant.
+
+Have the timestamps of a quorum made together. The manifest and the feed hold for a day unless the
+instance sets another lifetime, so two authorities asked within minutes are both covered. For a
+signature on behalf of a holder the quorum has to be complete within the window of the revocation feed,
+since a trust list says nothing of a credential. Two keys that the list gives one authority are one
+voice, and a timestamp under a key that it gives to the signer's own authority is the signer's own, so
+take each timestamp from another authority.
+
+The `signer` in a verdict is the signer's own word, as the `authority` of a timestamp is. Which
+authority a key belongs to is for the trust list or the verifier's anchors to say.
+
+A trust list may carry one key for several agencies, and it is read for each key as the agency
+that signed with it uses it. A compromise recorded for any agency counts, because it is a fact
+about the key. A retirement counts for the agency whose entry records it: a document an agency
+signed after it retired the key is not valid long term, though another agency still signs with
+that key, and the retirement does not touch what the other agency signs. An entry is an agency's
+own when it has exactly the name the document, or the timestamp, gives; the number beside the name
+does not decide, because every instance numbers its agencies itself. When no entry has that name,
+as for the older documents of an agency that was renamed since, the key counts as active only if
+no entry gives it as retired. The verdict says the word that decided: for a key its signer retired
+and another agency still uses, `signer_key_status_per_trust_list` (and `key_status_per_trust_list`
+of a timestamp) is `retired`, where `key_status_at`, which asks about the key and not about one
+agency's use of it, answers `active`. A list that is not authentic, fresh, signed by one of the
+verifier's trusted anchors and readable in every entry decides nothing: the document is not valid long
+term, the words are empty, and the note says why. The rule is WIRE-SPEC section 3.12.
 
 ## What runs
 

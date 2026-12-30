@@ -17,13 +17,14 @@ A secret is read from its `*_FILE` companion in production. In production a `*_F
 | `POLARIS_SECURITY_CONTACT` | str | `mailto:security@example.invalid` | refuses `mailto:security@example.invalid` | security.txt Contact. Unset, it is security@ POLARIS_DOMAIN; production refuses the placeholder. |
 | `POLARIS_SECURITY_EXPIRES` | str |  |  | security.txt Expires (ISO 8601); default one year ahead. |
 | `POLARIS_SECURITY_LANG` | str | `en` |  | security.txt Preferred-Languages. |
-| `POLARIS_STATE_DIR` | dir | `/tmp/polaris-state` |  | Launcher heartbeat and disk-check directory. |
+| `POLARIS_STATE_DIR` | dir | `/tmp/polaris-state` |  | Directory whose filesystem the disk check measures. |
 
 ## Server
 
 | Setting | Type | Default | Production | Meaning |
 |---|---|---|---|---|
 | `POLARIS_PORT` | int | `5000` |  | Port the application listens on. |
+| `POLARIS_BIND_ADDRESS` | str | `127.0.0.1` |  | Address `python3 app.py` listens on, and the one the laptop stack publishes on the computer it runs on. |
 | `POLARIS_WORKERS` | int | `1` |  | gunicorn workers. |
 | `POLARIS_TIMEOUT` | int | `30` |  | gunicorn worker timeout, seconds; the statement timeout derives from it. |
 | `POLARIS_LOG_LEVEL` | enum (debug, info, warning, error, critical) | `info` |  | gunicorn log level. |
@@ -153,7 +154,6 @@ A secret is read from its `*_FILE` companion in production. In production a `*_F
 |---|---|---|---|---|
 | `POLARIS_DEMO_MODE` | bool |  |  | Ignored in production. |
 | `POLARIS_SIM_MODE` | bool |  |  | Ignored in production. |
-| `POLARIS_LAUNCHER_WATCH` | bool |  |  | macOS launcher heartbeat. |
 | `POLARIS_DURESS_SYNC` | bool |  | refuses `1` | Test-only. Production refuses it. |
 
 ## Internal
