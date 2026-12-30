@@ -12,6 +12,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 ### Security
 
 - The lab's cheqd walk installs tar 8.2.2, the oldest release with no published advisory on 2026-12-30.
+- The lab's Credo and cheqd walks install ws 8.23.2, and the cheqd walk ws 7.5.15 beside it: the fixed releases for GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr.
 
 ### Fixed
 

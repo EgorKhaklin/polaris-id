@@ -9558,7 +9558,8 @@ def test_operator_scripts_read_the_unit_env_check_discriminates(tmp_path):
                '    set -a; . "${file}"; set +a\n    while IFS= read -r line || [[ -n "${line}" ]]; do\n',
                "must FAIL when the loader sources polaris.env")
     assert "never source" in f.message, f.message
-    broken("scripts/polaris-env.sh", '        [[ -n "${!key+x}" ]] && continue\n', "",
+    broken("scripts/polaris-env.sh",
+           '        [[ -n "${!key+x}" && "${from_file}" != *" ${key} "* ]] && continue\n', "",
            "must FAIL when the file overrides what the caller set")
     broken("scripts/polaris-env.sh", "        return 1\n    fi\n    printf '%s\\n' \"${POLARIS_SECRETS_DIR}\"",
            "        printf '%s\\n' /run/polaris/secrets\n        return 0\n    fi\n    printf '%s\\n' \"${POLARIS_SECRETS_DIR}\"",
