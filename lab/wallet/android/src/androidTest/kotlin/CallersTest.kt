@@ -70,7 +70,7 @@ class CallersTest : Walk() {
         val self = App(app.packageName, certificate)
         val service = Told()
         val call = Call(kind = Kind.UNSIGNED)
-        hold(call.exchange, Callers(self, self), Registry(app, service))
+        hold(call.exchange, Callers(self, self), told(service))
         refused(starts(page(call, "0b8a4a4e-3c0e-4c4b-9b53-3d3f6a0f4b11")), "page_entry")
         refused(starts(page(call, null)), "page_entry")
         val (ours, another) = service.given.first().map { it.id }
@@ -95,7 +95,7 @@ class CallersTest : Walk() {
             val queries = listOf(this, Call(W.W2)).map { it.exchange.claims.at("dcql_query/credentials/0") }
             set("dcql_query/credentials", JsonArray(queries))
         }
-        val wallet = hold(person.exchange, Callers(self, self), Registry(app, service))
+        val wallet = hold(person.exchange, Callers(self, self), told(service))
         runBlocking {
             val (id, key) = wallet.begin("dc+sd-jwt", PID_TYPE)
             wallet.finish(id, issueSdJwt(PID_TYPE, key, PID_CLAIMS.with("given_name", "Max")))
@@ -131,7 +131,7 @@ class CallersTest : Walk() {
         val self = App(app.packageName, certificate)
         val service = Told()
         val call = Call(kind = Kind.UNSIGNED)
-        hold(call.exchange, Callers(self, self), Registry(app, service))
+        hold(call.exchange, Callers(self, self), told(service))
         val page = page(call, service.given.first().first().id)
         val home = starts(page)
         asks(call.origin.removePrefix("https://"))
@@ -142,6 +142,9 @@ class CallersTest : Walk() {
         }
         refused(home, "page_caller")
     }
+
+    /** The person lets pages ask, so [service] is told of the IDs. */
+    private fun told(service: Told) = Registry(app, service).also { runBlocking { it.allow(emptyList()) } }
 
     /** What the service hands over once the person picked the entry with this [number], or this [set] of entries. */
     private fun page(call: Call, number: String?, set: List<String>? = null): Intent {

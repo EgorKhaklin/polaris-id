@@ -3,9 +3,14 @@
 package org.polarisid.lab.wallet
 
 import android.app.KeyguardManager
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import androidx.credentials.registry.provider.digitalcredentials.DigitalCredentialEntry
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -34,6 +39,9 @@ import kotlin.test.assertTrue
 /** A service that keeps for the test what it was given, last first. [takes] is whether it does what it is asked. */
 class Told(var takes: Boolean = true) : Service {
     val given = ArrayDeque<List<DigitalCredentialEntry>>()
+
+    /** What it holds now. */
+    val holds get() = given.firstOrNull().orEmpty()
     override suspend fun register(entries: List<DigitalCredentialEntry>) = takes.also { if (it) given.addFirst(entries) }
     override suspend fun clear() = takes.also { if (it) given.addFirst(emptyList()) }
 }
@@ -91,6 +99,13 @@ abstract class Walk {
         exchange: Exchange, callers: Callers = Callers(), registry: Registry = app.registry, always: Set<String> = emptySet(),
     ): PhoneWallet {
         val wallet = PhoneWallet(registry, exchange.setup, exchange, callers)
+        fill(wallet, always)
+        app.wallet = wallet
+        return wallet
+    }
+
+    /** Two test IDs for [wallet], whose keys are in this phone's key store. */
+    protected fun fill(wallet: PhoneWallet, always: Set<String> = emptySet()) {
         runBlocking {
             val (id, idKey) = wallet.begin("dc+sd-jwt", PID_TYPE)
             val plain = JsonObject(PID_CLAIMS.filterKeys { it in always })
@@ -98,9 +113,18 @@ abstract class Walk {
             val (license, licenseKey) = wallet.begin("mso_mdoc", MDL_TYPE)
             wallet.finish(license, issueMdoc(MDL_TYPE, licenseKey, MDL_ELEMENTS))
         }
-        app.wallet = wallet
-        return wallet
     }
+
+    /** The list of IDs as it is now. The one that was on the screen before is gone first, or the test would read that. */
+    protected fun home() {
+        device.pressHome()
+        assertTrue(device.wait(Until.gone(own("title")), WAIT), "the app is out of sight")
+        run.targetContext.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        started()
+    }
+
+    protected fun switched(name: String, on: Boolean) =
+        assertNotNull(device.wait(Until.findObject(own(name).checked(on)), WAIT), "the switch $name is ${if (on) "on" else "off"}")
 
     /** The consent screen, which must show who asks and each claim with its value. */
     protected fun asks(who: String, name: String? = null) {
@@ -116,24 +140,48 @@ abstract class Walk {
      */
     protected fun share(before: () -> Unit) {
         press("share")
-        val field = assertNotNull(prompt(), "the phone asks for the unlock")
+        assertNotNull(prompt(), "the phone asks for the unlock")
         before()
-        field.text = pin
-        device.pressEnter()
+        type()
+    }
+
+    /**
+     * Types the PIN into the system's prompt. The field is drawn a moment before it listens, and it listens once it has the focus.
+     * Enter is an action on the field here: a key would go to the window that has the keyboard, and the prompt gets that later still.
+     */
+    protected fun type() {
+        assertNotNull(device.wait(Until.findObject(field().focused(true)), WAIT), "the phone waits for its PIN").text = pin
+        val field = run.uiAutomation.windows.mapNotNull { it.root }.filter { it.packageName == SYSTEM }
+            .firstNotNullOfOrNull { it.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }
+        assertTrue(assertNotNull(field, "the PIN's field").performAction(AccessibilityAction.ACTION_IME_ENTER.id), "the PIN is entered")
     }
 
     // ------------------------------------------------------------------ the phone
 
+    /** A verifier's link. [anew] clears what an earlier test left. A browser does not do that. */
+    protected fun link(url: String, anew: Boolean = true) = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(app.packageName)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (anew) Intent.FLAG_ACTIVITY_CLEAR_TASK else 0)
+
     protected fun own(id: String): BySelector = By.res(app.packageName, id)
 
     /** The PIN field of the system's prompt, which is another process's window. */
-    protected fun prompt(): UiObject2? = device.wait(Until.findObject(By.pkg("com.android.systemui").clazz("android.widget.EditText")), WAIT)
+    protected fun prompt(): UiObject2? = device.wait(Until.findObject(field()), WAIT)
+
+    protected fun field(): BySelector = By.pkg(SYSTEM).clazz("android.widget.EditText")
 
     protected fun press(id: String) = assertNotNull(device.wait(Until.findObject(own(id)), WAIT), "the button $id").click()
 
     protected fun shows(id: String, words: Int, vararg parts: Any) {
         val text = app.getString(words, *parts)
         assertNotNull(device.wait(Until.findObject(own(id).text(text)), WAIT), "the screen says: $text")
+    }
+
+    /** The app was just started, and its list of IDs comes. How long that takes is the emulator's time, not the wallet's: walk.sh prints it. */
+    protected fun started() {
+        val began = SystemClock.uptimeMillis()
+        val came = device.wait(Until.hasObject(own("title").text(app.getString(R.string.home_title))), START)
+        run.sendStatus(2, Bundle().apply { putLong("start", SystemClock.uptimeMillis() - began) })
+        assertTrue(came, "the start screen came")
     }
 
     protected fun UiObject2.texts(): List<String> = listOfNotNull(text) + children.flatMap { it.texts() }
@@ -147,6 +195,8 @@ abstract class Walk {
     protected fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(run.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
 
     protected companion object {
+        const val SYSTEM = "com.android.systemui"
         const val WAIT = 20_000L
+        const val START = 60_000L
     }
 }

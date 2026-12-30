@@ -33,7 +33,7 @@ if [ "${2:-}" = --phone ]; then
   CLASSES=$APP.BrowserTest
 else
   CLASSES=${2:+$APP.$2}
-  CLASSES=${CLASSES:-$APP.WalkTest,$APP.CallersTest,$APP.RegistryTest,$APP.KeyTest,engine.vp.X509TrustTest,engine.vp.HttpsTransportTest}
+  CLASSES=${CLASSES:-$APP.WalkTest,$APP.CallersTest,$APP.RegistryTest,$APP.KeyTest,$APP.FingerTest,engine.vp.X509TrustTest,engine.vp.HttpsTransportTest}
   PORT=${WALK_PORT:-5584}
   SERIAL=emulator-$PORT
 fi
@@ -112,6 +112,7 @@ WALK="$WORK/lab/android/build/outputs/apk/androidTest/debug/android-debug-androi
 [ -f "$WALK" ] || WALK=$(ls "$WORK"/lab/android/build/outputs/apk/androidTest/debug/*.apk)
 step built "$(basename "$APK") $(wc -c < "$APK" | tr -d ' ') bytes"
 
+lay() { "$ADB" -s "$SERIAL" emu finger touch "$1" && sleep 0.3 && "$ADB" -s "$SERIAL" emu finger remove; } < /dev/null > /dev/null
 property() { "$ADB" -s "$SERIAL" shell getprop "$1" 2>/dev/null | tr -d '\r'; }
 front() { "$ADB" -s "$SERIAL" shell dumpsys window displays | tr -d '\r' | sed -n 's/^ *mCurrentFocus=//p' | sed -n 1p; }
 version() { "$ADB" -s "$SERIAL" shell dumpsys package "$1" | tr -d '\r' | sed -n 's/^ *versionName=//p' | sed -n 1p; }
@@ -171,13 +172,21 @@ lock() { saw=$("$ADB" -s "$SERIAL" shell dumpsys window policy | tr -d '\r' | se
 is_locked() { lock; [ "$saw" = true ]; }
 is_open() { lock; [ "$saw" = false ]; }
 press_sleep() { "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_SLEEP; }
-# The lock screen may miss a digit, so the next look says what came of it. On a machine with too much to do the phone may put
-# up its own "isn't responding" with "Close app" chosen: nothing is typed into that.
+# On a machine with too much to do the phone may put up its own "isn't responding" with "Close app" chosen. A key pressed there, the
+# home key too, ends what it names, and if that is the system's interface, it starts again and locks the phone. The answer is Wait.
+answer_wait() {
+  local at
+  "$ADB" -s "$SERIAL" shell 'rm -f /data/local/tmp/front.xml; uiautomator dump /data/local/tmp/front.xml' > /dev/null 2>&1 || true
+  at=$("$ADB" -s "$SERIAL" shell cat /data/local/tmp/front.xml 2> /dev/null | tr '<>' '\n\n' | grep 'android:id/aerr_wait"' | sed 's/.* bounds="\([^"]*\)".*/\1/; s/[^0-9]/ /g') || return 0
+  set -- $at
+  [ $# != 4 ] || "$ADB" -s "$SERIAL" shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
+# The lock screen may miss a digit, so the next look says what came of it.
 type_pin() {
   "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP
   "$ADB" -s "$SERIAL" shell wm dismiss-keyguard
   sleep 2
-  case $(front) in *"Not Responding"*) return ;; esac
+  case $(front) in *"Not Responding"*) answer_wait; return ;; esac
   "$ADB" -s "$SERIAL" shell input text "$PIN"
   "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_ENTER
   sleep 1
@@ -192,7 +201,7 @@ for a in window_animation_scale transition_animation_scale animator_duration_sca
 "$ADB" -s "$SERIAL" shell device_config put interaction_jank_monitor enabled false || stop "the phone did not take the setting"
 # The home screen may come up late too, over whatever is there by then, and it may go away again for a moment.
 is_home() { saw=$(front); case $saw in *com.android.launcher3*) ;; *) return 1 ;; esac; }
-press_home() { "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_HOME; }
+press_home() { case $(front) in *"Not Responding"*) answer_wait ;; *) "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_HOME ;; esac; }
 stays 60 is_home press_home || stop "the home screen did not come and stay; in front: $(front)"
 else
   step chrome "$(version com.android.chrome)"
@@ -208,11 +217,18 @@ INSTALLED=yes
 set -- -e class "$CLASSES" -e notClass engine.vp.HttpsTransportTest#proxiesAreIgnored
 [ -n "$HAND" ] || set -- "$@" -e pin "$PIN"
 { "$ADB" -s "$SERIAL" shell am instrument -w -r "$@" "$APP.test/androidx.test.runner.AndroidJUnitRunner" 2>&1 || true; } | tee "$WORK/walk.log" |
-  while IFS= read -r line; do case $line in "INSTRUMENTATION_STATUS: say="*) echo ">>> ${line#*say=}" ;; esac; done
+  while IFS= read -r line; do
+    case $line in
+      "INSTRUMENTATION_STATUS: say="*) echo ">>> ${line#*say=}" ;;
+      # A test wants this finger on the emulator's sensor. A phone in someone's hand has its own.
+      "INSTRUMENTATION_STATUS: finger="[0-9]*) [ -n "$HAND" ] || lay "$(printf %s "${line#*finger=}" | tr -d '\r')" || true ;;
+    esac
+  done
 "$ADB" -s "$SERIAL" pull "/sdcard/Android/data/$APP/files/walk/." "$PICTURES" > /dev/null 2>&1 || true
 tr -d '\r' < "$WORK/walk.log" | awk -F= '/^INSTRUMENTATION_STATUS: test=/ { name = $2 }
-  # 1 is a test that begins, 2 a line for the one who holds the phone.
+  # 1 is a test that begins, 2 something it says meanwhile.
   /^INSTRUMENTATION_STATUS_CODE: / { split($0, part, ": "); if (part[2] != 1 && part[2] != 2) printf "%-10s %s\n", (part[2] == 0 ? "ok" : "FAIL"), name }'
+step starts "seconds to the app's start screen:$(tr -d '\r' < "$WORK/walk.log" | sed -n 's/^INSTRUMENTATION_STATUS: start=//p' | sort -n | awk '{ printf " %.1f", $1 / 1000 }')"
 ran=$(tr -d '\r' < "$WORK/walk.log" | grep -c '^INSTRUMENTATION_STATUS_CODE: 1$' || true)
 passed=$(tr -d '\r' < "$WORK/walk.log" | grep -c '^INSTRUMENTATION_STATUS_CODE: 0$' || true)
 tests() { grep -cE '^    @Test( |$)' "$1" || true; }
