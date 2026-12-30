@@ -26,9 +26,10 @@ What it establishes:
   either would hand the scheme to whoever breaks P-256 first, which is the entire reason the
   card carries two signatures.
 
-  AND THE DURESS KEY IS NOT ON THE CARD TO READ. The duress key never appears in the object,
-  and a duress response has the shape of a normal one. The drill
-  asserts both, because "the duress feature is invisible" is a claim about bytes.
+  AND THE CARD OBJECT SAYS NOTHING OF A DURESS PIN. It carries no duress key and no reading
+  key. Both PINs answer under the key the object names, with one handle and with fields of the
+  same lengths, and the authority opens the seal and reads which PIN it was. The drill
+  asserts each, because "the duress feature is invisible" is a claim about bytes.
 
 Run: python3 scripts/polaris-card-profile-drill.py
 Exit 0 iff every case holds, 3 to skip.
@@ -65,6 +66,7 @@ def _row(label, got, want):
 def main():
     try:
         import card_profile as cp
+        import emulator as em
     except ImportError as e:  # noqa: BLE001
         print("card-profile drill needs polaris_card: %s" % e, file=sys.stderr)
         return 3
@@ -186,27 +188,53 @@ def main():
          cp.verify_card(blob, verify_classical=verify_p256(issuer),
                         require_pq=True)["authentic"], False)
 
-    # THE DURESS SLOT: the card object does not carry its key, and its response has the normal length.
-    normal_secret, duress_secret = os.urandom(32), os.urandom(32)
-    blob_hex = blob.hex()
-    _row("the duress key does not appear in the card object anywhere",
-         duress_secret.hex() in blob_hex or "duress" in str(cp.decode(blob)), False)
+    # THE TWO PINS: one key and one handle for the reader, and a seal that the authority opens.
+    token, detail = em.new_software_token()
     challenge = os.urandom(32)
-    n_body = cp.response_body(challenge, "reader-a",
-                              cp.pairwise_handle(normal_secret, "reader-a"))
-    d_body = cp.response_body(challenge, "reader-a",
-                              cp.pairwise_handle(duress_secret, "reader-a"))
+
+    def answer(pin, scope="reader-a", mode=cp.MODE_OBJECT):
+        token.transmit(em.select())
+        token.transmit(em.verify_pin(pin))
+        return dict(em.parse_signed_response(token.transmit(em.sign_challenge(
+            scope, challenge, mode))), mode=mode, challenge=challenge, scope=scope)
+
+    def accepts(a, key):
+        body = cp.response_body(a["mode"], a["challenge"], a["scope"], a["handle"],
+                                a["scope_key"], a["seal"])
+        try:
+            ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), key).verify(
+                em.der_from_raw(a["signature"]), body, ec.ECDSA(hashes.SHA256()))
+            return True
+        except Exception:      # noqa: BLE001 - any failure is a refusal
+            return False
+
+    card_object = detail["card_object"]
+    named = cp.decode(card_object)["card_key_classical"]
+    _row("a duress key does not appear in the card object, nor a reading key",
+         detail["reading_key"] in card_object or "duress" in str(cp.decode(card_object)), False)
+    normal, duress = answer("1234"), answer("9999")
+    _row("a reader checking the key in the card object accepts either PIN",
+         (accepts(normal, named), accepts(duress, named)), (True, True))
+    _row("...and learns the same handle from both", normal["handle"] == duress["handle"], True)
+    fields_of = ("handle", "scope_key", "seal", "signature")
     _row("a duress response is the same SHAPE as a normal one",
-         len(n_body), len(d_body))
-    _row("...and a different value, or the authority could not tell them apart",
-         n_body != d_body, True)
+         [len(normal[f]) for f in fields_of], [len(duress[f]) for f in fields_of])
+    _row("...while the authority reads which PIN it was",
+         [cp.open_seal(a, detail["reading_key"], detail["agree"]) for a in (normal, duress)],
+         ["normal", "duress"])
 
     # THE PAIRWISE PROPERTY, at the card.
-    a = cp.pairwise_handle(normal_secret, "reader-a")
-    b = cp.pairwise_handle(normal_secret, "reader-b")
-    _row("one reader recognises the same card twice",
-         a == cp.pairwise_handle(normal_secret, "reader-a"), True)
-    _row("...and two readers get different handles from the same card", a == b, False)
+    a, again, b = (answer("1234", s, cp.MODE_KEY) for s in ("reader-a", "reader-a", "reader-b"))
+    _row("one reader recognizes the same card twice",
+         (a["handle"], a["scope_key"]) == (again["handle"], again["scope_key"]), True)
+    _row("...and two readers get different handles from the same card",
+         a["handle"] == b["handle"], False)
+    _row("...and two readers' answers share no handle and no key",
+         a["handle"] == b["handle"] or a["scope_key"] == b["scope_key"]
+         or named in (a["scope_key"], b["scope_key"]), False)
+    _row("...each under the key it handed over, and no other",
+         (accepts(a, a["scope_key"]), accepts(a, b["scope_key"]), accepts(a, named)),
+         (True, False, False))
 
     # THE PUBLISHED VECTORS are what an implementer who is not running this code matches.
     vpath = os.path.join(ROOT, "polaris_card", "vectors", "card-objects.json")
@@ -242,10 +270,11 @@ def main():
         if not pq:
             print("PARTIAL: the classical half holds -- a card object verifies only under the "
                   "authority that issued it, no single-field edit and no flipped wire byte "
-                  "survives the signature, the duress key appears nowhere in the object, a "
-                  "duress response has the same shape as a normal one, two readers with different scopes get "
-                  "different handles from the same card, and the published vectors still "
-                  "describe this encoder.")
+                  "survives the signature, neither a duress key nor a reading key appears in the "
+                  "object, both PINs answer under the key the object names with one handle and "
+                  "one shape while the authority reads which PIN it was, two readers with "
+                  "different scopes get different handles and different keys from the same card, "
+                  "and the published vectors still describe this encoder.")
             print("\n  NOT EXERCISED: every claim about the TRANSITIONAL card. Whether a valid "
                   "signature under one algorithm rescues a forged one under the other, in "
                   "either direction, needs both legs, and liboqs is not installed here. CI runs "
@@ -258,10 +287,11 @@ def main():
               "algorithm does not rescue a forged one under the other, in either direction, so "
               "breaking the weaker algorithm first is not enough. A verifier that requires "
               "post-quantum refuses today's silicon by policy rather than by format, which is "
-              "what lets one population hold both while the fleet turns over. The duress key "
-              "appears nowhere in the object and a duress response has the same shape as a "
-              "normal one. Two readers with different scopes get different handles from the same card. "
-              "And the published vectors still describe this encoder, which "
+              "what lets one population hold both while the fleet turns over. Neither a duress key "
+              "nor a reading key appears in the object, and both PINs answer under the key the "
+              "object names, with one handle and one shape, while the authority reads which PIN "
+              "it was. Two readers with different scopes get different handles and different keys "
+              "from the same card. And the published vectors still describe this encoder, which "
               "is the only thing an implementer who is not running this code can check.")
         return 0
     print("FAIL: at least one case did not hold", file=sys.stderr)

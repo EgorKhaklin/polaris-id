@@ -6,8 +6,8 @@ Personalization is the moment a database record becomes an object in somebody's 
 the only step where the authority's signature is applied to something that then leaves its
 control, which is why the whole flow is built around two ideas.
 
-KEY GENERATION, NOT KEY INJECTION. The card generates its own keypairs and exports only the
-public halves. An injected key existed somewhere else first: on the personalization host, in
+KEY GENERATION, NOT KEY INJECTION. The card generates its own keypair and exports only the
+public half. An injected key existed somewhere else first: on the personalization host, in
 its memory, possibly in a log or a core dump, and the authority can only ASSERT that it was
 destroyed. A generated key has no such history, so "the private key never left the card" is a
 fact about where it was made rather than a promise about what was deleted. Nothing in this
@@ -15,11 +15,12 @@ module ever holds a private key, and there is no parameter through which one cou
 in. That absence is the design.
 
 EVERY PERSONALIZATION IS AN AUDIT-OF-RECORD EVENT. One append-only CardPersonalization row,
-written in the same transaction as the rest, holding both slot public keys in full because the
-authority has to verify a later presentation and a fingerprint cannot do that. Both slots are
-generated on every card whether or not the holder ever enrolls a duress PIN: if a duress slot
-only existed when one was wanted, its presence in the authority's records would be a fact
-about the holder, and because every card has one the row says nothing about anybody.
+written in the same transaction as the rest, holding two public keys in full: the card's own,
+because the authority has to verify a later presentation and a fingerprint cannot do that, and
+the authority's reading key the card was loaded with. EVERY card is loaded with one whether or
+not the holder ever enrolls a duress PIN: if only some cards had one, its presence in the
+authority's records would be a fact about the holder, and because every card has one the row
+says nothing about anybody.
 
 The refusals matter as much as the flow, and each one is a way a card gets into the world
 carrying something it should not:
@@ -45,6 +46,7 @@ module and that design record are what exist.
 from __future__ import annotations
 
 import hashlib
+import struct
 
 try:
     from polaris_card import card_profile as cp, emulator as em   # type: ignore
@@ -71,9 +73,9 @@ def already_personalized(conn, token_id) -> bool:
         return cur.fetchone() is not None
 
 
-def personalize(conn, token_id, card, *, issuer_sign, issuer_verify=None, operator_user_id=None,
-                expires_at=None, issued_at=None, sign_pq=None, card_key_pq=None,
-                issuer_verify_pq=None):
+def personalize(conn, token_id, card, *, issuer_sign, reading_key, issuer_verify=None,
+                operator_user_id=None, expires_at=None, issued_at=None, sign_pq=None,
+                card_key_pq=None, issuer_verify_pq=None):
     """Personalize `card` for credential `token_id`. Returns the recorded row.
 
     `issuer_sign(digest) -> bytes` is the authority's signing key, which lives in custody
@@ -81,7 +83,10 @@ def personalize(conn, token_id, card, *, issuer_sign, issuer_verify=None, operat
     the object before it is recorded; skipping it is allowed but leaves the last chance to
     catch a broken signing path unused. `issuer_verify_pq` is the same for the ML-DSA-65
     signature a card made with `sign_pq` carries: given either check, a card is recorded when
-    every signature on it was checked."""
+    every signature on it was checked.
+
+    `reading_key` is the authority's PUBLIC reading key, 65 bytes, SEC1 uncompressed. The card is
+    loaded with it, and seals which PIN was used to it in every answer it makes."""
     row = credential_for(conn, token_id)
     if row is None:
         raise PersonalizationRefused(f"no such credential: {token_id}")
@@ -116,15 +121,13 @@ def personalize(conn, token_id, card, *, issuer_sign, issuer_verify=None, operat
             "this card is not blank. A card is personalized once for the life of the part; one "
             "that could be re-personalized in the field is a forgery machine with a legitimate "
             "serial number")
-    generated = em.parse_generated_keys(card.transmit(em.generate_keypair()))
-    if generated is None:
-        raise PersonalizationRefused("the card did not generate a keypair")
-    normal_pub, duress_pub = generated
-    if normal_pub == duress_pub:
+    object_key = em.parse_generated_key(card.transmit(em.generate_keypair(reading_key)))
+    if object_key is None:
         raise PersonalizationRefused(
-            "the card returned the same key for both slots; the authority would then be unable "
-            "to tell a duress presentation from an ordinary one, which is the one party that "
-            "must be able to")
+            "the card did not generate a keypair for this reading key")
+    if object_key == reading_key:
+        raise PersonalizationRefused(
+            "the card returned the authority's reading key as its own; it has not generated one")
 
     if issued_at is None:
         issued_at = 1_757_000_000
@@ -135,7 +138,7 @@ def personalize(conn, token_id, card, *, issuer_sign, issuer_verify=None, operat
                      issuing_authority=row["issuing_agency_id"],
                      activation_sequence=row["activation_sequence"],
                      issued_at=int(issued_at), expires_at=int(expires_at),
-                     card_key_classical=normal_pub, sign_classical=issuer_sign)
+                     card_key_classical=object_key, sign_classical=issuer_sign)
     if card_key_pq is not None and sign_pq is not None:
         fields_kw["card_key_pq"] = card_key_pq
         fields_kw["sign_pq"] = sign_pq
@@ -166,7 +169,7 @@ def personalize(conn, token_id, card, *, issuer_sign, issuer_verify=None, operat
             "RETURNING personalization_id, personalized_at",
             (token_id, row["issuing_agency_id"],
              psycopg2.Binary(cp.credential_ref(row["token_value"])),
-             cp.PROFILE_VERSION, psycopg2.Binary(normal_pub), psycopg2.Binary(duress_pub),
+             cp.PROFILE_VERSION, psycopg2.Binary(object_key), psycopg2.Binary(reading_key),
              psycopg2.Binary(digest), operator_user_id))
         recorded = cur.fetchone()
     conn.commit()
@@ -175,30 +178,39 @@ def personalize(conn, token_id, card, *, issuer_sign, issuer_verify=None, operat
         "personalized_at": recorded["personalized_at"],
         "token_id": token_id,
         "card_object": card_object,
-        "normal_public_key": normal_pub,
-        "duress_public_key": duress_pub,
+        "normal_public_key": object_key,
+        "duress_public_key": reading_key,
         "card_object_sha3_256": digest,
     }
 
 
-def slot_for_presentation(conn, token_id, verify_signature):
-    """Which slot signed a presentation: 'normal', 'duress', or None.
+def slot_for_presentation(conn, token_id, answer, *, verify_response, agree):
+    """Which PIN slot an object-mode answer was unlocked with: 'normal', 'duress',
+    'unreadable', or None.
 
-    The authority's half of the duress mechanism. `verify_signature(public_key) -> bool` is the
-    caller's verification against one candidate key. A verifier at the counter never calls
-    this; it sees a well-formed response either way and its screen says success. This runs
-    where the alert is raised, which is why an offline verifier cannot raise one."""
+    The authority's half of the duress mechanism. `answer` is what the reader forwards: mode,
+    challenge, scope, handle, scope_key (empty), seal and signature. `verify_response(key, body,
+    signature) -> bool` is the caller's P-256 verification. `agree(reading_key, point)` is the
+    authority's key agreement in custody under the private half of `reading_key`; this function
+    never holds that key. A verifier at the counter never calls this; it sees one answer either
+    way and its screen says success.
+
+    None is an answer this card did not sign, and one that lacks a field or has it with another
+    type is such an answer. 'unreadable' is one it did sign whose seal this reading key does not
+    open. Neither is 'normal', and a caller must not treat it so."""
     with conn.cursor() as cur:
         cur.execute("SELECT normal_public_key, duress_public_key FROM CardPersonalization "
                     "WHERE token_id = %s", (token_id,))
         row = cur.fetchone()
-    if row is None:
+    if row is None or cp.misshapen(answer) or answer["mode"] != cp.MODE_OBJECT:
         return None
-    # Both are tried, always, so the work does not depend on the answer.
-    normal_ok = bool(verify_signature(bytes(row["normal_public_key"])))
-    duress_ok = bool(verify_signature(bytes(row["duress_public_key"])))
-    if duress_ok:
-        return "duress"
-    if normal_ok:
-        return "normal"
-    return None
+    object_key, reading_key = bytes(row["normal_public_key"]), bytes(row["duress_public_key"])
+    try:
+        body = cp.response_body(answer["mode"], answer["challenge"], answer["scope"],
+                                answer["handle"], answer["scope_key"], answer["seal"])
+    except (ValueError, struct.error):   # a wrong length, or a scope UTF-8 cannot carry
+        return None
+    if not verify_response(object_key, body, answer["signature"]):
+        return None
+    slot = cp.open_seal(answer, reading_key, lambda point: agree(reading_key, point))
+    return slot or "unreadable"

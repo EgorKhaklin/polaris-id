@@ -93,6 +93,45 @@ def build():
 
 
 
+# Published TEST secrets. No card and no authority ever uses them.
+TEST_CARD_SECRET = bytes(range(1, 33))
+TEST_READING_PRIVATE = "a23fc2d9e89a8a82bf21e993c2d3e479dd169a72db5be42694be73cf10843b24"
+TEST_EPHEMERAL_PRIVATE = "b5de0ba4f9f4b53ceb118246048c1e1875d689a087f29815d38c193c45ab0ce0"
+
+
+def _answers(challenge, scope):
+    """One answer per mode and PIN, every intermediate value included, from the test secrets."""
+    from cryptography.hazmat.primitives.asymmetric import ec
+    chip = em.P256Chip()
+    reading = ec.derive_private_key(int(TEST_READING_PRIVATE, 16), ec.SECP256R1())
+    ephemeral = ec.derive_private_key(int(TEST_EPHEMERAL_PRIVATE, 16), ec.SECP256R1())
+    reading_key = chip._bytes(reading.public_key())
+    point = chip._bytes(ephemeral.public_key(), compressed=True)
+    shared_x = ephemeral.exchange(ec.ECDH(), reading.public_key())
+    handle = cp.pairwise_handle(TEST_CARD_SECRET, scope)
+    scalar = cp.scope_key_scalar(TEST_CARD_SECRET, scope)
+    scope_key = chip.public_of(scalar)
+    cases = []
+    for mode in (cp.MODE_KEY, cp.MODE_OBJECT):
+        shown = scope_key if mode == cp.MODE_KEY else b""
+        head = cp.answer_head(mode, challenge, scope, handle, shown, point)
+        for pin in ("normal", "duress"):
+            seal = point + cp.seal_tag(shared_x, point, reading_key, pin, head)
+            cases.append({"mode": "%02x" % mode, "pin": pin, "seal_hex": seal.hex(),
+                          "response_body_hex": cp.response_body(mode, challenge, scope, handle,
+                                                                shown, seal).hex()})
+    return {
+        "why": ("Every value of an answer but the signature, from published TEST secrets that "
+                "no card and no authority uses. Match these and a card's answer checks at a "
+                "reader and opens at the authority."),
+        "card_secret_hex": TEST_CARD_SECRET.hex(), "reader_scope": scope,
+        "challenge_hex": challenge.hex(), "handle_hex": handle.hex(),
+        "scope_key_scalar_hex": scalar.hex(), "scope_key_hex": scope_key.hex(),
+        "reading_private_hex": TEST_READING_PRIVATE, "reading_key_hex": reading_key.hex(),
+        "ephemeral_private_hex": TEST_EPHEMERAL_PRIVATE, "ephemeral_hex": point.hex(),
+        "shared_x_hex": shared_x.hex(), "cases": cases}
+
+
 def build_apdus():
     """The APDU contract: the command bytes, and the status words a scripted session walks.
 
@@ -102,7 +141,6 @@ def build_apdus():
     challenge, scope and handle. Match those and a reader written against this file works
     against the emulator and against silicon.
     """
-    handle = bytes(range(32))
     challenge = bytes((i * 5 + 2) & 0xFF for i in range(32))
     commands = [
         ("select", "SELECT the application. Nothing else answers before it.",
@@ -115,8 +153,11 @@ def build_apdus():
         ("get_card_object", "Identified mode: the whole signed card object. Needs a verified "
                             "PIN, because the reader learns a stable credential reference.",
          em.get_card_object().hex()),
-        ("sign_challenge", "Key mode: data is scope_len(1) || scope || challenge.",
+        ("sign_challenge", "Key mode, P1=00: data is scope_len(1) || scope || challenge.",
          em.sign_challenge("reader-a", challenge).hex()),
+        ("sign_challenge_object", "Object mode, P1=01: the same data, signed with the key the "
+                                  "card object names.",
+         em.sign_challenge("reader-a", challenge, cp.MODE_OBJECT).hex()),
     ]
     session = [
         ("select", "9000", "the application answers with its doc type, version, tries left"),
@@ -128,35 +169,31 @@ def build_apdus():
                                          "refuses BOTH correct PINs identically"),
         ("unblock (correct PUK)", "9000", "the retry counter is restored"),
         ("verify_pin (normal or duress)", "9000", "identical either way"),
-        ("sign_challenge", "9000", "handle_len(1) || handle || sig_len(2) || sig"),
+        ("sign_challenge", "9000", "20 || handle || key_len(1) || scope key || 41 || seal || "
+                                   "0040 || r || s; key_len is 41 in key mode and 00 in object "
+                                   "mode"),
     ]
     return {
         "profile": cp.DOC_TYPE,
         "class_byte": "80",
-        "note": ("Signatures and pairwise handles are NOT pinned here: they depend on keys, "
-                 "and pinning them would pin a key every implementer would need. The command "
-                 "encodings, the status-word protocol and response_body_hex below are the "
-                 "deterministic contract."),
+        "note": ("Signatures are NOT pinned here: a card draws a fresh number for each. The "
+                 "command encodings, the status-word protocol and the answers below, made from "
+                 "published test secrets, are the deterministic contract."),
         "status_words": {
             "9000": "success",
             "63cX": "wrong PIN or PUK; X is the number of attempts remaining",
             "6982": "security status not satisfied (no PIN verified)",
             "6983": "authentication method blocked",
             "6985": "conditions not satisfied (application not selected)",
-            "6a80": "wrong data (a malformed command, or a challenge under 16 bytes)",
+            "6a80": "wrong data (a malformed command, an empty scope, or a challenge under 16 "
+                    "bytes)",
+            "6a86": "wrong P1 or P2 (a mode this card does not know)",
             "6d00": "instruction not supported",
             "6e00": "class not supported",
         },
         "commands": [{"name": n, "why": w, "apdu_hex": h} for n, w, h in commands],
         "session": [{"step": s_, "sw": sw, "meaning": m} for s_, sw, m in session],
-        "response_body": {
-            "why": ("What the card signs at presentation. Length-prefixed so no concatenation "
-                    "trick can shift the boundary between challenge and scope."),
-            "challenge_hex": challenge.hex(),
-            "reader_scope": "reader-a",
-            "handle_hex": handle.hex(),
-            "response_body_hex": cp.response_body(challenge, "reader-a", handle).hex(),
-        },
+        "answers": _answers(challenge, "reader-a"),
     }
 
 

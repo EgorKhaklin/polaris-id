@@ -633,14 +633,14 @@ enrolled.
 **Affected:** the anti-coercion property, which is the vocation above C1-C10
 
 **Controls:**
-- The card object carries only the normal slot's public key. Carrying both would
-  make the existence of a duress key readable off the card.
+- The card object names the card's own key, and carries no reading key and nothing
+  that says duress. Both PINs unlock that one key.
 - Both PINs unlock, with the same response shape, the same timing within the
   drill's limit, the same retry counter and the same unblock procedure.
-- The duress signal is raised by the authority, which holds both public keys, on
-  the online path only ([duress-codes.md](duress-codes.md)).
+- Which PIN was used is for the authority to read: every answer carries a seal, and
+  the authority opens it with its reading key ([card-profile.md](card-profile.md) §4).
 - The drill asserts that a duress response is the same shape as a normal one and
-  that the duress key appears nowhere in the object.
+  that no reading key appears in the object.
 
 **Residual risk:** ACCEPTED, and stated in the profile. **An offline verifier
 cannot raise a duress alarm**, because there is nobody to raise it to. The card

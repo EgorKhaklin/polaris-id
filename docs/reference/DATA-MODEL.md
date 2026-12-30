@@ -486,12 +486,14 @@ append-only by trigger (`trg_authority_key_event_append_only`) and by privilege.
 
 One row for each credential put on a card, held by the unique index
 `idx_card_personalization_one_per_token`: the credential (`token_id`), the
-issuing agency, `credential_ref` (32 bytes), `profile_version`, the public keys
-of the card's normal and duress slots, the SHA3-256 of the card object, when it
-was personalized, and the operator who did it (`personalized_by`, which may be
-empty). No private key is recorded. Every card has both slots
+issuing agency, `credential_ref` (32 bytes), `profile_version`, the public key the
+card object names (`normal_public_key`), the authority's public reading key the
+card was loaded with (`duress_public_key`), the SHA3-256 of the card object, when
+it was personalized, and the operator who did it (`personalized_by`, which may be
+empty). No private key is recorded. Every card is loaded with a reading key
 (`duress_public_key` is NOT NULL, and `card_slots_differ` holds the two keys
-apart), so a row does not say whether the holder enrolled a duress PIN. Written
+apart), so a row does not say whether the holder enrolled a duress PIN. In a row
+of profile version 1, `duress_public_key` is the card's second key. Written
 by the schema owner; append-only by trigger
 (`trg_card_personalization_append_only`) and by privilege.
 

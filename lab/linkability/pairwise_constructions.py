@@ -44,13 +44,12 @@ THREE THINGS ARE MEASURED, because "they differ" is the least of it:
   3. Is the delimited one free of it, on the same shift? A control. If both collide the
      delimiters are not doing the job either, and the finding is different and worse.
 
-WHAT IT IS NOT. `polaris_card.pairwise_handle` has no caller anywhere in this tree, and the
-collision needs a card_secret whose length varies. So this is not an exploitable path today,
+WHAT IT IS NOT. The collision needs a card_secret whose length varies, which no shipped path
+supplies: the card emulator makes one of 32 bytes. So this is not an exploitable path today,
 and this file does not claim one. It is latent: `check_card_profile_surface` requires
 `def pairwise_handle` to be PRESENT in that file, so the function survives every refactor with
-its name pinned and its construction unpinned, and the day something wires it up it adopts the
-wrong one silently. That is the reviewer's point about source-text checks, demonstrated on a
-real instance rather than in the abstract.
+its name pinned and its construction unpinned. That is the reviewer's point about source-text
+checks, demonstrated on a real instance rather than in the abstract.
 
 Run: python3 lab/linkability/pairwise_constructions.py
 """
@@ -123,7 +122,7 @@ def main():
           "pipe characters to prevent. ==")
     print()
     print("WHAT THIS DOES AND DOES NOT SAY. It is not an exploit and does not claim one: "
-          "polaris_card.pairwise_handle has no caller in this tree, and the collision needs a "
+          "the collision needs a "
           "card_secret of varying length, which no shipped path supplies. What it establishes "
           "is that the tree states one construction and ships two, so the inconsistency is a "
           "fact rather than a reading. It proposes no change: whether the card should adopt "

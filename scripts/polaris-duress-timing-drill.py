@@ -20,8 +20,8 @@ So this drill measures. Three questions, each of which is a way the holder gets 
   one. That is worse than a slow duress path, because it endangers the holders who did NOT opt
   in as a way of endangering the ones who did.
 
-  AND DO THE COMMANDS AROUND THE PIN DIFFER? The PIN check and then the signing request, one after
-  the other. The request is refused under either PIN here, so no signature is timed.
+  AND DOES THE WHOLE PRESENTATION DIFFER? Not just the PIN check: select, verify, then sign, as the
+  reader drives it, in each of the card's two modes. A card that did not sign fails the drill.
 
 A right PIN and a wrong one DO differ in time, by a hundred nanoseconds or so, and that is
 measured and reported rather than asserted away. It is not a leak: the status word already
@@ -34,7 +34,8 @@ see how often chance alone produces a median gap as large as the observed one. I
 gap is unremarkable among shuffles, the timing carries no signal AT THIS SAMPLE SIZE. That is
 the honest claim, and the drill prints the smallest gap it could have detected rather than
 saying there is none. A real leak fails both independent trials; noise does not, which is why
-it takes two.
+it takes two. A whole presentation is judged on the median of its paired gaps instead: both PINs
+on one card, in random order within each pair.
 
 Run: python3 scripts/polaris-duress-timing-drill.py
      POLARIS_DURESS_SAMPLES=800 for a tighter bound.
@@ -141,7 +142,7 @@ def main():
         timed(one, 20)
         return timed(one)
 
-    def trial(make_a, make_b, label, note):
+    def trial(make_pair, label, note):
         """Measure the gap, then judge it against what the PHYSICAL channel could carry.
 
         The permutation test says whether a gap is distinguishable from noise IN THIS PROCESS.
@@ -158,7 +159,7 @@ def main():
         would produce."""
         results = []
         for seed in (0xC0FFEE, 0xBEEF):
-            a, b = make_a(), make_b()
+            a, b = make_pair()
             results.append(permutation_test(a, b, rng=random.Random(seed)))
         observed = statistics.mean(r[0] for r in results)
         detectable = statistics.mean(r[2] for r in results)
@@ -172,36 +173,53 @@ def main():
         return observed, detectable
 
     # 1. THE DURESS PIN AGAINST THE NORMAL ONE, on the same card.
-    trial(lambda: verify_timings("1234"), lambda: verify_timings("9999"),
+    trial(lambda: (verify_timings("1234"), verify_timings("9999")),
           "normal vs duress",
           "a duress PIN costs no observable time over the normal one")
 
     # 2. A CARD WITH AN ENROLLED DURESS PIN AGAINST ONE WITHOUT. The sharp one.
-    trial(lambda: verify_timings("1234", duress_pin="9999"),
-          lambda: verify_timings("1234", duress_pin=None),
+    trial(lambda: (verify_timings("1234", duress_pin="9999"),
+                   verify_timings("1234", duress_pin=None)),
           "enrolled vs not",
           "a card WITH a duress PIN costs no observable time over one without")
 
-    # 3. THE COMMANDS AROUND THE PIN. The signing request is answered 6A80 under either PIN here, so
-    #    what is timed is the sequence of commands, not a signature.
-    def presentation_timings(pin):
-        token, _ = em.new_blank_token()
-        token.transmit(em.select())
-        card_object = _minimal_card_object()
-        token.transmit(em.put_card_object(card_object))
-        verify = em.verify_pin(pin)
-        sign = em.sign_challenge("reader-a", b"\x5a" * 32)
+    # 3. THE WHOLE PRESENTATION, as the reader drives it.
+    def presentation_timings(mode, n=max(SAMPLES // 2, 50)):
+        """Both PINs on ONE card, in random order within each pair. Two cards timed one after
+        the other differ by more than the limit under one and the same PIN: they have different
+        keys, and the machine's load moves between the two blocks."""
+        token, _ = em.new_software_token()
+        sign = em.sign_challenge("reader-a", b"\x5a" * 32, mode)
+        order = random.Random(0x51)
+        samples = {"1234": [], "9999": []}
 
-        def one():
+        def one(pin):
+            t0 = time.perf_counter()
             token.transmit(em.select())
-            token.transmit(verify)
-            token.transmit(sign)
-        timed(one, 20)
-        return timed(one, max(SAMPLES // 2, 50))
+            token.transmit(em.verify_pin(pin))
+            answer = token.transmit(sign)
+            took = time.perf_counter() - t0
+            if em.status_word(answer) != em.SW_OK:
+                raise SystemExit("FAIL: the card did not sign, so there is no presentation to "
+                                 "time")
+            return took
+        for i in range(n + 20):
+            pins = ["1234", "9999"]
+            order.shuffle(pins)
+            for pin in pins:
+                took = one(pin)
+                if i >= 20:
+                    samples[pin].append(took)
+        return samples["1234"], samples["9999"]
 
-    trial(lambda: presentation_timings("1234"), lambda: presentation_timings("9999"),
-          "command sequence",
-          "the commands around a duress PIN cost no observable time either")
+    for mode, name in ((0, "key mode"), (1, "object mode")):
+        # The median of the paired gaps, not the gap of two medians: a change in the machine's
+        # load falls on both halves of a pair and cancels.
+        normal, duress = presentation_timings(mode)
+        gap = abs(statistics.median([d - n for n, d in zip(normal, duress)]))
+        _note("  whole presentation, %s: median paired gap" % name, "%.0f ns" % (gap * 1e9))
+        _row("no observable time, whole presentation (%s)" % name, gap < OBSERVABLE_GAP,
+             True)
 
     # 4. A WRONG PIN AGAINST A CORRECT ONE. Measured and REPORTED, not asserted, because this
     #    difference is not a leak: the status word already says which it was (0x9000 against
@@ -248,10 +266,10 @@ def main():
         return 1
     if _ok_all:
         print("OK: the duress path has the timing of the normal one, within the limit this "
-              "drill sets. A duress PIN takes no longer than the normal one; the "
-              "commands around it take no longer either; "
-              "and, the sharp case, a card whose holder enrolled a "
-              "duress PIN takes no longer than one whose holder did not, because the "
+              "drill sets. A duress PIN costs no observable time over the normal one; a whole duress "
+              "presentation, signature included, costs no observable time over an ordinary one in "
+              "either mode; and, the sharp case, a card whose holder enrolled a "
+              "duress PIN costs no observable time over one whose holder did not, because the "
               "card always holds a duress comparand and always compares against it. A right "
               "PIN and a wrong one do differ, which is measured above and is not a leak: the "
               "status word already announces that difference, and must, because a holder who "
@@ -259,8 +277,8 @@ def main():
               "one matters most: if a card skipped the comparison when no duress PIN was "
               "enrolled, the population would split into two observable classes, and learning "
               "that a card has none would tell a coercer the PIN they just watched was the "
-              "real one. The gaps above are stated with the resolution this run achieved "
-              "rather than rounded to 'no difference', and they are judged against what a "
+              "real one. The PIN check's gaps are stated with the resolution this run achieved "
+              "rather than rounded to 'no difference', and every gap is judged against what a "
               "coercer could observe through a reader (an NFC exchange is milliseconds; the "
               "field's jitter alone is tens of microseconds), not against the nanosecond floor "
               "of a Python process. What carries over to an applet is the structural half: "
@@ -271,15 +289,6 @@ def main():
     print("FAIL: a timing gap the reader must not be able to see exceeded %.0f us"
           % (OBSERVABLE_GAP * 1e6), file=sys.stderr)
     return 1
-
-
-def _minimal_card_object():
-    from polaris_card import card_profile as cp
-    return cp.build_card(token_value="TIMING-DRILL", issuing_authority=1,
-                         activation_sequence=1, issued_at=1_757_000_000,
-                         expires_at=1_914_766_400,
-                         card_key_classical=bytes(cp.CLASSICAL_KEY_LEN),
-                         sign_classical=lambda d: b"\x01" * 71)
 
 
 if __name__ == "__main__":

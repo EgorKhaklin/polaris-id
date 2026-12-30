@@ -1,4 +1,44 @@
 {
+  "answers": {
+    "card_secret_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+    "cases": [
+      {
+        "mode": "00",
+        "pin": "normal",
+        "response_body_hex": "706f6c617269732d636172642d726573706f6e73652f3200002002070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989d00087265616465722d617c0ff098c084ff72018d81ca126016b287ea6ec5c9e627de2b0e0281af3f836804ccbcca9b2e31157e187588b2aac6ae1272f4636155163c7aa0eb314851a253b2c9ee0b721a59fa64a63a00fe94f2956ac980d9bc84b461119277f04dfe4a497c02925f1d485e300c8a4a8917c17d5adec51f5d9443a860b00e08605ba610e7047d7d382318111b88b60bfea5a59289f3cf0a91611f00e417e9880dad12eb887aba",
+        "seal_hex": "02925f1d485e300c8a4a8917c17d5adec51f5d9443a860b00e08605ba610e7047d7d382318111b88b60bfea5a59289f3cf0a91611f00e417e9880dad12eb887aba"
+      },
+      {
+        "mode": "00",
+        "pin": "duress",
+        "response_body_hex": "706f6c617269732d636172642d726573706f6e73652f3200002002070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989d00087265616465722d617c0ff098c084ff72018d81ca126016b287ea6ec5c9e627de2b0e0281af3f836804ccbcca9b2e31157e187588b2aac6ae1272f4636155163c7aa0eb314851a253b2c9ee0b721a59fa64a63a00fe94f2956ac980d9bc84b461119277f04dfe4a497c02925f1d485e300c8a4a8917c17d5adec51f5d9443a860b00e08605ba610e7047d7000c90828392beaba6222d9591c1ea6fc9ddeefca3fd4b41440252e71680c68",
+        "seal_hex": "02925f1d485e300c8a4a8917c17d5adec51f5d9443a860b00e08605ba610e7047d7000c90828392beaba6222d9591c1ea6fc9ddeefca3fd4b41440252e71680c68"
+      },
+      {
+        "mode": "01",
+        "pin": "normal",
+        "response_body_hex": "706f6c617269732d636172642d726573706f6e73652f3201002002070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989d00087265616465722d617c0ff098c084ff72018d81ca126016b287ea6ec5c9e627de2b0e0281af3f836802925f1d485e300c8a4a8917c17d5adec51f5d9443a860b00e08605ba610e7047d555828826b98db70b05b9fe43b6d49f760f746f06c293920abf0bc227894a18d",
+        "seal_hex": "02925f1d485e300c8a4a8917c17d5adec51f5d9443a860b00e08605ba610e7047d555828826b98db70b05b9fe43b6d49f760f746f06c293920abf0bc227894a18d"
+      },
+      {
+        "mode": "01",
+        "pin": "duress",
+        "response_body_hex": "706f6c617269732d636172642d726573706f6e73652f3201002002070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989d00087265616465722d617c0ff098c084ff72018d81ca126016b287ea6ec5c9e627de2b0e0281af3f836802925f1d485e300c8a4a8917c17d5adec51f5d9443a860b00e08605ba610e7047d38a38b95e13356910eed9822813eca7412318f66104fd86c7a8c7ccf54535160",
+        "seal_hex": "02925f1d485e300c8a4a8917c17d5adec51f5d9443a860b00e08605ba610e7047d38a38b95e13356910eed9822813eca7412318f66104fd86c7a8c7ccf54535160"
+      }
+    ],
+    "challenge_hex": "02070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989d",
+    "ephemeral_hex": "02925f1d485e300c8a4a8917c17d5adec51f5d9443a860b00e08605ba610e7047d",
+    "ephemeral_private_hex": "b5de0ba4f9f4b53ceb118246048c1e1875d689a087f29815d38c193c45ab0ce0",
+    "handle_hex": "7c0ff098c084ff72018d81ca126016b287ea6ec5c9e627de2b0e0281af3f8368",
+    "reader_scope": "reader-a",
+    "reading_key_hex": "046e327f40a009c7df2caa6102a7d2b7e92ec4952e52ac8f1aad0ab7f5661673e9696ae2b1941fe51b86be08ff3b90e2f1ece53f9daf54646f5590f7a1970e814b",
+    "reading_private_hex": "a23fc2d9e89a8a82bf21e993c2d3e479dd169a72db5be42694be73cf10843b24",
+    "scope_key_hex": "04ccbcca9b2e31157e187588b2aac6ae1272f4636155163c7aa0eb314851a253b2c9ee0b721a59fa64a63a00fe94f2956ac980d9bc84b461119277f04dfe4a497c",
+    "scope_key_scalar_hex": "574694bbeba59306d5feef838e2b413887cb4e5b8375472694993b3c93bd0a68",
+    "shared_x_hex": "081bd67303ec94fb6b8f9411287d31b7a436f487f0ea44eae27c52fdf2c5a644",
+    "why": "Every value of an answer but the signature, from published TEST secrets that no card and no authority uses. Match these and a card's answer checks at a reader and opens at the authority."
+  },
   "class_byte": "80",
   "commands": [
     {
@@ -24,18 +64,16 @@
     {
       "apdu_hex": "8034000029087265616465722d6102070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989d",
       "name": "sign_challenge",
-      "why": "Key mode: data is scope_len(1) || scope || challenge."
+      "why": "Key mode, P1=00: data is scope_len(1) || scope || challenge."
+    },
+    {
+      "apdu_hex": "8034010029087265616465722d6102070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989d",
+      "name": "sign_challenge_object",
+      "why": "Object mode, P1=01: the same data, signed with the key the card object names."
     }
   ],
-  "note": "Signatures and pairwise handles are NOT pinned here: they depend on keys, and pinning them would pin a key every implementer would need. The command encodings, the status-word protocol and response_body_hex below are the deterministic contract.",
+  "note": "Signatures are NOT pinned here: a card draws a fresh number for each. The command encodings, the status-word protocol and the answers below, made from published test secrets, are the deterministic contract.",
   "profile": "id.polaris.card.1",
-  "response_body": {
-    "challenge_hex": "02070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989d",
-    "handle_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-    "reader_scope": "reader-a",
-    "response_body_hex": "706f6c617269732d636172642d726573706f6e73652f31002002070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989d00087265616465722d61000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-    "why": "What the card signs at presentation. Length-prefixed so no concatenation trick can shift the boundary between challenge and scope."
-  },
   "session": [
     {
       "meaning": "the application answers with its doc type, version, tries left",
@@ -78,7 +116,7 @@
       "sw": "9000"
     },
     {
-      "meaning": "handle_len(1) || handle || sig_len(2) || sig",
+      "meaning": "20 || handle || key_len(1) || scope key || 41 || seal || 0040 || r || s; key_len is 41 in key mode and 00 in object mode",
       "step": "sign_challenge",
       "sw": "9000"
     }
@@ -88,7 +126,8 @@
     "6982": "security status not satisfied (no PIN verified)",
     "6983": "authentication method blocked",
     "6985": "conditions not satisfied (application not selected)",
-    "6a80": "wrong data (a malformed command, or a challenge under 16 bytes)",
+    "6a80": "wrong data (a malformed command, an empty scope, or a challenge under 16 bytes)",
+    "6a86": "wrong P1 or P2 (a mode this card does not know)",
     "6d00": "instruction not supported",
     "6e00": "class not supported",
     "9000": "success"

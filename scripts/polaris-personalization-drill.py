@@ -10,7 +10,7 @@ right, and there is no recall.
 What this establishes, against a real database and a real card:
 
   THE PRIVATE KEY NEVER LEAVES THE CARD, AND THAT IS STRUCTURAL. The card generates its own
-  keypairs and hands back only the public halves. The drill asserts that the private key the
+  keypair and hands back only the public half. The drill asserts that the private key the
   card kept appears NOWHERE in what personalization produced or recorded: not in the returned
   object, not in the card object, not in the audit-of-record row. An injected key would have
   existed on the personalization host first, and the authority could only assert that it was
@@ -28,12 +28,13 @@ What this establishes, against a real database and a real card:
   ONLY AN ACTIVE CREDENTIAL IS PERSONALIZED. A revoked one is refused, because a signed object
   for something the authority has withdrawn is exactly what should not be in the world.
 
-  EVERY CARD CARRIES A DURESS SLOT. Whether or not the holder ever enrolls a duress PIN. If a
-  duress slot only existed when one was wanted, its presence in the authority's records would
-  be a fact about the holder.
+  EVERY CARD IS LOADED WITH THE AUTHORITY'S READING KEY. Whether or not the holder ever enrolls
+  a duress PIN. If one were only recorded when a duress PIN was wanted, its presence in the
+  authority's records would be a fact about the holder.
 
   AND THE CARD WORKS AFTERWARDS. The whole point: present the personalized card and have the
-  authority resolve which slot signed, from the keys this flow recorded.
+  authority read which PIN was used, from the row this flow recorded and the private half of
+  its reading key.
 
 The drill builds and drops its OWN database. It could have cleaned up after itself in the
 shared one, but the only way to delete a CardPersonalization row is to turn off the append-only
@@ -146,6 +147,7 @@ def main():
             return 3
         token_id = free[0]
 
+        reading_key, custody = em.new_reading_key()
         card, kept = em.new_blank_token()
         card.transmit(em.select())
         _row("a card arrives blank, with nothing to present", card.state, em.STATE_BLANK)
@@ -155,16 +157,16 @@ def main():
              == em.SW_CONDITIONS_NOT_SATISFIED, True)
 
         result = pz.personalize(conn, token_id, card, issuer_sign=issuer_sign,
-                                issuer_verify=issuer_verify)
+                                reading_key=reading_key, issuer_verify=issuer_verify)
         _row("personalizing it writes one audit-of-record row",
              result["personalization_id"] > 0, True)
         _row("...and the card is now personalized", card.state, em.STATE_PERSONALIZED)
 
         # THE PRIVATE KEY NEVER LEAVES THE CARD.
-        private_bytes = kept["normal"].private_bytes(
+        private_bytes = kept["object"].private_bytes(
             serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
             serialization.NoEncryption())
-        secret_scalar = kept["normal"].private_numbers().private_value.to_bytes(32, "big")
+        secret_scalar = kept["object"].private_numbers().private_value.to_bytes(32, "big")
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM CardPersonalization WHERE token_id = %s", (token_id,))
             recorded = cur.fetchone()
@@ -176,7 +178,7 @@ def main():
                 for v in recorded.values()),
         }
         leaked = [name for name, blob in haystacks.items()
-                  if secret_scalar in blob or private_bytes in blob]
+                  if secret_scalar in blob or private_bytes in blob or card._secret in blob]
         _row("the private key the card kept appears in NOTHING it produced", leaked, [])
         _row("...and personalization has no parameter to inject one through",
              "private" in str(pz.personalize.__code__.co_varnames), False)
@@ -199,7 +201,8 @@ def main():
 
         # A CARD IS PERSONALIZED ONCE.
         _row("the card refuses a second GENERATE KEYPAIR",
-             em.status_word(card.transmit(em.generate_keypair())), em.SW_ALREADY_PERSONALIZED)
+             em.status_word(card.transmit(em.generate_keypair(reading_key))),
+             em.SW_ALREADY_PERSONALIZED)
         _row("...and a second PUT CARD OBJECT",
              em.status_word(card.transmit(em.put_card_object(result["card_object"]))),
              em.SW_ALREADY_PERSONALIZED)
@@ -208,7 +211,8 @@ def main():
         second, _ = em.new_blank_token()
         second.transmit(em.select())
         try:
-            pz.personalize(conn, token_id, second, issuer_sign=issuer_sign)
+            pz.personalize(conn, token_id, second, issuer_sign=issuer_sign,
+                           reading_key=reading_key)
             second_refused = False
         except pz.PersonalizationRefused:
             second_refused = True
@@ -220,16 +224,17 @@ def main():
             third, _ = em.new_blank_token()
             third.transmit(em.select())
             try:
-                pz.personalize(conn, inactive["token_id"], third, issuer_sign=issuer_sign)
+                pz.personalize(conn, inactive["token_id"], third, issuer_sign=issuer_sign,
+                               reading_key=reading_key)
                 inactive_refused = False
             except pz.PersonalizationRefused:
                 inactive_refused = True
             _row("a credential that is not ACTIVE is refused", inactive_refused, True)
 
-        # EVERY CARD CARRIES A DURESS SLOT, and it is not on the card.
-        _row("the record carries a duress slot for this card",
-             len(bytes(recorded["duress_public_key"])) > 0, True)
-        _row("...which differs from the normal slot",
+        # EVERY CARD IS LOADED WITH THE READING KEY, and its object does not say so.
+        _row("the record carries the reading key this card was loaded with",
+             bytes(recorded["duress_public_key"]) == reading_key, True)
+        _row("...which differs from the key the card object names",
              bytes(recorded["duress_public_key"]) == bytes(recorded["normal_public_key"]), False)
         _row("...and does NOT appear in the card object itself",
              bytes(recorded["duress_public_key"]) in result["card_object"], False)
@@ -244,25 +249,59 @@ def main():
             card.transmit(em.select())
             card.transmit(em.verify_pin(pin))
             challenge = os.urandom(32)
-            handle, sig = em.parse_signed_response(card.transmit(em.sign_challenge(scope, challenge)))
-            body = cp.response_body(challenge, scope, handle)
-            return hashlib.sha256(body).digest(), sig
+            answer = em.parse_signed_response(card.transmit(
+                em.sign_challenge(scope, challenge, cp.MODE_OBJECT)))
+            return dict(answer, mode=cp.MODE_OBJECT, challenge=challenge, scope=scope)
 
-        def slot_of(pin):
-            digest, sig = present(pin)
+        def verify(public_key, body, sig):
+            try:
+                ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), public_key).verify(
+                    em.der_from_raw(sig), body, ec.ECDSA(hashes.SHA256()))
+                return True
+            except Exception:      # noqa: BLE001
+                return False
 
-            def verify(public_key):
-                try:
-                    ec.EllipticCurvePublicKey.from_encoded_point(
-                        ec.SECP256R1(), public_key).verify(em.der_from_raw(sig), digest, alg)
-                    return True
-                except Exception:      # noqa: BLE001
-                    return False
-            return pz.slot_for_presentation(conn, token_id, verify)
+        def agree(key, point):
+            return custody(point) if key == reading_key else None
+
+        def slot_of(pin, **changed):
+            return pz.slot_for_presentation(conn, token_id, dict(present(pin), **changed),
+                                            verify_response=verify, agree=agree)
 
         _row("the personalized card presents, and the authority sees the normal slot",
              slot_of("1234"), "normal")
         _row("...and sees the DURESS slot when that PIN was used", slot_of("9999"), "duress")
+        _row("an answer whose seal was cut or swapped is not this card's answer",
+             (slot_of("9999", seal=b""), slot_of("9999", seal=present("1234")["seal"])),
+             (None, None))
+        _, stranger = em.new_reading_key()
+        _row("a genuine answer the held key does not open is unreadable, never normal",
+             pz.slot_for_presentation(conn, token_id, present("9999"), verify_response=verify,
+                                      agree=lambda key, point: stranger(point)), "unreadable")
+        other, odd = em.new_software_token(reading_key=reading_key)
+        other.transmit(em.select()); other.transmit(em.verify_pin("9999"))
+        ch = os.urandom(32)
+        foreign = dict(em.parse_signed_response(other.transmit(
+            em.sign_challenge("reader-a", ch, cp.MODE_OBJECT))),
+            mode=cp.MODE_OBJECT, challenge=ch, scope="reader-a")
+        _row("another card's duress answer is not this card's",
+             pz.slot_for_presentation(conn, token_id, foreign, verify_response=verify,
+                                      agree=agree), None)
+        # THE COMPROMISED APPLICATION. It reads the whole row and can write none of it.
+        with conn.cursor() as cur:
+            cur.execute("SELECT has_table_privilege('polaris_app', 'cardpersonalization', p) AS ok"
+                        " FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) p")
+            rights = [r["ok"] for r in cur.fetchall()]
+        _row("the application role reads the row and can write none of it",
+             rights, [True, False, False, False])
+        everything = [bytes(v) for v in recorded.values() if isinstance(v, (bytes, memoryview))]
+        a = present("9999")
+        head = cp.answer_head(a["mode"], a["challenge"], a["scope"], a["handle"], a["scope_key"],
+                              a["seal"][:33])
+        opened = [1 for guess in everything + [k[1:33] for k in everything if len(k) == 65]
+                  for slot in ("normal", "duress")
+                  if cp.seal_tag(guess, a["seal"][:33], reading_key, slot, head) == a["seal"][33:]]
+        _row("...and nothing recorded in it opens a seal", opened, [])
         card.transmit(em.select()); card.transmit(em.verify_pin("1234"))
         obj = em.payload(card.transmit(em.get_card_object()))
         _row("...and the object it hands over verifies under the issuer that made it",
@@ -284,11 +323,11 @@ def main():
                   "append-only row the database will not let anyone edit or remove. The card "
                   "refuses a second personalization for the life of the part and the database "
                   "refuses a second card for the credential, so a revocation cannot half work. "
-                  "A withdrawn credential is refused. Every card carries a duress slot recorded "
-                  "beside the normal one and absent from the card itself, so its existence is a "
-                  "fact about the system rather than about the holder. And the card presents "
-                  "afterwards, with the authority resolving which slot signed from the keys "
-                  "this flow wrote down.")
+                  "A withdrawn credential is refused. Every card is loaded with the authority's "
+                  "reading key, recorded beside the key the card object names and absent from "
+                  "that object, so its presence is a fact about the system rather than about "
+                  "the holder. And the card presents afterwards, with the authority reading "
+                  "which PIN was used from the row this flow wrote and its own reading key.")
             return 0
         print("FAIL: at least one case did not hold", file=sys.stderr)
         return 1
