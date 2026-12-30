@@ -31,7 +31,7 @@ Every change to what Polaris does names one of seven reasons:
 | EXT-SECURITY | Somebody outside the project found a security problem. |
 | CORE-BUG | Polaris breaks a promise it has published. The change cites the promise and the failing test. |
 | THREAT-MODEL | A test shows an attacker named in the [threat model](design/threat-model.md) gaining something the design withholds. |
-| STRATEGIC-BUILD | A written record in [`lab/strategy/`](../lab/strategy/README.md) argues for it and says, before the work starts, what would prove it wrong. |
+| STRATEGIC-BUILD | A written record in [`lab/strategy/`](../lab/strategy/) argues for it and says, before the work starts, what would prove it wrong. |
 | BUILD | A person, an authority or somebody who checks an ID needs it, and it is built on test data within the limits below. |
 
 Housekeeping (documents, dependency updates, refactoring, build scripts) needs no reason. It adds no

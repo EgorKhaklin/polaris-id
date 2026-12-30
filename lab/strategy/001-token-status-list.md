@@ -369,7 +369,7 @@ relying party has to know.
 
 **The option value predicted in question 8 has already been drawn on once.** The freshness,
 staleness and rollback machinery built here is what a signed algorithm-policy artifact needs,
-and that candidate's cost estimate in `lab/strategy/README.md` dropped because this existed
+and that candidate's cost estimate dropped because this existed
 first. That was the stated reason for ranking this above it, and it is the only part of the
 estimate that has been tested rather than argued.
 

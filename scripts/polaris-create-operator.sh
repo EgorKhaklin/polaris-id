@@ -267,7 +267,7 @@ fi
 #
 # The SQL goes to psql on stdin, not as -f: under --target=docker-stack psql runs INSIDE the
 # postgres container, where the host's temp file does not exist ("No such file or
-# directory"), so that mode could never create an account (found 2026-09-30, strategy 006).
+# directory"), so that mode could never create an account (found 2026-09-30).
 #
 # The values travel as psql variables and are quoted by psql (:'name'), never spliced into SQL.
 # v9.443: creating an account is refused without a stated reason; it is declared in the same

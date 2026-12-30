@@ -238,19 +238,19 @@ non-extractability are properties of a certified part (P4.6).
 
 ## Proven by
 
-`polaris_card/test_emulator.py` (34 tests) walks the published APDU session against a real
+`polaris_card/test_emulator.py` walks the published APDU session against a real
 card, so the vectors and the emulator cannot drift apart, and
 `scripts/polaris-card-emulator-drill.py` runs a reader built from nothing but those vectors,
 then attacks it: a captured response replayed under a fresh challenge and relayed to another
 reader, a card asked to sign before a PIN, a brute-forced PIN, and a byte-level comparison of
 the normal and duress transcripts.
 
-`polaris_card/test_card_answer.py` (25 tests) covers the answer: the two modes, the key per
+`polaris_card/test_card_answer.py` covers the answer: the two modes, the key per
 reader scope, the seal and who opens it, and the reader's use of each. One of them recomputes
 the published answers with a second implementation of P-256
 ([`polaris_card/p256_witness.py`](../../polaris_card/p256_witness.py)).
 
-`polaris_card/test_card_profile.py` (28 tests) on every push: the encoder and
+`polaris_card/test_card_profile.py` on every push: the encoder and
 decoder reproduce the published vectors byte for byte, the signing body excludes
 the signatures and both signatures cover the same bytes, and every refusal holds
 (the record off the card by name, unknown tags, repeated tags, descending tags,

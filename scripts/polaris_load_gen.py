@@ -7,8 +7,7 @@ polaris_load_gen.py
 Async load generator for Polaris endpoints. Pure stdlib — no external
 deps. Targets a single URL at a configurable RPS for a fixed duration;
 reports throughput, latency percentiles, status-code histogram.
-Used by `scripts/polaris-load-test.sh` and (v9.190, roadmap P1.8) by
-`scripts/polaris-abuse-drill.sh`.
+Used by `scripts/polaris-abuse-drill.sh` and `scripts/polaris-perf-baseline.sh`.
 
 Design:
 - ``asyncio`` event loop + ``urllib.request`` in a thread pool
@@ -315,7 +314,7 @@ def main():
             data = {}
         data['csrf_token'] = csrf_token(opener, args.target, args.csrf_from)
 
-    print(f"polaris-load-test: {args.method} {args.target} @ {args.rps:g} rps for {args.duration:g}s")
+    print(f"polaris_load_gen: {args.method} {args.target} @ {args.rps:g} rps for {args.duration:g}s")
     t0 = time.perf_counter()
     try:
         latencies, statuses = asyncio.run(

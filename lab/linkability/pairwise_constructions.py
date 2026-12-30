@@ -46,7 +46,7 @@ THREE THINGS ARE MEASURED, because "they differ" is the least of it:
 
 WHAT IT IS NOT. The collision needs a card_secret whose length varies, which no shipped path
 supplies: the card emulator makes one of 32 bytes. So this is not an exploitable path today,
-and this file does not claim one. It is latent: `check_card_profile_surface` requires
+and this file does not claim one. It is latent: `check_card_profile` requires
 `def pairwise_handle` to be PRESENT in that file, so the function survives every refactor with
 its name pinned and its construction unpinned. That is the reviewer's point about source-text
 checks, demonstrated on a real instance rather than in the abstract.

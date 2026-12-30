@@ -16416,8 +16416,8 @@ def check_zk_claim_precise(root: pathlib.Path) -> list[Finding]:
     Merkle-membership proof, and NOT a general selective-disclosure / anonymous-
     credential system. Since 2026-10-24 the boundary may be the positive definition instead,
     "zero knowledge here means two specific things", naming both (no token identifier stored, a
-    membership proof) in that sentence, which bounds the word as tightly. Since 2026-12-23 (owner's
-    direction: a front page of few words) a README that never speaks of zero knowledge, selective
+    membership proof) in that sentence, which bounds the word as tightly. Since 2026-12-23
+    a README that never speaks of zero knowledge, selective
     disclosure or anonymous credentials owes no boundary for them; one use of any of the three, in any
     spelling or as "ZK", and the sentence is owed as before. Detection: test_checks restores the
     umbrella tagline, removes the boundary sentence in both forms, and uses each word without it."""
@@ -17306,7 +17306,7 @@ def check_post_quantum_claims_are_agility(root: pathlib.Path) -> list[Finding]:
                      "path writes a placeholder" % len(_OUTWARD_SURFACES))
 
 
-#: The names a browser tab or a shared card may give Polaris without a qualifier (owner, 2026-10-23).
+#: The names a browser tab or a shared card may give Polaris without a qualifier (2026-10-23).
 _BARE_NAMES = ("Polaris", "Polaris ID")
 #: What the title and the social card never call Polaris (beside 'national' and a bare 'unlinkable').
 _CARD_OVERCLAIMS = ((r"\bdeployed\b", "deployed"), (r"\bpiloted\b", "piloted"),
@@ -17385,8 +17385,8 @@ _SITE_CERTIFIED_SENTENCE = ("polaris-oid4vp 1.0.0rc7 is OpenID Certified to the 
 def check_public_claims_honest(root: pathlib.Path) -> list[Finding]:
     """The site title and social card must not overstate Polaris in a browser
     tab or a shared link: each name field (every page <title>, og:title, and any og:site_name
-    or twitter:title) is the bare name (owner, 2026-10-23) or says "pre-pilot", or, og:site_name
-    excepted, is exactly "Polaris ID: " and the page's one h1 (owner, 2026-11-17), and is
+    or twitter:title) is the bare name (2026-10-23) or says "pre-pilot", or, og:site_name
+    excepted, is exactly "Polaris ID: " and the page's one h1 (2026-11-17), and is
     never "certified"; an h1 named by an aria-label is named by exactly its own text; no field of the card, descriptions and image text included,
     calls Polaris national, deployed, piloted or production-ready, or unlinkable
     without its issuer qualifier (each occurrence), in any tag of that field, however it is quoted or
@@ -17426,7 +17426,7 @@ def check_public_claims_honest(root: pathlib.Path) -> list[Finding]:
     names += [(k, v) for k in ("og:site_name", "twitter:title") for v in page.metas(k)]
     texts = [(k, v) for k in ("description", "og:description", "og:image:alt", "twitter:description",
                               "twitter:image:alt") for v in page.metas(k)]
-    # Or the name and the page's own headline (owner, 2026-11-17): exactly "Polaris ID: " and the text
+    # Or the name and the page's own headline (2026-11-17): exactly "Polaris ID: " and the text
     # of its one h1, whitespace normalised, so the tab says what the page says first and nothing more.
     # og:site_name names the site and stays the bare name. With no h1, or more than one, there is no
     # headline to hold the field to. The field is still read by every rule below.
@@ -19557,8 +19557,7 @@ def check_timestamp_transparency(root: pathlib.Path) -> list[Finding]:
 
 # What no check written in this repository can back, stated as a claim: an outside review or
 # audit, a penetration test, validated cryptography, an assessed 800-63 level, accessibility
-# conformance. Since 2026-10-24 (owner: no limitation lists in public text) the checks that read
-# the public pages refuse such a claim.
+# conformance. Since 2026-10-24 the checks that read the public pages refuse such a claim.
 _OVERCLAIMS = {
     "outside review": r"\b(?:independent(?:ly)?|external(?:ly)?|third[- ]party|outside)\s+(?:security\s+)?"
                       r"(?:reviewed|audited|assessed|pen(?:etration)?[- ]tested)\b"
@@ -20725,8 +20724,8 @@ def check_private_keys_only_in_listed_fixtures(root: pathlib.Path) -> list[Findi
     """Private-key material appears only in the throwaway fixtures `_PRIVATE_KEY_FIXTURES` lists.
 
     The public repository holds what an outsider needs to verify, integrate and run the
-    reference, and nothing secret-adjacent (the owner's boundary, 2026-09-28). Five tracked
-    files held private keys, all throwaways, and nothing said so. A file holding a PEM private
+    reference, and nothing secret-adjacent. Five tracked files once held private keys, all
+    throwaways, and nothing said so. A file holding a PEM private
     key, or a JWK with its private `d`, must be listed with its reason; a listed file that no
     longer holds one fails too, so the list stays true.
     """
@@ -26388,9 +26387,8 @@ def check_accessibility(root: pathlib.Path) -> list[Finding]:
         if phrase not in low:
             return _fail(name, why)
 
-    # The outward surfaces must not have quietly started claiming it either. Until 2026-10-24
-    # ROADMAP.md listed accessibility conformance as not claimed; since then (owner: no
-    # limitation lists in public text) no outward surface may claim it.
+    # The outward surfaces must not have quietly started claiming it either: none of them may
+    # claim accessibility conformance (2026-10-24).
     for rel in ("README.md", "ROADMAP.md", "site/index.html", "site/llms.txt"):
         text = _read(root, rel)
         if not text:
@@ -31766,9 +31764,8 @@ def check_paper_check_citations_resolve(root: pathlib.Path) -> list[Finding]:
     function, which makes the glossary load-bearing rather than decorative.
     """
     name = "paper_check_citations"
-    # 2026-09-26: the LaTeX sources are kept out of the public tree by the owner's direction;
-    # docs/paper/ ships the PDFs. The private build runs this check with POLARIS_PAPER_SRC set to
-    # the sources before it replaces a PDF. A tree without them has nothing here to resolve.
+    # docs/paper/ ships the PDFs. The paper's build runs this check with POLARIS_PAPER_SRC set to
+    # the LaTeX sources before it replaces a PDF. A tree without them has nothing here to resolve.
     paper = pathlib.Path(os.environ.get("POLARIS_PAPER_SRC") or root / "docs/paper")
     checks_py = _read(root, "polaris_checks/checks.py")
     defined = set(re.findall(r"^def (check_\w+)", checks_py, re.M))
@@ -31777,7 +31774,7 @@ def check_paper_check_citations_resolve(root: pathlib.Path) -> list[Finding]:
                            "could be resolved and this measured nothing")
     if not (paper / "v3-sections").is_dir() and not (paper / "polaris_math.tex").is_file():
         return _ok(name, "the paper's LaTeX sources are not in this tree (docs/paper/ ships PDFs "
-                         "only); the private build resolves every citation through "
+                         "only); the paper's build resolves every citation through "
                          "POLARIS_PAPER_SRC before it replaces a PDF")
     back: dict[str, str] = {}
     glossary = paper / "ru-glossary.py"
@@ -34055,7 +34052,7 @@ def check_ci_changes_allowlist_measured(root: pathlib.Path) -> list[Finding]:
 # manifest's lists must name the same implementations, split the same way: the wallets that ran
 # unmodified, and the rest. 2026-11-14: the site too. Its "tested against N outside projects" sentences, its tally and
 # the items of its Evidence list must each equal the page's rows (a commit raised the count everywhere else and left
-# the site at the old one, and nothing here read it). 2026-11-17: the owner took the sentence off the page and the
+# the site at the old one, and nothing here read it). 2026-11-17: the sentence left the page and the
 # tally carries the count alone; every "outside projects" a reader sees there is one of those two forms, so a count
 # said any other way is not left unread. 2026-12-23: the tally says "N projects tested with Polaris", and the rule covers
 # every "projects" on the page, whatever word stands before it.

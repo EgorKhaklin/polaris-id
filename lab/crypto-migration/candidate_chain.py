@@ -16,7 +16,7 @@ candidate as a CryptographicAlgorithm row, generates one authority key per algor
 and moves the same credentials hop by hop, deprecating the previous signature at each hop. After
 every hop: no credential stands on nothing, every signature in force verifies under liboqs from
 the stored bytes and key alone, and the costs are measured. Finally a return to an algorithm
-already used is attempted, which the schema refuses today (record 014, Precession).
+already used is attempted, which the schema refuses today.
 """
 import argparse
 import hashlib
@@ -218,7 +218,7 @@ def main(argv):
                 failures.append("return")
             except psycopg2.Error as e:
                 conn.rollback()
-                print("\nreturn to %s after leaving it: refused by the schema (%s) -- record 014, Precession"
+                print("\nreturn to %s after leaving it: refused by the schema (%s)"
                       % (mech, str(e).splitlines()[0][:90]))
     finally:
         conn.close()

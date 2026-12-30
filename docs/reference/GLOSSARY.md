@@ -16,8 +16,8 @@ Sections:
   CSRF, rate limits, atlas, sessions
 - [Production deployment](#production-deployment):
   Caddy, TLS, Docker secrets, /api/health
-- [Governance & meta](#governance--meta): mission, larping,
-  threat-model vocabulary
+- [Threat modeling](#threat-modeling): STRIDE
+- [Etymology](#etymology): the project's name
 
 ---
 
@@ -336,7 +336,7 @@ the password+session model for high-privilege roles.
 
 ---
 
-## Threat modelling
+## Threat modeling
 
 **STRIDE**: Microsoft's threat-modeling framework: Spoofing,
 Tampering, Repudiation, Information Disclosure, Denial of service,

@@ -7,10 +7,8 @@ is the philosophy doc. The mapping doc is `meta/constraint-lattice.md`.
 The canonical constraints are C1-C10 in `MISSION.md`, enforced where
 its table places each one and checked by `polaris_checks`.
 
-The framework is engineering-grade. Its etymology, what older
-traditions the structural insights are drawn from, is captured
-separately in `meta/lineage.md` so this document stays focused on
-what the framing DOES, not where the analogies came from.
+The framework is engineering-grade. This document is about what the
+framing DOES, not where the analogies came from.
 
 ---
 
@@ -194,6 +192,3 @@ language, ask:
 - `MISSION.md`, the canonical C1-C10 constraints
 - `polaris_checks/checks.py`, the flat invariant layer that checks
   C1-C10, with detection tests in `polaris_checks/test_checks.py`
-- `meta/lineage.md`, etymology: which older frameworks each
-  structural insight is drawn from (kept separate so the
-  operational docs stay focused)

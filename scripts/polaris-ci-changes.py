@@ -226,7 +226,6 @@ ALLOWLIST = (
     # its issue_and_pack.py). A new directory under lab/ runs everything until it is added.
     "lab/EXTERNAL-NOUNS.md",
     "lab/README.md",
-    "lab/benchmark/",
     "lab/crypto-migration/",
     "lab/duress/",
     "lab/evaluation/",

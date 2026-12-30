@@ -6,8 +6,7 @@ the constraint set is COMPLETE and INTERDEPENDENT.
 
 The structural claim is what's load-bearing. Read
 `meta/structural-architecture.md` for why we use this framework at
-all and the safeguard against decorative drift. The original
-inspiration is traced in `meta/lineage.md`. The machine-checkable
+all and the safeguard against decorative drift. The machine-checkable
 enforcement of the constraints themselves lives in `polaris_checks/`.
 
 ---

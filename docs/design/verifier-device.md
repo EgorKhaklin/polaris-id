@@ -107,7 +107,8 @@ card object.
 `PCR2:<mode>:<challenge>:<handle>:<seal>:<signature>:<last>` back. The mode is `k`, and the last
 part the card's key for this scope, or the mode is `o`, and the last part the card object.
 
-Measured, in characters of base64url:
+Measured with card profile version 2, after release 1.1.1 (30 December 2026;
+`scripts/polaris-verifier-device-drill.py` prints the sizes), in characters of base64url:
 
 | Payload | Characters | Fits a QR code |
 |---|---|---|
@@ -139,7 +140,7 @@ classical-only card. That is a hard constraint with a number behind it, not a pr
 
 ## Proven by
 
-`polaris_card/test_verifier_device.py` (63 tests), `polaris_card/test_card_answer.py` and
+`polaris_card/test_verifier_device.py`, `polaris_card/test_card_answer.py` and
 `scripts/polaris-verifier-device-drill.py` on every push: the accepting case under a real
 ML-DSA status assertion, a replay to the same device, a relay to another, a revoked credential,
 an expired window, an over-wide window, a tampered card object, a card with two issuer
