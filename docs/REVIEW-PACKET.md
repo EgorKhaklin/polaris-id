@@ -122,5 +122,5 @@ is from: [the review packet](#3-broken-on-purpose).
 
 ```bash
 python3 -m polaris_checks.run        # the invariant layer, no database needed
-python3 scripts/polaris-ship.py run  # the full local gate, matching CI
+python3 scripts/polaris-ship.py run  # the test suites, against a loaded database
 ```

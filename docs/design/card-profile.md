@@ -129,7 +129,7 @@ rather than what is in the card:
   carries no information at all. The reader wraps to DER on its own side, where a varying
   length costs nothing.
 
-**Where the signal goes.** To the authority, which opens the seal and reads
+**Who the seal is for.** The authority, which opens it and reads
 `normal` or `duress`; a seal that does not open reads as neither. The response
 has the same status word, shape and length as a normal one.
 

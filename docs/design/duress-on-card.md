@@ -101,8 +101,8 @@ The mechanism signals. It does not prevent, and treating it as prevention is how
 hurt.
 
 **Who it is built for.** The card's duress path is built for a coercer who does not know the
-scheme exists: an online duress presentation has already reached the authority, and its status
-word and length were those of a normal one.
+scheme exists: every answer carries the seal, and the status word and length of a duress answer
+are those of a normal one.
 
 **Recall under stress.** A duress PIN is used once, possibly years after it was chosen, under
 the worst conditions a person will ever face. That argues for a memorable value and against a

@@ -849,8 +849,8 @@ Polaris was unavailable from <start UTC> to <end UTC> because of
 <one-sentence cause>. Service has been restored. Total downtime:
 <X> minutes.
 
-Data impact: <none / specify>. We do not believe holder data was
-exposed.
+Data impact: <what was examined, by whom, and what it showed. If the
+examination is still going on, say so and when the next message comes>.
 
 A full post-mortem will be published at <link> within 7 business
 days.

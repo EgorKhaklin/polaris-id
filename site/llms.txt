@@ -10,7 +10,7 @@
 - In production, two independent implementations must agree on a signature before the ID is stored.
 - It works without a phone or a connection at the counter: the card, an emulator today, opens with a PIN and locks after three wrong tries.
 - The database allows one active ID on a person's record, and the authority keeps one record for each person. If the ID is lost, the authority ends it and the person goes through recovery to receive a new one.
-- It is duress-aware: a person can hold a second code that is accepted like the first and, online, records a signal for the authority.
+- It is duress-aware: a second code is accepted like the first and, online, records a signal for the authority.
 
 **What it tells about a person**
 

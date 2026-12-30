@@ -255,8 +255,8 @@
             name('Old',17,-11.2,'left');
             name('New',17,14.2,'left');
         }
-        // Two PINs go in and the same light comes out. The signal goes
-        // back to the left, and the reader never has it.
+        // Two PINs go in and the same light comes out. With either one the answer
+        // carries a sealed mark for the issuer, and the reader cannot read it.
         function duress(t) {
             if(quiet.matches) {row=1;began=0;}
             else if(t-began>4.6) {row=1-row;began=t;}
@@ -299,14 +299,12 @@
             g.fillRect(21,mid-20,40,40);
             reader(41,mid,lit);
             blank(-41,29,13,4.4,1.6,.7,bronze,.3,.9);
-            if(row) {
-                trace(back,(u-.84)/.6,.9);
-                kept=max(kept,step(1.4,1.7));
-            }
-            if(kept) star(-41,29,1.5,kept*(row?.45+.55*step(1.4,1.7):1-.55*step(0,.5)));
+            trace(back,(u-.84)/.6,.9);
+            kept=max(kept,step(1.4,1.7));
+            if(kept) star(-41,29,1.5,kept*(.45+.55*step(1.4,1.7)*fade));
             name('PIN',-54,-27.4,'left');
             name('Second PIN',-54,-2.4,'left');
-            name('Duress signal',-54,22.4,'left');
+            name('Sealed mark',-54,22.4,'left');
         }
         function render(now) {
             raf=0;

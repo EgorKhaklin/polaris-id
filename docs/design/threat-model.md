@@ -139,15 +139,21 @@ manually `UPDATE`s `IdentityToken.status` from REVOKED back to ACTIVE.
   `TokenLifecycleEvent` row for EVERY status change, including
   manual ones
 - `TokenLifecycleEvent` is append-only (constraint C1): the manual
-  unrevoke is permanently recorded
+  unrevoke is recorded, and the application's role cannot remove the
+  record
 - Partial unique index `uq_one_active_per_person` (constraint C3)
   may catch the manual unrevoke if another ACTIVE token exists
 - Production grants restrict DML on these tables to the
   `polaris_app` role; DBA access requires a separate audit trail
 
-**Residual risk:** MEDIUM. A motivated DBA can falsify the
-`reason_code` in the audit row but cannot delete the audit row
-itself.
+**Residual risk:** MEDIUM. The application's role can neither change
+nor delete the audit row. The schema's owner can disable the trigger, so
+the evidence about an owner's act is what is held outside the database:
+the backups, and the signed revocation feeds others have already
+fetched. The feed is built from `RevocationList`, so an ID put back to
+ACTIVE stays in it; if its row is taken out too,
+`check_revocation_progression` in `polaris-verify`, given an older and a
+newer feed, reports the missing revocation as a rollback.
 
 ### T-T2: replay of a captured verification request
 
