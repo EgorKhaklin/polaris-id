@@ -14,7 +14,6 @@ import datetime
 import hashlib
 import http.server
 import json
-import os
 import pathlib
 import secrets
 import shutil
@@ -36,7 +35,8 @@ try:
 except ImportError as missing:
     print("this needs the Python package cryptography, 50 or later: %s" % missing, file=sys.stderr)
     sys.exit(2)
-from reader import cp, em, verifier  # noqa: E402
+from polaris_card import emulator as em  # noqa: E402
+from reader import cp, verifier  # noqa: E402
 
 PIN, WRONG = "2580", "1379"
 HEAD = ("", "answer    what is put on the reader, and the reason", "--------  " + "-" * 60)
@@ -51,24 +51,14 @@ def point(key):
 def blank_card(pin):
     """An emulated card with a PIN and no ID. It makes its own key when the office asks, and gives out only the
     public half."""
-    keys = {}
-
-    def generate(slot):
-        keys[slot] = ec.generate_private_key(ec.SECP256R1())
-        return point(keys[slot])
-
-    def sign(slot, body):
-        r, s = utils.decode_dss_signature(keys[slot].sign(body, ec.ECDSA(hashes.SHA256())))
-        return r.to_bytes(32, "big") + s.to_bytes(32, "big")
-
-    return em.SoftwareToken(card_object=None, normal_pin=pin, puk=secrets.token_hex(8),
-                            slot_secret_normal=os.urandom(32), sign_with_slot=sign, generate_keypair=generate)
+    return em.new_blank_token(normal_pin=pin, duress_pin=None, puk=secrets.token_hex(8))[0]
 
 
-def write(card, make):
-    """Have a blank card make its key, and put on it what `make` returns for the public half."""
+def write(card, reading_key, make):
+    """Load a blank card with the public reading key of whoever makes it, have it make its own key, and put on it
+    what `make` returns for the public half."""
     card.transmit(em.select())
-    key = em.parse_generated_keys(card.transmit(em.generate_keypair()))[0]
+    key = em.parse_generated_key(card.transmit(em.generate_keypair(reading_key)))
     if not em.is_ok(card.transmit(em.put_card_object(make(key)))):
         sys.exit("the card did not take the ID")
     card.reset()
@@ -81,7 +71,7 @@ def copy_of(card, pin):
     card.transmit(em.verify_pin(pin))
     taken = em.payload(card.transmit(em.get_card_object()))
     card.reset()
-    return write(blank_card(pin), lambda key: taken)
+    return write(blank_card(pin), em.new_reading_key()[0], lambda key: taken)
 
 
 class Office:
@@ -91,11 +81,12 @@ class Office:
         self.agency_id, self.name, self.ended = agency_id, name, []
         self.p256, self.ml_dsa = ec.generate_private_key(ec.SECP256R1()), mldsa.MLDSA65PrivateKey.generate()
         self.ml_dsa_hex = self.ml_dsa.public_key().public_bytes_raw().hex()
+        self.reading_key = em.new_reading_key()[0]
 
     def issue(self, pin):
         """(the card, the number of the ID on it)."""
         number, now = "TKN-TEST-%s" % secrets.token_hex(6).upper(), int(time.time())
-        return write(blank_card(pin), lambda key: cp.build_card(
+        return write(blank_card(pin), self.reading_key, lambda key: cp.build_card(
             token_value=number, issuing_authority=self.agency_id, activation_sequence=1, issued_at=now,
             expires_at=now + 10 * YEAR, card_key_classical=key, sign_pq=self.ml_dsa.sign,
             sign_classical=lambda digest: self.p256.sign(digest, ec.ECDSA(utils.Prehashed(hashes.SHA256()))))), number

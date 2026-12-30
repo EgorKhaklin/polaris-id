@@ -5,12 +5,12 @@ asking anyone a question.** If you cannot, that is the bug and we want to hear i
 [open a report](https://github.com/EgorKhaklin/polaris-id/issues/new?template=stranger_path_report.yml).
 
 This page is run start to finish before it is changed, from outside the repository, against the
-package on PyPI rather than a working copy. Last walked 2026-12-17 against `polaris-oid4vp`
-1.5.0 installed from the registry, with the system Python 3.9.6 on macOS. In the first minute,
+package on PyPI rather than a working copy. Last walked 2026-12-30 against `polaris-oid4vp`
+1.5.2 installed from the registry, with the system Python 3.9.6 on macOS. In the first minute,
 eudi-dev v2.3.7's image presented a credential, the verifier answered 200 and accepted it, and all
 three controls were refused; the wallet's own binary did the same without Docker. In the ten
 minutes, walt.id's wallet presented from an empty directory and the verifier answered `200
-authentic`, within a second of the present call. Nothing here is from memory.
+authentic`, about a second after the present call. Nothing here is from memory.
 
 ## One minute first
 
@@ -37,10 +37,10 @@ the hashes in `requirements.txt`, lets the wallet generate its own
 key, mints one credential bound to it, has the wallet present it with HAIP enforced, then runs
 three controls that must each be refused ([what they are](../lab/interop/eudi-dev/README.md)). It
 does every step for you, so it shows THAT the path works; the ten minutes below show what each
-step is. Walked 2026-12-17 as written, from an empty directory outside the repository, with the
-system Python 3.9.6 on macOS: it installed 1.5.0, and the wallet presented and the verifier
-accepted with all three controls refused, in 12 seconds with Docker running; without Docker
-(`EUDI_NATIVE=1`), the same in 13 seconds.
+step is. Walked 2026-12-30 as written, from an empty directory outside the repository, with the
+system Python 3.9.6 on macOS: it installed 1.5.2, and the wallet presented and the verifier
+accepted with all three controls refused, in 43 seconds with Docker running; without Docker
+(`EUDI_NATIVE=1`), the same in 19 seconds.
 
 ## Or one credential, offline
 
@@ -56,7 +56,7 @@ curl -fsSLO $r/vectors/anchors/ml-dsa-65-issuer.json
 polaris-verify --pqc-provider auto --issuer-anchor ml-dsa-65-issuer.json --pack ml-dsa-65-valid.json
 ```
 
-It prints `signature_valid:  True` and `issuer_trusted:   True`, and exits 0. Walked 2026-12-26 from an
+It prints `signature_valid:  True` and `issuer_trusted:   True`, and exits 0. Walked 2026-12-30 from an
 empty directory, with `polaris-verify` 1.0.0rc11 and the system Python 3.9.6 on macOS; the tampered vector beside it,
 `ml-dsa-65-tampered-signature.json`, exited 2.
 
@@ -175,7 +175,7 @@ From walt.id:
 
 From the verifier's terminal, which is the line that matters:
 
-    <- 200 authentic, claims ['cnf', 'family_name', 'given_name', 'iat', 'iss', 'vct']
+    <- 200 authentic, claims ['cnf', 'family_name', 'given_name', 'iat', 'iss', 'vct']; revocation no_status_claim: the credential names no status list
 
 That is a credential presented by software written by someone else, signed with a key that
 never left their wallet, and accepted. **You are done.**

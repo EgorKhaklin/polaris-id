@@ -23,9 +23,9 @@ Then it attacks it.
 
   AND THE COERCER'S TRANSCRIPT IS THE SAME EITHER WAY. This is the one that matters, so it is
   asserted at the level a coercer actually observes: the full APDU transcript of a normal
-  presentation and of a duress presentation, compared byte for byte in everything except the
-  opaque handle and signature. Same commands, same lengths, same status words, same order. The
-  authority, which holds both slot public keys, can still tell them apart.
+  presentation and of a duress presentation, compared position by position. Same commands, same
+  lengths, same status words, same order. The authority, which holds the reading key, opens the
+  seal in the answer and can still tell them apart.
 
 Run: python3 scripts/polaris-card-emulator-drill.py
 Exit 0 iff every case holds, 3 to skip.
@@ -79,7 +79,7 @@ def main():
 
     alg = ec.ECDSA(asym_utils.Prehashed(hashes.SHA256()))
 
-    def registered_key(raw):
+    def public_key(raw):
         return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw)
 
     # --- a reader with only the published contract ---------------------------
@@ -90,7 +90,7 @@ def main():
         def __init__(self, scope):
             self.scope = scope
 
-        def present(self, card, pin):
+        def present(self, card, pin, mode=cp.MODE_KEY):
             transcript = []
 
             def send(command):
@@ -105,43 +105,46 @@ def main():
             if not em.is_ok(r):
                 return None, transcript
             challenge = os.urandom(32)
-            r = send(em.sign_challenge(self.scope, challenge))
+            r = send(em.sign_challenge(self.scope, challenge, mode))
             parsed = em.parse_signed_response(r)
             if parsed is None:
                 return None, transcript
-            handle, signature = parsed
-            return {"handle": handle, "signature": signature, "challenge": challenge,
-                    "scope": self.scope}, transcript
+            return dict(parsed, mode=mode, challenge=challenge, scope=self.scope), transcript
 
-        def accept(self, presented, public_key):
-            """The verifier's decision, offline, against a key the authority registered."""
+        def accept(self, presented, card_object):
+            """The verifier's decision, offline, under the key the mode names: the one the answer
+            hands over in key mode, the one in the card object in identified mode."""
             if presented is None:
                 return False
-            body = cp.response_body(presented["challenge"], presented["scope"],
-                                    presented["handle"])
+            key = (presented["scope_key"] if presented["mode"] == cp.MODE_KEY
+                   else cp.decode(card_object)["card_key_classical"])
+            body = cp.response_body(presented["mode"], presented["challenge"],
+                                    presented["scope"], presented["handle"],
+                                    presented["scope_key"], presented["seal"])
             try:
                 # The card emitted raw r||s; wrapping is the host's job, not the card's.
-                registered_key(public_key).verify(
+                public_key(key).verify(
                     em.der_from_raw(presented["signature"]), hashlib.sha256(body).digest(), alg)
                 return True
             except Exception:      # noqa: BLE001
                 return False
 
     token, detail = em.new_software_token()
-    normal_pub = detail["slot_public"]["normal"]
+    card_object = detail["card_object"]
     reader_a, reader_b = Reader("reader-a"), Reader("reader-b")
 
-    presented, _ = reader_a.present(token, "1234")
-    _row("a reader built only from the published vectors completes a presentation",
-         reader_a.accept(presented, normal_pub), True)
+    for mode, name in ((cp.MODE_KEY, "key mode"), (cp.MODE_OBJECT, "identified mode")):
+        presented, _ = reader_a.present(token, "1234", mode)
+        _row(name + ": a reader built only from the published vectors completes a presentation",
+             reader_a.accept(presented, card_object), True)
 
-    # A CAPTURED RESPONSE IS WORTH NOTHING.
-    replay = dict(presented, challenge=os.urandom(32))
-    _row("...a captured response replayed under a fresh challenge is refused",
-         reader_a.accept(replay, normal_pub), False)
-    relayed = dict(presented, scope="reader-b")
-    _row("...and relayed to a different reader is refused",
-         reader_b.accept(relayed, normal_pub), False)
+        # A CAPTURED RESPONSE IS WORTH NOTHING.
+        replay = dict(presented, challenge=os.urandom(32))
+        _row("...a captured response replayed under a fresh challenge is refused",
+             reader_a.accept(replay, card_object), False)
+        relayed = dict(presented, scope="reader-b")
+        _row("...and relayed to a different reader is refused",
+             reader_b.accept(relayed, card_object), False)
 
     # A CARD IS NOT AN ORACLE.
     fresh, _ = em.new_software_token()
@@ -196,18 +199,22 @@ def main():
     def sign_lengths(pin, trials=30):
         return {transcript_shape(pin)[-1][2] for _ in range(trials)}
     n_len, d_len = sign_lengths("1234"), sign_lengths("9999")
-    _row("...and exactly one response length, the same for both slots",
+    _row("...and exactly one response length, the same for both PINs",
          len(n_len) == 1 and n_len == d_len, True)
     _row("...which is what a FIXED-LENGTH signature buys; DER would only be sampled",
          len(n_len | d_len), 1)
 
-    # THE AUTHORITY CAN STILL TELL, which is the whole point of the duress slot.
+    # THE AUTHORITY CAN STILL TELL, which is the whole point of the duress PIN.
     card2, detail2 = em.new_software_token()
+    presented_n2, _ = Reader("reader-a").present(card2, "1234")
     presented_d2, _ = Reader("reader-a").present(card2, "9999")
-    _row("the authority, holding both keys, sees a duress presentation",
-         Reader("reader-a").accept(presented_d2, detail2["slot_public"]["duress"]), True)
-    _row("...and it does NOT verify under the normal slot the card advertises",
-         Reader("reader-a").accept(presented_d2, detail2["slot_public"]["normal"]), False)
+    _row("the authority, holding the reading key, sees a duress presentation",
+         cp.open_seal(presented_d2, detail2["reading_key"], detail2["agree"]), "duress")
+    _row("...and a normal one is NOT taken for it",
+         cp.open_seal(presented_n2, detail2["reading_key"], detail2["agree"]), "normal")
+    another = em.new_reading_key()
+    _row("...and another authority's reading key opens neither",
+         [cp.open_seal(p, *another) for p in (presented_n2, presented_d2)], [None, None])
 
     # IDENTIFIED MODE stays a separate ask, and its object is the profile's.
     card3, detail3 = em.new_software_token()
@@ -220,8 +227,8 @@ def main():
         obj, verify_classical=lambda d, s: _verify_issuer(detail3, d, s, alg), now=1_757_000_001)
     _row("...and once presented it verifies under the issuer that made it",
          verdict["authentic"], True)
-    _row("...while carrying no duress key",
-         detail3["slot_public"]["duress"] in obj, False)
+    _row("...while carrying no reading key, and nothing that says duress",
+         detail3["reading_key"] in obj or b"duress" in obj.lower(), False)
 
     # THE PUBLISHED VECTORS still describe this card.
     vpath = os.path.join(ROOT, "polaris_card", "vectors", "apdu-exchanges.json")
@@ -232,14 +239,24 @@ def main():
         print("the published APDU vectors are missing: %s" % e, file=sys.stderr)
         return 3
     published = {c["name"]: c["apdu_hex"] for c in doc["commands"]}
+    answers = doc["answers"]
+    challenge, scope = bytes.fromhex(answers["challenge_hex"]), answers["reader_scope"]
     _row("every published command is what the builder emits today",
-         [published.get("select"), published.get("get_card_object")],
-         [em.select().hex(), em.get_card_object().hex()])
-    body = doc["response_body"]
-    _row("...and the published response body is what the card signs",
-         cp.response_body(bytes.fromhex(body["challenge_hex"]), body["reader_scope"],
-                          bytes.fromhex(body["handle_hex"])).hex(),
-         body["response_body_hex"])
+         [published.get(n) for n in ("select", "get_card_object", "sign_challenge",
+                                     "sign_challenge_object")],
+         [c.hex() for c in (em.select(), em.get_card_object(),
+                            em.sign_challenge(scope, challenge, cp.MODE_KEY),
+                            em.sign_challenge(scope, challenge, cp.MODE_OBJECT))])
+    # One published body for each mode and PIN; a missing case fails as a wrong one does.
+    computed = {}
+    for case in answers["cases"]:
+        mode = int(case["mode"], 16)
+        scope_key = bytes.fromhex(answers["scope_key_hex"]) if mode == cp.MODE_KEY else b""
+        computed[mode, case["pin"]] = case["response_body_hex"] == cp.response_body(
+            mode, challenge, scope, bytes.fromhex(answers["handle_hex"]), scope_key,
+            bytes.fromhex(case["seal_hex"])).hex()
+    _row("...and the published response bodies are what the card signs", computed,
+         {(m, p): True for m in (cp.MODE_KEY, cp.MODE_OBJECT) for p in ("normal", "duress")})
 
     print()
     if not _cases_recorded:
@@ -257,8 +274,8 @@ def main():
               "alike. And the coercer's transcript is the same either way: same commands, same "
               "lengths, same status words, same order, with EXACTLY ONE response length rather "
               "than a distribution of them, because the card emits a fixed-length raw "
-              "signature the way a secure element does. The authority, holding both slot keys, "
-              "still sees which one was used.")
+              "signature the way a secure element does. The authority, holding the reading key, "
+              "still sees which PIN was used.")
         return 0
     print("FAIL: at least one case did not hold", file=sys.stderr)
     return 1

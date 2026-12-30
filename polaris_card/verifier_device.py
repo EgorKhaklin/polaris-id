@@ -27,9 +27,10 @@ authorization offline.
 
 The device therefore reports `linkability` on every verdict, as one of:
 
-  "pairwise"            the device learned only a handle scoped to itself
+  "pairwise"            the device learned a handle and a key scoped to itself
   "credential-linkable" the device learned a stable credential identifier, so it can correlate
-                        its own sightings with any other device holding the same
+                        its own sightings with any other device holding the same. A card object
+                        in hand is one: it carries a reference and a key
   "unknown"             nothing was established
 
 That is a property of the P3.6 protocol, not of this file, and closing it means a status
@@ -43,6 +44,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import secrets
 
 try:
@@ -53,7 +55,7 @@ except ImportError:                      # pragma: no cover - the flat layout
 
 CHALLENGE_BYTES = 32
 QR_REQUEST_PREFIX = "PCQ1"               # device to holder: scope and challenge
-QR_RESPONSE_PREFIX = "PCR1"              # holder to device: handle, signature, card object
+QR_RESPONSE_PREFIX = "PCR2"              # holder to device: mode, answer, scope key or card object
 
 # A QR code holds at most 2,953 bytes of binary or 4,296 alphanumeric characters, at version 40
 # with the lowest error correction, which is already past what a phone screen renders and a
@@ -72,6 +74,9 @@ def _b64(raw: bytes) -> str:
 
 
 def _unb64(text: str) -> bytes:
+    # The decoder drops a character it does not know, so the text is held to the alphabet first.
+    if not re.fullmatch("[A-Za-z0-9_-]*={0,2}", text):
+        raise ValueError("a character outside the alphabet")
     pad = "=" * (-len(text) % 4)
     return base64.urlsafe_b64decode(text + pad)
 
@@ -91,11 +96,34 @@ def _names_card(status: dict, card_ref: bytes) -> bool:
     return bool(found) and all(found)
 
 
+# What a reading leaves the device holding, by mode: key mode hands over a handle and a key for
+# this scope alone; object mode hands over the card object, with a reference and a key that are
+# the same at every reader.
+LINKABILITY = {cp.MODE_KEY: "pairwise", cp.MODE_OBJECT: "credential-linkable"}
+
+
+def _card_answered(card_key: bytes, body: bytes, signature: bytes) -> bool:
+    """Whether `signature` is the card's own over `body`: ECDSA P-256 with SHA-256, raw r||s, under
+    `card_key`.
+
+    The device checks this itself, with the key the answer's mode names, and takes neither the
+    check nor the key from its caller."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    try:
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), card_key).verify(
+            em.der_from_raw(signature), body, ec.ECDSA(hashes.SHA256()))
+    except (InvalidSignature, ValueError):
+        return False
+    return True
+
+
 class VerifierDevice:
     """One device, one scope. The scope is what makes its pairwise handles its own."""
 
     def __init__(self, scope: str, *, max_window_seconds: int | None = 300,
-                 require_pq: bool = False, status_keys=None):
+                 require_pq: bool = False, status_keys=None, card_keys=None):
         if not scope:
             raise ValueError("a device must have a scope, or its handles are nobody's")
         self.scope = scope
@@ -104,6 +132,11 @@ class VerifierDevice:
         #: {issuing authority: the public keys, in hex, it signs status assertions with}. A key the
         #: device was not given vouches for nothing, so without this no offline status is accepted.
         self.status_keys = status_keys or {}
+        #: {issuing authority: the public keys, in hex, it signs card objects with}: 65 bytes for
+        #: P-256 (SEC1 uncompressed) and 1,952 for ML-DSA-65. A key the device was not given vouches
+        #: for nothing, so without this no card object is authentic.
+        self.card_keys = {authority: [bytes.fromhex(key) for key in keys]
+                          for authority, keys in (card_keys or {}).items()}
         self._open: set[bytes] = set()
         self._spent: set[bytes] = set()
 
@@ -131,33 +164,42 @@ class VerifierDevice:
         self._spent.add(challenge)
 
     # -- NFC --------------------------------------------------------------
+    @staticmethod
+    def _ask(card, command: bytes) -> bytes:
+        """The card's response to one command. Fewer than two bytes carry no status word."""
+        response = card.transmit(command)
+        if len(response) < 2:
+            raise DeviceRefusal("the card's response carries no status word")
+        return response
+
     def read_nfc(self, card, pin: str, *, want_card_object: bool = True) -> dict:
         """Drive a card over APDUs. The PIN comes from the holder at a pinpad, not from here.
 
         `want_card_object` is the difference between the two modes. With it, the device asks
-        for the signed object and can check authenticity itself; without it, the device gets a
-        pairwise handle and a signature and nothing that identifies the credential."""
+        for the signed object and can check authenticity itself, and the card answers with the key
+        that object names. Without it, the device gets a pairwise handle, the card's key for this
+        scope, a seal it does not read and a signature."""
         challenge = self.challenge()
-        if not em.is_ok(card.transmit(em.select())):
+        if not em.is_ok(self._ask(card, em.select())):
             raise DeviceRefusal("the card did not answer SELECT")
-        pin_response = card.transmit(em.verify_pin(pin))
+        pin_response = self._ask(card, em.verify_pin(pin))
         if not em.is_ok(pin_response):
             # Reported, never interpreted. The device cannot tell a wrong PIN from a duress
             # one because both correct PINs answer 0x9000, and that is the design.
             raise DeviceRefusal("the card did not accept the PIN (status 0x%04x)"
                                 % em.status_word(pin_response))
-        signed = card.transmit(em.sign_challenge(self.scope, challenge))
+        mode = cp.MODE_OBJECT if want_card_object else cp.MODE_KEY
+        signed = self._ask(card, em.sign_challenge(self.scope, challenge, mode))
         parsed = em.parse_signed_response(signed)
         if parsed is None:
             raise DeviceRefusal("the card did not produce a presentation")
-        handle, signature = parsed
         card_object = None
         if want_card_object:
-            response = card.transmit(em.get_card_object())
+            response = self._ask(card, em.get_card_object())
             if em.is_ok(response):
                 card_object = em.payload(response)
-        return {"transport": "nfc", "scope": self.scope, "challenge": challenge,
-                "handle": handle, "signature": signature, "card_object": card_object}
+        return {"transport": "nfc", "mode": mode, "scope": self.scope, "challenge": challenge,
+                "card_object": card_object, **parsed}
 
     # -- QR ---------------------------------------------------------------
     def qr_request(self) -> tuple[str, bytes]:
@@ -174,43 +216,74 @@ class VerifierDevice:
         if not isinstance(payload, str) or not payload.startswith(QR_RESPONSE_PREFIX + ":"):
             raise DeviceRefusal("not a %s presentation" % QR_RESPONSE_PREFIX)
         parts = payload.split(":")
-        if len(parts) not in (4, 5):
-            raise DeviceRefusal("a QR presentation is prefix:challenge:handle:signature "
-                                "with an optional card object")
+        if len(parts) != 7 or parts[1] not in ("k", "o"):
+            raise DeviceRefusal("a QR presentation is prefix:mode:challenge:handle:seal:"
+                                "signature and then the scope key (mode k) or the card "
+                                "object (mode o)")
         try:
-            challenge = _unb64(parts[1])
-            handle = _unb64(parts[2])
-            signature = _unb64(parts[3])
-            card_object = _unb64(parts[4]) if len(parts) == 5 else None
+            challenge, handle, seal, signature, last = (_unb64(p) for p in parts[2:])
         except (ValueError, TypeError) as exc:
             raise DeviceRefusal("the QR payload is not valid base64url: %s" % exc) from exc
-        return {"transport": "qr", "scope": self.scope, "challenge": challenge,
-                "handle": handle, "signature": signature, "card_object": card_object}
+        key_mode = parts[1] == "k"
+        return {"transport": "qr", "mode": cp.MODE_KEY if key_mode else cp.MODE_OBJECT,
+                "scope": self.scope, "challenge": challenge, "handle": handle, "seal": seal,
+                "signature": signature, "scope_key": last if key_mode else b"",
+                "card_object": None if key_mode else last}
 
     # -- the decision -----------------------------------------------------
+    def _issuer_check(self, authority, key_length, check):
+        """The profile's `(digest, signature) -> bool` for one algorithm, held to the card keys this
+        device was given for `authority`. None without a check or without a key, and the profile
+        then refuses the signature as one nobody checked."""
+        keys = [key for key in self.card_keys.get(authority, ()) if len(key) == key_length]
+        if check is None or not keys:
+            return None
+        return lambda digest, signature: any(check(key, digest, signature) for key in keys)
+
     def decide(self, presented: dict, *, verify_card_signature=None,
-               verify_card_signature_pq=None, verify_response=None, status_assertion=None,
+               verify_card_signature_pq=None, status_assertion=None,
                online_status=None, verify_status_assertion=None, now=None) -> dict:
         """Reach a verdict. Offline when `status_assertion` is given, online with `online_status`;
         given both, both have to hold.
 
-        Nothing here re-implements verification: the card object goes to the profile's own
-        verifier and the status assertion to the detached one, both passed in. The detached one
-        is handed the keys in `status_keys` for the authority the card object names.
+        The card's answer to the challenge is checked here, by the device itself: under the key the
+        card object names in object mode, and in key mode under the key the card handed over for
+        this device's scope. A caller supplies neither the check nor the key.
+
+        The other two signatures have a verifier already: the card object goes to the profile's own
+        and the status assertion to the detached one. The detached one is handed the keys in
+        `status_keys` for the authority the card object names.
 
         A card object can carry two issuer signatures. `verify_card_signature` checks the P-256
-        one and `verify_card_signature_pq` the ML-DSA-65 one, each given the 32-byte digest and
-        the signature. A card with a signature the device was given no check for is refused.
+        one and `verify_card_signature_pq` the ML-DSA-65 one, each given a public key, the 32-byte
+        digest and the signature. The key is one of `card_keys` for the authority the card object
+        names. A card with a signature the device was given no check or no key for is refused.
 
         `online_status` is what POST /api/v1/verify answered, with the token value that was asked
         about added as `token_value`: the answer itself does not name the credential."""
         v = {"possession_proven": False, "card_authentic": None, "status": None,
              "authorization_fresh": None, "accepted": False, "mode": None,
-             "linkability": "unknown", "handle": None, "note": None}
-        for field in ("challenge", "handle", "signature", "scope"):
+             "linkability": "unknown", "handle": None, "card_key": None, "note": None}
+        mode = presented.get("mode")
+        if not isinstance(mode, int) or mode not in LINKABILITY:
+            v["note"] = "the presentation does not say whether it is key mode or object mode"
+            return v
+        proof = "scope_key" if mode == cp.MODE_KEY else "card_object"
+        for field in ("challenge", "handle", "seal", "signature", "scope", proof):
             if not presented.get(field):
                 v["note"] = "the presentation is missing %s" % field
                 return v
+        wrong = cp.misshapen(presented)
+        if wrong is None and not isinstance(presented[proof], bytes):
+            wrong = proof
+        if wrong:
+            v["note"] = "the presentation's %s is not of the type an answer has" % wrong
+            return v
+        if mode == cp.MODE_KEY and presented.get("card_object") is not None:
+            v["linkability"] = LINKABILITY[cp.MODE_OBJECT]      # the device has read it
+            v["note"] = ("a card object lies beside a key-mode answer, and such an answer is not "
+                         "signed with the key a card object names")
+            return v
         if presented["scope"] != self.scope:
             v["note"] = ("this presentation was made for scope %r, not this device's %r. A "
                          "response relayed from another verifier is not a presentation to this "
@@ -221,31 +294,61 @@ class VerifierDevice:
         except DeviceRefusal as exc:
             v["note"] = str(exc)
             return v
+        # Recorded before anything is verified, for the reason the status assertion below has.
+        if mode == cp.MODE_OBJECT:
+            v["linkability"] = LINKABILITY[mode]
 
-        # POSSESSION. The card signed THIS device's challenge, its scope, and the handle.
-        body = cp.response_body(presented["challenge"], presented["scope"], presented["handle"])
-        if verify_response is None:
-            v["note"] = "no way to verify the card's response was supplied"
+        # POSSESSION. The card signed THIS device's challenge, its scope, the handle and the
+        # seal, under the key this mode names: the one the card object carries, or the one the
+        # card handed over for this scope. The device never supplies a key of its own, because
+        # an answer checked under any other key says nothing about this card object.
+        card = None
+        try:
+            if mode == cp.MODE_KEY:
+                card_key = presented["scope_key"]
+            else:
+                card = cp.decode(presented["card_object"])
+                card_key = card["card_key_classical"]
+        except cp.CardProfileError as exc:
+            v["card_authentic"] = False
+            v["note"] = str(exc)
             return v
-        if not verify_response(body, presented["signature"]):
+        try:
+            # The scope key as it was shown, in both modes: an object-mode answer has none, and the
+            # profile refuses one that brings one along.
+            body = cp.response_body(mode, presented["challenge"], presented["scope"],
+                                    presented["handle"], presented["scope_key"], presented["seal"])
+        except cp.CardProfileError as exc:
+            v["note"] = str(exc)
+            return v
+        try:
+            answered = _card_answered(card_key, body, presented["signature"])
+        except ImportError as exc:
+            v["note"] = "this device has no way to check the card's response: %s" % exc
+            return v
+        if not answered:
             v["note"] = "the card's response did not verify"
             return v
         v["possession_proven"] = True
         v["handle"] = presented["handle"]
-        v["linkability"] = "pairwise"
+        v["card_key"] = card_key
+        v["linkability"] = LINKABILITY[mode]
 
-        # AUTHENTICITY, when the device asked for the object.
+        # AUTHENTICITY, when the device asked for the object: under the keys the device was given for
+        # the authority the object names, and no other authority's.
         authority = None
-        if presented.get("card_object") is not None:
-            verdict = cp.verify_card(presented["card_object"],
-                                     verify_classical=verify_card_signature,
-                                     verify_pq=verify_card_signature_pq,
-                                     require_pq=self.require_pq, now=now)
+        if card is not None:
+            authority = card["issuing_authority"]
+            verdict = cp.verify_card(
+                presented["card_object"],
+                verify_classical=self._issuer_check(authority, cp.CLASSICAL_KEY_LEN,
+                                                    verify_card_signature),
+                verify_pq=self._issuer_check(authority, cp.PQ_KEY_LEN, verify_card_signature_pq),
+                require_pq=self.require_pq, now=now)
             v["card_authentic"] = verdict["authentic"]
             if not verdict["authentic"]:
                 v["note"] = verdict["note"] or "the card object did not verify"
                 return v
-            authority = verdict["fields"]["issuing_authority"]
 
         # AUTHORIZATION.
         if online_status is not None and (online_status.get("token_value")
@@ -292,10 +395,9 @@ class VerifierDevice:
 
         # The status has to be THIS card's. Each of the two can verify on its own and be about
         # different credentials, so the names in the status are compared with the card object's.
-        if presented.get("card_object") is not None:
-            card_ref = cp.decode(presented["card_object"])["credential_ref"]
+        if card is not None:
             for said in (s for s in (status_assertion, online_status) if s is not None):
-                if not _names_card(said, card_ref):
+                if not _names_card(said, card["credential_ref"]):
                     v["status"] = v["authorization_fresh"] = None
                     v["note"] = "the status is about another credential, or names none"
                     return v
@@ -310,7 +412,7 @@ class VerifierDevice:
             # that leaves its decision out has not said yes.
             v["note"] = "the authority does not stand behind the credential now"
             return v
-        if presented.get("card_object") is None:
+        if card is None:
             v["note"] = ("authorization holds but the device never saw a signed card object, "
                          "so it has not established that this authority issued this card")
             return v
@@ -321,11 +423,13 @@ class VerifierDevice:
 # ---------------------------------------------------------------------------
 # The QR path's hard limit, measured rather than asserted
 # ---------------------------------------------------------------------------
-def qr_response(challenge: bytes, handle: bytes, signature: bytes, card_object=None) -> str:
-    parts = [QR_RESPONSE_PREFIX, _b64(challenge), _b64(handle), _b64(signature)]
-    if card_object is not None:
-        parts.append(_b64(card_object))
-    return ":".join(parts)
+def qr_response(challenge: bytes, answer: dict, card_object=None) -> str:
+    """What the phone shows back. `answer` is `emulator.parse_signed_response`'s; the last part
+    is the scope key in key mode and the card object in object mode."""
+    key_mode = card_object is None
+    return ":".join([QR_RESPONSE_PREFIX, "k" if key_mode else "o", _b64(challenge),
+                     _b64(answer["handle"]), _b64(answer["seal"]), _b64(answer["signature"]),
+                     _b64(answer["scope_key"] if key_mode else card_object)])
 
 
 def qr_capacity_report(card_object_sizes: dict) -> dict:
@@ -336,10 +440,12 @@ def qr_capacity_report(card_object_sizes: dict) -> dict:
     the protocol: a device that cannot receive the card object over QR cannot establish
     authenticity over QR, and must either read the card over NFC or accept a narrower verdict.
     This is measured here so the design records a number instead of an impression."""
-    base = len(qr_response(bytes(CHALLENGE_BYTES), bytes(32), bytes(64)))
+    blank = {"handle": bytes(cp.HANDLE_LEN), "seal": bytes(cp.SEAL_LEN), "signature": bytes(64),
+             "scope_key": bytes(cp.SCOPE_KEY_LEN)}
+    base = len(qr_response(bytes(CHALLENGE_BYTES), blank))
     rows = {"presentation_only": {"chars": base, "fits": base <= QR_PRACTICAL_CHARS}}
     for label, size in sorted(card_object_sizes.items()):
-        n = len(qr_response(bytes(CHALLENGE_BYTES), bytes(32), bytes(64), bytes(size)))
+        n = len(qr_response(bytes(CHALLENGE_BYTES), blank, bytes(size)))
         rows[label] = {"chars": n, "card_object_bytes": size,
                        "fits": n <= QR_PRACTICAL_CHARS,
                        "fits_absolute_max": n <= QR_MAX_ALPHANUMERIC}

@@ -20,7 +20,7 @@ its own challenges refuses that, so the drill replays one and requires the refus
 THE TENSION THIS ROW FOUND. A P3.6 status assertion signs the token_value in the clear, so an
 offline device that checks authorization LEARNS THE STABLE IDENTIFIER and can correlate its
 sightings with any other device holding one. The card's key mode gives a per-verifier handle
-and no credential identifier, but nothing binds that handle to a status assertion. The device therefore
+and key and no credential identifier, but nothing binds that handle to a status assertion. The device therefore
 reports `linkability` on every verdict, and this drill asserts the reported value rather than
 letting "offline verification" quietly also mean "and everyone who does it can link you".
 
@@ -75,8 +75,7 @@ def _iso(dt):
 
 def main():
     try:
-        import hashlib
-        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import ec, mldsa, utils as asym_utils
         from polaris_card import card_profile as cp, emulator as em, verifier_device as vd
         import pqc_signing
@@ -91,9 +90,10 @@ def main():
     def issuer_sign(digest):
         return issuer.sign(digest, alg)
 
-    def issuer_verify(digest, signature):
+    def issuer_verify(key, digest, signature):
         try:
-            issuer.public_key().verify(signature, digest, alg)
+            ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), key).verify(
+                signature, digest, alg)
             return True
         except Exception:      # noqa: BLE001
             return False
@@ -101,15 +101,22 @@ def main():
     # A card object can carry a second issuer signature, real ML-DSA-65 here in either signing mode.
     issuer_pq = mldsa.MLDSA65PrivateKey.generate()
 
-    def issuer_verify_pq(digest, signature):
+    def issuer_verify_pq(key, digest, signature):
         try:
-            issuer_pq.public_key().verify(signature, digest)
+            mldsa.MLDSA65PublicKey.from_public_bytes(key).verify(signature, digest)
             return True
         except Exception:      # noqa: BLE001
             return False
 
     card_checks = {"verify_card_signature": issuer_verify,
                    "verify_card_signature_pq": issuer_verify_pq}
+
+    def card_keys_of(p256, ml_dsa):
+        """An authority's two public keys, in hex, as a device is given them."""
+        return [p256.public_key().public_bytes(serialization.Encoding.X962,
+                                               serialization.PublicFormat.UncompressedPoint).hex(),
+                ml_dsa.public_key().public_bytes_raw().hex()]
+    card_keys = {7: card_keys_of(issuer, issuer_pq)}
 
     print("the thing at the counter")
     print()
@@ -118,8 +125,7 @@ def main():
     token_value = "POLARIS-DEVICE-DRILL-0001"
     card, _ = em.new_blank_token()
     card.transmit(em.select())
-    generated = em.parse_generated_keys(card.transmit(em.generate_keypair()))
-    normal_pub, duress_pub = generated
+    normal_pub = em.parse_generated_key(card.transmit(em.generate_keypair(em.new_reading_key()[0])))
     card_object = cp.build_card(token_value=token_value, issuing_authority=7,
                                 activation_sequence=1, issued_at=1_757_000_000,
                                 expires_at=1_914_766_400, card_key_classical=normal_pub,
@@ -127,15 +133,6 @@ def main():
     if not em.is_ok(card.transmit(em.put_card_object(card_object))):
         print("the card refused its object", file=sys.stderr)
         return 3
-
-    def verify_response(body, signature):
-        try:
-            ec.EllipticCurvePublicKey.from_encoded_point(
-                ec.SECP256R1(), normal_pub).verify(
-                    em.der_from_raw(signature), hashlib.sha256(body).digest(), alg)
-            return True
-        except Exception:      # noqa: BLE001
-            return False
 
     # Under real ML-DSA each signer has a key file of its own, as an installation has: without one the
     # development signer makes a new key for every signature, and no device could have been given it.
@@ -168,15 +165,17 @@ def main():
     _note("status assertion signing", "real ML-DSA" if real_pqc else "placeholder")
     verify_status = vd._load_status_verifier()
 
-    # The card object names authority 7. The devices know the key it signs statuses with.
+    # The card object names authority 7. The devices know the keys it signs cards with, and the key
+    # it signs statuses with.
     known = {7: [keys["the issuer"]]} if real_pqc else {}
-    device = vd.VerifierDevice("border-post-7", max_window_seconds=300, status_keys=known)
-    other = vd.VerifierDevice("bank-counter-3", max_window_seconds=300, status_keys=known)
+    device = vd.VerifierDevice("border-post-7", max_window_seconds=300, status_keys=known,
+                               card_keys=card_keys)
+    other = vd.VerifierDevice("bank-counter-3", max_window_seconds=300, status_keys=known,
+                              card_keys=card_keys)
 
     # --- NFC, offline, the accepting case --------------------------------
     presented = device.read_nfc(card, "1234")
-    verdict = device.decide(presented, **card_checks,
-                            verify_response=verify_response, status_assertion=assertion(),
+    verdict = device.decide(presented, **card_checks, status_assertion=assertion(),
                             verify_status_assertion=verify_status)
     if real_pqc:
         _row("NFC, offline: an authentic card with a fresh ACTIVE status is accepted",
@@ -193,14 +192,12 @@ def main():
              [verdict["possession_proven"], verdict["card_authentic"]], [True, True])
 
     # --- what a signature cannot refuse ----------------------------------
-    replay = device.decide(presented, **card_checks,
-                           verify_response=verify_response, status_assertion=assertion(),
+    replay = device.decide(presented, **card_checks, status_assertion=assertion(),
                            verify_status_assertion=verify_status)
     _row("the SAME response replayed to the SAME device is refused",
          replay["accepted"] is False and "already been answered" in (replay["note"] or ""), True)
     relayed = dict(presented, scope=other.scope)
     relayed_verdict = other.decide(relayed, **card_checks,
-                                   verify_response=verify_response,
                                    status_assertion=assertion(),
                                    verify_status_assertion=verify_status)
     _row("...and a response relayed to ANOTHER device is refused",
@@ -209,9 +206,7 @@ def main():
     # --- the authorization matrix ----------------------------------------
     def decide_fresh(**kw):
         p = device.read_nfc(card, "1234")
-        return device.decide(p, **card_checks,
-                             verify_response=verify_response,
-                             verify_status_assertion=verify_status, **kw)
+        return device.decide(p, **card_checks, verify_status_assertion=verify_status, **kw)
 
     _row("a REVOKED credential is refused even with a valid signature",
          decide_fresh(status_assertion=assertion(status="REVOKED"))["accepted"], False)
@@ -230,9 +225,9 @@ def main():
         forged = decide_fresh(status_assertion=assertion(signer="a stranger"))
         _row("an ACTIVE status for this card, signed by a stranger, is refused",
              (forged["accepted"], "not signed by a key" in (forged["note"] or "")), (False, True))
-        gate = vd.VerifierDevice("gate-9", status_keys={7: [keys["a stranger"]], 8: [keys["the issuer"]]})
-        crossed = gate.decide(gate.read_nfc(card, "1234"), **card_checks,
-                              verify_response=verify_response, status_assertion=assertion(),
+        gate = vd.VerifierDevice("gate-9", card_keys=card_keys,
+                                 status_keys={7: [keys["a stranger"]], 8: [keys["the issuer"]]})
+        crossed = gate.decide(gate.read_nfc(card, "1234"), **card_checks, status_assertion=assertion(),
                               verify_status_assertion=verify_status)
         _row("...and so is one signed by another authority the device knows",
              (crossed["accepted"], "not signed by a key" in (crossed["note"] or "")), (False, True))
@@ -250,9 +245,27 @@ def main():
     p = device.read_nfc(card, "1234")
     p["card_object"] = bytes(tampered)
     _row("a tampered card object is refused",
-         device.decide(p, **card_checks,
-                       verify_response=verify_response, status_assertion=assertion(),
+         device.decide(p, **card_checks, status_assertion=assertion(),
                        verify_status_assertion=verify_status)["card_authentic"], False)
+
+    # The answer is checked by the device, under the key the card object names.
+    _, twin_detail = em.new_software_token(token_value=token_value, issuing_authority=7,
+                                           issuer_sign=issuer_sign)
+    p = dict(device.read_nfc(card, "1234"), card_object=twin_detail["card_object"])
+    v = device.decide(p, **card_checks, online_status=dict(yes, token_value=token_value))
+    _row("an answer beside another genuine card's object is refused",
+         (v["possession_proven"], v["accepted"]), (False, False))
+    # And the object counts only under the keys of the authority it names.
+    elsewhere = card_keys_of(ec.generate_private_key(ec.SECP256R1()), mldsa.MLDSA65PrivateKey.generate())
+    for title, given, why in (
+            ("a card signed with another authority's key is refused",
+             {7: elsewhere, 8: card_keys[7]}, "did not verify"),
+            ("...and so is one of an authority this device has no keys for",
+             {8: card_keys[7]}, "was given no way to check it")):
+        desk = vd.VerifierDevice("desk-5", card_keys=given)
+        v = desk.decide(desk.read_nfc(card, "1234"), **card_checks,
+                        online_status=dict(yes, token_value=token_value))
+        _row(title, (v["accepted"], why in (v["note"] or "")), (False, True))
 
     # --- the linkability the device must not hide ------------------------
     online = decide_fresh(online_status=dict(yes, token_value=token_value))
@@ -263,15 +276,16 @@ def main():
     _row("...and so does OFFLINE mode: a status assertion names the token value",
          offline["linkability"], "credential-linkable")
     handle_only = device.read_nfc(card, "1234", want_card_object=False)
-    v_handle = device.decide(handle_only, verify_response=verify_response)
+    v_handle = device.decide(handle_only)
     _row("...while a handle-only read stays PAIRWISE", v_handle["linkability"], "pairwise")
     _row("...though it cannot accept, having established only possession",
          v_handle["accepted"], False)
 
-    # Two devices, one card, two handles.
-    a = device.read_nfc(card, "1234", want_card_object=False)["handle"]
-    b = other.read_nfc(card, "1234", want_card_object=False)["handle"]
-    _row("two devices get different handles from the same card", a == b, False)
+    # Two devices, one card, two handles and two keys.
+    a = device.read_nfc(card, "1234", want_card_object=False)
+    b = other.read_nfc(card, "1234", want_card_object=False)
+    _row("two devices get different handles from the same card", a["handle"] == b["handle"], False)
+    _row("...and different keys", a["scope_key"] == b["scope_key"], False)
 
     # --- a card with two issuer signatures: each one is checked, whatever the policy ---------
     def with_two(sign_p256=issuer_sign, sign_ml_dsa=issuer_pq.sign, checks=card_checks):
@@ -282,10 +296,9 @@ def main():
                             sign_pq=sign_ml_dsa)
         said = []
         for require_pq in (False, True):
-            desk = vd.VerifierDevice("desk-4", require_pq=require_pq)
+            desk = vd.VerifierDevice("desk-4", require_pq=require_pq, card_keys=card_keys)
             shown = dict(desk.read_nfc(card, "1234"), card_object=two)
-            said.append(desk.decide(shown, verify_response=verify_response,
-                                    online_status=dict(yes, token_value=token_value), **checks))
+            said.append(desk.decide(shown, online_status=dict(yes, token_value=token_value), **checks))
         return said
 
     _row("a card with a good P-256 and a good ML-DSA-65 signature is accepted",
@@ -302,28 +315,27 @@ def main():
               for v in said], [(False, True), (False, True)])
 
     # --- QR ---------------------------------------------------------------
-    qr_device = vd.VerifierDevice("kiosk-2", max_window_seconds=300, status_keys=known)
+    qr_device = vd.VerifierDevice("kiosk-2", max_window_seconds=300, status_keys=known,
+                                  card_keys=card_keys)
     request, challenge = qr_device.qr_request()
     _row("the device's QR request carries its own scope and challenge",
          request.startswith("PCQ1:kiosk-2:"), True)
     # The holder's phone drives the card with what it scanned.
     card.transmit(em.select()); card.transmit(em.verify_pin("1234"))
-    signed = card.transmit(em.sign_challenge("kiosk-2", challenge))
-    handle, signature = em.parse_signed_response(signed)
-    payload = vd.qr_response(challenge, handle, signature, card_object)
+    answer = em.parse_signed_response(card.transmit(
+        em.sign_challenge("kiosk-2", challenge, cp.MODE_OBJECT)))
+    payload = vd.qr_response(challenge, answer, card_object)
     qr_presented = qr_device.read_qr(payload)
     qr_verdict = qr_device.decide(qr_presented, **card_checks,
-                                  verify_response=verify_response,
                                   status_assertion=assertion(),
                                   verify_status_assertion=verify_status)
     _row("QR: the round trip proves possession", qr_verdict["possession_proven"], True)
     _row("...and authenticity, when the object fits", qr_verdict["card_authentic"], True)
     _row("a malformed QR payload is refused, not parsed",
-         _refused(qr_device, "PCR1:not-base64!!:x:y"), True)
+         _refused(qr_device, "PCR2:k:not-base64!!:x:y:z:w"), True)
     _row("...and so is a payload for a challenge this device never issued",
          qr_device.decide(vd.VerifierDevice("kiosk-2").read_qr(
-             vd.qr_response(bytes(32), handle, signature)),
-             verify_response=verify_response)["accepted"], False)
+             vd.qr_response(bytes(32), answer, card_object)), **card_checks)["possession_proven"], False)
 
     # --- the ceiling, measured -------------------------------------------
     report = vd.qr_capacity_report({"classical_only": len(card_object),
@@ -354,9 +366,12 @@ def main():
               "the second time. Revoked, stale, and over-wide windows are all refused, and "
               "possession alone is not acceptance, because a card revoked this morning still "
               "signs. The device reports what it learned about the holder every time: a "
-              "handle-only read stays pairwise and two devices with different scopes get different handles from the same "
+              "handle-only read stays pairwise and two devices with different scopes get different handles and "
+              "different keys from the same "
               "card, while any read that checks authorization becomes credential-linkable, "
-              "because a P3.6 status assertion names the token value in the clear. And the QR "
+              "because a P3.6 status assertion names the token value in the clear. The device checks "
+              "the card's answer itself, under the key the card object names, and takes a card object "
+              "only under the keys it was given for the authority that object names. And the QR "
               "path carries a presentation and a classical card object but CANNOT carry a "
               "post-quantum one, past even the absolute maximum a QR code holds, so a "
               "post-quantum authenticity check needs NFC.")

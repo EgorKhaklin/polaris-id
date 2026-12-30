@@ -180,9 +180,9 @@
         reason:'Accepted. The issuer confirms that the card is active.'};
     const examples={
         active,
-        // The same decision for the visitor to see. The second PIN is known to them and to the
-        // issuer, which holds the other key and is asked in every one of these cases.
-        duress:{...active,aside:'The card accepted a second PIN like the first. A duress signal was recorded.'},
+        // The same decision for the visitor to see. Which PIN was used is known to them, and to the
+        // issuer once it opens the mark that every answer carries.
+        duress:{...active,aside:'The card accepted a second PIN like the first. With either one, its answer carries a sealed mark for the issuer.'},
         revoked:{beats:fails,refused:true,label:'Revoked',word:'No.',
             reason:'Declined. The card responds, but its issuer has revoked it.'}
     };

@@ -784,16 +784,17 @@
     {
       "id": "site-duress-second-code",
       "kind": "statement",
-      "claim": "The card accepts it like the first. Online, it also records a duress signal.",
+      "claim": "The card accepts it like the first. With either PIN, its answer carries a sealed mark of which one was used, made for the authority that issued the card.",
       "surfaces": [
         "site/index.html"
       ],
       "evidence": [
         "file:lab/duress/README.md",
+        "file:polaris_card/test_card_answer.py",
         "check:duress_on_card",
         "check:duress_claims_are_aware"
       ],
-      "reproduce": "lab/duress/README.md records the assessment of the duress code and the coercer it is built for; check_duress_on_card holds the card's two comparisons and the record a duress code writes."
+      "reproduce": "polaris_card/test_card_answer.py opens the mark of an answer with the authority's reading key and fails with another one; check_duress_on_card holds the card's two comparisons; lab/duress/README.md records the assessment and the coercer it is built for."
     },
     {
       "id": "site-signed-ml-dsa-65",

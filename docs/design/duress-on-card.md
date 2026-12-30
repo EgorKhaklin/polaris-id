@@ -15,11 +15,10 @@ holder rather than reading a log.
 
 **A second PIN, of the same length as the first, entered at the same pinpad in the same way.**
 
-Both PINs unlock the card. The normal PIN unlocks the normal key slot; the duress PIN unlocks
-the duress slot. The card object carries only the normal slot's public key; the authority holds
-both, and a presentation signed by the duress slot verifies against the authority's record and
-raises a `DuressEvent`. The reader gets the same status word and an answer of the same length
-either way.
+Both PINs unlock the card, and both unlock the same keys. Every answer carries a seal that says
+which PIN was used, and the authority opens it with its reading key
+([card-profile.md](card-profile.md) §4). The reader gets the same status word and an answer of the
+same length either way.
 
 **The two PINs must be the same length**, enforced at personalization. The PIN travels in the
 data field of a `VERIFY` command, so its length is on the wire: a six-digit duress PIN beside a
@@ -48,13 +47,14 @@ Each row is one observable, and is asserted somewhere that runs.
 | Observable | Kept identical by | Proven by |
 |---|---|---|
 | Status word | Both correct PINs answer `9000` | `polaris-card-emulator-drill.py` |
-| Response shape and length | Fixed-length raw `r||s`, never DER | `test_emulator.py`, exact rather than sampled |
+| Response shape and length | Fixed-length raw `r\|\|s`, never DER | `test_emulator.py`, exact rather than sampled |
 | Command sequence | The reader drives the same commands either way | `polaris-card-emulator-drill.py`, transcript compared position by position |
 | Retry counter | Both correct PINs reset it identically | `test_emulator.py` |
 | Blocking | A blocked card refuses *both* correct PINs alike | `test_emulator.py` |
-| What is readable off the card | Only the normal slot's public key is in the card object | `polaris-card-profile-drill.py` |
+| The card's handle and its key | One secret on the card, so both PINs give one handle and one key at one reader | `test_card_answer.py` |
+| What is readable off the card | The card object names the card's own key, and no reading key | `test_emulator.py` |
 | Whether a duress PIN is *enrolled* | The card always holds a duress comparand and always compares against it | `polaris-duress-timing-drill.py` |
-| Time | Measured for the PIN check | `polaris-duress-timing-drill.py` |
+| Time | Measured for the PIN check and for a whole presentation | `polaris-duress-timing-drill.py` |
 
 ### The one that was a defect
 
@@ -69,13 +69,15 @@ is an unguessable value of the same length beginning with a NUL, which a keypad 
 so the comparison always runs, always costs the same, and never matches.
 
 This is the physical-layer twin of the rule in [card-profile.md](card-profile.md) §4 that every
-card carries a duress *slot* whether or not a PIN is enrolled. Both exist so that the mechanism
+card is loaded with a reading key and seals every answer, whether or not a duress PIN is enrolled. Both exist so that the mechanism
 says nothing about the individual.
 
 ## 3. What the timing drill measures
 
-`scripts/polaris-duress-timing-drill.py` measures four pairs and reports each gap with the
-resolution the run achieved. It judges them against **10 microseconds**, which is what a
+`scripts/polaris-duress-timing-drill.py` measures three pairs of PIN checks and reports each gap
+with the resolution the run achieved. It then times a whole presentation, signature included, in
+each of the card's two modes, with both PINs on one card in random order, and reports the median
+of the paired gaps. It judges them against **10 microseconds**, which is what a
 coercer could plausibly observe through a reader: an NFC exchange runs in milliseconds and the
 field's own jitter is tens of microseconds. Gaps of a few tens of *nanoseconds* are Python
 object layout, and a drill that failed on those would be measuring the emulator rather than the
@@ -99,8 +101,8 @@ The mechanism signals. It does not prevent, and treating it as prevention is how
 hurt.
 
 **Who it is built for.** The card's duress path is built for a coercer who does not know the
-scheme exists: an online duress presentation has already reached the authority, and its status
-word and length were those of a normal one.
+scheme exists: every answer carries the seal, and the status word and length of a duress answer
+are those of a normal one.
 
 **Recall under stress.** A duress PIN is used once, possibly years after it was chosen, under
 the worst conditions a person will ever face. That argues for a memorable value and against a
@@ -128,6 +130,7 @@ holder could check is a channel a coercer can watch them check.
 
 `scripts/polaris-duress-timing-drill.py` and `scripts/polaris-card-emulator-drill.py` on every
 push, `polaris_card/test_emulator.py` (the retry counter, the blocking, the exact response
-length, the refusals at construction), and `check_duress_on_card`, which pins the entry-method
+length, the refusals at construction), `polaris_card/test_card_answer.py` (the handle, the key and
+the seal under both PINs), and `check_duress_on_card`, which pins the entry-method
 rules, the always-compare property as a property rather than as text, and this document's
 safety review.

@@ -2054,19 +2054,20 @@ COMMENT ON COLUMN EnrollmentEvidence.strength IS
 -- its control, so it is the step that most needs to be un-editable afterwards. This table is
 -- an audit-of-record instance and is append-only by trigger, like the others.
 --
--- WHAT IS RECORDED AND WHY. The two slot public keys, in full rather than as fingerprints:
--- the authority has to VERIFY a presentation later, and a fingerprint cannot do that. The
--- duress slot is recorded beside the normal one, labelled, because the authority is precisely
--- who must be able to tell a duress presentation from an ordinary one.
+-- WHAT IS RECORDED AND WHY. Two public keys, in full rather than as fingerprints. The key the
+-- card object names (normal_public_key): the authority has to VERIFY a presentation later, and
+-- a fingerprint cannot do that. And the authority's reading key the card was loaded with
+-- (duress_public_key): the authority is precisely who must be able to tell a duress
+-- presentation from an ordinary one, and reads it with the private half of that key.
 --
--- WHY THAT IS NOT A DISCLOSURE. Every card is personalized with BOTH slots, whether or not
--- the holder ever enrolls a duress PIN. If a duress slot only existed when one was wanted,
+-- WHY THAT IS NOT A DISCLOSURE. Every card is loaded with a reading key, whether or not the
+-- holder ever enrolls a duress PIN. If one were only recorded when a duress PIN was wanted,
 -- its presence in this table would be a fact about the holder. Because every card has one,
 -- the row says nothing about anybody, and the constraint below enforces it: a personalization
--- with no duress key is refused.
+-- with no reading key is refused.
 --
 -- WHAT IS NOT RECORDED: no private key, ever, in any form. The card generates its own
--- keypairs and exports only the public halves, so there is no private key at this layer to
+-- keypair and exports only the public half, so there is no private key at this layer to
 -- record, log, or promise to have deleted.
 
 CREATE TABLE IF NOT EXISTS CardPersonalization (
@@ -2084,8 +2085,8 @@ CREATE TABLE IF NOT EXISTS CardPersonalization (
         CHECK (octet_length(card_object_sha3_256) = 32),
     personalized_by       INTEGER      REFERENCES AppUser(user_id),
     personalized_at       TIMESTAMP    NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
-    -- The two slots must differ. A card whose duress key equalled its normal key would have
-    -- a duress PIN that produced an indistinguishable presentation for the AUTHORITY too,
+    -- The two keys must differ. One key in both columns is a card that was not loaded with a
+    -- reading key, and its duress PIN would be the same as its normal one for the AUTHORITY too,
     -- which is the one party that has to be able to tell.
     CONSTRAINT card_slots_differ CHECK (normal_public_key <> duress_public_key)
 );
@@ -2103,14 +2104,21 @@ CREATE INDEX IF NOT EXISTS idx_card_personalization_at
 COMMENT ON TABLE CardPersonalization IS
   'P4.3: the audit-of-record for personalization, the moment a record becomes an object in '
   'somebody''s pocket. An audit-of-record instance, append-only via '
-  'reject_audit_modification. Holds both slot PUBLIC keys in full because the authority must '
-  'verify a later presentation and a fingerprint cannot; every card carries both slots so the '
-  'duress key''s presence says nothing about the holder. No private key is recorded in any '
+  'reject_audit_modification. Holds two PUBLIC keys in full: the key the card object names, '
+  'because the authority must verify a later presentation and a fingerprint cannot, and the '
+  'authority''s reading key the card was loaded with, because the authority reads with its '
+  'private half which PIN an answer was made with. No private key is recorded in any '
   'form, because the card generates its own and exports only the public halves. '
   'See docs/design/card-profile.md.';
+COMMENT ON COLUMN CardPersonalization.normal_public_key IS
+  'The key the card object names. From profile version 2 the card signs with it in identified '
+  'mode, under either PIN; in key mode it signs with a key made for the reader''s scope. In a '
+  'version 1 row, the card signed with it under the normal PIN only.';
 COMMENT ON COLUMN CardPersonalization.duress_public_key IS
-  'The duress slot, present on EVERY card whether or not the holder enrolls a duress PIN. If '
-  'it were only present when wanted, its presence would be a fact about the holder.';
+  'From profile version 2, the authority''s public reading key this card was loaded with: every '
+  'answer the card makes seals which PIN was used to it. EVERY card has one, whether or not the '
+  'holder enrolls a duress PIN, so it says nothing about the holder. In a version 1 row, the '
+  'card''s second key.';
 COMMENT ON COLUMN CardPersonalization.credential_ref IS
   'SHA3-256("polaris-card-ref/1" || token_value): what the card carries instead of the token '
   'value, so a read of a card yields nothing the relying-party API accepts.';

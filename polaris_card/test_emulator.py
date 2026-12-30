@@ -3,14 +3,11 @@
 """test_emulator.py - the software token's behaviour (roadmap P4.2).
 
 The profile suite proves what is on a card. This proves what a card DOES: what it answers
-before a PIN, how the retry counter moves, what a blocked card says, and above all that a
-coercer watching the reader cannot tell which PIN was entered.
+before a PIN, how the retry counter moves, what a blocked card says, and above all that it
+answers both PINs with the same status word and one response length.
 
-That last one is the reason this file is careful about response LENGTH. An ECDSA signature is
-DER, so its length varies by a byte or two per signature. Asserting that one duress response
-happens to be the same length as one normal response would be a coincidence dressed as a
-property. What is actually true, and what is asserted here, is that both slots draw from the
-same distribution of lengths: the variation is a property of ECDSA, not of which slot signed.
+The length is exact and not sampled: the card emits raw r||s, 64 bytes, and not DER, whose length
+varies by a byte or two per signature. What the answer itself holds is in test_card_answer.py.
 """
 import os
 import sys
@@ -43,7 +40,7 @@ def _crypto():
 class TokenTestCase(unittest.TestCase):
     def setUp(self):
         if not _crypto():
-            self.skipTest("the software token needs cryptography for its P-256 slots")
+            self.skipTest("the software token needs cryptography for its P-256 keys")
         self.token, self.detail = em.new_software_token()
 
     def _select(self):
@@ -52,8 +49,8 @@ class TokenTestCase(unittest.TestCase):
     def _pin(self, pin):
         return self.token.transmit(em.verify_pin(pin))
 
-    def _sign(self, scope="reader-a", challenge=None):
-        return self.token.transmit(em.sign_challenge(scope, challenge or b"\x01" * 32))
+    def _sign(self, scope="reader-a", challenge=None, mode=cp.MODE_KEY):
+        return self.token.transmit(em.sign_challenge(scope, challenge or b"\x01" * 32, mode))
 
 
 class BeforeAuthenticationTests(TokenTestCase):
@@ -162,15 +159,15 @@ class PinTests(TokenTestCase):
                          "the PUK counter must be full again after a right PUK")
 
     def test_a_card_refuses_a_duress_pin_equal_to_the_normal_one(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "must differ"):
             em.SoftwareToken(card_object=self.detail["card_object"], normal_pin="1234",
-                             duress_pin="1234", puk="1", slot_secret_normal=b"\x00" * 32,
-                             slot_secret_duress=b"\x01" * 32)
+                             duress_pin="1234", puk="1", card_secret=b"\x00" * 32,
+                             reading_key=self.detail["reading_key"])
 
-    def test_a_duress_pin_without_its_own_slot_is_refused(self):
-        with self.assertRaises(ValueError):
+    def test_a_duress_pin_without_the_authoritys_reading_key_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "reading key"):
             em.SoftwareToken(card_object=self.detail["card_object"], normal_pin="1234",
-                             duress_pin="9999", puk="1", slot_secret_normal=b"\x00" * 32)
+                             duress_pin="9999", puk="1", card_secret=b"\x00" * 32)
 
 
 class DuressIndistinguishabilityTests(TokenTestCase):
@@ -200,14 +197,20 @@ class DuressIndistinguishabilityTests(TokenTestCase):
             self._select(); self._pin(pin)
             r = self._sign()
             return em.status_word(r), em.parse_signed_response(r)
-        n_sw, (n_handle, n_sig) = respond("1234")
-        d_sw, (d_handle, d_sig) = respond("9999")
+        n_sw, normal = respond("1234")
+        d_sw, duress = respond("9999")
         self.assertEqual(n_sw, d_sw)
-        self.assertEqual(len(n_handle), len(d_handle))
-        self.assertNotEqual(n_handle, d_handle,
-                            "the AUTHORITY must be able to tell them apart, even though the "
-                            "coercer cannot")
-        self.assertNotEqual(n_sig, d_sig)
+        self.assertEqual({field: len(value) for field, value in normal.items()},
+                         {field: len(value) for field, value in duress.items()})
+        self.assertEqual(normal["handle"], duress["handle"], "one card, one handle at one reader")
+        self.assertEqual(normal["scope_key"], duress["scope_key"], "and one key")
+        opened = [cp.open_seal(dict(answer, mode=cp.MODE_KEY, challenge=b"\x01" * 32,
+                                    scope="reader-a"),
+                               self.detail["reading_key"], self.detail["agree"])
+                  for answer in (normal, duress)]
+        self.assertEqual(opened, ["normal", "duress"],
+                         "the AUTHORITY must be able to tell them apart")
+        self.assertNotEqual(normal["signature"], duress["signature"])
 
     def test_every_response_is_exactly_the_same_length(self):
         # EXACT, not statistical. The card emits a fixed-length raw signature, as a secure
@@ -225,67 +228,67 @@ class DuressIndistinguishabilityTests(TokenTestCase):
         normal, duress = lengths("1234"), lengths("9999")
         self.assertEqual(len(normal), 1, "the response length must not vary at all")
         self.assertEqual(normal, duress,
-                         "and it must be the same length for both slots")
+                         "and it must be the same length for both PINs")
 
     def test_a_duress_pin_of_a_different_length_is_refused(self):
         # The PIN travels in the command's data field, so its length is on the wire: a
         # six-digit duress PIN beside a four-digit normal one announces which was entered
         # without anyone needing to see the keypad.
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "same length"):
             em.SoftwareToken(card_object=self.detail["card_object"], normal_pin="1234",
-                             duress_pin="999999", puk="1", slot_secret_normal=b"\x00" * 32,
-                             slot_secret_duress=b"\x01" * 32)
+                             duress_pin="999999", puk="1", card_secret=b"\x00" * 32,
+                             reading_key=self.detail["reading_key"])
 
-    def test_the_duress_key_is_not_on_the_card(self):
-        # Carrying it would make the existence of a duress PIN readable off the card.
+    def test_the_reading_key_is_not_in_the_card_object(self):
+        # The object says nothing of a duress PIN: it names the card's own key and no other.
         self._select(); self._pin("1234")
         card = em.payload(self.token.transmit(em.get_card_object()))
-        self.assertNotIn(self.detail["slot_public"]["duress"], card)
-        self.assertIn(self.detail["slot_public"]["normal"], card)
+        self.assertNotIn(self.detail["reading_key"], card)
+        self.assertIn(self.detail["object_key"], card)
         self.assertNotIn(b"duress", card.lower())
 
 
 class PresentationTests(TokenTestCase):
-    def test_the_signature_verifies_under_the_slot_the_authority_registered(self):
+    def test_the_signature_verifies_under_the_key_the_authority_registered(self):
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import ec, utils as asym_utils
         import hashlib
         self._select(); self._pin("1234")
         challenge = os.urandom(32)
-        handle, sig = em.parse_signed_response(self._sign("reader-a", challenge))
-        body = cp.response_body(challenge, "reader-a", handle)
+        answer = em.parse_signed_response(self._sign("reader-a", challenge, cp.MODE_OBJECT))
+        sig = answer["signature"]
+        body = cp.response_body(cp.MODE_OBJECT, challenge, "reader-a", answer["handle"],
+                                answer["scope_key"], answer["seal"])
         pub = ec.EllipticCurvePublicKey.from_encoded_point(
-            ec.SECP256R1(), self.detail["slot_public"]["normal"])
+            ec.SECP256R1(), self.detail["object_key"])
         # The card emits raw r||s, as a secure element does; the reader wraps it.
         self.assertEqual(len(sig), em.RAW_SIGNATURE_LEN)
         pub.verify(em.der_from_raw(sig), hashlib.sha256(body).digest(),
                    ec.ECDSA(asym_utils.Prehashed(hashes.SHA256())))
 
     def test_the_authority_can_tell_a_duress_presentation_apart(self):
-        from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.asymmetric import ec, utils as asym_utils
-        import hashlib
-        self._select(); self._pin("9999")
         challenge = os.urandom(32)
-        handle, sig = em.parse_signed_response(self._sign("reader-a", challenge))
-        digest = hashlib.sha256(cp.response_body(challenge, "reader-a", handle)).digest()
-        alg = ec.ECDSA(asym_utils.Prehashed(hashes.SHA256()))
-        duress_pub = ec.EllipticCurvePublicKey.from_encoded_point(
-            ec.SECP256R1(), self.detail["slot_public"]["duress"])
-        der = em.der_from_raw(sig)
-        duress_pub.verify(der, digest, alg)     # the authority holds this key
-        normal_pub = ec.EllipticCurvePublicKey.from_encoded_point(
-            ec.SECP256R1(), self.detail["slot_public"]["normal"])
-        with self.assertRaises(Exception):
-            normal_pub.verify(der, digest, alg)
+        for pin, expected in (("9999", "duress"), ("1234", "normal")):
+            with self.subTest(expected):
+                self._select(); self._pin(pin)
+                answer = dict(em.parse_signed_response(
+                    self._sign("reader-a", challenge, cp.MODE_OBJECT)),
+                    mode=cp.MODE_OBJECT, challenge=challenge, scope="reader-a")
+                self.assertEqual(cp.open_seal(answer, self.detail["reading_key"],
+                                              self.detail["agree"]), expected)
+                # Only the holder of the reading key: another authority's opens nothing.
+                self.assertIsNone(cp.open_seal(answer, *em.new_reading_key()))
 
     def test_two_readers_cannot_link_one_card(self):
         self._select(); self._pin("1234")
-        a = em.parse_signed_response(self._sign("reader-a"))[0]
-        b = em.parse_signed_response(self._sign("reader-b"))[0]
-        self.assertNotEqual(a, b)
-        self.assertEqual(a, em.parse_signed_response(self._sign("reader-a"))[0],
-                         "one reader must recognise the same card twice")
+        a = em.parse_signed_response(self._sign("reader-a"))
+        b = em.parse_signed_response(self._sign("reader-b"))
+        again = em.parse_signed_response(self._sign("reader-a"))
+        for field in ("handle", "scope_key"):
+            with self.subTest(field):
+                self.assertNotEqual(a[field], b[field])
+                self.assertEqual(a[field], again[field],
+                                 "one reader must recognize the same card twice")
 
     def test_a_short_challenge_is_refused_by_the_CARD(self):
         # A card that signed anything a reader asked for would be an oracle.
@@ -295,9 +298,14 @@ class PresentationTests(TokenTestCase):
 
     def test_the_response_is_bound_to_the_challenge(self):
         self._select(); self._pin("1234")
-        one = em.parse_signed_response(self._sign("reader-a", b"\x01" * 32))[1]
-        two = em.parse_signed_response(self._sign("reader-a", b"\x02" * 32))[1]
-        self.assertNotEqual(one, two, "a response that ignored the challenge would replay")
+        one, two = (dict(em.parse_signed_response(self._sign("reader-a", challenge)),
+                         mode=cp.MODE_KEY, challenge=challenge, scope="reader-a")
+                    for challenge in (b"\x01" * 32, b"\x02" * 32))
+        self.assertNotEqual(one["signature"], two["signature"],
+                            "a response that ignored the challenge would replay")
+        self.assertIsNone(cp.open_seal(dict(one, challenge=two["challenge"]),
+                                       self.detail["reading_key"], self.detail["agree"]),
+                          "nor does the seal move to another challenge")
 
     def test_the_card_object_the_card_presents_is_the_one_it_was_given(self):
         self._select(); self._pin("1234")
@@ -308,7 +316,7 @@ class PresentationTests(TokenTestCase):
     def test_a_card_object_the_profile_refuses_cannot_be_loaded(self):
         with self.assertRaises(cp.CardProfileError):
             em.SoftwareToken(card_object=b"\xff" * 40, normal_pin="1", puk="1",
-                             slot_secret_normal=b"\x00" * 32)
+                             card_secret=b"\x00" * 32, reading_key=self.detail["reading_key"])
 
 
 if __name__ == "__main__":
@@ -341,18 +349,30 @@ class PublishedApduVectorTests(TokenTestCase):
                     self.assertEqual(entry["apdu_hex"], built[entry["name"]].hex())
 
     def test_the_published_sign_command_matches_its_published_challenge(self):
-        body = self.doc["response_body"]
-        challenge = bytes.fromhex(body["challenge_hex"])
-        entry = [c for c in self.doc["commands"] if c["name"] == "sign_challenge"][0]
-        self.assertEqual(entry["apdu_hex"],
-                         em.sign_challenge(body["reader_scope"], challenge).hex())
+        published = self.doc["answers"]
+        challenge = bytes.fromhex(published["challenge_hex"])
+        for name, mode in (("sign_challenge", cp.MODE_KEY),
+                           ("sign_challenge_object", cp.MODE_OBJECT)):
+            with self.subTest(name):
+                entry = [c for c in self.doc["commands"] if c["name"] == name][0]
+                self.assertEqual(entry["apdu_hex"],
+                                 em.sign_challenge(published["reader_scope"], challenge, mode).hex())
 
     def test_the_published_response_body_is_what_the_card_signs(self):
-        body = self.doc["response_body"]
-        self.assertEqual(
-            cp.response_body(bytes.fromhex(body["challenge_hex"]), body["reader_scope"],
-                             bytes.fromhex(body["handle_hex"])).hex(),
-            body["response_body_hex"])
+        published = self.doc["answers"]
+        self.assertEqual({(case["mode"], case["pin"]) for case in published["cases"]},
+                         {("00", "normal"), ("00", "duress"), ("01", "normal"), ("01", "duress")})
+        for case in published["cases"]:
+            with self.subTest(mode=case["mode"], pin=case["pin"]):
+                mode = int(case["mode"], 16)
+                scope_key = published["scope_key_hex"] if mode == cp.MODE_KEY else ""
+                self.assertEqual(
+                    cp.response_body(mode, bytes.fromhex(published["challenge_hex"]),
+                                     published["reader_scope"],
+                                     bytes.fromhex(published["handle_hex"]),
+                                     bytes.fromhex(scope_key),
+                                     bytes.fromhex(case["seal_hex"])).hex(),
+                    case["response_body_hex"])
 
     def test_the_class_byte_is_the_published_one(self):
         self.assertEqual(self.doc["class_byte"], "%02x" % em.CLA)
@@ -383,7 +403,7 @@ class PublishedApduVectorTests(TokenTestCase):
     def test_the_published_status_words_are_the_ones_the_card_uses(self):
         published = set(self.doc["status_words"])
         for sw in (em.SW_OK, em.SW_SECURITY_NOT_SATISFIED, em.SW_BLOCKED,
-                   em.SW_CONDITIONS_NOT_SATISFIED, em.SW_WRONG_DATA,
+                   em.SW_CONDITIONS_NOT_SATISFIED, em.SW_WRONG_DATA, em.SW_WRONG_P1P2,
                    em.SW_INS_NOT_SUPPORTED, em.SW_CLA_NOT_SUPPORTED):
             with self.subTest(sw=hex(sw)):
                 self.assertIn("%04x" % sw, published)

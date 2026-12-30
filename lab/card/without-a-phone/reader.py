@@ -28,7 +28,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "packages" / "polaris-verify")]
 from cryptography.exceptions import InvalidSignature  # noqa: E402
 from cryptography.hazmat.primitives import hashes  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa, utils  # noqa: E402
-from polaris_card import card_profile as cp, emulator as em, verifier_device as vd  # noqa: E402
+from polaris_card import card_profile as cp, verifier_device as vd  # noqa: E402
 from polaris_verify_cli import verifier  # noqa: E402
 
 DAY = 24 * 60 * 60          # the longest a list may be good for on this reader: it is updated once a night
@@ -87,20 +87,21 @@ class Reader:
     def __init__(self, folder):
         self.office, self.ended = (json.loads((pathlib.Path(folder) / name).read_text(encoding="utf-8"))
                                    for name in ("office.json", "ended.json"))
-        self.device = vd.VerifierDevice("counter-1")
-        self.p256 = ec.EllipticCurvePublicKey.from_encoded_point(
-            ec.SECP256R1(), bytes.fromhex(self.office["p256_hex"]))
-        self.ml_dsa = mldsa.MLDSA65PublicKey.from_public_bytes(bytes.fromhex(self.office["ml_dsa_65_hex"]))
+        self.keys = [self.office["p256_hex"], self.office["ml_dsa_65_hex"]]
+        self.device = vd.VerifierDevice("counter-1", card_keys={self.office["agency_id"]: self.keys})
 
     def list_verdict(self, listed, now):
         return verifier.verify_revocation_feed(listed, now=now, max_window_seconds=DAY,
                                                issuer_key=self.office["ml_dsa_65_hex"])
 
-    def signed_p256(self, digest, signature):
-        return genuine(self.p256.verify, signature, digest, ec.ECDSA(utils.Prehashed(hashes.SHA256())))
+    @staticmethod
+    def signed_p256(key, digest, signature):
+        return genuine(lambda: ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), key).verify(
+            signature, digest, ec.ECDSA(utils.Prehashed(hashes.SHA256()))))
 
-    def signed_ml_dsa(self, digest, signature):
-        return genuine(self.ml_dsa.verify, signature, digest)
+    @staticmethod
+    def signed_ml_dsa(key, digest, signature):
+        return genuine(lambda: mldsa.MLDSA65PublicKey.from_public_bytes(key).verify(signature, digest))
 
     def check(self, card, pin, number, now):
         """(label, words) for a card on the reader, the PIN typed by the person who brought it, and the number
@@ -119,8 +120,10 @@ class Reader:
 
         # The office's signatures on the card: the ML-DSA-65 one has to be there, and each one there has to be good.
         at = int(now.timestamp())
-        written = cp.verify_card(shown["card_object"] or b"", verify_classical=self.signed_p256,
-                                 verify_pq=self.signed_ml_dsa, require_pq=True, now=at)
+        p256, ml_dsa = (bytes.fromhex(key) for key in self.keys)
+        written = cp.verify_card(shown["card_object"] or b"", require_pq=True, now=at,
+                                 verify_classical=lambda digest, sig: self.signed_p256(p256, digest, sig),
+                                 verify_pq=lambda digest, sig: self.signed_ml_dsa(ml_dsa, digest, sig))
         fields = written["fields"]
         if fields is None:
             return UNREADABLE, written["note"]
@@ -132,13 +135,9 @@ class Reader:
         if not written["authentic"]:
             return FORGED, "the card names the office, and the office did not sign it"
 
-        # The card's own answer to this reader's question, with the key the office signed for.
-        def answered(body, signature):
-            return genuine(lambda: ec.EllipticCurvePublicKey.from_encoded_point(
-                ec.SECP256R1(), fields["card_key_classical"]).verify(
-                    em.der_from_raw(signature), body, ec.ECDSA(hashes.SHA256())))
+        # The card's own answer to this reader's question. The device checks it, with the key the office signed for.
         possession = self.device.decide(shown, verify_card_signature=self.signed_p256,
-                                        verify_card_signature_pq=self.signed_ml_dsa, verify_response=answered, now=at)
+                                        verify_card_signature_pq=self.signed_ml_dsa, now=at)
         if not possession["possession_proven"]:
             return COPIED, "the card does not hold the key that the office signed for"
 

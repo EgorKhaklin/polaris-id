@@ -43,7 +43,7 @@ device, not in Polaris.
 | `TokenPermission`: the contexts the credential is permitted in | Authorization | Permanent |
 | `TokenStateEpochLeaf`: the credential's leaf in each epoch | Zero-knowledge membership | Permanent, append-only |
 | `HolderKeyEvent`: the holder's public key, when it was bound, rotated or revoked, and a free-text `note` | Holder binding | Permanent, append-only |
-| `CardPersonalization`: `credential_ref`, the public keys of the card's normal and duress slots (every card has both), the hash of the card object, who personalized it and when | Checking a card's presentation | Permanent, append-only |
+| `CardPersonalization`: `credential_ref`, the public key the card object names and the authority's public reading key the card was loaded with (every card has both), the hash of the card object, who personalized it and when | Checking a card's presentation | Permanent, append-only |
 | `CredentialCopy`: that a wallet copy was issued, by which agency, its dates and its status-list slot; no claim and no holder key | Revoking a wallet copy | Permanent, append-only |
 | `DeviceBinding`: `device_type`, `device_fingerprint`, `binding_method`, `status`, `revocation_reason` and its dates | Device binding | Permanent |
 | `BlockchainAnchor`: `did`, `commitment_hash`, the ledger and its transaction hash | Optional anchoring | Permanent |

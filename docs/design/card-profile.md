@@ -53,7 +53,7 @@ something it did not authorise.
 
 | Tag | Field | Type | |
 |---|---|---|---|
-| `0x01` | `profile_version` | u8 | `1` |
+| `0x01` | `profile_version` | u8 | `2` |
 | `0x02` | `doc_type` | text | `id.polaris.card.1` |
 | `0x03` | `credential_ref` | 32 bytes | `SHA3-256("polaris-card-ref/1" \|\| token_value)` |
 | `0x04` | `issuing_authority` | u32 | the agency id |
@@ -61,7 +61,7 @@ something it did not authorise.
 | `0x06` | `predecessor_ref` | 32 bytes | optional; the card this one supersedes |
 | `0x07` | `issued_at` | u64 | unix seconds |
 | `0x08` | `expires_at` | u64 | unix seconds |
-| `0x09` | `card_key_classical` | 65 bytes | SEC1 uncompressed P-256 |
+| `0x09` | `card_key_classical` | 65 bytes | SEC1 uncompressed P-256; the key of identified mode (§6) |
 | `0x0A` | `card_key_pq` | 1952 bytes | optional; ML-DSA-65 |
 | `0x20` | `issuer_sig_classical` | bytes | over the body |
 | `0x21` | `issuer_sig_pq` | bytes | over the body |
@@ -95,9 +95,24 @@ word and, within the drill's limit, in the same time**, and the retry counter,
 the unblock procedure and the response shape are the same. Refusing is visible;
 complying under duress must not be.
 
-Mechanically, the two PINs unlock **two key slots**. The card object carries only
-the normal slot's public key; carrying both would make the existence of a duress
-key readable off the card, which is the one fact that must not be readable.
+Mechanically, both PINs unlock **the same keys**, and every answer carries a
+**seal** that says which PIN was used. The seal is made for the authority's
+**reading key**, a P-256 public key every card is loaded with when it is
+personalized, whether or not its holder enrolls a duress PIN. The authority keeps
+the private half and opens the seal with it. The card object names the card's own
+key and says nothing of a reading key or a duress PIN.
+
+A seal is 65 bytes: a P-256 public key the card makes for this one answer (33
+bytes, SEC1 compressed) and a 32-byte tag.
+
+| | |
+|---|---|
+| `Z` | the x coordinate of the P-256 key agreement between that one-time key and the reading key, 32 bytes |
+| `K` | `SHA-256(00000001 \|\| Z \|\| "polaris-card-seal-key/1" \|\| one-time key \|\| reading key)`, the one-step KDF of NIST SP 800-56C |
+| tag | `HMAC-SHA256(K, "polaris-card-seal/1" \|\| pin \|\| head)`; `pin` is one byte, `00` for the normal PIN and `01` for the duress PIN |
+
+`head` is the whole answer up to the tag (§6), and the card's signature covers the
+seal.
 
 **Two constraints the emulator established** (P4.2), both of them about what is on the wire
 rather than what is in the card:
@@ -114,11 +129,9 @@ rather than what is in the card:
   carries no information at all. The reader wraps to DER on its own side, where a varying
   length costs nothing.
 
-**Where the signal goes.** The authority holds both public keys. A response
-signed by the duress slot verifies against the authority's record and raises a
-`DuressEvent` exactly as [duress-codes.md](duress-codes.md) describes for the
-online path. The response has the same status word, shape and length as a normal
-one. The difference is a row in a table the operator's screens do not show.
+**Who the seal is for.** The authority, which opens it and reads
+`normal` or `duress`; a seal that does not open reads as neither. The response
+has the same status word, shape and length as a normal one.
 
 **An offline verifier cannot raise a duress alarm.**
 There is nobody to raise it to. A card must therefore behave identically offline
@@ -152,21 +165,37 @@ neither card verified.
 ## 6. Presentation, and the one that needs a phone
 
 **Key mode (the default).** The card emits a **pairwise handle**,
-`SHA3-256("polaris-pairwise/1" || card_secret || reader_scope)`, and a signature
-over the reader's challenge, the reader's scope and that handle. One hash is
-within reach of any secure element, and it is the same construction the
+`SHA3-256("polaris-pairwise/1" || card_secret || reader_scope)`, the public half of
+a **key it derives for this reader's scope**, the seal (§4), and a signature made
+with that key. The private half is the first 32-byte output, with a counter byte
+from 0, of `HMAC-SHA256(card_secret, "polaris-card-scope-key/1" || counter ||
+scope_len || reader_scope)` that lies between 1 and the order of P-256 minus 1;
+`scope_len` is two bytes there, big-endian.
+The handle is one hash, within reach of any secure element, and it is the same construction the
 presentation layer already uses, so two readers with different scopes get
 different handles from one card. The challenge is what makes the response non-replayable; the scope is
 what stops a reader relaying a response to a different reader and being believed.
 Both are inside the signature, and both are length-prefixed so no concatenation
 trick can shift the boundary between them.
 
-That preimage is NOT delimited, and every other implementation of this tag is: the application, both SDKs and the detached verifier all compute `SHA3-256("polaris-pairwise/1|" || value || "|" || scope)`. So the card does not interoperate with them on this handle, and its own preimage is ambiguous, since two different `(card_secret, reader_scope)` pairs whose concatenation matches produce one handle. Measured in [lab/linkability/pairwise_constructions.py](../../lab/linkability/pairwise_constructions.py), which also records why it is not an exploit today: `pairwise_handle` has no caller in this tree and the collision needs a card secret of varying length, which no shipped path supplies. Adopting the delimited form is the obvious repair and is a wire decision for hardware that does not exist yet, so it is written down here rather than taken quietly.
+The handle's preimage is NOT delimited, and every other implementation of this tag is: the application, both SDKs and the detached verifier all compute `SHA3-256("polaris-pairwise/1|" || value || "|" || scope)`. So the card does not interoperate with them on this handle, and its own preimage is ambiguous, since two different `(card_secret, reader_scope)` pairs whose concatenation matches produce one handle. Measured in [lab/linkability/pairwise_constructions.py](../../lab/linkability/pairwise_constructions.py), which also records why it is not an exploit today: the collision needs a card secret of varying length, which no shipped path supplies. Adopting the delimited form is the obvious repair and is a wire decision for hardware that does not exist yet, so it is written down here rather than taken quietly.
+
+What the card signs, in either mode, with ECDSA over P-256 and SHA-256:
+
+```
+"polaris-card-response/2" || mode || challenge_len || challenge || scope_len || reader_scope
+    || handle || scope key || one-time key || tag
+```
+
+The mode is one byte, `00` for key mode and `01` for identified mode; both lengths
+are two bytes, big-endian. The scope key is 65 bytes (SEC1 uncompressed) in key mode
+and absent in identified mode. Everything before the tag is the `head` of §4.
 
 The reader challenge is **at least 16 bytes**. A challenge an attacker can wait
 to see again is not a challenge.
 
-**Identified mode.** The card presents the whole card object. The reader learns a
+**Identified mode.** The card signs with the key its card object names, and
+presents the whole card object. The reader learns a
 stable credential reference and can link its own sightings, exactly as with every
 physical credential that exists. This is what a border post or a bank needs, and
 the profile supports it without pretending it is unlinkable.
@@ -195,7 +224,7 @@ if it is to mean anything.
 | `VERIFY PIN` (`80 20`) | Both PINs answer `9000`. A wrong one answers `63Cx` with the attempts left. |
 | `UNBLOCK` (`80 2C`) | The PUK restores the retry counter. |
 | `GET CARD OBJECT` (`80 30`) | Identified mode. A separate command a verifier has to ask for, rather than what a card volunteers. |
-| `SIGN CHALLENGE` (`80 34`) | Key mode: `scope_len ‖ scope ‖ challenge` in, handle and signature out. |
+| `SIGN CHALLENGE` (`80 34`) | `P1` is the mode: `00` for key mode, `01` for identified mode, and any other is refused with `6A86`. `scope_len ‖ scope ‖ challenge` in, with `scope_len` one byte; handle, scope key (key mode), seal and signature out. |
 
 Three behaviours are load-bearing. The card **signs nothing before a PIN** and **refuses a
 challenge under 16 bytes**, so it is never an oracle. The **retry counter survives a power
@@ -215,6 +244,11 @@ card, so the vectors and the emulator cannot drift apart, and
 then attacks it: a captured response replayed under a fresh challenge and relayed to another
 reader, a card asked to sign before a PIN, a brute-forced PIN, and a byte-level comparison of
 the normal and duress transcripts.
+
+`polaris_card/test_card_answer.py` (25 tests) covers the answer: the two modes, the key per
+reader scope, the seal and who opens it, and the reader's use of each. One of them recomputes
+the published answers with a second implementation of P-256
+([`polaris_card/p256_witness.py`](../../polaris_card/p256_witness.py)).
 
 `polaris_card/test_card_profile.py` (28 tests) on every push: the encoder and
 decoder reproduce the published vectors byte for byte, the signing body excludes

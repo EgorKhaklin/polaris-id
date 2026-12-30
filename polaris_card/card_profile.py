@@ -27,9 +27,10 @@ card is a key and a signed reference; it is not a copy of the record.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import struct
 
-PROFILE_VERSION = 1
+PROFILE_VERSION = 2
 DOC_TYPE = "id.polaris.card.1"
 
 # The signed body. Ascending tag order is the canonical order.
@@ -343,16 +344,123 @@ def verify_card(blob, *, verify_classical=None, verify_pq=None, require_pq=False
 # ---------------------------------------------------------------------------
 # Presentation
 # ---------------------------------------------------------------------------
-def response_body(challenge: bytes, reader_scope: str, handle: bytes) -> bytes:
-    """What the card signs at presentation: the reader's challenge, its scope, and the handle.
+# Two modes, and the mode byte is inside everything the card signs. In key mode the card signs
+# with a key derived for the reader's scope and hands that public key over; in object mode it
+# signs with the key its signed card object names, and hands over no key.
+MODE_KEY = 0x00
+MODE_OBJECT = 0x01
 
-    The challenge is what makes the response non-replayable; the scope is what stops a reader
-    from relaying a response to a different reader and being believed. Both are inside the
-    signature, so neither can be changed by whatever sits between the card and the verifier."""
-    if len(challenge) < 16:
+HANDLE_LEN = 32
+SCOPE_KEY_LEN = CLASSICAL_KEY_LEN
+EPHEMERAL_LEN = 33                        # SEC1 compressed P-256
+SEAL_TAG_LEN = 32
+SEAL_LEN = EPHEMERAL_LEN + SEAL_TAG_LEN
+MIN_CHALLENGE = 16
+
+P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+# Which PIN unlocked the card, as the one byte the seal's tag covers.
+PIN_CLASS = {"normal": b"\x00", "duress": b"\x01"}
+
+# One answer, as a reader shows it and as it is forwarded to the authority: every field, and its type.
+ANSWER_FIELDS = {"mode": int, "challenge": bytes, "scope": str, "handle": bytes,
+                 "scope_key": bytes, "seal": bytes, "signature": bytes}
+
+
+def misshapen(answer: dict) -> str | None:
+    """The first field an answer lacks or has with another type, or None. Whoever forwards an answer
+    may have changed it, so this is asked before anything is read out of it. The lengths are
+    `answer_head`'s and `response_body`'s to refuse."""
+    for field, kind in ANSWER_FIELDS.items():
+        if not isinstance(answer.get(field), kind):
+            return field
+    return None
+
+
+def scope_key_scalar(card_secret: bytes, reader_scope: str) -> bytes:
+    """The private key the card signs with for one reader scope, 32 bytes big-endian.
+
+    HMAC-SHA256(card_secret, "polaris-card-scope-key/1" || counter || len(scope) || scope),
+    counter from 0, the first output in [1, n-1]. Rejection rather than reduction, as RFC 9180
+    section 7.1.3 derives a P-256 key: a card compares 32 bytes and does no arithmetic on a
+    secret, and the result carries no bias. A second output is needed about once in 2^32."""
+    scope = reader_scope.encode("utf-8")
+    if not scope:
+        raise CardProfileError("a reader scope is required: a key for no scope is one key for "
+                               "every reader that sends none")
+    for counter in range(256):
+        out = hmac.new(card_secret, b"polaris-card-scope-key/1" + bytes([counter])
+                       + struct.pack(">H", len(scope)) + scope, hashlib.sha256).digest()
+        if 0 < int.from_bytes(out, "big") < P256_ORDER:
+            return out
+    raise CardProfileError("no scope key in 256 tries")   # pragma: no cover - 2^-8192
+
+
+def answer_head(mode: int, challenge: bytes, reader_scope: str, handle: bytes,
+                scope_key: bytes, ephemeral: bytes) -> bytes:
+    """Everything in an answer that the seal's tag covers: all of it but the tag."""
+    if mode not in (MODE_KEY, MODE_OBJECT):
+        raise CardProfileError("the mode is 0x00 (key) or 0x01 (object)")
+    if len(challenge) < MIN_CHALLENGE:
         raise CardProfileError(
             "a reader challenge must be at least 16 bytes; a short one is a challenge an "
             "attacker can wait to see again")
-    return (b"polaris-card-response/1" + struct.pack(">H", len(challenge)) + challenge
-            + struct.pack(">H", len(reader_scope.encode("utf-8")))
-            + reader_scope.encode("utf-8") + handle)
+    scope = reader_scope.encode("utf-8")
+    if not scope:
+        raise CardProfileError("a reader scope is required")
+    if len(handle) != HANDLE_LEN:
+        raise CardProfileError("a pairwise handle is 32 bytes")
+    if len(scope_key) != (SCOPE_KEY_LEN if mode == MODE_KEY else 0):
+        raise CardProfileError("key mode carries the 65-byte scope key and object mode none")
+    if len(ephemeral) != EPHEMERAL_LEN:
+        raise CardProfileError("the seal opens with a 33-byte compressed P-256 point")
+    return (b"polaris-card-response/2" + bytes([mode])
+            + struct.pack(">H", len(challenge)) + challenge
+            + struct.pack(">H", len(scope)) + scope + handle + scope_key + ephemeral)
+
+
+def response_body(mode: int, challenge: bytes, reader_scope: str, handle: bytes,
+                  scope_key: bytes, seal: bytes) -> bytes:
+    """What the card signs at presentation, the seal included.
+
+    The challenge is what makes the response non-replayable; the scope is what stops a response
+    made for one reader being accepted by another. The seal is inside the signature, so an
+    answer whose seal was removed or changed does not verify."""
+    if len(seal) != SEAL_LEN:
+        raise CardProfileError("the seal is 65 bytes")
+    return (answer_head(mode, challenge, reader_scope, handle, scope_key, seal[:EPHEMERAL_LEN])
+            + seal[EPHEMERAL_LEN:])
+
+
+def seal_tag(shared_x: bytes, ephemeral: bytes, reading_key: bytes, slot: str,
+             head: bytes) -> bytes:
+    """The 32 bytes that say which PIN was used, to whoever can compute `shared_x`.
+
+    `shared_x` is the x coordinate of ephemeral_private * reading_key (the card's side) and of
+    reading_private * ephemeral (the authority's). The key is the one-step KDF of NIST
+    SP 800-56C, option 1 with SHA-256; the tag is HMAC-SHA256 under it."""
+    key = hashlib.sha256(b"\x00\x00\x00\x01" + shared_x + b"polaris-card-seal-key/1"
+                         + ephemeral + reading_key).digest()
+    return hmac.new(key, b"polaris-card-seal/1" + PIN_CLASS[slot] + head,
+                    hashlib.sha256).digest()
+
+
+def open_seal(answer: dict, reading_key: bytes, agree):
+    """The authority's half: 'normal', 'duress', or None when the seal does not open.
+
+    `agree(point) -> bytes | None` is the authority's P-256 key agreement in custody: the x
+    coordinate of reading_private * point, or None for bytes that are not a point on the curve.
+    None is never 'normal': it is an answer made for another reading key, or altered."""
+    seal = answer["seal"]
+    ephemeral, tag = seal[:EPHEMERAL_LEN], seal[EPHEMERAL_LEN:]
+    head = answer_head(answer["mode"], answer["challenge"], answer["scope"], answer["handle"],
+                       answer["scope_key"], ephemeral)
+    shared_x = agree(ephemeral)
+    if shared_x is None:
+        return None
+    # Both are computed and compared, always, so the work does not depend on the answer.
+    normal = hmac.compare_digest(tag, seal_tag(shared_x, ephemeral, reading_key, "normal", head))
+    duress = hmac.compare_digest(tag, seal_tag(shared_x, ephemeral, reading_key, "duress", head))
+    if duress:
+        return "duress"
+    return "normal" if normal else None

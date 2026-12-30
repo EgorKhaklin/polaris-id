@@ -81,9 +81,9 @@ Before opening one:
 Before merging, the maintainer also runs what needs a database or a long drill, so a small change
 does not need Postgres or Redis on your machine:
 
-- `python3 scripts/polaris-ship.py run`: the sharded database suites and every unsharded suite CI
-  runs, one run per database server at a time. (`./scripts/polaris-test.sh` covers only four
-  suites; use it for an inner loop.)
+- `python3 scripts/polaris-ship.py run`: the sharded database suites and the unsharded suites the
+  preflight does not run, one run per database server at a time. (`./scripts/polaris-test.sh`
+  covers only four suites; use it for an inner loop.)
 - `./scripts/polaris-preflight.sh` reports READY, with `ruff` installed (CI lints first).
 - The drills the change needs: `python3 scripts/polaris-ship.py drills --run`.
 - A change to a signed artifact keeps the frozen version-1 set passing (`scripts/polaris-compat-suite.py`).
@@ -108,7 +108,7 @@ How to write checks, tests and drills that actually detect something: [docs/CONV
 
 ```bash
 python3 scripts/polaris-ship.py plan     # the suites and drills this change needs
-python3 scripts/polaris-ship.py run      # the gate that matches CI
+python3 scripts/polaris-ship.py run      # the test suites, against a loaded database
 python3 scripts/polaris-ship.py triage   # CI red: a known flake, or a real failure?
 ```
 

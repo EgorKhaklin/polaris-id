@@ -60,6 +60,7 @@ SW_BLOCKED = 0x6983                      # authentication method blocked
 SW_SECURITY_NOT_SATISFIED = 0x6982       # PIN not verified
 SW_WRONG_LENGTH = 0x6700
 SW_WRONG_DATA = 0x6A80
+SW_WRONG_P1P2 = 0x6A86                   # a mode this card does not know
 SW_INS_NOT_SUPPORTED = 0x6D00
 SW_CLA_NOT_SUPPORTED = 0x6E00
 SW_CONDITIONS_NOT_SATISFIED = 0x6985
@@ -87,14 +88,14 @@ def _unmatchable(length: int) -> str:
 class SoftwareToken:
     """A card. Reset it, talk to it in APDUs, and it behaves like one.
 
-    `sign_with_slot(slot, digest)` is injected rather than imported: the profile stays
-    implementable inside a secure element's toolchain, and this class stays honest about the
-    fact that it is not the thing doing the cryptography."""
+    `chip` is injected rather than imported: the profile stays implementable inside a secure
+    element's toolchain, and this class stays honest about the fact that it is not the thing
+    doing the cryptography. `P256Chip` below is the one the ready-made tokens use, and its public
+    methods are what a real part has to offer."""
 
     def __init__(self, *, card_object: bytes | None, normal_pin: str,
-                 duress_pin: str | None = None, puk: str, slot_secret_normal: bytes,
-                 slot_secret_duress: bytes | None = None, sign_with_slot=None,
-                 generate_keypair=None):
+                 duress_pin: str | None = None, puk: str, card_secret: bytes,
+                 reading_key: bytes | None = None, chip=None):
         if duress_pin is not None and hmac.compare_digest(normal_pin, duress_pin):
             raise ValueError("the duress PIN must differ from the normal one")
         if duress_pin is not None and len(duress_pin) != len(normal_pin):
@@ -103,9 +104,9 @@ class SoftwareToken:
             # the exchange which class was entered, without their needing to see the keypad.
             raise ValueError("the duress PIN must be the same length as the normal one, or the "
                              "command APDU's length announces which one was entered")
-        if duress_pin is not None and slot_secret_duress is None:
-            raise ValueError("a duress PIN needs its own key slot, or the two presentations "
-                             "would be identical to the AUTHORITY as well as to the coercer")
+        if card_object is not None and reading_key is None:
+            raise ValueError("a card needs the authority's reading key, or the two PINs would "
+                             "be the same to the AUTHORITY as well as to the coercer")
         if card_object is not None:
             cp.decode(card_object)       # refuse a card object this card could not present
         self._card_object = card_object
@@ -122,9 +123,9 @@ class SoftwareToken:
                       "duress": duress_pin if duress_pin is not None
                       else _unmatchable(len(normal_pin))}
         self._puk = puk
-        self._secrets = {"normal": slot_secret_normal, "duress": slot_secret_duress}
-        self._sign = sign_with_slot
-        self._generate = generate_keypair
+        self._secret = card_secret       # one, for both PINs: one scope, one handle
+        self._reading_key = reading_key  # the authority's, public; the seal is made for it
+        self._chip = chip
         self._generated = False
         self.reset()
 
@@ -197,7 +198,7 @@ class SoftwareToken:
         if ins == INS_SIGN_CHALLENGE:
             return self._sign_challenge(data, p1, p2)
         if ins == INS_GENERATE_KEYPAIR:
-            return self._generate_keypair()
+            return self._generate_keypair(data)
         if ins == INS_PUT_CARD_OBJECT:
             return self._put_card_object(data)
         return sw_bytes(SW_INS_NOT_SUPPORTED)
@@ -263,18 +264,21 @@ class SoftwareToken:
         return self._card_object + sw_bytes(SW_OK)
 
     def _sign_challenge(self, data, p1, p2):
-        """Key mode: a pairwise handle and a signature over the challenge, scope and handle.
+        """One answer: a pairwise handle, a seal, and a signature over all of it.
 
-        Data is `scope_len(1) || scope || challenge`. The handle is derived from the UNLOCKED
-        SLOT's secret, so a duress presentation yields a different handle and a different
-        signature, and only the authority (which holds both public keys) can tell them apart.
-        The reader sees a well-formed response either way."""
+        Data is `scope_len(1) || scope || challenge`. P1 is the mode: 0x00 signs with the key
+        derived for this scope and hands that public key over, 0x01 signs with the key the card
+        object names. Which PIN unlocked the card changes ONE thing, the byte under the seal's
+        tag: the handle, the key and every length are the same. The seal's key comes from a
+        fresh ephemeral each time, so a repeated challenge does not repeat an answer."""
         if self._unlocked_slot is None:
             return sw_bytes(SW_SECURITY_NOT_SATISFIED)
-        if self._blank():
+        if self._blank() or self._chip is None or self._reading_key is None:
             # A card with no signed object has nothing a verifier could check a response
             # against. Signing anyway would produce a response that looks like a credential.
             return sw_bytes(SW_CONDITIONS_NOT_SATISFIED)
+        if p1 not in (cp.MODE_KEY, cp.MODE_OBJECT) or p2 != 0:
+            return sw_bytes(SW_WRONG_P1P2)
         if not data:
             return sw_bytes(SW_WRONG_LENGTH)
         scope_len = data[0]
@@ -285,22 +289,28 @@ class SoftwareToken:
         except UnicodeDecodeError:
             return sw_bytes(SW_WRONG_DATA)
         challenge = data[1 + scope_len:]
-        secret = self._secrets[self._unlocked_slot]
-        handle = cp.pairwise_handle(secret, scope)
+        handle = cp.pairwise_handle(self._secret, scope)
         try:
-            body = cp.response_body(challenge, scope, handle)
+            # A short challenge and an empty scope are refused by the card, not merely by the
+            # verifier. A card that signed anything a reader asked for would be an oracle.
+            scalar = cp.scope_key_scalar(self._secret, scope)
+            scope_key = self._chip.public_of(scalar) if p1 == cp.MODE_KEY else b""
+            ephemeral, shared_x = self._chip.agree_ephemeral(self._reading_key)
+            head = cp.answer_head(p1, challenge, scope, handle, scope_key, ephemeral)
         except cp.CardProfileError:
-            # A short challenge is refused by the card, not merely by the verifier. A card that
-            # signed anything a reader asked for would be an oracle.
             return sw_bytes(SW_WRONG_DATA)
-        if self._sign is None:
-            return sw_bytes(SW_CONDITIONS_NOT_SATISFIED)
-        signature = self._sign(self._unlocked_slot, body)
-        return (bytes([len(handle)]) + handle
+        seal = ephemeral + cp.seal_tag(shared_x, ephemeral, self._reading_key,
+                                       self._unlocked_slot, head)
+        body = cp.response_body(p1, challenge, scope, handle, scope_key, seal)
+        signature = (self._chip.sign_with(scalar, body) if p1 == cp.MODE_KEY
+                     else self._chip.sign_object(body))
+        return (bytes([len(handle)]) + handle + bytes([len(scope_key)]) + scope_key
+                + bytes([len(seal)]) + seal
                 + struct.pack(">H", len(signature)) + signature + sw_bytes(SW_OK))
 
-    def _generate_keypair(self):
-        """Generate both slot keypairs ON THE CARD and return only the public keys.
+    def _generate_keypair(self, reading_key):
+        """Generate the card's key ON THE CARD, take the authority's reading key, and return
+        only the public half.
 
         This is key GENERATION, not key injection, and the difference is the whole security
         argument of personalization. An injected key existed somewhere else first: on the
@@ -309,22 +319,25 @@ class SoftwareToken:
         and the claim "the private key never left the card" is a fact about where it was made
         rather than a promise about what was deleted.
 
-        BOTH slots are generated, always, whether or not the holder ever enrolls a duress PIN.
-        A card that only got a duress slot when one was wanted would make the slot's existence
-        a fact about the holder; because every card has one, the presence of a duress key in
-        the authority's records says nothing about anybody."""
+        What comes in is a PUBLIC key, the one every seal is made for. EVERY card takes one,
+        whether or not the holder ever enrolls a duress PIN, and every answer carries a seal: a
+        card that sealed only when a duress PIN was enrolled would make enrollment a fact
+        anybody could read."""
         if self.state != STATE_BLANK or self._generated:
             # The CARD refuses, by its own rule. Leaving this to whatever backs the slots
             # would make "a slot is generated once" a property of the personalization host,
             # which is exactly the party the rule exists to constrain.
             return sw_bytes(SW_ALREADY_PERSONALIZED)
-        if self._generate is None:
+        if self._chip is None:
             return sw_bytes(SW_CONDITIONS_NOT_SATISFIED)
-        normal_pub = self._generate("normal")
-        duress_pub = self._generate("duress")
+        if len(reading_key) != cp.CLASSICAL_KEY_LEN:
+            return sw_bytes(SW_WRONG_LENGTH)
+        if not self._chip.on_curve(reading_key):
+            return sw_bytes(SW_WRONG_DATA)
+        self._reading_key = bytes(reading_key)
+        public = self._chip.generate_object_key()
         self._generated = True
-        return (bytes([len(normal_pub)]) + normal_pub
-                + bytes([len(duress_pub)]) + duress_pub + sw_bytes(SW_OK))
+        return bytes([len(public)]) + public + sw_bytes(SW_OK)
 
     def _put_card_object(self, data):
         """Load the signed card object. Once, on a blank card, and never again."""
@@ -356,8 +369,9 @@ def unblock(puk: str) -> bytes:
     return bytes([CLA, INS_UNBLOCK, 0x00, 0x80, len(raw)]) + raw
 
 
-def generate_keypair() -> bytes:
-    return bytes([CLA, INS_GENERATE_KEYPAIR, 0x00, 0x00, 0x00])
+def generate_keypair(reading_key: bytes) -> bytes:
+    """GENERATE KEYPAIR, carrying the authority's reading key (65 bytes, SEC1 uncompressed)."""
+    return bytes([CLA, INS_GENERATE_KEYPAIR, 0x00, 0x00, len(reading_key)]) + reading_key
 
 
 def put_card_object(card_object: bytes) -> bytes:
@@ -369,29 +383,21 @@ def put_card_object(card_object: bytes) -> bytes:
             + struct.pack(">H", len(card_object)) + card_object)
 
 
-def parse_generated_keys(response: bytes):
-    """(normal_public, duress_public) from a GENERATE KEYPAIR response, or None."""
+def parse_generated_key(response: bytes):
+    """The card's public key from a GENERATE KEYPAIR response, or None."""
     if not is_ok(response):
         return None
     body = payload(response)
-    if not body:
+    if not body or len(body) != 1 + body[0] or body[0] != cp.CLASSICAL_KEY_LEN:
         return None
-    n = body[0]
-    if len(body) < 1 + n + 1:
-        return None
-    normal = body[1:1 + n]
-    d = body[1 + n]
-    duress = body[2 + n:2 + n + d]
-    if len(duress) != d:
-        return None
-    return normal, duress
+    return body[1:]
 
 
 def get_card_object() -> bytes:
     return bytes([CLA, INS_GET_CARD_OBJECT, 0x00, 0x00, 0x00])
 
 
-def sign_challenge(reader_scope: str, challenge: bytes) -> bytes:
+def sign_challenge(reader_scope: str, challenge: bytes, mode: int = cp.MODE_KEY) -> bytes:
     scope = reader_scope.encode("utf-8")
     if len(scope) > 0xFF:
         raise ValueError("a reader scope must fit in one length byte")
@@ -399,7 +405,7 @@ def sign_challenge(reader_scope: str, challenge: bytes) -> bytes:
     if len(data) > 0xFF:
         raise ValueError("the command does not fit in a short APDU; use a longer challenge "
                          "only if the reader supports extended length")
-    return bytes([CLA, INS_SIGN_CHALLENGE, 0x00, 0x00, len(data)]) + data
+    return bytes([CLA, INS_SIGN_CHALLENGE, mode, 0x00, len(data)]) + data
 
 
 # ---------------------------------------------------------------------------
@@ -425,21 +431,23 @@ def tries_left(sw: int):
 
 
 def parse_signed_response(response: bytes):
-    """(handle, signature) from a SIGN CHALLENGE response, or None if it is not one."""
+    """{handle, scope_key, seal, signature} from a SIGN CHALLENGE response, or None if it is
+    not exactly one. A card's `scope_key` is empty in object mode. The response does not say its
+    mode, so `card_profile.answer_head` holds the two together."""
     if not is_ok(response):
         return None
-    body = payload(response)
-    if not body:
-        return None
-    hlen = body[0]
-    if len(body) < 1 + hlen + 2:
-        return None
-    handle = body[1:1 + hlen]
-    (siglen,) = struct.unpack(">H", body[1 + hlen:3 + hlen])
-    signature = body[3 + hlen:3 + hlen + siglen]
-    if len(signature) != siglen:
-        return None
-    return handle, signature
+    body, out, i = payload(response), {}, 0
+    for name, prefix, lengths in (("handle", 1, (cp.HANDLE_LEN,)),
+                                  ("scope_key", 1, (0, cp.SCOPE_KEY_LEN)),
+                                  ("seal", 1, (cp.SEAL_LEN,)),
+                                  ("signature", 2, (RAW_SIGNATURE_LEN,))):
+        length = int.from_bytes(body[i:i + prefix], "big")
+        i += prefix
+        if length not in lengths or len(body) < i + length:
+            return None
+        out[name] = body[i:i + length]
+        i += length
+    return out if i == len(body) else None
 
 
 RAW_SIGNATURE_LEN = 64                   # P-256 r||s, fixed
@@ -464,75 +472,125 @@ def der_from_raw(signature: bytes) -> bytes:
 # ---------------------------------------------------------------------------
 # A ready-made token, for everything downstream
 # ---------------------------------------------------------------------------
-def new_blank_token(*, normal_pin="1234", duress_pin="9999", puk="12345678"):
-    """A BLANK card: PINs set at manufacture, no keys, no object, nothing to present.
+class P256Chip:
+    """The chip's half, in host cryptography: what a part has to offer for this profile.
 
-    This is what arrives at a personalization station. It generates its own keypairs when
-    asked and hands back only the public halves; there is no path in this function or in
-    SoftwareToken through which a private key could be supplied from outside, which is what
-    makes "the private key never left the card" a fact about where it was made rather than a
-    promise about what was deleted.
+    `public_of` is a scalar times the generator, which a Java Card does with key agreement
+    against G (ALG_EC_SVDP_DH_PLAIN_XY); `agree_ephemeral` is a key generation and one key
+    agreement; the two signatures are ECDSA P-256 with SHA-256, returned as raw r||s. Needs
+    `cryptography`. `kept` holds the object key so a TEST can check what the card kept; nothing
+    that talks to a card sees it."""
 
-    Returned as `(token, slots)` where `slots` is the dict the card fills in as it generates,
-    so a TEST can check what the card kept. A personalization service never sees it."""
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import ec, utils as asym_utils
-    import hashlib
+    def __init__(self):
+        self.kept: dict = {}
 
-    slots: dict = {}
+    @staticmethod
+    def _bytes(public, compressed=False):
+        from cryptography.hazmat.primitives import serialization as ser
+        fmt = (ser.PublicFormat.CompressedPoint if compressed
+               else ser.PublicFormat.UncompressedPoint)
+        return public.public_bytes(ser.Encoding.X962, fmt)
 
-    def generate(slot):
-        if slot in slots:
-            raise RuntimeError("a slot is generated once")
-        slots[slot] = ec.generate_private_key(ec.SECP256R1())
-        return slots[slot].public_key().public_bytes(
-            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    @staticmethod
+    def _point(raw):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), bytes(raw))
 
-    def sign_with_slot(slot, body):
-        from cryptography.hazmat.primitives import hashes
-        der = slots[slot].sign(hashlib.sha256(body).digest(),
-                               ec.ECDSA(asym_utils.Prehashed(hashes.SHA256())))
-        r, s_ = asym_utils.decode_dss_signature(der)
-        return r.to_bytes(32, "big") + s_.to_bytes(32, "big")
-
-    token = SoftwareToken(card_object=None, normal_pin=normal_pin, duress_pin=duress_pin,
-                          puk=puk, slot_secret_normal=os.urandom(32),
-                          slot_secret_duress=os.urandom(32), sign_with_slot=sign_with_slot,
-                          generate_keypair=generate)
-    return token, slots
-
-
-def new_software_token(*, token_value="POLARIS-EMULATOR-0001", issuing_authority=1,
-                       activation_sequence=1, issued_at=1_757_000_000,
-                       expires_at=1_914_766_400, normal_pin="1234", duress_pin="9999",
-                       puk="12345678", issuer_sign=None):
-    """A working token with fresh P-256 slot keys. Needs `cryptography`.
-
-    Returned as `(token, detail)` where detail carries the public keys and the card object, so
-    a personalization service or a verifier has what the authority would have registered."""
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec, utils as asym_utils
-
-    slots = {"normal": ec.generate_private_key(ec.SECP256R1()),
-             "duress": ec.generate_private_key(ec.SECP256R1())}
-
-    def _pub(key):
-        return key.public_key().public_bytes(serialization.Encoding.X962,
-                                             serialization.PublicFormat.UncompressedPoint)
-
-    def sign_with_slot(slot, body):
+    @staticmethod
+    def _raw_signature(private, body):
         """Raw r||s, 64 bytes, NOT DER.
 
         A secure element returns a fixed-length ECDSA signature; DER is something host
         software wraps around it. Emitting DER here would be unfaithful to the part AND would
         make the response length vary by a byte or two per signature, which turns "a duress
-        answer has the length of a normal one" from an exact statement into a statistical one. It
-        is exact: every response is the same length, always."""
-        import hashlib
-        digest = hashlib.sha256(body).digest()
-        der = slots[slot].sign(digest, ec.ECDSA(asym_utils.Prehashed(hashes.SHA256())))
-        r, s_ = asym_utils.decode_dss_signature(der)
+        answer has the length of a normal one" from an exact statement into a statistical one."""
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec, utils as asym_utils
+        r, s_ = asym_utils.decode_dss_signature(private.sign(body, ec.ECDSA(hashes.SHA256())))
         return r.to_bytes(32, "big") + s_.to_bytes(32, "big")
+
+    def _derive(self, scalar):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        return ec.derive_private_key(int.from_bytes(scalar, "big"), ec.SECP256R1())
+
+    def _fresh(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        return ec.generate_private_key(ec.SECP256R1())
+
+    def on_curve(self, point) -> bool:
+        try:
+            self._point(point)
+            return True
+        except ValueError:
+            return False
+
+    def generate_object_key(self) -> bytes:
+        if "object" in self.kept:
+            raise RuntimeError("the object key is generated once")
+        self.kept["object"] = self._fresh()
+        return self._bytes(self.kept["object"].public_key())
+
+    def public_of(self, scalar) -> bytes:
+        return self._bytes(self._derive(scalar).public_key())
+
+    def agree_ephemeral(self, point):
+        """(compressed ephemeral public key, x of ephemeral * point), a fresh pair each call."""
+        from cryptography.hazmat.primitives.asymmetric import ec
+        ephemeral = self._fresh()
+        return (self._bytes(ephemeral.public_key(), compressed=True),
+                ephemeral.exchange(ec.ECDH(), self._point(point)))
+
+    def sign_with(self, scalar, body) -> bytes:
+        return self._raw_signature(self._derive(scalar), body)
+
+    def sign_object(self, body) -> bytes:
+        return self._raw_signature(self.kept["object"], body)
+
+
+def new_reading_key():
+    """An authority's reading key pair for tests and drills: `(public, agree)`.
+
+    `agree(point)` is what custody offers `card_profile.open_seal`: the x coordinate of
+    private * point, or None for bytes that are not a point on the curve. The private half is
+    in the closure and is returned nowhere, as an HSM would keep it."""
+    from cryptography.hazmat.primitives.asymmetric import ec
+    private = ec.generate_private_key(ec.SECP256R1())
+
+    def agree(point):
+        try:
+            return private.exchange(ec.ECDH(), P256Chip._point(point))
+        except ValueError:
+            return None
+    return P256Chip._bytes(private.public_key()), agree
+
+
+def new_blank_token(*, normal_pin="1234", duress_pin="9999", puk="12345678"):
+    """A BLANK card: PINs set at manufacture, no keys, no object, nothing to present.
+
+    This is what arrives at a personalization station. It generates its own keypair when
+    asked and hands back only the public half; there is no path in this function or in
+    SoftwareToken through which a private key could be supplied from outside, which is what
+    makes "the private key never left the card" a fact about where it was made rather than a
+    promise about what was deleted.
+
+    Returned as `(token, kept)` where `kept` is the dict the card fills in as it generates,
+    so a TEST can check what the card kept. A personalization service never sees it."""
+    chip = P256Chip()
+    token = SoftwareToken(card_object=None, normal_pin=normal_pin, duress_pin=duress_pin,
+                          puk=puk, card_secret=os.urandom(32), chip=chip)
+    return token, chip.kept
+
+
+def new_software_token(*, token_value="POLARIS-EMULATOR-0001", issuing_authority=1,
+                       activation_sequence=1, issued_at=1_757_000_000,
+                       expires_at=1_914_766_400, normal_pin="1234", duress_pin="9999",
+                       puk="12345678", issuer_sign=None, reading_key=None):
+    """A working token with a fresh P-256 object key. Needs `cryptography`.
+
+    Returned as `(token, detail)` where detail carries the public keys and the card object, so
+    a personalization service or a verifier has what the authority would have registered."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, utils as asym_utils
 
     if issuer_sign is None:
         issuer = ec.generate_private_key(ec.SECP256R1())
@@ -541,21 +599,17 @@ def new_software_token(*, token_value="POLARIS-EMULATOR-0001", issuing_authority
             return issuer.sign(digest, ec.ECDSA(asym_utils.Prehashed(hashes.SHA256())))
     else:
         issuer = None
-
-    # Only the NORMAL slot's public key goes on the card. Carrying the duress key would make
-    # the existence of a duress PIN readable off the card, which is the one fact that must not
-    # be readable.
+    agree = None
+    if reading_key is None:
+        reading_key, agree = new_reading_key()
+    chip = P256Chip()
+    object_key = chip.generate_object_key()
     card_object = cp.build_card(token_value=token_value, issuing_authority=issuing_authority,
                                 activation_sequence=activation_sequence, issued_at=issued_at,
-                                expires_at=expires_at,
-                                card_key_classical=_pub(slots["normal"]),
+                                expires_at=expires_at, card_key_classical=object_key,
                                 sign_classical=issuer_sign)
     token = SoftwareToken(card_object=card_object, normal_pin=normal_pin, duress_pin=duress_pin,
-                          puk=puk, slot_secret_normal=os.urandom(32),
-                          slot_secret_duress=os.urandom(32), sign_with_slot=sign_with_slot)
-    return token, {
-        "card_object": card_object,
-        "issuer_private": issuer,
-        "slot_public": {name: _pub(k) for name, k in slots.items()},
-        "slot_private": slots,
-    }
+                          puk=puk, card_secret=os.urandom(32), reading_key=reading_key,
+                          chip=chip)
+    return token, {"card_object": card_object, "issuer_private": issuer,
+                   "object_key": object_key, "reading_key": reading_key, "agree": agree}

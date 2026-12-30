@@ -139,15 +139,21 @@ manually `UPDATE`s `IdentityToken.status` from REVOKED back to ACTIVE.
   `TokenLifecycleEvent` row for EVERY status change, including
   manual ones
 - `TokenLifecycleEvent` is append-only (constraint C1): the manual
-  unrevoke is permanently recorded
+  unrevoke is recorded, and the application's role cannot remove the
+  record
 - Partial unique index `uq_one_active_per_person` (constraint C3)
   may catch the manual unrevoke if another ACTIVE token exists
 - Production grants restrict DML on these tables to the
   `polaris_app` role; DBA access requires a separate audit trail
 
-**Residual risk:** MEDIUM. A motivated DBA can falsify the
-`reason_code` in the audit row but cannot delete the audit row
-itself.
+**Residual risk:** MEDIUM. The application's role can neither change
+nor delete the audit row. The schema's owner can disable the trigger, so
+the evidence about an owner's act is what is held outside the database:
+the backups, and the signed revocation feeds others have already
+fetched. The feed is built from `RevocationList`, so an ID put back to
+ACTIVE stays in it; if its row is taken out too,
+`check_revocation_progression` in `polaris-verify`, given an older and a
+newer feed, reports the missing revocation as a rollback.
 
 ### T-T2: replay of a captured verification request
 
@@ -633,14 +639,14 @@ enrolled.
 **Affected:** the anti-coercion property, which is the vocation above C1-C10
 
 **Controls:**
-- The card object carries only the normal slot's public key. Carrying both would
-  make the existence of a duress key readable off the card.
+- The card object names the card's own key, and carries no reading key and nothing
+  that says duress. Both PINs unlock that one key.
 - Both PINs unlock, with the same response shape, the same timing within the
   drill's limit, the same retry counter and the same unblock procedure.
-- The duress signal is raised by the authority, which holds both public keys, on
-  the online path only ([duress-codes.md](duress-codes.md)).
+- Which PIN was used is for the authority to read: every answer carries a seal, and
+  the authority opens it with its reading key ([card-profile.md](card-profile.md) §4).
 - The drill asserts that a duress response is the same shape as a normal one and
-  that the duress key appears nowhere in the object.
+  that no reading key appears in the object.
 
 **Residual risk:** ACCEPTED, and stated in the profile. **An offline verifier
 cannot raise a duress alarm**, because there is nobody to raise it to. The card
