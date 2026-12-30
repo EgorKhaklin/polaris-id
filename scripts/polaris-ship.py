@@ -515,7 +515,7 @@ UNSHARDED_SUITES = {
                 "test_verify_conformance", "test_verify_p9", "test_verify_refusals",
                 "test_conformance_runner", "test_ship_tool", "test_pgbouncer_entrypoint",
                 "test_sbom_enrich", "test_issuance_scope", "test_pin_chart_images", "test_release_tag_guard",
-                "test_chain_anchor_tool",
+                "test_chain_anchor_tool", "test_polaris_origin",
                 "test_migrate_runner", "test_coverage_script",
                 "test_trigger_drill", "test_procedure_drill", "test_oid4vp_drill",
                 "test_oid4vp_conformance_drill", "test_sdk_drill", "test_app_drill",

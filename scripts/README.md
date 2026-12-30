@@ -43,6 +43,7 @@ block after the shebang is its documentation, and `--help` prints it.
 | `polaris-db-init.sh` | Initialises a PostgreSQL Polaris does not ship (a managed service) as a production database, as its owner, which need not be a superuser; refuses before writing when a precondition is missing | An operator (ENCRYPTION-AT-REST.md, Option B); CI's `managed-postgres` job |
 | `polaris-migrate.sh` | Applies or reverts migrations under lock and statement timeouts | An operator; `deploy/linux/install.sh` |
 | `polaris-ct-monitor.sh` | Certificate Transparency monitor for the deployment domain | The cron wiring |
+| `polaris-origin.py` | Writes the source of an installation into one file with a list of every file's hashes, and checks such a file or a folder on another Linux or Mac machine, without a network: `unchanged` against the list the copy brings or the one you name, or each file that differs or is missing, and each extra file, or folder that holds one, outside the places an installation keeps for itself, which it names. Prints R, one number for the constitution's articles, its five rows marked Constitutional and version 1 of the formats, in digits two people read to each other | An operator (LINUX-SERVER.md) |
 | `polaris-pqc-status.sh` | Reports whether real post-quantum signing is available here | An operator, diagnosing a signing failure |
 
 ## CI: run on every push, and by an operator reproducing a claim

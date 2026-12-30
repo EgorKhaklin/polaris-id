@@ -202,6 +202,129 @@ what a copy of the disk still holds in each setup).
 [`RUNBOOKS.md`](RUNBOOKS.md) "Paging". The Prometheus and Alertmanager
 configs are in [`deploy/observability/`](../../deploy/observability/README.md).
 
+## Check that the source is unchanged
+
+[`scripts/polaris-origin.py`](../../scripts/polaris-origin.py) writes the source of an installation
+into one file, and checks such a file or a folder on any Linux or Mac machine with Python 3.9 or
+later. It uses no network, unpacks nothing, and runs nothing out of what it checks.
+
+```bash
+cd /opt/polaris
+sudo scripts/polaris-origin.py make /var/tmp/polaris-origin.tar   # the source, and a list of every file with its hashes
+sudo scripts/polaris-origin.py check                              # this installation: unchanged, or each name that is not
+scripts/polaris-origin.py check /media/usb/polaris-origin.tar     # a file that came from somewhere else
+scripts/polaris-origin.py show                                    # R, and where to go on
+```
+
+**What `make` puts in, and what it leaves to you.** The file holds what the commit of the installation
+holds: something you added to the folder is not in it, and a project file that was edited in place
+stops `make`, by name. So does a name that a key, a password file, an environment file, a database or a
+backup usually has, such as `polaris_signing_key`, `*.key`, `*.env`, `*.dump` or `*.tar.gz`, and a file
+with a line that begins a private key in PEM form.
+
+Whose files they are, git does not know. `make` prints the addresses this folder fetched from or pushed
+to, and names each file that came with a commit on none of their branches. Where one of these addresses
+is your own, or was before, that tells nothing apart: an installation the installer cloned from your own
+checkout has fetched every commit of yours, so your files are in the file and are not named. Look through
+the list in the file, `polaris/ORIGIN.txt`, before you pass the file on, or take a list that somebody else
+made of the same version from a source that never was a file or a checkout of yours: `make FILE --list LIST`
+names what is beyond that list and leaves it out. An installation without git uses the list that came with
+its folder, `ORIGIN.txt`, or the one you name.
+
+**What `check` shows, and what it does not decide.** It compares a copy with a list: the one the copy
+brings, or the one you name with `--list`; for the checkout the program itself lies in, the commit it is
+at, where `unchanged` rests on git's own number for each file, SHA-1 in this repository, and only the
+number of the whole on SHA-256 and SHA3-256. `unchanged` says that the copy has every file on the list,
+with the same bytes and the same right for its owner to run it. The other rights are not compared:
+`check` does not say who may write a file. It says too that no other file is there, outside the places
+below. It does not say that the list is the project's, because whoever makes a file makes its list too.
+What is extra is named: a file, or a folder that holds one. An empty folder is not. Python's
+`__pycache__` folders are extra: delete them, and check again.
+
+`check` does not look into the places an installation keeps for itself, and names those it finds: `.git`,
+`polaris-state`, `polaris_web/secrets`, `polaris_web/secrets.sealed`, `polaris_web/secrets.sealed.prev`,
+`polaris_web/logs`, `polaris_web/docker-state` and `polaris_web/.docker-volume`. What lies in `.git` can
+start a program at the next git command. So where a folder comes from somebody else, unpack the file
+instead of taking the folder over with its `.git`.
+
+**Compare two numbers with a neighbor.** Each is two rows of thirty digits, with the full SHA-256
+and SHA3-256 beneath:
+
+- **R, the root number**, stands for the constitution ([MISSION.md](../../MISSION.md)) as far as the
+  rows of its table of ten, for the five of these rows marked Constitutional (C1, C2, C3, C6 and C10,
+  each with its number, its constraint and its tier), and for version 1 of the formats
+  ([`conformance/frozen/v1`](../../conformance/frozen/v1/FREEZE.md)). It is the same in every version
+  that keeps all of this, and the [CHANGELOG](../../CHANGELOG.md) records each amendment of the
+  constitution. A change in one of the other five rows, or in the column that says where a row is
+  enforced, shows only in the number of the whole. Where another file lies among the frozen formats,
+  such as the `.DS_Store` a Mac leaves, there is no R and that file is named: delete it, and R is there
+  again.
+- **The number of the whole** stands for every file. Two unchanged copies of the same commit have the
+  same one, and `check` says which commit a copy names.
+
+A copy brings its own list, so the answer rests on the comparison. Call somebody who runs Polaris
+elsewhere, on a telephone number you already have, and let them read their R to you while you follow
+in yours, and the number of the whole when both copies have the same commit: the code stands in that
+one.
+
+Run the program you already have, not the one inside the copy. To judge your own installation, take
+the program and the file of a neighbor who is at the same commit:
+
+```bash
+python3 /media/usb/polaris-origin.py check /opt/polaris --list /media/usb/polaris-origin.tar
+```
+
+**Start an authority from the file.** It gets a signing key of its own, and its database holds the
+notional data and nobody's people. Take the program from somebody else than the file:
+
+```bash
+python3 polaris-origin.py check polaris-origin.tar
+```
+
+Before you unpack it, compare the number of the whole with somebody who has the same commit from another
+source. If nobody has, do not unpack it.
+
+```bash
+sudo mkdir /opt/polaris &&
+sudo tar -xf polaris-origin.tar -C /opt &&
+sudo python3 polaris-origin.py check /opt/polaris --list polaris-origin.tar &&
+sudo POLARIS_DOMAIN=polaris.example.org /opt/polaris/deploy/linux/install.sh
+```
+
+Give your server's own domain in place of `polaris.example.org`: the installer stops when it is given the
+example's. If it stopped at that, paste the last line alone, with your domain.
+
+`sudo mkdir` stops the block when `/opt/polaris` is there already. Where Polaris lies there, the
+installer would build and run that, and nobody has checked it. Look at what it is. If this server runs
+it, leave it there: an installation is upgraded, not started anew. If not, move it away, and then paste
+the block again:
+
+```bash
+sudo mv /opt/polaris /opt/polaris.copied
+```
+
+In a new folder there is nothing but what the file holds, only root can write there, and the second
+`check` compares it with the list in the file before anything of it runs.
+
+The folder stays at `/opt/polaris`, with its list, and nothing is copied. So the new installation can
+check itself and hand the file on. It has no git, so an upgrade takes a newer file in place of the `git`
+line above: keep a copy of the program you already have, check the file with it, compare the number,
+unpack the file over the folder, check the folder with that same copy, and delete what it then names as
+extra, which the newer version no longer has.
+
+```bash
+cp /opt/polaris/scripts/polaris-origin.py ~/polaris-origin.py      # the program you already have
+python3 ~/polaris-origin.py check /media/usb/polaris-origin.tar
+```
+
+Before you unpack it, compare the number of the whole with somebody who has the same commit from another
+source. If nobody has, do not unpack it.
+
+```bash
+sudo tar -xf /media/usb/polaris-origin.tar -C /opt
+sudo python3 ~/polaris-origin.py check /opt/polaris --list /media/usb/polaris-origin.tar
+```
+
 ## Harden the host
 
 The installer configures Polaris, not the operating system. Work through

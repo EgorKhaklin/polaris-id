@@ -2813,6 +2813,9 @@ jobs:
             echo "::error::the installer under sudo did not receive POLARIS_DOMAIN and POLARIS_COMPOSE_EXTRA"; exit 1
           fi
 
+      - name: the installed source is what its commit holds
+        run: sudo /opt/polaris/scripts/polaris-origin.py check
+
       - name: systemd owns the stack (active, timers scheduled, backup runs, restart survives)
         run: |
           set -e

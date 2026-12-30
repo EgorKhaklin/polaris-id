@@ -70,8 +70,10 @@ CLASSIFIED_EVENTS = ("pull_request",)
 #: Deliberately absent, because a skippable job reads them: lab/strategy/006/ (the Linux install
 #: job runs issue_and_pack.py), docs/operator/OPERATIONS.md (scripts/test_restore_schema_check.py
 #: runs the commands it gives for after a restore), docs/operator/LINUX-SERVER.md
-#: (scripts/test_linux_install.py holds the installer to it), and everything outside docs/, site/,
-#: lab/ and the prose files.
+#: (scripts/test_linux_install.py holds the installer to it, and scripts/test_polaris_origin.py runs
+#: its command blocks), MISSION.md (the Linux install job runs polaris-origin.py check, which reads
+#: its table of ten and answers 1 where it cannot), and everything outside docs/, site/, lab/ and the
+#: prose files.
 ALLOWLIST = (
     # The top-level prose files.
     "CHANGELOG.md",
@@ -79,7 +81,6 @@ ALLOWLIST = (
     "CODE_OF_CONDUCT.md",
     "CONTRIBUTING.md",
     "GOVERNANCE.md",
-    "MISSION.md",
     "README.md",
     "ROADMAP.md",
     "SECURITY.md",
@@ -462,6 +463,7 @@ ALWAYS_RUN_ONLY = {
     "scripts/polaris-tree-gate.py": "the local hooks; run by test_tree_gate under the coverage shards",
     "scripts/test_tree_gate.py": "the coverage shards",
     "scripts/test_polaris_start.py": "the coverage shards",
+    "scripts/test_polaris_origin.py": "the coverage shards",
 }
 
 #: Files no job of this workflow executes: local tools, configuration other services read, and
