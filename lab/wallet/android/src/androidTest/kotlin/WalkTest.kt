@@ -3,7 +3,6 @@
 package org.polarisid.lab.wallet
 
 import android.content.Intent
-import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
@@ -111,9 +110,9 @@ class WalkTest : Walk() {
     /** The person leaves without pressing Close, as people do, and opens the next link. */
     @Test
     fun aNewLinkWaitsForTheEnd() {
-        val first = Exchange(Templates.eudi(W.W1))
+        val first = named(W.W1, "first")
         ask(first)
-        val early = Exchange(Templates.eudi(W.W2))
+        val early = named(W.W2, "early")
         hold(early)
         open(early, anew = false)
         assertFalse(device.wait(Until.hasObject(By.text(LICENSE)), 3_000), "nothing changes while the person decides")
@@ -121,29 +120,45 @@ class WalkTest : Walk() {
         press("decline")
         shows("title", R.string.over_declined)
 
-        val second = Exchange(Templates.eudi(W.W2)).apply { wire = ::flipSignature }
+        val second = named(W.W2, "second").apply { wire = ::flipSignature }
         hold(second)
         device.pressHome()
         open(second, anew = false)
         shows("title", R.string.refused_title)
 
-        val third = Exchange(Templates.eudi(W.W2))
+        val third = named(W.W2, "third")
         hold(third)
         device.pressHome()
         open(third, anew = false)
         asks("Test Verifier Organization")
         assertNotNull(device.findObject(By.text(LICENSE)))
-        assertEquals(listOf(2, 1, 1), listOf(first, second, third).map { it.events.size })
+        val all = listOf(first, early, second, third)
+        assertEquals(listOf(2, 0, 1, 1), all.map { it.events.size })
+        assertEquals(listOf("first", "second", "third"), fetched(all), "the link that came too early is not opened later either")
     }
 
     @Test
     fun anOldLinkIsNotOpenedAgain() {
-        val exchange = Exchange(Templates.eudi(W.W1))
-        hold(exchange)
-        run.targetContext.startActivity(link(exchange.launchUrl()).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
-        shows("title", R.string.home_title)
-        assertEquals(0, exchange.events.size, "nothing is fetched")
+        val old = named(W.W1, "old")
+        hold(old)
+        run.targetContext.startActivity(link(old.launchUrl()).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+        started()
+        assertEquals(0, old.events.size, "nothing is fetched")
+
+        // The old link has had its time once a new one is on the screen.
+        val fresh = named(W.W2, "fresh")
+        hold(fresh)
+        open(fresh, anew = false)
+        asks("Test Verifier Organization")
+        assertNotNull(device.findObject(By.text(LICENSE)))
+        assertEquals(listOf("fresh"), fetched(listOf(old, fresh)), "the old link is not opened later either")
     }
+
+    /** A request at an address of its own. */
+    private fun named(w: W, name: String) = Exchange(Templates.eudi(w)).apply { url["request_uri"] += "-$name" }
+
+    /** The names of the requests that were fetched. One that is fetched late goes through the verifier that is there by then. */
+    private fun fetched(all: List<Exchange>) = all.flatMap { it.events }.filter { "/request.jwt/" in it.url }.map { it.url.substringAfterLast("-") }
 
     @Test
     fun aLongRequestSaysThatThereIsMore() {
@@ -253,10 +268,6 @@ class WalkTest : Walk() {
     }
 
     private fun open(exchange: Exchange, anew: Boolean = true) = run.targetContext.startActivity(link(exchange.launchUrl(), anew))
-
-    /** A verifier's link. [anew] clears what an earlier test left. A browser does not do that. */
-    private fun link(url: String, anew: Boolean = true) = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(app.packageName)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (anew) Intent.FLAG_ACTIVITY_CLEAR_TASK else 0)
 
     /** The one answer that was sent, opened with the verifier's key. */
     private fun answer(exchange: Exchange): JsonObject {

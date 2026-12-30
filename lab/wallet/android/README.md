@@ -11,9 +11,15 @@ Lab work, experimental, on test IDs. The [engine](../engine/README.md) inside an
   person that would leave, with its value: what was asked for, and what leaves beside it because the ID cannot be shown
   without it. A name the app has no word for is shown as it is, a picture by its size. As long as something stands below
   the edge of the screen, the screen says so.
-- **Unlock.** The holder keys are made in the phone's key store, which lets a key make one signature for one unlock with a
-  strong biometric or the phone's PIN, pattern or password. The unlock is asked for after the person presses Share, by the
-  system's own prompt. The app learns yes or no; what the phone reads stays with the phone.
+- **Unlock.** The holder keys are made in the phone's key store, which lets a key make one signature for one unlock with the
+  phone's PIN, pattern or password. The unlock is asked for after the person presses Share, by the system's own prompt. The
+  app takes yes or no from it and leaves the word on how it was unlocked; what the phone reads stays with the phone.
+- **A finger or a face is the holder's choice.** A switch beside the IDs lets one unlock too. It is off until the person turns
+  it on, and says what it gives up. Turning it on or off asks for the PIN, pattern or password itself. Turned on, it counts for
+  the IDs added from then on: the key store holds each key to what was chosen when the key was made. Turned off, it ends for all
+  of them, because the prompt no longer offers it, and turned on again it counts only for the IDs added after that. The PIN
+  opens every ID, whatever was chosen. Who issues an ID gets its public key and no word about the choice, and an answer is the
+  same whichever way it was unlocked.
 - **Answer.** One encrypted answer is posted, or the holder's no. If the unlock is given up, nothing is posted. Once a
   post has begun, no screen says that nothing left.
 - **By a link or by a page.** [MainActivity](src/main/kotlin/MainActivity.kt) takes a verifier's `haip-vp:` link.
@@ -80,8 +86,20 @@ entry, and at whose word on a page's origin counts: the browser's alone, by its 
 [RegistryTest](src/androidTest/kotlin/RegistryTest.kt) stands in for the phone's service and looks at what it is told, and when.
 The route as a whole needs a browser: [with Chrome](#with-chrome-on-a-phone-in-your-hand) walks it on a phone.
 
-[KeyTest](src/androidTest/kotlin/KeyTest.kt) asks the phone's key store: a holder key signs nothing without an unlock, and an
-unlock counts for one signature.
+[KeyTest](src/androidTest/kotlin/KeyTest.kt) asks the phone's key store: a holder key signs nothing without an unlock, an
+unlock counts for one signature, a new wallet's key opens to the PIN alone, and what an issuer is handed is the public key.
+
+[FingerTest](src/androidTest/kotlin/FingerTest.kt) enrolls a finger in the phone's settings. The script lays it on the emulator's
+sensor when a test asks for it:
+
+- a new wallet: the prompt asks for the PIN, and the finger changes nothing
+- the switch: a finger does not turn it on, the PIN does
+- a verifier's link that comes while the phone asks for that PIN is not lost
+- turned on, then off again: an ID added in between opens to the PIN alone, also once it is turned on again
+- a screen that Android brings back after it ended the app: the switch is off, and no prompt comes up by itself
+- turned on: the PIN opens an ID on a phone without a finger, and after five fingers that the phone refused
+- the same request answered after a finger and after the PIN, for both kinds of ID: but for the holder's signature the two answers
+  are the same
 
 The engine's `X509TrustTest` and `HttpsTransportTest` run beside them, because the phone's platform has a certificate path
 validator and a TLS of its own. One test of the second is left out: Java's proxy properties do not reach an ordinary socket
@@ -94,7 +112,8 @@ The emulator is made for the run in a directory of its own and removed after it,
     bash lab/wallet/android/walk.sh PICTURES --phone SERIAL
 
 [BrowserTest.kt](src/androidTest/kotlin/BrowserTest.kt) serves a page on the phone's own loopback address and opens it in
-Chrome. The page asks, the phone's credential service offers the wallet, and the person at the phone chooses it and unlocks as
-they always do. The test looks at whether the service names the entry that was picked, and writes down what the page hears if
-no ID fits. The script prints what to press. It needs Google Play services, Chrome 141 or later and a screen lock, takes
-pictures of the wallet's own screens only, and removes the app and its entries at the end.
+Chrome. The page asks, the phone's credential service offers the wallet, and the person at the phone chooses it and unlocks
+with the PIN, pattern or password. Once they turn the switch on, get the IDs after that, and unlock with a finger. The test
+looks at whether the service names the entry that was picked, and writes down what the page hears if no ID fits. The script
+prints what to press. It needs Google Play services, Chrome 141 or later, a screen lock and an enrolled finger, takes pictures
+of the wallet's own screens only, and removes the app and its entries at the end.

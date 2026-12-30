@@ -5,6 +5,7 @@ package org.polarisid.lab.wallet
 import android.app.Activity
 import android.os.Bundle
 import android.view.WindowManager
+import engine.Refused
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -53,6 +54,19 @@ abstract class RequestActivity : Activity() {
         }
 
         override fun goOn(address: String) = over(address)
+
+        override fun finger(on: Boolean) {
+            scope.launch {
+                try {
+                    PhonePrompt(this@RequestActivity).pin()
+                    wallet.finger = on
+                } catch (_: Refused) {
+                    // Not confirmed: it stays as it was.
+                }
+                // A link may have come while the phone asked.
+                if (current == null) leave()
+            }
+        }
     })
 
     private fun over(next: String?) {
