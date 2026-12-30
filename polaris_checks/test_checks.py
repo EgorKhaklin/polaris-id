@@ -4817,24 +4817,24 @@ def test_oid4vp_image_is_the_released_package_check_discriminates(tmp_path):
         broken(df, entry, other, "must FAIL when the entrypoint is not the package's command alone",
                "entrypoint must be the package's")
 
-    pin = "polaris-oid4vp==1.5.0\n"
+    pin = "polaris-oid4vp==1.5.2\n"
     assert (tmp_path / asked).read_text().endswith(pin), \
-        "the fixture drifted: requirements.in no longer ends with the 1.5.0 pin"
+        "the fixture drifted: requirements.in no longer ends with the 1.5.2 pin"
     for other, why in ((pin + "requests==2.32.0\n", "asks for a second package"),
-                       ("polaris-oid4vp>=1.5.0\n", "asks for a range"),
-                       ("polaris-oid4vp==1.5.0rc1\n", "asks for a release candidate"),
+                       ("polaris-oid4vp>=1.5.2\n", "asks for a range"),
+                       ("polaris-oid4vp==1.5.2rc1\n", "asks for a release candidate"),
                        ("polaris-oid4vp\n", "asks for whatever is newest"),
                        ("", "asks for nothing")):
         broken(asked, pin, other, f"must FAIL when requirements.in {why}", "must ask for one thing")
     hashed_reason = "every other requirement by hash"
-    broken(locked, "polaris-oid4vp==1.5.0 \\\n", "polaris-oid4vp==1.1.0 \\\n",
+    broken(locked, "polaris-oid4vp==1.5.2 \\\n", "polaris-oid4vp==1.1.0 \\\n",
            "must FAIL when requirements.txt pins another version than requirements.in asks for",
            hashed_reason)
     edited(locked, lambda t: t + "idna==3.7\n",
            "must FAIL when a requirement carries no hash", hashed_reason)
     edited(locked, lambda t: t + "idna==3.7 \\\n    --hash=md5:0123456789abcdef0123456789abcdef\n",
            "must FAIL when a requirement's hash is not a SHA-256", hashed_reason)
-    edited(locked, lambda t: re.sub(r"(?m)^(polaris-oid4vp==1\.5\.0 \\\n)(?:    --hash=sha256:[0-9a-f]{64}(?: \\)?\n)+",
+    edited(locked, lambda t: re.sub(r"(?m)^(polaris-oid4vp==1\.5\.2 \\\n)(?:    --hash=sha256:[0-9a-f]{64}(?: \\)?\n)+",
                                     r"\1", t),
            "must FAIL when the package's own hashes are gone", hashed_reason)
 
@@ -19821,6 +19821,7 @@ def test_verifier_device_check_discriminates(tmp_path):
     # decision the detached verifier already makes; and a verdict that reports linkability only
     # when it accepted, which accounts for what it allowed rather than what it learned.
     MOD = ('QR_MAX_ALPHANUMERIC = 4296\nQR_PRACTICAL_CHARS = 1800\n'
+           "\ndef _card_answered(card_key, body, signature):\n    return True\n"
            "\nclass VerifierDevice:\n"
            "    def challenge(self):\n        return b''\n"
            "\n    def _retire(self, challenge):\n"
@@ -19829,11 +19830,18 @@ def test_verifier_device_check_discriminates(tmp_path):
            "\n    def read_nfc(self, card, pin):\n        return {}\n"
            "\n    def qr_request(self):\n        return '', b''\n"
            "\n    def read_qr(self, payload):\n        return {}\n"
+           "\n    def _issuer_check(self, authority, key_length, check):\n"
+           "        keys = self.card_keys.get(authority, ())\n"
+           "        return lambda d, s: any(check(key, d, s) for key in keys)\n"
            "\n    def decide(self, presented, **kw):\n"
            "        v = {'possession_proven': False, 'card_authentic': None,\n"
            "             'authorization_fresh': None, 'linkability': 'unknown'}\n"
            "        if presented['scope'] != self.scope:\n            return v\n"
            "        self._retire(presented['challenge'])\n"
+           "        answered = _card_answered(card_key, body, presented['signature'])\n"
+           "        if not answered:\n            return v\n"
+           "        cp.verify_card(card, self._issuer_check(authority, 65, classical),\n"
+           "                       self._issuer_check(authority, 1952, pq))\n"
            "        if status_assertion is not None:\n"
            "            v['linkability'] = 'credential-linkable'\n"
            "            sv = verify_status_assertion(status_assertion,\n"
@@ -19849,6 +19857,8 @@ def test_verifier_device_check_discriminates(tmp_path):
              "...and a response relayed to ANOTHER device is refused\n"
              "a REVOKED credential is refused even with a valid signature\n"
              "another credential's ACTIVE status is refused beside this card\n"
+             "an answer beside another genuine card's object is refused\n"
+             "a card signed with another authority's key is refused\n"
              "possession alone is NOT acceptance\n"
              "...while a handle-only read stays PAIRWISE\n"
              "two devices get different handles from the same card\n"
@@ -19904,6 +19914,28 @@ def test_verifier_device_check_discriminates(tmp_path):
         assert checks.check_verifier_device(tmp_path)[0].level == "FAIL", \
             "an offline status must be signed by a key given for the card's own authority"
 
+    # THE CARD'S ANSWER: a check the caller hands in, an answer nobody checks, one checked under a
+    # key that is not the answer's, and one checked and not read.
+    for old, new in (("def decide(self, presented, **kw)",
+                      "def decide(self, presented, *, verify_response=None, **kw)"),
+                     ("        answered = _card_answered(card_key, body, presented['signature'])\n", ""),
+                     ("_card_answered(card_key, body, presented", "_card_answered(theirs, body, presented"),
+                     ("        if not answered:\n            return v\n", ""),
+                     ("\ndef _card_answered(card_key, body, signature):\n    return True\n", "")):
+        assert old in MOD
+        write({'polaris_card/verifier_device.py': MOD.replace(old, new)})
+        assert checks.check_verifier_device(tmp_path)[0].level == "FAIL", \
+            f"the device must check the card's answer itself: {old!r}"
+
+    # A CARD IN ANOTHER AUTHORITY'S NAME: every authority's keys tried, or one signature not held to them.
+    for old, new in (("self.card_keys.get(authority, ())", "sum(self.card_keys.values(), [])"),
+                     ("self._issuer_check(authority, 65, classical)", "classical"),
+                     ("self._issuer_check(authority, 1952, pq)", "pq")):
+        assert old in MOD
+        write({'polaris_card/verifier_device.py': MOD.replace(old, new)})
+        assert checks.check_verifier_device(tmp_path)[0].level == "FAIL", \
+            f"a card must count only under the keys of the authority it names: {old!r}"
+
     # THE REPLAY A SIGNATURE CANNOT REFUSE.
     write({'polaris_card/verifier_device.py': MOD.replace("_spent", "_seen_elsewhere")})
     assert checks.check_verifier_device(tmp_path)[0].level == "FAIL", \
@@ -19954,6 +19986,8 @@ def test_verifier_device_check_discriminates(tmp_path):
     for needle in ("the SAME response replayed to the SAME device is refused",
                    "...and a response relayed to ANOTHER device is refused",
                    "a REVOKED credential is refused even with a valid signature",
+                   "an answer beside another genuine card's object is refused",
+                   "a card signed with another authority's key is refused",
                    "possession alone is NOT acceptance",
                    "...while a handle-only read stays PAIRWISE",
                    "two devices get different handles from the same card",
@@ -19982,7 +20016,7 @@ def test_card_personalization_check_discriminates(tmp_path):
             "        raise PersonalizationRefused('one card per credential')\n"
             "    if getattr(card, 'state', None) != em.STATE_BLANK:\n"
             "        raise PersonalizationRefused('not blank')\n"
-            "    generated = em.parse_generated_keys(card.transmit(em.generate_keypair()))\n"
+            "    card_key = em.parse_generated_key(card.transmit(em.generate_keypair(reading_key)))\n"
             "    if issuer_verify is not None:\n        pass\n")
     MOD = "def already_personalized(conn, token_id):\n    return False\n\n\n" + FLOW
     EMU = ("INS_GENERATE_KEYPAIR = 0x47\nSTATE_BLANK = 'BLANK'\n"
@@ -20031,7 +20065,7 @@ def test_card_personalization_check_discriminates(tmp_path):
     # KEY INJECTION. An injected key existed on the host first, and its destruction can only
     # be asserted; a generated one has no such history.
     write({'polaris_card/personalization.py': MOD.replace(
-        "    generated = em.parse_generated_keys(card.transmit(em.generate_keypair()))\n", "")})
+        "    card_key = em.parse_generated_key(card.transmit(em.generate_keypair(reading_key)))\n", "")})
     assert checks.check_card_personalization(tmp_path)[0].level == "FAIL", \
         "the card must generate its own keypair"
     for banned in ("private_key", "secret_key", "private_bytes"):
@@ -20089,12 +20123,12 @@ def test_card_personalization_check_discriminates(tmp_path):
     write({'polaris_sql/01_schema.sql': SCHEMA.replace(
         "    duress_public_key     BYTEA        NOT NULL,\n", "")})
     assert checks.check_card_personalization(tmp_path)[0].level == "FAIL", \
-        "the duress slot must be recorded: the authority is who must tell them apart"
+        "the reading key must be recorded: the authority is who must tell the two PINs apart"
     write({'polaris_sql/01_schema.sql': SCHEMA.replace(
         "    CONSTRAINT card_slots_differ CHECK (normal_public_key <> duress_public_key)\n",
         "    CONSTRAINT nothing CHECK (true)\n")})
     assert checks.check_card_personalization(tmp_path)[0].level == "FAIL", \
-        "the two slots must differ, or the authority cannot tell either"
+        "the two recorded keys must differ, or the authority cannot tell either"
 
     # THE DRILL THAT DISABLES THE AUDIT-OF-RECORD TO TIDY UP.
     write({'scripts/polaris-personalization-drill.py':

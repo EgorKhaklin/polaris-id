@@ -21913,8 +21913,8 @@ def check_pairwise_presentation(root: pathlib.Path) -> list[Finding]:
     # handles that match nothing deployed and carried the ambiguity the pipes exist to remove.
     # Nothing caught it: the code was right and only the specification was wrong.
     #
-    # polaris_card is the declared exception. Its preimage genuinely is undelimited, it has no
-    # caller in this tree, and docs/design/card-profile.md now says it does not interoperate on
+    # polaris_card is the declared exception. Its preimage genuinely is undelimited, and
+    # docs/design/card-profile.md now says it does not interoperate on
     # this handle rather than implying it does. Measured in
     # lab/linkability/pairwise_constructions.py.
     BAD = 'polaris-pairwise/1" ||'
@@ -27307,6 +27307,11 @@ def check_verifier_device(root: pathlib.Path) -> list[Finding]:
     on its own, because a device that says only "no" teaches its operator nothing. Possession
     alone is emphatically not acceptance: a card revoked this morning still signs.
 
+    THE KEYS ARE NOT THE CALLER'S. The device checks the card's answer itself, under the key the
+    answer's mode names, and decide() has no parameter to hand it another check through. And it
+    is given the authorities' card keys per authority, so a card object counts only under a key
+    of the authority it names.
+
     THE REPLAY A SIGNATURE CANNOT REFUSE. The challenge and scope are inside the card's
     signature, so a response relayed to a DIFFERENT device fails. Replayed to the SAME device
     it does not: the signature over that challenge is perfectly valid the second time. Only
@@ -27351,6 +27356,20 @@ def check_verifier_device(root: pathlib.Path) -> list[Finding]:
         return _fail(name,
                      "an offline status counts only when a key the device was given for the card's "
                      "own authority signed it: anybody can sign ACTIVE with a key of their own")
+
+    answered_at = decide.find("_card_answered(card_key, body, ")
+    if ("def _card_answered(card_key" not in mod or "verify_response" in decide
+            or not 0 <= answered_at < decide.find("if not answered:") < accept_at):
+        return _fail(name,
+                     "the device must check the card's answer itself, under the key the answer's "
+                     "mode names, and take no check from its caller: a caller that checks under "
+                     "another key learns nothing about this card")
+    if ("self.card_keys.get(authority, ())" not in mod
+            or decide.count("self._issuer_check(authority, ") != 2):
+        return _fail(name,
+                     "each issuer signature on a card must be checked under the keys the device was "
+                     "given for the authority the card names: with one set of keys for all of them, "
+                     "one authority can sign a card in another one's name")
 
     if "_retire" not in mod or "_spent" not in mod:
         return _fail(name,
@@ -27408,6 +27427,10 @@ def check_verifier_device(root: pathlib.Path) -> list[Finding]:
                          "a valid signature over a withdrawn credential must not accept"),
                         ("another credential's ACTIVE status is refused",
                          "a status has to be about the card in hand"),
+                        ("an answer beside another genuine card's object is refused",
+                         "the answer has to be made with the key the object names"),
+                        ("a card signed with another authority's key is refused",
+                         "a card counts only under the keys of the authority it names"),
                         ("possession alone is NOT acceptance",
                          "the device must not treat a signing card as a valid one"),
                         ("stays PAIRWISE",
@@ -27434,7 +27457,8 @@ def check_verifier_device(root: pathlib.Path) -> list[Finding]:
             return _fail(name, why)
     return _ok(name,
                "the device at the counter keeps possession, authenticity and authorization "
-               "apart and needs all three, refuses a response relayed to another device by the "
+               "apart and needs all three, checks the card's answer itself and a card object only "
+               "under the keys of the authority it names, refuses a response relayed to another device by the "
                "scope and one replayed to itself by remembering its own challenges (which a "
                "signature cannot do), does not let a refused scope burn a challenge, reuses the "
                "detached verifier rather than deciding twice, reports what it LEARNED about the "
@@ -27449,8 +27473,8 @@ def check_card_personalization(root: pathlib.Path) -> list[Finding]:
     that then leaves its control. Everything after it is downstream of whether this step was
     done right, and there is no recall.
 
-    KEY GENERATION, NOT KEY INJECTION. The card generates its own keypairs and exports only the
-    public halves. An injected key existed somewhere else first: on the personalization host,
+    KEY GENERATION, NOT KEY INJECTION. The card generates its own keypair and exports only the
+    public half. An injected key existed somewhere else first: on the personalization host,
     in its memory, possibly in a log or a core dump, and the authority can only ASSERT that it
     was destroyed. A generated key has no such history, so "the private key never left the
     card" becomes a fact about where it was made rather than a promise about what was deleted.
@@ -27459,16 +27483,17 @@ def check_card_personalization(root: pathlib.Path) -> list[Finding]:
 
     A CARD IS PERSONALIZED ONCE, AND A CREDENTIAL GETS ONE CARD. The card refuses a second
     generation for the life of the part, by its own rule rather than by whatever backs its
-    slots; the database refuses a second card for one credential, by a unique index rather
+    keys; the database refuses a second card for one credential, by a unique index rather
     than by a check somebody has to remember. Two live cards answering for one credential is a
     revocation that only half works.
 
     THE RECORD IS APPEND-ONLY. The 15th audit-of-record instance. A personalization that could
     be edited afterwards is not a record of what was issued.
 
-    AND EVERY CARD CARRIES A DURESS SLOT. Whether or not the holder ever enrolls a duress PIN.
-    If a duress slot only existed when one was wanted, its presence in the authority's records
-    would be a fact about the holder rather than about the system."""
+    AND EVERY CARD IS LOADED WITH THE AUTHORITY'S READING KEY. Whether or not the holder ever
+    enrolls a duress PIN: the key the authority reads the answers with is recorded beside the key
+    the card object names, in the column duress_public_key. If it were only recorded when a duress
+    PIN was wanted, its presence would be a fact about the holder rather than about the system."""
     name = "card_personalization"
     mod = _read(root, "polaris_card/personalization.py")
     if not mod:
@@ -27513,7 +27538,7 @@ def check_card_personalization(root: pathlib.Path) -> list[Finding]:
     if "self._generated" not in guard:
         return _fail(name,
                      "the CARD must refuse a second generation by its own rule. Leaving it to "
-                     "whatever backs the slots makes 'a slot is generated once' a property of "
+                     "whatever backs the keys makes 'a key is generated once' a property of "
                      "the personalization host, which is the party the rule exists to constrain")
     if "SW_ALREADY_PERSONALIZED = 0x" not in emu:
         return _fail(name, "refusing a re-personalization needs its own status word, or a "
@@ -27549,9 +27574,9 @@ def check_card_personalization(root: pathlib.Path) -> list[Finding]:
             return _fail(name, why)
     if "card_slots_differ" not in schema:
         return _fail(name,
-                     "the two slots must differ. A card whose duress key equalled its normal "
-                     "key would produce a presentation the AUTHORITY could not tell apart "
-                     "either, and the authority is the one party that has to")
+                     "the two recorded keys must differ. One key in both columns is a card that "
+                     "was not loaded with a reading key, and then the AUTHORITY could not tell "
+                     "which PIN was used either, and it is the one party that has to")
     if "idx_card_personalization_one_per_token" not in schema:
         return _fail(name,
                      "one card per credential must be a unique index rather than a check in "
@@ -27592,8 +27617,8 @@ def check_card_personalization(root: pathlib.Path) -> list[Finding]:
                "inject one through and no column to record one in, the card refuses a second "
                "personalization by its own rule and the database refuses a second card for one "
                "credential by a unique index, a withdrawn credential is refused, the record is "
-               "the 15th append-only audit-of-record instance, every card carries a duress slot "
-               "recorded beside the normal one so its existence says nothing about the holder, "
+               "the 15th append-only audit-of-record instance, every card's row has the authority's "
+               "reading key beside the key its card object names, so the row says nothing about the holder, "
                "and the drill builds its own database rather than disabling the trigger to "
                "clean up")
 

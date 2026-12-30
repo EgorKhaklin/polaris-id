@@ -139,10 +139,12 @@ class EncodingRefusalTests(unittest.TestCase):
         fields = dict(self._good()); fields["doc_type"] = "org.iso.18013.5.1.mDL"
         with self.assertRaises(cp.CardProfileError):
             cp.decode(cp.encode(fields))
-        fields = dict(self._good()); fields["profile_version"] = 2
-        with self.assertRaises(cp.CardProfileError) as ctx:
-            cp.decode(cp.encode(fields))
-        self.assertIn("refusing rather than guessing", str(ctx.exception))
+        for version in (cp.PROFILE_VERSION - 1, cp.PROFILE_VERSION + 1):
+            with self.subTest(version=version):
+                fields = dict(self._good()); fields["profile_version"] = version
+                with self.assertRaises(cp.CardProfileError) as ctx:
+                    cp.decode(cp.encode(fields))
+                self.assertIn("refusing rather than guessing", str(ctx.exception))
 
     def test_a_key_of_the_wrong_length_is_a_parse_failure(self):
         fields = dict(self._good()); fields["card_key_classical"] = bytes(64)
@@ -241,6 +243,10 @@ class VerdictTests(unittest.TestCase):
 
 
 class PresentationTests(unittest.TestCase):
+    @staticmethod
+    def _body(challenge, scope, handle):
+        return cp.response_body(cp.MODE_OBJECT, challenge, scope, handle, b"", bytes(cp.SEAL_LEN))
+
     def test_two_readers_cannot_link_one_card(self):
         secret = b"\x11" * 32
         a = cp.pairwise_handle(secret, "reader-a")
@@ -262,21 +268,21 @@ class PresentationTests(unittest.TestCase):
 
     def test_the_response_binds_the_challenge_the_scope_and_the_handle(self):
         h = cp.pairwise_handle(b"\x11" * 32, "reader-a")
-        base = cp.response_body(b"\x00" * 16, "reader-a", h)
-        self.assertNotEqual(base, cp.response_body(b"\x01" * 16, "reader-a", h))
-        self.assertNotEqual(base, cp.response_body(b"\x00" * 16, "reader-b", h))
-        self.assertNotEqual(base, cp.response_body(b"\x00" * 16, "reader-a", b"\x00" * 32))
+        base = self._body(b"\x00" * 16, "reader-a", h)
+        self.assertNotEqual(base, self._body(b"\x01" * 16, "reader-a", h))
+        self.assertNotEqual(base, self._body(b"\x00" * 16, "reader-b", h))
+        self.assertNotEqual(base, self._body(b"\x00" * 16, "reader-a", b"\x00" * 32))
 
     def test_a_short_challenge_is_refused(self):
         # A challenge an attacker can wait to see again is not a challenge.
-        with self.assertRaises(cp.CardProfileError):
-            cp.response_body(b"\x00" * 8, "reader-a", bytes(32))
+        with self.assertRaisesRegex(cp.CardProfileError, "at least 16 bytes"):
+            self._body(b"\x00" * 8, "reader-a", bytes(32))
 
     def test_the_scope_cannot_be_shifted_by_a_length_trick(self):
         # Length-prefixed, so "ab"+"c" and "a"+"bc" are different bodies.
         h = bytes(32)
-        self.assertNotEqual(cp.response_body(b"\x00" * 16, "ab", h),
-                            cp.response_body(b"\x00" * 16 + b"a", "b", h))
+        self.assertNotEqual(self._body(b"\x00" * 16, "ab", h),
+                            self._body(b"\x00" * 16 + b"a", "b", h))
 
 
 if __name__ == "__main__":

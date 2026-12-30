@@ -24639,9 +24639,10 @@ class CardPersonalizationTests(PolarisTestCase):
             from cryptography.hazmat.primitives import hashes
             from cryptography.hazmat.primitives.asymmetric import ec, utils as asym_utils
         except ImportError:
-            self.skipTest("the card slots need cryptography")
+            self.skipTest("the card's keys need cryptography")
         alg = ec.ECDSA(asym_utils.Prehashed(hashes.SHA256()))
         issuer = ec.generate_private_key(ec.SECP256R1())
+        self.reading_key = em.new_reading_key()[0]
         return em, pz, (lambda d: issuer.sign(d, alg))
 
     def _active_token(self, conn):
@@ -24669,7 +24670,7 @@ class CardPersonalizationTests(PolarisTestCase):
             token_id = self._active_token(conn)
             card, _ = em.new_blank_token()
             card.transmit(em.select())
-            pz.personalize(conn, token_id, card, issuer_sign=issuer_sign)
+            pz.personalize(conn, token_id, card, issuer_sign=issuer_sign, reading_key=self.reading_key)
             for sql in ("UPDATE CardPersonalization SET personalized_by = NULL WHERE token_id = %s",
                         "DELETE FROM CardPersonalization WHERE token_id = %s"):
                 with self.subTest(sql=sql.split()[0]):
@@ -24690,7 +24691,7 @@ class CardPersonalizationTests(PolarisTestCase):
             card, _ = em.new_blank_token()
             card.transmit(em.select())
             with self.assertRaises(pz.PersonalizationRefused) as ctx:
-                pz.personalize(conn, token_id, card, issuer_sign=issuer_sign)
+                pz.personalize(conn, token_id, card, issuer_sign=issuer_sign, reading_key=self.reading_key)
             self.assertIn("expired", str(ctx.exception))
             self.assertFalse(pz.already_personalized(conn, token_id))
 
@@ -24700,10 +24701,10 @@ class CardPersonalizationTests(PolarisTestCase):
         with self._new_conn() as conn:
             token_id = self._active_token(conn)
             first, _ = em.new_blank_token(); first.transmit(em.select())
-            pz.personalize(conn, token_id, first, issuer_sign=issuer_sign)
+            pz.personalize(conn, token_id, first, issuer_sign=issuer_sign, reading_key=self.reading_key)
             second, _ = em.new_blank_token(); second.transmit(em.select())
             with self.assertRaises(pz.PersonalizationRefused):
-                pz.personalize(conn, token_id, second, issuer_sign=issuer_sign)
+                pz.personalize(conn, token_id, second, issuer_sign=issuer_sign, reading_key=self.reading_key)
             self.assertEqual(second.state, em.STATE_BLANK,
                              "a refused personalization must not have touched the card")
 
@@ -24735,23 +24736,21 @@ class CardPersonalizationTests(PolarisTestCase):
             inner, _ = em.new_blank_token(); inner.transmit(em.select())
             card = self._Card(inner, state=em.STATE_PERSONALIZED)
             with self.assertRaises(pz.PersonalizationRefused) as caught:
-                pz.personalize(conn, token_id, card, issuer_sign=issuer_sign)
+                pz.personalize(conn, token_id, card, issuer_sign=issuer_sign, reading_key=self.reading_key)
             self.assertIn("not blank", str(caught.exception))
             self.assertEqual(inner.state, em.STATE_BLANK, "the card was asked anyway")
             self.assertEqual(self._recorded(conn, token_id), 0)
 
-    def test_one_key_for_both_slots_is_refused(self):
+    def test_a_card_that_returns_the_reading_key_as_its_own_is_refused(self):
         from unittest import mock
         em, pz, issuer_sign = self._card_bits()
-        real = em.parse_generated_keys
         with self._new_conn() as conn:
             token_id = self._active_token(conn)
             card, _ = em.new_blank_token(); card.transmit(em.select())
-            with mock.patch.object(pz.em, "parse_generated_keys",
-                                   side_effect=lambda r: (real(r)[0], real(r)[0])):
+            with mock.patch.object(pz.em, "parse_generated_key", return_value=self.reading_key):
                 with self.assertRaises(pz.PersonalizationRefused) as caught:
-                    pz.personalize(conn, token_id, card, issuer_sign=issuer_sign)
-            self.assertIn("same key for both slots", str(caught.exception))
+                    pz.personalize(conn, token_id, card, issuer_sign=issuer_sign, reading_key=self.reading_key)
+            self.assertIn("returned the authority's reading key as its own", str(caught.exception))
             self.assertEqual(self._recorded(conn, token_id), 0)
 
     def test_an_object_that_does_not_verify_is_not_recorded(self):
@@ -24760,7 +24759,7 @@ class CardPersonalizationTests(PolarisTestCase):
             token_id = self._active_token(conn)
             card, _ = em.new_blank_token(); card.transmit(em.select())
             with self.assertRaises(pz.PersonalizationRefused) as caught:
-                pz.personalize(conn, token_id, card, issuer_sign=issuer_sign,
+                pz.personalize(conn, token_id, card, issuer_sign=issuer_sign, reading_key=self.reading_key,
                                issuer_verify=lambda d, sig: False)
             self.assertIn("did not verify", str(caught.exception))
             self.assertEqual(self._recorded(conn, token_id), 0)
@@ -24772,7 +24771,7 @@ class CardPersonalizationTests(PolarisTestCase):
             inner, _ = em.new_blank_token(); inner.transmit(em.select())
             card = self._Card(inner, refuse_ins=em.INS_PUT_CARD_OBJECT)
             with self.assertRaises(pz.PersonalizationRefused) as caught:
-                pz.personalize(conn, token_id, card, issuer_sign=issuer_sign)
+                pz.personalize(conn, token_id, card, issuer_sign=issuer_sign, reading_key=self.reading_key)
             self.assertIn("refused the object", str(caught.exception))
             self.assertEqual(self._recorded(conn, token_id), 0)
 
@@ -24785,7 +24784,7 @@ class CardPersonalizationTests(PolarisTestCase):
         with self._new_conn() as conn:
             token_id = self._active_token(conn)
             card, _ = em.new_blank_token(); card.transmit(em.select())
-            done = pz.personalize(conn, token_id, card, issuer_sign=issuer_sign,
+            done = pz.personalize(conn, token_id, card, issuer_sign=issuer_sign, reading_key=self.reading_key,
                                   issued_at=1_800_000_000)
             fields = cp.decode(done["card_object"])
             self.assertEqual(fields["expires_at"] - fields["issued_at"], 10 * 365 * 24 * 3600)
@@ -24801,20 +24800,20 @@ class CardPersonalizationTests(PolarisTestCase):
                 self.skipTest("the seed holds no non-ACTIVE credential")
             card, _ = em.new_blank_token(); card.transmit(em.select())
             with self.assertRaises(pz.PersonalizationRefused):
-                pz.personalize(conn, row["token_id"], card, issuer_sign=issuer_sign)
+                pz.personalize(conn, row["token_id"], card, issuer_sign=issuer_sign, reading_key=self.reading_key)
 
-    def test_every_card_carries_a_duress_slot_and_the_slots_differ(self):
-        # If a duress slot only existed when one was wanted, its presence in this table would
-        # be a fact about the holder. Because every card has one, it says nothing about anyone.
+    def test_every_card_is_recorded_with_its_reading_key_and_the_two_keys_differ(self):
+        # If a reading key were only recorded when a duress PIN was wanted, its presence in this
+        # table would be a fact about the holder. Every card has one, so it says nothing about anyone.
         em, pz, issuer_sign = self._card_bits()
         with self._new_conn() as conn:
             token_id = self._active_token(conn)
             card, _ = em.new_blank_token(); card.transmit(em.select())
-            result = pz.personalize(conn, token_id, card, issuer_sign=issuer_sign)
-            self.assertTrue(result["duress_public_key"])
+            result = pz.personalize(conn, token_id, card, issuer_sign=issuer_sign, reading_key=self.reading_key)
+            self.assertEqual(result["duress_public_key"], self.reading_key)
             self.assertNotEqual(result["duress_public_key"], result["normal_public_key"])
             self.assertNotIn(result["duress_public_key"], result["card_object"],
-                             "the duress key must not be readable off the card")
+                             "the reading key must not be readable off the card")
             with self.assertRaises(psycopg2.Error):
                 with conn.cursor() as cur:
                     cur.execute(
@@ -24846,7 +24845,7 @@ class CardPersonalizationTests(PolarisTestCase):
                             (token_id,))
                 token_value = cur.fetchone()["token_value"]
             card, _ = em.new_blank_token(); card.transmit(em.select())
-            pz.personalize(conn, token_id, card, issuer_sign=issuer_sign)
+            pz.personalize(conn, token_id, card, issuer_sign=issuer_sign, reading_key=self.reading_key)
             with conn.cursor() as cur:
                 cur.execute("SELECT credential_ref FROM CardPersonalization WHERE token_id = %s",
                             (token_id,))

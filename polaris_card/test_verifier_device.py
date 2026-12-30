@@ -7,16 +7,19 @@ is about the device's own bookkeeping rather than about cryptography: which chal
 remembers, what it refuses to parse, and above all what it says it LEARNED, which is a separate
 question from what it accepted.
 """
+import functools
 import os
 import sys
 import unittest
+from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 try:
-    from polaris_card import card_profile as cp, verifier_device as vd   # type: ignore
+    from polaris_card import card_profile as cp, emulator as em, verifier_device as vd   # type: ignore
 except ImportError:                      # pragma: no cover - the flat layout
     import card_profile as cp            # type: ignore
+    import emulator as em                # type: ignore
     import verifier_device as vd         # type: ignore
 try:
     from cryptography.exceptions import InvalidSignature
@@ -31,10 +34,34 @@ except ImportError:                      # pragma: no cover - a cryptography wit
 YES = {"status": "ACTIVE", "currently_authoritative": True, "decision": "accept"}
 
 
+CARD_SECRET = b"\x11" * 32
+
+
+@functools.lru_cache(maxsize=None)
+def _chip():
+    """One test card's chip, and the public key its card object names."""
+    chip = em.P256Chip()
+    return chip, chip.generate_object_key()
+
+
 def _presentation(device, challenge=None, scope=None, card_object=None):
-    return {"transport": "test", "scope": scope or device.scope,
-            "challenge": challenge if challenge is not None else device.challenge(),
-            "handle": b"\x11" * 32, "signature": b"\x22" * 64, "card_object": card_object}
+    """A card's real answer: in object mode with a card object, in key mode without one. The seal is
+    fixed bytes, because a reader does not read it; the signature covers it."""
+    scope = scope or device.scope
+    challenge = challenge if challenge is not None else device.challenge()
+    mode = cp.MODE_KEY if card_object is None else cp.MODE_OBJECT
+    chip, scalar = _chip()[0], cp.scope_key_scalar(CARD_SECRET, scope)
+    answer = {"handle": cp.pairwise_handle(CARD_SECRET, scope), "seal": b"\x02" * cp.SEAL_LEN,
+              "scope_key": chip.public_of(scalar) if mode == cp.MODE_KEY else b""}
+    body = cp.response_body(mode, challenge, scope, answer["handle"], answer["scope_key"], answer["seal"])
+    return {"transport": "test", "mode": mode, "scope": scope, "challenge": challenge, **answer,
+            "signature": chip.sign_with(scalar, body) if mode == cp.MODE_KEY else chip.sign_object(body),
+            "card_object": card_object}
+
+
+def _unsigned(presented):
+    """The same presentation with a signature the card did not make."""
+    return dict(presented, signature=bytes(64))
 
 
 class ChallengeTests(unittest.TestCase):
@@ -56,23 +83,21 @@ class ChallengeTests(unittest.TestCase):
         # THE thing a signature cannot refuse: the signature over a challenge is perfectly
         # valid the second time, so only the device remembering it can refuse a replay.
         p = _presentation(self.device)
-        first = self.device.decide(p, verify_response=lambda b, s: True,
-                                   online_status=YES)
+        first = self.device.decide(p, online_status=YES)
         self.assertTrue(first["possession_proven"])
-        second = self.device.decide(p, verify_response=lambda b, s: True,
-                                    online_status=YES)
+        second = self.device.decide(p, online_status=YES)
         self.assertFalse(second["possession_proven"])
         self.assertIn("already been answered", second["note"])
 
     def test_a_challenge_this_device_never_issued_is_refused(self):
         p = _presentation(self.device, challenge=b"\x00" * vd.CHALLENGE_BYTES)
-        v = self.device.decide(p, verify_response=lambda b, s: True)
+        v = self.device.decide(p)
         self.assertFalse(v["possession_proven"])
         self.assertIn("did not issue", v["note"])
 
     def test_a_presentation_for_another_scope_is_refused(self):
         p = _presentation(self.device, scope="somebody-else")
-        v = self.device.decide(p, verify_response=lambda b, s: True)
+        v = self.device.decide(p)
         self.assertFalse(v["possession_proven"])
         self.assertIn("relayed", v["note"])
 
@@ -80,37 +105,31 @@ class ChallengeTests(unittest.TestCase):
         # A relayed presentation must not let an attacker consume challenges the holder is
         # about to use, which would be a denial of service against the honest exchange.
         c = self.device.challenge()
-        self.device.decide(_presentation(self.device, challenge=c, scope="elsewhere"),
-                           verify_response=lambda b, s: True)
-        v = self.device.decide(_presentation(self.device, challenge=c),
-                               verify_response=lambda b, s: True,
-                               online_status=YES)
+        self.device.decide(_presentation(self.device, challenge=c, scope="elsewhere"))
+        v = self.device.decide(_presentation(self.device, challenge=c), online_status=YES)
         self.assertTrue(v["possession_proven"])
 
 
 class VerdictShapeTests(unittest.TestCase):
     def setUp(self):
         self.device = vd.VerifierDevice("counter-1")
-        self.ok = lambda b, s: True
 
     def test_possession_alone_is_not_acceptance(self):
         # A card that was revoked this morning still signs.
-        v = self.device.decide(_presentation(self.device), verify_response=self.ok)
+        v = self.device.decide(_presentation(self.device))
         self.assertTrue(v["possession_proven"])
         self.assertFalse(v["accepted"])
         self.assertIn("still stands", v["note"])
 
     def test_the_three_facts_are_reported_separately(self):
-        v = self.device.decide(_presentation(self.device), verify_response=self.ok,
-                               online_status=YES)
+        v = self.device.decide(_presentation(self.device), online_status=YES)
         for field in ("possession_proven", "card_authentic", "authorization_fresh"):
             self.assertIn(field, v)
 
     def test_authorization_without_a_card_object_does_not_accept(self):
         # The device never saw a signed object, so it has not established that this authority
         # issued this card.
-        v = self.device.decide(_presentation(self.device), verify_response=self.ok,
-                               online_status=YES)
+        v = self.device.decide(_presentation(self.device), online_status=YES)
         self.assertFalse(v["accepted"])
         self.assertIsNone(v["card_authentic"])
         self.assertIn("never saw a signed card object", v["note"])
@@ -118,29 +137,52 @@ class VerdictShapeTests(unittest.TestCase):
     def test_a_non_active_status_is_refused(self):
         for status in ("REVOKED", "EXPIRED", "SUSPENDED", None):
             with self.subTest(status=status):
-                v = self.device.decide(_presentation(self.device), verify_response=self.ok,
+                v = self.device.decide(_presentation(self.device),
                                        online_status=dict(YES, status=status))
                 self.assertFalse(v["accepted"])
 
     def test_a_response_that_does_not_verify_stops_there(self):
-        v = self.device.decide(_presentation(self.device), verify_response=lambda b, s: False,
-                               online_status=YES)
+        v = self.device.decide(_unsigned(_presentation(self.device)), online_status=YES)
         self.assertFalse(v["possession_proven"])
         self.assertIsNone(v["status"], "nothing downstream of possession should have run")
 
     def test_no_verifier_supplied_is_a_refusal_not_an_acceptance(self):
-        v = self.device.decide(_presentation(self.device))
+        # The device checks the answer itself. On a computer without P-256 it cannot, and says so.
+        p = _presentation(self.device)
+        with mock.patch.dict(sys.modules, {"cryptography.hazmat.primitives": None}):
+            v = self.device.decide(p, online_status=YES)
         self.assertFalse(v["accepted"])
         self.assertFalse(v["possession_proven"])
+        self.assertIn("no way to check the card's response", v["note"])
 
     def test_an_incomplete_presentation_is_refused(self):
-        for missing in ("challenge", "handle", "signature", "scope"):
+        for missing in ("challenge", "handle", "signature", "scope", "seal", "scope_key"):
             with self.subTest(missing=missing):
                 p = _presentation(self.device)
                 p[missing] = None
-                v = self.device.decide(p, verify_response=self.ok)
+                v = self.device.decide(p)
                 self.assertFalse(v["accepted"])
                 self.assertIn(missing, v["note"])
+
+    def test_a_field_of_another_type_is_refused_not_raised(self):
+        # read_nfc and read_qr return bytes. A program that builds the presentation itself may not.
+        card = cp.build_card(token_value="TOK", issuing_authority=1, activation_sequence=1, issued_at=1,
+                             expires_at=2, card_key_classical=_chip()[1], sign_classical=lambda d: b"\x01" * 71)
+        for card_object, fields in (
+                (None, ("mode", "challenge", "handle", "seal", "signature", "scope", "scope_key")),
+                (card, ("mode", "challenge", "handle", "seal", "signature", "scope", "card_object"))):
+            for field in fields:
+                p = _presentation(self.device, card_object=card_object)
+                text = "x" * len(p[field]) if field != "mode" else "x"
+                for wrong in (text, [1], 7, 1.0, {"a": 1}):
+                    if field == "scope" and wrong is text:
+                        continue                 # text is what a scope is
+                    with self.subTest(field=field, wrong=type(wrong).__name__, mode=p["mode"]):
+                        v = self.device.decide(dict(p, **{field: wrong}))
+                        self.assertFalse(v["possession_proven"])
+                        self.assertFalse(v["accepted"])
+                        self.assertTrue(v["note"])
+                self.assertTrue(self.device.decide(p)["possession_proven"], "control: the challenge still stands")
 
 
 class LinkabilityTests(unittest.TestCase):
@@ -148,14 +190,13 @@ class LinkabilityTests(unittest.TestCase):
 
     def setUp(self):
         self.device = vd.VerifierDevice("counter-1")
-        self.ok = lambda b, s: True
 
     def test_a_handle_only_read_stays_pairwise(self):
-        v = self.device.decide(_presentation(self.device), verify_response=self.ok)
+        v = self.device.decide(_presentation(self.device))
         self.assertEqual(v["linkability"], "pairwise")
 
     def test_an_online_check_that_names_the_credential_is_linkable(self):
-        v = self.device.decide(_presentation(self.device), verify_response=self.ok,
+        v = self.device.decide(_presentation(self.device),
                                online_status=dict(YES, token_value="TOK-1"))
         self.assertEqual(v["linkability"], "credential-linkable")
 
@@ -165,18 +206,21 @@ class LinkabilityTests(unittest.TestCase):
         # verdict that reported linkability only on success would be accounting for what the
         # device accepted rather than for what it learned.
         v = self.device.decide(
-            _presentation(self.device), verify_response=self.ok,
+            _presentation(self.device),
             status_assertion={"token_value": "TOK-1", "status": "ACTIVE"},
             verify_status_assertion=lambda a, **kw: {"status_authentic": False, "note": "nope"})
         self.assertFalse(v["accepted"])
         self.assertEqual(v["linkability"], "credential-linkable")
 
     def test_nothing_established_is_unknown_rather_than_pairwise(self):
-        v = self.device.decide(_presentation(self.device), verify_response=lambda b, s: False)
+        v = self.device.decide(_unsigned(_presentation(self.device)))
         self.assertEqual(v["linkability"], "unknown")
 
 
 class QrTests(unittest.TestCase):
+    ANSWER = {"handle": b"\x11" * 32, "seal": b"\x44" * cp.SEAL_LEN, "signature": b"\x22" * 64,
+              "scope_key": b"\x55" * cp.SCOPE_KEY_LEN}
+
     def setUp(self):
         self.device = vd.VerifierDevice("kiosk-1")
 
@@ -190,8 +234,11 @@ class QrTests(unittest.TestCase):
 
     def test_a_response_round_trips(self):
         _, challenge = self.device.qr_request()
-        text = vd.qr_response(challenge, b"\x11" * 32, b"\x22" * 64, b"\x33" * 40)
+        text = vd.qr_response(challenge, self.ANSWER, b"\x33" * 40)
         parsed = self.device.read_qr(text)
+        self.assertEqual(parsed["mode"], cp.MODE_OBJECT)
+        self.assertEqual(parsed["seal"], b"\x44" * cp.SEAL_LEN)
+        self.assertEqual(parsed["scope_key"], b"", "an object-mode answer hands over no key")
         self.assertEqual(parsed["challenge"], challenge)
         self.assertEqual(parsed["handle"], b"\x11" * 32)
         self.assertEqual(parsed["signature"], b"\x22" * 64)
@@ -200,17 +247,29 @@ class QrTests(unittest.TestCase):
 
     def test_a_response_without_a_card_object_parses(self):
         _, challenge = self.device.qr_request()
-        parsed = self.device.read_qr(vd.qr_response(challenge, b"\x11" * 32, b"\x22" * 64))
+        parsed = self.device.read_qr(vd.qr_response(challenge, self.ANSWER))
         self.assertIsNone(parsed["card_object"])
+        self.assertEqual((parsed["mode"], parsed["scope_key"]), (cp.MODE_KEY, self.ANSWER["scope_key"]))
 
     def test_junk_is_refused_rather_than_parsed(self):
-        for junk in ("", "hello", "PCR1", "PCR1:", "PCR1:a:b", "PCQ1:x:y:z",
-                     "PCR1:!!!:x:y", "PCR1:a:b:c:d:e", "\x00" * 20):
+        for junk in ("", "hello", "PCR2", "PCR2:", "PCR2:k:a:b", "PCQ1:x:y:z", "PCR2:k:!!!:x:y:z:w",
+                     "PCR2:k:a:b:c:d", "PCR2:k:a:b:c:d:e:f", "PCR2:x:YQ:YQ:YQ:YQ:YQ",
+                     "PCR1:YQ:YQ:YQ", "PCR1:YQ:YQ:YQ:YQ", "\x00" * 20):
             with self.subTest(junk=junk[:10]), self.assertRaises(vd.DeviceRefusal):
                 self.device.read_qr(junk)
 
+    def test_a_character_outside_base64url_is_refused_in_every_field(self):
+        # The library's decoder drops what it does not know, so a changed text could read as the same bytes.
+        for card_object in (None, b"\x33" * 40):
+            good = vd.qr_response(b"\x07" * 32, self.ANSWER, card_object).split(":")
+            self.assertEqual(self.device.read_qr(":".join(good))["challenge"], b"\x07" * 32, "control")
+            for i in range(2, len(good)):
+                for foreign in ("!!!!", "\n", " ", "~~", "+", "/", "\u00e9"):
+                    with self.subTest(part=i, foreign=foreign), self.assertRaises(vd.DeviceRefusal):
+                        self.device.read_qr(":".join(good[:i] + [foreign + good[i]] + good[i + 1:]))
+
     def test_a_non_string_payload_is_refused(self):
-        for junk in (None, 42, b"PCR1:a:b:c", ["PCR1"]):
+        for junk in (None, 42, b"PCR2:k:a:b:c:d:e", ["PCR2"]):
             with self.subTest(junk=junk), self.assertRaises(vd.DeviceRefusal):
                 self.device.read_qr(junk)
 
@@ -247,15 +306,43 @@ class ResponseBindingTests(unittest.TestCase):
     def test_the_body_the_device_checks_is_the_profile_body(self):
         # The device must not invent its own idea of what the card signed.
         device = vd.VerifierDevice("counter-1")
-        seen = {}
+        card = cp.build_card(token_value="TOK", issuing_authority=1, activation_sequence=1,
+                             issued_at=1, expires_at=2, card_key_classical=_chip()[1],
+                             sign_classical=lambda d: b"\x01" * 71)
+        for card_object, key in ((None, None), (card, _chip()[1])):
+            with self.subTest("object mode" if card_object else "key mode"):
+                p = _presentation(device, card_object=card_object)
+                with mock.patch.object(vd, "_card_answered", return_value=True) as checked:
+                    device.decide(p, online_status=YES)
+                checked.assert_called_once_with(
+                    key or p["scope_key"],
+                    cp.response_body(p["mode"], p["challenge"], p["scope"], p["handle"],
+                                     p["scope_key"], p["seal"]), p["signature"])
 
-        def capture(body, signature):
-            seen["body"] = body
-            return True
-        p = _presentation(device)
-        device.decide(p, verify_response=capture, online_status=YES)
-        self.assertEqual(seen["body"],
-                         cp.response_body(p["challenge"], p["scope"], p["handle"]))
+    def test_the_reader_checks_the_answer_itself_and_its_caller_has_no_say(self):
+        """The answer counts under the key its own card object names, and under no other. A caller can
+        hand in neither a check nor a key."""
+        device = vd.VerifierDevice("counter-1")
+        other = em.P256Chip()
+        named, stranger = (cp.build_card(
+            token_value="TOK", issuing_authority=1, activation_sequence=1, issued_at=1, expires_at=2,
+            card_key_classical=key, sign_classical=lambda d: b"\x01" * 71)
+            for key in (_chip()[1], other.generate_object_key()))
+        self.assertTrue(device.decide(_presentation(device, card_object=named))["possession_proven"],
+                        "control: the card that holds the named key")
+        for name, presented in (
+                ("the object names another card's key", dict(_presentation(device, card_object=named),
+                                                             card_object=stranger)),
+                ("a signature nobody made", _unsigned(_presentation(device, card_object=named))),
+                ("key mode, under a key the card did not hand over", dict(
+                    _presentation(device), scope_key=_chip()[1]))):
+            with self.subTest(name):
+                v = device.decide(presented)
+                self.assertFalse(v["possession_proven"])
+                self.assertFalse(v["accepted"])
+        for theirs in ({"verify_response": lambda *a: True}, {"card_key": _chip()[1]}):
+            with self.subTest(theirs=list(theirs)), self.assertRaises(TypeError):
+                device.decide(_unsigned(_presentation(device, card_object=named)), **theirs)
 
 
 class TheAcceptingPathTests(unittest.TestCase):
@@ -268,10 +355,13 @@ class TheAcceptingPathTests(unittest.TestCase):
     the positive control, and changes one thing."""
 
     NOW = 1_800_000_000
+    #: A key per algorithm for each of two authorities. The checks below do not read them.
+    CARD_KEYS = {authority: ["%02x" % authority * cp.CLASSICAL_KEY_LEN, "%02x" % authority * cp.PQ_KEY_LEN]
+                 for authority in (1, 2)}
 
     def setUp(self):
-        self.device = vd.VerifierDevice("counter-1", status_keys={1: ["aa"], 2: ["bb"]})
-        self.ok = lambda b, s: True
+        self.device = vd.VerifierDevice("counter-1", status_keys={1: ["aa"], 2: ["bb"]},
+                                        card_keys=self.CARD_KEYS)
         self.card = self._card(1)
 
     @staticmethod
@@ -279,14 +369,13 @@ class TheAcceptingPathTests(unittest.TestCase):
         return cp.build_card(
             token_value="TOK", issuing_authority=authority, activation_sequence=1,
             issued_at=1_757_000_000, expires_at=1_914_766_400,
-            card_key_classical=bytes(cp.CLASSICAL_KEY_LEN),
+            card_key_classical=_chip()[1],
             sign_classical=lambda d: b"\x01" * 71)
 
     def _decide(self, card_signature_ok=True, **kw):
         return self.device.decide(_presentation(self.device, card_object=self.card),
-                                  verify_response=self.ok,
-                                  verify_card_signature=lambda d, s: card_signature_ok,
-                                  verify_card_signature_pq=lambda d, s: card_signature_ok,
+                                  verify_card_signature=lambda k, d, s: card_signature_ok,
+                                  verify_card_signature_pq=lambda k, d, s: card_signature_ok,
                                   now=self.NOW, **kw)
 
     def _assertion(self, authentic=True, fresh=True, status="ACTIVE", key="aa"):
@@ -359,7 +448,8 @@ class TheAcceptingPathTests(unittest.TestCase):
                                 ("no key for this authority", "aa", {2: ["bb"]}),
                                 ("no keys at all", "aa", None)):
             with self.subTest(name):
-                self.device = vd.VerifierDevice("counter-1", status_keys=keys)
+                self.device = vd.VerifierDevice("counter-1", status_keys=keys,
+                                                card_keys=self.CARD_KEYS)
                 v = self._decide(status_assertion={"token_value": "TOK"},
                                  verify_status_assertion=self._assertion(key=key))
                 self.assertFalse(v["accepted"])
@@ -431,6 +521,17 @@ class TheAcceptingPathTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(self._decide(**kw)["accepted"])
 
+    def test_a_card_object_beside_a_key_mode_answer_is_not_a_genuine_card(self):
+        # In key mode the card did not sign with the key an object names, so an object put beside the
+        # answer proves nothing about the card on the reader.
+        v = self.device.decide(dict(_presentation(self.device), card_object=self.card),
+                               verify_card_signature=lambda k, d, s: True, now=self.NOW,
+                               online_status=dict(YES, token_value="TOK"))
+        self.assertFalse(v["accepted"])
+        self.assertIsNone(v["card_authentic"])
+        self.assertIn("beside a key-mode answer", v["note"])
+        self.assertEqual(v["linkability"], "credential-linkable")
+
     def test_an_online_status_may_name_the_card_by_its_reference(self):
         ref = cp.credential_ref("TOK")
         for named in (ref, ref.hex()):
@@ -451,30 +552,34 @@ class EverySignatureOfTheCardTests(unittest.TestCase):
         p256, ml_dsa = ec.generate_private_key(ec.SECP256R1()), mldsa.MLDSA65PrivateKey.generate()
         over_digest = ec.ECDSA(utils.Prehashed(hashes.SHA256()))
 
-        def check(verify, *how):
-            def answer(digest, signature):
+        def check(public_key, *how):
+            def answer(key, digest, signature):
                 try:
-                    verify(signature, digest, *how)
+                    public_key(key).verify(signature, digest, *how)
                 except (InvalidSignature, ValueError):
                     return False
                 return True
             return answer
         cls.p256 = staticmethod(lambda digest: p256.sign(digest, over_digest))
         cls.ml_dsa = staticmethod(ml_dsa.sign)
-        cls.checks = {"verify_card_signature": check(p256.public_key().verify, over_digest),
-                      "verify_card_signature_pq": check(ml_dsa.public_key().verify)}
+        cls.checks = {"verify_card_signature": check(em.P256Chip._point, over_digest),
+                      "verify_card_signature_pq": check(mldsa.MLDSA65PublicKey.from_public_bytes)}
+        cls.keys = [em.P256Chip._bytes(p256.public_key()).hex(), ml_dsa.public_key().public_bytes_raw().hex()]
 
-    def _verdicts(self, p256, ml_dsa, given=("verify_card_signature", "verify_card_signature_pq")):
-        """What a device says about a card with these signatures: without require_pq, then with it."""
+    def _verdicts(self, p256, ml_dsa, given=("verify_card_signature", "verify_card_signature_pq"),
+                  authority=1, card_keys=None):
+        """What a device says about a card with these signatures: without require_pq, then with it.
+        Unless said otherwise it was given both of authority 1's keys, and the card names authority 1."""
         card = cp.build_card(
-            token_value="TOK", issuing_authority=1, activation_sequence=1,
+            token_value="TOK", issuing_authority=authority, activation_sequence=1,
             issued_at=1_757_000_000, expires_at=1_914_766_400,
-            card_key_classical=bytes(cp.CLASSICAL_KEY_LEN), sign_classical=p256, sign_pq=ml_dsa)
+            card_key_classical=_chip()[1], sign_classical=p256, sign_pq=ml_dsa)
         said = []
         for require_pq in (False, True):
-            device = vd.VerifierDevice("counter-1", require_pq=require_pq)
+            device = vd.VerifierDevice("counter-1", require_pq=require_pq,
+                                       card_keys={1: self.keys} if card_keys is None else card_keys)
             said.append(device.decide(
-                _presentation(device, card_object=card), verify_response=lambda b, s: True,
+                _presentation(device, card_object=card),
                 online_status=dict(YES, token_value="TOK"), now=self.NOW,
                 **{name: self.checks[name] for name in given}))
         return said
@@ -514,6 +619,20 @@ class EverySignatureOfTheCardTests(unittest.TestCase):
                                   "%s issuer signature and this reader was given no way to check it"
                                   % unchecked)
 
+    def test_a_card_counts_only_under_the_keys_of_the_authority_it_names(self):
+        """The device is given the authorities' card keys per authority. A good signature by one
+        authority does not make a card that names another one genuine."""
+        both, others = {1: self.keys, 2: self.keys}, ["04" * cp.CLASSICAL_KEY_LEN, "04" * cp.PQ_KEY_LEN]
+        for v in self._verdicts(self.p256, self.ml_dsa, authority=2, card_keys=both):
+            self.assertTrue(v["accepted"], v["note"])
+        for name, card_keys, why in (
+                ("signed by authority 1, names 2, and 2 has keys of its own", {1: self.keys, 2: others},
+                 "did not verify"),
+                ("names 2, and only authority 1's keys were given", {1: self.keys}, "was given no way to check it"),
+                ("no keys at all", {}, "was given no way to check it")):
+            with self.subTest(name):
+                self._refused(self._verdicts(self.p256, self.ml_dsa, authority=2, card_keys=card_keys), why)
+
     def test_a_card_with_only_a_p256_signature_is_accepted_unless_more_is_required(self):
         for given in (("verify_card_signature",), ("verify_card_signature", "verify_card_signature_pq")):
             with self.subTest(given=given):
@@ -533,10 +652,6 @@ class NfcTests(unittest.TestCase):
     object the device learns nothing that identifies the credential) were held by nothing."""
 
     def setUp(self):
-        try:
-            from polaris_card import emulator as em      # type: ignore
-        except ImportError:                              # pragma: no cover - the flat layout
-            import emulator as em                        # type: ignore
         self.em = em
         self.device = vd.VerifierDevice("counter-1")
         try:
@@ -565,11 +680,14 @@ class NfcTests(unittest.TestCase):
         normal = self.device.read_nfc(self.token, "1234")
         duress = self.device.read_nfc(self.token, "9999")
         self.assertEqual(sorted(normal), sorted(duress))
-        self.assertEqual((len(normal["handle"]), len(normal["signature"])),
-                         (len(duress["handle"]), len(duress["signature"])),
+        self.assertEqual([len(normal[f]) for f in ("handle", "scope_key", "seal", "signature")],
+                         [len(duress[f]) for f in ("handle", "scope_key", "seal", "signature")],
                          "a length would tell the device which PIN it was")
         self.assertEqual(normal["card_object"], duress["card_object"])
-        self.assertNotEqual(normal["handle"], duress["handle"], "control: the two slots are different keys")
+        self.assertEqual(normal["handle"], duress["handle"], "one card, one handle at this device")
+        self.assertEqual([cp.open_seal(p, self.detail["reading_key"], self.detail["agree"])
+                          for p in (normal, duress)], ["normal", "duress"],
+                         "control: they are the two PINs, and the authority reads which")
 
     def test_a_wrong_pin_is_reported_by_its_status_word_and_never_interpreted(self):
         with self.assertRaises(vd.DeviceRefusal) as caught:
@@ -593,7 +711,7 @@ class NfcTests(unittest.TestCase):
 
     def test_a_card_that_answers_the_challenge_with_nothing_is_refused(self):
         real = self.token.transmit
-        sign = self.em.sign_challenge("counter-1", b"\x00" * vd.CHALLENGE_BYTES)
+        sign = self.em.sign_challenge("counter-1", b"\x00" * vd.CHALLENGE_BYTES, cp.MODE_OBJECT)
 
         def transmit(apdu):
             if bytes(apdu[:4]) == bytes(sign[:4]):
@@ -603,6 +721,36 @@ class NfcTests(unittest.TestCase):
         with self.assertRaises(vd.DeviceRefusal) as caught:
             self.device.read_nfc(self.token, "1234")
         self.assertIn("did not produce a presentation", str(caught.exception))
+
+    def _changing(self, ins, change):
+        """The same card, with its response to one command changed on the way."""
+        token = self.token
+
+        class Between:
+            def transmit(self, apdu):
+                response = token.transmit(apdu)
+                return change(response) if apdu[1] == ins else response
+        return Between()
+
+    def test_a_response_too_short_for_a_status_word_is_refused(self):
+        for ins in (em.INS_SELECT, em.INS_VERIFY_PIN, em.INS_SIGN_CHALLENGE, em.INS_GET_CARD_OBJECT):
+            for short in (b"", b"\x90"):
+                with self.subTest(ins=hex(ins), short=short), self.assertRaises(vd.DeviceRefusal) as caught:
+                    self.device.read_nfc(self._changing(ins, lambda response: short), "1234")
+                self.assertIn("no status word", str(caught.exception))
+        self.assertTrue(self.device.read_nfc(self._changing(em.INS_SELECT, bytes), "1234"), "control")
+
+    def test_an_object_mode_answer_that_brings_a_scope_key_is_refused(self):
+        # In object mode the card hands over no key: key_len is 00 in polaris_card/vectors/apdu-exchanges.json.
+        at = 1 + cp.HANDLE_LEN
+        junk = bytes([cp.SCOPE_KEY_LEN]) + b"\xaa" * cp.SCOPE_KEY_LEN
+        for name, change, holds in (("the card's own answer", bytes, True),
+                                    ("the same with a key in it", lambda r: r[:at] + junk + r[at + 1:], False)):
+            with self.subTest(name):
+                shown = self.device.read_nfc(self._changing(em.INS_SIGN_CHALLENGE, change), "1234")
+                v = self.device.decide(shown)
+                self.assertIs(v["possession_proven"], holds, v["note"])
+        self.assertIn("object mode none", v["note"])
 
     def test_the_status_verifier_is_the_detached_one_not_a_second(self):
         import importlib.util
@@ -616,7 +764,7 @@ class NfcTests(unittest.TestCase):
 
     def test_no_status_assertion_verifier_is_a_verdict_with_a_note_not_an_acceptance(self):
         p = _presentation(self.device)
-        v = self.device.decide(p, verify_response=lambda b, s: True,
+        v = self.device.decide(p,
                                status_assertion={"token_value": "T", "status": "ACTIVE"})
         self.assertFalse(v["accepted"])
         self.assertEqual(v["note"], "no status-assertion verifier was supplied")

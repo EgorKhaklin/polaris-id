@@ -6,12 +6,14 @@ published test vectors.
 | File | What it is |
 |---|---|
 | [`card_profile.py`](card_profile.py) | The normative encoder, decoder and offline verifier for the card object. Dependency-free: a card profile has to be implementable inside a secure element's toolchain and inside the detached verifier, so nothing here imports a crypto library and signature verification is passed in. |
-| [`emulator.py`](emulator.py) | A software token: ISO 7816-4 APDUs with real status words, two PIN slots, a retry counter and a PUK. Everything downstream develops against this rather than against silicon that does not exist yet, which is why the interface is the one real silicon presents. |
+| [`emulator.py`](emulator.py) | A software token: ISO 7816-4 APDUs with real status words, two PINs, a retry counter and a PUK. Everything downstream develops against this rather than against silicon that does not exist yet, which is why the interface is the one real silicon presents. |
 | [`vectors/`](vectors/) | Published test vectors: `card-objects.json` (the encoding) and `apdu-exchanges.json` (the command bytes and the status-word protocol). An implementation that reproduces these agrees with this one; one that does not, does not. |
 | [`make_vectors.py`](make_vectors.py) | Regenerates both vector files from the code, so they cannot drift from it. |
 | [`test_card_profile.py`](test_card_profile.py) | The profile's own suite (28 tests). |
 | [`test_emulator.py`](test_emulator.py) | The card's behavior (34 tests), including a walk of the published APDU session against a real token. |
-| [`test_personalization.py`](test_personalization.py) | `personalize`, given a check, records a card only when every issuer signature on it was checked and verified. Needs no database. |
+| [`test_card_answer.py`](test_card_answer.py) | The card's answer to a reader (25 tests): the two modes, the key per reader scope, and the seal the authority opens. |
+| [`p256_witness.py`](p256_witness.py) | P-256 from arithmetic alone, a second implementation for `test_card_answer.py`. Test use only. |
+| [`test_personalization.py`](test_personalization.py) | `personalize`, given a check, records a card only when every issuer signature on it was checked and verified, and `slot_for_presentation` reads an answer that lacks a field, or has one of another type, as none of the card's. Needs no database. |
 
 The specification and the reasoning are [docs/design/card-profile.md](../docs/design/card-profile.md).
 
