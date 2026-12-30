@@ -12,7 +12,9 @@ Related: [security controls](docs/operator/SECURITY-CONTROLS.md) · [threat mode
 
 **Do not** open a public issue. Report privately through the repository's **Security** tab
 (**Report a vulnerability**), which opens a private advisory only the maintainer can see, or
-email PolarisID@protonmail.com.
+email PolarisID@protonmail.com. A fault in the software comes here, wherever you found it. A fault of one
+installation, such as its settings, its keys or its host, goes to the authority that runs it: its contact is
+at `/.well-known/security.txt` on its own address.
 
 Include: the component, the version (`/api/health` or `polaris_web/__version__.py`),
 reproduction steps, the impact (which of C1 to C10, if any), a suggested fix if you have one,
@@ -29,7 +31,7 @@ and whether you have published anywhere.
 | Coordinated disclosure | 90 days from the report by default |
 
 **Before you start,** read [docs/REVIEW-PACKET.md](docs/REVIEW-PACKET.md): what each subsystem
-guarantees, what holds it, and the attacks the maintainers most want attempted. Constraints,
+guarantees, what holds it, and the attacks the maintainer most wants attempted. Constraints,
 triggers, procedures, row-level security, the
 checks and the conformance suite are all mutation-tested; the conformance drill lists the 43
 verdict fields the published cases do not constrain.

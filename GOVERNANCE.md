@@ -30,22 +30,17 @@ passes.
 | Contributor | anyone | Proposes changes through issues and pull requests, signed off under the Developer Certificate of Origin |
 | Security reporter | anyone | Reports privately as [SECURITY.md](SECURITY.md) describes; credited unless they ask not to be |
 
-A contributor who sustains substantial, reviewed contributions can be invited to become a second
-maintainer, with the same access and responsibilities.
+Contributors keep their authorship in the history.
 
 ## Access and review
 
-Before anyone is given write access to the repository or ownership of a published package, the
-maintainer reviews their contributions to the project (sustained work that went through review),
-confirms that their account uses two-factor authentication, and grants the least access the role
-needs. Access is removed when the role ends.
+Write access to the repository and ownership of the published packages stay with the maintainer.
 
 Every change reaches `main` through a pull request. Review checks that the change carries a test
 that fails without it, that the gate and the required checks pass, that no constraint in
 [MISSION.md](MISSION.md) is weakened, that every commit is signed off, and that any changelog line is
 short and accurate. Every change passes the required checks before it merges, the maintainer's own
-included. Approval by a person other than the author becomes a rule once there is a second
-maintainer.
+included.
 
 ## Continuity
 

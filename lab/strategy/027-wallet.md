@@ -10,6 +10,7 @@ has run on the emulator only. The falsifier comes first, because everything else
 `direct_post.jwt` profiles admitted, the `dc_api.jwt` profiles pending the owner's decision on a phone app; lab
 only. **Amended again 2026-12-17:** the owner's call admits an Android app for the two `dc_api.jwt` profiles,
 tested on the emulator first and then on a phone, a lab provider and not a consumer wallet, published to no store without a further amendment and the owner's word.
+**Amended 2026-12-30:** what opens the holder's keys, in five rules.
 
 ## The falsifier, first
 
@@ -218,5 +219,33 @@ provider for the certification plans and the lab, not a consumer wallet.
    of every app.
 3. **Exit.** The HAIP wallet plan's two `dc_api.jwt` profiles green locally. Section 1's dates hold: a later
    certification round unless they are green by 2027-02-01, and the combined round does not wait past 2027-03-12.
+
+Falsifiers (a) to (d) are unchanged.
+
+## Amendment, 2026-12-30: what opens the holder's keys
+
+Rules of the lab wallet on a phone, each with the test that holds it, in
+[KeyTest](../wallet/android/src/androidTest/kotlin/KeyTest.kt) and
+[FingerTest](../wallet/android/src/androidTest/kotlin/FingerTest.kt):
+
+1. **A key signs nothing without a check of the person at the phone.** `aKeySignsNothingWithoutAnUnlock`
+2. **One check, one signature.** `anUnlockIsForOneSignature`
+3. **The phone's PIN, pattern or password alone is the default, and it opens every ID.** A finger or a face is the holder's
+   choice, and only the PIN, pattern or password turns that choice on or off. `aNewWalletsKeyOpensToThePinAlone`,
+   `aNewWalletAsksForThePinAlone`, `aFingerDoesNotTurnTheSwitchOn`, `aScreenThatComesBackAsksForNothing`,
+   `turnedOffItEndsForEveryId`, `turnedOnAgainItCountsForNewIdsOnly`, `thePinOpensWhereNoFingerIsEnrolled`,
+   `thePinOpensAfterFiveRefusedFingers`
+4. **No presentation names the method.** `theAnswerDoesNotSayWhatOpenedIt`
+5. **The issuer does not learn the choice.** `whoIssuesAnIdLearnsNothingOfTheChoice`
+
+Falsifiers (a) to (d) are unchanged.
+
+## Amendment, 2026-12-30 (second): what the phone is told
+
+One more rule of the lab wallet on a phone, held by [RegistryTest](../wallet/android/src/androidTest/kotlin/RegistryTest.kt):
+
+6. **The phone's credential service hears of an ID only while the holder allows it.** The default is no. A yes taken back
+   takes every entry back. `theServiceIsToldOnlyWhatThePersonAllows`, `theSwitchIsThePersons`,
+   `turnedOffItEndsEvenIfTheScreenIsGone`
 
 Falsifiers (a) to (d) are unchanged.

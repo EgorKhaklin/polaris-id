@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright 2026 Egor Khaklin and the Polaris contributors
 -- ============================================================================
--- AI-context: read these before editing this file:
+-- Read these before editing this file:
 --     ../lab/strategy/009-atlas-athena-rework.md    <- what the Atlas may and may not show
 --     ../docs/design/atlas-scaling.md               <- how it stays the same cost at any size
 -- ============================================================================

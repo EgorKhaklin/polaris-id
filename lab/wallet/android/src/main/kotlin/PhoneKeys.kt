@@ -36,17 +36,19 @@ import java.security.ProviderException
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Asks the person at the phone to unlock one signature: with a face, a finger or the phone's PIN. It travels with the
- * coroutine that carries out the person's yes, so a key can ask only on the screen that got it.
+ * Asks the person at the phone to unlock one signature: with the phone's PIN, pattern or password, and with a finger or a
+ * face too if that is let in. It travels with the coroutine that carries out the person's yes, so a key can ask only on the
+ * screen that got it.
  */
 abstract class Unlock : AbstractCoroutineContextElement(Unlock) {
-    abstract suspend fun unlock(locked: java.security.Signature): java.security.Signature
+    abstract suspend fun unlock(locked: java.security.Signature, finger: Boolean): java.security.Signature
 
     companion object Key : CoroutineContext.Key<Unlock>
 }
@@ -63,6 +65,18 @@ class PhoneKeys : SecureArea {
         for (alias in store.aliases().toList()) if (alias.startsWith(PREFIX)) store.deleteEntry(alias)
     }
 
+    /**
+     * Whether a finger or a face opens a key too. It is off until the person turns it on, and a key made while it is off never
+     * opens to a finger: the key store holds it to that. A key cannot be changed, so one that was made while it was on is held
+     * back by the prompt once it is off, also after the person turns it on again.
+     */
+    var finger: Boolean
+        get() = opened != null
+        set(on) { opened = if (on) opened ?: ConcurrentHashMap.newKeySet<String>() else null }
+
+    /** The keys made since the person turned it on. There are none while it is off. */
+    @Volatile private var opened: MutableSet<String>? = null
+
     override val identifier = "phone"
     override val displayName = "This phone's key store"
     override val supportedAlgorithms = listOf(Algorithm.ESP256)
@@ -70,11 +84,12 @@ class PhoneKeys : SecureArea {
     override suspend fun createKey(alias: String?, createKeySettings: CreateKeySettings): KeyInfo {
         require(createKeySettings.algorithm == Algorithm.ESP256) { "the phone's keys are P-256" }
         val name = PREFIX + (alias ?: UUID.randomUUID())
+        val since = opened
         val spec = KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
             .setUserAuthenticationRequired(true)
-            .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
+            .setUserAuthenticationParameters(0, KeyProperties.AUTH_DEVICE_CREDENTIAL or if (since != null) KeyProperties.AUTH_BIOMETRIC_STRONG else 0)
             .setUnlockedDeviceRequired(true)
             .build()
         try {
@@ -84,6 +99,7 @@ class PhoneKeys : SecureArea {
         } catch (e: ProviderException) {
             throw noKey(e)
         }
+        since?.add(name)
         return getKeyInfo(name)
     }
 
@@ -93,7 +109,7 @@ class PhoneKeys : SecureArea {
         try {
             val locked = java.security.Signature.getInstance("SHA256withECDSA")
             locked.initSign(key)
-            val signature = person.unlock(locked)
+            val signature = person.unlock(locked, opened?.contains(alias) == true)
             signature.update(dataToSign)
             return EcSignature.fromDerEncoded(EcCurve.P256.bitSize, signature.sign())
         } catch (e: KeyPermanentlyInvalidatedException) {
@@ -133,29 +149,37 @@ class PhoneKeys : SecureArea {
     }
 }
 
-/** The system's own prompt. What it reads of the person stays with the system: the app learns yes or no. */
+/** The system's own prompt. What it reads of the person stays with the system. The app takes the unlocked signature, or a no. */
 class PhonePrompt(private val activity: Activity) : Unlock() {
-    override suspend fun unlock(locked: java.security.Signature): java.security.Signature = withContext(Dispatchers.Main) { ask(locked) }
+    override suspend fun unlock(locked: java.security.Signature, finger: Boolean): java.security.Signature =
+        ask(R.string.unlock_title, R.string.unlock_subtitle, finger, BiometricPrompt.CryptoObject(locked)) ?: throw stopped()
 
-    private suspend fun ask(locked: java.security.Signature): java.security.Signature = suspendCancellableCoroutine { waiting ->
-        val cancel = CancellationSignal()
-        waiting.invokeOnCancellation { cancel.cancel() }
-        val prompt = BiometricPrompt.Builder(activity)
-            .setTitle(activity.getString(R.string.unlock_title))
-            .setSubtitle(activity.getString(R.string.unlock_subtitle))
-            .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
-            .build()
-        prompt.authenticate(BiometricPrompt.CryptoObject(locked), cancel, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                val signature = result.cryptoObject?.signature
-                if (!waiting.isActive) return
-                if (signature == null) waiting.resumeWithException(stopped()) else waiting.resume(signature)
-            }
+    /** Asks for the phone's PIN, pattern or password itself: what lets a finger in is never a finger. */
+    suspend fun pin() {
+        ask(R.string.finger_ask, R.string.finger_ask_note, finger = false, null)
+    }
 
-            override fun onAuthenticationError(code: Int, text: CharSequence?) {
-                if (waiting.isActive) waiting.resumeWithException(stopped())
+    /** The unlocked signature and nothing else: the system's result says how the person unlocked too, and that stays here. */
+    private suspend fun ask(title: Int, note: Int, finger: Boolean, locked: BiometricPrompt.CryptoObject?) = withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine<java.security.Signature?> { waiting ->
+            val cancel = CancellationSignal()
+            waiting.invokeOnCancellation { cancel.cancel() }
+            val prompt = BiometricPrompt.Builder(activity)
+                .setTitle(activity.getString(title))
+                .setSubtitle(activity.getString(note))
+                .setAllowedAuthenticators(Authenticators.DEVICE_CREDENTIAL or if (finger) Authenticators.BIOMETRIC_STRONG else 0)
+                .build()
+            val told = object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (waiting.isActive) waiting.resume(result.cryptoObject?.signature)
+                }
+
+                override fun onAuthenticationError(code: Int, text: CharSequence?) {
+                    if (waiting.isActive) waiting.resumeWithException(stopped())
+                }
             }
-        })
+            if (locked == null) prompt.authenticate(cancel, activity.mainExecutor, told) else prompt.authenticate(locked, cancel, activity.mainExecutor, told)
+        }
     }
 
     private fun stopped() = Refused("unlock_refused", "the person did not unlock the key")

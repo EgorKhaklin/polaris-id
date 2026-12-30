@@ -5,6 +5,14 @@
     <string name="home_title">Your IDs</string>
     <string name="home_empty">This phone holds no ID yet.</string>
     <string name="home_note">Lab build. Test IDs only.</string>
+    <string name="finger">Also unlock with a finger or a face</string>
+    <string name="finger_note">Quicker, but someone who holds your finger to the phone, or the phone to your face, can then answer for you.</string>
+    <string name="finger_counts">Turned on, it counts for the IDs you add from then on. Turned off, it ends for all of them.</string>
+    <string name="finger_ask">Is it you?</string>
+    <string name="finger_ask_note">To change this, your phone wants its PIN, pattern or password. A finger or a face does not count here.</string>
+    <string name="pages">Let your phone list your IDs when a website asks</string>
+    <string name="pages_note">Your phone is then told which kinds of ID you hold and what they could show, but not what is in them.</string>
+    <string name="pages_off">Turned off, your phone is told to forget that. A website can still ask you by a link.</string>
     <string name="working">Checking the request…</string>
     <string name="sharing">Sharing…</string>
 

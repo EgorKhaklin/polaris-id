@@ -81,7 +81,7 @@ pub const PUBLIC_INPUT_COUNT: usize = 12;
 /// 14 (16,384 leaves, covering the schema's 10,000-leaf epoch cap; the
 /// anonymity set is a full epoch, not a 16-leaf demo).
 ///
-/// PROFILES (measured numbers in DEVNOTES/zk-soundness.md):
+/// PROFILES (measured numbers in docs/design/zk-soundness.md):
 ///   demo        depth 10   1,024 leaves      fastest, teaching
 ///   epoch (dflt) depth 14  16,384 leaves     covers one 10k-leaf epoch
 ///   national    depth 24   16.7M leaves      a state-scale anonymity set

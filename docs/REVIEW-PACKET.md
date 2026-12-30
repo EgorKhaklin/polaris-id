@@ -2,7 +2,7 @@
 
 **Reader:** the reviewer, assessor or red teamer who has been handed this repository and has to
 decide where to spend their attention. **Job:** say what each subsystem is supposed to guarantee
-and what holds it, and hand over the specific attacks the maintainers would most like to see
+and what holds it, and hand over the specific attacks the maintainer would most like to see
 attempted.
 
 **Status:** a packet, not a certificate. Every mechanism cited below exists and passes CI today.
@@ -40,7 +40,7 @@ not. The last column is the one worth reading.
 
 ## 2. Guarantee-attack prompts
 
-The attacks the maintainers would most like to see attempted, each naming the guarantee, the
+The attacks the maintainer would most like to see attempted, each naming the guarantee, the
 mechanism that is supposed to hold it, and what a successful attack would look like. A reviewer
 who breaks any of these has found something worth the engagement.
 

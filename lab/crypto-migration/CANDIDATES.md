@@ -56,8 +56,8 @@ at 350 million credentials. For UOV, whose public key is 447 KB, it is 894 KB pe
 **313 TB**. SNOVA reaches 22 TB, CROSS 19 TB and SLH-DSA 10.5 TB. The fix keeps the property and
 drops the copy. The authority key is already recorded once, append-only, in the key register
 (`AuthorityKeyEvent`), so a signature row can name the key it was made with instead of carrying
-it. Verification still needs nothing that can change. That change belongs with record 014
-(Precession), which reworks the signature row anyway.
+it. Verification still needs nothing that can change. That change to the signature
+row is not built.
 
 **2. FN-DSA is the most compact family NIST has selected to standardize.** Of the three families
 NIST has selected, it has the smallest signature (1,277 B); of all seven, it has the smallest
@@ -71,4 +71,4 @@ has to be planned in parallel runners, or with the faster `f` parameter sets, wh
 signature size for signing speed.
 
 **4. Returning is refused.** Moving back to ML-DSA-87 after leaving it fails on
-`one_signature_per_algorithm_per_token`: the reason for record 014.
+`one_signature_per_algorithm_per_token`: a migration moves to an algorithm the credential has not used.

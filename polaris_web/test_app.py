@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 # =============================================================================
-# AI-context: 118 tests across 24+ test classes. setUp() calls
-#   reload_sample_data() which honors POLARIS_DB_NAME (fixed in v6).
+# setUp() calls reload_sample_data(), which honors POLARIS_DB_NAME.
 # Read before editing:
 #     ../DEVNOTES/known-gotchas.md  (admin lockout in tests)
 # ConcurrencyTests use threading; each thread needs its own connection.
@@ -14879,6 +14878,19 @@ class HealthEndpointTests(PolarisTestCase):
             c.get('/api/health')
             self.assertEqual(samples(c), before + 1,
                              'the /api/health database probe must record its round trip')
+
+    def test_the_security_contact_speaks_for_the_authority(self):
+        """security.txt promises nothing in the project's name and says whose contact it gives. A line that is
+        no address does not stand in the Policy field (RFC 9116 section 2.5.7)."""
+        from app import app as polaris_app
+        with polaris_app.test_client() as c:
+            for path in ('/.well-known/security.txt', '/security.txt'):
+                r = c.get(path)
+                self.assertEqual(r.status_code, 200)
+                lines = r.get_data(as_text=True).splitlines()
+                self.assertTrue(any(x.startswith('Contact: ') for x in lines), lines)
+                self.assertIn('# It belongs to the authority that runs this installation, not to the Polaris project.', lines)
+                self.assertEqual([x for x in lines if x.startswith('Policy:') and '://' not in x], [])
 
     def test_liveness_probe_is_cheap_and_alive(self):
         """v9.108: /api/health/live is the liveness probe — it must answer 200

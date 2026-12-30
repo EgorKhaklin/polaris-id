@@ -4,8 +4,8 @@
 as it is. **Job:** say what the console is for, how it is organized and why, what it looks like,
 and which rules every page keeps.
 
-Decided 2026-10-01 at the owner's direction: the console is organized around the system Polaris
-is now, not around the use cases it was built from. Decided 2026-12-24 by the owner: the look is
+Decided 2026-10-01: the console is organized around the system Polaris
+is now, not around the use cases it was built from. Decided 2026-12-24: the look is
 the one named the Night Office, and the logo is the sun. The gold and blue disc is no longer used.
 
 ## Who it serves

@@ -1,10 +1,8 @@
 # ============================================================================
 # Polaris CI — product test suite on every push + PR.
 #
-# v9.55: the cognitive apparatus (swarm/HYDRA/civitas/legions/soldiers/foresight)
-# was removed and replaced by the flat polaris_checks layer. This workflow now
-# tests the real product: the schema, the Flask app, the CLI, the ZK crate +
-# its two-witness, and the C1-C10 invariants via polaris_checks.
+# It tests the schema, the Flask app, the CLI, the ZK crate and its second
+# witness, and the C1-C10 invariants via polaris_checks.
 # ============================================================================
 
 name: Polaris CI

@@ -56,8 +56,9 @@ coordinates the pinned section.
   page offers.
   `og.png` is retained for existing links. The [repository image](../.github/social-preview.jpg)
   is a separate 1280 × 640 composition. `site.webmanifest`, the tab icon and
-  the touch icons use the Polaris star. The console and Helm chart also
-  reference `polaris_logo.webp` and `polaris_logo_clean.png`.
+  the touch icons use the Polaris star. The Helm chart's icon
+  is `icon-512.png`. `polaris_logo.webp` and `polaris_logo_clean.png` are the
+  earlier logo, kept for released links.
 - [tokens.css](tokens.css) shares design tokens with the application.
   [fonts/](fonts/) contains local cuts of Inter, JetBrains Mono and Cinzel
   with their licenses. [vendor/](vendor/) carries Lenis with its MIT license.

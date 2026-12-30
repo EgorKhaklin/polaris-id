@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 # =============================================================================
-# AI-context: auth, rate limit, CSRF, CSP, security headers. The CSP is
-#   'self' — never weaken without naming the threat.
+# Authentication, rate limits, CSRF, the CSP and the other security headers. The CSP's
+#   script-src is 'self': never weaken it without naming the threat.
 # Read before editing:
 #     ../docs/design/concurrency.md  (atomic increment section — TOCTOU history)
 #     ../docs/operator/SECURITY-CONTROLS.md              (full threat model)

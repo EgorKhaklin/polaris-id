@@ -3380,7 +3380,7 @@ def test_claims_manifest_holds_the_certification_sentences_on_the_tree(monkeypat
     page = "site/index.html"
     D, O = '<meta name="description" content="', '<meta property="og:description" content="'
     claim = "polaris-oid4vp 1.0.0rc7 is OpenID Certified to the OpenID4VP 1.0 + HAIP 1.0 Verifier profile for SD-JWT VC. "
-    # The page's description fields say nothing of the certification since 2026-11-25 (owner): the statement stands
+    # The page's description fields say nothing of the certification since 2026-11-25: the statement stands
     # with the mark, and check_public_claims_honest holds a description that says "certified" to the scoped sentence.
     # The meta surface is still read here, on this tree with the sentence put at the head of both fields and its entry
     # put in the manifest: a page that states the sentence there is held to it as before.
@@ -3449,7 +3449,7 @@ def test_claims_manifest_holds_the_certification_sentences_on_the_tree(monkeypat
         "llms.txt: the format is cut"
     assert red("lab/EXTERNAL-NOUNS.md", r" \(Certification Terms 3\(e\)\)", ""), "the scoreboard without the terms' clause"
     # The mark on the site links to the Foundation's listing, and its text alternative is the statement: the certified
-    # package and version, the profile and the credential format (owner, 2026-11-25: the mark stands alone on the page).
+    # package and version, the profile and the credential format (2026-11-25: the mark stands alone on the page).
     # The mark gone, its statement gone or its statement changed turns the check red.
     mark = r'(<img src="openid-certified-mark-on-white\.png" alt="OpenID Certified mark: )'
     assert red(page, r'<img src="openid-certified-mark-on-white\.png"[^>]*>', ""), "the mark and its statement gone"
@@ -3458,7 +3458,7 @@ def test_claims_manifest_holds_the_certification_sentences_on_the_tree(monkeypat
     assert red(page, mark + r'([^"]*) Verifier profile', r"\1\2 profile"), "the statement's profile is cut"
     assert red(page, mark + r'([^"]*) for SD-JWT VC"', r'\1\2"'), "the statement's credential format is cut"
     tail = r"not\s+an\s+endorsement\s+(?:or\s+an|and\s+not\s+an)\s+independent\s+verification"
-    # The README states the scope and leaves the 3(e) sentence to the other pages (owner, 2026-12-23): each part of its
+    # The README states the scope and leaves the 3(e) sentence to the other pages (2026-12-23): each part of its
     # sentence is held, and so is SPEC-COMPLIANCE.md's, and the mark is never on the page without it.
     for path, by, profile, q in (("README.md", " by Egor Khaklin", " Verifier profile", ""),
                               ("docs/reference/SPEC-COMPLIANCE.md", " by Egor Khaklin", r"\*\*Verifier\*\* profile", "`")):
@@ -12396,7 +12396,7 @@ def test_public_claims_honest_check_discriminates(tmp_path):
         (tmp_path / "site" / "index.html").write_text(site)
     write()
     assert checks.check_public_claims_honest(tmp_path)[0].level == "OK", "must PASS the honest surfaces"
-    # the bare name is a title that claims nothing (owner, 2026-10-23); an empty one is not a title
+    # the bare name is a title that claims nothing (2026-10-23); an empty one is not a title
     write(site='<title>Polaris ID</title>\n<meta property="og:title" content="Polaris ID">\n')
     assert checks.check_public_claims_honest(tmp_path)[0].level == "OK", "must PASS the bare name"
     write(site='<title> </title>\n<meta property="og:title" content="Polaris ID">\n')
@@ -15910,8 +15910,8 @@ def test_broker_policy_bound_check_discriminates(tmp_path):
 
 
 def test_roadmap_consistent_check_discriminates(tmp_path):
-    # v9.337: the roadmap cannot contradict itself. 2026-10-28: it lists no absences (owner's
-    # direction), so a "Do not have" list that comes back fails, and the "Have" list names the
+    # v9.337: the roadmap cannot contradict itself. 2026-10-28: it lists what is built and where
+    # each phase stands, so a "Do not have" list fails, and the "Have" list names the
     # protocol layer. The done-row guards went with the list: they read "| [x]" rows the roadmap
     # has not carried since it was made concise, so they measured nothing.
     n = len(checks.CHECKS)
@@ -15945,7 +15945,7 @@ def test_roadmap_consistent_check_discriminates(tmp_path):
     assert checks.check_roadmap_consistent(tmp_path)[0].level == "FAIL", "with no '## Phases' heading there is no Have list to read"
     write({'ROADMAP.md': ROADMAP.replace("**Have, working, CI-proven:**", "**Built:**")})
     assert checks.check_roadmap_consistent(tmp_path)[0].level == "FAIL", "with no 'Have' list there is nothing to read"
-    # 2026-10-24 (owner): the roadmap claims nothing no check here backs
+    # 2026-10-24: the roadmap claims nothing no check here backs
     for claim, why in (("The sample has been independently audited.\n", "an outside audit in a sentence"),
                        ("| P6 | Security | Penetration tested |\n", "a penetration test in a table row"),
                        ("The signer uses FIPS 140-3 validated modules.\n", "validated cryptography"),

@@ -15,6 +15,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -26,6 +27,12 @@ class Screens(private val activity: Activity) {
         fun decline()
         fun close()
         fun goOn(address: String)
+
+        /** The person wants a finger or a face to open the IDs too, or no longer. */
+        fun finger(on: Boolean)
+
+        /** The person lets web pages ask for the IDs through the phone, or no longer. */
+        fun pages(on: Boolean)
     }
 
     private lateinit var body: LinearLayout
@@ -35,7 +42,7 @@ class Screens(private val activity: Activity) {
         body = column()
         foot = column()
         when (screen) {
-            is Screen.Home -> home(screen)
+            is Screen.Home -> home(screen, actions)
             is Screen.Working -> working(R.string.working)
             is Screen.Ask -> ask(screen, actions)
             is Screen.Refusal -> refusal(screen, actions)
@@ -72,10 +79,20 @@ class Screens(private val activity: Activity) {
         scroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> look() }
     }
 
-    private fun home(screen: Screen.Home) {
+    private fun home(screen: Screen.Home, actions: Actions) {
         title(text(R.string.home_title))
         if (screen.types.isEmpty()) line(text(R.string.home_empty))
         for (type in screen.types) card { line(Words.type(type), size = 18f, bold = true) }
+        card {
+            switch(R.id.finger, text(R.string.finger), screen.finger, actions::finger)
+            small(text(R.string.finger_note))
+            small(text(R.string.finger_counts))
+        }
+        card {
+            switch(R.id.pages, text(R.string.pages), screen.pages, actions::pages)
+            small(text(R.string.pages_note))
+            small(text(R.string.pages_off))
+        }
         small(text(R.string.home_note))
     }
 
@@ -210,6 +227,23 @@ class Screens(private val activity: Activity) {
         put(view, top)
         return view
     }
+
+    /** A press only asks. The switch shows what holds, so it moves when the screen is drawn anew. */
+    private fun switch(name: Int, words: String, on: Boolean, press: (Boolean) -> Unit) = put(Switch(activity).apply {
+        id = name
+        text = words
+        textSize = 18f
+        minHeight = dp(54)
+        filterTouchesWhenObscured = true
+        // Android would put an old position back by itself, and that counts as a press.
+        isSaveEnabled = false
+        setTextColor(activity.getColor(R.color.ink))
+        isChecked = on
+        setOnCheckedChangeListener { _, wanted ->
+            isChecked = on
+            press(wanted)
+        }
+    })
 
     private fun button(name: Int, words: String, strong: Boolean = false, press: () -> Unit) {
         foot.addView(Button(activity).apply {
