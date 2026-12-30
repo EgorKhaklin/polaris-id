@@ -67,6 +67,13 @@ abstract class RequestActivity : Activity() {
                 if (current == null) leave()
             }
         }
+
+        override fun pages(on: Boolean) {
+            scope.launch {
+                wallet.pages(on)
+                if (current == null) leave()
+            }
+        }
     })
 
     private fun over(next: String?) {

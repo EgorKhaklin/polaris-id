@@ -19,8 +19,10 @@ import androidx.credentials.registry.provider.digitalcredentials.VerificationEnt
 import androidx.credentials.registry.provider.digitalcredentials.VerificationFieldDisplayProperties
 import engine.vp.Dcql
 import engine.vp.Held
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /** The phone's credential service, as far as this wallet speaks to it. Each says whether the service did it. */
@@ -51,12 +53,21 @@ class PhoneService(context: Context) : Service {
 
 /**
  * What the phone's credential service is told, so that it can offer this wallet to a page: for each ID its type, the names of
- * its claims and a random number. It is told no value. If the phone ends the app, the service keeps its entries until the
- * next start takes them back, and a request in between is refused.
+ * its claims and a random number. It is told no value, and nothing at all until the person allows it. If the phone ends the
+ * app, the service still has its entries. The next start tells it to forget them, and none of their numbers counts any longer.
  */
 class Registry(private val context: Context, private val service: Service = PhoneService(context)) {
     private val kept = context.getSharedPreferences("registry", Context.MODE_PRIVATE)
     private val turn = Mutex()
+
+    /** The person's word that the service may know the IDs. It is held in memory, like the IDs, and is no until they say yes. */
+    @Volatile private var allowed = false
+
+    /** Whether the service holds entries of this wallet. */
+    @Volatile private var told = false
+
+    /** What the switch shows: on as long as the service knows of an ID, even if the person's word is no by then. */
+    val open get() = allowed || told
 
     /**
      * The ID each entry of the service stands for, by the entry's number. They are kept in this app's own files, because the
@@ -68,19 +79,36 @@ class Registry(private val context: Context, private val service: Service = Phon
             kept.edit().clear().apply { ids.forEach(::putString) }.commit()
         }
 
-    /** Tells the service about [held], in place of all it was told before. False if it did not take it. */
-    suspend fun offer(held: List<Held>): Boolean {
-        if (held.isEmpty()) return clear()
-        return turn.withLock {
-            val entries = held.map(::entry)
-            service.register(entries).also { if (it) ids = entries.map(DigitalCredentialEntry::id).zip(held.map(Held::ref)).toMap() }
-        }
+    /** The person allows it: the service is told about [held], and of every change from then on. */
+    suspend fun allow(held: List<Held>): Boolean = inTurn {
+        allowed = true
+        tell(held)
     }
 
-    /** Takes back all it was told. The numbers count no longer, whatever the service does. */
-    suspend fun clear(): Boolean = turn.withLock {
+    /** Tells the service about [held], in place of all it was told before, if the person allows it. False if it did not take it. */
+    suspend fun offer(held: List<Held>): Boolean = inTurn { allowed && tell(held) }
+
+    /** The person's word is no again, and the service is to forget all it was told. The numbers count no longer, whatever it does. */
+    suspend fun clear(): Boolean = inTurn {
+        allowed = false
+        forget()
+    }
+
+    /** One after the other, and each to its end, even if the screen that asked for it is gone meanwhile. */
+    private suspend fun inTurn(step: suspend () -> Boolean) = withContext(NonCancellable) { turn.withLock { step() } }
+
+    private suspend fun tell(held: List<Held>): Boolean {
+        if (held.isEmpty()) return forget()
+        val entries = held.map(::entry)
+        if (!service.register(entries)) return false
+        told = true
+        ids = entries.map(DigitalCredentialEntry::id).zip(held.map(Held::ref)).toMap()
+        return true
+    }
+
+    private suspend fun forget(): Boolean {
         ids = emptyMap()
-        service.clear()
+        return service.clear().also { if (it) told = false }
     }
 
     private fun entry(held: Held): DigitalCredentialEntry = UUID.randomUUID().toString().let { id ->

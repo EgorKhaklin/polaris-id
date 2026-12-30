@@ -30,6 +30,9 @@ class Screens(private val activity: Activity) {
 
         /** The person wants a finger or a face to open the IDs too, or no longer. */
         fun finger(on: Boolean)
+
+        /** The person lets web pages ask for the IDs through the phone, or no longer. */
+        fun pages(on: Boolean)
     }
 
     private lateinit var body: LinearLayout
@@ -84,6 +87,11 @@ class Screens(private val activity: Activity) {
             switch(R.id.finger, text(R.string.finger), screen.finger, actions::finger)
             small(text(R.string.finger_note))
             small(text(R.string.finger_counts))
+        }
+        card {
+            switch(R.id.pages, text(R.string.pages), screen.pages, actions::pages)
+            small(text(R.string.pages_note))
+            small(text(R.string.pages_off))
         }
         small(text(R.string.home_note))
     }

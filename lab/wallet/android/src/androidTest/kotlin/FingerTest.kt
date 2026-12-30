@@ -197,14 +197,6 @@ class FingerTest : Walk() {
         home()
     }
 
-    /** The list of IDs as it is now. The one that was on the screen before is gone first, or the test would read that. */
-    private fun home() {
-        device.pressHome()
-        assertTrue(device.wait(Until.gone(own("title")), WAIT), "the app is out of sight")
-        run.targetContext.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-        started()
-    }
-
     /** Turns the switch, which asks for the PIN. */
     private fun turn(on: Boolean) {
         home()
@@ -214,7 +206,7 @@ class FingerTest : Walk() {
         switched(on)
     }
 
-    private fun switched(on: Boolean) = assertNotNull(device.wait(Until.findObject(own("finger").checked(on)), WAIT), "the switch is ${if (on) "on" else "off"}")
+    private fun switched(on: Boolean) = switched("finger", on)
 
     private fun ask(exchange: Exchange = this.exchange) {
         run.targetContext.startActivity(link(exchange.launchUrl()))
