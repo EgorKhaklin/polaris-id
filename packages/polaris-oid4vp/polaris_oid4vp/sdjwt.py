@@ -148,6 +148,17 @@ if _HAVE_CRYPTO:
 else:  # pragma: no cover
     _ISSUER_EKUS = frozenset()
 
+#: Extended key usages the signer of a status list may carry (status.py's `_status_signer`): an
+#: issuer's, and 1.3.6.1.5.5.7.3.45, id-kp-oauthStatusSigning, which IANA's SMI Security for PKIX
+#: Extended Key Purpose registry lists for it (reference RFC-ietf-oauth-status-list-21). That one
+#: is not in `_ISSUER_EKUS`: a certificate that states it alone signs status lists and no
+#: credential, and a CA certificate that states it alone certifies neither signer here. Until
+#: 2026-12-29 a list signer that stated its own purpose alone was refused for it.
+if _HAVE_CRYPTO:
+    _STATUS_SIGNER_EKUS = _ISSUER_EKUS | {x509.ObjectIdentifier("1.3.6.1.5.5.7.3.45")}
+else:  # pragma: no cover
+    _STATUS_SIGNER_EKUS = frozenset()
+
 #: How many certificates an issuer's `x5c` may carry: the signing certificate and up to three CA
 #: certificates between it and a configured trust anchor. RFC 7515 4.1.6 orders the array, each
 #: certificate certifying the one before it, so the chain is checked as sent, link by link, and
@@ -329,7 +340,7 @@ NOT_EVALUATED = "not_evaluated"            # it points at one and nobody was ask
 UNSUPPORTED_STATUS = "unsupported_status"  # it points at one in a form this code cannot read
 CHECKED = "checked"                        # a resolver answered; `status` carries what it said
 UNREACHABLE = "unreachable"                # a resolver was asked and could not answer
-NO_AUTHORITY = "no_authority"              # no key is stated as entitled to publish it; nothing was fetched
+NO_AUTHORITY = "no_authority"              # nobody stated as entitled to publish it, or a list's certificate refused
 LIST_REFUSED = "list_refused"              # a list was obtained and is not usable as evidence; `code` says why
 
 #: NOT_EVALUATED and UNREACHABLE are the pair most worth keeping apart, and the easiest to
@@ -646,7 +657,7 @@ def _not_an_es256_verification_key(jwk):
     return "alg" in jwk and jwk["alg"] != "ES256"
 
 
-def _issuer_public_keys(header, issuer_jwks, trust_anchors, now=None):
+def _issuer_public_keys(header, issuer_jwks, trust_anchors, now=None, *, status_list=False):
     """(keys, reason, certified): the keys the issuer JWS may be checked under, or why there
     are none, and for an x5c key the pair (leaf, anchor) it came from, the anchor being the
     configured one its chain ended at (None for configured JWKs).
@@ -658,6 +669,10 @@ def _issuer_public_keys(header, issuer_jwks, trust_anchors, now=None):
     refused. Every configured JWK that could be the signer is a candidate, because
     `--issuer-jwks` trusts every key it lists; a `kid` that the header and a key both carry,
     and that differs, rules that key out.
+
+    `status_list` is True for the header of a status list token: its x5c leaf is then held to a
+    status list signer's extended key usages (`_leaf_eku_refusal`), and to every other rule here
+    as an issuer's is.
     """
     if "x5c" in header:
         chain = header["x5c"]
@@ -700,7 +715,7 @@ def _issuer_public_keys(header, issuer_jwks, trust_anchors, now=None):
             # After the chain, so that this refusal names the extended key usage. Inside
             # `_chains_to` it read "does not chain to any configured trust anchor" for a
             # leaf the anchor had certified (the EU reference PID issuer's, until 2026-10-10).
-            why = why or _leaf_eku_refusal(leaf)
+            why = why or _leaf_eku_refusal(leaf, status_list)
             if why:
                 return [], why, None
             return [leaf.public_key()], "", (leaf, anchor)
@@ -1115,25 +1130,27 @@ def _name_constraints_refusal(leaf, intermediates, anchor):
     return ""
 
 
-def _leaf_eku_refusal(leaf):
-    """"" when the x5c leaf's extended key usage admits an issuer's signature, else why not.
+def _leaf_eku_refusal(leaf, status_list=False):
+    """"" when the x5c leaf's extended key usage admits an issuer's signature, or a status list
+    signer's when `status_list` is True, else why not.
 
     An extended key usage that names purposes without naming this one is a certificate for
     something else; serverAuth alone is the TLS certificate case in `_chains_to`. A leaf that
     states none is not restricted by one. Until 2026-10-10 this was the last step of `_chains_to`,
     and its refusal read "does not chain to any configured trust anchor".
     """
+    admitted, act = ((_STATUS_SIGNER_EKUS, "status list signing") if status_list
+                     else (_ISSUER_EKUS, "credential signing"))
     try:
         oids = list(leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value)
     except x509.ExtensionNotFound:
         return ""
     except Exception:  # noqa: BLE001  a malformed extension is not a usable permission
-        return ("the x5c leaf's extended key usage does not parse, so it permits no credential "
-                "signing")
-    if x509.oid.ExtendedKeyUsageOID.ANY_EXTENDED_KEY_USAGE in oids or set(oids) & _ISSUER_EKUS:
+        return "the x5c leaf's extended key usage does not parse, so it permits no %s" % act
+    if x509.oid.ExtendedKeyUsageOID.ANY_EXTENDED_KEY_USAGE in oids or set(oids) & admitted:
         return ""
-    return ("the x5c leaf's extended key usage permits no credential signing: %s"
-            % (", ".join(oid.dotted_string for oid in oids) or "it names no purpose"))
+    return ("the x5c leaf's extended key usage permits no %s: %s"
+            % (act, ", ".join(oid.dotted_string for oid in oids) or "it names no purpose"))
 
 
 def _leaf_names(leaf, iss):

@@ -20,7 +20,9 @@ which of these happened and let them decide:
 
     checked, VALID / INVALID / SUSPENDED   the issuer published a status and it says so
     no_authority                           nobody is stated as entitled to say, so nothing
-                                           was asked and nothing was fetched
+                                           was fetched; or an authority that judges the
+                                           certificate sent with a list refused it, and then
+                                           `signer_refused` is there and says why
     unreachable                            somebody is entitled, and we could not get it
     a refusal code                         a list was obtained and is not usable as evidence
 
@@ -170,9 +172,9 @@ class Verdict(dict):
         return self["checked"]
 
 
-def _refuse(code, reason):
+def _refuse(code, reason, **members):
     return Verdict(checked=False, status=None, meaning=None, fresh=None, age_seconds=None,
-                   stale=None, authority=None, code=code, reason=reason)
+                   stale=None, authority=None, code=code, reason=reason, **members)
 
 
 # --------------------------------------------------------------------------- authority
@@ -215,16 +217,44 @@ SAME_KEY = "same_key"
 STATED = "stated"
 ANCHORED = "anchored"
 
+#: The values of `signer_refused`, a member a `no_authority` verdict carries only when a list was
+#: in hand. SIGNER_ORGANIZATION: the certificate sent with the list meets every other rule, and its
+#: organizationName values are not the credential signer's. SIGNER_NOT_ENTITLED: any other reason.
+SIGNER_ORGANIZATION = "organization"
+SIGNER_NOT_ENTITLED = "not_entitled"
+
+#: What each means, in words that quote nothing from the list or the credential. Who may sign is
+#: asked before the list's signature is checked, so they speak of the certificate sent with the
+#: list: anybody can send a certificate, and nobody is said to have signed.
+_SIGNER_REFUSED_SAID = {
+    SIGNER_ORGANIZATION: "a status list was obtained and refused: the certificate sent with it does "
+                         "not state the same organizationName as the credential signer's",
+    SIGNER_NOT_ENTITLED: "a status list was obtained and refused: nothing sent with it shows a "
+                         "signer entitled to publish this issuer's status",
+}
+
+
+def signer_refused_said(revocation):
+    """The fixed sentence for a `no_authority` revocation state about a list that was obtained, or ""
+    for any other state. A `signer_refused` that is not a value of this module's (a relying party's
+    own resolver may put any there) reads as SIGNER_NOT_ENTITLED, and None as no list."""
+    refused = revocation.get("signer_refused")
+    if revocation.get("state") != sdjwt.NO_AUTHORITY or refused is None:
+        return ""
+    return _SIGNER_REFUSED_SAID[SIGNER_ORGANIZATION if refused == SIGNER_ORGANIZATION
+                                else SIGNER_NOT_ENTITLED]
+
 
 class Unauthorized:
     """What an authority returns to refuse a grant and say why: false, as None is, so a caller
     that reads any false answer as no authority still does, and `decide` gives this reason in
-    its `no_authority` refusal instead of the general one."""
+    its `no_authority` refusal instead of the general one, and `signer_refused` with it."""
 
-    __slots__ = ("reason",)
+    __slots__ = ("reason", "signer_refused")
 
-    def __init__(self, reason):
+    def __init__(self, reason, signer_refused=SIGNER_NOT_ENTITLED):
         self.reason = reason
+        self.signer_refused = signer_refused
 
     def __bool__(self):
         return False
@@ -476,7 +506,8 @@ class AnchoredAuthority:
     `decide` asks it twice. Before the fetch (`header` None) it answers only whether this URI may
     be fetched for this credential anchor, with a grant under which no signature verifies. With
     the token's header it requires an x5c whose leaf chains to the status anchor under the same
-    chain rules an issuer's x5c is held to, a key usage on that leaf that states
+    chain rules an issuer's x5c is held to, an extended key usage on that leaf, when it states
+    one, that names id-kp-oauthStatusSigning or a purpose an issuer's may, a key usage that states
     digitalSignature, a leaf that does not also chain to the credential anchor, and an
     organizationName on that leaf equal to the credential signer's; it then grants the leaf's key
     for ES256. There is no same-key branch.
@@ -534,28 +565,31 @@ class AnchoredAuthority:
                                 "anchor" % status_uri)
         if header is None:
             return (_refuses_every_signature, ANCHORED, entries[0][4])
-        refusals = []
+        refusals, rules = [], []
         for _, _, issuance_anchor, status_anchor, why in entries:
-            verify, refusal = _status_signer(header, status_anchor, issuance_anchor,
-                                             credential_leaf, now)
+            verify, refusal, *rule = _status_signer(header, status_anchor, issuance_anchor,
+                                                    credential_leaf, now)
             if verify is not None:
                 return (verify, ANCHORED, why)
             refusals.append(refusal)
-        return Unauthorized("the status list token's signer is not one the stated status anchor "
-                            "certifies: %s" % "; ".join(refusals))
+            rules.extend(rule)
+        return Unauthorized("a status list was obtained and no certificate sent with it may sign it: %s"
+                            % "; ".join(refusals), *rules[:1])
 
 
 def _status_signer(header, status_anchor, issuance_anchor, credential_leaf, now):
-    """(verify, "") granting the status list token's x5c leaf for ES256, or (None, why not)."""
+    """(verify, "") granting the status list token's x5c leaf for ES256, or (None, why not), with
+    SIGNER_ORGANIZATION after it when the organization, the last rule asked, is why."""
     if "x5c" not in header:
         return None, "the token carries no x5c, so no certificate names its signer"
-    keys, why, certified = sdjwt._issuer_public_keys(header, None, [status_anchor], now)
+    keys, why, certified = sdjwt._issuer_public_keys(header, None, [status_anchor], now,
+                                                     status_list=True)
     if not keys:
         return None, why
     leaf = certified[0]
-    # The one rule a status signer is held to beyond an issuer's: a key usage, and one that
-    # states digitalSignature. `_chains_to` refuses a key usage without it; a leaf that states
-    # none is not restricted there, and here it is not a status signer.
+    # A rule a status signer is held to and an issuer is not: a key usage, and one that states
+    # digitalSignature. `_chains_to` refuses a key usage without it; a leaf that states none is
+    # not restricted there, and here it is not a status signer.
     try:
         leaf.extensions.get_extension_for_class(sdjwt.x509.KeyUsage)
     except sdjwt.x509.ExtensionNotFound:
@@ -567,8 +601,9 @@ def _status_signer(header, status_anchor, issuance_anchor, credential_leaf, now)
         return None, "no credential signer's certificate reached this authority to match"
     signer_organizations = _organizations(leaf)
     if not signer_organizations or signer_organizations != _organizations(credential_leaf):
-        return None, ("the signer's organizationName %s is not the credential signer's %s"
-                      % (signer_organizations, _organizations(credential_leaf)))
+        why = ("the x5c leaf's organizationName %s is not the credential signer's %s"
+               % (signer_organizations, _organizations(credential_leaf)))
+        return None, why, SIGNER_ORGANIZATION
     key = keys[0]
 
     def verify(signing_input, signature, token_header):
@@ -674,10 +709,10 @@ def status_at(array, index, bits):
     return (array[byte_index] >> offset) & ((1 << bits) - 1)
 
 
-def _no_anchor_reached():
+def _no_anchor_reached(outcome, **members):
     return _refuse("no_authority", "no credential anchor reached this authority: it grants only "
                                    "for a credential whose issuer x5c chain ended at a configured "
-                                   "trust anchor, so nothing was fetched or believed")
+                                   "trust anchor, so %s" % outcome, **members)
 
 
 def _ask(authority, *, credential_issuer, status_uri, header, issuer_key_verify,
@@ -731,7 +766,8 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
 
     The verdict always carries `checked`. Everything else is meaningful only when it is True,
     and `authority` says on what basis, because "revoked" from a key nobody vetted is not a
-    fact about the credential.
+    fact about the credential. A `no_authority` verdict from here is about a token in hand, so it
+    carries `signer_refused`, SIGNER_ORGANIZATION or SIGNER_NOT_ENTITLED.
     """
     if isinstance(token, str):
         token = token.encode("ascii", "replace")
@@ -798,7 +834,8 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
     # to publish status for this credential's issuer BEFORE checking whether they signed it:
     # a valid signature by an unauthorized key is the attack, not the answer.
     if _takes_credential_anchor(authority) and credential_anchor is None:
-        return _no_anchor_reached()
+        return _no_anchor_reached("the list in hand is not believed",
+                                  signer_refused=SIGNER_NOT_ENTITLED)
     try:
         granted = _ask(authority, credential_issuer=credential_issuer, status_uri=subject,
                        header=header, issuer_key_verify=issuer_key_verify,
@@ -813,7 +850,8 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
                        "no key is stated as entitled to publish status for issuer %r at %r, "
                        "and the draft's own section 11.3 does not settle it; an unvetted "
                        "signature is not an answer about this credential"
-                       % (credential_issuer, subject)))
+                       % (credential_issuer, subject)),
+                       signer_refused=getattr(granted, "signer_refused", SIGNER_NOT_ENTITLED))
     verify_signature, basis, why = granted
 
     try:
@@ -909,7 +947,8 @@ def decide(token, *, index, expected_uri, authority, now, credential_issuer=None
 #
 #   checked, status VALID       the issuer published a status and it says valid
 #   checked, status INVALID     the issuer published a status and it says revoked
-#   no_authority                nobody is stated as entitled to say, so nothing was asked
+#   no_authority                nobody is stated as entitled to say, so nothing was asked; or
+#                               the certificate sent with the list that came was refused
 #   unreachable                 somebody is entitled, and we could not get the answer
 #   the refusals above          a token was obtained and is not usable as evidence
 #
@@ -939,12 +978,13 @@ def decide_by_fetching(*, index, expected_uri, authority, fetch, now=None,
     Authority is established BEFORE the fetch, deliberately. If nobody is entitled to publish
     status for this issuer, the answer is `no_authority` and no request is made: asking a URI
     named inside an untrusted credential is how a verifier becomes a scanner pointed at
-    whatever an attacker writes into a `uri` field.
+    whatever an attacker writes into a `uri` field. `decide` asks it again about the token that
+    came, and a signer refused then is `no_authority` with `signer_refused`: a list was fetched.
     """
     if not isinstance(expected_uri, str) or not expected_uri:
         return _refuse("uri", "the credential names no status list uri to fetch")
     if _takes_credential_anchor(authority) and credential_anchor is None:
-        return _no_anchor_reached()
+        return _no_anchor_reached("nothing was fetched")
     try:
         granted = _ask(authority, credential_issuer=credential_issuer, status_uri=expected_uri,
                        header=None, issuer_key_verify=issuer_key_verify,

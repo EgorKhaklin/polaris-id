@@ -23,7 +23,7 @@ Verifier profile**: it passed all eleven modules of the Foundation's hosted HAIP
 independent verification. OpenID® and OpenID® Certified™
 are trademarks of the OpenID Foundation, used under its [certification terms](https://openid.net/certification/mark/).
 
-**Status:** This release, 1.5.1, builds on 1.0.0rc7, the certified version, with the fixes and additions made since.
+**Status:** This release, 1.5.2, builds on 1.0.0rc7, the certified version, with the fixes and additions made since.
 It adds mdoc (ISO/IEC 18013-5) verification, experimental and off by default (`--experimental --format mso_mdoc`).
 The newest release runs against the OpenID Foundation's conformance suite every week in CI. It is re-run weekly against the outside implementations in the table
 below. One outside project, IDFoundry/OID4VCgo, has run it in its CI since 2026-10-11, now every day.
@@ -520,7 +520,7 @@ The approach follows EUDIPLO's `registration_cert` configuration and ERICA's req
 | `malformed_status` | an mdoc's MSO names a status list or an identifier list in a shape ISO/IEC 18013-5 12.3.6.2 does not give it, or names both |
 | `checked` | a resolver answered; `status` carries the issuer's value |
 | `unreachable` | a resolver was asked and got no answer |
-| `no_authority` | no key is stated as entitled to publish this issuer's status at that URI, so no list can count as evidence |
+| `no_authority` | no key is stated as entitled to publish this issuer's status at that URI, or a status anchor is stated for it and no certificate sent with the list fetched there may sign it, so no list can count as evidence; `reason` says which |
 | `list_refused` | the status reference, the list or its signature failed a check, so nothing is usable as evidence; `code` says which |
 
 - **A checked status that is not VALID is refused:** with a resolver, `Verifier` answers a
@@ -566,10 +566,16 @@ The approach follows EUDIPLO's `registration_cert` configuration and ERICA's req
   certifies the other. The signer's chain is held to the rules an issuer's is, its certificate
   states the digitalSignature key usage, names the credential signer's organization, and neither
   it nor any certificate sent with it carries the credential anchor's key or a signature made
-  with it. The status URI is https, on the prefix's host and port as written, under its path,
-  and its path holds only letters, digits, `-`, `.`, `_`, `~` and `/` (no escape, no `;`);
-  any other is `no_authority` and is not fetched. `make_resolver(authority, fetch)` hands the
-  authority the credential's anchor and signer.
+  with it. An extended key usage on it, when it states one, names id-kp-oauthStatusSigning
+  (`1.3.6.1.5.5.7.3.45`) or a purpose a credential signer's may name; a credential whose `x5c`
+  leaf states id-kp-oauthStatusSigning alone is refused. A list fetched with a certificate that
+  breaks one of these rules, or with none, is `no_authority`: the reason names the rule, and
+  `signer_refused` is `organization` or `not_entitled`. The certificate is judged before the
+  list's signature, so the reason says what was sent with the list, not who signed it. The status
+  URI is https, on the prefix's host and port as written, under its path, and its path holds only
+  letters, digits, `-`, `.`, `_`, `~` and `/` (no escape, no `;`); any other is `no_authority`
+  and is not fetched. `make_resolver(authority, fetch)` hands the authority the credential's
+  anchor and signer.
 - **A list signed with the credential's own key:** an issuer may sign its status lists with the
   key that signs its credentials (the status-list draft, 11.3). `SameKeyAuthority(
   status_uri_prefix, why)` with `make_resolver(authority, fetch, same_key=True)` counts a list
@@ -595,9 +601,11 @@ The approach follows EUDIPLO's `registration_cert` configuration and ERICA's req
   apply. `--status-same-key-prefix PREFIX` adds the same-key basis for lists under PREFIX, for
   issuers trusted either way, and lifts the two `--require-status` stops above; it stops the
   command when PREFIX and an entry's `status_uri_prefix` name overlapping places (one host
-  name, the default port and a trailing dot read alike, one path under the other). The `<-` line, the `--result` file and `verdict`'s JSON name each
-  presentation's revocation state and a fixed sentence for it, never the status URI or the
-  index. FILE is a JSON array of entries with exactly these members, each PEM file
+  name, the default port and a trailing dot read alike, one path under the other). The `<-` line
+  of an accepted presentation, the `--result` file and `verdict`'s JSON name its revocation state
+  and a fixed sentence for it; the line of one refused as `status_required` names the state and,
+  for a list that was obtained, why it does not count. None names the status URI or the index.
+  FILE is a JSON array of entries with exactly these members, each PEM file
   holding one certificate and named relative to FILE:
 
   ```json
@@ -692,7 +700,7 @@ cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verif
     test_annex_c test_age_page
 ```
 
-- 1436 tests in eleven files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
+- 1451 tests in eleven files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
   OpenID Foundation suite's wallet (Nimbus JOSE), so this package's ECDH-ES, KDF, AAD binding and
   digests are checked against an independent implementation.
 - `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 465 refusals accept and requires a

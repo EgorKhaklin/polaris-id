@@ -1258,7 +1258,7 @@ class IssuerNamedByItsCertificateTests(unittest.TestCase):
     def test_a_name_that_does_not_parse_refuses_by_name(self):
         """Defence in depth behind `_not_an_issuer_leaf`, which reads every extension first and
         refuses a leaf whose extensions do not parse ("basic constraints do not parse"), so no
-        presentation reaches these three; each says what failed when it is reached directly. The
+        presentation reaches these four; each says what failed when it is reached directly. The
         key usage is read by `_chains_to`, here on a leaf that is its own anchor."""
         from polaris_oid4vp import sdjwt as S
         from cryptography.x509.oid import ExtensionOID
@@ -1267,6 +1267,10 @@ class IssuerNamedByItsCertificateTests(unittest.TestCase):
                  "the issuer certificate's subjectAltName does not parse, so it names no issuer"),
                 (ExtensionOID.EXTENDED_KEY_USAGE, S._leaf_eku_refusal,
                  "the x5c leaf's extended key usage does not parse, so it permits no credential "
+                 "signing"),
+                (ExtensionOID.EXTENDED_KEY_USAGE,
+                 lambda leaf: S._leaf_eku_refusal(leaf, status_list=True),
+                 "the x5c leaf's extended key usage does not parse, so it permits no status list "
                  "signing"),
                 (ExtensionOID.KEY_USAGE, lambda leaf: S._chains_to(leaf, leaf),
                  "the x5c leaf's key usage does not parse, so it permits no credential signing")):
@@ -2754,6 +2758,28 @@ class IssuerCertificateTests(unittest.TestCase):
         self.assertEqual(v.reason, "the x5c leaf's extended key usage permits no credential "
                                    "signing: 1.3.130.2.0.0.1.7")
 
+    #: id-kp-oauthStatusSigning: a purpose for signing status lists (status.py's signers).
+    STATUS_SIGNING = x509.ObjectIdentifier("1.3.6.1.5.5.7.3.45")
+
+    def test_a_status_list_signers_usage_is_not_an_issuers(self):
+        """A certificate for signing status lists signs no credential, whether its extended key
+        usage is critical or not. The control: beside an issuer's purpose it is no obstacle."""
+        ca_key, ca_name, ca = self._ca()
+        for critical in (True, False):
+            with self.subTest(critical=critical):
+                leaf, leaf_key = self._leaf(ca_key, ca_name, extensions=(
+                    (self.SIGN_ONLY, True),
+                    (x509.ExtendedKeyUsage([self.STATUS_SIGNING]), critical)))
+                v = self._verify(leaf, leaf_key, ca)
+                self.assertEqual((v.authentic, v.code), (False, "issuer_key"))
+                self.assertEqual(v.reason, "the x5c leaf's extended key usage permits no "
+                                           "credential signing: 1.3.6.1.5.5.7.3.45")
+        leaf, leaf_key = self._leaf(ca_key, ca_name, extensions=(
+            (self.SIGN_ONLY, True),
+            (x509.ExtendedKeyUsage([self.STATUS_SIGNING, self.MDL_DS]), True)))
+        v = self._verify(leaf, leaf_key, ca)
+        self.assertTrue(v.authentic, "%s: %s" % (v.code, v.reason))
+
     def test_a_leaf_whose_key_usage_permits_signing_is_accepted(self):
         """The other direction: a certificate that states its usage AND names signing is a
         signing certificate, and a check that refused it would refuse real issuers."""
@@ -3193,6 +3219,12 @@ class IntermediateChainTests(unittest.TestCase):
 
     def test_an_intermediate_whose_extended_key_usage_excludes_issuing_is_refused(self):
         usage = x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH])
+        root, chain, key = self._make(depth=1, change=lambda position, o: o.update(
+            extensions=((usage, False),)))
+        self._refused(self._verify(root, chain, key))
+
+    def test_an_intermediate_for_status_signing_alone_certifies_no_issuer(self):
+        usage = x509.ExtendedKeyUsage([x509.ObjectIdentifier("1.3.6.1.5.5.7.3.45")])
         root, chain, key = self._make(depth=1, change=lambda position, o: o.update(
             extensions=((usage, False),)))
         self._refused(self._verify(root, chain, key))
