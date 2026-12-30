@@ -57,7 +57,7 @@ ok "a full backup, recorded"
 step "2/6 the newest backup restores, and the copy is proven against the live database"
 before=$(verified)
 # No margin: on a stack minutes old every row is recent, and the window must hold them to prove
-# anything. The check still ends it before any transaction a client holds open.
+# anything. The check waits for the transactions a client holds open.
 out=$(bash "$VERIFY" --margin-minutes 0 2>&1); rc=$?
 printf '%s\n' "$out" | grep -E '^restore-check' | sed 's/^/    /'
 [[ $rc -eq 0 ]] || { printf '%s\n' "$out" | tail -25 >&2; fail "the restore check failed (exit $rc)"; }

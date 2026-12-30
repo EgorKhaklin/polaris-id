@@ -199,6 +199,8 @@ Written before the changes land. Any one of these falsifies the claim it names.
 used the Atlas or Athena and said it changed what they would trust or adopt, the rebuild was
 presentation, and both surfaces return to the lab.
 
+*Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
+
 ## 11. Order of work
 
 1. A0: the Atlas names no person. It goes first because its unrecorded reads are a defect against

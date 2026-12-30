@@ -1,81 +1,46 @@
 ------------------------------ MODULE C3OneActiveToken ------------------------------
 (***************************************************************************
- C3 — one identity per person.
+ C3: one ACTIVE credential per person.
 
- v9.23 / BIG MISSION High #1 (demonstrator artifact, per the Anti-Architect's
- scoped-down resolution: ONE spec for ONE constraint, NOT ongoing
- verification infrastructure).
+ Checked by scripts/polaris-tla-drill.py on every push (roadmap P6.7).
 
  What this models: the constraint that NO TWO ACTIVE IdentityToken rows
  may share the same individual_id, AT ANY POINT IN TIME, even under
- concurrent issuance. The PostgreSQL implementation enforces this via a
+ concurrent activation. The PostgreSQL implementation enforces this via a
  partial unique index:
 
      CREATE UNIQUE INDEX uq_one_active_per_person
          ON IdentityToken (individual_id)
          WHERE status = 'ACTIVE';
 
- (v9.374: this quoted DDL named uq_one_active_token_per_individual, an index
- that does not exist anywhere in the tree. The drift meta/tla/README.md warned
- maintained specs would suffer had already happened to the one demonstrator,
- and nothing noticed because nothing resolved the name. The MODELS bindings
- below are what make that detectable.)
+ Every path into ACTIVE rests on that index, and issuance
+ (uc1_issue_and_activate) rests on it alone: it inserts a new Individual and
+ takes no row lock. Reserve activation (uc4_activate_reserve) also locks the
+ holder's Individual row FOR UPDATE, so two activations for one holder queue
+ and the second reads what the first left. This spec models an activation
+ that holds that lock and passes the index, and shows that C3 holds under
+ interleaved concurrent operations.
 
- The implementation also uses FOR UPDATE locking inside the
- uc1_issue_and_activate procedure to serialize concurrent issuance for
- the same individual. This spec models both layers and shows that C3
- holds under interleaved concurrent operations.
-
- v9.374 (P6.7): this spec is now CHECKED IN CI on every push, and bound to
- the schema objects it claims to model, so it cannot drift from them
- silently. Graduating it found two defects in the artifact itself:
-
-   - The file was named c3-one-active-token.tla while the module is
-     C3OneActiveToken. TLA+ requires the two to match, so the spec as
-     committed could not be PARSED, let alone checked. The companion .cfg
-     existed only as a comment at the foot of the file.
-   - Every action incremented op_count and none GUARDED it, so op_count ran
-     past MaxOperations and the spec violated its own TypeOK invariant at
-     the thirteenth step of a twelve-step bound.
-
- The substantive claim survived both: C3_OneActiveTokenPerIndividual was
- never violated in any reachable state. What failed was the bookkeeping, and
- it failed silently for as long as nothing ran the checker. That is the
- argument for maintenance, made by the artifact rather than about it.
-
- What this spec DOES verify (when checked with TLC):
+ What this spec verifies (when checked with TLC), for three transactions and
+ the bounds in C3OneActiveToken.cfg:
    - Safety: ¬∃ t1 ≠ t2 : (t1.status = ACTIVE) ∧ (t2.status = ACTIVE)
              ∧ (t1.individual_id = t2.individual_id)
-   - Under any interleaving of N concurrent Issue actions
-   - Under any interleaving of N concurrent Revoke actions
-   - When the FOR UPDATE lock is HELD by a transaction, no other
-     transaction may begin Issue for the same individual
+   - Under any interleaving of lock, issue, revoke and release
 
- What this spec does NOT verify:
-   - The PostgreSQL-internal implementation of the partial unique
-     index (we model the constraint as an invariant; checking that
-     the partial unique index implements this is at the SQL layer
-     via 08_tests.sql)
-   - The application-layer authentication that prevents arbitrary
-     callers from issuing tokens (out of scope; modeled in C1
-     audit-of-record)
-   - The duress-code flow (R11-5; modeled separately as a future
-     spec if the proposal ever opens)
+ The index is modeled as a precondition of IssueToken. That PostgreSQL's
+ index does what the precondition says is tested at the SQL layer, in
+ polaris_sql/08_tests.sql.
  ***************************************************************************)
 
 \* ---------------------------------------------------------------------------
 \* MODELS bindings (roadmap P6.7). Each names a real object in the tree that
-\* this spec claims to describe. scripts/polaris-tla-drill.py resolves every
-\* one of them, so if the index is renamed or the procedure is dropped, the
-\* spec's claim is void and CI says so on that push rather than years later.
-\*
-\* This is the answer to the objection meta/tla/README.md used to raise against
-\* maintained specs: that a model which has drifted from the schema it claims
-\* to describe is worse than no model. Drift is not prevented by care, it is
-\* detected by a citation that has to resolve.
+\* this spec describes. scripts/polaris-tla-drill.py resolves every one of
+\* them, so if the index is renamed or the procedure is dropped, CI says so on
+\* that push.
 \*
 \* MODELS: uq_one_active_per_person IN polaris_sql/02_indexes.sql
-\* MODELS: uc1_issue_and_activate IN polaris_sql/05_procedures.sql
+\* MODELS: uc4_activate_reserve IN polaris_sql/05_procedures.sql
+\* MODELS: enforce_token_state_machine IN polaris_sql/06_triggers.sql
 \* ---------------------------------------------------------------------------
 
 EXTENDS Naturals, Sequences, FiniteSets
@@ -97,7 +62,9 @@ VARIABLES
     locks,           \* Set of (transaction_id, individual_id) FOR UPDATE locks
     op_count         \* Operations performed (for bounded checking)
 
-Statuses == {"RESERVED", "ACTIVE", "REVOKED", "EXPIRED"}
+\* Four of the statuses IdentityToken.status allows. The actions below use
+\* ACTIVE and REVOKED; C3 is about ACTIVE.
+Statuses == {"RESERVE", "ACTIVE", "REVOKED", "EXPIRED"}
 
 vars == << tokens, next_token_id, locks, op_count >>
 
@@ -140,11 +107,11 @@ Init ==
 (***************************************************************************
  AcquireLock(tx, ind) — transaction tx acquires FOR UPDATE on individual ind.
 
- In the PostgreSQL implementation, uc1_issue_and_activate runs:
-     SELECT * FROM Individual WHERE individual_id = $1 FOR UPDATE;
+ In the PostgreSQL implementation, uc4_activate_reserve runs:
+     PERFORM 1 FROM Individual
+       WHERE individual_id = v_lost_individual_id FOR UPDATE;
 
- This serializes any subsequent transaction trying to issue a token
- for the same individual.
+ This serializes the reserve activations of one holder.
  ***************************************************************************)
 
 AcquireLock(tx, ind) ==
@@ -157,17 +124,15 @@ AcquireLock(tx, ind) ==
     /\ UNCHANGED << tokens, next_token_id >>
 
 (***************************************************************************
- IssueToken(tx, ind) — transaction tx issues a new ACTIVE token for ind.
+ IssueToken(tx, ind): transaction tx gives ind an ACTIVE token. The model
+ adds the row as ACTIVE; the procedures insert it as RESERVE and then move it
+ to ACTIVE.
 
- PRECONDITION: tx already holds the lock on ind.
- The partial unique index enforces the C3 invariant; the FOR UPDATE
- lock serializes concurrent attempts (the partial unique index alone
- would let a concurrent attempt fail at commit time, but the lock
- prevents that race in the first place).
-
- If a previous ACTIVE token for the same ind exists, this transaction
- ABORTS (modeled as a no-op here — the SQL procedure raises an
- exception).
+ The first precondition is the lock: tx already holds it on ind. The
+ second is the partial unique index, which enforces the C3 invariant: while
+ another ACTIVE token for ind exists the database refuses the row, so the
+ action is not enabled. The lock makes concurrent activations of one holder
+ queue; the index refuses a second ACTIVE row with or without it.
  ***************************************************************************)
 
 IssueToken(tx, ind) ==
@@ -189,8 +154,9 @@ IssueToken(tx, ind) ==
  RevokeToken(tx, t) — transaction tx revokes token t.
 
  The state machine permits ACTIVE → REVOKED but NOT REVOKED → ACTIVE.
- This is enforced in the PostgreSQL implementation by a CHECK constraint
- on TokenLifecycleEvent's old_status / new_status pair.
+ This is enforced in the PostgreSQL implementation by the trigger
+ trg_token_state_machine on IdentityToken, whose function is
+ enforce_token_state_machine.
  ***************************************************************************)
 
 RevokeToken(tx, t) ==
@@ -241,7 +207,7 @@ Spec ==
      MaxTokens    = 4
      MaxOperations = 12
 
- explores ~10,000 reachable states and confirms both invariants hold.
+ explores 3,549 distinct states and confirms both invariants hold.
  For larger Individuals sets, TLC's state space explodes; the
  N=2 case is sufficient to demonstrate the technique. For larger
  verification, use TLAPS (proof assistant) with the inductive
@@ -249,13 +215,3 @@ Spec ==
  ***************************************************************************)
 
 ============================================================================
-
-\* Companion config (would live in C3OneActiveToken.cfg):
-\*
-\* SPECIFICATION Spec
-\* CONSTANTS
-\*     Individuals = {1, 2}
-\*     MaxTokens = 4
-\*     MaxOperations = 12
-\* INVARIANT C3_OneActiveTokenPerIndividual
-\* INVARIANT TypeOK

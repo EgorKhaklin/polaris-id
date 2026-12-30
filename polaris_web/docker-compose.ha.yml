@@ -109,6 +109,7 @@ services:
       - polaris_db_password
       - polaris_db_root_password
       - polaris_replicator_password
+      - polaris_registrar_password
       - polaris_patroni_restapi_password
       - polaris_etcd_patroni_password
     depends_on:

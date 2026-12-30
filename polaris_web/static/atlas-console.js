@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 /* ===========================================================================
- * atlas-console.js  —  the Atlas analytical console shell + Overview view.
+ * atlas-console.js: the Atlas analytical console shell + Overview view.
  * Roadmap P2.3 (v9.248, the analytical-console rebuild).
  *
  * Owns:
@@ -14,8 +14,8 @@
  *      (top-K roll-ups) + the server-rendered point-in-time figures.
  *
  * Every chart is hand-rolled inline SVG or CSS bars, built programmatically
- * (createElement / createElementNS / textContent) — never innerHTML with
- * markup — so `script-src 'self'` (C5) stays strict and no charting CDN is
+ * (createElement / createElementNS / textContent), never innerHTML with
+ * markup, so `script-src 'self'` (C5) stays strict and no charting CDN is
  * needed. Zero-knowledge events are counted in every figure but never located
  * (C6): the server aggregates enforce that; the console only ever shows counts.
  *
@@ -58,6 +58,21 @@
     if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
     return String(n);
   }
+  // A chart is drawn in the pixels it is given, so its words keep their size and shape; when the
+  // window changes width it is drawn again from what it already has, without a request.
+  var drawn = [];
+  function drawIn(mount, draw) {
+    drawn = drawn.filter(function (d) { return d.mount !== mount; });
+    drawn.push({ mount: mount, draw: draw });
+    draw(Math.max(260, Math.round(mount.clientWidth) || 820));
+  }
+  var redrawTimer = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(redrawTimer);
+    redrawTimer = setTimeout(function () {
+      drawn.forEach(function (d) { if (d.mount.clientWidth) d.draw(Math.max(260, Math.round(d.mount.clientWidth))); });
+    }, 160);
+  });
   function fmtPct(x) { return (Math.round(x * 10) / 10) + '%'; }
 
   var MIN_CELL = parseInt(shell.getAttribute('data-min-cell') || '5', 10);
@@ -176,20 +191,20 @@
 
   // Overview reads the global filter state (stream / window / facets).
   var state = gfilters;
-  var TONE = { total: '#38bdf8', fail: '#f87171', zk: '#a78bfa' };
+  // Colors live in atlas.css, once for each theme: a mark carries a class, never a value.
 
   // The breakdown panels each view shows, per stream. A panel names its mount
   // (data-ov-breakdown), its title, and the SQL dimension to request.
   var PANELS = {
     verification: [
       { key: 'context',    title: 'By context',   dim: 'context' },
-      { key: 'agency',     title: 'Top agencies', dim: 'agency' },
-      { key: 'disclosure', title: 'Disclosure mix', dim: 'disclosure', mix: true },
-      { key: 'outcome',    title: 'Outcome mix',  dim: 'outcome' }
+      { key: 'agency',     title: 'Busiest authorities', dim: 'agency' },
+      { key: 'disclosure', title: 'By disclosure', dim: 'disclosure', mix: true },
+      { key: 'outcome',    title: 'By outcome',  dim: 'outcome' }
     ],
     lifecycle: [
-      { key: 'context',    title: 'By event type', dim: 'event_type' },
-      { key: 'agency',     title: 'By actor agency', dim: 'agency' }
+      { key: 'context',    title: 'By kind of change', dim: 'event_type' },
+      { key: 'agency',     title: 'By acting authority', dim: 'agency' }
     ]
   };
 
@@ -203,6 +218,11 @@
 
   // A filled area for the primary series with a stroked overlay for failures.
   function renderHero(mount, points) {
+    if (mount) drawIn(mount, function (width) { drawHero(mount, points, width); });
+  }
+  // The room the scale's figures take on the left, so that nothing is drawn across them.
+  function axisRoom(max) { return Math.ceil(fmtInt(max).length * 8) + 12; }
+  function drawHero(mount, points, W) {
     mount.textContent = '';
     var shownN = (points || []).filter(function (p) { return !withheld(p.n_total); }).length;
     if (!points || !points.length || !shownN) {
@@ -211,16 +231,16 @@
         : 'No events in this window.' }));
       return;
     }
-    var W = 820, H = 220, padL = 8, padR = 8, padT = 12, padB = 22;
-    var iW = W - padL - padR, iH = H - padT - padB;
     var maxV = 1;
     points.forEach(function (p) { if (!withheld(p.n_total) && p.n_total > maxV) maxV = p.n_total; });
+    var H = 240, padL = axisRoom(maxV), padR = 3, padT = 22, padB = 6;
+    var iW = W - padL - padR, iH = H - padT - padB;
     var n = points.length;
     function X(i) { return padL + (n === 1 ? iW / 2 : (i / (n - 1)) * iW); }
     function Y(v) { return padT + iH - (v / maxV) * iH; }
 
     // role="img" without a name announces "graphic" and nothing else, which is what a
-    // screen-reader operator got from this chart. The label is built from the data so it
+    // screen-reader user got from this chart. The label is built from the data so it
     // says what the picture says, rather than being a static string that goes stale. (P6.5)
     var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'ov-hero-svg',
       preserveAspectRatio: 'none', role: 'img',
@@ -231,9 +251,9 @@
     // horizontal gridlines at 0/50/100% of max
     [0, 0.5, 1].forEach(function (f) {
       var y = padT + iH - f * iH;
-      s.appendChild(svg('line', { x1: padL, y1: y, x2: W - padR, y2: y, class: 'ov-gridline' }));
-      s.appendChild(svg('text', { x: padL + 2, y: y - 3, class: 'ov-axis' })).textContent =
-        f === 0 ? '' : fmtInt(Math.round(maxV * f));
+      s.appendChild(svg('line', { x1: 0, y1: y, x2: W, y2: y, class: 'ov-gridline' }));
+      s.appendChild(svg('text', { x: 0, y: y - 6, class: 'ov-axis' })).textContent =
+        f === 0 || (f < 1 && maxV < 2) ? '' : fmtInt(Math.round(maxV * f));
     });
 
     // area and line for each run of shown intervals; a withheld one breaks the line and
@@ -269,10 +289,21 @@
       run.slice(1).forEach(function (j) { fd += ' L ' + X(j) + ' ' + Y(points[j].n_failure); });
       s.appendChild(svg('path', { d: fd, class: 'ov-line-fail' }));
     });
+    // What an interval holds, under the pointer.
+    points.forEach(function (p, i) {
+      var slot = n === 1 ? iW : iW / (n - 1);
+      var hit = svg('rect', { x: X(i) - slot / 2, y: padT, width: slot, height: iH, class: 'ov-hit' });
+      var tip = svg('title');
+      tip.textContent = String(p.ts || '').replace('T', ' ').slice(0, 16) + ': '
+        + (withheld(p.n_total) ? 'withheld' : fmtInt(p.n_total)) + ', not successful '
+        + (withheld(p.n_failure) ? 'withheld' : fmtInt(p.n_failure));
+      hit.appendChild(tip); s.appendChild(hit);
+    });
     mount.appendChild(s);
 
     // date range under the chart
     var range = el('div', { class: 'ov-hero-range' });
+    range.style.paddingLeft = padL + 'px';
     range.appendChild(el('span', { text: shortTs(points[0].ts) }));
     range.appendChild(el('span', { text: shortTs(points[n - 1].ts) }));
     mount.appendChild(range);
@@ -296,12 +327,12 @@
     shownRuns(values.map(function (v) { return { v: v }; }), 'v').forEach(function (run) {
       if (run.length === 1) {   // a lone interval stands as a stem; a one-point path draws nothing
         s.appendChild(svg('line', { x1: X(run[0]), y1: H - 2, x2: X(run[0]), y2: Y(values[run[0]]),
-                                    stroke: tone || TONE.total, 'stroke-width': '2' }));
+                                    class: 'ov-spark-line ov-spark-' + tone }));
         return;
       }
       var d = 'M ' + X(run[0]) + ' ' + Y(values[run[0]]);
       run.slice(1).forEach(function (i) { d += ' L ' + X(i) + ' ' + Y(values[i]); });
-      s.appendChild(svg('path', { d: d, fill: 'none', stroke: tone || TONE.total, 'stroke-width': '1.5' }));
+      s.appendChild(svg('path', { d: d, class: 'ov-spark-line ov-spark-' + tone }));
     });
     mount.appendChild(s);
   }
@@ -313,6 +344,14 @@
       mount.appendChild(el('div', { class: 'ov-empty', text: 'No data in this window.' }));
       return;
     }
+    // Every count withheld: one sentence with the names says as much as a row of dots to each.
+    if (cats.every(function (c) { return withheld(c.n_total); })) {
+      var names = cats.filter(function (c) { return !c.folded; }).map(function (c) { return showLabel(c.label); });
+      if (cats.length > names.length) names.push('others');
+      mount.appendChild(el('div', { class: 'ov-withheld-note',
+        text: 'Every count here is withheld: ' + names.join(', ') + '.' }));
+      return;
+    }
     var max = 1;
     cats.forEach(function (c) { if (!withheld(c.n_total) && c.n_total > max) max = c.n_total; });
     cats.forEach(function (c) {
@@ -320,20 +359,20 @@
       var row = el('div', { class: 'ov-bar-row' + (clickable ? ' ov-bar-row-click' : '')
         + (c.folded ? ' ov-bar-row-folded' : '') });
       if (clickable) {
-        row.title = 'Filter to ' + c.label;
+        row.title = 'Show only ' + showLabel(c.label);
         row.addEventListener('click', function () { onClick(c.label); });
       }
-      row.appendChild(el('span', { class: 'ov-bar-label', title: c.label, text: c.label }));
+      row.appendChild(el('span', { class: 'ov-bar-label', title: c.label, text: showLabel(c.label) }));
       var track = el('span', { class: 'ov-bar-track' });
       if (!withheld(c.n_total)) {
         // With its failures withheld, a bar is drawn whole and neutral: green would say none.
         var failShown = !withheld(c.n_failure);
         var ok = el('span', { class: 'ov-bar-fill' + (failShown ? '' : ' ov-bar-fill-neutral'),
-          title: failShown ? '' : 'non-success withheld: fewer than ' + MIN_CELL + ', or all but that many' });
+          title: failShown ? '' : 'not successful: withheld, fewer than ' + MIN_CELL + ', or all but that many' });
         ok.style.width = (100 * (c.n_total - (failShown ? c.n_failure : 0)) / max) + '%';
         track.appendChild(ok);
         if (failShown && c.n_failure > 0) {
-          var bad = el('span', { class: 'ov-bar-fill ov-bar-fill-fail', title: c.n_failure + ' non-success' });
+          var bad = el('span', { class: 'ov-bar-fill ov-bar-fill-fail', title: c.n_failure + ' not successful' });
           bad.style.width = (100 * c.n_failure / max) + '%';
           track.appendChild(bad);
         }
@@ -348,26 +387,26 @@
   function renderMix(mount, cats) {
     mount.textContent = '';
     if (!cats || !cats.length) return;
+    if (cats.every(function (c) { return withheld(c.n_total); })) return;   // the list under it says so
     // Shares only when every level is shown: a share of a withheld level would give it back.
     if (cats.some(function (c) { return withheld(c.n_total); })) {
       mount.appendChild(el('div', { class: 'ov-mix-withheld',
-        text: 'Shares withheld: a level\'s count is withheld in this window.' }));
+        text: 'The shares are withheld: one level\'s count is withheld in this window.' }));
       return;
     }
     var total = 0;
     cats.forEach(function (c) { total += c.n_total; });
     if (!total) return;
-    var mixTone = { ZERO_KNOWLEDGE: TONE.zk, SELECTIVE: '#38bdf8', FULL: '#fbbf24' };
+    var mixTone = { ZERO_KNOWLEDGE: 'series-1', SELECTIVE: 'series-3', FULL: 'series-2' };
     var bar = el('div', { class: 'ov-mix-bar' });
     var legend = el('div', { class: 'ov-mix-legend' });
     cats.forEach(function (c) {
       var pct = 100 * c.n_total / total;
-      var seg = el('span', { class: 'ov-mix-seg', title: c.label + ' ' + fmtPct(pct) });
+      var seg = el('span', { class: 'ov-mix-seg ' + (mixTone[c.label] || 'series-other'), title: c.label + ' ' + fmtPct(pct) });
       seg.style.width = pct + '%';
-      seg.style.background = mixTone[c.label] || '#64748b';
       bar.appendChild(seg);
       var li = el('span', { class: 'ov-mix-li' });
-      var dot = el('i', { class: 'ov-mix-dot' }); dot.style.background = mixTone[c.label] || '#64748b';
+      var dot = el('i', { class: 'ov-mix-dot ' + (mixTone[c.label] || 'series-other') });
       li.appendChild(dot);
       li.appendChild(el('span', { text: prettyLabel(c.label) + ' ' + fmtPct(pct) }));
       legend.appendChild(li);
@@ -376,8 +415,10 @@
     mount.appendChild(legend);
   }
 
+  // A stored code (ZERO_KNOWLEDGE) is shown in words, with the code as the title; a name is a name.
+  function showLabel(s) { return /^[A-Z][A-Z_]{2,}$/.test(String(s)) ? prettyLabel(s) : s; }
   function prettyLabel(s) {
-    return String(s).replace(/_/g, ' ').toLowerCase().replace(/^./, function (m) { return m.toUpperCase(); });
+    return String(s).replace('ZERO_', 'ZERO-').replace(/_/g, ' ').toLowerCase().replace(/^./, function (m) { return m.toUpperCase(); });
   }
 
   // =========================================================================
@@ -385,7 +426,9 @@
   // =========================================================================
   function setKpi(key, text) {
     var n = $('[data-ov-kpi="' + key + '"]', overview);
-    if (n) n.textContent = text;
+    if (!n) return;
+    n.textContent = text;
+    n.classList.toggle('withheld', text === 'withheld');
   }
   function setKpiCount(key, count) {
     var n = $('[data-ov-kpi="' + key + '"]', overview);
@@ -402,7 +445,7 @@
     if (!box) return;
     box.hidden = false;
     var d = $('[data-ov-error-detail]', overview);
-    if (d) d.textContent = msg || 'Could not load analytics.';
+    if (d) d.textContent = msg || 'Could not load the figures.';
   }
   function hideError() {
     var box = $('[data-ov-error]', overview);
@@ -431,10 +474,10 @@
       var b = d.board, checked = b.rules - b.repository;
       if (b.not_in_force) {
         setInt('board', b.not_in_force + ' of ' + checked + ' not in force',
-               'verified ' + utc(b.verified_at) + ' on this database', 'danger');
+               'read from this database at ' + utc(b.verified_at), 'danger');
       } else {
         setInt('board', b.in_force + ' of ' + checked + ' in force',
-               'verified ' + utc(b.verified_at) + ' on this database'
+               'read from this database at ' + utc(b.verified_at)
                + (b.repository ? '; ' + b.repository + ' held by repository checks' : ''), 'ok');
       }
       var e = d.epoch;
@@ -473,18 +516,21 @@
       var pts = data.points || [];
       var t = data.totals || {};
       renderHero($('[data-ov-hero]', overview), pts);
+      // A key to colors stands only where there is a drawing.
+      var key = $('[data-ov-legend]', overview);
+      if (key) key.hidden = !pts.some(function (p) { return !withheld(p.n_total); });
       setKpiCount('volume', t.n_total);
       setSub('volume', windowLabel(data));
       setKpi('failure-rate', fmtShare(t.n_failure, t.n_total));
-      setSub('failure-rate', withheld(t.n_failure) ? 'non-success withheld' : fmtInt(t.n_failure) + ' non-success');
+      setSub('failure-rate', withheld(t.n_failure) ? 'their count is withheld' : fmtInt(t.n_failure) + ' of them');
       if (state.stream === 'verification') setKpi('zk', fmtShare(t.n_zk, t.n_total));
-      renderSparkline($('[data-ov-spark="volume"]', overview), pts.map(function (p) { return p.n_total; }), TONE.total);
-      renderSparkline($('[data-ov-spark="failure"]', overview), pts.map(function (p) { return p.n_failure; }), TONE.fail);
+      renderSparkline($('[data-ov-spark="volume"]', overview), pts.map(function (p) { return p.n_total; }), 'total');
+      renderSparkline($('[data-ov-spark="failure"]', overview), pts.map(function (p) { return p.n_failure; }), 'fail');
       if (state.stream === 'verification')
-        renderSparkline($('[data-ov-spark="zk"]', overview), pts.map(function (p) { return p.n_zk; }), TONE.zk);
+        renderSparkline($('[data-ov-spark="zk"]', overview), pts.map(function (p) { return p.n_zk; }), 'zk');
       var scope = $('[data-ov-scope]', overview);
       if (scope) scope.textContent = pts.length ? (shortTs(pts[0].ts) + ' → ' + shortTs(pts[pts.length - 1].ts)) : '';
-    }).catch(function (e) { if (seq === loadSeq) showError('Volume series failed: ' + e.message); });
+    }).catch(function (e) { if (seq === loadSeq) showError('Could not load the events over time: ' + e.message); });
 
     // 2) the breakdown panels.
     PANELS[state.stream].forEach(function (panel) {
@@ -503,7 +549,7 @@
           var mixMount = $('[data-ov-mix="disclosure"]', overview);
           if (mixMount) renderMix(mixMount, cats);
         }
-      }).catch(function (e) { if (seq === loadSeq) showError('Breakdown failed: ' + e.message); });
+      }).catch(function (e) { if (seq === loadSeq) showError('Could not load a breakdown: ' + e.message); });
     });
   }
 
@@ -530,9 +576,12 @@
         if (mixMount) mixMount.hidden = !p.mix;
       }
     });
-    // the hero title + zk KPI visibility follow the stream
+    // the volume figure's name, the hero title + zk KPI visibility follow the stream
+    var volume = $('[data-ov-kpi="volume"]', overview);
+    var volumeLabel = volume && $('.ov-kpi-label', volume.closest('.ov-kpi'));
+    if (volumeLabel) volumeLabel.textContent = state.stream === 'verification' ? 'Verifications' : 'Credential changes';
     var ht = $('[data-ov-hero-title]', overview);
-    if (ht) ht.textContent = state.stream === 'verification' ? 'Verification volume' : 'Lifecycle volume';
+    if (ht) ht.textContent = state.stream === 'verification' ? 'Verifications over time' : 'Credential changes over time';
     var zkCard = $('[data-ov-kpi="zk"]', overview);
     if (zkCard) {
       var card = zkCard.closest('.ov-kpi');
@@ -548,26 +597,24 @@
   var bdState = { dim: 'agency', metric: 'volume', search: '', compare: 'off' };  // stream/window are global
   var BD_DIMS = {
     verification: [
-      { key: 'agency', label: 'Agency' }, { key: 'context', label: 'Context' },
+      { key: 'agency', label: 'Authority' }, { key: 'context', label: 'Context' },
       { key: 'jurisdiction', label: 'Jurisdiction' }, { key: 'algorithm', label: 'Algorithm' }
     ],
-    lifecycle: [{ key: 'agency', label: 'Agency' }]
+    lifecycle: [{ key: 'agency', label: 'Authority' }]
   };
   var BD_XTABS = {
     verification: [
-      { col: 'outcome', title: 'Profile by outcome' },
-      { col: 'disclosure', title: 'Profile by disclosure' }
+      { col: 'outcome', title: 'Against outcome' },
+      { col: 'disclosure', title: 'Against disclosure' }
     ],
-    lifecycle: [{ col: 'event_type', title: 'Profile by event type' }]
+    lifecycle: [{ col: 'event_type', title: 'Against kind of change' }]
   };
-  var COL_TONE = {
-    SUCCESS: '#5fd9a2', FAILURE: '#f87171', EXPIRED: '#fbbf24', UNAUTHORIZED: '#f87171',
-    ZERO_KNOWLEDGE: '#a78bfa', SELECTIVE: '#38bdf8', FULL: '#fbbf24'
-  };
-  function hexA(hex, a) {
-    var n = parseInt(hex.slice(1), 16);
-    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a.toFixed(3) + ')';
-  }
+  // The columns that are trouble when a row leans on them; every other is shaded in the volume color.
+  var COL_TONE = { FAILURE: 'fail', EXPIRED: 'lapse', UNAUTHORIZED: 'fail', FULL: 'lapse' };
+  // What the server calls an agency, the pages call an authority.
+  var DIM_WORDS = { agency: ['authority', 'authorities'], context: ['context', 'contexts'],
+                    jurisdiction: ['jurisdiction', 'jurisdictions'], algorithm: ['algorithm', 'algorithms'] };
+  function dimWord(dim, many) { return DIM_WORDS[dim] ? DIM_WORDS[dim][many ? 1 : 0] : dim; }
 
   function bdSetChips(attr, value, root) {
     $$('[' + attr + ']', root || bd).forEach(function (c) {
@@ -646,7 +693,7 @@
   }
   function bdCompareQuery() { return bdState.compare === 'previous' ? '&compare=previous' : ''; }
   function fmtChange(n) {
-    if (withheld(n)) return '—';
+    if (withheld(n)) return 'withheld';
     return n > 0 ? '+' + fmtInt(n) : n < 0 ? '−' + fmtInt(-n) : '0';
   }
 
@@ -686,19 +733,19 @@
       return b.n_total - a.n_total;
     });
     var head = el('div', { class: 'bd-row bd-row-head' });
-    head.appendChild(el('span', { class: 'bd-row-label', text: 'Category' }));
-    head.appendChild(el('span', { class: 'bd-row-barhead', text: 'Volume' }));
-    head.appendChild(el('span', { class: 'bd-row-vol', text: '#' }));
+    head.appendChild(el('span', { class: 'bd-row-label', text: 'Name' }));
+    head.appendChild(el('span', { class: 'bd-row-barhead', 'aria-hidden': 'true' }));
+    head.appendChild(el('span', { class: 'bd-row-vol', text: 'Count' }));
     if (compared) {
       head.appendChild(el('span', { class: 'bd-row-vol bd-row-before', text: 'Before' }));
       head.appendChild(el('span', { class: 'bd-row-change', text: 'Change' }));
     }
-    head.appendChild(el('span', { class: 'bd-row-rate', text: 'Fail %' }));
+    head.appendChild(el('span', { class: 'bd-row-rate', text: 'Not successful' }));
     mount.appendChild(head);
     sorted.forEach(function (c) {
       var r = rate(c);
       var row = el('div', { class: 'bd-row' + (c.folded ? ' bd-row-folded' : '') });
-      row.appendChild(el('span', { class: 'bd-row-label', title: c.label, text: c.label }));
+      row.appendChild(el('span', { class: 'bd-row-label', title: c.label, text: showLabel(c.label) }));
       var track = el('span', { class: 'ov-bar-track' });
       if (!withheld(c.n_total)) {
         var failShown = !withheld(c.n_failure);
@@ -711,14 +758,14 @@
       if (compared) {
         row.appendChild(c.folded ? el('span', { class: 'bd-row-vol bd-row-before', text: '' })
                                  : countEl('bd-row-vol bd-row-before', c.prev_total));
-        row.appendChild(el('span', { class: 'bd-row-change' + (c.change > 0 ? ' bd-change-up' : c.change < 0 ? ' bd-change-down' : ''),
+        row.appendChild(el('span', { class: 'bd-row-change' + (!c.folded && withheld(c.change) ? ' withheld' : c.change > 0 ? ' bd-change-up' : c.change < 0 ? ' bd-change-down' : ''),
           text: c.folded ? '' : fmtChange(c.change),
           title: c.folded ? 'Not compared: the small categories differ from one window to the next'
                  : withheld(c.change) ? 'Not shown: a count in one of the two windows is withheld' : '' }));
       }
       var rose = compared && c.failure_rose === true;
       var rateCell = el('span', { class: 'bd-row-rate' + (r !== null && r >= 0.15 ? ' bd-rate-high' : '')
-                                  + (rose ? ' bd-rate-rose' : ''),
+                                  + (rose ? ' bd-rate-rose' : '') + (r === null ? ' withheld' : ''),
         text: (r === null ? 'withheld' : fmtPct(100 * r)) + (rose ? ' ▲' : '') });
       if (rose) rateCell.title = 'The failure share at least doubled against the window before, '
                                  + 'with ten or more extra failures';
@@ -746,25 +793,28 @@
       mountCell.title += '; before: ' + fmtInt(prev);
     }
     var grid = el('div', { class: 'bd-matrix-grid' });
-    grid.style.gridTemplateColumns = 'minmax(84px,1.3fr) repeat(' + data.cols.length + ', 1fr) auto';
+    grid.style.gridTemplateColumns = 'minmax(84px,1.3fr) repeat(' + data.cols.length + ', minmax(min-content, 1fr)) auto';
     grid.appendChild(el('span', { class: 'bd-mx-corner' }));
     data.cols.forEach(function (col) { grid.appendChild(el('span', { class: 'bd-mx-colhead', title: col, text: prettyLabel(col) })); });
     grid.appendChild(el('span', { class: 'bd-mx-colhead bd-mx-total', text: 'Total' }));
     data.rows.forEach(function (r) {
-      grid.appendChild(el('span', { class: 'bd-mx-rowhead' + (r.folded ? ' bd-mx-folded' : ''), title: r.label, text: r.label }));
+      grid.appendChild(el('span', { class: 'bd-mx-rowhead' + (r.folded ? ' bd-mx-folded' : ''), title: r.label, text: showLabel(r.label) }));
       data.cols.forEach(function (col) {
         var n = lut[r.label + '\u0000' + col];
         if (withheld(n)) {
-          grid.appendChild(countEl('bd-mx-cell bd-mx-withheld', n,
-            r.label + ' · ' + prettyLabel(col) + ': withheld (fewer than ' + MIN_CELL
-              + ', or all but that many of the row)'));
+          var gap = countEl('bd-mx-cell bd-mx-withheld', n,
+            r.label + ', ' + prettyLabel(col) + ': withheld (fewer than ' + MIN_CELL
+              + ', or all but that many of the row)');
+          gap.setAttribute('data-col', prettyLabel(col));
+          grid.appendChild(gap);
           return;
         }
         var share = withheld(r.total) || !r.total ? null : n / r.total;
-        var cell = el('span', { class: 'bd-mx-cell', text: fmtInt(n),
-          title: r.label + ' · ' + prettyLabel(col) + ': ' + fmtInt(n)
+        var cell = el('span', { class: 'bd-mx-cell bd-mx-' + (COL_TONE[col] || 'plain'), 'data-col': prettyLabel(col), text: fmtInt(n),
+          title: r.label + ', ' + prettyLabel(col) + ': ' + fmtInt(n)
             + (share === null ? '' : ' (' + fmtPct(100 * share) + ' of row)') });
-        cell.style.background = hexA(COL_TONE[col] || '#8da6c4', 0.10 + 0.60 * (share === null ? 0.5 : share));
+        // The shade is the share, and atlas.css mixes it into the theme's own color.
+        cell.style.setProperty('--share', (6 + 40 * (share === null ? 0.5 : share)).toFixed(1) + '%');
         if (share !== null && share >= 0.5) cell.classList.add('bd-mx-strong');
         var bc = before[r.label + '\u0000' + col];
         delta(cell, bc && bc.change, bc && bc.prev);
@@ -772,6 +822,7 @@
       });
       var tot = countEl('bd-mx-cell bd-mx-total', r.total,
                         r.label + ': ' + (withheld(r.total) ? 'withheld' : fmtInt(r.total)));
+      tot.setAttribute('data-col', 'Total');
       delta(tot, r.change, r.prev_total);
       grid.appendChild(tot);
     });
@@ -780,7 +831,7 @@
     // At the row cap the quietest rows are in no row of the matrix, so it says so.
     if (data.truncated) {
       mount.appendChild(el('div', { class: 'bd-explorer-foot',
-        text: 'The ' + data.limit + ' busiest rows only; refine the filter to narrow' }));
+        text: 'Only the ' + data.limit + ' busiest rows. Add a filter to see others.' }));
     }
   }
 
@@ -810,7 +861,7 @@
     var box = $('[data-bd-error]', bd); if (box) box.hidden = true;
     var dim = bdState.dim;
     var title = $('[data-bd-ranked-title]', bd);
-    if (title) title.textContent = 'By ' + dim;
+    if (title) title.textContent = 'By ' + dimWord(dim);
     var q = gfilterQuery()
           + '&dimension=' + dim + '&limit=40'
           + (bdState.search ? '&search=' + encodeURIComponent(bdState.search) : '')
@@ -824,15 +875,15 @@
       if (foot) {
         // The folded row is a remainder, not one more of the dimension's values.
         var n = bdLastCats.filter(function (c) { return !c.folded; }).length, s = bdState.search;
-        var plural = n === 1 ? dim : dim.replace(/y$/, 'ie') + 's';
+        var plural = dimWord(dim, n !== 1);
         // With every value folded, the window may still hold events: none reached the minimum.
-        if (n === 0) foot.textContent = 'No ' + dim + ' with ' + MIN_CELL + ' or more'
+        if (n === 0) foot.textContent = 'No ' + dimWord(dim) + ' with ' + MIN_CELL + ' or more'
                                         + (s ? ' matching "' + s + '".' : ' in this window.');
-        else if (data.truncated) foot.textContent = 'Top ' + n + ' by volume' + (s ? ' matching "' + s + '"' : '') + ' — refine the filter to narrow';
+        else if (data.truncated) foot.textContent = 'The ' + n + ' busiest' + (s ? ' matching "' + s + '"' : '') + '. Add a filter to see others.';
         else foot.textContent = n + ' ' + plural + (s ? ' matching "' + s + '"' : '');
         if (data.previous) foot.textContent = foot.textContent.replace(/\.$/, '') + '. ' + previousLabel(data);
       }
-    }).catch(function (e) { if (seq === bdRankedSeq) bdShowError('Breakdown failed: ' + e.message); });
+    }).catch(function (e) { if (seq === bdRankedSeq) bdShowError('Could not load the list: ' + e.message); });
   }
 
   function loadBreakdown() {
@@ -856,7 +907,7 @@
               + bdCompareQuery()).then(function (data) {
         if (seq !== bdXtabSeq) return;
         renderMatrix(mount, data);
-      }).catch(function (e) { if (seq === bdXtabSeq) bdShowError('Cross-tab failed: ' + e.message); });
+      }).catch(function (e) { if (seq === bdXtabSeq) bdShowError('Could not load the comparison: ' + e.message); });
     });
   }
 
@@ -936,8 +987,8 @@
             });
             agResults.appendChild(row);
           });
-          if (!(data.results || []).length) agResults.appendChild(el('div', { class: 'gf-facet-empty', text: 'No agencies.' }));
-        }).catch(function () { agResults.textContent = 'Could not load agencies.'; });
+          if (!(data.results || []).length) agResults.appendChild(el('div', { class: 'gf-facet-empty', text: 'No authority matches.' }));
+        }).catch(function () { agResults.textContent = 'Could not load the authorities.'; });
       };
       agencyDet.addEventListener('toggle', function () { if (agencyDet.open) agencyDet._load(); });
       agInput.addEventListener('input', function () { clearTimeout(agTimer); agTimer = setTimeout(agencyDet._load, 220); });
@@ -951,8 +1002,9 @@
   }
 
   function facetOptRow(on, label, count, onClick) {
-    var row = el('button', { class: 'gf-facet-opt' + (on ? ' gf-facet-opt-on' : ''), type: 'button' });
-    row.appendChild(el('span', { class: 'gf-facet-check', text: on ? '☑' : '☐' }));
+    var row = el('button', { class: 'gf-facet-opt' + (on ? ' gf-facet-opt-on' : ''), type: 'button',
+      'aria-pressed': on ? 'true' : 'false' });
+    row.appendChild(el('span', { class: 'gf-facet-check', 'aria-hidden': 'true' }));
     row.appendChild(el('span', { class: 'gf-facet-optlabel', title: label, text: label }));
     row.appendChild(countEl('gf-facet-optcount', count));
     row.addEventListener('click', onClick);
@@ -1015,7 +1067,7 @@
     }
     FACETS.forEach(function (facet) {
       facetValues(facet).slice().forEach(function (v) {
-        chip(facet + ': ' + prettyLabel(v), function () { toggleFacetValue(facet, v); });
+        chip(prettyLabel(facet) + ': ' + prettyLabel(v), function () { toggleFacetValue(facet, v); });
       });
     });
     if (gfilters.agency) {
@@ -1036,11 +1088,9 @@
   var trendsDim = 'context';
   var trendsSeq = 0;
   var DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  var STACK_COLORS = ['#5ac8fa', '#a78bfa', '#f5c451', '#ff6b6b', '#4ade80',
-                      '#f472b6', '#38bdf8', '#fb923c'];
-  var STACK_OTHER = '#64748b';
-
-  function stackColor(label, i) { return label === 'Other' ? STACK_OTHER : STACK_COLORS[i % STACK_COLORS.length]; }
+  // Eight slots, in one order, checked for color-blind readers in both themes (atlas.css); the
+  // rest of the slices are already together as "Other".
+  function stackClass(label, i) { return label === 'Other' ? 'series-other' : 'series-' + (i % 8 + 1); }
 
   function loadTrends() {
     if (!trends) return;
@@ -1051,12 +1101,12 @@
     apiCall('/api/atlas/heatmap?' + q).then(function (data) {
       if (seq !== trendsSeq) return;
       renderHeatmap($('[data-trends-heatmap]', trends), data.cells || []);
-    }).catch(function (e) { if (seq === trendsSeq) showTrendsError('Heatmap failed: ' + e.message); });
+    }).catch(function (e) { if (seq === trendsSeq) showTrendsError('Could not load the hours: ' + e.message); });
     apiCall('/api/atlas/stacked?' + q + '&dimension=' + trendsDim + '&buckets=48').then(function (data) {
       if (seq !== trendsSeq) return;
       renderStacked($('[data-trends-stacked]', trends), data);
       renderTrendsLegend($('[data-trends-legend]', trends), data.labels || []);
-    }).catch(function (e) { if (seq === trendsSeq) showTrendsError('Composition failed: ' + e.message); });
+    }).catch(function (e) { if (seq === trendsSeq) showTrendsError('Could not load the slices: ' + e.message); });
   }
 
   function showTrendsError(msg) {
@@ -1068,7 +1118,9 @@
   }
 
   function renderHeatmap(mount, cells) {
-    if (!mount) return;
+    if (mount) drawIn(mount, function (width) { drawHeatmap(mount, cells, width); });
+  }
+  function drawHeatmap(mount, cells, width) {
     mount.textContent = '';
     if (!cells.some(function (c) { return !withheld(c.n); })) {
       mount.appendChild(el('div', { class: 'ov-empty', text: 'Every hour of the week is withheld in this window, so none is drawn.' }));
@@ -1076,23 +1128,34 @@
     }
     var grid = {}, maxN = 1;
     cells.forEach(function (c) { grid[c.dow + ':' + c.hour] = c; if (!withheld(c.n) && c.n > maxN) maxN = c.n; });
-    var padL = 34, padT = 16, cw = 30, ch = 20, W = padL + 24 * cw + 8, H = padT + 7 * ch + 8;
-    var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'trends-hm-svg', preserveAspectRatio: 'xMinYMin meet', role: 'img' });
-    for (var h = 0; h < 24; h += 3)
-      s.appendChild(svg('text', { x: padL + h * cw + cw / 2, y: padT - 4, class: 'ov-axis', 'text-anchor': 'middle' })).textContent = h + 'h';
+    // Hours run across; where the place is narrow they run down, so an hour stays wide enough to see.
+    var down = width < 620;
+    var padL = down ? 46 : 38, padT = 22, cols = down ? 7 : 24, rows = down ? 24 : 7;
+    var cw = (width - padL) / cols, ch = down ? 18 : 30, W = width, H = padT + rows * ch + 2;
+    var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H, class: 'trends-hm-svg', role: 'img',
+      'aria-label': 'Events by weekday and hour, busiest hour ' + fmtInt(maxN) });
+    function label(x, y, anchor, words) {
+      s.appendChild(svg('text', { x: x, y: y, class: 'ov-axis', 'text-anchor': anchor })).textContent = words;
+    }
+    function hourWord(h) { return (h < 10 ? '0' + h : h) + ':00'; }
+    for (var h = 0; h < 24; h += 3) {
+      if (down) label(padL - 8, padT + h * ch + 14, 'end', hourWord(h));
+      else label(padL + h * cw + 1, padT - 8, 'start', hourWord(h));
+    }
     for (var d = 1; d <= 7; d++) {
-      s.appendChild(svg('text', { x: padL - 6, y: padT + (d - 1) * ch + ch / 2 + 3, class: 'ov-axis', 'text-anchor': 'end' })).textContent = DOW[d - 1];
+      if (down) label(padL + (d - 1) * cw + cw / 2, padT - 8, 'middle', DOW[d - 1]);
+      else label(padL - 8, padT + (d - 1) * ch + ch / 2 + 5, 'end', DOW[d - 1]);
       for (var hr = 0; hr < 24; hr++) {
         var cell = grid[d + ':' + hr], n = cell ? cell.n : null;
         var hidden = withheld(n);
-        var r = svg('rect', {
-          x: padL + hr * cw + 1, y: padT + (d - 1) * ch + 1, width: cw - 2, height: ch - 2, rx: 2,
-          class: 'trends-hm-cell' + (hidden ? ' trends-hm-withheld' : ''), fill: hidden ? '#1b2733' : '#79e6b3',
-          'fill-opacity': hidden ? 1 : (0.12 + 0.88 * (n / maxN)).toFixed(3)
-        });
-        var tt = svg('title'); tt.textContent = DOW[d - 1] + ' ' + (hr < 10 ? '0' + hr : hr) + ':00 — '
+        var col = down ? d - 1 : hr, row = down ? hr : d - 1;
+        var attrs = { x: padL + col * cw + 1.5, y: padT + row * ch + 1.5, width: cw - 3, height: ch - 3, rx: 2,
+                      class: 'trends-hm-cell' + (hidden ? ' trends-hm-withheld' : '') };
+        if (!hidden) attrs['fill-opacity'] = (0.14 + 0.86 * (n / maxN)).toFixed(3);
+        var r = svg('rect', attrs);
+        var tt = svg('title'); tt.textContent = DOW[d - 1] + ' ' + hourWord(hr) + ': '
           + (hidden ? 'withheld'
-                    : fmtInt(n) + ' events' + (cell && !withheld(cell.n_failure) ? ' (' + fmtInt(cell.n_failure) + ' failed)' : ''));
+                    : fmtInt(n) + ' events' + (cell && !withheld(cell.n_failure) ? ', ' + fmtInt(cell.n_failure) + ' not successful' : ''));
         r.appendChild(tt); s.appendChild(r);
       }
     }
@@ -1100,18 +1163,24 @@
   }
 
   function renderStacked(mount, data) {
-    if (!mount) return;
+    if (mount) drawIn(mount, function (width) { drawStacked(mount, data, width); });
+  }
+  function drawStacked(mount, data, W) {
     mount.textContent = '';
     var labels = (data && data.labels) || [], points = (data && data.points) || [];
     if (!labels.length || !points.length) { mount.appendChild(el('div', { class: 'ov-empty', text: 'No events in this window.' })); return; }
-    var W = 820, H = 240, padL = 8, padR = 8, padT = 12, padB = 22, iW = W - padL - padR, iH = H - padT - padB;
+    if (!points.some(function (p) { return labels.some(function (l) { return p.values[l] > 0; }); })) {
+      mount.appendChild(el('div', { class: 'ov-empty', text: 'Every count in this window is withheld, so none is drawn.' }));
+      return;
+    }
     var anyWithheld = points.some(function (p) { return labels.some(function (l) { return withheld(p.values[l]); }); });
     var totals = points.map(function (p) { var t = 0; labels.forEach(function (l) { t += (p.values[l] || 0); }); return t; });
     var maxT = Math.max(1, Math.max.apply(null, totals));
+    var H = 260, padL = axisRoom(maxT), padR = 0, padT = 22, padB = 6, iW = W - padL - padR, iH = H - padT - padB;
     var n = points.length;
     // One column per interval: an interval's count is a quantity, not a point on a curve, and
     // an area drawn between intervals sloped down through a withheld value as if it were zero.
-    var slot = iW / n, colW = Math.max(1, slot * 0.82);
+    var slot = iW / n, colW = Math.max(1, Math.min(slot - 2, 24));
     function XC(i) { return padL + (i + 0.5) * slot; }
     function Y(v) { return padT + iH - (v / maxT) * iH; }
     // Named from the data, for the same reason as the hero chart above. (P6.5)
@@ -1122,8 +1191,8 @@
         + ', peak ' + fmtInt(maxT) + ' per interval' });
     [0, 0.5, 1].forEach(function (f) {
       var y = padT + iH - f * iH;
-      s.appendChild(svg('line', { x1: padL, y1: y, x2: W - padR, y2: y, class: 'ov-gridline' }));
-      s.appendChild(svg('text', { x: padL + 2, y: y - 3, class: 'ov-axis' })).textContent = f === 0 ? '' : fmtInt(Math.round(maxT * f));
+      s.appendChild(svg('line', { x1: 0, y1: y, x2: W, y2: y, class: 'ov-gridline' }));
+      s.appendChild(svg('text', { x: 0, y: y - 6, class: 'ov-axis' })).textContent = f === 0 || (f < 1 && maxT < 2) ? '' : fmtInt(Math.round(maxT * f));
     });
     // each interval's shown values stacked, bottom band first; a withheld value is left out,
     // never drawn as a zero, and the interval gets the same neutral baseline tick as the hero
@@ -1132,9 +1201,12 @@
       labels.forEach(function (label, li) {
         var v = p.values[label];
         if (withheld(v) || !v) return;
-        s.appendChild(svg('rect', { x: XC(i) - colW / 2, y: Y(base + v), width: colW,
-                                    height: Y(base) - Y(base + v), class: 'trends-band',
-                                    fill: stackColor(label, li), 'fill-opacity': '0.82' }));
+        var full = Y(base) - Y(base + v);   // a hair of ground between two bands
+        var band = svg('rect', { x: XC(i) - colW / 2, y: Y(base + v), width: colW,
+                                 height: full > 3 ? full - 1.5 : full, class: 'trends-band ' + stackClass(label, li) });
+        band.appendChild(svg('title')).textContent = String(p.ts || '').replace('T', ' ').slice(0, 16) + ', '
+          + prettyLabel(label) + ': ' + fmtInt(v);
+        s.appendChild(band);
         base += v;
       });
       if (labels.some(function (l) { return withheld(p.values[l]); })) {
@@ -1144,6 +1216,7 @@
     });
     mount.appendChild(s);
     var range = el('div', { class: 'ov-hero-range' });
+    range.style.paddingLeft = padL + 'px';
     range.appendChild(el('span', { text: shortTs(points[0].ts) }));
     range.appendChild(el('span', { text: shortTs(points[n - 1].ts) }));
     mount.appendChild(range);
@@ -1158,9 +1231,9 @@
     mount.textContent = '';
     labels.forEach(function (label, i) {
       var item = el('span', { class: 'trends-legend-item' });
-      // A tiny SVG swatch keeps the colour out of an inline style (strict CSP).
+      // A tiny SVG swatch keeps the color out of an inline style (strict CSP).
       var box = svg('svg', { width: 10, height: 10, viewBox: '0 0 10 10', class: 'trends-legend-swatch' });
-      box.appendChild(svg('rect', { x: 0, y: 0, width: 10, height: 10, rx: 2, fill: stackColor(label, i) }));
+      box.appendChild(svg('rect', { x: 0, y: 0, width: 10, height: 10, rx: 2, class: stackClass(label, i) }));
       item.appendChild(box);
       item.appendChild(el('span', { class: 'trends-legend-label', text: prettyLabel(label) }));
       mount.appendChild(item);
@@ -1186,7 +1259,7 @@
   renderGfChips();
   loadOverview();
 
-  // LIVE refresh (shared cadence with the map). Skip when the tab is hidden.
+  // Refresh (shared cadence with the map). Skip when the tab is hidden.
   setInterval(function () {
     if (document.hidden) return;
     if (!overview.hidden) loadOverview();
@@ -1199,8 +1272,8 @@
   // control (SIM_MODE, dev/demo only). The browser drives the stream: each tick
   // POSTs a bounded batch of notional activity to /api/sim/tick (which writes
   // through the real verification path) and then refreshes the active view, so
-  // the operator watches the nation's activity accumulate. Client-driven by
-  // design — no server-side background thread, which is what the multi-worker
+  // the figures follow. Client-driven by
+  // design: no server-side background thread, which is what the multi-worker
   // gunicorn model needs.
   // =========================================================================
   (function initSim() {
@@ -1250,7 +1323,7 @@
         streamed += (res.body.streamed || 0);
         if (countEl) {
           countEl.hidden = false;
-          countEl.textContent = fmtInt(streamed) + ' streamed · ' + fmtInt(res.body.total_events || 0) + ' total';
+          countEl.textContent = fmtInt(streamed) + ' streamed, ' + fmtInt(res.body.total_events || 0) + ' in all';
         }
         refreshActive();
       }).catch(function () { inflight = false; });

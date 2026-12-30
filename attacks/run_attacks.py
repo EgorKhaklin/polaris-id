@@ -19,7 +19,8 @@ lands here as a hard error. "Held" is a claim about an attack that ran.
 
     python3 attacks/run_attacks.py --suite crypto   # needs liboqs (real ML-DSA-65)
     python3 attacks/run_attacks.py --suite db        # needs the app + Postgres
-    python3 attacks/run_attacks.py                   # both
+    python3 attacks/run_attacks.py --suite controls  # needs the app + Postgres
+    python3 attacks/run_attacks.py                   # all three
 
 Exit 0: every attack failed to break its defense (good).
 Exit 1: at least one attack SUCCEEDED (a defense is broken).

@@ -68,12 +68,12 @@ class WhatAChangeMaySkip(unittest.TestCase):
                          r["reason"])
 
     def test_a_docs_file_a_check_reads_still_reaches_the_jobs_that_read_it(self):
-        # openapi.yaml is read by a check (check_openapi_covers_api_v1), and the checks run in
+        # API.md is read by a check (check_openapi_covers_api_v1), and the checks run in
         # the invariant checks job, which no output can skip, and in the product suite's core part
         # and the coverage shards (whose test_checks.py opens every file), which only a site-only
         # change skips. Skipping is for the rest.
-        self.assertIn('"docs/reference/openapi.yaml"', (ROOT / "polaris_checks" / "checks.py").read_text())
-        r = classify(["docs/reference/openapi.yaml"])
+        self.assertIn('"docs/reference/API.md"', (ROOT / "polaris_checks" / "checks.py").read_text())
+        r = classify(["docs/reference/API.md"])
         self.assertEqual((r["full"], r["beyond_site"]), (False, True))
         for job in ("invariants", "test-coverage"):
             self.assertIn(job, ch.ALWAYS_RUN_JOBS)
@@ -81,11 +81,11 @@ class WhatAChangeMaySkip(unittest.TestCase):
             self.assertIn(job, ch.SITE_SKIPPED_JOBS)
 
     def test_a_docs_file_a_skippable_job_reads_runs_everything(self):
-        # test_app opens docs/design/substrate.md (and test_app runs in the application-role
-        # and real-PQC jobs); the DR drill writes docs/operator/DR-DRILLS.md; the Linux install
+        # test_app opens docs/design/substrate.md and docs/reference/openapi.yaml (and test_app runs
+        # in the application-role and real-PQC jobs); the DR drill writes docs/operator/DR-DRILLS.md; the Linux install
         # job runs lab/strategy/006/issue_and_pack.py, so that directory is off the allowlist,
         # its prose included.
-        for p in ("docs/design/substrate.md", "docs/operator/DR-DRILLS.md",
+        for p in ("docs/design/substrate.md", "docs/reference/openapi.yaml", "docs/operator/DR-DRILLS.md",
                   "lab/strategy/006/issue_and_pack.py", "lab/strategy/006/README.md"):
             r = classify([p])
             self.assertTrue(r["full"], p)
@@ -220,14 +220,14 @@ class WhatOnlyASiteChangeMaySkip(unittest.TestCase):
             self.assertEqual((r["full"], r["beyond_site"]), (False, True), other)
 
     def test_the_emblem_an_example_serves_runs_them(self):
-        # The Yivi check-in example serves site/polaris_logo.webp as its default emblem: code
+        # The Yivi check-in example serves site/mark.webp as its default emblem: code
         # outside the site reads it.
         app = ROOT / "packages" / "polaris-oid4vp" / "examples" / "yivi-checkin" / "app.py"
-        self.assertIn("site/polaris_logo.webp", app.read_text())
-        for paths in (["site/polaris_logo.webp"], ["site/index.html", "site/polaris_logo.webp"]):
+        self.assertIn("site/mark.webp", app.read_text())
+        for paths in (["site/mark.webp"], ["site/index.html", "site/mark.webp"]):
             r = classify(paths)
             self.assertEqual((r["full"], r["beyond_site"]), (False, True), paths)
-        self.assertFalse(classify(["site/polaris_logo_512.png"])["beyond_site"])
+        self.assertFalse(classify(["site/mark-512.webp"])["beyond_site"])
 
     def test_a_dependency_file_under_the_site_runs_them(self):
         for p in ("site/package-lock.json", "site/package.json", "site/requirements.txt",
@@ -700,7 +700,7 @@ class TheSiteMeasurement(unittest.TestCase):
         jobs = jobs or {}
         text = "".join(jobs.get(j, "  %s:\n    runs-on: x\n" % j)
                        for j in ch.ALWAYS_RUN_JOBS + ch.SITE_SKIPPED_JOBS if j != "invariants")
-        base = {ch.CI_YML: workflow + text + invariants, "site/polaris_logo.webp": "x\n",
+        base = {ch.CI_YML: workflow + text + invariants, "site/mark.webp": "x\n",
                 "docs/reference/API.md": "# API\n"}
         if site:
             base["site/index.html"] = "<p>x</p>\n"
@@ -789,7 +789,7 @@ class TheSiteMeasurement(unittest.TestCase):
             self.assertIn(gone, self.fixture({}))
 
     def test_the_emblem_an_example_serves_is_not_site_only(self):
-        problems = self.fixture({"packages/x/app.py": 'LOGO = ROOT / "site" / "polaris_logo.webp"\n'})
+        problems = self.fixture({"packages/x/app.py": 'LOGO = ROOT / "site" / "mark.webp"\n'})
         self.assertEqual([p for p in problems if "is site-only" in p], [])
 
     def test_the_site_only_class_rests_on_the_invariant_checks_job(self):

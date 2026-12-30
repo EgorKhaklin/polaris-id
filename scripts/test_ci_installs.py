@@ -14,7 +14,8 @@ answers, each held here:
   line, with the probe GUARDS names for that package.
 
 And the suite that needs age fails, rather than skips, without it where CI sets
-POLARIS_REQUIRE_AGE=1, as each job that installs it for test_secretstore does.
+POLARIS_REQUIRE_AGE=1, as each job that installs it for test_secretstore does. The holder wallet's
+tests that sign with liboqs do the same under POLARIS_REQUIRE_OQS=1, which the Real PQC job sets.
 """
 import hashlib
 import io
@@ -235,6 +236,37 @@ class SecretstoreRequiresAge(unittest.TestCase):
         r = self.run_suite(require=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertRegex(r.stderr, r"OK \(skipped=\d+\)")
+
+
+class WalletRequiresLiboqs(unittest.TestCase):
+    """test_wallet's tests that sign with liboqs skip without it, and fail without it under POLARIS_REQUIRE_OQS=1."""
+
+    # A test that carries the guard, a class that does (five tests), and a test that needs no library.
+    NAMES = ("HolderWalletTests.test_a_refused_registration_leaves_no_key", "ProveMembershipFromAnInstanceTests",
+             "HolderWalletTests.test_a_mistyped_code_never_leaves_the_device")
+
+    def run_suite(self, require):
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="polaris-oqs-stub-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "oqs.py").write_text('raise ImportError("no liboqs here")\n')  # found first, installed or not
+        env = {k: v for k, v in os.environ.items() if k != "POLARIS_REQUIRE_OQS"}
+        env["PYTHONPATH"] = str(tmp)
+        if require:
+            env["POLARIS_REQUIRE_OQS"] = "1"
+        return subprocess.run([sys.executable, "-B", "-m", "unittest", *("test_wallet." + n for n in self.NAMES)],
+                              cwd=_HERE, env=env, capture_output=True, text=True)
+
+    def test_required_and_liboqs_absent_fails(self):
+        r = self.run_suite(require=True)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stderr.count("AssertionError: POLARIS_REQUIRE_OQS=1, but liboqs-python cannot be imported"), 6,
+                         r.stderr)
+        self.assertRegex(r.stderr, r"Ran 7 tests in .*\n\nFAILED \(failures=6\)")
+
+    def test_not_required_and_liboqs_absent_skips(self):
+        r = self.run_suite(require=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stderr, r"Ran 7 tests in .*\n\nOK \(skipped=6\)")
 
 
 class WorkflowInstalls(unittest.TestCase):

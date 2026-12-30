@@ -18,11 +18,12 @@
 #      /api/v1/transparency/anchors, which reads the database; the edge refuses
 #      the health answers to a client outside POLARIS_METRICS_ALLOW. Every non-200
 #      and every transport error is a DROP) and records the container ids of
-#      both app colours.
+#      both apps, and the pooler's with the time it was started.
 #   2. Runs `polaris-deploy.sh prod --no-pull` under that traffic: infra up,
 #      migrations, app-green recreated and health-waited, then app.
 #   3. Stops the traffic and asserts drops == 0 with a meaningful request
-#      count, and that BOTH app containers were replaced (new ids).
+#      count, that BOTH app containers were replaced (new ids), and that the
+#      pooler, whose database this deploy left alone, was not touched.
 #   4. Negative control: stops both colours for 20s under the same traffic
 #      (longer than Caddy's lb_try_duration) and asserts drops > 0, then
 #      starts them again and asserts health. A generator that cannot see an
@@ -76,6 +77,7 @@ PYEOF
 traffic_start() { : > "$1"; python3 "$WORK/traffic.py" "$URL" "$1" & TRAFFIC_PID=$!; sleep 3; }
 traffic_stop()  { kill -TERM "$TRAFFIC_PID" 2>/dev/null || true; wait "$TRAFFIC_PID" 2>/dev/null || true; cat "$1"; echo; }
 cid() { compose ps -q "$1" | sed -n 1p; }
+pooler() { docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(cid pgbouncer)"; }
 
 echo "== preflight: both colours up and the edge answers =="
 # Read the whole list before matching: under pipefail, grep -q leaving at the first match can
@@ -85,7 +87,8 @@ grep -qx app-green <<<"$SERVICES" || fail "the blue-green overlay is not active 
 for i in $(seq 1 30); do healthy && break; sleep 2; done
 healthy || fail "edge not healthy before the drill"
 BLUE0=$(cid app); GREEN0=$(cid app-green); [ -n "$BLUE0" ] && [ -n "$GREEN0" ] || fail "app containers not found"
-echo "  app=$BLUE0 app-green=$GREEN0"
+POOL0=$(pooler)
+echo "  app=$BLUE0 app-green=$GREEN0 pooler=$POOL0"
 
 # A real admin so the verification load can authenticate: production disables the
 # demo accounts (docker-init.sh), so we compute the scrypt hash in the app
@@ -125,6 +128,8 @@ assert b0 != b1 and g0 != g1, "both app containers must have been replaced"
 assert s["drops"] == 0, f"{s['drops']} requests dropped during the rolling deploy"
 print("  ZERO dropped requests; both colours replaced")
 PYEOF
+[ "$(pooler)" = "$POOL0" ] || fail "the deploy left the database alone and touched the pooler: was $POOL0, is $(pooler)"
+echo "  the pooler was not touched"
 # P2.9: the same rollover, judged on the real cryptographic verification path.
 python3 - "$WORK/verify.json" <<'PYEOF'
 import json, sys

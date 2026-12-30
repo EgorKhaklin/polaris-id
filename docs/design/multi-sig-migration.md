@@ -28,8 +28,8 @@ revocation ceiling in [issuer-discretion.md](issuer-discretion.md).
   `TokenSignature.deprecation_date` says one signature is no longer accepted.
   Setting the first does not touch the second: an operator drives each,
   deliberately.
-- **It does not escrow keys.** Private signing keys are not held by the issuer
-  after issuance, which MISSION.md states as a permanent non-goal.
+- **It does not escrow keys.** The database holds only the public half of a
+  person's signing key, as MISSION.md says it always will.
 - **It is not threshold signing.** Multiple signatures under different
   algorithms is a migration window. Multiple parties signing one thing is a
   different problem, and not this one.

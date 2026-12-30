@@ -1,83 +1,80 @@
-{# UC-6, algorithm migration. The page starts from one credential, found by what the operator holds
+{# Migrate an algorithm (UC-6). The page starts from one credential, found by what the operator holds
    (lookup.py), and never lists the population (lab/strategy/008). uc6_migrate_algorithm holds the
-   rule; the signature comes from the signing module in force. CSP C5: no inline
-   script. #}
+   rule; the signature comes from the signing module in force. CSP C5: no inline script. #}
 {% extends "base.html" %}
 {% block title %}Migrate an algorithm{% endblock %}
 {% block content %}
 {% import "_ui.html" as ui with context %}
-{{ ui.page_head('Migrate an algorithm', eyebrow='Operations · UC-6',
-                lede='Adds a signature under another algorithm to a credential. Its existing signatures keep verifying until they are deprecated: that interval is the migration window.') }}
+{{ ui.page_head('Migrate an algorithm', lede='Adds a signature under another algorithm to one credential. The ones it has still count until they are deprecated.') }}
 
-<div class="op">
-<div class="op-main">
-    <section class="panel" aria-labelledby="op-record-h">
-        <div class="panel-head"><h2 id="op-record-h">Credential</h2></div>
+<div class="two work">
+<div>
+    <section class="sect" aria-labelledby="record-h">
+        <h2 id="record-h">The credential</h2>
         {% if credential %}
             {{ ui.credential_card(credential, change=url_for('uc6_migrate')) }}
-            <div class="record-sub">
-                <h3 class="panel-sub">Signatures</h3>
-                {% if signatures %}
-                <ul class="chip-list">
-                    {% for s in signatures %}
-                    <li{% if not s.live %} class="muted"{% endif %}><span class="mono">{{ s.algorithm_name }}</span>
-                        {% if s.quantum_resistant %}<span class="type-tag type-tag-pq">PQ</span>{% else %}<span class="type-tag">Classical</span>{% endif %}
-                        {% if not s.live %}<span class="type-tag">Deprecated</span>{% endif %}</li>
-                    {% endfor %}
-                </ul>
-                {% else %}
-                <p class="muted">None.</p>
-                {% endif %}
-            </div>
         {% else %}
             {% if missing %}{{ ui.not_found('credential', missing) }}{% endif %}
             {{ ui.find_credential('uc6_migrate', autofocus=not missing) }}
         {% endif %}
     </section>
 
+    {% if credential %}
+    <section class="sect" aria-labelledby="sig-h">
+        <h2 id="sig-h">Its signatures <span class="count">{{ signatures|length }}</span></h2>
+        {% if signatures %}
+        <dl class="facts">
+            {% for s in signatures %}
+            <dt>{{ s.algorithm_name }}<span class="type-tag">{{ 'Post-quantum' if s.quantum_resistant else 'Classical' }}</span></dt>
+            <dd>{% if s.live %}{{ ui.pill('ACTIVE', 'Live') }}{% else %}{{ ui.pill('warn', 'Deprecated') }}{% endif %}</dd>
+            {% endfor %}
+        </dl>
+        {% else %}
+        {{ ui.nothing('No signature is recorded.') }}
+        {% endif %}
+    </section>
+    {% endif %}
+
     {% if credential and credential.status not in ('ACTIVE', 'RESERVE') %}
-    <div class="callout callout-warn" role="note">
-        {{ ui.icon('info') }}
-        <p>Only a live credential, active or reserve, is migrated, and this one is {{ ui.state_words(credential.status) }}.</p>
-    </div>
+    {{ ui.notice('Only an active or reserve credential is migrated, and this one is ' ~ ui.state_words(credential.status)|trim ~ '.', 'warn') }}
+    {% elif credential and not (algorithms|rejectattr('name', 'in', signed_names)|list) %}
+    {{ ui.notice('This credential already has a signature under every algorithm that can be used here, so there is none to add.') }}
     {% elif credential %}
-    <form method="post" class="panel op-form" aria-labelledby="op-act-h">
-        <div class="panel-head"><h2 id="op-act-h">Migration</h2></div>
+    <form method="post" class="sect form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="token_id" value="{{ credential.token_id }}">
-        <div class="form-group">
-            <label for="new_algorithm">New algorithm</label>
-            <select id="new_algorithm" name="new_algorithm" required aria-describedby="alg-help">
+        <section aria-labelledby="new-h">
+            <h2 id="new-h">The new signature</h2>
+            {% call ui.field('new_algorithm', 'New algorithm', help='The issuing authority’s own key signs with ' ~ signer_algorithm ~ ('. Another algorithm needs a key made for the migration; without one, nothing is recorded.' if signing.real else '.')) %}
+            <select id="new_algorithm" name="new_algorithm" required aria-describedby="new_algorithm-help">
                 <option value="">Choose&hellip;</option>
                 {% for alg in algorithms %}
-                <option value="{{ alg.algorithm_id }}"{% if alg.name in signed_names %} disabled{% endif %}>{{ alg.name }}{% if alg.quantum_resistant %} (PQ){% endif %}{% if alg.name == signer_algorithm %}, the authority's key{% endif %}{% if alg.name in signed_names %}, already signed{% endif %}</option>
+                <option value="{{ alg.algorithm_id }}"{% if alg.name in signed_names %} disabled{% endif %}>{{ alg.name }}{{ ', post-quantum' if alg.quantum_resistant else ', classical' }}{% if alg.name == signer_algorithm %}, the authority's key{% endif %}{% if alg.name in signed_names %}, already signed{% endif %}</option>
                 {% endfor %}
             </select>
-            <p class="help" id="alg-help">The new signature is made by a key under the algorithm chosen, which the row records: the issuing authority's own key ({{ signer_algorithm }}), or for another algorithm the key provisioned for the migration. Without such a key nothing is recorded. Only algorithms a signer here produces are listed; a credential carries one signature per algorithm, a deprecated one included.</p>
-        </div>
-        <div class="form-group">
-            <div class="checkbox-row">
-                <input type="checkbox" id="deprecate_old" name="deprecate_old" value="1" aria-describedby="dep-help">
-                <label for="deprecate_old">Deprecate the existing signatures now</label>
+            {% endcall %}
+            <div class="form-group">
+                <div class="checkbox-row">
+                    <input type="checkbox" id="deprecate_old" name="deprecate_old" value="1" aria-describedby="deprecate_old-help">
+                    <label for="deprecate_old">Deprecate the old signatures now</label>
+                </div>
+                <p class="help" id="deprecate_old-help">Left clear, old and new both count. Ticked, only the new one does, and that cannot be undone.</p>
             </div>
-            <p class="help" id="dep-help">Ends the migration window at once. Left clear, the old and new signatures both verify until the old ones are deprecated.</p>
-        </div>
+        </section>
         <div class="form-actions">
-            <button type="submit" class="btn btn-primary">{{ ui.icon('arrow-right-left') }}Add the signature to #{{ credential.token_id }}</button>
-            <a href="{{ url_for('tokens_detail', tok_id=credential.token_id) }}" class="btn btn-secondary">Cancel</a>
+            <button type="submit" class="btn btn-primary">Add the signature to #{{ credential.token_id }}</button>
+            <a href="{{ url_for('tokens_detail', tok_id=credential.token_id) }}" class="btn btn-ghost">Cancel</a>
         </div>
     </form>
     {% endif %}
 </div>
 
-<aside class="panel op-rule" aria-labelledby="op-rule-h">
-    <div class="panel-head"><h2 id="op-rule-h">The rule</h2></div>
-    <p>The new signature is made over the credential’s value by a key under the chosen algorithm
-       when real signing is configured, and otherwise by the named development placeholder, which
-       is not a signature. The row names the algorithm that made it.</p>
-    <p>A signature row is never deleted: deprecating one dates it. The rows are the audit of record
-       for the migration.</p>
-    <p class="muted">Enforced in the database by <span class="mono">uc6_migrate_algorithm</span>.</p>
+<aside class="two-side sect" aria-labelledby="what-h">
+    <h2 id="what-h">What happens</h2>
+    <p>{% if signing.real %}A key under the algorithm you choose signs the credential’s value, and the record names that algorithm.{% else %}On this system a development placeholder is recorded in place of a signature, under the algorithm you choose.{% endif %}</p>
+    <p>A credential has one signature for each algorithm, deprecated ones included. None is ever deleted.</p>
+    <p>Only algorithms that can be used here are listed.</p>
+    <p class="note" title="UC-6, uc6_migrate_algorithm">The database itself holds these rules.</p>
 </aside>
 </div>
 {% endblock %}

@@ -1,101 +1,100 @@
-{# UC-4, reserve activation after a loss. The page starts from the credential reported lost, found by
-   what the operator holds (lookup.py), and offers only that holder's live reserves: it never lists
-   the population (lab/strategy/008). uc4_activate_reserve holds the rule. CSP C5: no inline script. #}
+{# Activate a reserve (UC-4). The page starts from the credential reported lost, found by what the
+   operator holds (lookup.py), and offers only that holder's live reserves: it never lists the
+   population (lab/strategy/008). uc4_activate_reserve holds the rule. CSP C5: no inline script. #}
 {% extends "base.html" %}
 {% block title %}Activate a reserve{% endblock %}
 {% block content %}
 {% import "_ui.html" as ui with context %}
-{{ ui.page_head('Activate a reserve', eyebrow='Operations · UC-4',
-                lede='The credential reported lost or stolen ends, and one of the same holder’s reserve credentials becomes active in its place, in one transaction.') }}
+{{ ui.page_head('Activate a reserve', lede='For a card that was lost or stolen. It ends, and one of the same person’s reserves becomes active in its place.') }}
 
-<div class="op">
-<div class="op-main">
-    <section class="panel" aria-labelledby="op-record-h">
-        <div class="panel-head"><h2 id="op-record-h">The credential that was lost</h2></div>
+<div class="two work">
+<div>
+    <section class="sect" aria-labelledby="record-h">
+        <h2 id="record-h">The credential that was lost</h2>
         {% if credential %}
             {{ ui.credential_card(credential, change=url_for('uc4_activate_reserve')) }}
         {% else %}
             {% if missing %}{{ ui.not_found('credential', missing) }}{% endif %}
-            {{ ui.find_credential('uc4_activate_reserve', autofocus=not missing) }}
+            {{ ui.find_credential('uc4_activate_reserve', autofocus=not missing, by_name=False) }}
+            {{ ui.or_by_name('report the lost one and activate a reserve') }}
         {% endif %}
     </section>
 
     {% if credential and credential.status != 'ACTIVE' %}
     <div class="callout callout-warn" role="note">
-        {{ ui.icon('info') }}
-        <p>Only the holder’s active credential is replaced this way, and this one is {{ ui.state_words(credential.status) }}.
-           {% if credential.status in ('LOST', 'REVOKED', 'EXPIRED') %}A holder who has lost every credential is recovered instead: <a href="{{ url_for('uc9_initiate', individual_id=credential.individual_id) }}">open a recovery</a>.{% endif %}</p>
+        {{ ui.icon('triangle-alert') }}
+        <p>Only an active credential is replaced this way, and this one is {{ ui.state_words(credential.status) }}.
+           {% if credential.status in ('LOST', 'REVOKED', 'EXPIRED') %}A person who has lost every credential is recovered instead: <a href="{{ url_for('uc9_initiate', individual_id=credential.individual_id) }}">open a recovery</a>.{% endif %}</p>
     </div>
     {% elif credential and not reserves %}
-    <div class="callout callout-warn" role="note">
-        {{ ui.icon('info') }}
-        <p>{{ credential.legal_name }} holds no live reserve credential to activate{% if bound %} that your authority issued{% endif %}.</p>
-    </div>
+    {{ ui.notice(credential.legal_name ~ ' holds no live reserve credential to activate' ~ (' that your authority issued' if bound else '') ~ '.', 'warn') }}
     {% elif credential %}
-    <form method="post" class="panel op-form" aria-labelledby="op-act-h">
-        <div class="panel-head"><h2 id="op-act-h">Replacement</h2></div>
+    <form method="post" class="sect form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="lost_token_id" value="{{ credential.token_id }}">
-        <fieldset>
-            <legend>Reserve to activate</legend>
-            <ul class="choice-list">
-                {% for r in reserves %}
-                <li>
-                    <input type="radio" id="reserve-{{ r.token_id }}" name="reserve_token_id" value="{{ r.token_id }}" required{% if loop.first and reserves|length == 1 %} checked{% endif %}>
-                    <label for="reserve-{{ r.token_id }}">
-                        <span class="mono">#{{ r.token_id }}</span>
-                        <span>{{ r.issuer_name }} · <span class="mono">{{ r.algorithm_name }}</span></span>
-                        <span class="muted">{{ 'Expires ' ~ r.expiration_date.strftime('%Y-%m-%d') if r.expiration_date else 'No expiry' }}</span>
-                    </label>
-                </li>
-                {% endfor %}
-            </ul>
-            {% if reserves_more %}<p class="help">The first {{ reserves|length }} live reserves are shown.</p>{% endif %}
-        </fieldset>
-        <div class="form-row">
-            <div class="form-group">
-                <label for="reason_code">What happened</label>
-                <select id="reason_code" name="reason_code" required aria-describedby="reason-help">
-                    <option value="LOST" selected>Lost</option>
-                    <option value="STOLEN">Stolen</option>
-                    <option value="COMPROMISED">Compromised</option>
-                    <option value="SUPERSEDED">Superseded</option>
-                    <option value="ADMINISTRATIVE">Administrative</option>
-                </select>
-                <p class="help" id="reason-help">Lost or stolen ends the credential as lost; anything else revokes it.</p>
-            </div>
-            <div class="form-group">
-                <label for="actor_agency_id">Acting authority</label>
-                <select id="actor_agency_id" name="actor_agency_id" required>
-                    {% for ag in agencies %}
-                    <option value="{{ ag.agency_id }}"{% if ag.agency_id == actor_default %} selected{% endif %}>{{ ag.name }} (#{{ ag.agency_id }})</option>
+        <section aria-labelledby="reserve-h">
+            <h2 id="reserve-h">The reserve that takes its place</h2>
+            <fieldset aria-labelledby="reserve-h">
+                <ul class="choice-list">
+                    {% for r in reserves %}
+                    <li>
+                        <input type="radio" id="reserve-{{ r.token_id }}" name="reserve_token_id" value="{{ r.token_id }}" required{% if loop.first and reserves|length == 1 %} checked{% endif %}>
+                        <label for="reserve-{{ r.token_id }}">
+                            <strong>#{{ r.token_id }}</strong>
+                            <span>{{ r.issuer_name }}</span>
+                            <span class="muted">{{ r.algorithm_name }}, {{ 'expires ' ~ r.expiration_date.strftime('%Y-%m-%d') if r.expiration_date else 'no expiry' }}</span>
+                        </label>
+                    </li>
                     {% endfor %}
-                </select>
+                </ul>
+                {% if reserves_more %}<p class="help">The first {{ reserves|length }} live reserves are shown.</p>{% endif %}
+            </fieldset>
+        </section>
+        <section aria-labelledby="why-h">
+            <h2 id="why-h">What happened</h2>
+            {% call ui.field('reason_code', 'Reason', help='Lost or stolen ends the credential as lost. Any other reason revokes it.') %}
+            <select id="reason_code" name="reason_code" required aria-describedby="reason_code-help">
+                <option value="">Choose&hellip;</option>
+                <option value="LOST">Lost</option>
+                <option value="STOLEN">Stolen</option>
+                <option value="COMPROMISED">Compromised</option>
+                <option value="SUPERSEDED">Superseded</option>
+                <option value="ADMINISTRATIVE">Administrative</option>
+            </select>
+            {% endcall %}
+            {% call ui.field('published_location', 'Where its end is published', help='The address where a verifier finds the entry for the lost credential, such as https://crl.example.org/0001.crl') %}
+            <input type="text" id="published_location" name="published_location" required maxlength="300" class="mono" autocomplete="off" spellcheck="false" aria-describedby="published_location-help">
+            {% endcall %}
+            {% call ui.field('actor_agency_id', 'Acting authority', help='Recorded as the authority that did this.') %}
+            <select id="actor_agency_id" name="actor_agency_id" required aria-describedby="actor_agency_id-help">
+                {% for ag in agencies %}
+                <option value="{{ ag.agency_id }}"{% if ag.agency_id == actor_default %} selected{% endif %}>{{ ag.name }} (#{{ ag.agency_id }})</option>
+                {% endfor %}
+            </select>
+            {% endcall %}
+        </section>
+        <section class="final" aria-labelledby="end-h">
+            <h2 id="end-h">End one, start the other</h2>
+            <p>Credential #{{ credential.token_id }} of {{ credential.legal_name }} ends for good, even if the card turns up again. Its record stays.</p>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-danger">End #{{ credential.token_id }} and activate the reserve</button>
+                <a href="{{ url_for('tokens_detail', tok_id=credential.token_id) }}" class="btn btn-ghost">Cancel</a>
             </div>
-        </div>
-        <div class="form-group">
-            <label for="published_location">Where the revocation is published</label>
-            <input type="text" id="published_location" name="published_location" required maxlength="300"
-                   class="mono" placeholder="https://crl.example.org/authority/2026/0001.crl"
-                   aria-describedby="loc-help">
-            <p class="help" id="loc-help">The address at which verifiers reach the lost credential’s revocation entry.</p>
-        </div>
-        <div class="form-actions">
-            <button type="submit" class="btn btn-primary">{{ ui.icon('power') }}End #{{ credential.token_id }} and activate the reserve</button>
-            <a href="{{ url_for('tokens_detail', tok_id=credential.token_id) }}" class="btn btn-secondary">Cancel</a>
-        </div>
+        </section>
     </form>
     {% endif %}
 </div>
 
-<aside class="panel op-rule" aria-labelledby="op-rule-h">
-    <div class="panel-head"><h2 id="op-rule-h">The rule</h2></div>
-    <p>A person holds one active credential at a time. The lost credential ends first, its
-       revocation is published, and only then does the reserve become active, naming the lost
-       one as its predecessor; a failure at any step changes nothing.</p>
-    <p>The reserve belongs to the same holder, is still a reserve when the change is made, and has
-       not passed its expiry.</p>
-    <p class="muted">Enforced in the database by <span class="mono">uc4_activate_reserve</span>.</p>
+<aside class="two-side sect" aria-labelledby="what-h">
+    <h2 id="what-h">What happens</h2>
+    <ol class="steps">
+        <li>The lost credential ends.</li>
+        <li>Its end is published.</li>
+        <li>The reserve becomes active and names the lost one as the credential before it.</li>
+    </ol>
+    <p>All of it happens, or none of it. A person has one active credential at a time.</p>
+    <p>The reserve must belong to the same person and not be past its expiry.</p>
+    <p class="note" title="UC-4, uc4_activate_reserve">The database itself holds these rules.</p>
 </aside>
 </div>
 {% endblock %}

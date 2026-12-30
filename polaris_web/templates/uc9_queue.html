@@ -1,122 +1,114 @@
+{# Recovery (UC-9). The open requests first, each with its waiting period, its three checks and what
+   is left to do; then the closed ones. An operator or administrator records a check, an administrator
+   decides, an auditor reads. uc9_record_recovery_channel and uc9_complete_recovery hold the rules.
+   CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}UC-9: Recovery Queue{% endblock %}
+{% block title %}Recovery{% endblock %}
 {% block content %}
-<h1>Recovery Queue</h1>
-<p class="subtitle">
-    Catastrophic-loss recovery requests. PENDING rows are at the top.
-    <strong>Only administrators</strong> can decide; operators can initiate, auditors are read-only.
-</p>
+{% import "_ui.html" as ui with context %}
+{% set can_operate = current_user.role in ('admin', 'operator') %}
+{% macro stamp(t) %}{{ t.strftime('%Y-%m-%d %H:%M') }}{% endmacro %}
+{% set open = rows|selectattr('status', 'equalto', 'PENDING')|list %}
+{% set closed = rows|rejectattr('status', 'equalto', 'PENDING')|list %}
+{# What can be decided now comes first; the rest keep the order the route gives them. #}
+{% set ready = open|selectattr('cooldown_passed')|selectattr('biometric_verified')|selectattr('sworn_statement_present')|selectattr('witness_present')|list %}
+{% set ready_ids = ready|map(attribute='recovery_id')|list %}
+{% set waiting = open|rejectattr('recovery_id', 'in', ready_ids)|list %}
+{% set decide_first = current_user.role == 'admin' and ready %}
 
-<div class="actions-bar">
-    {% if current_user.role in ('admin', 'operator') %}
-        <a href="{{ url_for('uc9_initiate') }}" class="btn btn-gold">+ New Recovery Request</a>
+{% call ui.page_head('Recovery', lede='For people who have lost every credential and device at once.') %}
+{% if can_operate %}<a class="btn{% if not decide_first %} btn-primary{% endif %}" href="{{ url_for('uc9_initiate') }}">Open a recovery</a>{% endif %}
+{% endcall %}
+
+{% macro check(r, done, channel, name, action) %}
+<dt>{{ name }}</dt>
+<dd>
+    {% if done %}{{ ui.pill('ok', 'Recorded') }}{% else %}{{ ui.pill('PENDING', 'Not yet') }}{% endif %}
+    {% if not done and can_operate %}
+    <form method="post" action="{{ url_for('uc9_record_channel', recovery_id=r.recovery_id) }}" class="check-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="channel" value="{{ channel }}">
+        {% if channel == 'SWORN' %}
+        <label for="sworn-{{ r.recovery_id }}">SHA-256 of the statement, 64 characters</label>
+        <input type="text" id="sworn-{{ r.recovery_id }}" name="sworn_statement_hash" class="mono" pattern="[0-9a-fA-F]{64}" required autocomplete="off" spellcheck="false">
+        {% endif %}
+        <button type="submit" class="btn btn-sm">{{ action }}</button>
+    </form>
     {% endif %}
-    <span class="record-count">{{ rows|length }} request(s)</span>
+</dd>
+{% endmacro %}
+
+<div class="two">
+<div>
+<section class="sect" aria-labelledby="open-h">
+    <h2 id="open-h">Open requests <span class="count">{{ open|length }}</span></h2>
+    {% for r in ready + waiting %}
+    {% set is_ready = r.recovery_id in ready_ids %}
+    <article class="request" aria-labelledby="request-{{ r.recovery_id }}">
+        <div class="request-head">
+            <h3 id="request-{{ r.recovery_id }}"><a href="{{ url_for('investigate_individual', ind_id=r.claimed_individual_id) }}">{{ r.legal_name }}</a></h3>
+            {% if is_ready %}{{ ui.pill('ok', 'Ready to decide') }}{% endif %}
+            <p class="sub">Person #{{ r.claimed_individual_id }}. Request #{{ r.recovery_id }}, opened {{ stamp(r.requested_at) }} (UTC) by {{ r.requesting_username }} (user #{{ r.requesting_user_id }}) for {{ r.requesting_agency_name }}.</p>
+        </div>
+        {% if can_operate and r.requesting_user_id == current_user.user_id %}
+        {{ ui.notice('You opened this request, so someone else must record its checks and another administrator must decide it.') }}
+        {% endif %}
+        <dl class="facts">
+            <dt>Waiting period</dt>
+            <dd>{% if r.cooldown_passed %}{{ ui.pill('ok', 'Over') }}{% else %}{{ ui.pill('PENDING', 'Until ' ~ r.cooldown_expires_at.strftime('%Y-%m-%d %H:%M') ~ ' (UTC)') }}{% endif %}</dd>
+            {{ check(r, r.biometric_verified, 'BIOMETRIC', 'Biometric', 'Record the biometric') }}
+            {{ check(r, r.sworn_statement_present, 'SWORN', 'Sworn statement', 'Record the statement') }}
+            {{ check(r, r.witness_present, 'WITNESS', 'Second authority', 'Co-sign the request') }}
+        </dl>
+        {% if current_user.role == 'admin' %}
+        <a href="{{ url_for('uc9_decide', recovery_id=r.recovery_id) }}" class="btn{% if ready and r.recovery_id == ready[0].recovery_id %} btn-primary{% endif %}">Decide request #{{ r.recovery_id }}</a>
+        {% else %}
+        <p class="note">An administrator decides this request.</p>
+        {% endif %}
+    </article>
+    {% else %}
+    {{ ui.nothing('No recovery request is open.') }}
+    {% endfor %}
+</section>
+
+{% if closed %}
+<section class="sect" aria-labelledby="closed-h">
+    <h2 id="closed-h">Closed requests <span class="count">{{ closed|length }}</span></h2>
+    <div class="table-wrap">
+    <table class="data rows rows-top">
+        <thead><tr><th scope="col">Person</th><th scope="col">Outcome</th><th scope="col">Opened (UTC)</th><th scope="col">Decided (UTC)</th></tr></thead>
+        <tbody>
+            {% for r in closed %}
+            {% set checks = ['biometric'] if r.biometric_verified else [] %}
+            {% if r.sworn_statement_present %}{% set checks = checks + ['sworn statement'] %}{% endif %}
+            {% if r.witness_present %}{% set checks = checks + ['second authority'] %}{% endif %}
+            <tr>
+                <td class="row-name">{{ r.legal_name }}<span class="sub">Person #{{ r.claimed_individual_id }}, request #{{ r.recovery_id }}</span></td>
+                <td data-label="Outcome">{{ ui.pill(r.status) }}<span class="sub">Checks: {{ checks|join(', ') if checks else 'none recorded' }}</span></td>
+                <td data-label="Opened (UTC)"><span class="nowrap">{{ stamp(r.requested_at) }}</span><span class="sub">{{ r.requesting_username }} (user #{{ r.requesting_user_id }}) for {{ r.requesting_agency_name }}</span></td>
+                <td data-label="Decided (UTC)">{% if r.decided_at %}<span class="nowrap">{{ stamp(r.decided_at) }}</span><span class="sub">{{ r.decided_by_username }}</span>{% else %}<span class="muted">not recorded</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+</section>
+{% endif %}
 </div>
 
-{% if not rows %}
-    <div class="empty-state">No recovery requests in the system.</div>
-{% else %}
-<table class="data">
-    <thead>
-        <tr>
-            <th>ID</th>
-            <th>Status</th>
-            <th>Individual</th>
-            <th>Requested By</th>
-            <th>Requesting Agency</th>
-            <th>Requested At</th>
-            <th>Cool-down</th>
-            <th>OOB Channels</th>
-            <th>Decision</th>
-            <th>Actions</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for r in rows %}
-        <tr>
-            <td class="mono">#{{ r.recovery_id }}</td>
-            <td>
-                <span class="pill pill-{{ r.status|lower }}">{{ r.status }}</span>
-            </td>
-            <td>
-                #{{ r.claimed_individual_id }}: <strong>{{ r.legal_name }}</strong>
-            </td>
-            <td>{{ r.requesting_username }} (user #{{ r.requesting_user_id }})</td>
-            <td>{{ r.requesting_agency_name }}</td>
-            <td class="mono">{{ r.requested_at.strftime('%Y-%m-%d %H:%M') }}</td>
-            <td>
-                {% if r.status == 'PENDING' %}
-                    {% if r.cooldown_passed %}
-                        <span class="pill pill-success">passed</span>
-                    {% else %}
-                        <span class="pill pill-warn">until {{ r.cooldown_expires_at.strftime('%Y-%m-%d %H:%M') }}</span>
-                    {% endif %}
-                {% else %}
-                    <span class="muted">none</span>
-                {% endif %}
-            </td>
-            <td>
-                <span class="channel-tick {% if r.biometric_verified %}on{% else %}off{% endif %}" title="Biometric">B</span>
-                <span class="channel-tick {% if r.sworn_statement_present %}on{% else %}off{% endif %}" title="Sworn Statement">S</span>
-                <span class="channel-tick {% if r.witness_present %}on{% else %}off{% endif %}" title="Witness Agency">W</span>
-            </td>
-            <td>
-                {% if r.decided_at %}
-                    by <strong>{{ r.decided_by_username }}</strong><br>
-                    <span class="mono">{{ r.decided_at.strftime('%Y-%m-%d %H:%M') }}</span>
-                {% else %}
-                    <span class="muted">pending</span>
-                {% endif %}
-            </td>
-            <td class="actions">
-                {% if r.status == 'PENDING' and current_user.role in ('admin', 'operator') %}
-                    {% if not r.biometric_verified %}
-                    <form method="post" action="{{ url_for('uc9_record_channel', recovery_id=r.recovery_id) }}" class="inline-form">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <input type="hidden" name="channel" value="BIOMETRIC">
-                        <button type="submit" class="btn btn-sm">Record biometric</button>
-                    </form>
-                    {% endif %}
-                    {% if not r.sworn_statement_present %}
-                    <form method="post" action="{{ url_for('uc9_record_channel', recovery_id=r.recovery_id) }}" class="inline-form">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <input type="hidden" name="channel" value="SWORN">
-                        <input type="text" name="sworn_statement_hash" placeholder="SHA-256 of the statement" pattern="[0-9a-fA-F]{64}" required aria-label="SHA-256 of the sworn statement">
-                        <button type="submit" class="btn btn-sm">Record statement</button>
-                    </form>
-                    {% endif %}
-                    {% if not r.witness_present %}
-                    <form method="post" action="{{ url_for('uc9_record_channel', recovery_id=r.recovery_id) }}" class="inline-form">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <input type="hidden" name="channel" value="WITNESS">
-                        <button type="submit" class="btn btn-sm">Co-sign as witness</button>
-                    </form>
-                    {% endif %}
-                {% endif %}
-                {% if r.status == 'PENDING' and current_user.role == 'admin' %}
-                    <a href="{{ url_for('uc9_decide', recovery_id=r.recovery_id) }}" class="btn btn-sm btn-gold">Decide</a>
-                {% elif r.status == 'PENDING' %}
-                    <span class="muted">admin only</span>
-                {% endif %}
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
-{% endif %}
-
-<div class="info-panel">
-    <h2>Out-of-band channels</h2>
-    <p>Each PENDING request requires three independent channels verified before an APPROVED decision is permitted:</p>
-    <ul>
-        <li><strong>B: Biometric</strong>: holder presents at the requesting agency for live biometric capture.</li>
-        <li><strong>S: Sworn statement</strong>: holder signs an affidavit; only its hash is stored (a hash-only commitment, never the plaintext).</li>
-        <li><strong>W: Witness agency</strong>: an independent agency co-signs the recovery.</li>
-    </ul>
-    <p class="footnote">
-        These channels are designed to have independent failure modes. Compromising one is not enough.
-        See <code>docs/design/recovery-ceremony.md</code> for the adversary walk.
-    </p>
+<aside class="two-side sect" aria-labelledby="what-h">
+    <h2 id="what-h">What an approval needs</h2>
+    <p>The waiting period must be over and all three checks recorded.</p>
+    <dl class="rules">
+        <dt>Biometric</dt>
+        <dd>The person comes to the requesting authority and is checked there, live.</dd>
+        <dt>Sworn statement</dt>
+        <dd>The person signs a statement. Only its fingerprint is kept here, never its text.</dd>
+        <dt>Second authority</dt>
+        <dd>Someone from an authority other than the requesting one signs for it too.</dd>
+    </dl>
+    <p>The three are kept apart so that one of them going wrong is not enough. Operators and administrators record them. Only an administrator decides.</p>
+    <p class="note" title="UC-9, uc9_record_recovery_channel and uc9_complete_recovery; docs/design/recovery-ceremony.md">The database itself holds these rules.</p>
+</aside>
 </div>
 {% endblock %}

@@ -28,7 +28,7 @@ export COMPOSE_PROJECT_NAME=polaris-try POLARIS_DOMAIN=localhost
 COMPOSE=(docker compose -f "${ROOT}/polaris_web/docker-compose.prod.yml"
          -f "${ROOT}/polaris_web/docker-compose.citest.yml" -f "${HERE}/names.yml")
 NET=polaris-try_polaris-net
-PROM_IMAGE="prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
+PROM_IMAGE="prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c"
 BB_IMAGE="prom/blackbox-exporter:v0.30.0@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e"
 PROM=polaris-alerts-drill-prometheus BB=polaris-alerts-drill-blackbox
 WORK="$(mktemp -d)"

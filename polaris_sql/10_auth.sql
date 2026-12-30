@@ -128,35 +128,35 @@ INSERT INTO AgencyTrustAttestation
 VALUES
     -- TSA (4) → federal NY (1), TRAVEL
     (4, 1, (SELECT context_id FROM VerificationContext WHERE context_type='TRAVEL'),
-     '2026-01-15 09:00:00', '2027-01-15',
+     '2026-01-15 09:00:00', '2035-01-15',
      (SELECT user_id FROM admin_user)),
     -- TSA (4) → PA (2), TRAVEL
     (4, 2, (SELECT context_id FROM VerificationContext WHERE context_type='TRAVEL'),
-     '2026-01-15 09:00:00', '2027-01-15',
+     '2026-01-15 09:00:00', '2035-01-15',
      (SELECT user_id FROM admin_user)),
     -- TSA (4) → CA (3), TRAVEL
     (4, 3, (SELECT context_id FROM VerificationContext WHERE context_type='TRAVEL'),
-     '2026-01-15 09:00:00', '2027-01-15',
+     '2026-01-15 09:00:00', '2035-01-15',
      (SELECT user_id FROM admin_user)),
     -- Bank (5) → federal NY (1), BANKING
     (5, 1, (SELECT context_id FROM VerificationContext WHERE context_type='BANKING'),
-     '2026-01-15 09:00:00', '2027-01-15',
+     '2026-01-15 09:00:00', '2035-01-15',
      (SELECT user_id FROM admin_user)),
     -- Bank (5) → PA (2), BANKING
     (5, 2, (SELECT context_id FROM VerificationContext WHERE context_type='BANKING'),
-     '2026-01-15 09:00:00', '2027-01-15',
+     '2026-01-15 09:00:00', '2035-01-15',
      (SELECT user_id FROM admin_user)),
     -- Bank (5) → CA (3), BANKING
     (5, 3, (SELECT context_id FROM VerificationContext WHERE context_type='BANKING'),
-     '2026-01-15 09:00:00', '2027-01-15',
+     '2026-01-15 09:00:00', '2035-01-15',
      (SELECT user_id FROM admin_user)),
     -- federal NY (1) → CA (3), EMPLOYMENT
     (1, 3, (SELECT context_id FROM VerificationContext WHERE context_type='EMPLOYMENT'),
-     '2026-01-15 09:00:00', '2027-01-15',
+     '2026-01-15 09:00:00', '2035-01-15',
      (SELECT user_id FROM admin_user)),
     -- Allegheny County Health (6) → federal NY (1), GOVERNMENT_BENEFITS
     (6, 1, (SELECT context_id FROM VerificationContext WHERE context_type='GOVERNMENT_BENEFITS'),
-     '2026-01-15 09:00:00', '2027-01-15',
+     '2026-01-15 09:00:00', '2035-01-15',
      (SELECT user_id FROM admin_user));
 
 -- ----------------------------------------------------------------------------
@@ -185,7 +185,7 @@ INSERT INTO TokenStateEpoch
 VALUES
     ('21117a445f1c449c08cb21d8e845d1101b9b7db0aa8d49c8a3a1609063a5bc72',
      '2026-02-10 12:00:00',
-     '2027-02-10 12:00:00',
+     '2035-02-10 12:00:00',
      3,
      '2026-02-10 12:00:00',
      (SELECT user_id FROM AppUser WHERE username='admin'));

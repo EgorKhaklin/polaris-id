@@ -33,6 +33,10 @@
 #   3. Database restart: `compose restart postgres`. Measured the same way
 #      (a route that reads the database fails while it is down). Ceiling: 60 s, and
 #      the app containers must recover without being restarted.
+#   4. Two deploys that find the database's container gone and make it anew.
+#      At the address it had: the pooler is not touched. At another address,
+#      since another container holds the old one: the pooler, which looked the
+#      old one up a moment before, is started again. Both must go through.
 #
 # The numbers land in POLARIS_WINDOW_OUT (JSON) and on stdout; the ceilings
 # are hard assertions so a regression that makes an edge or database come back
@@ -100,8 +104,11 @@ cleanup() {
     # then put the Caddyfile back, then drop the workspace.
     if [[ -n "${TRAFFIC_PID:-}" ]]; then kill -TERM "$TRAFFIC_PID" 2>/dev/null || true; wait "$TRAFFIC_PID" 2>/dev/null || true; fi
     restore_caddyfile
+    release_addresses
     rm -rf "$WORK"
 }
+HOLDER="polaris-window-drill-$$"
+release_addresses() { for i in $(docker ps -aq --filter "name=${HOLDER}-"); do docker rm -f "$i" >/dev/null 2>&1 || true; done; }
 trap cleanup EXIT
 # It recreates a service from the host's image tags (building it if missing): one build or deploy at a time.
 source "${ROOT}/scripts/polaris-host-lock.sh"
@@ -186,6 +193,57 @@ app_ids_after=$(compose ps -q app app-green 2>/dev/null | sort | tr '\n' ' ')
 [[ "$app_ids_before" == "$app_ids_after" ]] || fail "the app containers were replaced during the database restart; recovery must not need an app restart"
 wait_edge 30 || fail "stack not healthy after the database restart"
 
+echo "== 4. a deploy that makes the database's container anew =="
+cid() { compose ps -q "$1" | sed -n 1p; }
+NET=$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$(cid pgbouncer)" | sed -n 1p)
+address() { docker inspect --format "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" "$1"; }
+pooler() { docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(cid pgbouncer)"; }
+hold() {  # hold N: a container that does nothing but have an address on the stack's network
+    docker run -d --name "${HOLDER}-$1" --network "$NET" --entrypoint sleep "$pool_image" 1800 >/dev/null || fail "could not start a container to hold an address"
+}
+deploy_without_the_database() {  # deploy_without_the_database WHERE
+    ( cd "$ROOT" && POLARIS_DOMAIN="${POLARIS_DOMAIN:-localhost}" bash scripts/polaris-deploy.sh prod --no-pull ) > "$WORK/deploy.log" 2>&1 \
+        || { tail -40 "$WORK/deploy.log"; fail "the deploy did not go through with the database made anew at $1"; }
+    db_healthy || fail "the application does not reach the database after the deploy that made it anew at $1"
+}
+above() { [[ "$1" != "$2" && "$(printf '%s\n' "$1" "$2" | sort -V | tail -1)" == "$1" ]]; }
+pool_image=$(docker inspect --format '{{.Config.Image}}' "$(cid pgbouncer)")
+pg_address=$(address "$(cid postgres)")
+# A container gets the lowest free address. Containers are started until one is above the database, and that one
+# is removed: every address below the database's is then taken, and its own is the next, whatever ran here before.
+for i in $(seq 1 30); do hold "$i"; above "$(address "${HOLDER}-$i")" "$pg_address" && break; done
+above "$(address "${HOLDER}-$i")" "$pg_address" || fail "30 containers did not take the free addresses below the database's ${pg_address}"
+docker rm -f "${HOLDER}-$i" >/dev/null
+# Started here, so that what the pooler has looked up is seconds old and stays its answer until the deploy asks.
+compose restart pgbouncer >/dev/null 2>&1 || fail "could not restart the pooler"
+for i in $(seq 1 60); do db_healthy && break; sleep 1; done
+db_healthy || fail "the application does not reach the database after the pooler's restart"
+
+pool_before=$(pooler)
+compose rm -sf postgres >/dev/null 2>&1 || fail "could not remove the database's container"
+deploy_without_the_database "the address it had"
+[[ "$(address "$(cid postgres)")" == "$pg_address" ]] || fail "the database was at ${pg_address} and is at $(address "$(cid postgres)"), not at the same address"
+[[ "$(pooler)" == "$pool_before" ]] || fail "the database is at the address it had, and the deploy touched the pooler: was ${pool_before}, is $(pooler)"
+echo "  made anew at ${pg_address}, the address it had: the deploy went through and did not touch the pooler"
+
+compose restart pgbouncer >/dev/null 2>&1 || fail "could not restart the pooler"
+for i in $(seq 1 60); do db_healthy && break; sleep 1; done
+db_healthy || fail "the application does not reach the database after the pooler's restart"
+pool_before=$(pooler); taken=""
+compose rm -sf postgres >/dev/null 2>&1 || fail "could not remove the database's container"
+for i in $(seq 31 40); do
+    hold "$i"
+    if [[ "$(address "${HOLDER}-$i")" == "$pg_address" ]]; then taken="${HOLDER}-$i"; break; fi
+done
+[[ -n "$taken" ]] || fail "no container got the database's address ${pg_address}"
+deploy_without_the_database "another address"
+pg_now=$(address "$(cid postgres)")
+[[ "$pg_now" != "$pg_address" && "$(address "$taken")" == "$pg_address" ]] || fail "the database was at ${pg_address} and is at ${pg_now}, not at another address"
+[[ "$(pooler)" != "$pool_before" ]] || fail "the pooler reached the database at another address without being started again: this case shows nothing"
+echo "  made anew at ${pg_now}, with another container at ${pg_address}: the deploy started the pooler again and went through"
+release_addresses
+wait_edge 30 || fail "stack not healthy after the deploys"
+
 python3 - "$OUT" "$r_req" "$r_drops" "$r_lat" "$r_raw" "$r_other" "$e_win" "$e_drops" "$e_req" "$e_lat" "$d_win" "$d_drops" "$d_req" "$d_lat" <<'PYEOF'
 import json, sys
 out, r_req, r_drops, r_lat, r_raw, r_other, e_win, e_drops, e_req, e_lat, d_win, d_drops, d_req, d_lat = sys.argv[1:]
@@ -198,4 +256,4 @@ summary = {
 json.dump(summary, open(out, "w"), indent=2)
 print(json.dumps(summary))
 PYEOF
-echo "== WINDOW DRILL PASSED: configuration reload applied live with no failure after one retry; recreation windows measured and within ceilings =="
+echo "== WINDOW DRILL PASSED: configuration reload applied live with no failure after one retry; recreation windows measured and within ceilings; the pooler follows a database made anew =="

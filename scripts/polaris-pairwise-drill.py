@@ -12,9 +12,10 @@ identifier.
 
 This drill proves what changed and, just as carefully, what did not.
 
-  WHAT CHANGED   The subject and the presentation handle are now derived under the relying
-                 party's own scope. Stable where an account needs it (the same person
-                 returning to the same verifier), unrecognisable across verifiers.
+  WHAT CHANGED   The subject is made under a key of that one relying party, and the
+                 presentation handle under the verifier's own scope. Stable where an account
+                 needs it (the same person returning to the same verifier), unrecognizable
+                 across verifiers.
 
   WHAT DID NOT   A plain presentation still SHOWS a verifier the token value, the issuer's
                  signature and the holder's public key, each stable everywhere. Two
@@ -22,9 +23,10 @@ This drill proves what changed and, just as carefully, what did not.
                  9 asserts exactly that, so nobody reads this drill as a proof of something
                  stronger. `verify_presentation` reports it as `correlation: "exposed"`.
 
-  THE STRONG     With a zero-knowledge proof stapled, the handle is P9.3's scoped
-  FORM           nullifier and the verifier is shown no stable credential at all:
-                 `correlation: "bounded"`. Case 10 shows the verdict says which it got.
+  THE STRONG     With a zero-knowledge proof in place of the credential, the handle is P9.3's
+  FORM           scoped nullifier and the verifier is shown no stable credential at all:
+                 `correlation: "bounded"`. Case 10 shows the verdict says which it got. Beside
+                 a credential the handle stays the credential's own (case 10b).
 
 Bounded rather than permanent. That is the honest claim and this drill holds it to it.
 
@@ -32,6 +34,7 @@ Run: python3 scripts/polaris-pairwise-drill.py
 Exit 0 iff every case holds.
 """
 import hashlib
+import hmac
 import importlib.util
 import os
 import sys
@@ -76,9 +79,11 @@ def main():
     # The app's subject derivation, reproduced here from its specification rather than by
     # importing app.py, which needs a database. check_pairwise_presentation pins that the
     # app really uses this construction.
-    def subject(token_value, client_id):
-        return hashlib.sha3_256(("polaris-pairwise/1|%s|%s" % (token_value, client_id))
-                                .encode("utf-8")).hexdigest()
+    keys = {CLINIC: os.urandom(32), LIBRARY: os.urandom(32)}     # the issuer's, one per relying party
+
+    def subject(token_value, client_id, key=None):
+        return hmac.new(key or keys[client_id], ("polaris-login-subject/2|%s|%s" % (token_value, client_id))
+                        .encode("utf-8"), hashlib.sha256).hexdigest()
 
     print("two relying parties: %s and %s" % (CLINIC, LIBRARY))
     print()
@@ -95,6 +100,15 @@ def main():
     #    token value alone; assert the new one is not that value.
     ok &= _row("the subject is no longer the global SHA3-256(token_value)",
                subject(TOKEN_A, CLINIC) == hashlib.sha3_256(TOKEN_A.encode()).hexdigest(), False)
+
+    # 3b. The clinic was shown the whole credential and knows its own subject. Without the library's
+    #     key, none of what it can compute is the library's subject.
+    statement = ("polaris-login-subject/2|%s|%s" % (TOKEN_A, LIBRARY)).encode("utf-8")
+    guesses = {hashlib.sha3_256(("polaris-pairwise/1|%s|%s" % (TOKEN_A, LIBRARY)).encode("utf-8")).hexdigest(),
+               hashlib.sha256(statement).hexdigest(), hashlib.sha3_256(statement).hexdigest(),
+               subject(TOKEN_A, LIBRARY, key=bytes.fromhex(subject(TOKEN_A, CLINIC)))}
+    ok &= _row("a relying party shown the credential cannot compute the other's subject",
+               subject(TOKEN_A, LIBRARY) in guesses, False)
 
     # 4. Two people at one verifier stay distinct, or the verifier could not tell them apart.
     ok &= _row("two different people at one verifier get different subjects",
@@ -113,6 +127,8 @@ def main():
     ok &= _row("a handle with no verifier scope is refused, not globalised",
                V.pairwise_handle(HOLDER_KEY_A, None), None)
     ok &= _row("...and so is one with no holder key", V.pairwise_handle("", CLINIC), None)
+    ok &= _row("...and one of a name that has no UTF-8 encoding, in both",
+               (V.pairwise_handle("\ud800", CLINIC), sdk_handle("\ud800", CLINIC)), (None, None))
 
     # 8. Comparing across scopes must not be reported as a match. A verifier that read a
     #    False here as "different person" would be wrong; the honest answer is "cannot tell".
@@ -151,13 +167,14 @@ def main():
 
     # 10b. And the case the old fixture actually built: a nullifier arriving beside the
     # material it exists to withhold. Two verifiers holding this transcript correlate on the
-    # token value in one comparison, whatever handle they were told to key on.
+    # token value in one comparison, whatever handle they were told to key on. The handle comes
+    # from the credential, which this verifier reads, and not from the proof, which it does not check.
     mixed = dict(presentation, zk_proof=ZK)
     mixed_verdict = V.verify_presentation(mixed, verifier_scope=CLINIC)
     ok &= _row("a nullifier beside a stable token value is EXPOSED, not bounded",
                mixed_verdict["correlation"], "exposed")
-    ok &= _row("...and the handle it should store is still the nullifier",
-               mixed_verdict["pairwise_handle"], nullifier)
+    ok &= _row("...and the handle it should store is the credential's own",
+               mixed_verdict["pairwise_handle"], V.pairwise_handle(TOKEN_A, CLINIC))
 
     # 11. Without a scope the verifier is given no handle at all, rather than a global one.
     plain = V.verify_presentation(presentation)
@@ -171,9 +188,9 @@ def main():
                   "have printed its summary regardless.", file=sys.stderr)
             return 1
         print("OK: a presentation carries no value a relying party should key its records by that is "
-              "stable across verifiers. The login subject and the presentation handle are both "
-              "derived under the relying party's own scope: stable where an account needs it, "
-              "unrecognisable at the next verifier. The bound is asserted, not glossed: a plain "
+              "stable across verifiers. The login subject is made under a key of the one relying party "
+              "and the presentation handle under the verifier's own scope: stable where an account needs "
+              "it, unrecognizable at the next verifier. The bound is asserted, not glossed: a plain "
               "presentation still shows the token value and the issuer signature, so the verdict "
               "calls that correlation EXPOSED, and only the zero-knowledge form, whose handle is "
               "P9.3's scoped nullifier, is called BOUNDED.")

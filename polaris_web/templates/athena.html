@@ -19,20 +19,13 @@
 {%- elif status == 'inconclusive' %}{{ ui.pill('plain', 'Not run') }}
 {%- else %}{{ ui.pill('danger', 'Accepted: not enforced') }}{% endif %}
 {%- endmacro %}
-<header class="page-head">
-    <div class="page-head-text">
-        <p class="eyebrow">Governance</p>
-        <h1>Athena</h1>
-        <p class="lede">The constitution as this database holds it: every mechanism a rule names,
-           looked up in the database's catalogue when this page was opened.</p>
-    </div>
-</header>
+{{ ui.page_head('Athena', lede='The rules this system is built on, and what holds each one. What the database holds was looked up there when you opened this page.') }}
 
-<section class="board-summary" aria-label="The constitution at a glance">
+<section class="board-summary" aria-label="The rules at a glance">
     <div class="board-stat{% if s.not_in_force %} board-stat-danger{% endif %}">
         <span class="board-n">{{ s.not_in_force }}</span><span class="board-l">not in force</span>
     </div>
-    <div class="board-stat board-stat-ok">
+    <div class="board-stat">
         <span class="board-n">{{ s.in_force }}</span><span class="board-l">in force in this database</span>
     </div>
     <div class="board-stat">
@@ -43,39 +36,47 @@
     </div>
 </section>
 <p class="board-when">Read from <span class="mono">{{ board.database }}</span> at
-   <time class="mono" datetime="{{ board.verified_at.isoformat() }}">{{ board.verified_at.strftime('%Y-%m-%d %H:%M:%S %Z') }}</time>.
-   Present and switched on is not the same as refusing: a trigger whose function had been rewritten
-   to let writes through would still read as in force here.{% if can_selftest %} The self-test
-   attempts the forbidden writes, and each rule it covers shows on its card what happened.{% endif %}
-   The repository's mutation drills remove these mechanisms one at a time and require a test to fail.</p>
+   <time datetime="{{ board.verified_at.isoformat() }}">{{ board.verified_at.strftime('%Y-%m-%d %H:%M:%S %Z') }}</time>.</p>
+<details class="fold board-about">
+    <summary>What "in force" means here</summary>
+    <p>Present and switched on is not the same as refusing: a trigger whose function had been rewritten
+       to let writes through would still read as in force here.{% if can_selftest %} The self-test
+       attempts the forbidden writes, and each rule it covers shows what happened.{% endif %}
+       The repository's mutation drills remove these mechanisms one at a time and require a test to fail.</p>
+</details>
 
 <div class="athena-shell">
   <nav class="athena-tabs" role="tablist" aria-label="Athena views">
-    <button data-athena-tab="constitution" class="athena-tab athena-tab-active" role="tab" aria-selected="true" type="button">Constitution</button>
+    <button data-athena-tab="constitution" class="athena-tab athena-tab-active" role="tab" aria-selected="true" type="button">Rules</button>
     <button data-athena-tab="authority" class="athena-tab" role="tab" aria-selected="false" type="button">Authority</button>
-    <button data-athena-tab="proof" class="athena-tab" role="tab" aria-selected="false" type="button">Proof policy</button>
-    <button data-athena-tab="trust" class="athena-tab" role="tab" aria-selected="false" type="button">Trust graph</button>
+    <button data-athena-tab="proof" class="athena-tab" role="tab" aria-selected="false" type="button">Proof</button>
+    <button data-athena-tab="trust" class="athena-tab" role="tab" aria-selected="false" type="button">Trust</button>
   </nav>
 
-  {# ---- Constitution: C1-C10 and the Vocation, each mechanism as this database holds it ---- #}
+  {# ---- The rules: C1-C10 and the Vocation, each mechanism as this database holds it ---- #}
   <section data-athena-panel="constitution" class="athena-panel board" role="tabpanel">
     {% if can_selftest %}
-    <section class="selftest panel" id="selftest" aria-labelledby="selftest-h">
-      <div class="panel-head">
+    <section class="selftest" id="selftest" aria-labelledby="selftest-h">
+      <div class="sect-head">
         <h2 id="selftest-h">Self-test</h2>
         <form method="post" action="{{ url_for('athena_self_test') }}#selftest">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button type="submit" class="btn btn-sm">{{ ui.icon('shield-check') }}{% if selftest %}Run it again{% else %}Run the self-test{% endif %}</button>
+          <button type="submit" class="btn btn-primary">{% if selftest %}Run it again{% else %}Run the self-test{% endif %}</button>
         </form>
       </div>
-      <p class="help">Attempts each forbidden write below on this application's own database
-         connection, each inside a savepoint, in a transaction that is always rolled back. Nothing a
-         probe does is kept. A refused insert can still advance a sequence, and the database logs
-         each refusal under <code>application_name</code> <code>polaris-athena-selftest</code>; expect
-         those lines when you run it.</p>
+      <p class="help">Tries a forbidden write against each rule it covers, on this database, and takes it
+         back. Nothing it does is kept. A rule it covers says so below; the others are held by what
+         their entry names.</p>
+      <details class="fold">
+        <summary>How it runs, and what it leaves in the database log</summary>
+        <p class="help">Each write is attempted on this application's own database connection, inside a
+           savepoint, in a transaction that is always rolled back. A refused insert can still advance a
+           sequence, and the database logs each refusal under <code>application_name</code>
+           <code>polaris-athena-selftest</code>; expect those lines when you run it.</p>
+      </details>
       {% if selftest %}
       <p class="selftest-who">Ran as <span class="mono">{{ selftest.role }}</span> at
-         <time class="mono" datetime="{{ selftest.at.isoformat() }}">{{ selftest.at.strftime('%Y-%m-%d %H:%M:%S %Z') }}</time>:
+         <time datetime="{{ selftest.at.isoformat() }}">{{ selftest.at.strftime('%Y-%m-%d %H:%M:%S %Z') }}</time>:
          {{ selftest.held }} of {{ selftest.probes|length }} refused as expected{% if selftest.otherwise %},
          {{ selftest.otherwise }} refused by something else{% endif %}{% if selftest.exempt %},
          {{ selftest.exempt }} accepted because the owner is exempt{% endif %}{% if selftest.not_run %},
@@ -85,26 +86,26 @@
          deliberately do not bind the owner, which runs the issuance and recovery procedures; in
          production the application connects as <span class="mono">polaris_app</span>.{% endif %}</p>
       <div class="table-wrap">
-        <table class="data selftest-table">
+        <table class="data rows selftest-table">
           <thead><tr><th scope="col">Rule</th><th scope="col">The write attempted</th><th scope="col">Result</th>
                      <th scope="col">Refused by</th></tr></thead>
           <tbody>
             {% for p in selftest.probes %}
             <tr>
-              <td class="mono">{{ p.rule }}</td>
-              <td>{{ p.attempt }}<p class="mech-detail">Should be refused by <code>{{ p.expected }}</code></p></td>
-              <td>{{ probe_pill(p.status) }}</td>
-              <td>{% if p.refused_by %}<code>{{ p.refused_by }}</code>{% if p.sqlstate %} <span class="muted mono">{{ p.sqlstate }}</span>{% endif %}
+              <td data-label="Rule">{{ p.rule }}</td>
+              <td class="row-name">{{ p.attempt }}<p class="mech-detail">Should be refused by <code>{{ p.expected }}</code></p></td>
+              <td data-label="Result">{{ probe_pill(p.status) }}</td>
+              <td data-label="Refused by">{% if p.refused_by %}<code>{{ p.refused_by }}</code>{% if p.sqlstate %} <span class="muted mono">{{ p.sqlstate }}</span>{% endif %}
                   {% if p.message %}<p class="mech-detail">{{ p.message }}</p>{% endif %}
-                  {% elif p.message %}<span class="muted">{{ p.message|capitalize }}</span>{% else %}&mdash;{% endif %}</td>
+                  {% elif p.message %}<span class="muted">{{ p.message|capitalize }}</span>{% else %}<span class="muted">nothing</span>{% endif %}</td>
             </tr>
             {% endfor %}
             {% set c = selftest.clamp %}
             <tr>
-              <td class="mono">C8</td>
-              <td>Ask the Atlas breakdown for {{ '{:,}'.format(c.asked) }} rows<p class="mech-detail">Should be clamped to <code>_ATLAS_MAX_CATEGORIES = {{ c.cap }}</code></p></td>
-              <td>{% if c.held %}{{ ui.pill('info', 'Clamped by the application') }}{% else %}{{ ui.pill('danger', 'Not clamped') }}{% endif %}</td>
-              <td>HTTP {{ c.status }}: the route allowed {{ c.limit if c.limit is not none else '?' }} and returned {{ c.count if c.count is not none else '?' }}</td>
+              <td data-label="Rule">C8</td>
+              <td class="row-name">Ask the Atlas breakdown for {{ '{:,}'.format(c.asked) }} rows<p class="mech-detail">Should be clamped to <code>_ATLAS_MAX_CATEGORIES = {{ c.cap }}</code></p></td>
+              <td data-label="Result">{% if c.held %}{{ ui.pill('info', 'Clamped by the application') }}{% else %}{{ ui.pill('danger', 'Not clamped') }}{% endif %}</td>
+              <td data-label="Refused by">HTTP {{ c.status }}: the route allowed {{ c.limit if c.limit is not none else '?' }} and returned {{ c.count if c.count is not none else '?' }}</td>
             </tr>
           </tbody>
         </table>
@@ -116,15 +117,15 @@
     {% set p = tested.get(r.rule_code) %}
     {# The catalogue says in force and the write went through: the two findings disagree. #}
     <article class="rule-card rule-{{ r.state }}{% if p and p.status == 'accepted' %} rule-contradicted{% endif %}" id="rule-{{ r.rule_code|lower }}">
-      <header class="rule-head">
-        <span class="rule-code mono">{{ r.rule_code }}</span>
+      <div>
+        <p class="rule-code">{% if r.rule_code == 'VOCATION' %}The vocation, above the rules{% else %}Rule {{ r.rule_code }}, {{ r.layer|lower }}{% endif %}</p>
         <h2 class="rule-title">{{ r.title }}</h2>
-        <span class="type-tag">{{ r.layer|lower }}</span>
-        {% if r.state == 'in_force' %}{{ ui.pill('success', 'In force') }}
-        {% elif r.state == 'not_in_force' %}{{ ui.pill('danger', 'Not in force') }}
-        {% else %}{{ ui.pill('plain', 'Checked in the repository') }}{% endif %}
-      </header>
-      <p class="rule-statement">{{ r.statement }}</p>
+        <p class="rule-statement">{{ r.statement }}</p>
+      </div>
+      <div class="rule-held">
+      {% if r.state == 'in_force' %}{{ ui.pill('ACTIVE', 'In force') }}
+      {% elif r.state == 'not_in_force' %}{{ ui.pill('danger', 'Not in force') }}
+      {% else %}{{ ui.pill('plain', 'Checked in the repository') }}{% endif %}
       {% if p %}
       <p class="rule-tested"><span class="rule-tested-label">Self-test</span>{{ probe_pill(p.status) }}
          <span>{{ p.attempt }}:
@@ -139,25 +140,25 @@
          {{ c.limit if c.limit is not none else '?' }} and returned {{ c.count if c.count is not none else '?' }}. <a href="#selftest">The run</a></span></p>
       {% elif can_selftest and r.rule_code in probed %}
       <p class="rule-tested rule-untested"><span class="rule-tested-label">Self-test</span>{{ ui.pill('plain', 'Not run yet') }}
-         <span>The catalogue shows what holds this rule; <a href="#selftest">the self-test</a> attempts the write it forbids.</span></p>
+         <span><a href="#selftest">The self-test</a> attempts the write this rule forbids.</span></p>
       {% endif %}
       {% if r.guards %}
-      <details class="rule-guards"{% if r.guards_held < r.guards|length %} open{% endif %}>
+      <details class="fold"{% if r.guards_held < r.guards|length %} open{% endif %}>
         <summary>
-          {% if r.guards_held == r.guards|length %}{{ ui.pill('success', 'In force') }}{% else %}{{ ui.pill('danger', 'Not in force') }}{% endif %}
+          {% if r.guards_held < r.guards|length %}{{ ui.pill('danger', 'Not in force') }}{% endif %}
           <span>{{ r.guards_held }} of {{ r.guards|length }} tables carry a switched-on trigger that every
                 UPDATE and DELETE passes through</span>
-          <span class="guards-toggle" aria-hidden="true">{{ ui.icon('chevron-down') }}</span>
         </summary>
-        <div class="table-wrap">
-          <table class="data guard-table">
+        <div class="table-wrap guard-wrap" tabindex="0" role="region" aria-label="The tables and their triggers">
+          <table class="data rows guard-table">
             <thead><tr><th scope="col">Table</th><th scope="col">Trigger</th><th scope="col">In this database</th></tr></thead>
             <tbody>
-              {% for g in r.guards %}
+              {# The ones that are not in force come first: the list scrolls. #}
+              {% for g in r.guards|rejectattr('status', 'equalto', 'in_force')|list + r.guards|selectattr('status', 'equalto', 'in_force')|list %}
               <tr>
-                <td>{{ g.note.split(':')[0] }}</td>
-                <td class="mono">{{ g.name }}</td>
-                <td>{% if g.status == 'in_force' %}{{ g.detail }}{% else %}<span class="mech-reason">{{ g.reason|capitalize }}</span>{% endif %}</td>
+                <td class="row-name">{{ g.note.split(':')[0] }}</td>
+                <td data-label="Trigger"><code>{{ g.name }}</code></td>
+                <td data-label="In this database">{% if g.status == 'in_force' %}{{ g.detail }}{% else %}<span class="mech-reason">{{ g.reason|capitalize }}</span>{% endif %}</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -165,12 +166,16 @@
         </div>
       </details>
       {% endif %}
+      {# Folded while every one of them holds; open as soon as one does not. #}
+      {% set broken = r.mechanisms|selectattr('status', 'equalto', 'not_in_force')|list|length %}
+      <details class="fold"{% if broken %} open{% endif %}>
+      <summary>{% if broken %}{{ broken }} of {{ r.mechanisms|length }} not in force{% else %}What holds it: {{ r.mechanisms|length }} {{ 'mechanism' if r.mechanisms|length == 1 else 'mechanisms' }}{% endif %}</summary>
       <ul class="mech-list">
         {% for m in r.mechanisms %}
         <li class="mech mech-{{ m.status }}">
           <div class="mech-line">
-            {% if m.status == 'in_force' and m.source == 'application' %}{{ ui.pill('info', 'Holds here') }}
-            {% elif m.status == 'in_force' %}{{ ui.pill('success', 'In force') }}
+            {% if m.status == 'in_force' and m.source == 'application' %}{{ ui.pill('ACTIVE', 'Holds here') }}
+            {% elif m.status == 'in_force' %}{{ ui.pill('ACTIVE', 'In force') }}
             {% elif m.status == 'not_in_force' %}{{ ui.pill('danger', 'Not in force') }}
             {% else %}{{ ui.pill('plain', 'In the repository') }}{% endif %}
             <span class="mech-kind">{{ m.label }}</span>
@@ -179,11 +184,13 @@
           {% if m.reason %}<p class="mech-reason">{{ m.reason|capitalize }}.</p>{% endif %}
           {% if m.detail %}<p class="mech-detail">{{ m.detail }}</p>{% elif m.note %}<p class="mech-detail">{{ m.note }}</p>{% endif %}
           {% if m.definition %}
-          <details class="mech-def"><summary>Definition in this database</summary><pre>{{ m.definition }}</pre></details>
+          <details class="fold mech-def"><summary>Definition in this database</summary><pre>{{ m.definition }}</pre></details>
           {% endif %}
         </li>
         {% endfor %}
       </ul>
+      </details>
+      </div>
     </article>
     {% endfor %}
   </section>
@@ -191,84 +198,83 @@
   {# ---- Authority: the authority chain + the deprecation blast radius ---- #}
   <section data-athena-panel="authority" class="athena-panel" role="tabpanel" hidden>
     <div class="athena-cols">
-      <div class="athena-card">
-        <h3>Why may an agency issue?</h3>
-        <p class="athena-help">Resolve the authority chain: an agency and an algorithm to the issuance grant that permits it. A missing grant means it may not issue.</p>
+      <section aria-labelledby="chain-h">
+        <div class="sect-head"><h2 id="chain-h">May this authority issue?</h2></div>
+        <p class="athena-help">Follows the chain from an authority and an algorithm to the grant that lets it issue. With no grant, it may not.</p>
         <div class="athena-controls">
-          <label>Agency
+          <label>Authority
             <select data-athena-agency>
               {% for a in agencies %}<option value="{{ a.agency_id }}">{{ a.name }} ({{ a.jurisdiction }})</option>{% endfor %}
             </select>
           </label>
           <label>Algorithm
             <select data-athena-algorithm>
-              {% for al in algorithms %}<option value="{{ al.algorithm_id }}">{{ al.name }}{% if al.is_deprecated %} — deprecated{% endif %}</option>{% endfor %}
+              {% for al in algorithms %}<option value="{{ al.algorithm_id }}">{{ al.name }}{% if al.is_deprecated %}, deprecated{% endif %}</option>{% endfor %}
             </select>
           </label>
-          <button data-athena-chain-run type="button" class="athena-run">Explain</button>
+          <button data-athena-chain-run type="button" class="btn">Show the chain</button>
         </div>
         <div data-athena-chain class="athena-result" aria-live="polite"></div>
-      </div>
+      </section>
 
-      <div class="athena-card">
-        <h3>Blast radius of a deprecation</h3>
-        <p class="athena-help">If this algorithm is retired: which agencies are authorized on it, which contexts it currently serves, and its post-quantum successors. Authority-only — no token or event data.</p>
+      <section aria-labelledby="blast-h">
+        <div class="sect-head"><h2 id="blast-h">If an algorithm is retired</h2></div>
+        <p class="athena-help">Which authorities are authorized on it, which contexts it serves now, and what can take its place. It reads no credential and no event.</p>
         <div class="athena-controls">
           <label>Algorithm
             <select data-athena-blast-algorithm>
-              {% for al in algorithms %}<option value="{{ al.algorithm_id }}">{{ al.name }}{% if al.is_deprecated %} — deprecated{% endif %}</option>{% endfor %}
+              {% for al in algorithms %}<option value="{{ al.algorithm_id }}">{{ al.name }}{% if al.is_deprecated %}, deprecated{% endif %}</option>{% endfor %}
             </select>
           </label>
-          <button data-athena-blast-run type="button" class="athena-run">Blast radius</button>
+          <button data-athena-blast-run type="button" class="btn">Show what it touches</button>
         </div>
         <div data-athena-blast class="athena-result" aria-live="polite"></div>
-      </div>
+      </section>
     </div>
   </section>
 
   {# ---- Proof policy: what a context requires + its disclosure levels ---- #}
   <section data-athena-panel="proof" class="athena-panel" role="tabpanel" hidden>
-    <div class="athena-card">
-      <h3>Proof and disclosure policy</h3>
-      <p class="athena-help">What a verification context requires of a proof, and the C6-enforced disclosure levels it may request. A zero-knowledge verification leaves only an aggregate count.</p>
+    <section aria-labelledby="proof-h">
+      <div class="sect-head"><h2 id="proof-h">What a check may ask for</h2></div>
+      <p class="athena-help">What each context requires of a proof, and how much it may ask to be shown, a limit the server holds (rule C6). A zero-knowledge verification names no credential and no place.</p>
       <div class="athena-controls">
         <label>Context
           <select data-athena-context>
-            {% for c in contexts %}<option value="{{ c.context_id }}">{{ c.context_type }}</option>{% endfor %}
+            {% for c in contexts %}<option value="{{ c.context_id }}">{{ c.context_type.replace('_', ' ')|capitalize }}</option>{% endfor %}
           </select>
         </label>
-        <button data-athena-proof-run type="button" class="athena-run">Explain proof</button>
+        <button data-athena-proof-run type="button" class="btn">Show what it asks</button>
       </div>
       <div data-athena-proof class="athena-result" aria-live="polite"></div>
-    </div>
+    </section>
   </section>
 
   {# ---- Trust graph: current attestations (revoked/expired excluded) ---- #}
   <section data-athena-panel="trust" class="athena-panel" role="tabpanel" hidden>
-    <div class="athena-card">
-      <h3>Current trust graph</h3>
-      <p class="athena-help">Which agency relies on which, per context. Current attestations only; revoked and expired edges are excluded server-side.</p>
+    <section aria-labelledby="trust-h">
+      <div class="sect-head"><h2 id="trust-h">Who relies on whom{% if trust %} <span class="count">{{ trust|length }}</span>{% endif %}</h2></div>
+      <p class="athena-help">Which authority relies on which, in each context, today. Revoked and expired trust is left out by the server.</p>
       {% if trust %}
-      <div class="athena-table-wrap">
-        <table class="athena-table">
-          <thead><tr><th>Relying agency</th><th></th><th>Trusted agency</th><th>Context</th><th>Valid until</th></tr></thead>
+      <div class="table-wrap">
+        <table class="data rows">
+          <thead><tr><th scope="col">This authority</th><th scope="col">Relies on</th><th scope="col">Context</th><th scope="col">Valid until</th></tr></thead>
           <tbody>
             {% for t in trust %}
             <tr>
-              <td>{{ t.from_agency_name }}</td>
-              <td class="athena-arrow">relies on</td>
-              <td>{{ t.to_agency_name }}</td>
-              <td><span class="athena-ctx">{{ t.context_type }}</span></td>
-              <td class="athena-muted">{{ t.valid_until }}</td>
+              <td class="row-name">{{ t.from_agency_name }}</td>
+              <td data-label="Relies on">{{ t.to_agency_name }}</td>
+              <td data-label="Context">{{ t.context_type.replace('_', ' ')|capitalize if t.context_type else '' }}</td>
+              <td data-label="Valid until" class="nowrap">{{ t.valid_until }}</td>
             </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
       {% else %}
-      <p class="athena-empty">No current trust attestations.</p>
+      {{ ui.nothing('No authority relies on another today.') }}
       {% endif %}
-    </div>
+    </section>
   </section>
 </div>
 {% endblock %}

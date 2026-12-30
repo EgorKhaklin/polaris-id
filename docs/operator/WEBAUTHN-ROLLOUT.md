@@ -78,7 +78,7 @@ psql -d polaris -c "\d AppUser" | grep -E "webauthn_required_after|recovery_code
 # Confirm /settings/webauthn serves (login required)
 curl -fsS -o /dev/null -w '%{http_code}\n' "https://${POLARIS_DOMAIN}/settings/webauthn"
 # expect 302 to /login when not logged in
-# (on the mac dev launcher the app listens on http://localhost:2222 instead;
+# (on the laptop stack the app answers on http://localhost:2222 instead;
 #  in the compose stack the app is reachable only through Caddy)
 
 # Confirm the WebAuthn ceremony tests pass (needs the 3.12 venv, Postgres, Redis)
@@ -106,11 +106,11 @@ Phase 2 never has to start from a fully locked-out system.
 1. Sign in with the password as the admin (allowed while the account is in
    `grace_period`).
 2. Open `/settings/webauthn`.
-3. Click **Enroll WebAuthn credential**. The browser prompts for a hardware
+3. Give the key a name (for example `YubiKey 5C work-laptop`).
+4. Press **Register a key**. The browser prompts for a hardware
    security key or a platform authenticator, subject to
-   `POLARIS_WEBAUTHN_HARDWARE_ONLY`.
-4. Give the device a label (for example `YubiKey 5C work-laptop`) and
-   confirm. The credential is stored in `OperatorWebauthnCredential`.
+   `POLARIS_WEBAUTHN_HARDWARE_ONLY`. The credential is stored in
+   `OperatorWebauthnCredential`.
 5. Verify the audit row landed:
 
    ```sql

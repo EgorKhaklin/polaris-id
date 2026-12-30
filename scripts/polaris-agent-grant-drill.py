@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Egor Khaklin and the Polaris contributors
-"""polaris-agent-grant-drill.py - a person delegates to an agent without handing over their
-credential (roadmap P9.8).
+"""polaris-agent-grant-drill.py - a person authorizes an agent for named actions without handing
+over the holder key (roadmap P9.8).
 
 Under real ML-DSA-65, no mocking. The whole chain is five signatures deep:
 
@@ -254,8 +254,8 @@ def main():
             print("FAIL: this drill recorded NO cases. It tested nothing and would "
                   "have printed its summary regardless.", file=sys.stderr)
             return 1
-        print("OK: a person delegates to an agent without handing over their credential. The grant "
-              "names its actions, states its limits inside the signed statement so widening it "
+        print("OK: a person authorizes an agent for named actions without handing over the holder key. "
+              "The grant names its actions, states its limits inside the signed statement so widening it "
               "breaks the signature, expires on its own, and is ended by the holder's own key "
               "without the issuer being contacted or the human's credential being touched. It is "
               "not a bearer token: a stolen grant fails without the agent's key, and a genuine "

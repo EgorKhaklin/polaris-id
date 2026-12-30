@@ -1,86 +1,64 @@
+{# Anchor batches (docs/design/anchoring.md): read-only. A batch seals the anchor records of one
+   algorithm under one Merkle root. No code of Polaris sends a root to an outside ledger, so the page
+   offers none by name; a batch somebody marked as sent says so, with the ledger's name as they stored it.
+   CSP C5: no inline script. #}
 {% extends "base.html" %}
-{% block title %}Anchor Batches{% endblock %}
+{% block title %}Anchor batches{% endblock %}
 {% block content %}
-<h1>Anchor Batches</h1>
-<p class="subtitle">
-    Off-chain audit of record for DID anchoring.
-    Each batch groups one or more <code>BlockchainAnchor</code> rows under
-    a per-algorithm advisory lock; the <code>merkle_root</code> commits
-    the batch contents to whatever chain or registry the operator
-    chooses, at whatever cadence makes sense. The schema implements the
-    primitive; the operator decides timing.
-</p>
+{% import "_ui.html" as ui with context %}
+{{ ui.page_head('Anchor batches',
+                lede='An anchor is a fingerprint kept for one credential. A batch seals a group of them under a single fingerprint, so a change made to any of them afterwards shows.') }}
 
-<div class="actions-bar">
-    <span class="record-count">{{ rows|length }} batch(es) recorded</span>
-    {% if pending_anchors %}
-    <span class="record-count" style="margin-left: 1em;">
-        {{ pending_anchors }} anchor(s) pending (not yet batched)
-    </span>
-    {% endif %}
-</div>
-
-{% if not rows %}
-    <div class="empty-state">No anchor batches recorded.</div>
-{% else %}
-<table class="data">
-    <thead>
-        <tr>
-            <th>ID</th>
-            <th>Algorithm</th>
-            <th>Members</th>
-            <th>Merkle Root</th>
-            <th>Created</th>
-            <th>On-Chain</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for r in rows %}
-        {# id anchors serve the #batch-N deep links from tokens_detail #}
-        <tr id="batch-{{ r.batch_id }}">
-            <td class="mono">#{{ r.batch_id }}</td>
-            <td>
-                <span class="pill {% if r.quantum_resistant %}pill-success{% else %}pill-warn{% endif %}">
-                    {{ r.algorithm_name }}
-                </span>
-            </td>
-            <td class="mono">{{ r.member_count }} / {{ r.batch_size }}</td>
-            <td class="mono" title="{{ r.merkle_root }}">
-                {{ r.merkle_root[:8] }}…{{ r.merkle_root[-6:] }}
-            </td>
-            <td class="mono">{{ r.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
-            <td>
-                {% if r.committed_to_chain %}
-                    <span class="pill pill-success">
-                        {{ r.external_chain or 'COMMITTED' }}
-                    </span>
-                    {% if r.external_chain_tx %}
-                    <div class="mono footnote" title="{{ r.external_chain_tx }}">
-                        tx: {{ r.external_chain_tx[:10] }}…
-                    </div>
-                    {% endif %}
-                {% else %}
-                    <span class="pill">OFF-CHAIN</span>
-                {% endif %}
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
+{% if pending_anchors %}
+{{ ui.notice((pending_anchors|num) ~ (' anchor waits' if pending_anchors == 1 else ' anchors wait') ~ ' for the next batch and ' ~ ('is' if pending_anchors == 1 else 'are') ~ ' not sealed yet.') }}
 {% endif %}
 
-<div class="info-panel">
-    <h2>How anchor batches work</h2>
-    <ol>
-        <li><strong>Pending pool:</strong> <code>BlockchainAnchor</code> rows accumulate with <code>batch_id IS NULL</code>.</li>
-        <li><strong>Close ceremony:</strong> the <code>close_anchor_batch(algorithm_id, root, proofs)</code> procedure takes a <code>pg_advisory_xact_lock(hashtext('polaris.anchor.close-batch.' || algorithm_id))</code>, computes the Merkle root server-side via <code>polaris_web/anchoring.py</code>, and assigns the pending rows.</li>
-        <li><strong>Verification:</strong> <code>/api/anchor/verify/&lt;token_id&gt;</code> reconstructs the root from leaf + proof. Tampered logs are rejected at the API boundary, not in the client.</li>
-        <li><strong>Operator discretion:</strong> <code>committed_to_chain</code> is operator-set, not auto-derived. The schema implements the primitive; whether and when to publish to Algorand-PQ, Hyperledger Indy, or a custom lattice is the operator's call.</li>
+<section class="sect" aria-labelledby="batches-h">
+    <div class="sect-head"><h2 id="batches-h">Batches <span class="count">{{ rows|length|num }}</span></h2>
+        {% if rows %}<span class="note">Newest first{% if rows|length >= 200 %}, the latest 200{% endif %}</span>{% endif %}</div>
+    {% if rows %}
+    <div class="table-wrap">
+    <table class="data rows">
+        <thead>
+            <tr>
+                <th scope="col">Batch and its fingerprint</th><th scope="col" class="num">Anchors</th>
+                <th scope="col">Algorithm</th><th scope="col">Closed (UTC)</th><th scope="col">On an outside ledger</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for r in rows %}
+            {# id anchors serve the #batch-N deep links from tokens_detail #}
+            <tr id="batch-{{ r.batch_id }}">
+                <td class="row-name">Batch #{{ r.batch_id }}<span class="sub hash">{{ r.merkle_root }}</span></td>
+                {% if r.member_count == r.batch_size %}
+                <td data-label="Anchors" class="num">{{ r.member_count|num }}</td>
+                {% else %}
+                <td data-label="Anchors" class="num is-warn nowrap">{{ r.member_count|num }} found of {{ r.batch_size|num }}</td>
+                {% endif %}
+                <td data-label="Algorithm"><span class="nowrap">{{ r.algorithm_name }}</span>{% if not r.quantum_resistant %}<span class="sub">Classical</span>{% endif %}</td>
+                <td data-label="Closed (UTC)" class="nowrap">{{ r.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                <td data-label="Outside ledger">{% if r.committed_to_chain %}Marked as sent<span class="sub"{% if r.external_chain %} title="{{ r.external_chain }}"{% endif %}>{{ r.external_chain|replace('_', ' ')|capitalize if r.external_chain else 'Which ledger is not recorded' }}</span>{% if r.external_chain_tx %}<span class="sub hash">{{ r.external_chain_tx }}</span>{% endif %}{% else %}<span class="muted">No</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    {{ ui.nothing('No batch has been closed yet.') }}
+    {% endif %}
+</section>
+
+<details class="fold">
+    <summary>How a batch is closed and checked</summary>
+    <ol class="steps">
+        <li>New anchors wait until a batch is closed. Closing computes one fingerprint over all of them
+            and gives each anchor its own proof of belonging.</li>
+        <li>To check one, the server works the fingerprint out again from the anchor and its proof and
+            compares it with the batch (<span class="mono">/api/anchor/verify/&lt;credential number&gt;</span>).
+            An altered anchor does not match.</li>
+        <li>Every batch fingerprint is also an entry of the transparency log. Polaris does not send it to
+            an outside ledger; whether to do that, and to record it here, is the authority's decision.</li>
     </ol>
-    <p class="footnote">
-        Mechanism design: <code>docs/design/anchoring.md</code>.
-        Concurrency: per-algorithm lock is the 4th entry in
-        <code>docs/design/concurrency.md</code>.
-    </p>
-</div>
+    <p class="note">In full: <span class="mono">docs/design/anchoring.md</span>.</p>
+</details>
 {% endblock %}

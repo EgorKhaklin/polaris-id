@@ -22,6 +22,7 @@ on that.
 - **(d) Nobody needs it.** By 2027-03-12, no named outside party has asked for a picture, or declined to give one, in
   an exchange with `polaris-oid4vp`, on a date, with a result. Running this repository's tests does not count. It
   stays in `lab/`.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 
 ## The finding that started it
 
@@ -53,7 +54,7 @@ The refusals already in the tree stay as they are: `image`, `photo` and `portrai
 (`packages/polaris-verify/polaris_verify_cli/verifier.py:4858-4860`), and any sixth claim in a wallet copy
 (`polaris_web/wallet_copy.py:155`).
 
-**Against the vocation.** [MISSION.md](../../MISSION.md) (lines 37 to 39) refuses a feature that does not advance
+**Against the vocation.** Until 2026-12-24 [MISSION.md](../../MISSION.md) refused a feature that did not advance
 anti-coercion, even by a margin. The margin here has two parts, both narrow. Declining a picture stops costing a
 person the rest of their answer. And when somebody else carries the phone, the person at the counter has a reason to
 stop. A picture does nothing for a holder who is made to stand at the counter in person, and a wallet copy carries no

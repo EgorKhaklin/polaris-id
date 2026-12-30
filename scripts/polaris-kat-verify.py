@@ -8,8 +8,8 @@ The published vectors/ (PE.2) prove three implementations agree with each other.
 This proves something stronger: that Polaris's two PRODUCTION witnesses — liboqs
 and cryptography/OpenSSL — agree with an INDEPENDENT authority's known-answer
 verdicts. It verifies vectors/kat/mldsa_65_verify.json (curated Project Wycheproof
-ML-DSA-65 verify vectors, empty-context) under both witnesses and asserts each
-matches Wycheproof's expected valid/invalid result on every one. A conformance
+ML-DSA-65 verify vectors, empty-context and context-string) under both witnesses
+and asserts each matches Wycheproof's expected valid/invalid result on every one. A conformance
 failure — accepting a signature Wycheproof calls invalid, or rejecting a valid one
 — fails the run.
 

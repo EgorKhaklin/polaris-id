@@ -1,41 +1,48 @@
 {% extends "base.html" %}
-{% block title %}WebAuthn Verification{% endblock %}
-{% block content %}
+{% block title %}One more step{% endblock %}
+{% block head %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='night.css') }}?v={{ polaris_version }}">
+{% endblock %}
+{% block public %}
+{% import "_ui.html" as ui with context %}
+{# The second step of the sign-in, at the same door (login.html, night.css): the password was right,
+   the session is not open yet. The key is asked for by webauthn-assert.js. CSP C5: no inline script. #}
+<main id="main" class="door night" tabindex="-1">
+    <picture class="night-view" aria-hidden="true">
+        <source type="image/avif" srcset="{{ url_for('static', filename='night/vigil.avif') }}">
+        <img src="{{ url_for('static', filename='night/vigil.webp') }}" alt="" width="1672" height="941" fetchpriority="high">
+    </picture>
 
-<div class="login-page">
-    <div class="login-card">
-        <div class="login-mark">
-            <div class="login-brand">POLARIS</div>
-            <div class="login-sub">WebAuthn Verification</div>
+    <section class="night-brand" aria-label="Polaris">
+        <img class="mark" src="{{ url_for('static', filename='brand/polaris-mark.webp') }}" alt="" width="52" height="52">
+        <span class="wordmark">POLARIS</span>
+    </section>
+
+    <section class="door-form" aria-labelledby="key-h">
+        {% include "_flash.html" %}
+        <h1 id="key-h">One more step</h1>
+        <p class="lede">The password for <strong>{{ username }}</strong> is right. Now use your security key.</p>
+        <noscript>{{ ui.notice('This step needs JavaScript, which is off in this browser.', 'warn') }}</noscript>
+
+        <button type="button" id="waVerifyBtn" class="btn btn-primary btn-lg btn-block">Use my security key</button>
+        <p class="webauthn-status" id="waStatus" role="status" aria-live="polite">Press the button, then touch your key or confirm on this device.</p>
+        <p class="webauthn-error" id="waError" role="alert" aria-live="assertive"></p>
+
+        <p class="door-note"><a href="{{ url_for('login') }}">Sign in as somebody else</a></p>
+        <p class="door-note">Key lost or broken? Another administrator can allow one emergency sign-in by
+           password, with <span class="mono">scripts/polaris-recover-admin.sh</span>.</p>
+    </section>
+
+    <section class="door-foot" aria-label="About this console">
+        <div class="door-marks">
+            <a class="maker" href="https://github.com/EgorKhaklin" rel="noopener" aria-label="Khaklin Technologies">
+                <span class="maker-lockup" aria-hidden="true"></span>
+            </a>
+            {% if test_system %}<span class="test-mark">Test system</span>{% endif %}
+            <span class="env-version">v{{ polaris_version }}</span>
         </div>
-
-        <div class="webauthn-step">
-            <p class="webauthn-greeting">
-                Signed in as <strong>{{ username }}</strong>. One more step:
-                verify with your security key or platform authenticator.
-            </p>
-
-            <div class="webauthn-status" id="waStatus" role="status" aria-live="polite">
-                Press the button to begin verification.
-            </div>
-
-            <div class="form-actions">
-                <button type="button" id="waVerifyBtn" class="btn btn-gold">
-                    Verify with WebAuthn
-                </button>
-            </div>
-
-            <div class="webauthn-error" id="waError" role="alert" aria-live="assertive"></div>
-        </div>
-
-        <div class="login-help">
-            If your device is unavailable, ask another admin to authorize
-            an emergency password login via
-            <code>scripts/polaris-recover-admin.sh</code>.
-        </div>
-    </div>
-</div>
-
+    </section>
+</main>
 {% endblock %}
 
 {% block scripts %}

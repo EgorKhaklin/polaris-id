@@ -2,15 +2,17 @@
 
 [![PyPI](https://img.shields.io/pypi/v/polaris-oid4vp?include_prereleases&label=PyPI&color=3775a9&labelColor=0a1421&style=flat-square)](https://pypi.org/project/polaris-oid4vp/)
 [![Project site: polaris-id.org](https://img.shields.io/badge/site-polaris--id.org-c9a352?labelColor=0a1421&style=flat-square)](https://polaris-id.org/)
-[![Status: pre-pilot](https://img.shields.io/badge/status-pre--pilot-9a6b2f?labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/PRODUCTION-READINESS.md)
 [![OpenID Certified: polaris-oid4vp 1.0.0rc7](https://img.shields.io/badge/OpenID_Certified-polaris--oid4vp_1.0.0rc7-c9a352?labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/reference/SPEC-COMPLIANCE.md#openid-certified)
 [![CI](https://img.shields.io/github/actions/workflow/status/EgorKhaklin/polaris-id/ci.yml?branch=main&label=CI&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/EgorKhaklin/polaris-id?label=stars&labelColor=0a1421&style=flat-square)](https://github.com/EgorKhaklin/polaris-id)
-[![Discord](https://img.shields.io/badge/Discord-join_the_server-5865F2?logo=discord&logoColor=white&labelColor=0a1421&style=flat-square)](https://discord.gg/ragewuCKj)
 
-**An OpenID4VP 1.0 verifier under the High Assurance Interoperability Profile.** It checks a
-presentation from a wallet that has never heard of Polaris: an SD-JWT VC signed with ES256, with
-holder key binding, delivered over `direct_post.jwt`.
+**Check an ID from an EU Digital Identity Wallet in Python.** `polaris-oid4vp` asks the wallet for the
+facts you need and checks the answer: who signed the ID, that the wallet holds the key the ID was
+issued to, and that the answer was made for your request.
+
+It is an OpenID4VP 1.0 verifier under the High Assurance Interoperability Profile (HAIP). It checks a
+presentation from a wallet that has never heard of Polaris: an SD-JWT VC signed with ES256, with holder
+key binding, delivered over `direct_post.jwt`.
 
 <a href="https://openid.net/certification/certified-oid4vp-haip-final/"><img src="https://raw.githubusercontent.com/EgorKhaklin/polaris-id/main/docs/assets/openid-certified-mark-on-white.png" alt="OpenID Certified" width="160"></a>
 
@@ -21,11 +23,13 @@ Verifier profile**: it passed all eleven modules of the Foundation's hosted HAIP
 independent verification. OpenID® and OpenID® Certified™
 are trademarks of the OpenID Foundation, used under its [certification terms](https://openid.net/certification/mark/).
 
-**Status:** This release, 1.5.0, builds on 1.0.0rc7, the certified version, with the fixes and additions made since.
+**Status:** This release, 1.5.1, builds on 1.0.0rc7, the certified version, with the fixes and additions made since.
 It adds mdoc (ISO/IEC 18013-5) verification, experimental and off by default (`--experimental --format mso_mdoc`).
 The newest release runs against the OpenID Foundation's conformance suite every week in CI. It is re-run weekly against the outside implementations in the table
 below. One outside project, IDFoundry/OID4VCgo, has run it in its CI since 2026-10-11, now every day.
 Details: [the scoreboard](https://github.com/EgorKhaklin/polaris-id/blob/main/lab/EXTERNAL-NOUNS.md).
+Polaris runs on test data today; [this page](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/PRODUCTION-READINESS.md)
+lists what is in place and what an authority decides before real people's data goes in.
 
 **Try it in ten minutes, without cloning anything:**
 [the stranger's path](https://github.com/EgorKhaklin/polaris-id/blob/main/docs/STRANGER-PATH.md)
@@ -72,7 +76,7 @@ builds, against 1.0.0rc16 installed from PyPI on 2026-10-06, and every walk pass
 ```bash
 pip install polaris-oid4vp
 polaris-oid4vp keygen --out ./pki --host verifier.example
-polaris-oid4vp serve  --pki ./pki --port 9443 --issuer-jwks issuers.json
+polaris-oid4vp serve  --pki ./pki --host verifier.example --port 9443 --issuer-jwks issuers.json
 ```
 
 `issuers.json` is a JSON Web Key Set (RFC 7517) holding the signing keys of the issuers whose
@@ -159,8 +163,9 @@ holds this package from PyPI, installed by hash.
 - `--claim` names a claim to ask for (repeatable; without it, `given_name` and `family_name`): a
   name, a dotted path of object keys, or a JSON array of keys, optionally `=VALUE` (JSON) for
   the value it must have. A path asks for one member of a nested claim and nothing around it:
-  `--claim age_equal_or_over.18=true` asks an EUDI PID whether its holder is 18 or over and
-  nothing else, where `--claim age_equal_or_over` would ask for every age statement it holds.
+  `--claim age_equal_or_over.18=true` with `--vct urn:eudi:pid:de:1` asks a PID after Germany's
+  specification whether its holder is 18 or over and nothing else, where
+  `--claim age_equal_or_over` would ask for every age statement it holds.
   A presentation that withholds a claim, or discloses it with another value or type (`1` is
   not `true`), is refused (`claims`). Array indices are not accepted: an undisclosed element is
   left out of the disclosed claims, so a position counted afterwards is not the one the issuer
@@ -329,7 +334,8 @@ The call reads its header from a private file, so the token is on no command lin
 ```bash
 (umask 077; printf 'Authorization: Bearer %s\n' "$(cat control-token)" > control-header)
 curl --cacert pki/tls.pem -H @control-header \
-     -d '{"claims": ["age_equal_or_over.18=true"]}' https://verifier:9443/control/request
+     -d '{"claims": ["age_equal_or_over.18=true"], "vct": ["urn:eudi:pid:de:1"]}' \
+     https://verifier:9443/control/request
 ```
 
 ## Verifying a presentation
@@ -607,7 +613,7 @@ Off by default. With `--experimental`, `serve --format mso_mdoc` asks for an mdo
 DeviceResponse a wallet returns over `direct_post.jwt`:
 
 ```bash
-polaris-oid4vp serve --pki ./pki --port 9443 --experimental --format mso_mdoc \
+polaris-oid4vp serve --pki ./pki --host verifier.example --port 9443 --experimental --format mso_mdoc \
   --doctype org.iso.18013.5.1.mDL --iaca-root iaca.pem \
   --claim '["org.iso.18013.5.1","age_over_21"]=true'
 ```
@@ -686,7 +692,7 @@ cd packages/polaris-oid4vp && python3 -m unittest test_sdjwt test_jwe test_verif
     test_annex_c test_age_page
 ```
 
-- 1435 tests in eleven files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
+- 1436 tests in eleven files. `test_conformance_capture` replays a real `direct_post.jwt` response built by the
   OpenID Foundation suite's wallet (Nimbus JOSE), so this package's ECDH-ES, KDF, AAD binding and
   digests are checked against an independent implementation.
 - `scripts/polaris-oid4vp-mutation-drill.py` makes each of the 465 refusals accept and requires a

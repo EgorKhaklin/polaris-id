@@ -5,7 +5,7 @@ verifier is held robust against hostile input, not just correct on genuine
 input.
 
 **Status:** shipped v9.309. The harness is `scripts/polaris-verifier-fuzz.py`,
-run under real ML-DSA-65 in the `pqc-real` CI job; `check_verifier_fuzz` pins it.
+run in the `pqc-real` CI job; `check_verifier_fuzz` pins it.
 
 ## Why the verifier must be total
 
@@ -26,7 +26,7 @@ the space of malformations. This fuzzer does.
 ## The property
 
 For each signed type and both composed decisions, the fuzzer builds a **genuine**
-object signed with a real ML-DSA-65 key, confirms the verifier **accepts** it, then
+object signed with a real key, confirms the verifier **accepts** it, then
 applies a deterministic battery of mutations and confirms each one is **rejected
 fail-closed, with no exception**:
 
@@ -42,12 +42,10 @@ It then feeds garbage packs, manifests, and bundles into `verify_cross_authority
 and `verify_cross_authority_via_bundle` and confirms each returns a clean accept or
 reject decision, never an exception.
 
-The types covered: the authenticity pack, the federation manifest, the epoch
-checkpoint, the revocation feed, the status assertion, the transparency STH, and
-the federation status bundle. It is the same set the canonical-equivalence oracle
-covers, one layer up: the oracle proves the SIGNED BYTES are built identically on
-both sides; this proves the DECISION is fail-closed on anything but the genuine
-object.
+The signed types it covers are the ones [the script](../../scripts/polaris-verifier-fuzz.py)
+builds. It sits one layer above the canonical-equivalence oracle: the oracle shows that the
+SIGNED BYTES are built identically on both sides, and this shows that the DECISION is
+fail-closed on anything but the genuine object.
 
 A single fixed seed drives the bit positions and field choices, so a break
 reproduces exactly rather than surfacing intermittently in CI.
@@ -75,9 +73,10 @@ would-be crash into the clean reject the verifier already intended.
 
 ## What runs
 
-`scripts/polaris-verifier-fuzz.py` runs every release under real ML-DSA-65 in the
-`pqc-real` job (it self-declares the profile and skips cleanly, exit 3, when liboqs
-or cryptography is absent). It exits 1 on a wrongly-accepted mutation OR any raised
+The `pqc-real` job runs `scripts/polaris-verifier-fuzz.py` three times, under
+ML-DSA-65, ML-DSA-87 and Falcon-padded-1024 (experimental), chosen by
+`POLARIS_FUZZ_ALGORITHM` (the script skips cleanly, exit 3, when liboqs or
+cryptography is absent). It exits 1 on a wrongly-accepted mutation OR any raised
 exception, 0 when the verifier holds fail-closed across the whole battery.
 `check_verifier_fuzz` pins the coverage (every decision function), the mutation
 classes, the both-failure-modes assertion, the fixed seed, the CI wiring, and the

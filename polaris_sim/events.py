@@ -7,7 +7,8 @@ lifecycle events over a time window, written through the REAL paths.
   the application's verification route uses (there is no stored procedure for a
   verification). The database's `chk_disclosure_token_consistency` is the
   boundary: a ZERO_KNOWLEDGE event carries no token_id and no location (C6), a
-  FULL event carries a token, a located event is placed near its holder's state.
+  FULL event carries a token, a disclosing event names its holder's state and
+  carries no coordinate.
 - Lifecycle transitions (revocations) go through the real procedure
   `uc8_revoke_token`, which writes the REVOKED lifecycle row itself. The stream
   never inserts a TokenLifecycleEvent or an IdentityToken directly.

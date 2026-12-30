@@ -1,205 +1,188 @@
-# MISSION.md: what Polaris is, and what it is not
+# The constitution of Polaris ID
 
-This is the constitution. Every architectural decision, every feature
-addition and every refactor is checkable against this document. When
-something here conflicts with a request, the request is wrong, or the
-mission needs an explicit, deliberate amendment recorded under the
-rule at the end of this file.
+*Fixus inter mutabilia*: fixed among things that change.
 
----
-
-## Vocation
-
-**Polaris is the anti-coercion identity substrate. The deepest
-constraint, deeper than C1-C10, is that no person be compellable into
-renouncing, transferring, or surrendering their identity against their
-will.**
-
-This vocation was named in v9.11. It ratifies what the codebase already
-implements; it does not impose a new requirement. Seven load-bearing
-primitives carry it:
-
-- Every token is sealed by at least one signature row in
-  `TokenSignature`; an unsigned token cannot exist.
-- An algorithm rotation adds a signature before it retires one, so there
-  is no single-point compromise window.
-- WebAuthn operator MFA: the second factor cannot be phished remotely.
-- The federation trust graph: identity is portable across attesting
-  agencies, and no agency holds a monopoly.
-- Redaction-proof discipline: redacted fields are shown to be
-  non-derivable under a stated adversary model.
-- Audit of record: every state change is recorded and none is silently
-  revised.
-- **Duress codes:** the secret name that signals coercion without
-  revealing the signal.
-
-C1-C10 below are derivatives of this vocation. Every proposed change is
-held against it. A feature that does not advance anti-coercion, even by
-a margin, is elaboration of structure without service of purpose, and is
-refused on that ground.
+Polaris ID is an open-core identity system: an authority signs an ID, a person
+holds it, and anyone can check the signature, also without internet. This page
+says what the person is owed, and who owes it.
 
 ---
 
-## The six rules
+<a id="vocation"></a>
 
-These rules stand under the vocation and beside C1-C10, and loosen none of
-them. An ID here is a Polaris token. The authority is whoever runs Polaris.
-Each rule says what the software holds and what the authority must do itself.
+## I. The vocation
 
-1. **One active ID per person per issuer, never per world.** An issuer here
-   is one installation of Polaris, with its own database and keys, however
-   many agencies share it.
-   - Held by the software: the database refuses a second active ID on a
-     person's record (C3).
-   - Duty of the authority: keep one record for each person, and never count
-     or match people beyond its own installation.
+**No person may be compelled to renounce, transfer or surrender their
+identity.**
+
+Everything below serves this sentence: no feature may help to compel anyone,
+and the authority must never do it. The authority is whoever runs Polaris and
+issues the IDs.
+
+---
+
+## II. The six rules
+
+**Each of the six rules says who must keep it.**
+
+1. **One active ID per person per issuer, never per world.** An issuer is one
+   installation of Polaris, with its own database and keys, however many
+   agencies share it. Each issuer runs its own installation, and there is no
+   central database of people.
+   - *The software:* the database refuses a second active ID on a person's
+     record.
+   - *The authority:* keep one record for each person, and never count or
+     match people beyond its own installation.
 
 2. **Nobody is forced to take an ID or to show one.**
-   - Duty of the authority: force nobody, keep a way open for people without
-     an ID, and give no access to an organization that forces them.
+   - *The authority:* force nobody, keep a way open for people without an ID,
+     and give no access to an organization that forces them.
 
 3. **A failed check never cuts off food, care or school by itself.**
-   - Duty of the authority: never let a failed check alone end anyone's food,
-     care or school, and give no access to an organization that does.
+   - *The authority:* never let a failed check alone end any of these, and
+     give no access to an organization that does.
 
 4. **No shared biometric database.**
-   - Held by the software: the database has no field for a person's
-     fingerprint, face or iris, or for a template made from one. It records
-     which kind was checked and the result.
-   - Duty of the authority: build no shared one beside Polaris.
+   - *The software:* the database has no field for a fingerprint, face or
+     iris, or for a template made from one. It records which kind was checked
+     and the result. The build fails when a table or a column is added whose
+     name says one of these.
+   - *The authority:* build no shared one beside Polaris.
 
 5. **No fields for religion, race or ethnicity.**
-   - Held by the software: the database has no field for a person's religion,
-     race or ethnicity.
-   - Duty of the authority: write none of them into another field, such as a
-     reason or a note.
+   - *The software:* the database has none, and the build fails when a table
+     or a column is added whose name says one of these.
+   - *The authority:* write none of them into another field, such as a reason
+     or a note.
 
 6. **Canceling an ID needs a notice, a reason and an appeal.**
-   - Held by the software: revoking an ID is refused without one of six listed
-     reasons (`RevocationList`).
-   - Duty of the authority: give the person notice and the reason, and hear an
+   - *The software:* the database refuses to put an ID on the revocation list
+     without one of six listed reasons, and records every change of an ID's
+     status.
+   - *The authority:* give the person notice and the reason, and hear an
      appeal.
 
-For rules 4 and 5 the software holds an absence, as it does for C10:
-`check_no_biometric_religion_race_fields` fails the build when a table or a
-column is added whose name says one of these.
+---
+
+## III. The five guarantees
+
+**Five guarantees protect the person, and the code holds each one.**
+
+- **The record stands.** Every change of an ID's status is recorded, and the
+  application cannot change or erase an entry. (C1)
+- **A private check stays private.** It shows that an ID is on an active list
+  the authority published, not which one, and the database refuses to store an
+  ID number with it. (C2)
+- **One active ID on a person's record.** Two operators acting at once cannot
+  activate two. (C3)
+- **A private check cannot be turned into a full one.** The server enforces
+  it, not the one who asks: it drops an ID number sent with a private check.
+  (C6)
+- **An ID is not money.** The database has no table and no column for money.
+  (C10)
+
+Beside the five, an ID is permitted only for named purposes: when a check that
+names the ID is for any other, the database refuses to record a success.
 
 ---
 
-## Why Polaris exists
+## IV. What runs today
 
-Polaris is a pre-pilot identity-token system: what a sovereign-grade
-identity layer looks like when it is
-designed from first principles in 2026, knowing what is now known about
-post-quantum cryptography, zero-knowledge proofs, append-only audit, and
-the failure modes of every CBDC pilot.
+**Polaris runs end to end today, on test data.**
 
-It is a working system, not a proposal. The schema, the application, the
-prover, the operator tooling and the deployment profiles in this
-repository run today, and the engineering bar is production-grade, though the system is not production-ready ([PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md)).
-Provenance and attribution are in [NOTICE](NOTICE).
+Every code change is tested. Before real people's data goes in, the authority
+records its decision on each point of
+[a written list](docs/PRODUCTION-READINESS.md#decisions-only-the-operator-can-make)
+for its own installation, an outside penetration test included.
 
----
-
-## What Polaris IS
-
-1. **An identity attestation layer.** A token that proves "this person
-   is who they say they are, in this context, at this moment." Nothing
-   more.
-
-2. **ML-DSA-65 by default.** Every new token is signed under
-   ML-DSA-65 (FIPS 204). SLH-DSA (FIPS 205) is registered as the
-   hash-based alternative so a rotation away from lattices is a row
-   update, not a redeploy; no SLH-DSA signer is wired yet, and
-   [PQC-POSTURE.md](docs/reference/PQC-POSTURE.md) carries that gap.
-   RSA and ECDSA exist in the registry for migration semantics only and
-   are not issued for new tokens.
-
-3. **Append-only at the audit layer.** Every state transition writes a
-   `TokenLifecycleEvent`; a verification that an operator records writes
-   a `VerificationEvent`. A check through the API or offline writes none.
-   Both tables carry triggers that reject `UPDATE` and `DELETE`. This is
-   non-negotiable: the audit invariant is the load-bearing security
-   claim.
-
-4. **Context-scoped.** A token used for HEALTHCARE verification cannot
-   be replayed against BANKING verification. Each
-   `VerificationContext` defines its own permitted disclosure
-   semantics.
-
-5. **Three disclosure levels with strict typing.**
-   - `ZERO_KNOWLEDGE` proves "a valid token exists" without revealing
-     identity. `token_id` is NULL on these events, enforced by a CHECK
-     constraint on the row.
-   - `SELECTIVE` reveals named attributes only.
-   - `FULL` reveals identity. It is logged for audit and rate-limited.
-
-6. **Succession by reference, never overwrite.** When a token is
-   replaced, the new token's `predecessor_token_id` points at the old.
-   The old token stays in the database with its terminal status. Lost
-   tokens stay lost; their data is not erased.
-
-7. **One ACTIVE token per individual.** Enforced by the partial unique
-   index `uq_one_active_per_person`, a database-level guarantee, not an
-   application convention.
+- Anyone can check an ID's signature with
+  [published software](packages/polaris-verify/README.md).
+- A copy in a phone wallet can prove that a person is over 18
+  [without showing the name or the birth date](lab/strategy/005/STEP6.md).
+- An authority can
+  [accept the IDs of another](lab/federation/two-authorities/README.md) it
+  chooses to trust, for one purpose such as banking, until a set date.
+- A person who has lost everything can go through
+  [recovery](docs/design/recovery-ceremony.md) and receive a new ID.
+- An ID on a card with a PIN is checked
+  [without a smartphone or internet](lab/card/without-a-phone/README.md); the
+  card is an emulator.
+- Software can act for a person with
+  [a permission that person signed](docs/design/holder-side-keys.md). It names
+  the actions, limits and end date, and the person can end it without asking
+  the authority.
+- An ID is signed with ML-DSA-65, from a post-quantum standard published by
+  NIST. In production, two independent implementations must agree on the
+  signature before the ID is stored, and an ID can
+  [move to a new algorithm](docs/design/multi-sig-migration.md).
+- Polaris is duress-aware: [a second code](docs/design/duress-codes.md) is
+  accepted like the first and, online, records a signal for the authority.
 
 ---
 
-## What Polaris IS NOT
+## V. What is still an aim
 
-1. **Polaris is NOT money.** A `MonetaryClaim` table does not belong in
-   this schema. Identity attestation and value transfer are separate
-   concerns; conflating them turns an administrative paperwork error
-   into an existential bank-balance error. If banking on Polaris is
-   ever built, it lives in a separate repository that consumes
-   verification proofs over an HTTP boundary. The boundary itself is
-   load-bearing.
+**An aim is called an aim until it runs.**
 
-2. **Polaris is NOT an authority.** It does not decide who can vote,
-   borrow, or cross a border. Those decisions are made by external
-   systems that consume Polaris verification proofs. Polaris answers
-   "is this token valid for this context?", never "should this person
-   be allowed to do X?"
-
-3. **Polaris is NOT a surveillance backbone.** `ZERO_KNOWLEDGE`
-   verifications produce no `token_id` and no holder reference. The
-   verification graph cannot be reconstructed from `ZERO_KNOWLEDGE`
-   events alone. This is intentional and architecturally enforced.
-
-4. **Polaris is NOT a CBDC pilot.** It does not solve programmable
-   money. It solves identity, deliberately, in isolation, so that
-   programmability gravity does not accrete politically contested
-   constraints into the identity layer.
-
-5. **Polaris is NOT a key escrow system.** Private signing keys are
-   not held by the issuer after issuance. Revocation works through the
-   `RevocationList`, not by reissuing the token under a new key.
-
-6. **Polaris is NOT a workaround.** Every architectural decision is
-   defensible from first principles. A feature that exists only
-   because an earlier version did it that way is wrong and is
-   rewritten or removed.
+- The aim is that authorities accept each other's IDs this way for real people,
+  with no shared record of people and no matching of people between them. It is
+  never one ID for the world.
+- The aim is a real card for a person without a phone.
+- The aim is a private check for real people, once its proof system has been
+  reviewed.
 
 ---
 
-## The hard constraints (do not violate)
+## VI. What Polaris will never be
 
-These are the lines that, if crossed, mean Polaris has been
-fundamentally broken regardless of what tests still pass.
+**Polaris will never force people, watch them, judge them or hold their
+money.**
 
-They sit at two tiers beneath the vocation. The **constitutional**
-constraints (C1, C2, C3, C6, C10) are rights guarantees: append-only
-accountability, anti-linkability, one identity per person, disclosure
-sovereignty, and identity-is-not-money. They may not be relaxed without
-the amendment process below; relaxing one changes what Polaris *is*. The
-**engineering invariants** (C4, C5, C7, C8, C9) are the disciplines that
-keep the constitutional tier honest under load and attack: an atomic
-failed-login counter, a no-inline-scripts CSP, cryptography named in a
-registry rather than in code, bounded aggregation, and concurrency proven
-with real threads. They are load-bearing and machine-checked, but they are
-best-practice controls, not rights guarantees. The hierarchy is one line
-deep: **vocation, then the six rules and the constitutional constraints,
-then engineering invariants**; no deeper apparatus governs them (see v9.55).
+- **Never a tool to force people.** No feature that helps anyone make a person
+  take, show or give up an ID.
+- **Never money.** No payments, no balance, and no authority to spend.
+- **Never a judge.** Polaris answers whether an ID is valid. Who may vote,
+  borrow or cross a border is decided elsewhere.
+- **Never surveillance.** No tracking of people, no matching of people between
+  authorities, no central collection of their data, no scoring, no sorting of
+  a population by personal traits, no advertising. A change toward
+  surveillance, central collection or unbounded retention is refused.
+- **Never the keeper of a person's signing key.** The database holds only the
+  public half.
+
+A request to build any of these is refused, whoever makes it.
+
+**What a check leaves behind.** When an ID is checked offline or through the
+API, the database keeps no record of who checked whom. A check that an operator
+records is stored: the ID, who asked, the purpose, the time and the result, and
+the place and a note if the operator gives them. A private check is stored without the ID.
+Every page that shows an operator a person's history of checks leaves a record
+of its own.
+
+---
+
+## VII. How this page changes
+
+**Only a recorded decision of the project's maintainer amends this
+constitution. An authority that runs Polaris cannot.**
+
+Each amendment is logged in the [CHANGELOG](CHANGELOG.md) with its cost, and
+none is approved before it is written. The vocation stands first, then the
+rules and guarantees, then the engineering. A request that conflicts with this
+page is refused, or the page is openly amended first.
+
+---
+
+*Systems change. A person's right to their own identity does not.*
+
+---
+
+## The table of ten
+
+The constitutional rows are the five guarantees of article III. The
+engineering rows keep them true under load and attack. A row changes only
+together with the object that enforces it and the check that pins it, and the
+build fails when this table names an object the code does not define.
 
 | # | Constraint | Tier | Where enforced |
 |---|------------|------|----------------|
@@ -213,108 +196,3 @@ then engineering invariants**; no deeper apparatus governs them (see v9.55).
 | C8 | All `/api/atlas/*` endpoints have hard caps preventing unbounded result sets | Engineering | `atlas_routes.py::_ATLAS_MAX_*` constants cap the categories, the regions and a series' buckets; every Atlas endpoint returns counts summed from the activity rollups, none an event row, and withholds any count below five |
 | C9 | Tests for concurrency hazards use real threading, not mocks | Engineering | `test_app.py::ConcurrencyTests` |
 | C10 | Identity attestation never carries spending authority | Constitutional | Structural absence: no `MonetaryClaim` table exists, pinned by `polaris_checks` |
-
----
-
-
-
-
-### How the constraints are checked
-
-The constraints that can live in the schema do: C1 by trigger and
-privilege boundary, C2 by CHECK constraint, C3 by partial unique index,
-C7 by the algorithm registry, C10 by the absence of any monetary table.
-The rest are enforced where the table above says: C4 as one atomic
-statement in the application, C5 as a response header, C6 by the
-application and the Atlas functions together with the C2 CHECK, C9 by
-the threaded tests. All ten are exercised by the DB-backed product
-suites (`test_check_constraints` and the Hypothesis property tests).
-Above the schema, the flat invariant layer
-[`polaris_checks/`](polaris_checks/) maps plain
-`check_*(repo_root) -> list[Finding]` functions to the constraints and
-to the production posture, and gates CI: `python3 -m polaris_checks.run`
-exits non-zero on any FAIL. Each check's detection correctness is itself
-tested against a broken fixture in `polaris_checks/test_checks.py`, so
-the layer is provably able to catch what it claims to catch.
-`check_c1c10_objects_resolve` fails the build if the table above names
-an enforcement object the code does not define.
-
-There is no separate meta-constraint. The constitution is the vocation,
-the six rules and C1-C10, nothing else. The self-monitoring apparatus that earlier
-versions ran in that role was removed at v9.55; the record is in
-CHANGELOG.md.
-
----
-
-## Why each constraint exists
-
-**Append-only audit (C1).** A national identity system cannot
-retroactively rewrite history. The audit trail is the load-bearing
-claim that tokens were issued under the procedures the public was told
-they would be issued under. UPDATE and DELETE are rejected by trigger
-because making them application errors is not enough: a sufficiently
-motivated insider with database access could bypass an application
-check.
-
-**The ZK token-id NULL invariant (C2).** The point of `ZERO_KNOWLEDGE`
-is plausible deniability. If verification events recorded the token id
-even for ZK verifications, the verification graph could be
-reconstructed by anyone with read access, defeating the privacy claim.
-The invariant is a CHECK constraint on the row because an event with
-both `disclosure_level = 'ZERO_KNOWLEDGE'` and a non-null `token_id` is
-not an application bug; it is a privacy violation that must never be
-storable.
-
-**One ACTIVE per individual (C3).** Two simultaneously active tokens
-for the same person open a class of attacks where one token authorizes
-a transaction and the other repudiates it. The partial unique index
-resolves this in the deepest layer of the system. Two operators
-activating two reserve tokens for the same holder at the same moment
-find that exactly one of them gets a `UniqueViolation`.
-
-**Disclosure sovereignty (C6).** A person controls what a verifier
-learns, and the server decides it, not the client. A relying party cannot
-upgrade a zero-knowledge check into a full disclosure by asking differently:
-the disclosure level is enforced server-side and the C2 CHECK rejects a
-ZERO_KNOWLEDGE row that carries a token id. This is a rights guarantee, not a
-convenience, which is why it sits in the constitutional tier rather than
-among the engineering invariants.
-
-**Identity is not money (C10).** The single most consequential
-architectural decision. CBDCs that conflate identity and money inherit
-programmability gravity: constraints accrete onto the identity token
-politically, until one day the system can be told "this person cannot
-buy gasoline." Polaris separates the layers. If a value system is ever
-built on top, it lives in a separate database with foreign keys that
-prove the separation rather than claim it.
-
-**C4, C5, C7, C8 and C9** are the engineering invariants that keep the
-five constitutional constraints above true under load and under attack:
-an atomic failed-login counter so lockout cannot be raced, a content
-security policy with no inline scripts, cryptography named in the registry
-rather than in code, bounded Atlas result sets, and concurrency proven
-with real threads.
-
----
-
-## Amending this document
-
-- Amendments require the owner's recorded direction, logged in the CHANGELOG
-  with the cost each carries. No amendment is pre-authorized. (The Sanctum
-  apparatus that once gated this was removed at v9.55; the owner's recorded
-  direction is what authorizes an amendment now. The v9.27 freeze line, a
-  definition-of-done that limited work to hardening until an owner trigger,
-  was retired once that trigger fired and the project entered its national
-  deployment arc; the thesis-terminus honesty it named lives on in
-  [docs/THESIS.md](docs/THESIS.md), pinned by check_thesis_terminus_honest.)
-- The bound on what this repository may claim is
-  [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). "Production
-  ready" is not a phrase this project applies to itself until the decisions
-  listed there are recorded as made for a named deployment.
-- A row of the constraints table changes only together with the object
-  that enforces it and the check that pins it.
-- Every amendment is recorded in [CHANGELOG.md](CHANGELOG.md) in the
-  ship that makes it.
-- The project record (the v1 and v2 done-lists, the retired arcs, the
-  production-deployment phase log) lives in
-  [DEVNOTES/record.md](DEVNOTES/record.md), not here.

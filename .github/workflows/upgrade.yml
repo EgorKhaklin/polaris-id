@@ -5,7 +5,8 @@
 #
 # The drill checks out the newest release tag before this commit, runs that release's own
 # lab/strategy/006/try.sh (its images, its secrets and key, a credential issued), moves the
-# checkout to this commit, and runs polaris-generate-secrets.sh and polaris-deploy.sh prod. It
+# checkout to this commit, and runs polaris-generate-secrets.sh and polaris-deploy.sh prod. The
+# counter then makes no registration code until its login has a password, and one after. It
 # then requires no migration pending, every Polaris container on the image this commit builds,
 # a credential issued after the upgrade verifying, and the one issued before still valid, its
 # pack unchanged and verifying against the old key. Between the two, a release that cannot start
@@ -32,6 +33,9 @@ on:
       - "scripts/polaris-generate-secrets.sh"
       - "scripts/polaris-image-build.sh"
       - "scripts/polaris-create-operator.sh"
+      - "scripts/polaris-registration-code.sh"
+      - "scripts/polaris-rotate-secret.sh"
+      - "scripts/polaris-wallet.py"
       - "scripts/polaris-upgrade-drill.sh"
       - ".github/workflows/upgrade.yml"
   schedule:

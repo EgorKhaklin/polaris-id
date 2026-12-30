@@ -56,9 +56,9 @@ Enumerating the not-enrolled is possible and deliberately unhelped.
 status, and nothing else. Since 2026-10-02 it reads them from maintained totals
 (`EnrollmentCount`, lab/strategy/008), so it costs the same at any population; the
 per-person status behind them (`EnrollmentCurrent`) is closed to the application
-role, so it does not make the list below any cheaper to build. An admin can join `IndividualCurrentEnrollment`
-directly and get names, but no function offers it, and the access appears in
-`AuthAuditLog` when they do.
+role, so it does not make the list below any cheaper to build. Names sit beside the status in the
+view `IndividualCurrentEnrollment`: no function lists them, and the SQL console refuses the query,
+because its reader role holds no grant on the view. It takes a direct database session.
 
 The attack this anticipates is not the obvious one. Once a system has a
 first-class exempt state, the next move is to treat `NOT_ENROLLED` as a
@@ -83,8 +83,8 @@ accidental, and naming is the precondition for governance noticing.
   any value of it, and `EXEMPT` gives the non-token path a recognised name, so
   the gradient is at least contested rather than uncontested.
 - **The next attack.** Treat `NOT_ENROLLED` as a marker and enumerate it.
-- **The answer.** The asymmetry above: exemption is easy, enumeration is
-  explicit and audited.
+- **The answer.** The asymmetry above: exemption is easy, enumeration is a
+  deliberate query that no function and no console offers.
 - **What it costs.** Legitimate uses also need to enumerate the unenrolled: a
   vaccination outreach, a voter-registration drive. Those are not prevented.
   They are made explicit rather than implicit.

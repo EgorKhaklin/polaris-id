@@ -1,6 +1,6 @@
 # Concurrency
 
-**Reader:** an engineer or an assessor. **Job:** Every race-prone path, the lock that serialises it, and the test that proves it.
+**Reader:** an engineer or an assessor. **Job:** The race-prone paths, the locks that serialize them, and the tests that exercise them.
 
 C9 says race-prone paths are tested with real threads rather than asserted in
 prose. This is the inventory behind that: every hazard, the mechanism that

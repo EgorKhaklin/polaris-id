@@ -12,9 +12,8 @@
 # bare image) so a mutated/deleted upstream tag cannot change what runs;
 # Dependabot's docker ecosystem bumps it.
 #
-# Archiving is OPT-IN at runtime (docker-init.sh enables archive_mode +
-# archive_command only when POLARIS_PGBACKREST_ENABLED is set), so a deployment
-# that has not provisioned a repo does not accumulate WAL. The repo LOCATION is
+# Archiving is ON by default (docker-init.sh sets archive_mode + archive_command
+# and creates the stanza; POLARIS_PGBACKREST_ENABLED=0 turns it off). The repo LOCATION is
 # rendered at every container start by pg-entrypoint.sh -> pgbackrest-conf.sh
 # into /etc/pgbackrest/conf.d/repo.conf: a local filesystem repo by default
 # (what the CI round-trip exercises; NOT offsite), or an S3 bucket when the

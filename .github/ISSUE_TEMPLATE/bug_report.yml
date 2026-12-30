@@ -12,14 +12,18 @@ body:
     attributes:
       label: Component
       options:
+        - polaris-verify (the offline verifier package)
+        - polaris-oid4vp (the OpenID4VP verifier package)
+        - Python SDK (polaris-sdk-python)
+        - TypeScript SDK (polaris-sdk-ts)
         - Web application (polaris_web)
         - SQL schema, procedures or triggers (polaris_sql)
         - ZK prover or second witness (polaris_zk)
-        - CLI (polaris_cli)
+        - CLI (polaris_cli, published as polaris-id-cli)
         - Invariant checks (polaris_checks)
         - Operator scripts (scripts/)
         - Deployment (compose, Linux installer, Helm)
-        - macOS launcher
+        - Laptop start (polaris.sh, Polaris.command)
         - Documentation
     validations:
       required: true
@@ -27,8 +31,8 @@ body:
     id: version
     attributes:
       label: Version
-      description: The value of `version` from `/api/health`, or the tag you installed.
-      placeholder: "9.203"
+      description: "For a package, `pip show <package>` or `npm ls polaris-sdk-ts`. For the server, `version` from `/api/health`, or the tag you installed."
+      placeholder: "1.0.0"
     validations:
       required: true
   - type: textarea

@@ -5,6 +5,7 @@
      decides which mode is active and passes the appropriate kwargs.
    Both modes preserve the rest of the query string (filters, page_size).
    Hard-capped page size is still enforced server-side.
+   A list that is whole on this page says so and offers no way to a page that does not exist.
    Render with: {{ render_pager(page, has_prev, has_next, page_size,
                                 cursor_mode=False) }}                       #}
 
@@ -13,14 +14,16 @@
                       total_known=none) -%}
 <nav class="pager" aria-label="Pagination">
     <span class="pager-meta">
-        {%- if cursor_mode -%}
+        {%- if not has_prev and not has_next -%}
+            {% if not cursor_mode %}Page {{ page }}, the only one. {% else %}The whole list: up to {% endif %}{{ page_size }} per page
+        {%- elif cursor_mode -%}
             {{ page_size }} per page
         {%- else -%}
-            Page {{ page }} · {{ page_size }} per page
+            Page {{ page }}, {{ page_size }} per page
         {%- endif -%}
-        {%- if total_known is not none %} · {{ total_known }} total{%- endif -%}
+        {%- if total_known is not none %}, {{ total_known }} total{%- endif -%}
     </span>
-    <span class="pager-controls">
+    {% if has_prev or has_next %}<span class="pager-controls">
         {% set qs = request.args.to_dict() -%}
         {%- if cursor_mode -%}
             {# strip stale cursor params so we never accumulate both #}
@@ -55,6 +58,6 @@
                 <span class="pager-link pager-link-disabled">Next →</span>
             {%- endif %}
         {%- endif %}
-    </span>
+    </span>{% endif %}
 </nav>
 {%- endmacro %}

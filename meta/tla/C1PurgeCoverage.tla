@@ -6,10 +6,10 @@
 
  WHAT THIS MODELS. reject_audit_modification() forbids UPDATE and DELETE on
  every audit table, with a single carve-out: a DELETE is permitted when the
- transaction-scoped GUC polaris.purge_in_progress is 'TRUE'. uc_archive_purge()
- sets that GUC and writes a LifecycleArchiveCheckpoint row in the same
- transaction, so an archived-then-deleted row leaves a record of its own
- removal.
+ transaction-scoped GUC polaris.purge_in_progress is 'TRUE' and the current
+ role owns uc_archive_purge. That procedure runs as its owner, sets the GUC
+ and writes a LifecycleArchiveCheckpoint row in the same transaction, so an
+ archived-then-deleted row leaves a record of its own removal.
 
  THE PROPERTY WORTH PROVING is not "DELETE is hard". It is PURGE COVERAGE:
 
@@ -22,14 +22,16 @@
  exactly like a row that never existed.
 
  WHAT THE MODEL SHOWS THE PROPERTY RESTS ON. Coverage does NOT follow from the
- trigger. The trigger permits any DELETE while the GUC is TRUE, whether or not
- a checkpoint was written. Coverage follows from the GUC having exactly one
- setter, uc_archive_purge, which writes the checkpoint in the same transaction.
+ trigger. The trigger permits a DELETE by the owner of uc_archive_purge while
+ the GUC is TRUE, whether or not a checkpoint was written. Coverage follows
+ from the GUC having exactly one setter in the SQL that role runs,
+ uc_archive_purge, which writes the checkpoint in the same transaction. The
+ transactions below are that role's.
 
  That is a real result rather than a restatement: it says the safety of the
- audit chain rests on nothing else ever setting that GUC, and it converts a
- property of the trigger into a property of the procedure set. The spec
- therefore models the carve-out as openable only by a purge transaction, and
+ audit chain rests on no other code of that role setting the GUC, and it
+ converts a property of the trigger into a property of the procedure set. The
+ spec therefore models the carve-out as openable only by a purge transaction, and
  check_formal_specs asserts in the tree what the model assumes: that
  polaris.purge_in_progress is SET in exactly one place.
 

@@ -19,9 +19,10 @@ polaris/
 │
 ├── README.md                     ← the front page
 ├── MISSION.md                    ← the constitution (the vocation, the six rules and C1-C10)
-├── ROADMAP.md                    ← the inventory of what is built and the map of what would have to happen, P0 to P9, under docs/OPERATING-CONTRACT.md
+├── ROADMAP.md                    ← the inventory of what is built, phase by phase
 ├── CHANGELOG.md                  ← every ship, never edited retroactively
 ├── CONTRIBUTING.md / SECURITY.md ← contributor guide; vulnerability disclosure
+├── AGENTS.md                     ← one page for coding assistants: what to use, and the rules for a change
 ├── CODE_OF_CONDUCT.md            ← the community standard, Contributor Covenant 3.0
 ├── GOVERNANCE.md                 ← how decisions are made, the roles, and continuity
 ├── CITATION.cff                  ← how to cite this work, and the shipped version
@@ -29,8 +30,8 @@ polaris/
 ├── LICENSE / NOTICE              ← Apache 2.0; provenance and third-party notices
 ├── TRADEMARKS.md                 ← the names and marks the license does not cover
 │
-├── Polaris.command               ← double-click launcher (macOS)
-├── polaris_mac_launch.sh         ← launcher logic
+├── polaris.sh                    ← starts, stops and resets Polaris on your own computer
+├── Polaris.command               ← the same start by double-click (macOS)
 │
 ├── polaris_web/        ← the Flask application
 │   ├── app.py / security.py / webauthn_auth.py / custody.py / pqc_signing.py
@@ -58,14 +59,13 @@ polaris/
 ├── polaris_checks/     ← the flat invariant layer that gates CI (README.md indexes it)
 ├── polaris_sim/        ← the national simulation and benchmark harness (a synthetic USA through the real pipeline)
 ├── polaris_card/       ← the physical token: the card profile as a normative encoding, its dependency-free reference codec, the software token emulator (ISO 7816-4 APDUs), and the published vectors an applet and a reader are written against
-├── packages/           ← the PRODUCT artifacts, versioned independently of the tree (polaris-oid4vp at 1.5.0, the rest release candidates; docs/RELEASING.md has each version)
+├── packages/           ← the PRODUCT artifacts, versioned independently of the tree (polaris-oid4vp at 1.5.1, the rest release candidates; docs/RELEASING.md has each version)
 │   ├── polaris-verify/ ← the primary external door: `pip install --pre polaris-verify`, a console command that
 │   │                     refuses to start until the run declares --pqc-provider or --dev-placeholder.
 │   │                     Canonical home of the detached verifier; scripts/polaris-verify.py is a shim onto it
 │   └── polaris-oid4vp/ ← the OpenID4VP 1.0 verifier under HAIP for wallets Polaris has never met: the package
 │                         the walt.id wallet presented to and the hosted conformance suite ran against
-├── lab/                ← research that falsifies Polaris's own claims, and EXTERNAL-NOUNS.md, the scoreboard
-│                         of what has happened OUTSIDE this repository (zeros are valid entries)
+├── lab/                ← research that falsifies Polaris's own claims, and EXTERNAL-NOUNS.md, what Polaris works with
 ├── sdk/                ← the verify SDKs a relying party installs: python/ (polaris-sdk-python, the reference) and typescript/ (polaris-sdk-ts); offline authenticity plus the OAuth2 /api/v1 online check, both held to conformance/
 ├── conformance/        ← the verification conformance suite: SPEC.md, cases.json, a language-agnostic runner, vectors/, the frozen version-1 set (frozen/v1/); passing it is the integration contract
 ├── vectors/            ← the published authenticity vectors: real ML-DSA-65 packs, made by an independent implementation, that a relying party re-verifies offline with polaris-verify (README.md explains the format)
@@ -76,7 +76,7 @@ polaris/
 │   ├── linux/          ← install.sh and the systemd units and timers
 │   └── observability/  ← Prometheus, Alertmanager, alert rules and their tests, Grafana dashboards, Tempo
 ├── docs/
-│   ├── OPERATING-CONTRACT.md, PRODUCTION-READINESS.md, ARCHITECTURE-OVERVIEW.md, REVIEW-PACKET.md, RED-TEAM-SCOPE.md, THESIS.md, SEED_DATA.md, STRANGER-PATH.md, RELEASING.md, CONVENTIONS.md
+│   ├── OPERATING-CONTRACT.md, PRODUCTION-READINESS.md, ARCHITECTURE-OVERVIEW.md, REVIEW-PACKET.md, RED-TEAM-SCOPE.md, SEED_DATA.md, STRANGER-PATH.md, RELEASING.md, CONVENTIONS.md
 │   ├── operator/       ← the runbooks and ledgers (twenty documents and an index)
 │   ├── reference/      ← this directory
 │   ├── design/         ← why it is built this way: the threat model, the mechanisms, the substrate
@@ -124,7 +124,7 @@ polaris/
 - `region-evacuation`: the SECOND region (a Patroni standby cluster with its own lease store, streaming asynchronously) after region A goes dark entirely, promoted with the recovery time and the recovery point MEASURED rather than asserted, and divergence asserted absent.
 - `helm-kind`: the Kubernetes reference profile boots to healthy on kind with Calico-enforced policies and restricted PSS.
 - `pqc-real`: real ML-DSA-65 sign and verify (liboqs), cross-checked by the cryptography second witness.
-- `test-sdk-drill`: the SDK mutation drill (every refusal in both reference SDKs and the detached verifier, inverted) as four shards, when a change touches an SDK, its suites or the drill, in Real PQC's environment.
+- `test-sdk-drill`: the SDK mutation drill (every refusal in both reference SDKs and the detached verifier, inverted) as eight shards, when a change touches an SDK, its suites or the drill, in Real PQC's environment.
 - `pqc-real-web`: the web suite (`test_app`, the whole module) under real ML-DSA-65.
 - `federation-two-instances`: boots two independent instances, each its own database and real ML-DSA-65 root, and drives cross-authority federation over HTTP; a relying party accepts a foreign credential from a manifest, epoch checkpoint and revocation feed pulled over the wire, and the decision flips as attestations and revocations change (P3.10). The first job with both a database and real liboqs.
 - `product-boundary`: the required install test, as a stranger runs it. Builds a wheel from
@@ -161,7 +161,7 @@ publishes `site/`.
 
 | Directory | What |
 |---|---|
-| [`polaris_sql/`](../../polaris_sql/) | The schema (60 tables, 67 in a migrated deployment), procedures, triggers, atlas functions, migrations. The security boundary. |
+| [`polaris_sql/`](../../polaris_sql/) | The schema (62 tables, 69 in a migrated deployment), procedures, triggers, atlas functions, migrations. The security boundary. |
 | [`polaris_web/`](../../polaris_web/) | The Flask application: every route, the security layer, WebAuthn, custody and signing, tracing, the Atlas. |
 | [`polaris_zk/`](../../polaris_zk/) | The Plonky2 Merkle-inclusion prover and verifier in Rust, and `witness2/`, the independent Python re-derivation. |
 | [`polaris_cli/`](../../polaris_cli/) | The operator CLI: the same operations without a browser. |
@@ -197,7 +197,7 @@ The authority layer's institutional protocol, built on the product and verified 
 |---|---|
 | [`docs/operator/`](../operator/README.md) | INSTALL, DEPLOYMENT, LINUX-SERVER, KUBERNETES, HARDENING, OPERATIONS, SECRETS, KEY-CEREMONY, SECURITY-CONTROLS, PRIVACY, DR, DR-DRILLS (ledger), CHAOS-DRILLS (ledger), FAILOVER, ENCRYPTION-AT-REST, SLOS, RUNBOOKS, PILOT, QUANTUM-EVENT, WEBAUTHN-ROLLOUT |
 | [`docs/reference/`](README.md) | API, DATA-MODEL, WIRE-SPEC (the normative protocol), PQC-POSTURE, PERFORMANCE-BASELINE, SCALING, GLOSSARY, this map |
-| [`docs/`](../README.md) | OPERATING-CONTRACT (what work may exist), PRODUCTION-READINESS (the bound on every claim), ARCHITECTURE-OVERVIEW, REVIEW-PACKET, RED-TEAM-SCOPE, THESIS, SEED_DATA, STRANGER-PATH, RELEASING, CONVENTIONS |
+| [`docs/`](../README.md) | OPERATING-CONTRACT (how work is chosen), PRODUCTION-READINESS (the bound on every claim), ARCHITECTURE-OVERVIEW, REVIEW-PACKET, RED-TEAM-SCOPE, SEED_DATA, STRANGER-PATH, RELEASING, CONVENTIONS |
 | [`docs/paper/`](../paper/) | The academic report |
 | [`docs/history/`](../history/README.md) | The changelog archive, split by major version |
 | [`DEVNOTES/`](../../DEVNOTES/) | The contributor's working notes: the gotcha list, the house style, the project record, and the plan of the pass in progress. The design set moved to [`docs/design/`](../design/README.md) at v9.224. |
@@ -210,7 +210,7 @@ The authority layer's institutional protocol, built on the product and verified 
 MISSION.md                         the constitution: the vocation, the six rules and C1-C10
 polaris_checks/checks.py           the machine-checkable enforcement, gating CI
 docs/PRODUCTION-READINESS.md       the bound on every claim
-ROADMAP.md                         what comes next, phase by phase
+ROADMAP.md                         what is built, phase by phase
 CHANGELOG.md                       every ship, never edited retroactively
 ```
 
@@ -222,7 +222,7 @@ CHANGELOG.md                       every ship, never edited retroactively
 |---|---|
 | What is Polaris? What is it not? | [`MISSION.md`](../../MISSION.md) |
 | Can it hold real identity data yet? | [`docs/PRODUCTION-READINESS.md`](../PRODUCTION-READINESS.md) |
-| What is next? | [`ROADMAP.md`](../../ROADMAP.md) |
+| What is built? | [`ROADMAP.md`](../../ROADMAP.md) |
 | What just shipped? | [`CHANGELOG.md`](../../CHANGELOG.md) (top entry is the latest) |
 | How do I work on it? | [`CONTRIBUTING.md`](../../CONTRIBUTING.md) |
 | How is it built, layer by layer? | [`docs/ARCHITECTURE-OVERVIEW.md`](../ARCHITECTURE-OVERVIEW.md) |
@@ -243,6 +243,6 @@ CHANGELOG.md                       every ship, never edited retroactively
 | An assessor | [PRODUCTION-READINESS.md](../PRODUCTION-READINESS.md), [SECURITY.md](../operator/SECURITY-CONTROLS.md), [PRIVACY.md](../operator/PRIVACY.md), [PQC-POSTURE.md](PQC-POSTURE.md), [RED-TEAM-SCOPE.md](../RED-TEAM-SCOPE.md) |
 | An integrator | [API.md](API.md), then [DATA-MODEL.md](DATA-MODEL.md) |
 | A contributor | [CONTRIBUTING.md](../../CONTRIBUTING.md), [MISSION.md](../../MISSION.md), then `python3 -m polaris_checks.run` |
-| An academic reviewer | [the report](../paper/README.md), then [THESIS.md](../THESIS.md) |
+| An academic reviewer | [the report](../paper/README.md) |
 
 Last regenerated: 2026-09-16 (1.0.0-rc.1).

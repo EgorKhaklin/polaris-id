@@ -8,7 +8,7 @@ Downloads Project Wycheproof's ML-DSA-65 *verify* test vectors at a PINNED commi
 and curates a compact, comprehensive subset into vectors/kat/mldsa_65_verify.json:
 the empty-context tests (which the standard verify handles), capped per distinct
 Wycheproof flag-set so every edge case it exercises is represented without carrying
-the full 1.6 MB file. The committed file is what CI checks; this script exists so
+the full 1.6 MB file, plus every context-string test. The committed file is what CI checks; this script exists so
 that file is auditable and regenerable, not hand-made.
 
     python3 scripts/polaris-fetch-kat.py            # refresh vectors/kat/mldsa_65_verify.json

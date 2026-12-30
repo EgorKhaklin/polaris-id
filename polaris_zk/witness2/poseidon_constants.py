@@ -6,7 +6,7 @@ poseidon_constants.py - Plonky2 Poseidon-Goldilocks constants (width 12).
 TRANSCRIBED from the public plonky2 0.2.2 source
 (src/hash/poseidon.rs ALL_ROUND_CONSTANTS; src/hash/poseidon_goldilocks.rs
 MDS_MATRIX_CIRC / MDS_MATRIX_DIAG; #[test] test_vectors). These are public
-cryptographic constants, not Polaris or Glass code.
+cryptographic constants, not Polaris code.
 
 To update them when the pinned plonky2 version changes, take the four symbols
 named above from that release and replace the tables below. There is no

@@ -63,9 +63,11 @@ SETTINGS: tuple[Setting, ...] = (
        prod_forbidden_values=("mailto:security@example.invalid",)),
     _s("POLARIS_SECURITY_EXPIRES", group="core", doc="security.txt Expires (ISO 8601); default one year ahead."),
     _s("POLARIS_SECURITY_LANG", default="en", group="core", doc="security.txt Preferred-Languages."),
-    _s("POLARIS_STATE_DIR", "dir", "/tmp/polaris-state", "core", doc="Launcher heartbeat and disk-check directory."),
+    _s("POLARIS_STATE_DIR", "dir", "/tmp/polaris-state", "core", doc="Directory whose filesystem the disk check measures."),
     # --- server
     _s("POLARIS_PORT", "int", "5000", "server", "Port the application listens on."),
+    _s("POLARIS_BIND_ADDRESS", default="127.0.0.1", group="server",
+       doc="Address `python3 app.py` listens on, and the one the laptop stack publishes on the computer it runs on."),
     _s("POLARIS_WORKERS", "int", "1", "server", "gunicorn workers."),
     _s("POLARIS_TIMEOUT", "int", "30", "server", "gunicorn worker timeout, seconds; the statement timeout derives from it."),
     _s("POLARIS_LOG_LEVEL", "enum", "info", "server", "gunicorn log level.",
@@ -180,7 +182,6 @@ SETTINGS: tuple[Setting, ...] = (
     # --- development and test only
     _s("POLARIS_DEMO_MODE", "bool", None, "development", "Ignored in production."),
     _s("POLARIS_SIM_MODE", "bool", None, "development", "Ignored in production."),
-    _s("POLARIS_LAUNCHER_WATCH", "bool", None, "development", "macOS launcher heartbeat."),
     _s("POLARIS_DURESS_SYNC", "bool", None, "development", "Test-only. Production refuses it.",
        prod_forbidden_values=("1",)),
 )

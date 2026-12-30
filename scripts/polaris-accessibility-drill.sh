@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 # ============================================================================
-# polaris-accessibility-drill.sh — WCAG 2.2 AA audit of every operator surface
-# (roadmap P6.5).
+# polaris-accessibility-drill.sh: automated WCAG 2.2 AA audit of the operator
+# console's pages (roadmap P6.5).
 #
 # Boots the app against an expendable database, installs a PINNED axe-core, and
-# drives every operator surface in a real headless Chromium, auditing the
-# rendered DOM behind a real login.
+# drives a real headless Chromium over the pages the drill lists: the signed-out
+# ones before signing in, the console's behind a real login, each in the dark and
+# the light theme. The list is compared with the GET routes of this tree, also
+# when POLARIS_UI_URL names a server this script did not boot.
 #
 # The axe pin is deliberate and load-bearing: axe 4.4, which the convenient
 # Python wrapper bundles, is from 2022 and predates WCAG 2.2 entirely. Auditing
@@ -53,10 +55,13 @@ export POLARIS_AXE_JS="$AXE_DIR/node_modules/axe-core/axe.min.js"
 PW_PY="${POLARIS_UI_PYTHON:-$(command -v python3.12 || command -v python3)}"
 "$PW_PY" -c 'import playwright' 2>/dev/null || fail "the python ($PW_PY) lacks playwright"
 
+# The app's python boots the app and reads this tree's routes for the drill.
+APP_PY="${POLARIS_TEST_PYTHON:-$(command -v python3.12 || command -v python3)}"
+"$APP_PY" -c 'import flask, psycopg2' 2>/dev/null \
+    || fail "the app python ($APP_PY) lacks flask/psycopg2; set POLARIS_TEST_PYTHON"
+export POLARIS_TEST_PYTHON="$APP_PY"
+
 if [[ -z "${POLARIS_UI_URL:-}" ]]; then
-    APP_PY="${POLARIS_TEST_PYTHON:-$(command -v python3.12 || command -v python3)}"
-    "$APP_PY" -c 'import flask, psycopg2' 2>/dev/null \
-        || fail "the app python ($APP_PY) lacks flask/psycopg2; set POLARIS_TEST_PYTHON"
     # The port must be free, and the app the drill boots must be the one it audits: a server
     # already on the port answers in its place, as one did for scripts/polaris-ui-drill.sh on
     # 2026-10-02. exec, so APP_PID is the app's own PID and the cleanup stops it.
@@ -81,7 +86,10 @@ if [[ -z "${POLARIS_UI_URL:-}" ]]; then
     kill -0 "$APP_PID" 2>/dev/null || fail "the app the drill booted has exited; something else answers on :$PORT"
 fi
 
+rc=0
 POLARIS_UI_URL="$URL" \
     POLARIS_UI_USER="${POLARIS_UI_USER:-admin}" \
     POLARIS_UI_PASS="${POLARIS_UI_PASS:-Admin@123!}" \
-    "$PW_PY" "$ROOT/scripts/polaris-accessibility-drill.py"
+    "$PW_PY" "$ROOT/scripts/polaris-accessibility-drill.py" || rc=$?
+echo "accessibility drill: the whole run took ${SECONDS} s"
+exit "$rc"

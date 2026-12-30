@@ -283,6 +283,11 @@ if [[ -z "${target_row}" ]]; then
     echo "error: target '${TARGET}' not found, not admin, or inactive" >&2
     exit "${EXIT_TARGET}"
 fi
+# A value read from the database is data before it is part of a statement: one number.
+if ! [[ "${target_row}" =~ ^[0-9]+$ ]]; then
+    echo "error: the database did not answer with one user_id for '${TARGET}'; no window was opened" >&2
+    exit "${EXIT_DB}"
+fi
 TARGET_USER_ID="${target_row}"
 
 # "Second-admin pairing" must actually involve a SECOND admin. The authorizer
@@ -316,25 +321,6 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
 fi
 
 # Single-transaction update + audit.
-sql_tmp=$(mktemp)
-cat > "${sql_tmp}" <<SQL
-BEGIN;
-UPDATE AppUser
-   SET webauthn_required_after = now() + interval '${WINDOW_MINUTES} minutes',
-       failed_login_count = 0,
-       locked_until = NULL
- WHERE user_id = ${TARGET_USER_ID}
-   AND role = 'admin';
-INSERT INTO AuthAuditLog (event_type, username, user_id, detail)
-VALUES (
-    'EMERGENCY_PASSWORD_LOGIN_AUTHORIZED',
-    '${TARGET}',
-    ${TARGET_USER_ID},
-    'window=${WINDOW_MINUTES}m ${RECOVERY_AUDIT_DETAIL}'
-);
-COMMIT;
-SQL
-
 # run_psql already REFUSES LOUDLY and exits EXIT_DB on any psql failure (see its
 # definition above: the v9.27 T8#10 fail-safe-never-open posture). Silencing it
 # with `>/dev/null 2>&1` here swallowed that refusal and re-introduced the very
@@ -344,8 +330,21 @@ SQL
 # only stdout is discarded, so its diagnostics still reach the operator. The SQL goes on
 # stdin, not -f: under --target=docker-stack psql runs inside the postgres container, where
 # the host's temp file does not exist, so no window could open there (2026-09-30).
-run_psql -v ON_ERROR_STOP=1 < "${sql_tmp}" >/dev/null
-rm -f "${sql_tmp}"
+#
+# The values travel as psql variables and are quoted by psql (:'name'), never spliced into SQL.
+run_psql -v ON_ERROR_STOP=1 -v uid="${TARGET_USER_ID}" -v target="${TARGET}" -v minutes="${WINDOW_MINUTES}" \
+    -v detail="window=${WINDOW_MINUTES}m ${RECOVERY_AUDIT_DETAIL}" >/dev/null <<'SQL'
+BEGIN;
+UPDATE AppUser
+   SET webauthn_required_after = now() + make_interval(mins => :'minutes'::int),
+       failed_login_count = 0,
+       locked_until = NULL
+ WHERE user_id = :'uid'::int
+   AND role = 'admin';
+INSERT INTO AuthAuditLog (event_type, username, user_id, detail)
+VALUES ('EMERGENCY_PASSWORD_LOGIN_AUTHORIZED', :'target', :'uid'::int, :'detail');
+COMMIT;
+SQL
 
 echo "  ✓ Window opened. The target may now log in with password only"
 echo "    until the window closes."

@@ -14,16 +14,21 @@ Run:
 ============================================================================
 """
 
+import collections
 import contextlib
+import datetime
 import io
 import json
 import os
 import re
+import shutil
 import sys
 import subprocess
 import tempfile
 import unittest
 import types
+from unittest import mock
+
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
@@ -1109,6 +1114,20 @@ class CommandsNoTestRanTests(CLIBaseTestCase):
         self.assertIn('a test authority for the CLI', history.stdout,
                       'agency-history shows the reason the creation recorded')
 
+    def test_agency_create_works_as_the_application_role(self):
+        """2026-12-24. The role inserts four columns of Agency and no other, and the command writes those four.
+        The test above runs as whoever POLARIS_DB_USER names, the schema owner in most runs."""
+        r = GovernanceCommandsRefuseTheAppRole._as_app(
+            self, 'agency-create', 'Notional Authority Delta', '--agency-type', 'COUNTY', '--jurisdiction', 'US-NJ',
+            '--justification', 'a test authority the application role creates')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        agency_id = int(re.search(r'Authority #(\d+)', r.stdout).group(1))
+        row = self._fetch("SELECT a.name, a.agency_type, a.jurisdiction, a.signing_public_key_hex, e.db_role "
+                          "  FROM Agency a JOIN AgencyEvent e ON e.agency_id = a.agency_id AND e.event_type = 'CREATED' "
+                          " WHERE a.agency_id = %s", (agency_id,))[0]
+        self.assertEqual(dict(row), {'name': 'Notional Authority Delta', 'agency_type': 'COUNTY', 'jurisdiction': 'US-NJ',
+                                     'signing_public_key_hex': None, 'db_role': 'polaris_app'})
+
     def test_transparency_report_prints_the_digest_of_what_it_printed(self):
         sys.path.insert(0, os.path.dirname(HERE))
         from polaris_web import transparency
@@ -1186,13 +1205,14 @@ class GovernanceCommandsRefuseTheAppRole(unittest.TestCase):
     def test_the_app_role_cannot_register_or_reshape_a_relying_party(self):
         """2026-09-27: relying-party registration and policy are the owner's."""
         why = 'a relying party the application tried to register for itself'
-        # A real, zero-knowledge-only party registered by the owner, so rp-policy reaches its UPDATE.
-        reg = run_cli('rp-register', 'ZK-only RP', '--require-zk', '--justification',
-                      'a zero-knowledge-only relying party for this test')
+        # A real party with a required step-up, registered by the owner, so rp-policy reaches its UPDATE.
+        reg = run_cli('rp-register', 'Step-up RP', '--require-holder-key', '--justification',
+                      'a relying party that requires the step-up, for this test')
         self.assertEqual(reg.returncode, 0, reg.stdout + reg.stderr)
         cid = re.search(r"client_id:\s+(rp_\S+)", reg.stdout).group(1)
         for args in (('rp-register', 'Forged RP', '--justification', why),
-                     ('rp-policy', cid, '--no-require-zk', '--justification', why)):
+                     ('rp-policy', cid, '--no-require-holder-key', '--justification', why),
+                     ('rp-subject-renew', cid, '--overlap-days', '30', '--justification', why)):
             with self.subTest(args[0]):
                 r = self._as_app(*args)
                 self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
@@ -1398,6 +1418,107 @@ class RetentionCommandTests(CLIBaseTestCase):
         self.assertIn('do not combine', r.stderr)
 
 
+class ShownNotActedOnTests(CLIBaseTestCase):
+    """What the database holds is printed as text: no command passes on a character a terminal acts
+    on, no value adds a line of its own, and one row's date cannot stop a command."""
+
+    BAD = "N\x1b[2K\x1b[1A\x07\x9b\u202eX\n  #1   admin  forged\r\tend"
+    SHOWN = "N\\x1b[2K\\x1b[1A\\x07\\x9b\\u202eX\\n  #1   admin  forged\\r\\tend"
+
+    def setUp(self):
+        super().setUp()
+        conn = psycopg2.connect(**DB_CONFIG)
+        with conn, conn.cursor() as cur:
+            cur.execute("SELECT set_config('polaris.actor', %s, true), set_config('polaris.justification', %s, true)",
+                        (self.BAD, self.BAD))
+            cur.execute("UPDATE Agency SET name = %s, authorization_level = 4 WHERE agency_id = 1", (self.BAD,))
+            cur.execute("UPDATE AppUser SET is_active = FALSE WHERE username = 'auditor'")
+            cur.execute("INSERT INTO AuthAuditLog (event_type, username, detail) VALUES ('LOGIN_FAILED', %s, %s)",
+                        (self.BAD, self.BAD))
+            for _ in range(2):
+                cur.execute("UPDATE AgencyQuota SET superseded_at = now() WHERE agency_id = 1 AND superseded_at IS NULL")
+                cur.execute("INSERT INTO AgencyQuota (agency_id, issue_per_day, set_by_admin, justification) "
+                            "VALUES (1, 5, %s, %s)", (self.BAD, self.BAD))
+                cur.execute("UPDATE IssuerDiscretionPolicy SET superseded_at = now() WHERE agency_id = 1 AND superseded_at IS NULL")
+                cur.execute("INSERT INTO IssuerDiscretionPolicy (agency_id, max_revoke_percent, window_days, set_by_admin, "
+                            "justification) VALUES (1, 4, 30, %s, %s)", (self.BAD, self.BAD))
+        conn.close()
+
+    def assertPlain(self, r):
+        for c in r.stdout + r.stderr:
+            self.assertFalse(c != "\n" and (ord(c) < 32 or 127 <= ord(c) < 160 or c in "\u200e\u200f\u061c\u202a\u202b\u202c\u202d\u202e"),
+                             "raw %r in %r" % (c, r.args))
+        self.assertFalse([ln for ln in r.stdout.split("\n") if ln.startswith("  #1   admin  forged")], r.stdout)
+
+    def test_every_command_that_prints_such_a_value_shows_it(self):
+        for args, says in ((("list", "agencies"), 1), (("list", "tokens"), 1), (("list", "verifications"), 1), (("inspect", "3"), 1),
+                           (("query", "SELECT name AS \"a\nb\" FROM Agency ORDER BY agency_id"), 1), (("audit-log",), 2),
+                           (("agency-history",), 3), (("user-history",), 2), (("quota-show", "--history"), 6),
+                           (("discretion-show", "--history"), 5)):
+            with self.subTest(args):
+                r = run_cli(*args)
+                self.assertPlain(r)
+                self.assertGreaterEqual(r.stdout.count(self.SHOWN), says, r.stdout)
+
+    def test_an_error_text_is_shown(self):
+        r = run_cli("query", "SELECT CAST(name AS integer) FROM Agency WHERE agency_id = 1", expect_success=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertPlain(r)
+        self.assertIn("\\x1b[2K", r.stderr)
+
+    def test_a_date_beyond_pythons_does_not_stop_a_command(self):
+        conn = psycopg2.connect(**DB_CONFIG)
+        with conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO AuthAuditLog (event_type, username, event_timestamp) VALUES "
+                        "('LOGOUT', 'a', '20000-01-01'), ('LOGOUT', 'b', 'infinity'), ('LOGOUT', 'c', '0044-03-15 BC'), "
+                        "('LOGOUT', 'd', '-infinity')")
+            cur.execute("UPDATE AppUser SET locked_until = '20000-01-01' WHERE username = 'operator'")
+        conn.close()
+        r = run_cli("audit-log")
+        far = datetime.datetime.min.strftime("%Y-%m-%d")
+        self.assertEqual(sorted(ln.split()[0] for ln in r.stdout.splitlines() if " LOGOUT " in ln),
+                         sorted(["9999-12-31", "9999-12-31", far, far]))
+        self.assertIn("LOCKED", run_cli("user-list").stdout)
+        self.assertIn("9999-12-31", run_cli("query", "SELECT locked_until FROM AppUser WHERE locked_until IS NOT NULL").stdout)
+
+
+class TransparencyReportCommandTests(CLIBaseTestCase):
+    """polaris-id transparency-report against rows whose dates no quarter can hold."""
+
+    ARGS = ("transparency-report", "--period", "2026-Q3", "--since", "2026-04-01")
+
+    def setUp(self):
+        super().setUp()
+        self.conn = psycopg2.connect(**DB_CONFIG)
+        self.addCleanup(self.conn.close)
+        self.audits("2026-08-01", 12)
+
+    def audits(self, at, n=1):
+        with self.conn, self.conn.cursor() as cur:
+            cur.execute("INSERT INTO AuditAccessLog (accessed_at, accessed_table, filter_criteria_jsonb, result_row_count) "
+                        "SELECT %s, 'VerificationEvent', jsonb_build_object('route', '/uc7/warrant-audit', 'individual_id', g), 1 "
+                        "FROM generate_series(1, %s) g", (at, n))
+
+    def report(self):
+        r = run_cli(*self.ARGS, "--json")
+        return json.loads(r.stdout), r.stderr
+
+    def test_dates_no_quarter_holds_are_left_out_and_counted(self):
+        before, quiet = self.report()
+        for at in ("infinity", "-infinity", "20000-01-01", "2099-01-01"):
+            self.audits(at)
+        after, err = self.report()
+        self.assertEqual(after["figures"], before["figures"])
+        self.assertEqual(before["rows_left_out_for_their_date"], {"warrant_audits": 0, "anchors": 0})
+        self.assertNotIn("in no figure", quiet)
+        self.assertEqual(after["figures"]["warrant_audits"]["by_period"]["2026-Q3"]["total"], 12)
+        self.assertEqual(after["rows_left_out_for_their_date"], {"warrant_audits": "fewer than 5", "anchors": 0})
+        self.assertIn("4 warrant-audit row(s) and 0 anchor row(s) are in no figure", err)
+        self.audits("0044-03-15 BC", 20)
+        self.assertEqual(self.report()[0]["rows_left_out_for_their_date"]["warrant_audits"], 24)
+        self.assertIn("Warrant audits: 24.", run_cli(*self.ARGS).stdout)
+
+
 class AuditLogCommandTests(CLIBaseTestCase):
 
     def setUp(self):
@@ -1515,6 +1636,67 @@ class RelyingPartyDecisionTests(CLIBaseTestCase):
         self.assertTrue(row['actor'], 'the CLI must declare who is acting')
         self.assertIn('eastern district', row['justification'])
 
+    def _subject_keys(self, org_name):
+        return self._one("SELECT count(*) AS n, count(k.key) AS made, min(octet_length(k.key)) AS bytes, max(k.version) AS v "
+                         "FROM RelyingPartySubjectKey k JOIN RelyingParty r USING (rp_id) WHERE r.org_name = %s", (org_name,))
+
+    def test_each_way_of_registering_gives_the_party_a_subject_key(self):
+        """The command, and the Docker stack's script run whole against this database: a stand-in
+        `docker` hands the script's own psql call, arguments and statements, to the local psql."""
+        self._register('CLI Keyed Bank')
+        with tempfile.TemporaryDirectory(prefix='polaris-rp-register-') as tmp:
+            stub = os.path.join(tmp, 'docker')
+            with open(stub, 'w') as f:
+                f.write('#!%s\nimport os, sys\nargs = sys.argv[1:]\n'
+                        'if "psql" in args:\n'
+                        '    psql = os.environ["REAL_PSQL"]\n'
+                        '    given = args[args.index("psql") + 1:]\n'
+                        '    for name in ("-U", "-d"):\n'
+                        '        del given[given.index(name):given.index(name) + 2]\n'
+                        '    os.execv(psql, [psql, "-X"] + given)\n'
+                        'print("scrypt:32768:8:1$" + "s" * 16 + "$" + "0" * 128)\n' % sys.executable)
+            with open(os.path.join(tmp, 'systemctl'), 'w') as f:
+                f.write('#!/bin/sh\nexit 0\n')
+            for name in os.listdir(tmp):
+                os.chmod(os.path.join(tmp, name), 0o700)
+            env = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % tmp, 'HOME': tmp, 'POLARIS_ENV_FILE': '',
+                   'REAL_PSQL': shutil.which('psql'), 'PGHOST': DB_CONFIG['host'], 'PGDATABASE': DB_CONFIG['database'],
+                   'PGUSER': DB_CONFIG['user'], 'PGPASSWORD': DB_CONFIG['password'] or ''}
+            script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'scripts',
+                                  'polaris-rp-register.sh')
+            r = subprocess.run(['bash', script, 'Stack Keyed Bank', '--justification', self.WHY], env=env,
+                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for org in ('CLI Keyed Bank', 'Stack Keyed Bank'):
+            with self.subTest(org):
+                self.assertEqual(dict(self._subject_keys(org)), {'n': 1, 'made': 1, 'bytes': 32, 'v': 1})
+
+    def test_renewing_a_subject_says_until_when_both_are_answered(self):
+        self._register('CLI Renewing Bank')
+        cid = self._client_id('CLI Renewing Bank')
+        why = ('--justification', 'the bank asked for its next subjects by letter')
+        for args, said in (((cid, '--overlap-days', '30'), '20 characters'),
+                           ((cid, '--overlap-days', '30', '--justification', 'too short'), '20 characters'),
+                           ((cid, '--overlap-days', '367', *why), '0 to 366 days'),
+                           (('rp_doesnotexist00000000', '--overlap-days', '30', *why), 'no relying party')):
+            with self.subTest(args=args):
+                r = run_cli('rp-subject-renew', *args, expect_success=False)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(said, r.stderr)
+        self.assertEqual(self._subject_keys('CLI Renewing Bank')['v'], 1, 'a refused renewal changes nothing')
+        r = run_cli('rp-subject-renew', cid, '--overlap-days', '30', *why)
+        until = self._one("SELECT k.ends_at FROM RelyingPartySubjectKey k JOIN RelyingParty r USING (rp_id) "
+                          "WHERE r.client_id = %s AND k.version = 1", (cid,))['ends_at']
+        self.assertIn('version 2', r.stdout)
+        self.assertIn('Until %s UTC' % until.strftime('%Y-%m-%d %H:%M'), r.stdout)
+        event = self._event(cid, 'login_subject_key')
+        self.assertEqual((event['event_type'], event['new_value'], event['weakened'], event['justification']),
+                         ('SECRET_ROTATED', 'version 2', False, why[1]))
+        self.assertIn('login_subject_key', run_cli('rp-history', cid).stdout)
+        r = run_cli('rp-subject-renew', cid, '--overlap-days', '0', *why, expect_success=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('still running', r.stderr)
+
     def test_register_without_a_reason_is_refused_before_the_database(self):
         r = self._register('CLI No Reason Bank', why=False, expect_success=False)
         self.assertNotEqual(r.returncode, 0)
@@ -1525,23 +1707,23 @@ class RelyingPartyDecisionTests(CLIBaseTestCase):
             'the party was created anyway')
 
     def test_weakening_a_policy_without_a_reason_is_refused(self):
-        """The change that matters: turning off the zero-knowledge step-up."""
-        self._register('CLI Stepup Bank', '--require-zk')
+        """The change that matters: turning off the step-up by the holder's key."""
+        self._register('CLI Stepup Bank', '--require-holder-key')
         cid = self._client_id('CLI Stepup Bank')
-        r = run_cli('rp-policy', cid, '--no-require-zk', expect_success=False)
+        r = run_cli('rp-policy', cid, '--no-require-holder-key', expect_success=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('reduces what the relying party must satisfy', r.stdout + r.stderr)
         self.assertTrue(
-            self._one("SELECT require_zk FROM RelyingParty WHERE client_id = %s",
-                      (cid,))['require_zk'],
+            self._one("SELECT require_holder_key FROM RelyingParty WHERE client_id = %s",
+                      (cid,))['require_holder_key'],
             'the step-up was dropped by the refused command')
 
     def test_weakening_with_a_reason_is_recorded_as_a_weakening(self):
-        self._register('CLI Reasoned Stepup Bank', '--require-zk')
+        self._register('CLI Reasoned Stepup Bank', '--require-holder-key')
         cid = self._client_id('CLI Reasoned Stepup Bank')
-        run_cli('rp-policy', cid, '--no-require-zk',
+        run_cli('rp-policy', cid, '--no-require-holder-key',
                 '--justification', 'the integration window slipped so the step-up comes later')
-        row = self._event(cid, 'require_zk')
+        row = self._event(cid, 'require_holder_key')
         self.assertEqual((row['old_value'], row['new_value']), ('true', 'false'))
         self.assertTrue(row['weakened'])
         self.assertIn('integration window', row['justification'])
@@ -1549,31 +1731,141 @@ class RelyingPartyDecisionTests(CLIBaseTestCase):
     def test_strengthening_needs_no_reason(self):
         self._register('CLI Tightening Bank')
         cid = self._client_id('CLI Tightening Bank')
-        run_cli('rp-policy', cid, '--require-zk')          # no --justification: allowed
-        self.assertFalse(self._event(cid, 'require_zk')['weakened'],
+        run_cli('rp-policy', cid, '--require-holder-key')          # no --justification: allowed
+        self.assertFalse(self._event(cid, 'require_holder_key')['weakened'],
                          'a tightening was recorded as a weakening')
 
     def test_rp_history_reads_the_record_and_its_weakenings(self):
-        self._register('CLI History Bank', '--require-zk')
+        self._register('CLI History Bank', '--require-holder-key')
         cid = self._client_id('CLI History Bank')
-        run_cli('rp-policy', cid, '--no-require-zk',
+        run_cli('rp-policy', cid, '--no-require-holder-key',
                 '--justification', 'the step-up is deferred to the Q4 integration window')
         r = run_cli('rp-history', cid)
         self.assertIn('REGISTERED', r.stdout)
         self.assertIn('WEAKENED', r.stdout)
-        self.assertIn('require_zk: true -> false', r.stdout)
+        self.assertIn('require_holder_key: true -> false', r.stdout)
         self.assertIn('Q4 integration window', r.stdout)
         only = run_cli('rp-history', cid, '--weakened-only')
-        self.assertIn('require_zk', only.stdout)
+        self.assertIn('require_holder_key', only.stdout)
         self.assertNotIn('RATE_LIMIT_CHANGED', only.stdout)
 
     def test_rp_policy_on_an_unknown_party_exits_nonzero(self):
         """main() discarded the handler's return code until v9.425, so this printed an
         error and exited 0: a script checking the status read a failed change as applied."""
-        r = run_cli('rp-policy', 'rp_doesnotexist00000000', '--require-zk',
+        r = run_cli('rp-policy', 'rp_doesnotexist00000000', '--require-holder-key',
                     expect_success=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('no relying party', r.stdout + r.stderr)
+
+
+class RegistrationCodeCommandTests(CLIBaseTestCase):
+    """The one-time code a holder registers their key with, made at the counter on the login
+    polaris_registrar. The database half is TestHolderRegistrationCode in
+    polaris_web/test_check_constraints.py."""
+
+    PASSWORD = 'registrar-test-password-0123456789'
+
+    def setUp(self):
+        super().setUp()
+        self._sql("ALTER ROLE polaris_registrar LOGIN PASSWORD %s", (self.PASSWORD,))
+        # The login exists on the whole server, so it goes back to the state 09_grants.sql made.
+        self.addCleanup(self._sql, "ALTER ROLE polaris_registrar NOLOGIN PASSWORD NULL")
+        self.credential = self._sql(
+            "SELECT token_value FROM IdentityToken WHERE status = 'ACTIVE' ORDER BY token_id LIMIT 1")
+
+    def _sql(self, sql, params=()):
+        conn = psycopg2.connect(**DB_CONFIG)
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute(sql, params)
+                return cur.fetchone()[0] if cur.description else None
+        finally:
+            conn.close()
+
+    def _code(self, *args, user='polaris_registrar'):
+        env = dict(os.environ, NO_COLOR='1', POLARIS_DB_USER=user, POLARIS_DB_PASSWORD=self.PASSWORD)
+        return subprocess.run([sys.executable, CLI, 'registration-code', *args],
+                              capture_output=True, text=True, env=env, timeout=30)
+
+    def _codes(self):
+        return self._sql("SELECT count(*) FROM HolderRegistrationCode")
+
+    def test_the_registrar_makes_a_code_and_the_database_keeps_only_its_key(self):
+        import polaris
+        r = self._code(self.credential, '--days', '7')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        code, = re.findall(r'\b(?:[0-9A-Z]{4}-){6}[0-9A-Z]{3}\b', r.stdout)
+        self.assertEqual(bytes(self._sql("SELECT mac_key FROM HolderRegistrationCode")),
+                         polaris.registration_code_key(code))
+        self.assertEqual(self._sql("SELECT expires_at - created_at = INTERVAL '7 days' FROM HolderRegistrationCode"), True)
+        row = self._sql("SELECT c::text FROM HolderRegistrationCode c")
+        self.assertNotIn(code, row)
+        self.assertNotIn(code.replace('-', ''), row)
+
+    def test_a_code_lives_thirty_days_unless_told_and_ninety_at_most(self):
+        self.assertEqual(self._code(self.credential).returncode, 0)
+        self.assertEqual(self._sql("SELECT expires_at - created_at = INTERVAL '30 days' FROM HolderRegistrationCode"), True)
+        r = self._code(self.credential, '--days', '91')
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn('Refused', r.stderr)
+        self.assertEqual(self._codes(), 1)
+
+    def test_the_applications_login_makes_no_code(self):
+        r = subprocess.run([sys.executable, CLI, 'registration-code', self.credential],
+                           capture_output=True, text=True, timeout=30,
+                           env=dict(os.environ, NO_COLOR='1', POLARIS_DB_USER='polaris_app',
+                                    POLARIS_DB_PASSWORD='polaris_dev_password'))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn('polaris_registrar', r.stderr)
+        self.assertEqual(self._codes(), 0)
+
+    def test_nothing_is_sent_while_the_server_would_log_the_statement(self):
+        """What the command sends is as good as the code until the code is used."""
+        self._sql("ALTER ROLE polaris_registrar SET log_min_duration_statement = '250'")
+        self.addCleanup(self._sql, "ALTER ROLE polaris_registrar SET log_min_duration_statement = '-1'")
+        r = self._code(self.credential)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn('SECRETS.md', r.stderr)
+        self.assertEqual(self._codes(), 0)
+
+    def test_no_plan_of_what_is_sent_is_printed(self):
+        """A server that prints its query plans writes them to its log with the values they hold. The
+        session options here ask for that, and for a copy to the session, which is where it is read."""
+        import polaris
+        printing = ('debug_print_parse', 'debug_print_rewritten', 'debug_print_plan')
+        options = ' '.join('-c %s=on' % name for name in printing) + ' -c debug_pretty_print=off -c client_min_messages=log'
+        opened, connect = [], polaris.connect
+
+        def watched():
+            conn = connect()
+            conn.notices = collections.deque()          # the driver's own list keeps the last fifty
+            opened.append(conn)
+            return conn
+
+        def sees(conn, key):
+            return ' '.join(str(b if b < 128 else b - 256) for b in key) in ' '.join(''.join(conn.notices).split())
+
+        with mock.patch.dict(os.environ, POLARIS_DB_USER='polaris_registrar', POLARIS_DB_PASSWORD=self.PASSWORD,
+                             PGOPTIONS=options), mock.patch.object(polaris, 'connect', watched):
+            with contextlib.redirect_stdout(io.StringIO()):
+                polaris.cmd_registration_code(types.SimpleNamespace(credential=self.credential, days=30))
+            with contextlib.closing(polaris.connect()) as control, control.cursor() as cur:
+                cur.execute("SELECT uc_create_registration_code(%s, %s)", (self.credential, b'\x07\x91' * 16))
+        self.assertTrue(sees(control, b'\x07\x91' * 16), "control: a plain session prints the key it sends")
+        self.assertFalse(sees(opened[0], bytes(self._sql("SELECT mac_key FROM HolderRegistrationCode"))))
+
+    def test_a_mistyped_character_is_caught_before_anything_is_sent(self):
+        import polaris
+        code, key = polaris.new_registration_code()
+        plain = code.replace('-', '')
+        self.assertEqual(polaris.registration_code_key(' ' + plain.lower().replace('0', 'o').replace('1', 'l') + ' '), key)
+        for i, c in enumerate(plain):
+            for other in polaris._CODE_ALPHABET.replace(c, ''):
+                with self.assertRaises(ValueError, msg='%s for %s at %d' % (other, c, i)):
+                    polaris.registration_code_key(plain[:i] + other + plain[i + 1:])
+        for bad in ('', plain[:-1], plain + '0', plain[:-1] + 'U'):
+            with self.assertRaises(ValueError, msg=bad):
+                polaris.registration_code_key(bad)
 
 
 class DiscretionCommandTests(CLIBaseTestCase):

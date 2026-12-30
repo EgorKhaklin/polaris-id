@@ -12,10 +12,9 @@ operator UI, listed in [ARCHITECTURE-OVERVIEW.md §XII](../ARCHITECTURE-OVERVIEW
 and the JSON API under `/api/`. The relying-party, holder and federation
 routes are under `/api/v1/`, and each one's section names its own
 authentication. Every other `/api/*` endpoint requires the session
-cookie established by `POST /login` except the launcher's two routes
-(`/api/heartbeat`, `/api/quit`), the health probes (`/api/health`,
-`/api/health/live`, `/api/health/ready`) and the two metrics surfaces
-(`/api/metrics`, `/metrics`). The probes and the metrics surfaces are
+cookie established by `POST /login` except the health probes
+(`/api/health`, `/api/health/live`, `/api/health/ready`) and the two
+metrics surfaces (`/api/metrics`, `/metrics`). The probes and the metrics surfaces are
 for an operator-internal network. The shipped TLS edges (the Caddyfile
 and the Helm chart's) answer these five with 404
 unless the client address is in `POLARIS_METRICS_ALLOW`
@@ -536,6 +535,10 @@ is authenticity plus authorization, never identity. Register a relying party wit
 `polaris rp-register "<org name>"`, which prints a `client_id` and a
 `client_secret` once (only the scrypt hash is stored).
 
+Two of these routes ask for an operator's login: `POST /api/v1/sign/<agency_id>` and
+`POST /api/v1/exchange-receipt/<agency_id>`. On every other one an operator's session cookie that comes with
+the request is not read, renewed or cleared, and the answer is the one given without it.
+
 ### `POST /api/v1/oauth/token`
 
 OAuth2 client-credentials grant ([RFC 6749 §4.4](https://www.rfc-editor.org/rfc/rfc6749#section-4.4)).
@@ -587,6 +590,14 @@ reject. `token_id` (a sequential serial) is never accepted here for exactly that
 Per-relying-party rate limited; no who-verified-whom record is kept (such a log would be a
 surveillance store).
 
+**The pack as it was received is a valid body.** This route and the seven others that take
+`token_value` and `signature_hex` as possession (`/holder-key`, `/holder-binding`,
+`/verifiable-credential`, `/mdoc`, `/status-assertion`, `/sign/<agency_id>/holder`,
+`/auth/authorize`) read the `format` a body states: another major of
+`polaris-authenticity-pack` answers `400 unsupported_format_version` with the versions
+`supported`, and any other value answers `400 invalid_request`. A body that states none is read
+as version 1 (WIRE-SPEC 3.7 and 6). The answer is the same for a credential that does not exist.
+
 ### `GET /api/v1/epoch/<epoch_id>/leaves`
 
 P9.2. Publish an epoch's leaf set, signed, as `polaris-epoch-leaves/1`. This is what lets a
@@ -608,28 +619,39 @@ P9.1. Bind, rotate or revoke the HOLDER's own key for a credential. Every call p
 genuine credential (`token_value` + `signature_hex`), exactly as the status assertion does. No
 session, no bearer, no operator, and the holder's PRIVATE key is never sent or asked for.
 
-Possession makes only the first binding, and the first after a revocation: it is what every
-relying party that took a full presentation has seen. Once a key is bound, `rotated` and
-`revoked` also carry `change_proof`, the live key's signature over
-`polaris-holder-key-change/1` (WIRE-SPEC 3.15), made within 300 seconds.
+Possession changes nothing by itself: it is what every relying party that took a full
+presentation has seen. A binding also carries `registration`, made on the device with the
+one-time code its holder was handed in person: the exact text of a
+`polaris-holder-registration/1` statement (WIRE-SPEC 3.21), which names the key, and its
+HMAC-SHA256. The code itself is never sent. Once a key is bound, `rotated` and `revoked` carry
+`change_proof`, the live key's signature over `polaris-holder-key-change/1` (WIRE-SPEC 3.15),
+made within 300 seconds.
 
-Request: `{ token_value, signature_hex, holder_public_key_hex, holder_algorithm?, event?,
-change_proof? { issued_at, signature_hex } }` where `event` is `bound` (default), `rotated` or
-`revoked`.
+Request: `{ token_value, signature_hex, event?, registration? { statement, mac_hex },
+holder_public_key_hex?, holder_algorithm?, change_proof? { issued_at, signature_hex } }` where
+`event` is `bound` (default), `rotated` or `revoked`. `holder_public_key_hex` and
+`holder_algorithm` name the new key of a rotation; a binding's key is named in its statement and
+nowhere else.
 Response: the issuer-signed `polaris-holder-binding/1` now in force.
 
 Refusals: `400 not_verifiable` when the presented credential is not genuine, `409 not_active`
-when the credential is not ACTIVE, `409 holder_key_bound` when binding over a live key,
-`409 no_holder_key` when rotating or revoking with nothing bound, `401 change_proof_required`,
-`401 stale` and `401 invalid_change_proof` for a missing, old or unverifiable change proof,
-`429 rate_limited`. The register behind it is append-only, so a binding is never rewritten;
-a rotation is a new event and the previous key stops being current.
+when the credential is not ACTIVE, `401 registration_code_required` when a binding carries no
+registration, `400 invalid_request` when the registration is not of the format (its `leaves` must
+be empty), `403 registration_refused` when its code does not count: wrong, used, replaced, expired
+or for another credential, one answer for all; `409 no_holder_key` when rotating or revoking with
+nothing bound, `401 change_proof_required`, `401 stale` and `401 invalid_change_proof` for a
+missing, old or unverifiable change proof, `429 rate_limited`. A key registered with a code is not
+replaced by another code; a key bound without one is. The register behind it is
+append-only, so a binding is never rewritten; a rotation is a new event and the previous key stops
+being current.
 
 ### `POST /api/v1/holder-binding`
 
 P9.1. Fetch the current issuer-signed `polaris-holder-binding/1` for a credential, proved by
 possession. A holder staples it to a presentation so a relying party can decide the holder
-proof offline without contacting the issuer. `404 no_holder_key` when nothing is bound.
+proof offline without contacting the issuer. Its `status` is `active` while the key is live and
+the credential is ACTIVE and not past its expiry date, and `revoked` otherwise. The answer is
+`no-store`. `404 no_holder_key` when nothing is bound.
 
 ### `POST /api/v1/verifiable-credential`
 
@@ -796,7 +818,8 @@ issued that are now revoked, plus a commitment over them. Signed with the agency
 key over `SHA3-256(canonical)`, short-lived (`POLARIS_REVOCATION_FEED_TTL`, default one
 day). It is a CRL of revoked leaves, **not the active population**: a leaf is computed
 from the credential's `token_value`, which the feed does not carry. `404` if the agency
-does not exist or is not federated.
+does not exist or is not federated; `503`, `no-store` and with nothing signed, if the
+authority's whole list was not read.
 
 ```jsonc
 { "format": "polaris-revocation-feed/1",
@@ -815,13 +838,13 @@ published revocation). The protocol is specified in
 
 ### `GET /api/v1/federation-status-bundle/<agency_id>`
 
-**Public; no auth.** An aggregate **status bundle** (roadmap P3.2c): one short-lived,
-signed artifact that **mirrors** the revocation feed and epoch checkpoint of the publisher
-and every authority it federates with, so a relying party fetches it once and checks any
-member's credential offline instead of fetching each authority's feed separately. Signed
-with the publisher's own key over `SHA3-256(canonical)`, short-lived
+**Public; no auth.** An authority's **status bundle** (roadmap P3.2c): one signed artifact whose one
+member is the publisher itself, with its revocation feed and epoch checkpoint, so a relying party
+fetches both at once and checks the authority's credentials offline. The format holds any number of
+members, each under its own authority's signature. Signed with the publisher's own key over
+`SHA3-256(canonical)`, short-lived
 (`POLARIS_STATUS_BUNDLE_TTL`, default one hour). `404` if the agency does not exist or is
-not federated.
+not federated; `503` as for the feed.
 
 ```jsonc
 { "format": "polaris-federation-status-bundle/1",
@@ -901,21 +924,30 @@ two-instance federation drill.
 
 **Possession-authenticated; no session (P8.4, the holder side).** Body `{client_id, nonce,
 code_challenge, code_challenge_method: "S256", context_id, disclosure_level, token_value,
-signature_hex, presented_code?, require_zk?, zk?: {epoch_id, nonce, proof_bundle},
+signature_hex, presented_code?, require_holder_key?, login_proof?: {issued_at, signature_hex},
 required_enrollment?}`. The relying party must hold the `authenticate` scope (uniform `401
-invalid_client` otherwise); the credential must be ACTIVE and permitted in `context_id`, the
-context the ID token names (`403 forbidden`); a wrong or unknown
+invalid_client` otherwise); a `context_id` that does not exist is `400 invalid_request`, one answer
+whatever credential, proof or code is beside it, none of which is read; the credential must be
+ACTIVE and permitted in that context, the one the ID token names (`403 forbidden`); a wrong or unknown
 credential is the uniform `400 not_verifiable`; an unmet step-up is `403
-insufficient_assurance`; a duress code is served identically and recorded silently. The relying
-party's REGISTERED policy binds (v9.336): its `require_zk`, `required_enrollment` and
+insufficient_assurance`, answered before the credential's state, its contexts and the enrollment
+are judged; a duress code beside a proved login (the genuine credential, and `login_proof` where
+one is asked for or sent), the credential ACTIVE or not, is served identically and recorded
+silently. The relying
+party's REGISTERED policy binds: its `require_holder_key`, `required_enrollment` and
 `required_context_id` apply whatever the request says, a request may only add a requirement,
 and a context other than the registered one is `403 policy_violation`. What a request adds is
-a boolean `require_zk` and a `required_enrollment` of `PENDING_ENROLLMENT`, `ENROLLED` or
+a boolean `require_holder_key` and a `required_enrollment` of `PENDING_ENROLLMENT`, `ENROLLED` or
 `EXEMPT` (`400 invalid_request` otherwise). Enrollment statuses are exclusive, so a registered
 status and a different requested one both apply and cannot both be met (`403
 insufficient_enrollment`). Returns
-`{code, expires_in, acr}`: an encrypted, opaque, stateless, 60-second authorization code bound to
-the PKCE challenge. Nothing is written to the database or to disk: the rate limiter's counters, keyed by the credential-hash prefix and the client IP, live in Redis memory until 61 seconds after the last request ([auth-broker.md](../design/auth-broker.md)). The wallet's `login` command drives this route.
+`{code, expires_in, acr}`, where `acr` is `polaris:possession`, or `polaris:possession+key` for a
+stepped-up login. The step-up is `login_proof`: the signature of the holder's registered key over
+the `polaris-login-proof/1` statement of this request (WIRE-SPEC 3.21), made within 300 seconds;
+one that is sent is checked whether or not it was asked for. It is accepted from a key registered
+with a one-time code, or rotated from one. `zk` and `require_zk` in a
+request are `400 invalid_request` naming these fields. The code is an encrypted, opaque, stateless, 60-second authorization code bound to
+the PKCE challenge. The rate limiter's counters, keyed by the credential-hash prefix and the client IP, live in Redis memory until 61 seconds after the last request each counts ([auth-broker.md](../design/auth-broker.md)). The wallet's `login` command drives this route.
 
 ### `POST /api/v1/auth/token`
 
@@ -923,11 +955,14 @@ the PKCE challenge. Nothing is written to the database or to disk: the rate limi
 `grant_type=authorization_code`, `code`, `code_verifier`. The code must be this instance's,
 unexpired, issued to this client, bound to the verifier (S256), and unused -- its hash is
 consumed in the append-only `AuthCodeConsumed` register, so a replay is `400 invalid_grant`.
-Returns `{id_token, token_type: "polaris-id-token", expires_in}`: a `polaris-id-token/1`
-signed by the holder's issuing agency (`iss, sub, aud, nonce, context_id, disclosure_level,
-acr, enrollment, auth_time, iat, exp`). `sub` is
-`SHA3-256("polaris-pairwise/1|" || token_value || "|" || client_id)`: stable for one credential
-at one relying party, and a different value at another. It is not a person identifier.
+Returns `{id_token, token_type: "polaris-id-token", expires_in, previous_id_token?}`: a
+`polaris-id-token/1` signed by the holder's issuing agency (`iss, sub, aud, nonce, context_id,
+disclosure_level, acr, enrollment, auth_time, iat, exp`). `sub` is what this relying party knows the
+credential by: stable for one credential at one relying party, and a different value at another. It is
+not a person identifier, and a relying party compares it and does not compute it. `previous_id_token`
+is there only during the overlap of a renewed subject: a second `polaris-id-token/1`, alike but for
+`sub`, which is the subject being replaced. Verify both; look up the new `sub`, and if no account has
+it, look up the old one and write the new one into that account.
 Verified offline with `verify_id_token` (audience, nonce, freshness, issuer trust). Specified in
 [auth-broker.md](../design/auth-broker.md); wire spec section 3.13.
 
@@ -939,7 +974,8 @@ the SHA3-256 of the document, never the document. Returns a `polaris-signed-docu
 long-term-validation evidence attached (`ltv`: a timestamp over the statement and signature by
 this signer, or by the other federated agency `timestamp_agency_id` names (v9.334: a signer's
 own timestamp is convenience evidence; long-term validity needs a trusted authority distinct
-from the signer), the signer's manifest, epoch checkpoint and revocation feed at the instant). Verified offline with
+from the signer), the signer's manifest, epoch checkpoint and revocation feed at the instant). `503` as for the
+feed: without it no document is signed. Verified offline with
 `verify_signed_document`. Specified in [document-signing.md](../design/document-signing.md);
 wire spec section 3.12.
 
@@ -949,7 +985,7 @@ wire spec section 3.12.
 behalf of a holder: body `{token_value, signature_hex}` (the presented credential, as for a
 status assertion) plus the digest fields above. The credential must have been issued by this
 authority and be ACTIVE (`403` otherwise); a wrong or unknown credential gets the uniform
-`400 not_verifiable`. The container records the holder as `on_behalf_of.credential_hash`
+`400 not_verifiable`. `503` as for the feed. The container records the holder as `on_behalf_of.credential_hash`
 (SHA3-256 of the token value) and never the token. The wallet's `sign` command drives this
 route with the document hashed locally.
 
@@ -980,11 +1016,15 @@ envelope's signed time and logged. No body is ever persisted. Verified offline w
 -- its own and its federated peers' -- with `status` (`active` / `retired` / `compromised`) and
 the instants each took effect, from the append-only key register; signed by the publishing
 authority, which must list itself active. A verifier decides a key's status at an instant with
-`key_status_at`; given a trust list, `verify_cross_authority` rejects a credential under a
-compromised issuer key and `verify_signed_document` requires the signer key active at the
-evidence's instant per the list. Recorded with the CLI's `key-register`, `key-retire`,
-`key-compromise`. Specified in [trust-lifecycle.md](../design/trust-lifecycle.md); wire spec
-section 3.15.
+`key_status_at`; given a trust list, every form of the foreign-credential decision
+(`verify_cross_authority`, `verify_cross_authority_via_bundle`, `verify_cross_authority_zk`, and
+the same decision in both SDKs) refuses a credential whose issuer key is compromised, or that is
+vouched for only with a compromised key, and reports what the list knew of both keys
+(`key_status`, `voucher_key_status`); `verify_signed_document` requires the signer key active at the
+evidence's instant per the list, as the agency with the signer's name uses it. A key several agencies
+sign with is carried once for each.
+Recorded with the CLI's `key-register`, `key-retire`, `key-compromise`. Specified in [trust-lifecycle.md](../design/trust-lifecycle.md); wire spec
+sections 3.12, 3.19 and 4.
 
 ### `GET /api/v1/registry/<agency_id>`
 
@@ -1266,7 +1306,8 @@ server-side regardless.
 
 Procedures run as the caller (`SECURITY INVOKER`), except the definer routines that must pass
 a gate the application role cannot; those pin their `search_path`, and `09_grants.sql` lends
-each to the application role alone. The audit trigger on `IdentityToken` reads the
+each to the application role alone. Every trigger function names its `search_path` too, whoever it
+runs as, and only the owner may execute one; it fires on every role's writes. The audit trigger on `IdentityToken` reads the
 `polaris.actor_agency_id` and `polaris.reason_code` GUCs; procedures set them via `SET LOCAL`.
 The lifecycle rows it writes carry no location (lab/strategy/009, step 4c).
 
@@ -1610,7 +1651,7 @@ Request body:
   "attesting_agency_id": 4,
   "attested_agency_id":  1,
   "context_id":          4,
-  "valid_until":         "2027-01-15"
+  "valid_until":         "2035-01-15"
 }
 ```
 
@@ -1681,7 +1722,9 @@ The main interaction is implicit: when the holder types a duress
 code into `POST /verifications/new`'s optional `duress_code` field,
 the system silently records a DuressEvent if the code matches the
 token's enrolled `duress_code_hash` (Werkzeug constant-time
-comparison). The coercer-visible response is identical to a normal
+comparison), also when it refuses the verification for the trust, the
+credential's state or date, or the use. The
+coercer-visible response is identical to a normal
 verification (R2 audit refinement: identical observable behavior).
 
 ### `GET /api/duress/events` (admin/auditor)
@@ -1689,7 +1732,9 @@ verification (R2 audit refinement: identical observable behavior).
 Returns up to 200 recent duress events, and records the read in
 `AuditAccessLog` as the `/duress` dashboard does. **NOT** accessible to the
 operator role, R6 anti-revealing posture means only admins and
-auditors can see the duress dashboard.
+auditors can see the duress dashboard. An account bound to an authority
+gets the events on its credentials and on its own verifications;
+`holder_name` is null where another authority issued the credential.
 
 Response:
 
@@ -1710,7 +1755,7 @@ Response:
 }
 ```
 
-### `POST /api/duress/record` (admin/operator)
+### `POST /api/duress/record` (admin)
 
 Direct-call recording endpoint, used by tests and automation.
 The normal flow is for `verifications_new` to call this silently on
@@ -1734,21 +1779,22 @@ Response:
 
 Errors:
 - `400`: required fields missing or token has no enrolled duress code
-- `403`: auditor role lacks write privilege
+- `403`: any role but admin
 
 ### Duress flow at the verification path
 
 When `POST /verifications/new` is called with an optional `duress_code`
 field set:
 
-1. The verification path runs normally (federation check, SUCCESS
-   gating, etc.): completely identical to a non-duress call.
-2. If `token_id` is set AND the token has a non-NULL
+1. If `token_id` is set AND the token has a non-NULL
    `duress_code_hash` AND `werkzeug.security.check_password_hash`
    matches: `uc12_record_duress` is invoked, writing a row to
    `DuressEvent`.
-3. The user-visible response is identical to step 1: same flash,
-   same redirect, same `VerificationEvent` row.
+2. The verification path runs normally (federation check, SUCCESS
+   gating, etc.): completely identical to a non-duress call, and it
+   accepts or refuses the verification as it would without the code.
+3. The user-visible response is that of step 2: same flash,
+   same redirect, same `VerificationEvent` row, or the same refusal.
 
 The duress mechanism is purely additive: the coercer cannot
 distinguish a duress signal from a normal verification.
@@ -1772,6 +1818,10 @@ the Rust prover, and
 calls `uc11_close_epoch` (per-procedure advisory lock: 6th catalog
 entry; v8.23).
 
+An epoch is closed over the credentials of every authority. An `admin`
+account bound to one authority is answered `403` and nothing is written;
+an `admin` account that is not bound to one closes the epoch.
+
 Request body:
 
 ```json
@@ -1792,8 +1842,8 @@ Response:
 ```
 
 Errors: `400` on missing/invalid fields or DB constraint violation;
-`404` if no eligible tokens for the given context; `401` if session
-is missing `user_id`.
+`403` for an account bound to one authority; `404` if no eligible tokens
+for the given context; `401` if session is missing `user_id`.
 
 ### `GET /api/zk/epoch/<epoch_id>`
 
@@ -1875,7 +1925,7 @@ it answers any malformed body.
 | Route pattern | Limit (defaults) | Override |
 |---|---|---|
 | `POST /login` | 10 per 60 s per client IP | `POLARIS_RATE_LIMIT_LOGIN_MAX` |
-| Every `POST`, `PUT`, `PATCH`, `DELETE` (one shared bucket per client IP), except `/api/heartbeat` and `/api/quit` | 60 per 60 s | `POLARIS_RATE_LIMIT_WRITE_MAX`, `POLARIS_RATE_LIMIT_WRITE_WINDOW` |
+| Every `POST`, `PUT`, `PATCH`, `DELETE` (one shared bucket per client IP) | 60 per 60 s | `POLARIS_RATE_LIMIT_WRITE_MAX`, `POLARIS_RATE_LIMIT_WRITE_WINDOW` |
 | `POST /api/v1/oid4vci/<agency_id>/token`, `/nonce`, `/credential` | 30 per 60 s per agency and client IP, inside the write bucket above | none |
 | `GET` routes, including `/api/health` and `/api/atlas/*` | not rate-limited by the application; the Caddy edge carries its own `rate_limit` directive | the Caddyfile |
 
@@ -1891,8 +1941,8 @@ unless `POLARIS_TRUST_PROXY` is set, in which case the edge's
 ## Versioning
 
 The relying-party, holder and federation routes are versioned under
-`/api/v1/`. The other `/api/*` routes serve the operator UI, the
-launcher, probes and scrapers, and carry no version.
+`/api/v1/`. The other `/api/*` routes serve the operator UI,
+probes and scrapers, and carry no version.
 
 ---
 
@@ -1902,25 +1952,3 @@ When a `/api/*` route is added, removed, or changes shape, update this
 file in the same change. `check_api_routes_documented` in
 `polaris_checks` compares the `@app.route('/api/...')` decorators in
 `app.py` with the route headings here and fails CI in both directions.
-
----
-
-## Launcher endpoints
-
-These two routes exist only when `POLARIS_LAUNCHER_WATCH` is on, which the
-macOS launcher and the dev compose set and no server deployment does; anywhere
-else they answer 404, and no page carries the beacon script. Both are
-unauthenticated by design (the browser tab may hold no session) and refuse
-cross-site requests (`Sec-Fetch-Site: cross-site` is 403), so a page the
-operator merely visits cannot shut the local instance down.
-
-### `POST /api/heartbeat`
-
-Touches the heartbeat file the launcher's watch loop reads. Returns `204`
-with no body. The page's beacon script posts it every ten seconds while a
-tab is open.
-
-### `POST /api/quit`
-
-Touches the quit file; the launcher tears the stack down. Returns `204` with
-no body.

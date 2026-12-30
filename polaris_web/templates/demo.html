@@ -1,46 +1,51 @@
 {% extends "base.html" %}
 {% block title %}Walkthrough{% endblock %}
-{% block body_class %} body-demo{% endblock %}
+{% block body_class %}body-demo{% endblock %}
+{% block head %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='night.css') }}?v={{ polaris_version }}">
+{% endblock %}
 {% block content %}
-{# The public walkthrough (DEMO_MODE only): four procedures this repository ships, what each one
-   writes, and the rule that holds it, marked by where that rule lives. A rule in the schema holds
-   whoever connects; a rule in the application holds only while the application is honest, and
-   the page says which is which. It is served without sign-in, so it is an outward surface: the
-   wording checks read it (check_post_quantum_claims_are_agility, check_duress_claims_are_aware).
-   CSP C5: no inline script. #}
-<div class="demo">
+{# The public walkthrough (DEMO_MODE only): the four things done to a credential, in plain words, with
+   what each one writes and the rule that holds it, marked by where that rule lives. A rule in the
+   schema holds whoever connects; a rule in the application holds only while the application is
+   honest, and the page says which is which. The SQL itself is folded away under each step. It is
+   served without sign-in, so it is an outward surface: the wording checks read it
+   (check_post_quantum_claims_are_agility, check_duress_claims_are_aware). CSP C5: no inline script. #}
+<div class="walk">
 
-<section class="demo-hero" aria-labelledby="demo-title">
-    <p class="eyebrow">Walkthrough · no sign-in · synthetic data</p>
+<header class="walk-head" aria-labelledby="demo-title">
     <h1 id="demo-title">A credential's life, in four steps.</h1>
-    <p class="lede">Each step is a procedure this repository ships, called the way the operator
-       console calls it, with what it writes and the rule that holds it. The data is synthetic;
-       the procedures, triggers and constraints are the real ones.</p>
+    <p class="lede">What happens to a digital ID from the day it is issued to the day it is ended: what
+       each step writes down, and the rule that nobody at the desk can skip. The people here are made
+       up; the procedures, triggers and constraints are the real ones.</p>
     {# Fragment links, not tabs: a tablist would promise selection and panels that do not exist. #}
-    <nav class="demo-stepnav" aria-label="Steps">
+    <nav class="walk-nav" aria-label="Steps">
         <ol>
-            <li><a class="chip" href="#step-issue"><span class="step-num" aria-hidden="true">1</span>Issue</a></li>
-            <li><a class="chip" href="#step-activate"><span class="step-num" aria-hidden="true">2</span>Activate a reserve</a></li>
-            <li><a class="chip" href="#step-verify"><span class="step-num" aria-hidden="true">3</span>Verify</a></li>
-            <li><a class="chip" href="#step-revoke"><span class="step-num" aria-hidden="true">4</span>Revoke</a></li>
+            <li><a href="#step-issue"><span aria-hidden="true">1</span> Issue</a></li>
+            <li><a href="#step-activate"><span aria-hidden="true">2</span> Activate a reserve</a></li>
+            <li><a href="#step-verify"><span aria-hidden="true">3</span> Verify</a></li>
+            <li><a href="#step-revoke"><span aria-hidden="true">4</span> Revoke</a></li>
         </ol>
     </nav>
-</section>
+</header>
 
-<section id="step-issue" class="demo-step" aria-labelledby="step-issue-title">
-    <header class="demo-step-head">
-        <span class="step-num" aria-hidden="true">1</span>
-        <div>
-            <h2 id="step-issue-title"><span class="visually-hidden">Step 1: </span>Issue</h2>
-            <p class="lede">An authority issues a credential to a person.
-               <code>uc1_issue_and_activate</code> checks that the authority may issue under the
-               chosen algorithm, then writes the person, the credential, its first signature and
-               its lifecycle events in one transaction.</p>
-        </div>
-    </header>
-    <div class="demo-step-grid">
-        <div class="demo-pane demo-pane-procedure">
-            <h3>Procedure</h3>
+<section id="step-issue" class="walk-step" aria-labelledby="step-issue-title">
+    <div class="walk-what">
+        <p class="walk-no" aria-hidden="true">Step 1 of 4</p>
+        <h2 id="step-issue-title"><span class="visually-hidden">Step 1: </span>Issue</h2>
+        <p class="walk-lede">An authority issues a credential to a person. In one transaction the system checks that the
+           authority may issue under the chosen algorithm, then writes the person, the credential, its
+           first signature and the first two events of its life.</p>
+        <h3>What it writes</h3>
+        <ul>
+            <li>The person (<code>Individual</code>) and the credential (<code>IdentityToken</code>)</li>
+            <li>The signature (<code>TokenSignature</code>), made by the application's signing module, in the same transaction{% if not signing.real %}.
+                Signing is a development placeholder here, not a signature{% endif %}</li>
+            <li>Two lifecycle events, <code>ISSUED</code> and the activation, the second written by a trigger on the status change</li>
+            <li>One permission (<code>TokenPermission</code>) for each context the credential may be verified in</li>
+        </ul>
+        <details class="fold">
+            <summary>The call, in SQL: <code>uc1_issue_and_activate</code></summary>
             <pre tabindex="0"><code>SELECT uc1_issue_and_activate(
     p_legal_name             := 'Maria Santos',
     p_dob                    := '1992-03-14',
@@ -56,22 +61,12 @@
     p_permitted_contexts     := ARRAY[1, 3, 5],
     p_signature_bytes        := $1   -- signed by the app
 ) AS new_token_id;</code></pre>
-        </div>
-        <div class="demo-pane">
-            <h3>What it writes</h3>
-            <ul class="demo-list">
-                <li>An <code>Individual</code> row and an <code>IdentityToken</code> row</li>
-                <li>A <code>TokenSignature</code> row in the same transaction: the signature the
-                    application's signing module made</li>
-                <li>Two lifecycle events, <code>ISSUED</code> and the activation, the second
-                    written by a trigger on the status change</li>
-                <li>A <code>TokenPermission</code> row for each context the credential may be
-                    verified in</li>
-            </ul>
-        </div>
-        <div class="demo-pane demo-pane-rule">
-            <h3>What holds it</h3>
-            <p><strong>C7, the algorithm is data.</strong><span class="rule-where">Schema</span>
+        </details>
+    </div>
+    <div class="walk-rules">
+        <h3>What holds it</h3>
+            <h4>The algorithm is data</h4>
+            <p><span class="rule-where">Held by the database, rule C7</span>
                The credential names <code>algorithm_id = 1</code>, a row in
                <code>CryptographicAlgorithm</code>, and the procedure refuses an algorithm the
                authority is not authorized for or one already deprecated. Moving credentials to
@@ -80,26 +75,28 @@
                algorithm agility under an audited migration path, not settled security against
                a quantum adversary; what a break would cost is in the
                <a href="https://github.com/EgorKhaklin/polaris-id/blob/main/docs/PRODUCTION-READINESS.md">readiness ledger</a>.</p>
-            <p><strong>C1, issuance is recorded for good.</strong><span class="rule-where">Schema</span>
+            <h4>Issuance is recorded for good</h4>
+            <p><span class="rule-where">Held by the database, rule C1</span>
                A trigger refuses any update or delete of a lifecycle event, whoever connects.</p>
-        </div>
     </div>
 </section>
 
-<section id="step-activate" class="demo-step" aria-labelledby="step-activate-title">
-    <header class="demo-step-head">
-        <span class="step-num" aria-hidden="true">2</span>
-        <div>
-            <h2 id="step-activate-title"><span class="visually-hidden">Step 2: </span>Activate a reserve</h2>
-            <p class="lede">The holder reports the credential lost, and a reserve credential issued
-               ahead of time takes its place. <code>uc4_activate_reserve</code> marks the lost one
-               <code>LOST</code> and moves the reserve to <code>ACTIVE</code> in one
-               transaction.</p>
-        </div>
-    </header>
-    <div class="demo-step-grid">
-        <div class="demo-pane demo-pane-procedure">
-            <h3>Procedure</h3>
+<section id="step-activate" class="walk-step" aria-labelledby="step-activate-title">
+    <div class="walk-what">
+        <p class="walk-no" aria-hidden="true">Step 2 of 4</p>
+        <h2 id="step-activate-title"><span class="visually-hidden">Step 2: </span>Activate a reserve</h2>
+        <p class="walk-lede">The holder reports the credential lost, and a reserve credential issued ahead of time takes its
+           place. The lost one is marked <code>LOST</code> and the reserve becomes <code>ACTIVE</code>
+           in one transaction.</p>
+        <h3>What it writes</h3>
+        <ul>
+            <li>The lost credential moves <code>ACTIVE → LOST</code>, a terminal state, with its lifecycle event</li>
+            <li>The reserve moves <code>RESERVE → ACTIVE</code>, with its lifecycle event</li>
+            <li>A revocation entry (<code>RevocationList</code>) for the lost credential</li>
+            <li>If the holder wants a duress code, the database owner enrolls it: only its scrypt hash is stored, never the code</li>
+        </ul>
+        <details class="fold">
+            <summary>The calls, in SQL: <code>uc4_activate_reserve</code></summary>
             <pre tabindex="0"><code>SELECT uc4_activate_reserve(
     p_lost_token_id      := 27,
     p_actor_agency_id    := 1,
@@ -113,52 +110,47 @@
 UPDATE IdentityToken
    SET duress_code_hash = 'scrypt:32768:8:1$…'
  WHERE token_id = 42;</code></pre>
-        </div>
-        <div class="demo-pane">
-            <h3>What it writes</h3>
-            <ul class="demo-list">
-                <li>The lost credential moves <code>ACTIVE → LOST</code>, a terminal state, with
-                    its lifecycle event</li>
-                <li>The reserve moves <code>RESERVE → ACTIVE</code>, with its lifecycle event</li>
-                <li>A <code>RevocationList</code> row for the lost credential</li>
-                <li>If the holder wants a duress code, the owner enrols it: only its scrypt hash is
-                    stored, never the code</li>
-            </ul>
-        </div>
-        <div class="demo-pane demo-pane-rule">
-            <h3>What holds it</h3>
-            <p><strong>C3, one active credential per person.</strong><span class="rule-where">Schema</span>
+        </details>
+    </div>
+    <div class="walk-rules">
+        <h3>What holds it</h3>
+            <h4>One active credential per person</h4>
+            <p><span class="rule-where">Held by the database, rule C3</span>
                A partial unique index on <code>(individual_id) WHERE status = 'ACTIVE'</code>
                refuses a second, whichever path tries to create it and however many operators race.
                The index keys on the person record.</p>
-            <p><strong>The duress code.</strong><span class="rule-where">Application</span>
+            <h4>The duress code</h4>
+            <p><span class="rule-where">Held by the application</span>
                Built for a coercer who does not know it exists: a holder who gives their duress code
                at a verification sees it proceed exactly as it otherwise would, while a
-               <code>DuressEvent</code> is recorded off the request thread, so the response time
-               does not tell, and the record it appends cannot be removed (<a href="https://github.com/EgorKhaklin/polaris-id/blob/main/lab/duress/README.md">the duress assessment</a>).</p>
-            <p><strong>The holder's binding.</strong><span class="rule-where">Schema</span>
+               <code>DuressEvent</code> is recorded off the request thread, so the answer does not
+               wait for it, and the record it appends cannot be removed
+               (<a href="https://github.com/EgorKhaklin/polaris-id/blob/main/lab/duress/README.md">the duress assessment</a>).</p>
+            <h4>The holder's binding</h4>
+            <p><span class="rule-where">Held by the database</span>
                Outside the issuance and recovery procedures, a trigger lets the application change
                a credential's status and nothing else: not its holder, issuer, value, expiry or
                duress code.</p>
-        </div>
     </div>
 </section>
 
-<section id="step-verify" class="demo-step" aria-labelledby="step-verify-title">
-    <header class="demo-step-head">
-        <span class="step-num" aria-hidden="true">3</span>
-        <div>
-            <h2 id="step-verify-title"><span class="visually-hidden">Step 3: </span>Verify</h2>
-            <p class="lede">A relying authority checks the credential at one of three disclosure
-               levels: <code>FULL</code> (the credential and its holder), <code>SELECTIVE</code>
-               (named attributes only) or <code>ZERO_KNOWLEDGE</code> (a proof that a valid
-               credential exists, naming none). A verification can carry the requester's stated
-               purpose, and an operator's later read of the log is itself logged.</p>
-        </div>
-    </header>
-    <div class="demo-step-grid">
-        <div class="demo-pane demo-pane-procedure">
-            <h3>Procedure: full disclosure, with a purpose</h3>
+<section id="step-verify" class="walk-step" aria-labelledby="step-verify-title">
+    <div class="walk-what">
+        <p class="walk-no" aria-hidden="true">Step 3 of 4</p>
+        <h2 id="step-verify-title"><span class="visually-hidden">Step 3: </span>Verify</h2>
+        <p class="walk-lede">A relying authority checks the credential at one of three disclosure levels: full (the credential
+           and its holder), selective (named attributes only) or zero-knowledge (a proof that a valid
+           credential exists, naming none). A verification can carry the requester's stated purpose, and
+           an operator's later read of the log is itself logged.</p>
+        <h3>What it writes</h3>
+        <ul>
+            <li>One event (<code>VerificationEvent</code>), append-only by trigger</li>
+            <li><code>FULL</code> and <code>SELECTIVE</code> name the credential (<code>token_id</code>); <code>ZERO_KNOWLEDGE</code> names none</li>
+            <li>The requester's stated purpose, when one is given, kept with the event for good: a coerced verification keeps the coercer's own account of it</li>
+            <li>Each later read of the log by an operator: an <code>AuditAccessLog</code> row saying who read it, when, and under which filter</li>
+        </ul>
+        <details class="fold">
+            <summary>The row, in SQL: full disclosure, with a purpose</summary>
             <pre tabindex="0"><code>INSERT INTO VerificationEvent (
     token_id,
     requesting_agency_id,
@@ -176,7 +168,9 @@ UPDATE IdentityToken
     'JFK Terminal 4, gate B22',
     'border crossing, random check'
 );</code></pre>
-            <h3>Procedure: zero knowledge</h3>
+        </details>
+        <details class="fold">
+            <summary>The row, in SQL: zero knowledge</summary>
             <pre tabindex="0"><code>INSERT INTO VerificationEvent (
     token_id,   -- must be NULL (C2)
     requesting_agency_id,
@@ -189,49 +183,42 @@ UPDATE IdentityToken
     4, 3, 'SUCCESS', 'ZERO_KNOWLEDGE',
     '0x' || encode(proof_digest, 'hex')
 );</code></pre>
-        </div>
-        <div class="demo-pane">
-            <h3>What it writes</h3>
-            <ul class="demo-list">
-                <li>A <code>VerificationEvent</code> row, append-only by trigger</li>
-                <li><code>FULL</code> and <code>SELECTIVE</code> name the credential
-                    (<code>token_id</code>); <code>ZERO_KNOWLEDGE</code> names none</li>
-                <li>The requester's stated purpose, when one is given, kept with the event for good:
-                    a coerced verification keeps the coercer's own account of it</li>
-                <li>Each later read of the log by an operator: an <code>AuditAccessLog</code> row
-                    saying who read it, when, and under which filter</li>
-            </ul>
-        </div>
-        <div class="demo-pane demo-pane-rule">
-            <h3>What holds it</h3>
-            <p><strong>C2, a zero-knowledge event names no credential.</strong><span class="rule-where">Schema</span>
+        </details>
+    </div>
+    <div class="walk-rules">
+        <h3>What holds it</h3>
+            <h4>A zero-knowledge event names no credential</h4>
+            <p><span class="rule-where">Held by the database, rule C2</span>
                A CHECK constraint refuses a <code>ZERO_KNOWLEDGE</code> row that carries a
                <code>token_id</code>, whoever writes it.</p>
-            <p><strong>A success has to be true.</strong><span class="rule-where">Schema</span>
+            <h4>A success has to be true</h4>
+            <p><span class="rule-where">Held by the database</span>
                The database refuses to record a <code>SUCCESS</code> for a credential that is not
                live, not permitted in the context, or issued by an authority the verifying one does
                not trust: an active trust attestation, one recorded hop, never transitive.</p>
-            <p><strong>The meta-audit.</strong><span class="rule-where">Application</span>
+            <h4>The readers are recorded too</h4>
+            <p><span class="rule-where">Held by the application</span>
                The stated purpose records why a verification happened; the access log records who
                read the trail afterwards.</p>
-        </div>
     </div>
 </section>
 
-<section id="step-revoke" class="demo-step" aria-labelledby="step-revoke-title">
-    <header class="demo-step-head">
-        <span class="step-num" aria-hidden="true">4</span>
-        <div>
-            <h2 id="step-revoke-title"><span class="visually-hidden">Step 4: </span>Revoke</h2>
-            <p class="lede">The credential is revoked: compromised, lost or superseded.
-               <code>uc8_revoke_token</code> moves it to <code>REVOKED</code>, appends the
-               lifecycle event and the revocation-list row, and holds the issuing authority to its
-               revocation bound. The row stays.</p>
-        </div>
-    </header>
-    <div class="demo-step-grid">
-        <div class="demo-pane demo-pane-procedure">
-            <h3>Procedure</h3>
+<section id="step-revoke" class="walk-step" aria-labelledby="step-revoke-title">
+    <div class="walk-what">
+        <p class="walk-no" aria-hidden="true">Step 4 of 4</p>
+        <h2 id="step-revoke-title"><span class="visually-hidden">Step 4: </span>Revoke</h2>
+        <p class="walk-lede">The credential is revoked: compromised, lost or superseded. It moves to <code>REVOKED</code>, the
+           event and the revocation entry are written, and the issuing authority is held to its
+           revocation limit. The record stays.</p>
+        <h3>What it writes</h3>
+        <ul>
+            <li>The credential moves <code>ACTIVE → REVOKED</code>, a move the state-machine trigger allows</li>
+            <li>A <code>REVOKED</code> lifecycle event with its reason</li>
+            <li>A revocation entry (<code>RevocationList</code>) pointing at the published list</li>
+            <li>Nothing is deleted: the credential's row stays, with its terminal status</li>
+        </ul>
+        <details class="fold">
+            <summary>The call, in SQL: <code>uc8_revoke_token</code></summary>
             <pre tabindex="0"><code>CALL uc8_revoke_token(
     p_token_id           := 42,
     p_actor_agency_id    := 1,
@@ -239,51 +226,43 @@ UPDATE IdentityToken
     p_published_location := 'CRL/2026-05-15/CA-12',
     p_cosigner_agency_id := NULL   -- or a co-signer
 );</code></pre>
-        </div>
-        <div class="demo-pane">
-            <h3>What it writes</h3>
-            <ul class="demo-list">
-                <li>The credential moves <code>ACTIVE → REVOKED</code>, an edge the state-machine
-                    trigger allows</li>
-                <li>A <code>REVOKED</code> lifecycle event with its reason</li>
-                <li>A <code>RevocationList</code> row pointing at the published list</li>
-                <li>Nothing is deleted: the credential row stays, with its terminal status</li>
-            </ul>
-        </div>
-        <div class="demo-pane demo-pane-rule">
-            <h3>What holds it</h3>
-            <p><strong>C1, revocation is recorded, not erased.</strong><span class="rule-where">Schema</span>
-               The lifecycle event is append-only, and the credential row survives with its
+        </details>
+    </div>
+    <div class="walk-rules">
+        <h3>What holds it</h3>
+            <h4>Revocation is recorded, not erased</h4>
+            <p><span class="rule-where">Held by the database, rule C1</span>
+               The lifecycle event is append-only, and the credential's row survives with its
                terminal status. An operator cannot tidy up a holder's history.</p>
-            <p><strong>The issuer-discretion bound.</strong><span class="rule-where">Schema</span>
+            <h4>A limit on the authority itself</h4>
+            <p><span class="rule-where">Held by the database</span>
                The procedure refuses a revocation that would take an authority above its declared
                rate unless a second authority co-signs, and a trigger refuses any move to
                <code>REVOKED</code> that does not come through the procedure.</p>
-        </div>
     </div>
 </section>
 
-<section class="demo-final" aria-labelledby="final-title">
+<section class="walk-end" aria-labelledby="final-title">
     <h2 id="final-title">What you just saw</h2>
-    <p>Four procedures and the rows they append. The rules marked <em>Schema</em> hold whoever
-       connects: the append-only triggers (C1), the zero-knowledge CHECK (C2), the one-active
-       index (C3), the algorithm as a row (C7), the binding trigger, the rules a success has to
-       keep, and the issuer-discretion bound. The rules marked <em>Application</em> hold while the
-       application is honest: the duress comparison and the meta-audit.</p>
+    <p>Four procedures and the rows they append. The rules marked <em>held by the database</em> hold
+       whoever connects: the append-only triggers (C1), the zero-knowledge CHECK (C2), the one-active
+       index (C3), the algorithm as a row (C7), the binding trigger, the rules a success has to keep,
+       and the revocation limit. The rules marked <em>held by the application</em> hold while the
+       application is honest: the duress comparison and the record of who read the log.</p>
+    <p>Each rule answers one abuse: a rewritten history, a zero-knowledge record that names its
+       credential, a second active credential, an algorithm that cannot be replaced, a burst of
+       revocations from one authority, a verifier trusting without a record. They serve the
+       vocation that no person be compellable into renouncing, transferring or surrendering
+       their identity; none of them prevents compulsion by itself.</p>
     <p>The data here is synthetic. The procedures live in <code>polaris_sql/05_procedures.sql</code>,
        the triggers in <code>06_triggers.sql</code> and the schema in <code>01_schema.sql</code>,
        and the test suites exercise them on every change. The tables are described in
        <a href="https://github.com/EgorKhaklin/polaris-id/blob/main/docs/reference/DATA-MODEL.md">DATA-MODEL.md</a>,
        and what is and is not ready in
        <a href="https://github.com/EgorKhaklin/polaris-id/blob/main/docs/PRODUCTION-READINESS.md">PRODUCTION-READINESS.md</a>.</p>
-    <p>Each rule answers one abuse: a rewritten history, a zero-knowledge record that names its
-       credential, a second active credential, an algorithm that cannot be replaced, a burst of
-       revocations from one authority, a verifier trusting without a record. They serve the
-       vocation that no person be compellable into renouncing, transferring or surrendering
-       their identity; none of them prevents compulsion by itself.</p>
-    <div class="demo-final-cta">
-        <a href="{{ url_for('login') }}" class="btn btn-primary">Sign in to operate</a>
-        <a href="{{ url_for('home') }}" class="btn btn-ghost">Back to overview</a>
+    <div class="form-actions">
+        <a href="{{ url_for('login') }}" class="btn btn-primary">Sign in and try the steps</a>
+        <a href="{{ url_for('home') }}" class="btn btn-ghost">Back to the first page</a>
     </div>
 </section>
 

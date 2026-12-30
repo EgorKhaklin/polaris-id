@@ -235,7 +235,7 @@ def attack_witnesses_disagree_under_fuzz():
 def positive_control():
     """Defeat the defense on purpose, and require an attack to NOTICE.
 
-    Added 2026-09-19. Without this, "all 21 attacks failed to break their defense" is the
+    Added 2026-09-19. Without this, "all N attacks failed to break their defense" is the
     line a harness prints when it cannot mount an attack at all: every adversary here
     reports success by observing a verdict, and a verifier that answers nothing, a fixture
     that never loads, or a wrapper that swallows the call all produce the same clean sweep.

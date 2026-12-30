@@ -259,7 +259,7 @@ stage_app() {
         chmod 0644 "$SYSTEMD_DIR/$u"
     done
     install -m 0750 -d /var/backups/polaris 2>/dev/null || true
-    ok "units installed in $SYSTEMD_DIR (polaris, polaris-backup daily, polaris-backup-verify and polaris-restore-verify weekly, polaris-dr-drill monthly)"
+    ok "units installed in $SYSTEMD_DIR (polaris, polaris-backup daily, polaris-backup-verify and polaris-restore-verify weekly, polaris-dr-drill and polaris-partition-maintenance monthly)"
     if have systemctl && [ -d /run/systemd/system ]; then
         systemctl daemon-reload
         systemctl enable polaris.service polaris-backup.timer polaris-backup-verify.timer polaris-restore-verify.timer polaris-dr-drill.timer polaris-partition-maintenance.timer >/dev/null 2>&1
@@ -316,7 +316,8 @@ stage_app() {
     printf '    2. register the signing key this install minted, for each authority that issues (1 in the\n'
     printf '       notional data); until then every relying party refuses its credentials:\n'
     printf '         cd %s && sudo scripts/polaris-key-event.sh register 1 --current\n' "$INSTALL_DIR"
-    printf '    Relying parties are registered with scripts/polaris-rp-register.sh.\n\n'
+    printf '    Relying parties are registered with scripts/polaris-rp-register.sh, and the one-time code a\n'
+    printf '    holder registers their key with is made at the counter by scripts/polaris-registration-code.sh.\n\n'
 }
 
 case "$STAGE" in

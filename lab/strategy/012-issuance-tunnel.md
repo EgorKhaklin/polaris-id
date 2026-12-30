@@ -131,6 +131,7 @@ Any one of these, written before the build:
   the tunnel in the drill, so the tool is net-negative and must be pulled rather than shipped;
 - ninety days after it lands, no wallet or evaluator outside the repository has used it to receive a
   copy, as [EXTERNAL-NOUNS.md](../EXTERNAL-NOUNS.md) would record.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*
 
 ---
 
@@ -154,3 +155,4 @@ Written after the build, by `polaris_web/test_issuance_tunnel.py` and `scripts/t
   The net-negative falsifier did not fire.
 - **Open:** the ninety-day external-use falsifier stands, as [EXTERNAL-NOUNS.md](../EXTERNAL-NOUNS.md)
   would record. State remains OPEN until a wallet or evaluator outside the repository uses it.
+  *Withdrawn 2026-12-24: [README](README.md#tests-withdrawn-on-2026-12-24).*

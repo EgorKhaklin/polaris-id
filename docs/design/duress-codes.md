@@ -25,11 +25,21 @@ for a coercer who does not know duress codes exist.
 3. **`uc12_record_duress`**, the procedure that writes the row. It refuses
    calls for a token with no enrolled duress code.
 4. **The verification flow**, which accepts an optional code, checks it, and
-   writes the event silently when it matches.
+   writes the event silently when it matches. It checks the code before it
+   judges the form, so a verification refused for the trust, the
+   credential's state or date, or the use records it too. The code is the
+   holder's, so its hash is read whichever authority issued the credential;
+   the form's other reads keep the scope of the operator's authority. A
+   sign-in (`POST /api/v1/auth/authorize`) takes the code as `presented_code`
+   and reads it once the login is proved, by the credential and by
+   `login_proof` where one is asked for or sent, and before the credential's
+   state is judged, so a revoked, suspended or expired credential carries
+   it too.
 
-The event is written off the request thread, so the response time does not depend on whether
-the code matched. That thread is not a daemon: a worker that stops (a deploy, a recycle) waits
-for a record still being written, up to gunicorn's 30-second graceful timeout.
+The event is written off the request thread, from the moment the answer has been sent. That
+thread is not a daemon: a worker that stops (a deploy, a recycle) waits for a record still being
+written, and writes one whose answer is still under way, within gunicorn's 30-second graceful
+timeout. A record that fails keeps no other from being written.
 
 ## What the coercer sees
 
@@ -47,8 +57,8 @@ comparison uses Werkzeug's `check_password_hash`, the same primitive that
 checks operator passwords, chosen because it is constant-time rather than
 because it is convenient. `_check_and_record_duress` performs the hash
 comparison whether or not the token has an enrolled hash, so the work is paid on
-the negative path as well as the positive one. What remains is the database write
-on a match, which is below the variance of the surrounding request.
+the negative path as well as the positive one. On a match the database write
+begins after the answer.
 
 **That sentence used to say "whenever the token has an enrolled hash", and the
 difference was a channel.** Measured 2026-09-17
@@ -93,7 +103,9 @@ export JSON, and both investigate views. All four are gated on admin or auditor 
 GET an operator may reach and asserts it, with each legitimate appearance of the word
 declared beside the reason it is not a holder.
 - `/duress` and `/api/duress/events` require the admin or auditor role, and
-  the navigation link to the queue is hidden from the operator role.
+  the navigation link to the queue is hidden from the operator role. An account
+  bound to an authority is shown the signals on its credentials and on its own
+  verifications.
 
 `DuressCodeTests.test_anti_revealing_verifications_list_excludes_duress` logs
 in as an operator, which is the role the property protects, and asserts the

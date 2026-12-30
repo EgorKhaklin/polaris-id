@@ -25,6 +25,7 @@ storage:
     wal:
       path: /var/tempo/wal
 
+# Tempo 3 has no `compactor` block: a move to 3 rewrites this retention setting.
 compactor:
   compaction:
     # Traces are operational telemetry, not records: bounded retention is the

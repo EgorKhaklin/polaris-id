@@ -49,6 +49,8 @@ Event names are namespaced by subject, so an operator can select a family:
 | `auth.failure` | a password, WebAuthn or recovery-code attempt failed | `kind`, `username` |
 | `duress.signal` | a holder's duress code matched during verification | `individual_id`, `agency_id` |
 | `quota.refused` | an agency quota refused a write | `kind`, `agency_id` |
+| `verify.witness_disagreement` | the second ML-DSA witness disagreed with a sampled verification | `token_id`, `single_ok`, `both_ok`, `severity` |
+| `boot.pqc_profile` | the signing profile this process started with | `profile`, `real_ml_dsa` |
 | `db.error` | the database refused a statement; the message is truncated and never echoed to the caller | `detail` |
 | `boot.session_policy` | the per-role session and WebAuthn policy this process started with | the resolved policy |
 | `boot.tracing_enabled` | tracing is on | `service`, `endpoint` |
@@ -61,10 +63,12 @@ new event earns its place by being a signal an operator would act on.
 ## What ships for alerting
 
 Polaris ships the rules rather than recommending that someone write them.
-`deploy/observability/polaris-alerts.yml` carries ten:
+`deploy/observability/polaris-alerts.yml` carries them:
 
 - `PolarisDuressEvent`, at severity one with no delay, on any increase in
   `polaris_duress_events_total`.
+- `PolarisWitnessDisagreement`, at severity one with no delay, when the second
+  ML-DSA witness disagrees with a sampled verification.
 - `PolarisAppDown` and `PolarisAppInfoAbsent`, on the process disappearing.
 - `PolarisHigh5xx`, `PolarisHighRequestLatency` and `PolarisHighDBLatency`, on
   the service degrading.
@@ -72,6 +76,12 @@ Polaris ships the rules rather than recommending that someone write them.
   `PolarisVerificationVelocity`, each comparing an agency against its own
   trailing week.
 - `PolarisQuotaRefusals`, on a cap refusing writes.
+- `PolarisClockSkew`, `PolarisReplicaBehind` and `PolarisDiskFilling`, on the
+  instance's clock, the read replica and the state disk.
+- `PolarisCertificateExpiring` and `PolarisEdgeProbeFailing`, on the TLS edge's
+  certificate and its answer under the deployment's domain.
+- `PolarisArchiveFailing`, `PolarisBackupStale`, `PolarisBackupUnverified` and
+  `PolarisRestoreUnverified`, on WAL archiving, backups and their verification.
 
 Every rule names a runbook section, and `check_alert_runbooks` fails the build
 if a rule exists without one or a runbook section exists without its rule.

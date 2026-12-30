@@ -78,6 +78,17 @@ def pg_literal(sql):
     return "".join(out)
 
 
+def role_statement(do):
+    """The ALTER ROLE statement inside the block a role's setting is replayed in, decoded as
+    PostgreSQL decodes it: the block is one literal, the statement a literal within it."""
+    do = do.strip()
+    assert do.startswith("DO "), do
+    body = pg_literal(do[len("DO "):])
+    end = "; EXCEPTION WHEN OTHERS THEN NULL; END"
+    assert body.startswith("BEGIN EXECUTE ") and body.endswith(end), body
+    return pg_literal(body[len("BEGIN EXECUTE "):-len(end)])
+
+
 class TheFile(unittest.TestCase):
 
     def test_a_record_loads_as_it_was_read(self):
@@ -134,15 +145,16 @@ class TheReplay(unittest.TestCase):
 
     def statements(self, entries, target="polaris"):
         sql = settings.replay_sql(entries, target)
-        self.assertTrue(sql.startswith(settings.RESET), "the target's own settings must be reset first")
-        return [line for line in sql[len(settings.RESET):].split(";\n") if line.strip()]
+        self.assertTrue(sql.startswith(settings.BEGIN + settings.RESET), "the target's own settings must be reset first")
+        self.assertTrue(sql.endswith(settings.COMMIT), "the replay must be one transaction")
+        return [line for line in sql[len(settings.BEGIN + settings.RESET):-len(settings.COMMIT)].split(";\n") if line.strip()]
 
     def test_each_scope_has_its_statement(self):
         got = self.statements(SOURCE, target="polaris_restored")
         self.assertEqual(got[0], "\nALTER DATABASE \"polaris_restored\" SET \"TimeZone\" TO 'UTC'")
         self.assertEqual(got[3], "ALTER DATABASE \"polaris_restored\" SET \"polaris.min_epoch_anonymity_set\" TO '25'")
-        self.assertEqual(got[4], "ALTER ROLE \"polaris_app\" IN DATABASE \"polaris_restored\" SET "
-                                 "\"statement_timeout\" TO '7s'")
+        self.assertEqual(role_statement(got[4]), "ALTER ROLE \"polaris_app\" IN DATABASE \"polaris_restored\" SET "
+                                                 "\"statement_timeout\" TO '7s';")
         self.assertEqual(len(got), len(SOURCE))
 
     def test_the_reset_covers_the_database_and_every_role_in_it(self):
@@ -152,8 +164,8 @@ class TheReplay(unittest.TestCase):
         self.assertEqual(self.statements([]), [], "a record of none still resets the target")
 
     def test_identifiers_are_quoted_and_keep_their_case(self):
-        sql = settings.replay_sql([('odd"role', "Polaris.Odd", "1")], 'db "x"')
-        self.assertIn('ALTER ROLE "odd""role" IN DATABASE "db ""x""" SET "Polaris.Odd" TO \'1\';', sql)
+        [stmt] = self.statements([('odd"role', "Polaris.Odd", "1")], 'db "x"')
+        self.assertEqual(role_statement(stmt), 'ALTER ROLE "odd""role" IN DATABASE "db ""x""" SET "Polaris.Odd" TO \'1\';')
 
     def test_every_value_reads_back_as_recorded(self):
         values = ["UTC", "", "it's", "''", "back\\slash", "\\'; DROP DATABASE polaris; --", "two\nlines",
@@ -163,6 +175,10 @@ class TheReplay(unittest.TestCase):
                 stmt = self.statements([(None, "polaris.x", v)])[0]
                 lit = stmt.split(" TO ", 1)[1]
                 self.assertEqual(pg_literal(lit), v)
+                # A role's own value, three literals deep, and none of it outside them.
+                sql = settings.replay_sql([("polaris_app", "polaris.x", v)], "polaris")
+                sql = sql[len(settings.BEGIN + settings.RESET) + 1:-len(settings.COMMIT) - 2]
+                self.assertEqual(pg_literal(role_statement(sql).split(" TO ", 1)[1][:-1]), v)
 
     def test_a_list_setting_is_replayed_element_by_element(self):
         """search_path is stored quoted, element by element; one literal of the whole would set a
@@ -175,6 +191,21 @@ class TheReplay(unittest.TestCase):
             with self.subTest(broken=broken):
                 with self.assertRaises(settings.SettingsError):
                     settings.replay_sql([(None, "search_path", broken)], "polaris")
+
+    def test_a_role_setting_that_cannot_be_written_is_left_out_and_the_rest_replayed(self):
+        """An empty list is a value a role can store and SET cannot write; it takes nothing with it."""
+        for broken in ("", "a,", '"$user', "Mixed"):
+            with self.subTest(broken=broken):
+                entries = SOURCE + [("polaris_app", "search_path", broken)]
+                got = self.statements(entries)
+                self.assertEqual(len(got), len(SOURCE), "the setting that cannot be written was not left out by itself")
+                self.assertNotIn("search_path", "".join(got))
+                [(role, name, why)] = settings.unreplayable(entries)
+                self.assertEqual((role, name), ("polaris_app", "search_path"))
+                self.assertTrue(why)
+        for fine in ("a,b", '"$user", public', '"Mixed"'):
+            with self.subTest(fine=fine):
+                self.assertEqual(settings.unreplayable([("polaris_app", "search_path", fine)]), [])
 
     def test_the_list_is_split_as_postgresql_splits_it(self):
         split = settings.split_guc_list
@@ -193,6 +224,16 @@ class TheComparison(unittest.TestCase):
 
     def test_equal_settings_compare_equal(self):
         self.assertEqual(settings.compare(SOURCE, list(reversed(SOURCE))), [])
+
+    def test_a_list_is_one_setting_however_it_was_written(self):
+        """SET stores `a, b`; a role's own FROM CURRENT stores the text it had."""
+        def differs(was, now, name="search_path"):
+            return bool(settings.compare([("r", name, was)], [("r", name, now)]))
+        self.assertFalse(differs("a,b", "a, b"))
+        self.assertFalse(differs("Mixed", "mixed"), "PostgreSQL reads an unquoted element in lower case")
+        self.assertTrue(differs("Mixed", '"Mixed"'))
+        self.assertTrue(differs("a,b", '"a,b"'))
+        self.assertTrue(differs("a,b", "a, b", name="polaris.note"), "another setting is its text")
 
     def test_each_difference_is_named_both_ways(self):
         restored = [s for s in SOURCE if s[1] != "TimeZone"]
@@ -222,6 +263,18 @@ class TheComparison(unittest.TestCase):
             self.assertEqual(unreadable.returncode, 1)
             self.assertIn("could not be read", unreadable.stderr)
 
+    def test_a_long_value_does_not_fill_the_screen(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d, "database-settings.json")
+            f.write_text(record(SOURCE + [("polaris_app", "polaris.note", "a\nb" + "x" * 5000)]))
+            r = subprocess.run([sys.executable, str(HELPER), "compare", str(f)], input=record(SOURCE),
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertEqual(len(r.stdout.splitlines()), 1)
+            self.assertTrue(r.stdout.startswith("role polaris_app's polaris.note: missing after the restore (the backup: a\\nbxxx"))
+            self.assertLess(len(r.stdout), 450)
+            self.assertRegex(r.stdout, r"x\.\.\. \(5\d\d\d characters\)\n$")
+
     def test_a_usage_error_is_named_even_without_docstrings(self):
         """python -OO drops the module docstring; the usage must not depend on it."""
         for flags in ([], ["-OO"]):
@@ -234,19 +287,20 @@ class TheComparison(unittest.TestCase):
         self.assertEqual(r.returncode, 1, "a replay without a target must be refused")
 
 
-# A stand-in psql for the restore and the backup. It reads -d and -c as psql does, answers the
+# A stand-in psql for the restore and the backup. It reads -d and -c, or its input, as psql does, answers the
 # queries those scripts send, and keeps the target's settings in $STUB/state.json: a replay applies
 # $STUB/recorded.json (or $STUB/wrong.json, or fails), a read of the settings returns the state.
 PSQL = r"""#!/bin/sh
-db=""; sql=""
+db=""; sql=""; given=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -d) db="$2"; shift ;;
-        -c) sql="$2"; shift ;;
+        -c) sql="$2"; given=1; shift ;;
     esac
     shift
 done
-printf '%s\t%s\n' "$db" "$(printf '%s' "$sql" | tr '\n\t' '  ' | cut -c1-80)" >> "$STUB/psql.log"
+[ -n "$given" ] || sql=$(cat)
+printf '%s\t%s\n' "$db" "$(printf '%s' "$sql" | tr '\n\t' '  ' | cut -c1-200)" >> "$STUB/psql.log"
 case "$sql" in
     *'DO $reset$'*)
         printf '%s' "$sql" > "$STUB/replay.sql"
@@ -262,6 +316,11 @@ case "$sql" in
     *information_schema.tables*) echo 0; exit 0 ;;
     *to_regclass*) echo t; exit 0 ;;
     *relacl*) printf 'relation identitytoken\trelation identitytoken\t-\n'; exit 0 ;;
+    *datacl*) printf '1101\tthe acl\n'; exit 0 ;;
+    *pg_terminate_backend*) echo 0; exit 0 ;;
+    *"LIKE 'polaris-restore-%'"*) echo 0; exit 0 ;;
+    *"application_name = 'polaris-restore-"*) echo 1; exit 0 ;;
+    *pg_get_triggerdef*) echo 'constraint identitytoken_pkey on public.identitytoken: PRIMARY KEY (token_id)'; exit 0 ;;
 esac
 exit 0
 """
@@ -332,8 +391,8 @@ class TheRestore(_Stubbed):
         self.assertIn("the backup's database settings, restored: 5", r.stdout)
         replay = self.log("replay.sql")
         self.assertIn("ALTER DATABASE \"polaris_t\" SET \"polaris.min_epoch_anonymity_set\" TO '25';", replay)
-        self.assertIn("ALTER ROLE \"polaris_app\" IN DATABASE \"polaris_t\" SET \"statement_timeout\" TO '7s';", replay)
-        self.assertIn("polaris_t\tDO $reset$", self.log("psql.log"), "the replay ran on another database")
+        self.assertIn("ALTER ROLE \"polaris_app\" IN DATABASE \"polaris_t\" SET \"statement_timeout\" TO \'\'\'\'7s\'\'\'\';", replay)
+        self.assertRegex(self.log("psql.log"), r"polaris_t\tSET search_path = pg_catalog, pg_temp; BEGIN;[^\n]*DO \$reset\$", "the replay ran on another database")
         self.assertEqual(settings.load((self.stub / "state.json").read_text()), SOURCE)
         self.assertIn("the backup's privileges, restored", r.stdout, "the privilege check must still run after")
         self.assertLess(r.stdout.index("4.2/6"), r.stdout.index("4.5/6"))

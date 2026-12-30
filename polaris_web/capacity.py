@@ -2,8 +2,8 @@
 # Copyright 2026 Egor Khaklin and the Polaris contributors
 """polaris_web/capacity.py - do the stated national targets survive contact with the schema (P7.3).
 
-The roadmap states four planning targets for national operation and says, in the row itself,
-that they are "to be validated, not asserted". This validates them, and the answer is not the
+docs/design/capacity-model.md states four planning targets for national operation and says
+that they are to be validated, not asserted. This validates them, and the answer is not the
 one the throughput numbers alone would give.
 
 EVERY THROUGHPUT TARGET IS MET WITH ENORMOUS MARGIN. Real ML-DSA-65 single-witness verification
@@ -74,10 +74,10 @@ BENCHMARK = {
     "event_ingest_per_second": 25970,         # audit-row writes; NOT a signature check
 }
 
-#: The roadmap's stated P7 planning targets, quoted rather than paraphrased so that a
-#: target changing in the roadmap and not here is visible as a difference in words.
-#: `quote` is the roadmap's own words. check_capacity_model requires each to be a
-#: literal fragment of ROADMAP.md, so a target that is reworded there and not here
+#: The planning targets docs/design/capacity-model.md states, quoted rather than paraphrased so
+#: that a target changing on that page and not here is visible as a difference in words.
+#: `quote` is the page's own words. check_capacity_model requires each to be a literal
+#: fragment of its quoted block, so a target that is reworded there and not here
 #: shows up as a difference in language rather than passing as a difference in
 #: nobody's attention. `statement` is the readable form for the published report.
 TARGETS = {
@@ -220,6 +220,11 @@ GROWTH = {
         "why": "a binding and a rotation per credential over its life, at the enrollment "
                "surge rate",
     },
+    "HolderRegistrationCode": {
+        "rate": lambda t: 2 * t["enrollment_surge"] / 86400.0,
+        "basis": ASSUMED,
+        "why": "a registration code per credential and one made again, at the enrollment surge rate",
+    },
     "CredentialCopy": {
         # A wallet copy lives at most thirty days (docs/design/oid4vci-issuer.md), so the
         # stress case is every holder keeping one and renewing it monthly. copy_id is 64-bit
@@ -290,6 +295,7 @@ BOUNDED = {
     "VerificationContext": "one row per verification context an authority defines",
     "AppUser": "one row per operator account",
     "RelyingParty": "one row per registered relying party",
+    "RelyingPartySubjectKey": "one row per registered relying party, and one more per renewal",
     "AgencyEvent": "changes to authorities, an administrative rate",
     "AppUserEvent": "changes to operator accounts, an administrative rate",
     "RelyingPartyEvent": "changes to relying parties, an administrative rate",

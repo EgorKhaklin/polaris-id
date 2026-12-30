@@ -1,66 +1,76 @@
 {% extends "base.html" %}
-{% block title %}SQL Console{% endblock %}
+{% import "_ui.html" as ui with context %}
+{% block title %}SQL console{% endblock %}
 {% block content %}
-<h1>SQL Console</h1>
-<p class="subtitle">
-    A read-only query interface against this deployment's database. A query runs as
-    <code>polaris_console_reader</code>, a database role that holds <code>SELECT</code> on the
-    tables listed below and on nothing else. It cannot read <code>TokenLifecycleEvent</code>,
-    <code>VerificationEvent</code>, <code>AuthAuditLog</code> or <code>DuressEvent</code>. The
-    pages that return rows of those four tables record each read in <code>AuditAccessLog</code>:
-    {% for page in audited_pages %}<code>{{ page }}</code>{{ ', ' if not loop.last else '.' }}{% endfor %}
-</p>
-<p class="help">
-    Other tables that hold one person's or one credential's rows, among them
-    <code>Individual</code>, <code>IdentityToken</code>, <code>EnrollmentStatusEvent</code>,
-    <code>HolderKeyEvent</code> and <code>RecoveryRequest</code>, are outside that record: no
-    <code>AuditAccessLog</code> row records a read of them. This console reads none of them, and
-    none of the count tables (the population, enrolment and activity roll-ups): a cell of them can
-    be a single event. The Atlas reads them and withholds a small count.
-</p>
-<p class="help">
-    Tables this console reads:
-    {% for table in console_tables %}<code>{{ table }}</code>{{ ', ' if not loop.last else '.' }}{% endfor %}
-    Only <code>SELECT</code> and <code>WITH</code> queries are accepted. Each runs as a subquery
-    of one <code>SELECT</code> in a read-only transaction, so a second statement or a
-    data-modifying <code>WITH</code> is refused. A query is capped at
-    <code>{{ max_length }}</code> characters and <code>{{ (timeout_ms/1000)|int }}s</code> of
-    execution time, and shows at most <code>{{ max_rows }}</code> rows.
-</p>
+{{ ui.page_head('SQL console', lede='Ask the database a question about its authorities, algorithms and contexts. It only reads: nothing you run here changes a record.') }}
 
-<form method="post" class="standard wide">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="form-row">
-        <div class="form-group full">
-            <label for="sql">SQL Query</label>
-            <textarea id="sql" name="sql" class="sql" maxlength="{{ max_length }}"
+<div class="two">
+<div>
+    <form method="post" class="ask">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+            <label for="sql">Your query</label>
+            <textarea id="sql" name="sql" class="sql mono" maxlength="{{ max_length }}" rows="9"
+                      spellcheck="false" autocapitalize="none" aria-describedby="sql-help{% if error %} sql-error{% endif %}"{% if error %} aria-invalid="true"{% endif %}
                       placeholder="SELECT * FROM Agency ORDER BY agency_id;">{{ sql }}</textarea>
+            {% if error %}<div class="sql-error" id="sql-error" role="alert">{{ error }}</div>{% endif %}
+            <p class="help" id="sql-help">One <code>SELECT</code> or <code>WITH</code> query, up to
+               <code>{{ max_length }}</code> characters.</p>
         </div>
-    </div>
-    <div class="form-actions">
-        <button type="submit" class="btn">Execute Query</button>
-        <button type="submit" name="explain" value="1" class="btn btn-secondary">EXPLAIN ANALYZE</button>
-        <a href="{{ url_for('sql_query') }}" class="btn btn-secondary">Clear</a>
-        {% if explain_mode %}
-            <span style="color: var(--gold); font-size: 12px; margin-left: 12px; font-weight: 600;">
-                ℹ Showing query plan and runtime statistics
-            </span>
-        {% endif %}
-    </div>
-</form>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Run the query</button>
+            <button type="submit" name="explain" value="1" class="btn" title="EXPLAIN ANALYZE">Show its plan and timing</button>
+            <a href="{{ url_for('sql_query') }}" class="btn btn-ghost">Clear</a>
+        </div>
+    </form>
+</div>
 
-{% if error %}
-    <div class="sql-error">{{ error }}</div>
-{% endif %}
+<aside class="two-side" aria-label="What this console reads">
+    <section class="sect" aria-labelledby="reads-h">
+        <h2 id="reads-h">What it reads</h2>
+        <ul class="code-list">
+            {% for table in console_tables %}<li><code>{{ table }}</code></li>{% endfor %}
+        </ul>
+        <p class="note">At most <code>{{ max_rows }}</code> rows, and
+           <code>{{ (timeout_ms/1000)|int }}s</code> to run.</p>
+        <details class="fold">
+            <summary>What it does not read, and why</summary>
+            <div class="ask-why">
+                <p>A query runs as <code>polaris_console_reader</code>, a database role that may
+                   <code>SELECT</code> from the tables above and from nothing else, as a subquery of
+                   one <code>SELECT</code> in a read-only transaction. A second statement, or a
+                   <code>WITH</code> that changes data, is refused.</p>
+                <p>It cannot read <code>TokenLifecycleEvent</code>, <code>VerificationEvent</code>,
+                   <code>AuthAuditLog</code> or <code>DuressEvent</code>. The pages that return rows
+                   of those four tables record each read in <code>AuditAccessLog</code>:
+                   {% for page in audited_pages %}<code>{{ page }}</code>{{ ', ' if not loop.last else '.' }}{% endfor %}</p>
+                <p>Other tables that hold one person's or one credential's rows, among them
+                   <code>Individual</code>, <code>IdentityToken</code>,
+                   <code>EnrollmentStatusEvent</code>, <code>HolderKeyEvent</code> and
+                   <code>RecoveryRequest</code>, are outside that record: no
+                   <code>AuditAccessLog</code> row records a read of them. This console reads none of
+                   them, and none of the count tables (the population, enrollment and activity
+                   roll-ups): a cell of them can be a single event. The Atlas reads them and
+                   withholds a small count.</p>
+            </div>
+        </details>
+    </section>
+</aside>
+</div>
 
 {% if results is not none %}
-    <h2>{% if explain_mode %}Query Plan{% else %}Results{% endif %} ({% if truncated %}the first {{ results|length }} rows{% else %}{{ results|length }} row{{ '' if results|length == 1 else 's' }}{% endif %})</h2>
+<section class="sect ask-results{% if explain_mode %} is-plan{% endif %}" aria-labelledby="results-h">
+    <div class="sect-head">
+        <h2 id="results-h">{% if explain_mode %}Query plan{% else %}Results{% endif %}
+            <span class="count">{% if truncated %}the first {{ results|length }} rows{% else %}{{ results|length }} row{{ '' if results|length == 1 else 's' }}{% endif %}</span></h2>
+        {% if explain_mode %}<span class="note">Showing query plan and how long each step took</span>{% endif %}
+    </div>
     {% if truncated %}
     <p class="help">The query returned more than {{ max_rows }} rows; these are the first. Add a
        <code>LIMIT</code>, an <code>ORDER BY</code> on an indexed column, or a narrower
        <code>WHERE</code> to see the ones you mean.</p>
     {% endif %}
-    <div class="sql-results">
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="results-h">
         <table class="data">
             <thead>
                 <tr>
@@ -74,9 +84,9 @@
                     <tr>
                         {% for value in row %}
                             <td class="mono">
-                                {%- if value is none %}<em style="color: var(--steel-light);">NULL</em>
+                                {%- if value is none %}<span class="muted">NULL</span>
                                 {%- else %}{{ value }}
-                                {%- endif %}
+                                {%- endif -%}
                             </td>
                         {% endfor %}
                     </tr>
@@ -86,17 +96,20 @@
             </tbody>
         </table>
     </div>
+</section>
 {% endif %}
 
-<details class="example-list">
-    <summary>Example Queries (click to expand)</summary>
+<section class="sect example-list" aria-labelledby="examples-h">
+    <div class="sect-head"><h2 id="examples-h">Example queries</h2></div>
+    <div class="example-grid">
     {% for label, query_text in examples %}
         <div class="example-item">
-            <div class="ex-label">{{ label }}</div>
+            <h3 class="ex-label">{{ label }}</h3>
             <pre>{{ query_text }}</pre>
         </div>
     {% endfor %}
-</details>
+    </div>
+</section>
 {% endblock %}
 
 {% block scripts %}

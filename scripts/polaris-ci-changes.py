@@ -94,10 +94,11 @@ ALLOWLIST = (
     "meta/",
     "DEVNOTES/",
     # docs/, less what a skippable job reads: docs/design/substrate.md (test_app compares it with
-    # the SystemDependency view, and test_app runs in the application-role and real-PQC jobs) and
+    # the SystemDependency view, and test_app runs in the application-role and real-PQC jobs),
+    # docs/reference/openapi.yaml (test_app holds the possession routes' bodies to it) and
     # docs/operator/DR-DRILLS.md (the DR drill's ledger, which polaris-dr-drill.sh writes). So
-    # docs/design/ and docs/operator/ are listed file by file, and a new file there runs everything
-    # until it is added.
+    # docs/reference/, docs/design/ and docs/operator/ are listed file by file, and a new file
+    # there runs everything until it is added.
     "docs/ARCHITECTURE-OVERVIEW.md",
     "docs/ASSURANCE-CASE.md",
     "docs/CONVENTIONS.md",
@@ -111,11 +112,29 @@ ALLOWLIST = (
     "docs/REVIEW-PACKET.md",
     "docs/SEED_DATA.md",
     "docs/STRANGER-PATH.md",
-    "docs/THESIS.md",
     "docs/assets/",
     "docs/history/",
     "docs/paper/",
-    "docs/reference/",
+    "docs/reference/API-CLIENTS.md",
+    "docs/reference/API.md",
+    "docs/reference/BENCHMARK.md",
+    "docs/reference/COST-MODEL.md",
+    "docs/reference/DATA-MODEL.md",
+    "docs/reference/DYNO.md",
+    "docs/reference/GLOSSARY.md",
+    "docs/reference/INTEROP.md",
+    "docs/reference/NIST-800-63-MAPPING.md",
+    "docs/reference/PERFORMANCE-BASELINE.md",
+    "docs/reference/PQC-POSTURE.md",
+    "docs/reference/README.md",
+    "docs/reference/SCALING.md",
+    "docs/reference/SECURITY-DECISIONS.md",
+    "docs/reference/SPEC-COMPLIANCE.md",
+    "docs/reference/SYSTEM-MAP.md",
+    "docs/reference/WIRE-SPEC.md",
+    "docs/reference/claims.json",
+    "docs/reference/dirm-sample/README.md",
+    "docs/reference/dirm-sample/sample-dirm.json",
     "docs/design/README.md",
     "docs/design/abuse-controls.md",
     "docs/design/accessibility.md",
@@ -161,7 +180,6 @@ ALLOWLIST = (
     "docs/design/registry.md",
     "docs/design/restore-reconciliation.md",
     "docs/design/retention.md",
-    "docs/design/status-distribution.md",
     "docs/design/synchronous-replication.md",
     "docs/design/threat-model.md",
     "docs/design/tiered-enrollment.md",
@@ -338,7 +356,7 @@ SITE_SKIPPED_JOBS = (
 
 #: The site-only class (2026-11-17): a change whose every path is one of the two files a site
 #: change carries (SITE_SHIP_FILES), or under site/ and of a type the
-#: site serves (SITE_ONLY_TYPES, or a host rule or key-directory file), less site/polaris_logo.webp,
+#: site serves (SITE_ONLY_TYPES, or a host rule or key-directory file), less site/mark.webp,
 #: the default emblem the Yivi check-in example serves, and any file whose name says it is a
 #: dependency manifest or lockfile, which the dependency scans read. Any other file under site/
 #: runs everything: code (the product suite's
@@ -347,7 +365,7 @@ SITE_SKIPPED_JOBS = (
 #: allowlist: no code a site-skipped job may run names a site-only path, polaris_checks/ aside,
 #: which the invariant checks job runs on every change (SITE_ONLY_RESTS_ON).
 SITE_ONLY_DIR = "site/"
-SITE_NOT_ONLY = ("site/polaris_logo.webp",)
+SITE_NOT_ONLY = ("site/mark.webp",)
 #: What a site change carries beside its pages (2026-11-17): its changelog line, and the manifest
 #: its sentences are held to. Without them the class missed the site changes actually sent: each
 #: carried a changelog line. Measured like the rest: no code a site-skipped job may run opens the
@@ -442,6 +460,7 @@ ALWAYS_RUN_ONLY = {
     "scripts/test_ci_gate.py": "the coverage shards",
     "scripts/polaris-tree-gate.py": "the local hooks; run by test_tree_gate under the coverage shards",
     "scripts/test_tree_gate.py": "the coverage shards",
+    "scripts/test_polaris_start.py": "the coverage shards",
 }
 
 #: Files no job of this workflow executes: local tools, configuration other services read, and
@@ -477,6 +496,13 @@ _SHELL_PROSE = re.compile(r"^\s*(echo|printf|say|log|info|warn|note|die|fail|err
 #: Mentions the audit's rules count and a reading found to name nothing in the repository,
 #: (file, token): why. A new mention anywhere else is still counted.
 REVIEWED_MENTIONS = {
+    ("docs/reference/openapi.yaml", "**Not"): "Markdown emphasis in a description; the document opens no file",
+    ("docs/reference/openapi.yaml", "*as"): "Markdown emphasis in a description",
+    ("docs/reference/openapi.yaml", "**Two"): "Markdown emphasis in a description",
+    ("docs/reference/openapi.yaml", "*possession*"): "Markdown emphasis in a description",
+    ("docs/reference/openapi.yaml", "**No"): "Markdown emphasis in a description",
+    ("docs/reference/openapi.yaml", "//github.com/EgorKhaklin/polaris-id/blob/main/docs/reference/API.md"):
+        "the web address of the prose reference, for a reader",
     ("polaris_web/rp_api.py", "docs/reference/WIRE-SPEC.md"):
         "a value in the published registry document, pointing a reader at the specification",
     ("scripts/polaris-registry-drill.py", "docs/reference/WIRE-SPEC.md"):
@@ -522,7 +548,7 @@ SITE_REVIEWED_MENTIONS = {
     ("scripts/polaris-ci-changes.py", "/CHANGELOG.md"):
         "the key of the reviewed mention above, in this file's own source",
     ("scripts/polaris-ci-changes.py", "docs/reference/claims.json"):
-        "an entry of SITE_SHIP_FILES, compared with changed paths; this file opens no manifest",
+        "an entry of ALLOWLIST and of SITE_SHIP_FILES, compared with changed paths; this file opens no manifest",
     ("scripts/test_ci_changes.py", "CHANGELOG.md"):
         "a path handed to the classifier, and a file written into a temporary repository",
     ("scripts/test_ci_changes.py", "docs/reference/claims.json"):
@@ -530,18 +556,13 @@ SITE_REVIEWED_MENTIONS = {
     ("scripts/test_ship_tool.py", "CHANGELOG.md"):
         "a changelog the test writes into its own temporary directory or scratch repository",
     ("scripts/polaris-ci-changes.py", "docs/reference/"):
-        "an entry of ALLOWLIST, a prefix allowlisted() compares paths with; this file opens no manifest",
+        "the key of the reviewed mention below, in this file's own source",
     ("scripts/test_ci_changes.py", "docs/reference/"):
         "paths handed to the classifier, and files written into a temporary repository",
     ("scripts/test_ci_changes.py", "docs"):
         "the same paths, their first segment",
     ("scripts/test_compose_parse.py", "docs"):
         "(self.root / \"docs\"): a directory of that name inside the test's temporary root",
-    ("docs/reference/openapi.yaml", "**Not"): "Markdown emphasis in a description; the document opens no file",
-    ("docs/reference/openapi.yaml", "*as"): "Markdown emphasis in a description",
-    ("docs/reference/openapi.yaml", "**Two"): "Markdown emphasis in a description",
-    ("docs/reference/openapi.yaml", "*possession*"): "Markdown emphasis in a description",
-    ("docs/reference/openapi.yaml", "**No"): "Markdown emphasis in a description",
 }
 
 

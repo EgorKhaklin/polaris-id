@@ -1,195 +1,205 @@
 {% extends "base.html" %}
 {% block title %}Credential #{{ token.token_id }}{% endblock %}
+{% block body_class %}body-record{% endblock %}
+{% block head %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='night.css') }}?v={{ polaris_version }}">
+{% endblock %}
+{# The next credential is one field away, on every record. #}
+{% block topbar_tools %}
+{% import "_ui.html" as ui with context %}
+<form method="post" action="{{ url_for('find_credential') }}" class="search" role="search" aria-label="Find another credential">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="next" value="tokens_detail">
+    {{ ui.icon('search') }}
+    <input type="search" name="credential" required maxlength="128" autocomplete="off" spellcheck="false"
+           aria-label="Number, token value or card serial" placeholder="Number, token value or serial">
+    <button type="submit" class="btn">Find</button>
+</form>
+{% endblock %}
 {% block content %}
 {% import "_ui.html" as ui with context %}
-{# A credential's page (docs/design/console-design.md): what it is, the operations its state admits,
-   then what has happened to it. Every section reads this credential's rows through an index and
-   shows the latest of whatever grows (lab/strategy/008). A section with nothing in it is named in
-   one closing line rather than drawn as an empty table. The duress enrolment appears only for the
-   roles that may learn it (_duress_visible_to_viewer): an operator's screen, the surface a coercer
-   can watch, never carries it, label included. CSP C5: no inline script. #}
-<header class="page-head">
-    <div class="page-head-text">
-        <p class="eyebrow">Credential</p>
+{# A credential's page (docs/design/console-design.md). One grid from top to foot: on the left whose
+   it is, the numbers to compare with the card in the hand, then the record and what has happened to
+   it; on the right, always in sight, the card and the work this credential admits. On a phone the
+   work comes straight after the numbers and the picture goes. The picture is the card's reference
+   design, the same for every credential.
+   Every section reads this credential's rows through an index and shows the latest of whatever grows
+   (lab/strategy/008). A section with nothing in it is named in one closing line rather than drawn as
+   an empty table. The duress enrollment appears only for the roles that may learn it
+   (_duress_visible_to_viewer): an operator's screen, the surface a coercer can watch, never carries
+   it, label included. CSP C5: no inline script. #}
+{% set can_operate = current_user.role in ('admin', 'operator') %}
+{% set past = token.expiration_date and token.expiration_date < utc_today and token.status in ('ACTIVE', 'RESERVE', 'DORMANT') %}
+{% set lit = moves|list == ['ACTIVE'] and not past %}
+{% macro stamp(t) %}{{ t.strftime('%Y-%m-%d %H:%M') }}{% endmacro %}
+
+<div class="two exhibit exhibit-{{ 'EXPIRED' if past else token.status }}">
+<div class="exhibit-top">
+    <header>
         <div class="record-title">
             <h1>Credential #{{ token.token_id }}</h1>
-            {{ ui.pill(token.status) }}
+            {{ ui.credential_state(token.status, token.expiration_date) }}
         </div>
-        <p class="lede">Held by <a href="{{ url_for('investigate_individual', ind_id=token.individual_id) }}">{{ token.legal_name }}</a>,
-           issued by {{ token.issuer_name }}.</p>
-    </div>
-    <div class="page-head-actions">
-        <a class="btn btn-secondary" href="{{ url_for('investigate_token', tok_id=token.token_id) }}">{{ ui.icon('clock') }}Timeline</a>
-        <a class="btn btn-secondary" href="{{ url_for('tokens_export', tok_id=token.token_id) }}" download
-           title="Everything an operator may see about this credential, as JSON. The download is recorded.">{{ ui.icon('download') }}Download data</a>
-    </div>
-</header>
+        <p class="exhibit-name"><span class="visually-hidden">Held by </span><a href="{{ url_for('investigate_individual', ind_id=token.individual_id) }}">{{ token.legal_name }}</a></p>
+        <p class="lede"><a href="{{ url_for('investigate_individual', ind_id=token.individual_id) }}">Person #{{ token.individual_id }}</a>. Issued by {{ token.issuer_name }}.</p>
+        {# Where it may be checked decides whether the card is any use, so it stands with the name. #}
+        <p class="uses">{% if permissions %}<span class="muted">May be checked for</span> {% for p in permissions %}<span title="{{ p.context_type }}">{{ p.context_type|replace('_', ' ')|capitalize if loop.first else p.context_type|replace('_', ' ')|lower }}</span>{% if not loop.last %}, {% endif %}{% endfor %}
+            {%- else %}{{ ui.pill('warn', 'No permitted use') }} <span class="muted">No check of it can be recorded as a success.</span>{% endif %}</p>
+    </header>
+
+    <section class="key" aria-labelledby="key-h">
+        <h2 id="key-h">Compare with the card</h2>
+        <dl>
+            <div><dt>Token value</dt><dd>{{ token.token_value }}</dd></div>
+            <div><dt>Card serial</dt><dd>{{ token.physical_serial }}</dd></div>
+            <div><dt>Expires</dt><dd>{{ token.expiration_date.strftime('%Y-%m-%d') if token.expiration_date else no_expiry }}</dd></div>
+        </dl>
+    </section>
+</div>
+
+<div class="two-side exhibit-side">
+<figure class="exhibit-card">
+    <img src="{{ url_for('static', filename='night/card.webp') }}" width="1400" height="780" loading="lazy" alt="The Polaris card, reference design: matte black, with a gold contact chip, a gold sun and the word Polaris.">
+</figure>
 
 {# The operations act on this credential from here (actions live on the thing they act on); each
    opens on this credential and lists nothing (lab/strategy/008). Only the ones its state admits
-   are offered; the procedures refuse the rest regardless. #}
-{% if current_user.role in ('admin', 'operator') %}
-<nav class="record-actions" aria-label="Act on this credential">
+   are offered; the procedures refuse the rest regardless. Role-gated: tokens_transition is admin and
+   operator only, and offered only for the moves a status change can make from this status
+   (STATUS_MOVES). For a reserve the one move is into force, so it is the page's gold button and comes
+   first; revoking is a step of its own, last and apart. #}
+{% macro status_form() %}
+<section class="exhibit-status" aria-labelledby="status-h">
+    <h2 id="status-h" class="aside-head">{{ 'Put it in force' if lit else 'Change its status' }}</h2>
+    <form method="post" action="{{ url_for('tokens_transition', tok_id=token.token_id) }}" class="status-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+            <label for="new_status">From {{ token.status|lower }} to</label>
+            <select id="new_status" name="new_status" required aria-describedby="status-note">
+                {% for s in moves %}<option value="{{ s }}">{{ s|title }}</option>{% endfor %}
+            </select>
+        </div>
+        <button type="submit" class="btn{% if lit %} btn-primary{% endif %}">{{ 'Activate' if lit else 'Change' }}</button>
+    </form>
+    <p class="note" id="status-note">{% if lit %}{% if not permissions %}<strong>It has no permitted use: once active, no check of it can be recorded as a success.</strong> {% endif %}A person has one active credential at a time: this is refused while another is active. {% endif %}{% if past %}It is past its expiry: whatever its status, no check of it can be recorded as a success. {% endif %}The change is recorded in the history.</p>
+</section>
+{% endmacro %}
+{% if can_operate and moves and lit %}{{ status_form() }}{% endif %}
+<nav class="acts" aria-label="Act on this credential">
+    {% if can_operate %}
     {% if token.status == 'ACTIVE' %}
-    <a class="btn btn-sm" href="{{ url_for('uc4_activate_reserve', token_id=token.token_id) }}">{{ ui.icon('power') }}Report lost, activate a reserve</a>
-    <a class="btn btn-sm" href="{{ url_for('uc5_bind_device', token_id=token.token_id) }}">{{ ui.icon('smartphone') }}Bind a device</a>
+    {{ ui.act(url_for('uc4_activate_reserve', token_id=token.token_id), 'Report it lost, activate a reserve') }}
+    {{ ui.act(url_for('uc5_bind_device', token_id=token.token_id), 'Bind a device') }}
     {% endif %}
+    {{ ui.act(url_for('verifications_new', token_id=token.token_id), 'Record a verification') }}
     {% if token.status in ('ACTIVE', 'RESERVE') %}
-    <a class="btn btn-sm" href="{{ url_for('uc6_migrate', token_id=token.token_id) }}">{{ ui.icon('arrow-right-left') }}Migrate the algorithm</a>
+    {{ ui.act(url_for('uc6_migrate', token_id=token.token_id), 'Migrate the algorithm') }}
     {% endif %}
-    <a class="btn btn-sm" href="{{ url_for('verifications_new', token_id=token.token_id) }}">{{ ui.icon('shield-check') }}Record a verification</a>
-    {% if token.status not in ('REVOKED', 'LOST', 'EXPIRED') %}
-    <a class="btn btn-sm btn-danger" href="{{ url_for('uc8_revoke', token_id=token.token_id) }}">{{ ui.icon('octagon-x') }}Revoke</a>
     {% endif %}
+    {{ ui.act(url_for('investigate_token', tok_id=token.token_id), 'See its timeline') }}
+    <a class="act" href="{{ url_for('tokens_export', tok_id=token.token_id) }}" download
+       title="Everything you may see about this credential, as JSON. The download is recorded.">Download its data{{ ui.icon('download') }}</a>
 </nav>
+{% if can_operate and moves and not lit %}{{ status_form() }}{% endif %}
+{% if can_operate and token.status not in ('REVOKED', 'LOST', 'EXPIRED') %}
+<section class="final" aria-labelledby="end-h">
+    <h2 id="end-h">End it for good</h2>
+    <p>A revoked credential cannot be used again. Its record stays. The next page asks for the reason.</p>
+    <a class="btn btn-danger" href="{{ url_for('uc8_revoke', token_id=token.token_id) }}">Revoke</a>
+</section>
 {% endif %}
-
-{% set live_signatures = v2_signatures|selectattr('deprecation_date', 'none')|list %}
-<div class="record-layout">
-    <section class="panel" aria-labelledby="facts-h">
-        <div class="panel-head"><h2 id="facts-h">The credential</h2></div>
-        <dl class="facts">
-            <dt>Token value</dt><dd class="mono">{{ token.token_value }}</dd>
-            <dt>Card serial</dt><dd class="mono">{{ token.physical_serial }}</dd>
-            <dt>Hardware model</dt><dd>{{ token.hardware_model or absent }}</dd>
-            <dt>Holder</dt><dd><a href="{{ url_for('investigate_individual', ind_id=token.individual_id) }}">{{ token.legal_name }}</a> <span class="mono muted">#{{ token.individual_id }}</span></dd>
-            <dt>Issuer</dt><dd>{{ token.issuer_name }}</dd>
-            <dt>Algorithm</dt><dd><span class="mono">{{ token.alg_name }}</span>{% if token.quantum_resistant %}<span class="type-tag type-tag-pq">PQ</span>{% endif %}</dd>
-            <dt>Biometric binding</dt><dd>{{ token.biometric_binding_type|replace('_', ' ')|title }}</dd>
-            <dt>Liveness check</dt><dd>{{ token.liveness_check_type|replace('_', ' ')|title if token.liveness_check_type else absent }}</dd>
-            <dt>Issued</dt><dd class="mono">{{ token.issued_date.strftime('%Y-%m-%d %H:%M') }}</dd>
-            <dt>Activated</dt><dd class="mono">{{ token.activated_date.strftime('%Y-%m-%d %H:%M') if token.activated_date else not_yet }}</dd>
-            <dt>Expires</dt><dd class="mono">{{ token.expiration_date.strftime('%Y-%m-%d') if token.expiration_date else no_expiry }}</dd>
-            <dt>Activation sequence</dt><dd>{{ token.activation_sequence }}</dd>
-            {% if token.predecessor_token_id %}
-            <dt>Predecessor</dt><dd><a class="mono" href="{{ url_for('tokens_detail', tok_id=token.predecessor_token_id) }}">#{{ token.predecessor_token_id }}</a></dd>
-            {% endif %}
-        </dl>
-    </section>
-
-    <div class="record-side">
-        <section class="panel" aria-labelledby="proof-h">
-            <div class="panel-head"><h2 id="proof-h">Signatures, anchors and proofs</h2></div>
-            <dl class="facts">
-                <dt>Live signatures</dt><dd>{{ live_signatures|length }} <span class="muted">of {{ v2_signatures|length }}</span></dd>
-                <dt>Anchors</dt><dd>{{ anchors|length }}{% if anchors_more %}+{% endif %}</dd>
-                <dt>Epoch leaves</dt><dd>{{ v2_epoch_leaves|length }}{% if epoch_leaves_more %}+{% endif %}</dd>
-                <dt>Permitted contexts</dt><dd>{{ permissions|length }}</dd>
-                {# The whole row, label included, only for a role that may learn it: a row headed
-                   "Duress code" reading Not enrolled tells a coercer as much as Enrolled does. The
-                   view passes None rather than False for a role that may not be told, so an absent
-                   row is absence of permission, never absence of enrolment. #}
-                {% if duress_enrolled is not none %}
-                <dt>Duress code</dt><dd>{% if duress_enrolled %}<span class="pill pill-success">Enrolled</span>{% else %}<span class="pill">Not enrolled</span>{% endif %}</dd>
-                {% endif %}
-            </dl>
-            {% if duress_enrolled is not none %}
-            <p class="panel-foot">The duress hash is never shown; enrolment is shown because it is policy, not content.</p>
-            {% endif %}
-        </section>
-
-        {# Role-gated: tokens_transition is admin and operator only. Offered only for the moves a
-           status change can make from this status (STATUS_MOVES); revocation is its own operation. #}
-        {% if current_user.role in ('admin', 'operator') and moves %}
-        <section class="panel" aria-labelledby="status-h">
-            <div class="panel-head"><h2 id="status-h">Change status</h2></div>
-            <form method="post" action="{{ url_for('tokens_transition', tok_id=token.token_id) }}" class="status-form">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <div class="form-group">
-                    <label for="new_status">From {{ token.status|title }} to</label>
-                    <select id="new_status" name="new_status" required>
-                        {% for s in moves %}<option value="{{ s }}">{{ s|title }}</option>{% endfor %}
-                    </select>
-                </div>
-                <button type="submit" class="btn">Change status</button>
-            </form>
-            <p class="panel-foot">The state machine refuses any move the lifecycle does not allow; the change is recorded as a lifecycle event.</p>
-        </section>
-        {% endif %}
-    </div>
 </div>
 
+<div class="exhibit-record">
 {% set empty = [] %}
+<section class="sect" aria-labelledby="facts-h">
+    <h2 id="facts-h">The credential</h2>
+    <dl class="facts">
+        <dt>Algorithm</dt><dd>{{ token.alg_name }}<span class="type-tag">{{ 'Post-quantum' if token.quantum_resistant else 'Classical' }}</span></dd>
+        <dt>Hardware model</dt><dd>{{ token.hardware_model or absent }}</dd>
+        <dt>Biometric binding</dt><dd>{{ token.biometric_binding_type|replace('_', ' ')|capitalize }}</dd>
+        <dt>Liveness check</dt><dd>{{ token.liveness_check_type|replace('_', ' ')|capitalize if token.liveness_check_type else absent }}</dd>
+        <dt>Issued</dt><dd>{{ stamp(token.issued_date) }}</dd>
+        <dt>Activated</dt><dd>{{ stamp(token.activated_date) if token.activated_date else not_yet }}</dd>
+        <dt>Activation sequence</dt><dd>{{ token.activation_sequence }}</dd>
+        {% if token.predecessor_token_id %}
+        <dt>Predecessor</dt><dd><a href="{{ url_for('tokens_detail', tok_id=token.predecessor_token_id) }}">#{{ token.predecessor_token_id }}</a></dd>
+        {% endif %}
+    </dl>
+</section>
 
-<section class="record-section" aria-labelledby="life-h">
-    <h2 id="life-h">Lifecycle <span class="count">{% if lifecycle_more %}the latest {{ lifecycle|length }}{% else %}{{ lifecycle|length }}{% endif %}</span></h2>
+<section class="sect" aria-labelledby="life-h">
+    <h2 id="life-h">History <span class="count">{% if lifecycle_more %}the latest {{ lifecycle|length }}{% else %}{{ lifecycle|length }}{% endif %}</span></h2>
     <div class="table-wrap">
-    <table class="data">
-        <thead><tr><th scope="col">Event</th><th scope="col">Type</th><th scope="col">By</th><th scope="col">When (UTC)</th><th scope="col">Reason</th></tr></thead>
+    <table class="data rows">
+        <thead><tr><th scope="col">Event</th><th scope="col">By</th><th scope="col">When (UTC)</th><th scope="col">Number</th></tr></thead>
         <tbody>
             {% for e in lifecycle %}
             <tr>
-                <td class="mono">#{{ e.event_id }}</td>
-                <td>{{ e.event_type|replace('_', ' ')|title }}</td>
-                <td>{{ e.actor_name or absent }}</td>
-                <td class="mono">{{ e.event_timestamp.strftime('%Y-%m-%d %H:%M') }}</td>
-                <td class="mono">{{ e.reason_code or absent }}</td>
+                <td class="row-name">{{ e.event_type|replace('_', ' ')|capitalize }}<span class="sub"{% if e.reason_code %} title="{{ e.reason_code }}"{% endif %}><span class="visually-hidden">Reason: </span>{{ e.reason_code|replace('_', ' ')|capitalize if e.reason_code else 'No reason recorded' }}</span></td>
+                <td data-label="By">{{ e.actor_name or absent }}</td>
+                <td data-label="When (UTC)" class="nowrap">{{ stamp(e.event_timestamp) }}</td>
+                <td data-label="Number">#{{ e.event_id }}</td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
     </div>
+    <p class="note">A credential is never deleted: these entries stay when it has ended. A signature added later is listed under Signatures, with its own date.</p>
 </section>
 
-<section class="record-section" aria-labelledby="ver-h">
+<section class="sect" aria-labelledby="ver-h">
     <h2 id="ver-h">Verifications <span class="count">{% if verifications_more %}the latest {{ verifications|length }}{% else %}{{ verifications|length }}{% endif %}</span></h2>
     {% if verifications %}
     <div class="table-wrap">
-    <table class="data">
-        <thead><tr><th scope="col">Event</th><th scope="col">Context</th><th scope="col">Verifier</th><th scope="col">Outcome</th><th scope="col">Disclosure</th><th scope="col">When (UTC)</th></tr></thead>
+    <table class="data rows">
+        <thead><tr><th scope="col">For</th><th scope="col">Result</th><th scope="col">Shown</th><th scope="col">When (UTC)</th><th scope="col">Number</th></tr></thead>
         <tbody>
             {% for v in verifications %}
             <tr>
-                <td class="mono">#{{ v.event_id }}</td>
-                <td>{{ v.context_type|replace('_', ' ')|title }}</td>
-                <td>{{ v.verifier_name }}</td>
-                <td>{{ ui.pill(v.outcome) }}</td>
-                <td>{{ ui.pill(v.disclosure_level) }}</td>
-                <td class="mono">{{ v.event_timestamp.strftime('%Y-%m-%d %H:%M') }}</td>
+                <td class="row-name">{{ v.context_type|replace('_', ' ')|capitalize }}<span class="sub"><span class="visually-hidden">Verifier: </span>{{ v.verifier_name }}</span></td>
+                <td class="row-state">{{ ui.pill(v.outcome) }}</td>
+                <td data-label="Shown" title="Disclosure level: {{ v.disclosure_level }}">{{ v.disclosure_level|replace('_', '-')|capitalize }}</td>
+                <td data-label="When (UTC)" class="nowrap">{{ stamp(v.event_timestamp) }}</td>
+                <td data-label="Number">#{{ v.event_id }}</td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
     </div>
     {% endif %}
-    <p class="section-note">
+    <p class="note">
         {% if not verifications %}No verification names this credential.{% endif %}
-        A zero-knowledge verification never names its credential, by design (C2), so none is listed here.
+        A zero-knowledge verification never names its credential, so none is listed here.
         {% if verifications_more %}<a href="{{ url_for('verifications_list', token_id=token.token_id) }}">Every verification of this credential</a> is in the log.{% endif %}
     </p>
 </section>
 
-{% if v2_signatures %}
-<section class="record-section" aria-labelledby="sig-h">
-    <h2 id="sig-h">Signatures <span class="count">{{ v2_signatures|length }}</span></h2>
+<section class="sect" aria-labelledby="sig-h">
+    <div class="sect-head"><h2 id="sig-h">Signatures, anchors and proofs</h2>
+        {% if v2_signatures %}<span class="note">{{ v2_signatures|rejectattr('deprecation_date')|list|length }} of {{ v2_signatures|length }} signature{{ '' if v2_signatures|length == 1 else 's' }} live</span>{% endif %}</div>
+    {% if v2_signatures %}
     <div class="table-wrap">
-    <table class="data">
-        <thead><tr><th scope="col">Signature</th><th scope="col">Algorithm</th><th scope="col">Signed (UTC)</th><th scope="col">State</th><th scope="col">Verification</th></tr></thead>
+    <table class="data rows">
+        <thead><tr><th scope="col">Signature</th><th scope="col">Signed (UTC)</th><th scope="col">State</th><th scope="col">Check</th></tr></thead>
         <tbody>
             {% for s in v2_signatures %}
             <tr>
-                <td class="mono">#{{ s.signature_id }}</td>
-                <td><span class="mono">{{ s.algorithm_name }}</span>{% if s.quantum_resistant %}<span class="type-tag type-tag-pq">PQ</span>{% endif %}</td>
-                <td class="mono">{{ s.signed_at.strftime('%Y-%m-%d %H:%M') }}</td>
-                <td>
-                    {% if s.deprecation_date %}
-                    <span class="pill pill-warn">Deprecated {{ s.deprecation_date.strftime('%Y-%m-%d') }}</span>
-                    {% else %}
-                    {{ ui.pill('ACTIVE', 'Live') }}
-                    {% endif %}
-                </td>
-                <td>
+                <td class="row-name">#{{ s.signature_id }}<span class="sub">{{ s.algorithm_name }}, {{ 'post-quantum' if s.quantum_resistant else 'classical' }}</span></td>
+                <td data-label="Signed (UTC)" class="nowrap">{{ stamp(s.signed_at) }}</td>
+                <td data-label="State">{% if s.deprecation_date %}<span class="pill pill-warn">Deprecated {{ s.deprecation_date.strftime('%Y-%m-%d') }}</span>{% else %}{{ ui.pill('ACTIVE', 'Live') }}{% endif %}</td>
+                <td data-label="Check">
                     {# v9.117: verified at use against the public key stored with the signature. #}
                     {% if s.verification == 'verified' %}
-                    <span class="pill pill-success" title="An ML-DSA signature, verified against the issuer key stored with it">&#10003; verified</span>
+                    <span class="pill pill-success" title="An ML-DSA signature, verified against the issuer key stored with it">Verified</span>
                     {% elif s.verification == 'invalid' %}
-                    <span class="pill pill-failure" title="The signature did not verify against its stored key">&#10007; INVALID</span>
+                    <span class="pill pill-FAILURE" title="The signature did not verify against its stored key">Does not verify</span>
                     {% elif s.verification == 'unverifiable' %}
-                    <span class="pill pill-warn" title="A real signature; no ML-DSA library here to verify it">verifier offline</span>
+                    <span class="pill pill-warn" title="A real signature; no ML-DSA library here to verify it">Cannot be checked here</span>
                     {% elif s.verification == 'placeholder_ok' %}
-                    <span class="pill pill-warn" title="The development placeholder: integrity only, no authenticity">placeholder</span>
+                    <span class="pill pill-warn" title="The development placeholder: integrity only, no authenticity">Placeholder</span>
                     {% else %}
-                    <span class="pill pill-warn" title="A placeholder that does not match the credential (seed data)">placeholder (unverified)</span>
+                    <span class="pill pill-warn" title="A placeholder that does not match the credential (seed data)">Placeholder, unverified</span>
                     {% endif %}
                 </td>
             </tr>
@@ -197,25 +207,38 @@
         </tbody>
     </table>
     </div>
+    {% else %}{% set _ = empty.append('signatures') %}{% endif %}
+    <dl class="tally" id="proof-h">
+        <div><dt>Anchors</dt><dd>{{ anchors|length }}{% if anchors_more %}+{% endif %}</dd></div>
+        <div><dt>Epoch leaves</dt><dd>{{ v2_epoch_leaves|length }}{% if epoch_leaves_more %}+{% endif %}</dd></div>
+        <div><dt>Permitted contexts</dt><dd>{{ permissions|length }}</dd></div>
+        {# The whole row, label included, only for a role that may learn it: a row headed
+           "Duress code" reading Not enrolled tells a coercer as much as Enrolled does. The
+           view passes None rather than False for a role that may not be told, so an absent
+           row is absence of permission, never absence of enrollment. #}
+        {% if duress_enrolled is not none %}
+        <div><dt>Duress code</dt><dd>{% if duress_enrolled %}<span>Enrolled</span>{% else %}<span>Not enrolled</span>{% endif %}</dd></div>
+        {% endif %}
+    </dl>
+    {% if duress_enrolled is not none %}
+    <p class="note">Only administrators and auditors see whether a duress code is enrolled. The code is never shown.</p>
+    {% endif %}
 </section>
-{% else %}{% set _ = empty.append('signatures') %}{% endif %}
 
 {% if devices %}
-<section class="record-section" aria-labelledby="dev-h">
+<section class="sect" aria-labelledby="dev-h">
     <h2 id="dev-h">Device bindings <span class="count">{% if devices_more %}the first {{ devices|length }}{% else %}{{ devices|length }}{% endif %}</span></h2>
     <div class="table-wrap">
-    <table class="data">
-        <thead><tr><th scope="col">Binding</th><th scope="col">Type</th><th scope="col">Fingerprint</th><th scope="col">Method</th><th scope="col">Status</th><th scope="col">Authorized</th><th scope="col">Expires</th></tr></thead>
+    <table class="data rows">
+        <thead><tr><th scope="col">Device</th><th scope="col">Status</th><th scope="col">Method</th><th scope="col">Authorized</th><th scope="col">Expires</th></tr></thead>
         <tbody>
             {% for d in devices %}
             <tr>
-                <td class="mono">#{{ d.binding_id }}</td>
-                <td>{{ d.device_type|replace('_', ' ')|title }}</td>
-                <td class="mono" title="{{ d.device_fingerprint }}">{{ d.device_fingerprint[:24] }}{% if d.device_fingerprint|length > 24 %}…{% endif %}</td>
-                <td class="mono">{{ d.binding_method }}</td>
-                <td>{{ ui.pill(d.status) }}</td>
-                <td class="mono">{{ d.authorized_date.strftime('%Y-%m-%d') }}</td>
-                <td class="mono">{{ d.expires_date.strftime('%Y-%m-%d') if d.expires_date else no_expiry }}</td>
+                <td class="row-name">{{ d.device_type|replace('_', ' ')|capitalize }} #{{ d.binding_id }}<span class="sub mono" title="Fingerprint {{ d.device_fingerprint }}">{{ d.device_fingerprint[:24] }}{% if d.device_fingerprint|length > 24 %}…{% endif %}</span></td>
+                <td class="row-state">{{ ui.pill(d.status) }}</td>
+                <td data-label="Method" title="{{ d.binding_method }}">{{ d.binding_method|replace('_', ' ')|capitalize }}</td>
+                <td data-label="Authorized" class="nowrap">{{ d.authorized_date.strftime('%Y-%m-%d') }}</td>
+                <td data-label="Expires" class="nowrap">{{ d.expires_date.strftime('%Y-%m-%d') if d.expires_date else no_expiry }}</td>
             </tr>
             {% endfor %}
         </tbody>
@@ -225,65 +248,60 @@
 {% else %}{% set _ = empty.append('device bindings') %}{% endif %}
 
 {% if anchors %}
-<section class="record-section" aria-labelledby="anc-h">
+<section class="sect" aria-labelledby="anc-h">
     <h2 id="anc-h">Anchors <span class="count">{% if anchors_more %}the latest {{ anchors|length }}{% else %}{{ anchors|length }}{% endif %}</span></h2>
     <div class="table-wrap">
-    <table class="data">
-        <thead><tr><th scope="col">Anchor</th><th scope="col">Identifier</th><th scope="col">Network</th><th scope="col">Anchored</th><th scope="col">Batch</th><th scope="col">On chain</th><th scope="col">Status</th></tr></thead>
+    <table class="data rows">
+        <thead><tr><th scope="col">Anchor</th><th scope="col">Status</th><th scope="col">Anchored</th><th scope="col">Batch</th></tr></thead>
         <tbody>
             {% for a in anchors %}
             <tr>
-                <td class="mono">#{{ a.anchor_id }}</td>
-                <td class="mono" title="{{ a.did }}">{{ a.did[:28] }}{% if a.did|length > 28 %}…{% endif %}</td>
-                <td>{{ a.ledger_network }}</td>
-                <td class="mono">{{ a.anchored_date.strftime('%Y-%m-%d') }}</td>
-                <td>{% if a.batch_id %}<a class="mono" href="{{ url_for('anchors_list') }}#batch-{{ a.batch_id }}">#{{ a.batch_id }}</a>{% else %}<span class="pill pill-warn">Pending</span>{% endif %}</td>
-                <td>{% if a.batch_id and a.committed_to_chain %}<span class="pill pill-success">{{ a.external_chain or 'Committed' }}</span>{% else %}<span class="pill">Off chain</span>{% endif %}</td>
-                <td>{{ ui.pill(a.status) }}</td>
+                <td class="row-name">#{{ a.anchor_id }}<span class="sub mono" title="{{ a.did }}">{{ a.did[:28] }}{% if a.did|length > 28 %}…{% endif %}</span></td>
+                <td class="row-state">{{ ui.pill(a.status) }}</td>
+                <td data-label="Anchored">{{ a.anchored_date.strftime('%Y-%m-%d') }}<span class="sub" title="{{ a.ledger_network }}">{{ a.ledger_network|replace('_', ' ')|capitalize }}</span></td>
+                <td data-label="Batch">{% if a.batch_id %}<a href="{{ url_for('anchors_list') }}#batch-{{ a.batch_id }}">#{{ a.batch_id }}</a>{% else %}Pending{% endif %}<span class="sub">{% if a.batch_id and a.committed_to_chain %}On chain: {{ a.external_chain or 'committed' }}{% else %}Off chain{% endif %}</span></td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
     </div>
 </section>
-{% else %}{% set _ = empty.append('anchors') %}{% endif %}
+{% endif %}
 
 {% if v2_epoch_leaves %}
-<section class="record-section" aria-labelledby="leaf-h">
+<section class="sect" aria-labelledby="leaf-h">
     <h2 id="leaf-h">Epoch leaves <span class="count">{% if epoch_leaves_more %}the latest {{ v2_epoch_leaves|length }}{% else %}{{ v2_epoch_leaves|length }}{% endif %}</span></h2>
     <div class="table-wrap">
-    <table class="data">
-        <thead><tr><th scope="col">Leaf</th><th scope="col">Epoch</th><th scope="col">Valid until</th><th scope="col">Closed (UTC)</th><th scope="col">Leaf hash</th></tr></thead>
+    <table class="data rows">
+        <thead><tr><th scope="col">Leaf</th><th scope="col">Epoch</th><th scope="col">Valid until</th><th scope="col">Closed (UTC)</th></tr></thead>
         <tbody>
             {% for l in v2_epoch_leaves %}
             <tr>
-                <td class="mono">#{{ l.leaf_id }}</td>
-                <td><a class="mono" href="{{ url_for('epochs_list', epoch_id=l.epoch_id) }}">#{{ l.epoch_id }}</a></td>
-                <td class="mono">{{ l.valid_until.strftime('%Y-%m-%d') }}</td>
-                <td class="mono">{{ l.closed_at.strftime('%Y-%m-%d %H:%M') }}</td>
-                <td class="mono" title="{{ l.leaf_hash }}">{{ l.leaf_hash[:8] }}…{{ l.leaf_hash[-6:] }}</td>
+                <td class="row-name">#{{ l.leaf_id }}<span class="sub mono" title="{{ l.leaf_hash }}">{{ l.leaf_hash[:8] }}…{{ l.leaf_hash[-6:] }}</span></td>
+                <td data-label="Epoch"><a href="{{ url_for('epochs_list', epoch_id=l.epoch_id) }}">#{{ l.epoch_id }}</a></td>
+                <td data-label="Valid until" class="nowrap">{{ l.valid_until.strftime('%Y-%m-%d') }}</td>
+                <td data-label="Closed (UTC)" class="nowrap">{{ stamp(l.closed_at) }}</td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
     </div>
 </section>
-{% else %}{% set _ = empty.append('epoch leaves') %}{% endif %}
+{% endif %}
 
 {% if revocations %}
-<section class="record-section" aria-labelledby="rev-h">
+<section class="sect" aria-labelledby="rev-h">
     <h2 id="rev-h">Revocations <span class="count">{{ revocations|length }}</span></h2>
     <div class="table-wrap">
-    <table class="data">
-        <thead><tr><th scope="col">Revocation</th><th scope="col">By</th><th scope="col">Reason</th><th scope="col">Effective</th><th scope="col">Published at</th></tr></thead>
+    <table class="data rows">
+        <thead><tr><th scope="col">Reason</th><th scope="col">By</th><th scope="col">Effective</th><th scope="col">Published at</th></tr></thead>
         <tbody>
             {% for r in revocations %}
             <tr>
-                <td class="mono">#{{ r.revocation_id }}</td>
-                <td>{{ r.revoker_name }}</td>
-                <td class="mono">{{ r.reason_code }}</td>
-                <td class="mono">{{ r.effective_date }}</td>
-                <td class="mono">{{ r.published_location or absent }}</td>
+                <td class="row-name" title="{{ r.reason_code }}">{{ r.reason_code|replace('_', ' ')|capitalize }}<span class="sub">#{{ r.revocation_id }}</span></td>
+                <td data-label="By">{{ r.revoker_name }}</td>
+                <td data-label="Effective" class="nowrap">{{ r.effective_date }}</td>
+                <td data-label="Published at" class="wrap">{{ r.published_location or absent }}</td>
             </tr>
             {% endfor %}
         </tbody>
@@ -293,28 +311,26 @@
 {% else %}{% set _ = empty.append('revocations') %}{% endif %}
 
 {% if permissions %}
-<section class="record-section" aria-labelledby="perm-h">
+<section class="sect" aria-labelledby="perm-h">
     <h2 id="perm-h">Permitted contexts <span class="count">{{ permissions|length }}</span></h2>
     <div class="table-wrap">
-    <table class="data">
+    <table class="data rows">
         <thead><tr><th scope="col">Context</th><th scope="col">Level</th><th scope="col">Granted</th></tr></thead>
         <tbody>
             {% for p in permissions %}
             <tr>
-                <td>{{ p.context_type|replace('_', ' ')|title }}</td>
-                <td class="mono">{{ p.permission_level }}</td>
-                <td class="mono">{{ p.granted_date.strftime('%Y-%m-%d') }}</td>
+                <td class="row-name">{{ p.context_type|replace('_', ' ')|capitalize }}</td>
+                <td data-label="Level" title="{{ p.permission_level }}">{{ p.permission_level|replace('_', ' ')|capitalize }}</td>
+                <td data-label="Granted">{{ p.granted_date.strftime('%Y-%m-%d') }}</td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
     </div>
 </section>
-{% else %}{% set _ = empty.append('permitted contexts') %}{% endif %}
-
-{% if empty %}
-<p class="record-none">None recorded: {{ empty|join(', ') }}.</p>
 {% endif %}
-<p class="footnote">A credential is never deleted: its lifecycle is append-only. It ends by revocation,
-   or as lost or expired, and its record stays.</p>
+
+{% if empty %}<p class="footnote">None recorded: {{ empty|join(', ') }}.</p>{% endif %}
+</div>
+</div>
 {% endblock %}

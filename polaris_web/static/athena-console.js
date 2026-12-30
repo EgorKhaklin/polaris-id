@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
 /* ========================================================================
- * athena-console.js — the Athena authority-and-constitution console (v9.266).
+ * athena-console.js: the Athena authority-and-constitution console (v9.266).
  *
  * Read-only operator surface for polaris_sql/16_athena.sql. The Constitution
  * and Trust tabs are server-rendered; this script owns tab switching and the
@@ -10,8 +10,8 @@
  *   - Deprecation blast     GET /api/athena/affected-by-algorithm?algorithm
  *   - Proof / disclosure    GET /api/athena/explain-proof?context
  *
- * Every result is built programmatically (createElement / textContent) — never
- * innerHTML with markup — so `script-src 'self'` (C5) stays strict. No person
+ * Every result is built programmatically (createElement / textContent), never
+ * innerHTML with markup, so `script-src 'self'` (C5) stays strict. No person
  * data is ever fetched or shown: the endpoints read only the person-free Athena
  * layer.
  * ==================================================================== */
@@ -51,7 +51,7 @@
   }
   function setError(mount, err) {
     mount.textContent = '';
-    mount.appendChild(el('p', { class: 'athena-error', text: 'Could not resolve: ' + err.message }));
+    mount.appendChild(el('p', { class: 'athena-error', text: 'Could not read it: ' + err.message }));
   }
 
   // ---- tab switching -------------------------------------------------------
@@ -69,25 +69,43 @@
     t.addEventListener('click', function () { showTab(t.getAttribute('data-athena-tab')); });
   });
 
+  // A stored code in words, with the code itself as the title.
+  function plain(code) {
+    var words = String(code).replace('ZERO_', 'ZERO-').replace(/_/g, ' ').toLowerCase();
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  }
+  function label(text) { return /^[A-Z][A-Z_]{2,}$/.test(String(text)) ? plain(text) : text; }
+  var GRANTS = { BOTH: 'may issue and verify', ISSUE: 'may issue', VERIFY: 'may verify' };
+  // The database answers "authorization_type=BOTH"; anything it does not know it shows as it came.
+  function detail(text) {
+    var m = /^authorization_type=(\w+)(, granted .+)?$/.exec(text);
+    if (m && GRANTS[m[1]]) return GRANTS[m[1]] + (m[2] || '');
+    m = /^min_security_level=(\d+)$/.exec(text);
+    if (m) return 'asks for security level ' + m[1] + ' or more';
+    m = /^family=(.+), L(\d+)$/.exec(text);
+    if (m) return m[1] + ' family, security level ' + m[2];
+    return text;
+  }
+
   // ---- authority chain -----------------------------------------------------
   function renderChain(mount, data) {
     mount.textContent = '';
     var authed = !!data.authorized;
     mount.appendChild(el('div', { class: 'athena-verdict ' + (authed ? 'athena-verdict-yes' : 'athena-verdict-no') }, [
-      el('span', { class: 'athena-verdict-dot' }),
-      el('span', { text: authed ? 'Authorized to issue' : 'Not authorized to issue' })
+      el('span', { class: 'pill ' + (authed ? 'pill-ACTIVE' : 'pill-danger'),
+                   text: authed ? 'Authorized to issue' : 'Not authorized to issue' })
     ]));
     var ol = el('ol', { class: 'athena-chain' });
     (data.steps || []).forEach(function (s) {
       ol.appendChild(el('li', { class: 'athena-chain-step' }, [
-        el('span', { class: 'athena-chain-rel', text: s.relation }),
-        el('span', { class: 'athena-chain-detail', text: s.detail }),
-        el('span', { class: 'athena-chain-src', text: s.source })
+        el('span', { class: 'athena-chain-rel', text: s.relation === 'agency' ? 'Authority' : plain(s.relation) }),
+        el('span', { class: 'athena-chain-detail', title: s.detail, text: detail(s.detail) }),
+        el('span', { class: 'athena-chain-src', text: 'read from ' + s.source })
       ]));
     });
     mount.appendChild(ol);
     if (!(data.steps || []).length) {
-      mount.appendChild(el('p', { class: 'athena-empty', text: 'No chain resolved (unknown agency or algorithm).' }));
+      mount.appendChild(el('p', { class: 'athena-empty', text: 'No chain: the authority or the algorithm is not known.' }));
     }
   }
 
@@ -104,9 +122,9 @@
 
   // ---- deprecation blast radius -------------------------------------------
   var BLAST_GROUPS = [
-    { key: 'authorized_agency', label: 'Agencies authorized on it' },
-    { key: 'served_context', label: 'Contexts it currently serves' },
-    { key: 'successor_algorithm', label: 'Post-quantum successors' }
+    { key: 'authorized_agency', label: 'Authorities authorized on it' },
+    { key: 'served_context', label: 'Contexts it serves now' },
+    { key: 'successor_algorithm', label: 'Algorithms that can take its place' }
   ];
 
   function renderBlast(mount, data) {
@@ -118,7 +136,7 @@
       if (!rows.length) return;
       any = true;
       var group = el('div', { class: 'athena-blast-group' }, [
-        el('h4', { class: 'athena-blast-title' }, [
+        el('h3', { class: 'athena-blast-title' }, [
           el('span', { text: g.label }),
           el('span', { class: 'athena-count', text: String(rows.length) })
         ])
@@ -126,8 +144,8 @@
       var ul = el('ul', { class: 'athena-blast-list' });
       rows.forEach(function (r) {
         ul.appendChild(el('li', {}, [
-          el('span', { class: 'athena-blast-ref', text: r.ref_label }),
-          el('span', { class: 'athena-blast-detail', text: r.detail })
+          el('span', { class: 'athena-blast-ref', title: r.ref_label, text: label(r.ref_label) }),
+          el('span', { class: 'athena-blast-detail', title: r.detail, text: detail(r.detail) })
         ]));
       });
       group.appendChild(ul);
@@ -152,15 +170,15 @@
       mount.appendChild(el('p', { class: 'athena-empty', text: 'No such context.' }));
       return;
     }
-    mount.appendChild(el('div', { class: 'athena-proof-req' }, [
-      el('span', { class: 'athena-chip', text: data.context_type }),
-      el('span', { class: 'athena-chip', text: 'min security level ' + data.min_security_level }),
-      el('span', { class: 'athena-chip', text: data.requires_biometric ? 'biometric required' : 'no biometric' })
+    mount.appendChild(el('dl', { class: 'facts' }, [
+      el('dt', { text: 'Context' }), el('dd', { text: plain(data.context_type), title: data.context_type }),
+      el('dt', { text: 'Security level' }), el('dd', { text: 'at least ' + data.min_security_level }),
+      el('dt', { text: 'Biometric' }), el('dd', { text: data.requires_biometric ? 'required' : 'not required' })
     ]));
     var list = el('div', { class: 'athena-disclosures' });
     (data.disclosures || []).forEach(function (d) {
       list.appendChild(el('div', { class: 'athena-disclosure athena-disclosure-' + d.level.toLowerCase() }, [
-        el('span', { class: 'athena-disclosure-level', text: d.level.replace(/_/g, ' ') }),
+        el('span', { class: 'athena-disclosure-level', text: plain(d.level), title: d.level }),
         el('span', { class: 'athena-disclosure-note', text: d.note })
       ]));
     });

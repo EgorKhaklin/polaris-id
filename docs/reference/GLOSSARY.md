@@ -40,9 +40,9 @@ issue, deactivate, or verify tokens. See `Agency` table.
 algorithm choice is never hardcoded in app code (constraint C7).
 
 **Context**: see `VerificationContext`. The purpose for which a
-verification is performed (HEALTHCARE, BANKING, TRAVEL, etc.). A
-verification recorded for one context cannot be replayed against
-another. C9.
+verification is performed (HEALTHCARE, BANKING, TRAVEL, etc.). When
+a check that names the ID is for a purpose the ID is not permitted
+for, the database refuses to record a success.
 
 **Device binding**: the process of linking a physical hardware
 token to a Polaris token. UC-3.

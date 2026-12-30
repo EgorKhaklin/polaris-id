@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Egor Khaklin and the Polaris contributors
-"""`python3 -m polaris_sim` - build a synthetic nation and (later ships) run its
-life through the real Polaris system.
+"""`python3 -m polaris_sim` - build a synthetic nation, run its life through the
+real Polaris system, and measure it.
 
     python3 -m polaris_sim build --scale 100000 --seed 42
+    python3 -m polaris_sim run --events 100000 --window 24
+    python3 -m polaris_sim benchmark --scale 1000 --events 500000
 
 Reads the standard POLARIS_DB_* environment (host / name / user / password),
 exactly like the operator CLI, so it points at whatever database is configured.
