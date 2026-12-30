@@ -152,8 +152,8 @@ the evidence about an owner's act is what is held outside the database:
 the backups, and the signed revocation feeds others have already
 fetched. The feed is built from `RevocationList`, so an ID put back to
 ACTIVE stays in it; if its row is taken out too,
-`check_revocation_progression` in `polaris-verify`, given an older and a
-newer feed, reports the missing revocation as a rollback.
+`check_revocation_progression` in `polaris-verify`, given the older and the
+newer feed, does not accept the newer one as the continuation of the older.
 
 ### T-T2: replay of a captured verification request
 

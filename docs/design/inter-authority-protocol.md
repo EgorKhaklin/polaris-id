@@ -141,9 +141,10 @@ the authority issued that are now revoked, plus a commitment over them.
   a listed (revoked) credential all reject. Revocation crosses the authority boundary
   through published, signed data, not a callback the issuer could log.
 - **Monotonicity and rollback detection.** Because `RevocationList` is append-only a
-  genuine feed only grows and its `as_of` only advances. `check_revocation_progression`
-  compares two feeds from one issuer and flags a **rollback**: a newer feed that drops a
-  previously-published revocation, or moves `as_of` backward, is equivocation.
+  genuine feed only grows and its `as_of` only advances. A newer feed that drops a
+  previously-published revocation, or moves `as_of` backward, is a **rollback**: equivocation.
+  `check_revocation_progression` accepts a newer feed as the continuation of an older one only
+  if it does neither.
 - **Privacy.** The feed is a CRL of revoked leaves, not the active population: a leaf,
   `SHA3-256(token_value)`, is computed from the credential's `token_value`, which the feed
   does not carry. The feed carries no personal data.

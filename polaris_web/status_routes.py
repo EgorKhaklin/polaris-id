@@ -500,10 +500,9 @@ def security_txt():
         f"Expires: {expires}",
         f"Preferred-Languages: {preferred_lang}",
         "Canonical: /security.txt",
-        # Polaris-specific addenda
-        "Policy: Polaris is pre-pilot software. Vulnerabilities should",
-        "Policy: be reported privately to the contact above. The maintainers",
-        "Policy: aim to acknowledge within 72 hours.",
+        # Comments, because RFC 9116 keeps the Policy field for the address of a policy page.
+        "# Report a fault privately to the contact above.",
+        "# It belongs to the authority that runs this installation, not to the Polaris project.",
     ]
     response = make_response("\n".join(body_lines) + "\n")
     response.headers['Content-Type'] = 'text/plain; charset=utf-8'

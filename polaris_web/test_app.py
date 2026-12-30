@@ -14879,6 +14879,19 @@ class HealthEndpointTests(PolarisTestCase):
             self.assertEqual(samples(c), before + 1,
                              'the /api/health database probe must record its round trip')
 
+    def test_the_security_contact_speaks_for_the_authority(self):
+        """security.txt promises nothing in the project's name and says whose contact it gives. A line that is
+        no address does not stand in the Policy field (RFC 9116 section 2.5.7)."""
+        from app import app as polaris_app
+        with polaris_app.test_client() as c:
+            for path in ('/.well-known/security.txt', '/security.txt'):
+                r = c.get(path)
+                self.assertEqual(r.status_code, 200)
+                lines = r.get_data(as_text=True).splitlines()
+                self.assertTrue(any(x.startswith('Contact: ') for x in lines), lines)
+                self.assertIn('# It belongs to the authority that runs this installation, not to the Polaris project.', lines)
+                self.assertEqual([x for x in lines if x.startswith('Policy:') and '://' not in x], [])
+
     def test_liveness_probe_is_cheap_and_alive(self):
         """v9.108: /api/health/live is the liveness probe — it must answer 200
         with status 'alive' and must NOT run the dependency roll-up (no 'checks'

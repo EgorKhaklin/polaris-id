@@ -82,8 +82,9 @@ property a CDN needs to be *safe* in front of this origin, which is that no corr
 serve a status past the window its issuer signed. Placement is the operator's.
 
 The monotonicity that makes a cached feed safe to compare against a newer one is a property
-of the underlying table rather than of the cache: `RevocationList` is append-only, so a feed
-that drops a published revocation is a caught rollback. See
+of the underlying table rather than of the cache: `RevocationList` is append-only, a newer
+feed that drops a published revocation is a rollback, and `check_revocation_progression` does not
+accept it as the continuation of the older one. See
 [epoch-cadence.md](epoch-cadence.md) for how often the artifacts change, and
 [../reference/WIRE-SPEC.md](../reference/WIRE-SPEC.md) for what each one carries.
 

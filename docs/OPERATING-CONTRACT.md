@@ -2,7 +2,8 @@
 
 **Reader:** anyone who wants to change Polaris, or to know why a change was made. **Job:** the rule
 that decides which work is done. It stands under [the constitution](../MISSION.md) and changes only
-by a recorded decision of the maintainer, logged in the [CHANGELOG](../CHANGELOG.md).
+by a recorded decision of the maintainer, logged in the [CHANGELOG](../CHANGELOG.md). An authority that
+changes its own copy decides there how work is chosen, within the constitution.
 
 **A thing is finished when it works, a test shows it, and a person can see and run it.**
 
