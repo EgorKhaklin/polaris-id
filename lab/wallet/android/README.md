@@ -88,7 +88,7 @@ presses the buttons, types the PIN into the system's prompt, and opens what left
 entry, and at whose word on a page's origin counts: the browser's alone, by its name and its certificate.
 [RegistryTest](src/androidTest/kotlin/RegistryTest.kt) stands in for the phone's service and looks at what it is told, and when:
 nothing before the person allows it, every change from then on, and nothing is left with it once they take that back, even if
-the app's screen is gone by then.
+the app's screen is gone by then. A link that is refused before the service answered stays on the screen too.
 The route as a whole needs a browser: [with Chrome](#with-chrome-on-a-phone-in-your-hand) walks it on a phone.
 
 [KeyTest](src/androidTest/kotlin/KeyTest.kt) asks the phone's key store: a holder key signs nothing without an unlock, an
@@ -99,7 +99,8 @@ sensor when a test asks for it:
 
 - a new wallet: the prompt asks for the PIN, and the finger changes nothing
 - the switch: a finger does not turn it on, the PIN does
-- a verifier's link that comes while the phone asks for that PIN is not lost
+- a verifier's link that comes while the phone asks for that PIN is not lost, and if it is refused, the refusal stays on the
+  screen
 - turned on, then off again: an ID added in between opens to the PIN alone, also once it is turned on again
 - a screen that Android brings back after it ended the app: the switch is off, and no prompt comes up by itself
 - turned on: the PIN opens an ID on a phone without a finger, and after five fingers that the phone refused

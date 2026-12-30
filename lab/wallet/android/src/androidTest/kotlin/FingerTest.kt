@@ -66,6 +66,21 @@ class FingerTest : Walk() {
         turn(true)
     }
 
+    /** A link is refused while the phone asks for the PIN. The list, which now says yes, comes once the person closed that. */
+    @Test
+    fun aRefusalThatComesMeanwhileStays() {
+        app.wallet = PhoneWallet(app.registry)
+        home()
+        press("finger")
+        assertNotNull(prompt(), "the phone asks for its PIN")
+        refusedMeanwhile()
+        type()
+        until("the PIN counts") { app.wallet.finger }
+        assertEquals(app.getString(R.string.refused_title), title(), "the refusal is still there")
+        press("close")
+        switched(true)
+    }
+
     /** A verifier's link comes while the phone asks for the PIN. The person finds the request, and the switch is turned. */
     @Test
     fun aLinkThatComesMeanwhileIsNotLost() {
