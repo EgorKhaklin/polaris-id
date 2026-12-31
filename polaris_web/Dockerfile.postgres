@@ -31,7 +31,7 @@
 # its go.sum. gosu's release tags are not semver, so a local v<tag>.0 tag stamps the version into
 # the binary the way gosu's own build does. The pin moves by hand to each 1.x release gosu
 # publishes; the weekly image scan fails on a fixable critical CVE in the pinned release.
-FROM golang:1.27.5-alpine3.24@sha256:b06f2e2c1335c73a9a528db388690cf5190e2d93d1352bfe962ddd2cfc21b968 AS compile
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS compile
 ARG GOSU_VERSION=1.20
 ARG GOSU_COMMIT=29b939aa5bd4dc588af765b8248f6e39150d2565
 RUN apk add --no-cache git
@@ -50,7 +50,7 @@ RUN v=$(go version /src/gosu | sed 's/^.*: go//'); \
         *) echo "gosu reports go$v, older than go1.27.5" >&2; exit 1 ;; \
     esac
 
-FROM postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+FROM postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
 
 # Every Polaris image carries the same provenance labels; the version is
 # passed in by scripts/polaris-image-build.sh from polaris_web/__version__.py.
