@@ -113,7 +113,7 @@ To check the preview catalog and page aliases, run
 - `sparks` at the head of `site/dust.js` is the one switch for the gold flecks
   on the name.
 - After a change to a photograph in `cathedral/`, `prints.sh` makes its AVIF
-  copy, the small print for a quick first exposure and the maps the scenes use.
+  copy.
 - `stills.cjs` prints the first pose of the reader, the age dial, the sphere
   and the card from the live scenes, with real transparency. Run it with a
   preview open whenever one of them changes, and copy the card's geometry that

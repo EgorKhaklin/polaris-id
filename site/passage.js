@@ -2342,7 +2342,8 @@ async function beam(canvas) {
     const chapel = q => smooth(aloft ? 2.3 : 2.4,aloft ? 2.8 : 2.74,q)*(1-below(q));
     function steer(q, before, step) {
         const from = berth.t;
-        if (dimmed('reader')) berth.own = 0;
+        // A light already on its way goes on and waits in the dark where the card will be. It never goes back to the candle for it.
+        if (dimmed('reader') && from < .02) berth.own = 0;
         else berth.own = !step || Math.abs(q-before) > .9 ? 1 : Math.min(1,berth.own+step/.7);
         berth.t = q < 1 ? 0 : smooth(3.46,3.96,q)*smooth(0,1,berth.own);
         // The candle catches as the light comes down on the wick, or as soon as the candle can be seen.

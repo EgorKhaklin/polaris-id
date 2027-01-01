@@ -591,6 +591,8 @@
         if(window.polarisPassage?.busy?.()) return false;
         for(const one of stages) {
             const work=making.get(one.gl);
+            // The cards and the dust on the name hold next to nothing while they rest. To make them anew would cost more than it saves.
+            if(/specimen|laminate|foot-dust/.test(one.canvas.id+one.canvas.className)) continue;
             if(one.lent||!one.lever||one.gl.isContextLost()||now-one.made<2500||!work||work.n||now-work.at<1500||!(far_(one)>gone()+more)) continue;
             one.lent=true;
             one.lever.loseContext();
