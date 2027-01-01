@@ -227,7 +227,7 @@ class WalkTest : Walk() {
     @Test
     fun aLinkIsRefusedWithoutAnAnchor() {
         app.wallet = PhoneWallet(app.registry)
-        run.targetContext.startActivity(link("haip-vp://authorize?client_id=a&request_uri=https%3A%2F%2Fa.example"))
+        run.targetContext.startActivity(link(NOBODYS))
         shows("title", R.string.refused_title)
         assertNotNull(device.findObject(By.textContains("no_anchor")))
     }

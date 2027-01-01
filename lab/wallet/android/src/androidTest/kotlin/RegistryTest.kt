@@ -121,13 +121,7 @@ class RegistryTest : Walk() {
     @Test
     fun turnedOffItEndsEvenIfTheScreenIsGone() {
         val gate = CompletableDeferred<Unit>()
-        val slow = object : Service by service {
-            override suspend fun clear(): Boolean {
-                gate.await()
-                return service.clear()
-            }
-        }
-        app.wallet = PhoneWallet(Registry(app, slow))
+        app.wallet = PhoneWallet(Registry(app, slow(gate)))
         fill(app.wallet)
         home()
         press("pages")
@@ -145,6 +139,33 @@ class RegistryTest : Walk() {
         while (service.holds.isNotEmpty()) {
             assertTrue(SystemClock.uptimeMillis() < end, "the service holds nothing")
             Thread.sleep(100)
+        }
+    }
+
+    /** A link is refused while the service has not answered yet. The list, which now says no, comes once the person closed that. */
+    @Test
+    fun aRefusalThatComesMeanwhileStays() {
+        val gate = CompletableDeferred<Unit>()
+        app.wallet = PhoneWallet(Registry(app, slow(gate)))
+        fill(app.wallet)
+        home()
+        press("pages")
+        switched("pages", true)
+        press("pages")
+        device.waitForIdle()
+        refusedMeanwhile()
+        gate.complete(Unit)
+        until("the service holds nothing") { service.holds.isEmpty() && !app.wallet.pages }
+        assertEquals(app.getString(R.string.refused_title), title(), "the refusal is still there")
+        press("close")
+        switched("pages", false)
+    }
+
+    /** The service, which forgets only once the [gate] is open. */
+    private fun slow(gate: CompletableDeferred<Unit>) = object : Service by service {
+        override suspend fun clear(): Boolean {
+            gate.await()
+            return service.clear()
         }
     }
 

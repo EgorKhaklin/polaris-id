@@ -11,8 +11,11 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import android.widget.TextView
 import androidx.credentials.registry.provider.digitalcredentials.DigitalCredentialEntry
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
@@ -176,6 +179,34 @@ abstract class Walk {
         assertNotNull(device.wait(Until.findObject(own(id).text(text)), WAIT), "the screen says: $text")
     }
 
+    /**
+     * A link comes while the app waits for something else, and is refused at once, because the wallet trusts no verifier. The
+     * phone's own question may lie over the app, so the screen is read inside the app.
+     */
+    protected fun refusedMeanwhile() {
+        run.targetContext.startActivity(link(NOBODYS, anew = false))
+        until("the refusal is drawn") { title() == app.getString(R.string.refused_title) }
+    }
+
+    /** What the app's own screen has as its title now. */
+    protected fun title(): String? {
+        var title: String? = null
+        run.runOnMainSync {
+            val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+            title = listOf(Stage.RESUMED, Stage.PAUSED).flatMap(monitor::getActivitiesInStage)
+                .firstNotNullOfOrNull { it.findViewById<TextView>(R.id.title) }?.text?.toString()
+        }
+        return title
+    }
+
+    protected fun until(what: String, done: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + WAIT
+        while (!done()) {
+            assertTrue(SystemClock.uptimeMillis() < end, what)
+            Thread.sleep(100)
+        }
+    }
+
     /** The app was just started, and its list of IDs comes. How long that takes is the emulator's time, not the wallet's: walk.sh prints it. */
     protected fun started() {
         val began = SystemClock.uptimeMillis()
@@ -196,6 +227,9 @@ abstract class Walk {
 
     protected companion object {
         const val SYSTEM = "com.android.systemui"
+
+        /** A link that a wallet without an anchor refuses before it fetches anything. */
+        const val NOBODYS = "haip-vp://authorize?client_id=a&request_uri=https%3A%2F%2Fa.example"
         const val WAIT = 20_000L
         const val START = 60_000L
     }
