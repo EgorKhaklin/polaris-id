@@ -8,6 +8,11 @@
     const home = !document.currentScript.hasAttribute('data-contact');
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     window.polarisFirst = true;
+    // Where the page is and how large the window, as the browser last told. To ask it in the middle of a picture, after something was moved,
+    // would have the whole page laid out again for the answer. These listeners are the first of all, so the answer costs nothing.
+    const told = window.polarisView = {y:window.scrollY || 0,w:window.innerWidth,h:window.innerHeight};
+    window.addEventListener('scroll',() => { told.y = window.scrollY || 0; },{passive:true,capture:true});
+    window.addEventListener('resize',() => { told.w = window.innerWidth; told.h = window.innerHeight; told.y = window.scrollY || 0; },{capture:true});
     // While the page is being left, what is dropped is not lost.
     let left = false;
     const leave = () => { left = true; };

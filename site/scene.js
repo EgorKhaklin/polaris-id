@@ -326,16 +326,44 @@
             time=count=slow=late=steps.length=0;
             ticking=requestAnimationFrame(tick);
         }
-        const least=Math.max(1,Math.min(1.4,.7*devicePixelRatio));
-        return worth?Math.max(grades[grade],Math.min(1,least/worth)):grades[grade];
+        // On a phone a canvas of another size is paid for with as much memory again. There it only ever becomes smaller, and the speed of the hand does the rest (crisp).
+        if(phone) low=Math.max(low,grade);
+        const least=Math.max(1,Math.min(1.4,.7*devicePixelRatio)),grade_=phone?low:grade;
+        return worth?Math.max(grades[grade_],Math.min(1,least/worth)):grades[grade_];
     }
     // A scene that fills the window may be drawn a little softer while the page moves, just as much as this chip needs to keep the
     // beat, and is sharp again as soon as the page rests. What the cathedral has learned about the chip is where it begins.
     // A browser that holds the page at thirty pictures a second is found out: softer pictures come no faster, so they stay sharp.
     let ease=0,seenAt=0,easedAt=0,plainly=0,tied=0;
     const gaps=[];
+    let softly=1,low=0;
     function strain() {
         const now=performance.now(),gap=now-seenAt;
+        // Several scenes ask in the same picture: they all get the one answer.
+        if(gap<5&&gap>=0) return softly;
+        return softly=strained(now,gap);
+    }
+    // How many points a large scene is drawn with on a phone, as a share of its width: fewer the faster the page goes by, all of them as soon as it slows down.
+    // The canvas keeps its size. Only a part of it is drawn and laid over the whole, so nothing is made anew for it (`soften`).
+    let fine=1,fineAt=0,askedAt=0;
+    function crisp() {
+        if(!phone) return 1;
+        const now=performance.now();
+        if(now-askedAt<5) return fine;
+        askedAt=now;
+        const pace=now-rushed<130?rush:0,want=Math.min(strain(),pace>1.3?.56:pace>.4?.74:1);
+        if(want<fine||now-fineAt>180) { if(want!==fine) fineAt=now; fine=want; }
+        else if(want===fine) fineAt=now;
+        return fine;
+    }
+    // Draws into the lower left part of the canvas and shows that part over all of it. Says how many points there are.
+    function soften(gl,part) {
+        const canvas=gl.canvas,w=Math.round(canvas.width*part),h=Math.round(canvas.height*part),over=part<1?canvas.width/w+' '+canvas.height/h:'';
+        if(canvas.style.scale!==over) { canvas.style.transformOrigin='0 100%'; canvas.style.scale=over; }
+        gl.viewport(0,0,w,h);
+        return [w,h];
+    }
+    function strained(now,gap) {
         seenAt=now;
         if(!ease) {ease=Math.max(.6,window.polarisTake?.held?.()??1);easedAt=now;}
         if(now-stirred>200) {gaps.length=0;return 1;}
@@ -514,7 +542,8 @@
                 else close.delete(target);
             }
             clearTimeout(wait);
-            if(!close.size) wait=setTimeout(rest,roomy.matches?45000:1300);
+            const go=()=>{ if(settled()) rest(); else wait=setTimeout(go,1500); };
+            if(!close.size) wait=setTimeout(go,roomy.matches?45000:1300);
         },{rootMargin:'70% 0px'});
         for(const place of places) watch.observe(place);
         return ()=>{ clearTimeout(wait);watch.disconnect(); };
@@ -528,18 +557,23 @@
     let strolling=0,strolled=0;
     // there: whether it lies in the memory now, undefined while that is not for us to say. A phone has less room: there both lines are
     // closer, and `leave` above still lets go of a scene a moment after it was passed. ahead: how many seconds before the visitor it has to be back.
-    const slim=()=>!roomy.matches;
+    // A phone is known by its screen. Somebody may have joined a mouse to it, and then it still has a phone's memory.
+    const glass=window.screen,phone=!!glass&&Math.min(glass.width,glass.height)<700,slim=()=>phone||!roomy.matches;
+    // A phone's pictures are small enough to lie in its memory all at once. So nothing is taken away there while the visitor moves, and hardly anything after:
+    // what is thrown away at every turn is made again at the next one, and a phone frees memory later than a page asks for it.
+    const STILL=5000,settled=()=>!phone||performance.now()-stirred>STILL&&!touching,resting=()=>performance.now()-stirred>420&&!touching;
     // How fast the visitor goes, in windows a second. Whoever swipes through several rooms at once sees none of them: nothing
     // is built then, and what lies behind is put away on the way and not only when the page rests.
     let rush=0,rushed=0,was=0;
     addEventListener('scroll',()=>{
         const now=performance.now(),past=now-rushed;
         if(past<12) return;
-        const y=window.scrollY||0,speed=past<200?Math.abs(y-was)/(window.innerHeight||1)/past*1000:0;
+        const at=window.polarisView,y=at?at.y:window.scrollY||0,speed=past<200?Math.abs(y-was)/((at?at.h:window.innerHeight)||1)/past*1000:0;
         rush=past<200?rush+(speed-rush)*.4:speed;
         was=y;
         rushed=now;
     },{passive:true});
+    const pace=()=>performance.now()-rushed<130?rush:0;
     const hasty=()=>performance.now()-rushed<130&&rush>(slim()?2.6:5);
     function reside(canvas,{distance,give,take,near,far,there,ahead=AHEAD}) {
         kept.push({canvas,distance:distance||(()=>away({canvas})),give,take,ahead,there:there||(()=>canvas.width>1),
@@ -560,11 +594,11 @@
             if(done) { more=true; continue; }
             if(!there&&(d<one.near||coming>.25&&d/coming<one.ahead)) {if(wild) {more=true;continue;} one.since=now;one.take();done=true;}
             else if(there&&d>one.far) {
-                if(calm&&now-one.since>(thin?500:1200)||d>one.far+(thin?.6:2.6)&&now-one.since>300) {one.since=now;one.give();done=true;}
+                if(phone?settled()||d>one.far+4&&now-one.since>2500:calm&&now-one.since>(thin?500:1200)||d>one.far+(thin?.6:2.6)&&now-one.since>300) {one.since=now;one.give();done=true;}
                 else more=true;
             }
         }
-        if(!done&&lend(now,thin||calm?0:2.5)) done=true;
+        if(!done&&!phone&&lend(now,thin||calm?0:2.5)) done=true;
         if(more||done) strolling=setTimeout(stroll,done?70:calm?400:110);
     }
     addEventListener('scroll',()=>{if(kept.length&&!strolling) strolling=setTimeout(stroll,60);},{passive:true});
@@ -586,6 +620,8 @@
     // only while the page rests. Everything else gives up all it has on the chip,
     // pictures, shapes and programs, the way the browser would take it, and is made anew two windows before it is seen again (four on a computer).
     const gone=()=>slim()?3:6.2,back=()=>slim()?2.1:4.4,far_=one=>{const own=kept.filter(k=>k.canvas===one.canvas).map(k=>k.distance()).filter(d=>d>=0);return own.length?Math.min(...own):away(one);};
+    // The same for a scene that only says where its surface belongs. 0: nobody knows, or it is here.
+    const distant=canvas=>{const own=kept.filter(k=>k.canvas===canvas).map(k=>k.distance()).filter(d=>d>=0);return own.length?Math.min(...own):0;};
     // more: how much farther a scene has to be while a computer's page is moving.
     function lend(now,more=0) {
         if(window.polarisPassage?.busy?.()) return false;
@@ -708,5 +744,5 @@
         return canvas;
     }
     if(FILM.color) document.documentElement.classList.add('film');
-    window.PolarisGL = { film, reel, tint, lightResponse, context, program, prepare, mesh, texture, strips, strain, quad, photograph, arrive, pixels, vault, observe, leave, reside, slim, hasty, quietly, share, pause, beat, lull, spent, rows, hurry };
+    window.PolarisGL = { film, reel, tint, lightResponse, context, program, prepare, mesh, texture, strips, strain, crisp, soften, quad, photograph, arrive, pixels, vault, observe, leave, reside, slim, phone, settled, resting, distant, pace, hasty, quietly, share, pause, beat, lull, spent, rows, hurry };
 })();

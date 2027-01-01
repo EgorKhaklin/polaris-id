@@ -4,6 +4,8 @@
 // regardless of aspect ratio or the size of the current chapter.
 (() => {
     'use strict';
+    // Where the page is, without having it laid out for the answer (pre.js).
+    const pageTop=()=>window.polarisView?window.polarisView.y:scrollY;
     // The openings of the cloister, traced on its photograph from row 731 on. The
     // walk out of the doors in passage.js looks through the same ones.
     const arcade='M957 794L903 794L770 794L711 793L717 785L716 767L705 750L707 733L703 728L703 427L706 415L709 397L714 382L716 372L712 365L719 357L719 350L711 338L713 323L718 290L731 258L744 233L757 213L770 193L790 173L805 160L820 153L830 156L844 162L848 155L845 145L850 133L863 122L880 114L897 110L913 113L922 122L925 132L924 137L933 138L943 143L952 156L957 158L962 156L971 143L981 138L990 137L989 132L992 122L1001 113L1017 110L1034 114L1051 122L1064 133L1069 145L1066 155L1070 162L1084 156L1094 153L1109 160L1124 173L1144 193L1157 213L1170 233L1183 258L1196 290L1201 323L1203 338L1195 350L1195 357L1202 365L1198 372L1200 382L1205 397L1208 415L1211 427L1211 728L1207 733L1209 750L1198 767L1197 785L1203 793L1144 794L1011 794Z '+
@@ -446,7 +448,7 @@
         }
         function kindle(t,pulse) {
             // Where the star on its brow is, in windows from the top.
-            const stands=(place-scrollY+offsetY+453*scale)/view;
+            const stands=(place-pageTop()+offsetY+453*scale)/view;
             const film=window.polarisStage;
             if(film) {
                 // The light in passage.js lights this candle, and takes the flame along.
@@ -456,7 +458,7 @@
                 if(Math.abs(due-lit)<.004)lit=due;
                 caught=lit>0;
             } else if(upright.matches||handheld.matches) {
-                const top=place-scrollY;
+                const top=place-pageTop();
                 const entry=Math.min(view-top,top+roomHeight)/view;
                 lit=wick(lit,entry,t-last);
                 caught=lit>0;
@@ -1101,7 +1103,7 @@
             // The translated mask can intersect the viewport through the
             // entire neighboring scene. Only the crossfade needs light.
             if(unlit&&!dirty&&!lit&&upright.matches&&
-                (place-scrollY>=view*.71||place+roomHeight-scrollY<=view*.29)){
+                (place-pageTop()>=view*.71||place+roomHeight-pageTop()<=view*.29)){
                 last=elapsed;
                 frame=requestAnimationFrame(tick);
                 return;

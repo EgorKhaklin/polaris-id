@@ -342,7 +342,7 @@
     keysheet.width=keysheet.height=1;
     window.PolarisGL.texture(gl,keysheet,3);
     (document.fonts?.load('600 80px Cinzel','0123456789')||Promise.resolve()).catch(()=>{}).then(()=>{
-        const n=keysheet.width=keysheet.height=1024,ink=keysheet.getContext('2d');
+        const n=keysheet.width=keysheet.height=window.PolarisGL.phone?512:1024,ink=keysheet.getContext('2d');
         ink.fillStyle='#000';
         ink.fillRect(0,0,n,n);
         ink.setTransform(n/444,0,0,n/526,0,0);
@@ -372,9 +372,10 @@
         blank.width=blank.height=1;
         window.PolarisGL.texture(gl,blank,2);
         window.PolarisGL.photograph('cathedral/studies.webp').then(image=>{
-            blank.width=2048;
-            blank.height=512;
-            blank.getContext('2d').drawImage(image,0,0,2048,512);
+            const high=window.PolarisGL.phone?256:512;
+            blank.width=4*high;
+            blank.height=high;
+            blank.getContext('2d').drawImage(image,0,0,4*high,high);
             image.close?.();
             window.PolarisGL.texture(gl,blank,2,true,gl.RGB);
             schedule();
@@ -571,6 +572,7 @@
         }
         return data;
     }
+    let roomFor=null;
     function pose(t,progress,refused) {
         if(quiet.matches) { progress=8;t=2; }
         const data=trial(progress-fall,refused);
@@ -598,7 +600,10 @@
         if(waiting) scene.age=0;
         return model?.render(t,(w,h)=>{
             // The canvas reaches from above the instrument to the foot of the window.
-            const wide=home.clientWidth||w/(1+wing),high=home.clientHeight||h/(1+crown),left=wing*wide,top=crown*high;
+            // The browser tells the size of the place when it changes. To ask for it here would have the page laid out in every picture.
+            if(!roomFor) { roomFor=[home.clientWidth,home.clientHeight]; if(window.ResizeObserver) new ResizeObserver(()=>{roomFor=[home.clientWidth,home.clientHeight];}).observe(home); }
+            else if(!window.ResizeObserver) roomFor=[home.clientWidth,home.clientHeight];
+            const wide=roomFor[0]||w/(1+wing),high=roomFor[1]||h/(1+crown),left=wing*wide,top=crown*high;
             const at=seat(wide,high),size=at.size,held0=lift0(tap,at),span=held0.size,x=v=>(left+v)/w,y=v=>(top+v)/h;
             scene.base=[...stand,x(at.x),y(at.y),size];
             scene.phone=[tap.pitch+.5*(1-phone),tap.yaw+.08*pan,tap.roll-.3*(1-phone),x(held0.x),

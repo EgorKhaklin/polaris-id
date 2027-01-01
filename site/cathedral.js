@@ -201,7 +201,7 @@
         // View and projection of a look tilted by q, column by column.
         function place([ex,ey,ez],q,wide,high,near = .16,rim = 110) { const C = cos(q), S = sin(q), k = (rim+near)/(rim-near), b = -2*rim*near/(rim-near), A = [0,S,-C,-ey*S+ez*C], X = [1/wide,0,0,-ex/wide], Y = [0,C,S,-ey*C-ez*S].map(v => v/high), Z = A.map((v,i) => k*v+(i === 3 ? b : 0)); return new Float32Array([0,1,2,3].flatMap(i => [X[i],Y[i],Z[i],A[i]])); }
         const keys = info.keys.map((k,i) => { const [a,b] = k.lon.map(v => v*RAD), l = k.lat*RAD, half = (b-a)/2+.035; return {...k,i,a,b,l,tex:null,M:place([0,...k.eye],(a+b)/2,tan(l+.02)/cos(half),tan(half))}; });
-        const DEEP = lean ? 896 : 1280, pool = new Map(), sheetOfDepth = () => { const t = texture(DEEP,DEEP,gl.DEPTH_COMPONENT16); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL); const f = gl.createFramebuffer(); made.frames.add(f); gl.bindFramebuffer(gl.FRAMEBUFFER,f); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,t,0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); return {t,f}; };
+        const DEEP = lean ? 640 : 1280, pool = new Map(), sheetOfDepth = () => { const t = texture(DEEP,DEEP,gl.DEPTH_COMPONENT16); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL); const f = gl.createFramebuffer(); made.frames.add(f); gl.bindFramebuffer(gl.FRAMEBUFFER,f); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,t,0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); return {t,f}; };
         // The picture of distances for one key is made when it is first needed.
         function deep(key) {
             let p = pool.get(key); if (!p) {
@@ -303,6 +303,8 @@
         function aim(more,now) {
             if (more.moving) { if (!P.from) P.from = now; P.rest = 0; } else { if (!P.rest) P.rest = now; if (now-P.rest > 250) P.from = 0; }
             const share = P.held > .93 ? 1 : P.held > .78 ? .86 : P.held > .62 ? .72 : .58; if (more.moving && now-P.from > (P.full > 20 && share < 1 ? 0 : 450)) W.scale = share; else if (P.rest && now-P.rest > 700) W.scale = 1;
+            // On a phone the speed of the hand says at once what the measured beat would only say half a second later.
+            if (more.swift < W.scale) W.scale = more.swift;
         }
         function draw(t,now,more = {}) {
             if (closed || asleep || gl.isContextLost() || !sheets) return false; const three = around(t); if (!three) return false;
@@ -341,12 +343,13 @@
             const t = texture(w,h,gl.R16UI,{filter:gl.NEAREST}); gl.pixelStorei(gl.UNPACK_ALIGNMENT,2); gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RED_INTEGER,gl.UNSIGNED_SHORT,v); gl.pixelStorei(gl.UNPACK_ALIGNMENT,4); Object.assign(S,{garden:b,her:c,depth:t,court:a});
         }
         const sharp = t => { if (slant) { bind(15,t); gl.texParameterf(gl.TEXTURE_2D,slant.TEXTURE_MAX_ANISOTROPY_EXT,min(lean ? 4 : 8,gl.getParameter(slant.MAX_TEXTURE_MAX_ANISOTROPY_EXT))); } };
-        const skin = (from,deep_) => { const s = sheet(from.w,from.h,{levels:floor(log2(max(from.w,from.h)))+1,small:gl.LINEAR_MIPMAP_LINEAR,wrap:gl.REPEAT}); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(false); bind(0,from); relief.use().i('from',0).f('step_',1/from.w,1/from.h).f('deep_',deep_); full(s); bind(15,s.t); gl.generateMipmap(gl.TEXTURE_2D); sharp(s.t); gl.bindFramebuffer(gl.FRAMEBUFFER,null); made.frames.delete(s.f); gl.deleteFramebuffer(s.f); return s.t; };
-        const stones = async hurry => { [S.course,S.hewn,S.front] = await Promise.all([...['course.webp','hewn.webp'].map(f => picture(f,{levels:true,wrap:gl.REPEAT,hurry})),picture('wall.webp',{hurry})]); alive(); sharp(S.course); sharp(S.hewn); S.skin0 = skin(S.course,1.6); S.skin1 = skin(S.hewn,1.3); };
+        // The relief is the step from one point to the next: in a picture of half the size that step is twice as long.
+        const skin = (from,deep_,wide) => { const s = sheet(from.w,from.h,{levels:floor(log2(max(from.w,from.h)))+1,small:gl.LINEAR_MIPMAP_LINEAR,wrap:gl.REPEAT}); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(false); bind(0,from); relief.use().i('from',0).f('step_',1/from.w,1/from.h).f('deep_',deep_*from.w/wide); full(s); bind(15,s.t); gl.generateMipmap(gl.TEXTURE_2D); sharp(s.t); gl.bindFramebuffer(gl.FRAMEBUFFER,null); made.frames.delete(s.f); gl.deleteFramebuffer(s.f); return s.t; };
+        const stones = async hurry => { [S.course,S.hewn,S.front] = await Promise.all([...['course.webp','hewn.webp'].map(f => picture((lean ? 's/' : '')+f,{levels:true,wrap:gl.REPEAT,hurry})),picture('wall.webp',{hurry})]); alive(); sharp(S.course); sharp(S.hewn); S.skin0 = skin(S.course,1.6,1536); S.skin1 = skin(S.hewn,1.3,1024); };
         await Promise.all([fetchKey(keys[0],true),stones(),moonlight(),yardPictures()]); alive(); leave(GONE); mark('pictures');
         // A phone has less room: while it rests there its stones and the court go, too, and are fetched again before the first picture (the browser still has the files).
         let whole_ = true, fetching = null, naps = 0; const STONES = ['court','garden','her','course','hewn','front','skin0','skin1'];
-        const restock = () => fetching ||= (async () => { const [a,b,c] = await Promise.all([picture('court.webp',{levels:true,hurry:true}),picture('garden.webp',{hurry:true}),picture('athena.webp',{levels:true,hurry:true}),stones(true)]); alive(); Object.assign(S,{court:a,garden:b,her:c}); whole_ = true; })().finally(() => { fetching = null; });
+        const restock = () => fetching ||= (async () => { const [a,b,c] = await Promise.all([picture(lean ? 's/court.webp' : 'court.webp',{levels:true,hurry:true}),picture('garden.webp',{hurry:true}),picture('athena.webp',{levels:true,hurry:true}),stones(true)]); alive(); Object.assign(S,{court:a,garden:b,her:c}); whole_ = true; })().finally(() => { fetching = null; });
         const others = async () => { for (let i = 0; i < keys.length; i += 3) { await Promise.all(keys.slice(i,i+3).map(k => fetchKey(k))); alive(); } };
         // A driver finishes a shader only when it is first used. So every kind of picture is drawn once, tiny and unseen, before anybody scrolls.
         // Nothing of it may be left behind: the page may be drawing its own pictures in between, and those fade in from the last soft one.

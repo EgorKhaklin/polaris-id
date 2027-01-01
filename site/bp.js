@@ -964,7 +964,8 @@
         if (place.timer || !M.secs.length) { return; }
         /* On rotation WebKit can clamp scrollY to the shorter page before
            resize fires. Keep the position measured in the previous view. */
-        if (window.innerWidth !== place.w || window.innerHeight !== place.h) { return; }
+        var told = window.polarisView;
+        if ((told ? told.w : window.innerWidth) !== place.w || (told ? told.h : window.innerHeight) !== place.h) { return; }
         var mid = sy + M.vh * 0.5;
         place.i = -1;
         place.run = (sy - M.still) / (M.sceneH || M.vh);
@@ -1035,7 +1036,8 @@
     window.addEventListener('load', measure);
     if ('ResizeObserver' in window) {
         var layout = new ResizeObserver(measure);
-        $$('main section, .room-view, .foot').forEach(function (section) { layout.observe(section); });
+        /* The reader's own frame is only there while the reader is held: it comes and goes with the scrolling, and says nothing about the layout. */
+        $$('main section, .room-view, .foot').forEach(function (section) { if (!section.matches('#reader > .room-view')) { layout.observe(section); } });
     }
     measure();
     place.w = M.vw;
@@ -1584,7 +1586,7 @@
             C.t0 = now;
             return;
         }
-        var sy = M.sy = window.scrollY || 0;
+        var sy = M.sy = window.polarisView ? window.polarisView.y : window.scrollY || 0;
         notePlace(sy);
         moveRooms(sy);
 
