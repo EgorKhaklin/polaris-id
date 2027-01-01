@@ -31,3 +31,4 @@ the repo size (`pgbackrest info` reports it). It does not touch a live stack.
 | 2026-10-01T11:38Z | v1.0.0-rc.69 | 136db35 | ci-monthly | 36.0 | 7.0 | 8.7 | 2.6 | 57/90 | PASS | markers recovered 57/90 |
 | 2026-11-01T11:51Z | v1.0.0 | 4c078e7 | ci-monthly | 37.4 | 2.9 | 4.6 | 1.5 | 56/90 | PASS | markers recovered 56/90 |
 | 2026-12-01T23:54Z | v1.0.0 | b690d21 | ci-monthly | 37.0 | 3.1 | 4.7 | 2.2 | 56/90 | PASS | markers recovered 56/90 |
+| 2027-01-01T13:41Z | v1.1.1 | 76836aa | ci-monthly | 35.8 | 2.9 | 4.4 | 2.0 | 57/90 | PASS | markers recovered 57/90 |
