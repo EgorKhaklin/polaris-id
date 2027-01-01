@@ -1,9 +1,18 @@
 /* SPDX-License-Identifier: Apache-2.0
    Copyright 2026 Egor Khaklin and the Polaris contributors */
-.lost { --crop-x: 37%; --crop-y: 40%; --title: min(5.83vw,12svh); }
+.lost {
+    --crop-x: .37;
+    --crop-y: .4;
+    --title: min(5.83vw,12svh);
+    /* One point of the painting, which is 1672 by 941 of them and fills the first screen,
+       and where the painting begins. What stands in its sky is placed with these. */
+    --point: max(100vw/1672,100lvh/941);
+    --from-x: calc((100vw - 1672*var(--point))*var(--crop-x));
+    --from-y: calc((100lvh - 941*var(--point))*var(--crop-y));
+}
 /* The night goes up with the first screen, and the credits have plain ground. */
 .lost .setting { height: 100lvh; background: #090d14; }
-.lost .setting img { object-position: var(--crop-x) var(--crop-y); }
+.lost .setting img { object-position: calc(var(--crop-x)*100%) calc(var(--crop-y)*100%); }
 .lost .setting canvas { width: 100%; height: 100%; position: absolute; inset: 0; opacity: 0; }
 .lost .setting canvas.awake { opacity: 1; transition: opacity .7s ease; }
 .lost .setting::before {
@@ -15,8 +24,8 @@
         linear-gradient(#02040686,transparent 19% 48%,#05060860 80%,#05070a91);
     z-index: 1;
 }
+/* The star is placed on the page, not in this block, so neither may hold it. */
 .lost main {
-    position: relative;
     min-height: calc(100svh - var(--bar));
     display: grid;
     grid-template-columns: minmax(0,1fr) minmax(0,1fr);
@@ -24,14 +33,19 @@
     align-items: center;
 }
 /* The title ends on the page's right margin, clear of the beast on the ledge. */
-.lost .way { position: relative; grid-column: 2; justify-self: end; width: min-content; }
+.lost .way { z-index: 1; grid-column: 2; justify-self: end; width: min-content; }
 .lost h1 { font-size: var(--title); white-space: nowrap; }
-/* The star that ends the first page stands over the way home. */
+/* The star that ends the first page stands in the open sky between the moon and the tower.
+   It has its place in the painting, as they do, so that no window puts it on a pinnacle.
+   Its rays, a quarter of its size, stay below the masthead and inside the window. */
 .polestar {
     --size: clamp(190px,15.5vw,400px);
+    --east: 967;
+    --south: 243;
+    --roof: calc(.84*var(--bar));
     position: absolute;
-    left: calc(.39*var(--title) - var(--size)/2);
-    top: calc(-1.7*var(--title) - var(--size)/2);
+    left: calc(min(var(--from-x) + var(--east)*var(--point),100vw - .3*var(--size)) - var(--size)/2);
+    top: calc(max(var(--from-y) + var(--south)*var(--point),var(--roof) + .3*var(--size)) - var(--size)/2);
     width: var(--size);
     height: var(--size);
     pointer-events: none;
@@ -47,21 +61,42 @@
 .lost footer.foot { background: #07080b; }
 /* The great letters stand where the tower goes into the dark. */
 @media(min-width:661px) { .lost footer.foot { padding-top: clamp(28px,3.4vw,70px); } }
-@media(max-aspect-ratio: 3/2) { .lost { --crop-x: 48%; } }
+@media(max-aspect-ratio: 3/2) { .lost { --crop-x: .48; } }
 @media(max-width:760px),(max-aspect-ratio: 1/1) {
-    .lost { --crop-x: 30%; --crop-y: 55%; --title: min(8.97vw,9.2svh); }
+    .lost { --crop-x: .3; --crop-y: .55; --title: min(8.97vw,9.2svh); }
+    .polestar { --east: 820; }
     .lost .setting::before { background: linear-gradient(transparent 88%,#07080b),linear-gradient(#020406a8,transparent 18% 39%,#05070aa1 56%,#040509eb); }
     .lost main { display: flex; align-items: flex-end; padding-bottom: max(9svh,3.5em); }
     .lost .blurb span { display: block; }
     .lost .way { width: 100%; }
     .lost .blurb { max-width: 22em; margin: .65em 0 1.5em; }
 }
-/* On a phone the window ends just before the tower, at every height, with the moon whole. */
-@media(max-width:500px) and (max-aspect-ratio: 2/3) { .lost { --crop-x: calc(100vw - 72.3lvh); } }
+/* On a phone the window ends just before the tower, at every height, with the moon whole.
+   The moon fills that sky, and the star stands below it, over the way home. */
+@media(max-width:500px) and (max-aspect-ratio: 2/3) {
+    .lost .setting img { object-position: calc(100vw - 72.3lvh) 55%; }
+    .lost .way { position: relative; }
+    .polestar { left: calc(.39*var(--title) - var(--size)/2); top: calc(-1.7*var(--title) - var(--size)/2); }
+}
 @media(max-height:500px) and (min-aspect-ratio: 1/1) {
     .lost { --title: 5.65vw; }
+    .polestar { --east: 920; --roof: calc(.56*var(--bar)); }
     .lost .setting::before { background: linear-gradient(transparent 80%,#07080b),linear-gradient(90deg,transparent 31%,#05070ac4 57%,#040509c7); }
     .lost main { display: grid; padding: 1.5em var(--gutter); align-items: center; }
     .lost .way { grid-column: 2; }
     .lost .blurb { margin: .4em 0 1em; }
 }
+/* Here the title begins at half the window, and the star goes in between it and the moon. */
+@media(max-width:760px) and (max-height:500px) and (min-aspect-ratio: 1/1) { .polestar { --east: 735; } }
+
+/* The f leans over the space behind it. */
+h1 { word-spacing: -.06em; }
+
+/* The way home stands on calm stone, not on the lit window. */
+@media(min-width:761px) {
+    .lost .blurb { position: relative; }
+    .lost .blurb::before { content: ""; position: absolute; z-index: -1; inset: -3.4em -3.2em -7.6em; background: radial-gradient(closest-side,#070a11d1 34%,#070a1100); pointer-events: none; }
+}
+
+/* On a phone the star hangs clear of the written O. */
+@media(max-width:500px) and (max-aspect-ratio: 2/3) { .polestar { top: calc(-2.35*var(--title) - var(--size)/2); } }

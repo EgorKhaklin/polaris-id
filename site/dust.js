@@ -8,7 +8,7 @@
     const sparks=true;
     const word=document.getElementById('foot-word');
     const quiet=matchMedia('(prefers-reduced-motion: reduce)');
-    if(!word || !window.PolarisGL || location.protocol==='file:')return;
+    if(!word || !window.PolarisGL)return;
     const {prepare,mesh,quad}=window.PolarisGL;
     const {min,max,exp,sin,cos,hypot,PI}=Math;
     const clamp=x=>min(1,max(0,x));
@@ -18,7 +18,7 @@
     const axes=`
         uniform vec4 pose[7];
         uniform vec2 gate;
-        const vec2 centre=vec2(307.1,50.);
+        const vec2 center=vec2(307.1,50.);
         mat3 tilt(vec4 state) {
             float c=cos(state.y),s=sin(state.y),a=cos(state.z),b=sin(state.z);
             return mat3(c,-s*b,s*a,0.,a,b,-s,-b*c,a*c);
@@ -28,7 +28,7 @@
             return hinge+frame*(p-hinge)+vec3(0.,-.24*state.w,state.w);
         }
         vec4 project(vec3 p) {
-            return vec4((p.xy-centre)*vec2(2.,-2.)/gate,-p.z/51.,1.-p.z/1366.);
+            return vec4((p.xy-center)*vec2(2.,-2.)/gate,-p.z/51.,1.-p.z/1366.);
         }
     `;
     const vs=axes+`
@@ -48,7 +48,8 @@
         }
     `;
     const metal=`
-        precision highp float;
+        precision highp float;float sq(float x){return x*x;}
+        ${window.PolarisGL?.film||'#define filmLight(c) (c)'}
         varying vec3 world,face;
         varying vec2 mark;
         varying float inlay;
@@ -67,7 +68,7 @@
             float mullion=smoothstep(.004,.112,bay);
             float lead=panes*(.45+.55*mullion)*exp(-abs(wall.y+.116)*8.9);
             float high=exp(-abs(wall.y+.69)*3.)*(.38+.62*panes);
-            float row=exp(-abs(wall.y-.227)*16.)*(.46+.54*pow(max(0.,cos(43.*wall.x)),4.));
+            float row=exp(-abs(wall.y-.227)*16.)*(.46+.54*sq(sq(max(0.,cos(43.*wall.x)))));
             float rim=exp(-abs(r.y+.591)*7.11);
             return vec3(.109,.124,.189)*(lead+high*.79)+vec3(.168,.164,.159)*clerestory
                 +vec3(.68,.406,.138)*row*polish+vec3(.33,.24,.12)*rim;
@@ -81,7 +82,7 @@
             // Under the pole star the light comes from where it hangs, and
             // reaches the letters far from it, and their feet, less.
             vec3 sky=normalize(mix(vec3(-.51,-.69,.83),vec3((star.x-mark.x)*.0042,-.86,.6),star.y));
-            float reach=mix(1.,(.68+.34*exp(-pow((mark.x-star.x)/215.,2.)))*(1.-.35*smoothstep(-2.,104.,mark.y)),star.y);
+            float reach=mix(1.,(.68+.34*exp(-sq((mark.x-star.x)/215.)))*(1.-.35*smoothstep(-2.,104.,mark.y)),star.y);
             float upper=mix(1.,1.-smoothstep(44.,72.,mark.y),star.y);
             vec3 fire=normalize(vec3(.67,1.,.14));
             vec2 delta=lamp.xy-world.xy;
@@ -132,31 +133,35 @@
             color+=vec3(.542,.619,.807)*raised*.32;
             float beam=mark.x+.34*mark.y-light.x;
             color+=vec3(1.,.841,.561)*exp(-abs(beam)*.028)*(.267+.092*tooth.r)*reach*upper;
-            float under=star.y*exp(-pow((mark.x-star.x)/150.,2.));
+            float under=star.y*exp(-sq((mark.x-star.x)/150.));
             color+=vec3(1.,.87,.64)*under*(.2*(1.-smoothstep(-6.,58.,mark.y))+.5*max(0.,-N.y));
             float flicker=.54*sin(time*1.97+mark.x*.039)+.42*sin(time*2.96+mark.x*.074);
             color+=vec3(.045,.026,.009)*flicker*(.2+.8*smoothstep(55.,112.,mark.y));
             color=clamp(color,0.,1.6);
             color=mix(color,.815+.185*(1.-exp(-(color-.815)*5.405)),step(.815,color));
-            gl_FragColor=vec4(color,1.);
+            gl_FragColor=vec4(filmLight(color),1.);
         }
     `;
     const penumbra=`
-        precision mediump float;
+precision highp float;float sq(float x){return x*x;}
         uniform sampler2D mask;
         uniform vec2 gate;
         uniform vec4 lamp;
         uniform vec2 star;
-        varying vec2 st;
-        float blur(vec2 at,vec2 d) {
+uniform vec4 robe;
+uniform float cloth;
+varying vec2 st;
+float blur(vec2 at,vec2 d) {
             vec2 e=vec2(-d.y,d.x);
             return .24*texture2D(mask,at).a+.114*(texture2D(mask,at+d).a+texture2D(mask,at-d).a+
                 texture2D(mask,at+e).a+texture2D(mask,at-e).a)+.076*(texture2D(mask,at+e+d).a+
                 texture2D(mask,at+e-d).a+texture2D(mask,at-e+d).a+texture2D(mask,at-e-d).a);
         }
-        void main(){
-            vec2 point=(st-.5)*gate*vec2(1.,-1.)+vec2(307.1,50.);
-            vec2 delta=point-lamp.xy;
+        vec2 seat(vec2 p) { return (p-vec2(307.1,50.))*vec2(1.,-1.)/gate+.5; }
+float pool(vec2 q) { float r=length(q); return r<.5?mix(1.,.45,2.*r):mix(.45,0.,min(1.,2.*r-1.)); }
+void main(){
+vec2 point=(st-.5)*gate*vec2(1.,-1.)+vec2(307.1,50.);
+vec2 delta=point-lamp.xy;
             float heat=lamp.z*exp(-dot(delta,delta)*.00022);
             vec2 direction=(vec2(1.16,-2.75)+heat*.109*delta*vec2(1.,-1.))/gate;
             float close=blur(st-direction,vec2(1.16,.42)/gate);
@@ -165,19 +170,89 @@
             float alpha=edge*(.39*close+.27*far);
             vec3 light=vec3(.364,.181,.043)*edge*heat*(.148+.23*far);
             gl_FragColor=vec4(light,alpha+.16*heat*edge);
-            // On the wet stone of the cloister the brass shows again below,
-            // broken by the joints and weaker the further down.
-            float depth=point.y-101.;
-            if(star.y>.0&&depth>0.) {
-                float ripple=sin(point.y*1.7+3.*sin(point.x*.021))+.6*sin(point.y*.71-point.x*.043);
-                vec2 twin=vec2(point.x+ripple*(.5+.05*depth),101.-1.9*depth);
-                float brass=blur((twin-vec2(307.1,50.))*vec2(1.,-1.)/gate+.5,vec2(1.6,.9+.09*depth)/gate);
-                float wet=.55+.45*sin(point.x*.037+1.3)*sin(point.y*.19+point.x*.011);
-                gl_FragColor.rgb+=vec3(.50,.335,.158)*brass*wet*edge*.46*exp(-depth*.062);
-            }
+            if(star.y>.0) {
+float down=point.y-100.4;
+// Whoever stands behind the letters has their shadows on the robe. The moon is high on the right.
+float low=clamp(point.y*.01,0.,1.);
+float worn=cloth*smoothstep(-1.4,1.4,point.x-mix(robe.x,robe.y,low))*smoothstep(-1.4,1.4,mix(robe.z,robe.w,low)-point.x)*smoothstep(2.,7.,point.y);
+if(worn>.003&&down<1.) {
+float near=blur(seat(point-vec2(-2.3,1.9)),vec2(1.3)/gate);
+float wide=blur(seat(point-vec2(-6.,5.1)),vec2(3.6)/gate);
+gl_FragColor.a=max(gl_FragColor.a,worn*(1.-(1.-.62*near)*(1.-.8*wide)));
+}
+if(down>-19.) {
+// Polished stone: a warm pool of the brass on it, a cool one of the sky, and no edge anywhere.
+float lay=(.12*smoothstep(-19.,-9.,down)+.68*smoothstep(-9.,1.,down)+.2*smoothstep(1.,7.,down))*(1.-.5*smoothstep(7.,28.,down))*edge;
+float warm=.34*pool((point-vec2(307.,101.))/vec2(322.,33.)),cool=.3*pool((point-vec2(397.,97.6))/vec2(195.,27.));
+vec3 stone=warm*vec3(.59,.384,.18)+cool*vec3(.43,.557,.80);
+float cover=min(.62,warm+cool)*lay;
+stone*=lay;
+// Where the robe meets it, it is dark.
+float mid=.5*(robe.y+robe.w),half_=.5*(robe.w-robe.y);
+float hem=cloth*exp(-sq(sq((point.x-mid)/max(1.,half_)))-sq((down+2.)/4.2));
+stone*=1.-.85*hem;
+cover=max(cover,.8*hem*lay);
+if(down>-.6) {
+float deep=max(0.,down);
+// The shadows of the letters come forward over the floor, to the left.
+float thrown=blur(seat(vec2(point.x+1.615*deep,100.-deep*3.85)),vec2(1.1+.16*deep)/gate)*(1.-smoothstep(15.,26.,deep));
+stone*=1.-.88*thrown;
+cover=max(cover,.72*thrown*lay);
+// And in the polish it stands once more, upside down, softer with every step away.
+float ripple=.17*sin(deep*4.1+2.*sin(point.x*.021))+.36*sin(deep*1.33+1.);
+vec2 twin=vec2(point.x+ripple*min(1.,deep*.14),100.6-deep);
+float fades=.64*pow(1.-clamp(deep/33.,0.,1.),1.25);
+float brass=blur(seat(twin),vec2(.5+.1*deep,.5+.13*deep)/gate)*fades*edge;
+float gown=cloth*smoothstep(0.,3.,twin.x-robe.y)*smoothstep(0.,3.,robe.w-twin.x)*(.62+.38*sin(twin.x*1.33+1.7*sin(twin.x*.31)))*fades*(1.-exp(-deep*.35));
+stone=mix(stone,vec3(.105,.112,.15),.55*gown*(1.-brass));
+cover=max(cover,.45*gown);
+stone=mix(stone,mix(vec3(.50,.332,.17),vec3(.62,.44,.25),deep*.03),brass);
+cover=max(cover,brass);
+// The dark line on which everything stands.
+float line=blur(seat(vec2(point.x,98.6)),vec2(.7)/gate)*exp(-deep*1.25);
+stone*=1.-.9*line;
+cover=max(cover,.9*line);
+}
+gl_FragColor.rgb=stone+gl_FragColor.rgb*(1.-cover);
+gl_FragColor.a=max(gl_FragColor.a*(1.-smoothstep(-2.,3.,down)),cover);
+}
+}
         }
     `;
-    const particle=axes+`
+    // The letters are cast through: behind the face the same outline goes back towards one point in the depth.
+const flankVs=axes+`
+attribute vec3 point,normal;
+attribute float letter;
+uniform float back;
+varying vec2 mark,way;
+void main(){
+vec4 state=pose[int(letter)];
+vec3 p=move(point/48.,state,tilt(state));
+mark=point.xy/48.;
+way=normal.xy;
+p.xy=mix(p.xy,vec2(307.,30.5),.021*back);
+p.z=min(p.z,0.)-2.-9.*back;
+gl_Position=project(p);
+}
+`;
+// Each side faces its own way: what looks up takes the light of the star, what looks down only what the floor gives back.
+// The file that dressed them ran along the edge, and the metal ends in the dark with an edge of its own.
+const flankFs=`precision highp float;
+${window.PolarisGL?.film||'#define filmLight(c) (c)'}
+uniform float back;uniform vec2 star;uniform sampler2D leaf;
+varying vec2 mark,way;
+void main(){
+vec2 n=way/max(length(way),.02);
+float run=dot(mark,vec2(-n.y,n.x)),deep=1.-back;
+vec3 sky=normalize(vec3((star.x-mark.x)*.0055,-.86,.3));
+float lit=max(0.,dot(n,sky.xy)),floor_=max(0.,n.y);
+float file=texture2D(leaf,vec2(run*.0021,back*.31+.13)).r-.5,age=texture2D(leaf,vec2(run*.011,back*.035)).g-.5;
+vec3 c=vec3(.40,.258,.132)*(.40+1.15*lit*lit+.34*floor_*smoothstep(40.,100.,mark.y));
+c*=1.+.34*file+.42*age;
+c*=mix(.3,1.,pow(deep,.75))*mix(1.,.62,smoothstep(.12,.0,back));
+c+=vec3(.36,.27,.16)*lit*exp(-abs(back-.2)*13.)*(.6+.8*file);
+gl_FragColor=vec4(filmLight(c),1.);}`;
+const particle=axes+`
         attribute vec4 origin;
         attribute vec4 shift;
         uniform float scale,time;
@@ -206,7 +281,8 @@
         varying vec2 rotation;
         void main(){
             vec2 q=mat2(rotation.x,-rotation.y,rotation.y,rotation.x)*(gl_PointCoord-.5);
-            float flake=1.-smoothstep(.18,.46,abs(q.x)*1.76+abs(q.y)*.89);
+            float own=fract(rotation.x*17.31+rotation.y*9.73+sparkle.r*31.);
+            float flake=1.-smoothstep(.08,.48,abs(q.x+q.y*(own-.5)*.7)*mix(1.15,3.1,own*own)+abs(q.y)*mix(.8,1.25,fract(own*7.)));
             float halo=exp(-dot(q,q)*11.76);
             float a=sparkle.a*(.89*flake+.21*halo);
             gl_FragColor=vec4(sparkle.rgb*a,a);
@@ -296,20 +372,22 @@
 
     async function sculpt(gl,casting){
         const {vertices,faces,pivot}=casting;
-        const [gold,shade,blur,dots]=await Promise.all([
+        const [gold,shade,blur,dots,flank]=await Promise.all([
             prepare(gl,vs,metal,'Polished brass'),
             prepare(gl,vs,'precision mediump float;void main(){gl_FragColor=vec4(1.);}','Cast shadow'),
             prepare(gl,`attribute vec2 pt;varying vec2 st;
                 void main(){st=pt;gl_Position=vec4(2.*pt-1.,0.,1.);}`,penumbra,'Soft edge'),
-            prepare(gl,particle,sparkle,'Gold leaf')
-        ]);
+            prepare(gl,particle,sparkle,'Gold leaf'),
+pole?prepare(gl,flankVs,flankFs,'Sides of the letters'):null
+]);
         const screen=mesh(gl,blur.object,new Float32Array(quad.flat()),{pt:2});
         const solid=gl.createBuffer(),index=gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER,solid);
         gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,faces,gl.STATIC_DRAW);
-        for(const p of [gold,shade]){
+        for(const p of [gold,shade,flank]){
+if(!p)continue;
             p.surface=['point','normal','letter'].map(name=>gl.getAttribLocation(p.object,name));
         }
         let seed=571;
@@ -331,7 +409,7 @@
         gl.generateMipmap(gl.TEXTURE_2D);
         // A smaller shadow camera gives the light a soft penumbra. It
         // follows the same geometry and never needs CPU pixel readback.
-        const sw=854,sh=230;
+        const sw=pole?1708:854,sh=pole?460:230;
         gl.activeTexture(gl.TEXTURE1);
         const mask=gl.createTexture(),frame=gl.createFramebuffer();
         gl.bindTexture(gl.TEXTURE_2D,mask);
@@ -340,7 +418,7 @@
         for(const side of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,side,gl.CLAMP_TO_EDGE);
         gl.bindFramebuffer(gl.FRAMEBUFFER,frame);
         gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,mask,0);
-        if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('No reflection surface');
+        // Whether this sheet can be drawn on is not asked: a plain picture of bytes always can, and the question alone holds the page up until the chip has done all its work.
         gl.useProgram(blur.object);
         gl.uniform1i(blur.u.mask,1);
         gl.uniform2f(blur.u.gate,span,height);
@@ -392,15 +470,20 @@
             gl.viewport(0,0,width,rows);
             gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
             gl.useProgram(blur.object);
-            lamp(blur.u);gl.uniform2fv(blur.u.star,star);screen.bind();gl.drawArrays(gl.TRIANGLES,0,screen.count);
+            lamp(blur.u);gl.uniform2fv(blur.u.star,star);gl.uniform4fv(blur.u.robe,word.robe||[0,0,0,0]);gl.uniform1f(blur.u.cloth,word.robe?word.cloth||0:0);screen.bind();gl.drawArrays(gl.TRIANGLES,0,screen.count);
             gl.enable(gl.DEPTH_TEST);
             bind(gold.object,gold.u);
             lamp(gold.u);
             gl.uniform2f(gold.u.light,beam,sin(t*.62));
             gl.uniform1f(gold.u.time,t);
+            gl.uniform1f(gold.u.filmReel,window.PolarisGL.reel());
             gl.uniform2fv(gold.u.star,star);
             draw(gold);
-            if(sparks&&field.advance(t,dt,beam,cursor)){
+if(flank&&star[1]) {
+bind(flank.object,flank.u);gl.uniform2fv(flank.u.star,star);gl.uniform1f(flank.u.filmReel,window.PolarisGL.reel());
+for(let i=1;i<=18;i++){gl.uniform1f(flank.u.back,i/18);draw(flank);}
+}
+if(sparks&&field.advance(t,dt,beam,cursor)){
                 moving=true;
                 gl.enable(gl.BLEND);
                 gl.depthMask(false);
@@ -425,6 +508,19 @@
     let pointer=null,down=false,engaged=false,lastSeen=0;
     let tappedUntil=0;
     let active=false,near=false,pending=false,renderer=null,canvas,geometry;
+    let retry=0,attempts=0,glints=[];
+    // The vector follows the same path of light even while the mesh is in
+    // flight or the device has no 3D context. Keep its original gold at rest.
+    function glint() {
+        glints.forEach(a=>a.cancel());
+        glints=[];
+        if(!active||renderer||quiet.matches||document.hidden)return;
+        for(const beam of word.querySelectorAll('.foot-beam')) {
+            if(!beam.animate)break;
+            glints.push(beam.animate([{transform:'translateX(0px)'},{transform:'translateX(835px)'}],
+                {duration:3700,easing:'ease-in-out'}));
+        }
+    }
     let dirty=true,portion=1,prior=0,age=0,frame=0,requested=0,ambient=0;
     const schedule=()=>{
         if(!frame && active && renderer && !document.hidden && !quiet.matches){
@@ -483,16 +579,19 @@
         age+=dt;
         const sweep=-145+1043*smooth(age/3.73);
         const moving=renderer(dt,now*.001,cursor,sweep);
-        word.classList.add('dusty');
+        if(!word.classList.contains('dusty')) {
+            word.classList.add('dusty');
+            glint();
+        }
         if(moving||age<3.84||engaged||cursor.lux>.003)schedule();
         else ambient=setTimeout(schedule,94);
     }
-    async function initialise(){
-        if(pending||renderer||!near||quiet.matches||document.hidden)return;
+    async function initialize(){
+        if(pending||renderer||!near||quiet.matches||document.hidden||location.protocol==='file:')return;
         pending=true;
         try {
             if(!geometry){
-                const res=await fetch('/cathedral/letters.bin',{priority:'low'});
+                const res=await fetch('/cathedral/letters.bin',{priority:active?'high':'auto'});
                 if(!res.ok)throw Error('Letter shapes unavailable');
                 geometry=decode(await res.arrayBuffer());
             }
@@ -504,23 +603,31 @@
                     event.preventDefault();
                     renderer=null;
                     word.classList.remove('dusty');
+                    glint();
                 });
-                canvas.addEventListener('webglcontextrestored',initialise);
+                canvas.addEventListener('webglcontextrestored',initialize);
                 canvas.width=canvas.height=1;
                 word.appendChild(canvas);
             }
+            await window.PolarisGL.lull?.();
             const gl=window.PolarisGL.context(canvas,{antialias:true,alpha:true,depth:true});
-            if(!gl||gl.isContextLost())return;
+            if(!gl)throw Error('Waiting for a drawing context');
+            if(gl.isContextLost())return;
             const made=await sculpt(gl,geometry);
             if(gl.isContextLost())return;
             renderer=made;
+            attempts=0;
             dirty=true;
             schedule();
         }catch(error){
             console.warn('Using the vector lettering.',error);
+            if(active&&!document.hidden&&!quiet.matches&&attempts<2) {
+                retry=setTimeout(initialize,450*2**attempts++);
+            }
         }finally{pending=false;}
     }
     function refresh(){
+        clearTimeout(retry);
         if(!near || !active || quiet.matches || document.hidden){
             if(frame)cancelAnimationFrame(frame);
             frame=prior=0;
@@ -528,15 +635,34 @@
             pointer=null;down=engaged=false;tappedUntil=0;
             if(quiet.matches)word.classList.remove('dusty');
         }
-        if(!renderer)initialise();
+        glint();
+        if(!renderer)initialize();
         else schedule();
     }
-    window.PolarisGL.observe(word,on=>{active=on;refresh();},()=>{near=true;initialise();});
+    // Fetch ahead of the closing shot. A direct jump to the credits must
+    // also work while the shared background work queue is waiting for idle.
+    if('IntersectionObserver' in window) {
+        const ahead=new IntersectionObserver(entries=>{
+            if(!entries.some(e=>e.isIntersecting))return;
+            ahead.disconnect();
+            near=true;
+            initialize();
+        },{rootMargin:Math.round(innerHeight*2.6)+'px 0px'});
+        ahead.observe(word);
+    }
+    // The home page asks for them in its own order (passage.js).
+    window.polarisWord={prime(){near=true;return initialize();}};
+    window.PolarisGL.observe(word,on=>{
+        active=on;
+        if(on)near=true;
+        refresh();
+    });
     window.PolarisGL.leave([word],()=>{
         if(!renderer) return;
         word.classList.remove('dusty');
         canvas.width=canvas.height=1;
         dirty=true;
+        age=0;
     });
     function reflow(){dirty=true;requested=1;schedule();}
     if(window.ResizeObserver)new ResizeObserver(reflow).observe(word);
@@ -544,6 +670,7 @@
     quiet.addEventListener('change',refresh);
     function move(e){
         if(!e.isPrimary||quiet.matches)return;
+        if(!renderer&&active&&(e.type==='pointerenter'||e.type==='pointerdown'))glint();
         pointer={x:e.clientX,y:e.clientY};
         requested=1;
         schedule();

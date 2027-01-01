@@ -1,0 +1,469 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 Egor Khaklin and the Polaris contributors */
+
+/* A still diptych is also the reduced-motion and script-free version. */
+.offering {
+    position: relative;
+    z-index: 3;
+    pointer-events: none;
+    overflow-anchor: none;
+}
+.offering-view {
+    position: relative;
+    overflow: clip;
+    height: 100svh;
+    isolation: isolate;
+    background: radial-gradient(ellipse at 58% 54%,#3a1d13 0%,#1c110d 35%,#080709 73%,var(--join));
+}
+.cloister-pair {
+    position: absolute;
+    inset: 0;
+    background: #030608;
+    transform-origin: 50% 56%;
+}
+.cloister-pair .suitor img {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    width: min(100%,182svh);
+    height: auto;
+    max-width: none;
+    mask-image: linear-gradient(transparent,#000 5% 92%,transparent);
+}
+.tear, .rose-pool { display: none; }
+/* Anchor the high-resolution flower at the base of its stem, including
+   on the portrait and landscape prints for reduced motion. */
+.bloom {
+    --unit: calc(min(100vw,182svh)/1672);
+    position: absolute;
+    left: calc(50% - 26.5*var(--unit));
+    top: calc(50% + 107*var(--unit));
+    width: calc(72*var(--unit));
+    height: calc(82*var(--unit));
+    transform-origin: 48.4% 100%;
+    transform: translate(-48.4%,-100%) rotate(17deg);
+    background: url("cathedral/rose-bloom.webp?v=0f3272b1845f") center / 100% 100% no-repeat;
+}
+@media (max-aspect-ratio:1/1) {
+    .bloom {
+        --unit: calc(min(102vw,68svh)/941);
+        left: calc(50% - 16.5*var(--unit));
+        top: calc(50% + 98*var(--unit));
+        transform: translate(-48.4%,-100%) rotate(6deg);
+    }
+}
+.cloister-pair::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg,#03050799,transparent 17% 78%,#07080b),radial-gradient(ellipse at 50% 55%,transparent 39%,#04060936 76%,#040609cf);
+}
+.film-title {
+    position: absolute;
+    inset: 65% 0 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    color: #fff2db;
+    text-align: center;
+    z-index: 2;
+}
+.film-title p {
+    margin: 0;
+    font: 400 min(7.2vw,11.6svh)/1.08 var(--book);
+    text-transform: none;
+    text-wrap: balance;
+    letter-spacing: -.035em;
+}
+@media (max-aspect-ratio:1/1) {
+    .cloister-pair .suitor img { width: min(102vw,68svh); }
+    .film-title p { max-width: 6.3em; font-size: min(15vw,11.5svh); }
+}
+@media screen and (prefers-reduced-motion:no-preference) {
+    .js .offering { display: none; }
+    html.js.night #what-we-do.tracking {
+        --run: 210svh;
+        --resting: max(0px,var(--at));
+        --brow: calc(2svh + var(--wide)*.0526);
+        display: block;
+        background: transparent;
+        height: calc(100svh + var(--resting) + var(--run));
+        /* Cut off by the page itself, not here: an iPhone lets a scene tremble that stands still in a section cut one way only. */
+        overflow: visible;
+        animation: none;
+        z-index: 3;
+    }
+    /* The card and its vault clear the foreground together. Fade only
+       the leading edge of the arches, above the sticky part of the move. */
+    html.js.night #band.held { z-index: 4; }
+    .js .tracking .offering {
+        display: block;
+        height: 100%;
+    }
+    html.js.night #what-we-do.tracking + #how-it-works { margin-top: -100svh; }
+    .js .offering-view {
+        position: sticky;
+        top: 0;
+        opacity: 1;
+        background: transparent;
+    }
+    .js .tracking .offering-view::before {
+        content: "";
+        position: absolute;
+        inset: 0 0 -115%;
+        background: radial-gradient(ellipse 230% 96% at 15% 0,var(--join) 65%,transparent 100%);
+        transform: translate3d(0,var(--hem,0%),0);
+    }
+    .js .tracking .film-title {
+        inset: auto;
+        width: max-content;
+        translate: -100% -50%;
+        text-align: right;
+        z-index: 4;
+    }
+    .js .tracking .film-title p {
+        font-size: var(--type);
+        line-height: 1.3;
+        color: var(--nave-ink,#fff2db);
+        text-shadow: 0 2px 18px #030407;
+        max-width: none;
+    }
+    .js .tracking .film-title p > span { display: block; white-space: nowrap; opacity: 0; }
+    .js .tracking .film-title p > span:last-child { font-style: italic; color: #f3d7ab; }
+    .js .tracking .cloister-pair {
+        --dot: calc(var(--wide)/1672);
+        top: var(--brow);
+        right: 0;
+        left: auto;
+        width: var(--wide);
+        height: var(--wide);
+        transform-origin: 0 0;
+        background: transparent;
+        isolation: isolate;
+    }
+    /* Keep the two prints on a single moving plane. Only the two light
+       pools need to move relative to the stone. */
+    .js .tracking .ready .cloister-pair:not(.unseen) { will-change: transform; }
+    .js .tracking .ready .cloister-pair:not(.unseen) :is(.lamp .pool,.lamp img,.rose-pool,.suitor-lit) {
+        will-change: translate;
+    }
+    .js .tracking .ready .cloister-pair::before {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        /* The west rail and its sill share the perspective of the
+           original bay. The two views meet inside the column shadow. */
+        width: 105%;
+        height: 131.5%;
+        left: -54%;
+        top: -35.7%;
+        opacity: calc(1 - var(--curtain,1));
+        filter: blur(clamp(.4px,var(--wide)*.00118,2px));
+        background: url("cathedral/athena-west.webp?2") center / 100% 100% no-repeat;
+        mask-image: linear-gradient(transparent,#000 18% 56%,transparent 64%),
+            linear-gradient(90deg,transparent 40%,#000 49% 89%,transparent 94%);
+        mask-composite: intersect;
+    }
+    .js .tracking .ready .cloister-pair:not(.unseen)::before { will-change: opacity; }
+    /* The dark that the moon drives before it, out to the left. */
+    .js .tracking .cloister-pair::after {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        inset: auto;
+        width: 160%;
+        height: 131.5%;
+        left: -110%;
+        top: -35.7%;
+        opacity: min(1,calc((1 - var(--curtain,1))*9));
+        background: linear-gradient(90deg,#07080b 52%,#07080bf0 60%,#07080bb8 71%,#07080b5c 84%,#07080b1f 93%,#07080b00);
+        translate: calc(var(--moon,0)*-78%);
+    }
+    .js .tracking .ready .cloister-pair:not(.unseen)::after { will-change: translate; }
+    /* One wind across the entire courtyard. The snow uses the origin
+       of the statue print but extends outside its column mask. */
+    .cloister-pair > .airfield { visibility: hidden; }
+    .js .tracking .ready .cloister-pair > .airfield {
+        visibility: visible;
+        translate: 0 calc(var(--wide)*-731/1672);
+        z-index: 1;
+        mask-image: linear-gradient(90deg, rgb(0 0 0 / calc(1 - var(--curtain,1))) 40%, #000 50%);
+    }
+    .js .tracking .cloister-pair .shot {
+        --melt: calc(var(--wide)*731/1672);
+        --shade: linear-gradient(90deg,#07080b,transparent 38%);
+        /* Join inside the same pillar from the capital to the sill. Only
+           the owl and the outstretched hand reach across that vertical. */
+        --arm: right calc(var(--wide)*582/1672) top calc(var(--melt) + var(--wide)*379/1672)/calc(var(--wide)*500/1672) calc(var(--wide)*540/1672) no-repeat;
+        mask: linear-gradient(var(--arch-top,transparent,#000 24%),#000 68%,transparent 98%),
+            linear-gradient(90deg,transparent 40.48%,#000 40.72% 94%,transparent),
+            url("cathedral/athena-arm.webp") var(--arm),
+            radial-gradient(ellipse 10% 17% at 46% 21%,#000 76%,transparent);
+        mask-composite: intersect,add,add;
+        top: calc(-1*var(--melt));
+        bottom: auto;
+        height: 144%;
+        z-index: 0;
+        animation: none;
+    }
+    .js .tracking .cloister-pair .shot::before { mask: none; }
+    .js .tracking .rose-pool {
+        display: block;
+        left: calc(590*var(--dot));
+        top: calc(-15*var(--dot));
+        z-index: 3;
+        opacity: 0;
+    }
+    html.js.night #what-we-do.tracking .lamp .pool { animation: none; }
+    html.js.night #what-we-do.tracking :is(.lamp .pool,.rose-pool) {
+        translate: calc(var(--torch-x,250)*var(--dot)) calc(var(--torch-y,-150)*var(--dot));
+    }
+    html.js.night #what-we-do.tracking .lamp img {
+        animation: none;
+        translate: calc(-1*var(--torch-x,250)*var(--dot)) calc(-1*var(--torch-y,-150)*var(--dot));
+    }
+    .js .tracking :is(.suitor,.suitor-lit) {
+        position: absolute;
+        display: block;
+        z-index: 3;
+        width: calc(1.39*var(--wide));
+        aspect-ratio: 1672/941;
+        left: calc(.345*var(--wide));
+        top: calc(.57*var(--wide));
+        transform-origin: 0 0;
+        transform: rotate(-14deg) translate(-49.86%,-56.5%);
+        mask-image: linear-gradient(90deg,transparent 0%,#000 4% 51.65%,transparent 52.12%),
+                    linear-gradient(0deg,transparent,#000 13% 67%,transparent 92%),
+                    radial-gradient(ellipse 12% 27% at 14% 64%,#000 78%,transparent),
+                    radial-gradient(ellipse 23% 28% at 14% 91%,#000 67%,transparent),
+                    radial-gradient(ellipse 12% 11% at 36% 81%,#000 65%,transparent),
+                    radial-gradient(ellipse 9% 10% at 42% 73%,#000 69%,transparent),
+                    radial-gradient(ellipse 7% 10% at 46% 68%,#000 74%,transparent),
+                    radial-gradient(ellipse 4.5% 11% at 49% 60%,#000 69%,transparent);
+        mask-composite: intersect,intersect,add,add,add,add,add;
+        overflow: clip;
+    }
+    .js .tracking .suitor img {
+        position: static;
+        width: 100%;
+        height: 100%;
+        translate: none;
+        mask-image: none;
+        /* Keep a blue cast in the unlit marble and match the court black. */
+        filter: brightness(.5) contrast(.943) grayscale(.79) sepia(.6) hue-rotate(177deg) saturate(.94);
+    }
+    /* Same 880px lamp as the figure opposite him. Counter its movement
+       before rotating the print so the grain and the tear stay registered. */
+    .js .tracking .suitor-lit {
+        translate: calc((-590 - var(--torch-x,250))*var(--dot)) calc((15 - var(--torch-y,-150))*var(--dot));
+        filter: brightness(.70) grayscale(.89) sepia(1) saturate(1.32) hue-rotate(-10deg);
+    }
+    .js .tracking .suitor-lit::before {
+        content: "";
+        mask-image: radial-gradient(ellipse 11% 17% at 22% 53%,#000 30%,transparent),
+            radial-gradient(ellipse 18% 29% at 18% 75%,#000 55%,transparent),
+            radial-gradient(ellipse 17% 21% at 31% 83%,#000 44%,transparent),
+            radial-gradient(ellipse 23% 29% at 44% 66%,#000 50%,transparent);
+    }
+    /* The grip stays on the same pixel of the rotated photograph. Only
+       the petals turn towards the fingertips. */
+    .js .tracking .bloom {
+        --unit: calc(var(--wide)*1.39/1672);
+        left: 33.48%;
+        top: 61.27%;
+        transform: translate(-48.4%,-100%) rotate(36deg);
+        z-index: 3;
+        opacity: 0;
+    }
+    .js .tracking .offering:not(.ready) .bloom { display: none; }
+    .js .tracking .ready .suitor-lit::before { background: url("cathedral/rose.webp?v=698a8e939a3d") center / cover; }
+    /* The lamp picks out moisture in the grain below the lower lid.
+       Keep both prints registered to the same cheek as the camera moves. */
+    .js .tracking .ready .tear {
+        display: block;
+        position: absolute;
+        left: calc(100% * 300 / 1672);
+        top: calc(100% * 467 / 941);
+        width: calc(100% * 52 / 1672);
+        height: calc(100% * 66 / 941);
+        opacity: var(--glint,0);
+        background: url("cathedral/rose-marble.webp") center / 100% 100% no-repeat;
+        mask-image: radial-gradient(ellipse 42% 41% at 51% 47%,#000 32%,transparent 95%),
+            linear-gradient(transparent 18%,#000 29%,#000 calc(29% + var(--tear,0)*34%),transparent calc(44% + var(--tear,0)*36%));
+        mask-composite: intersect;
+    }
+    .js .tracking .why-row {
+        position: absolute;
+        inset: 0;
+        display: block;
+        padding: calc(var(--say) - var(--at)) max(var(--gutter),6vw) 0;
+        scroll-margin-top: calc(-1*var(--resting));
+    }
+    html.js.night #what-we-do.tracking #what-title { animation: none; }
+    .js .tracking .offering-view::after {
+        content: "";
+        position: absolute;
+        inset: 0 0 calc(100svh - 100lvh);
+        background: linear-gradient(90deg,#07080b 1%,#07080b78 28%,transparent 58%);
+        /* Not painted while there is nothing under it: one dark laid over the same dark shows as stripes. */
+        opacity: min(var(--curtain,1),calc((1 - var(--curtain,1))*2.334));
+        z-index: 0;
+    }
+    .js .tracking .why-row { z-index: 1; }
+    .js .tracking #what-title { pointer-events: none; }
+    @media (max-width:760px) and (min-height:541px), (max-aspect-ratio:1/1) {
+        html.js.night #what-we-do.tracking {
+            --resting: var(--promise-at);
+            --brow: var(--crown);
+        }
+        /* The upper 731 rows of the original print travel behind the
+           card. Only the bottom edge of the pinned frame clips the court. */
+        .js .tracking .offering-view {
+            overflow: visible;
+            clip-path: inset(-100svh 0 calc(100svh - 100lvh));
+        }
+        .js .tracking .cloister-pair {
+            --arch-top: var(--come);
+            transform-origin: calc(100% - 31vw) 0;
+        }
+        .js .tracking .why-row { padding: var(--say) var(--gutter) 0; }
+        .js .tracking .offering-view::after {
+            background: linear-gradient(transparent 46%,#07080b 68%);
+            opacity: var(--curtain,1);
+        }
+    }
+    @media (orientation:portrait) {
+        html.js.night #what-we-do.tracking { --run: 158svh; }
+    }
+    @media (max-aspect-ratio: 1/2) {
+        html.js.night #how-it-works .ball .invitation {
+            top: calc(33svh - min(46vw,25svh));
+        }
+    }
+    /* Keep the seal and all four corners in frame on landscape tablets
+       and wide monitors. Fit the candlelight to the same print. */
+    @media (orientation:landscape) and (min-width:661px), (orientation:landscape) and (max-height:519px) {
+        html.js.night #how-it-works .ball .invitation {
+            --axis: 35%;
+            width: min(100%,184svh);
+            height: min(100%,60vw);
+            top: max(9svh,50% - 30vw);
+            mask-image: linear-gradient(transparent,#000 11% 78%,transparent),
+                linear-gradient(90deg,#000 70%,transparent);
+            mask-composite: intersect;
+        }
+    }
+    /* Register the silhouette against the actual invitation print. The
+       transparent foreground recedes before the room is lit around it.
+       No substitute image, handoff frame or time-based scroll tween. */
+    html.js.night #how-it-works.carrying {
+        z-index: 4;
+        background: transparent;
+        animation: none;
+    }
+    html.js.night #how-it-works.carrying > .ball {
+        /* Pin the artwork itself. A per-frame counter-scroll of its
+           section can trail the native scroll by one compositor frame. */
+        position: fixed;
+        inset: 0 0 auto;
+        height: var(--letter-height,100svh);
+        will-change: translate,scale;
+        background: transparent;
+        translate: var(--letter-x) var(--letter-y);
+        scale: calc(1.15 - .15*var(--depth));
+        transform-origin: 35% 44%;
+    }
+    html.js.night #how-it-works.carrying > .ball::after { opacity: var(--room); will-change: opacity; }
+    html.js.night #how-it-works.carrying .invitation {
+        --level: 44%;
+        background-size: 0 0;
+        container-type: size;
+        overflow: clip;
+    }
+    html.js.night #how-it-works.carrying:not(.arrived) .invitation {
+        transition: opacity .98s var(--ease-out),transform 1.9s var(--ease-out),scale .45s var(--ease-out);
+    }
+    html.js.night #how-it-works.carrying .invitation::before {
+        content: "";
+        position: absolute;
+        z-index: 1;
+        /* Clip the print itself so the marble shows through everywhere
+           outside the fingers, paper and cuff. */
+        background-image: inherit;
+        background-size: 100% 100%;
+        mask-image: linear-gradient(90deg,rgb(0 0 0 / max(0,1 - 14*var(--reach))),#000 12%);
+        /* Mirror background-size: cover and background-position even
+           when the frame crops the shot along its shorter dimension. */
+        width: max(100cqw,100cqh*1672/941);
+        aspect-ratio: 1672/941;
+        left: var(--axis);
+        top: var(--level);
+        translate: calc(-1*var(--axis)) calc(-1*var(--level));
+        /* Follow the lace cuff, paper edges and curled little finger. */
+        clip-path: polygon(17.52% 100%, 17.64% 97.77%, 19.38% 95.86%,
+                19.80% 94.05%, 19.68% 92.77%, 18.78% 90.65%, 20.33% 89.59%,
+                22.97% 86.61%, 25.36% 84.80%, 27.21% 82.25%, 28.05% 81.62%,
+                33.07% 76.83%, 36.18% 73.22%, 37.14% 71.52%, 37.50% 69.93%,
+                37.44% 69.08%, 37.02% 68.23%, 58.31% 60.89%, 58.43% 60.57%,
+                52.93% 26.57%, 53.05% 26.04%, 51.56% 14.35%, 51.14% 13.50%,
+                9.03% 27.84%, 9.21% 29.22%, 8.97% 29.44%, 12.08% 48.99%,
+                9.03% 51.86%, 8.31% 52.82%, 7.18% 55.47%, 5.50% 58.02%,
+                4.55% 61.11%, 3.11% 64.29%, 2.69% 64.40%, 1.91% 65.78%,
+                0 64.82%);
+    }
+    html.js.night #how-it-works.carrying .invitation::after {
+        /* Expose the rest of the same print behind the cutout. */
+        background: inherit;
+        background-size: cover;
+        transition: none;
+        opacity: var(--room);
+        will-change: opacity;
+    }
+    /* The normal invitation uses this pseudo-element for the glow on
+       approval. Never fade that glow from the exposure of the room. */
+    html.js.night #how-it-works:not(.admitted-guest) .invitation::after { transition: none; }
+    html.js.night #how-it-works.carrying .exchange {
+        animation: none;
+        opacity: var(--question);
+    }
+    @media (orientation:portrait), (max-width:660px) and (min-height:520px) {
+        html.js.night #how-it-works.carrying > .ball {
+            scale: calc(1.08 - .08*var(--depth));
+            transform-origin: 50% 31%;
+        }
+        html.js.night #how-it-works.carrying .invitation {
+            --level: 50%;
+        }
+    }
+    /* Keep the question in the same grid as its final position. */
+    @media (orientation:landscape) and (min-width:761px), (orientation:landscape) and (max-height:540px) {
+        html.js.night #how-it-works.carrying { min-height: var(--letter-height,100svh); }
+        html.js.night #how-it-works.carrying > .room-view {
+            position: fixed;
+            inset: 0 0 auto;
+            display: grid;
+            grid-template: inherit;
+            place-content: inherit;
+            min-height: inherit;
+            padding: inherit;
+            z-index: 1;
+        }
+    }
+}
+@media print {
+    .offering { display: none; }
+}
+@media (prefers-reduced-motion:reduce), (scripting:none) {
+    .offering-view::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(transparent 61%,#07080bc9 83%,#07080b);
+    }
+}
+@media print {
+    .tracking .offering, .tracking .offering-view { display: contents; }
+    .tracking .cloister-pair, .tracking .film-title { display: none; }
+    .tracking .why-row { opacity: 1 !important; transform: none !important; }
+}

@@ -305,11 +305,11 @@ html.js .band-label { font-size: 3.9rem; max-width: 59vw; }
 .hero .callout-item:not(.on) { opacity: 0; visibility: hidden; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
     .hero.changed .callout-item {
-        transition: opacity .22s ease-out, translate .38s ease, visibility 0s .22s;
+        transition: opacity .16s ease-out, translate .24s ease, visibility 0s .16s;
     }
     .hero.changed .callout-item:not(.on) { translate: 0 -.29rem; }
     .hero.changed .callout-item.on {
-        transition: opacity .46s .19s ease-out, translate .69s .1s var(--cut-ease);
+        transition: opacity .32s .13s ease-out, translate .44s .06s var(--cut-ease);
     }
 }
 @media (max-width: 1023.98px), (max-aspect-ratio: 1/1) {
@@ -387,12 +387,9 @@ html.js .band-label { font-size: 3.9rem; max-width: 59vw; }
 }
 
 .close-line { text-wrap: balance; }
-.close .close-bg img { opacity: 1; }
 @media (min-width: 1024px) and (min-aspect-ratio: 1001/1000) {
     .close { justify-items: start; }
     .close-line { width: 46vw; padding-right: 0; text-align: left; font-size: min(4.78vw,5rem); line-height: 1.02; }
-    .close-bg { inset: 50% auto auto 18.5%; width: 86vw; aspect-ratio: 16/9; translate: 0 -50%; }
-    .close-bg img { object-fit: contain; scale: none; mask-image: linear-gradient(90deg,transparent 10%,black 35% 91%, transparent), linear-gradient(transparent,black 24% 72%, transparent); mask-composite: intersect; }
 }
 @media (max-width: 1023.98px), (max-aspect-ratio: 1/1) {
     .close {
@@ -456,7 +453,10 @@ body:has(.sky) > .shot:not(.running) ~ main .trail { animation-play-state: pause
 }
 
 .top-r { position: relative; }
-.night .menu > .shot { --shade: linear-gradient(110deg,#05060be8,#0a090ac7 46%,#09060688),linear-gradient(#05060927,transparent 45%,#07080be0); }
+.night #menu > .shot {
+    --position: 50% 50%;
+    --shade: linear-gradient(110deg,#05060bd9,#0a090a99 46%,#09060663),linear-gradient(#0506094d,transparent 45%,#07080bc9);
+}
 @media (min-width: 960px) and (min-height: 500px) {
     .top { align-items: center; }
     .nav {
@@ -520,9 +520,6 @@ html.js [data-r]:focus-within { opacity: 1; translate: none; transition: none; }
 .btn, .copy { transition: none; }
 .menu-btn { color: var(--nave-ink); }
 @media (hover: hover) and (pointer: fine) {
-    body { cursor: url("cathedral/nib.svg") 2 2, auto; }
-    :is(p,h1,h2,dt,dd,li,input,textarea,label,.tag,.count,.statement) { cursor: text; }
-    :is(a,button,summary) *, :is(a,button,summary,.acc summary) { cursor: url("cathedral/select.svg") 15 15, pointer; }
 }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
@@ -533,7 +530,6 @@ html.js [data-r]:focus-within { opacity: 1; translate: none; transition: none; }
     html.js .band-stage { width: 100%; left: 0; transform: none !important; }
     .band.ready .band-stage .band-poster { visibility: visible; }
     .band.ready .band-stage > canvas { opacity: 0; }
-    .close-bg { transform: none !important; }
     .shot .east { display: none; }
 }
 
@@ -678,7 +674,6 @@ html.js .hero:not(.carousel) :is(.lens,.callout,.pager,.stage-xray) {
     .steps h2 { margin: 0; font-size: clamp(20px, 5.8vw, 26px); line-height: 1.12; }
     .steps li > p:last-child { grid-column: 2; max-width: 36ch; }
     .close { height: auto; min-height: 74svh; gap: 1rem; padding-block: 4rem 6rem; }
-    .close-bg { width: 150%; margin-left: -38%; }
     .close-line { font-size: min(8.9vw, 48px); line-height: 1.04; }
     footer.foot { padding: 3rem var(--gutter) calc(var(--toe) + 1rem); }
 
@@ -717,13 +712,15 @@ html.js .hero:not(.carousel) :is(.lens,.callout,.pager,.stage-xray) {
 @media (max-width: 600px) {
     .hero {
         --h1: min(13.2vw, 7.2svh);
-        --csw: min(164vw, 92svh);
-        --ca: max(36.5svh, var(--head) + 32px + .21 * var(--csw));
-        --crow: max(54.5svh, var(--ca) + .197 * var(--csw));
+        /* As height runs out, raise the card and its caption together. Keep the
+           top edge clear of the header even with a large safe area. */
+        --csw: min(164vw, 92svh, 114svh - 144px);
+        --ca: max(min(36.5svh, 51svh - 116px), var(--head) + 8px + .17 * var(--csw));
+        --crow: max(min(54.5svh, 69svh - 116px), var(--ca) + .197 * var(--csw));
         /* Leave room for the longest caption, also with the browser bars up. */
         /* Three lines, the motto and the two rows. */
         --hook: min(8.6vw,.74*var(--h1));
-        min-height: calc(var(--crow) + 3.45 * var(--hook) + min(24px,2.8svh) + .55 * var(--h1) + 86px + var(--toe));
+        min-height: calc(var(--crow) + 3.45 * var(--hook) + min(24px,2.8svh) + .55 * var(--h1) + 60px + var(--toe));
     }
     .hero .h1 { bottom: calc(var(--toe) + 70px); }
     .stage {
@@ -810,7 +807,6 @@ html.js .hero:not(.carousel) :is(.lens,.callout,.pager,.stage-xray) {
     .steps li { grid-template-columns: 2.25rem 1fr; }
     .steps h2 { font-size: min(3.35vw, 23px); }
     .close { flex-direction: row; padding: 3rem var(--gutter); min-height: 100svh; }
-    .close-bg { width: 55%; margin-left: -10%; }
     .close .close-line { font-size: 4vw; }
     .contact .statement { font-size: 5.5vw; }
     .contact-form .compose { grid-template-columns: 1fr; }

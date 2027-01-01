@@ -15,17 +15,56 @@ html.dust-entry body::before,
     z-index: 125;
     pointer-events: none;
 }
+/* The spark is there from the first frame of the next page. */
 html.dust-entry body::before {
     content: "";
-    background: #05070b;
+    background:
+        radial-gradient(circle at var(--dust-x,50%) var(--dust-y,50%),#fff6e0 0 1.7px,#ffe3b08c 3.6px,#ffc87452 9px,#f7b66b2e 24px,#f0a85417 66px,#d9843b08 108px,transparent 160px),
+        radial-gradient(circle at var(--dust-x,50%) var(--dust-y,50%),#e28e3e1a,#e28e3e0d 19vmin,#e28e3e06 37vmin,#e28e3e02 62vmin,transparent 100vmin),
+        #05070b;
 }
-/* Between two scenes of one page only the room goes dark. The header stays. */
-.page-veil { position: fixed; inset: 0; z-index: 50; background: #05070b; pointer-events: none; will-change: opacity; }
+/* The spark that gathers the light of the page and carries it to the next. */
+.page-spark { position: fixed; inset: 0; z-index: 126; overflow: clip; pointer-events: none; contain: strict; }
+:is(.page-dust,.page-veil,.page-spark)[popover] { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; }
+:is(.page-dust,.page-spark)[popover] { background: none; }
+.page-spark > :is(canvas,i) { position: absolute; left: 0; top: 0; width: 320px; height: 320px; will-change: transform,opacity; }
+.page-spark > i { border-radius: 50%; background: radial-gradient(closest-side,#fff1cf,#ffc87499 12%,#ffb45a22 26%,transparent 44%); }
+html.spark-coming .guide { visibility: hidden; }
+/* The picture waits in moonlight until the spark is there. */
+.page-dusk { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; pointer-events: none; mix-blend-mode: multiply; }
+/* Where no picture lies, the ground does, or the moonlight would show itself. */
+.in-dusk { isolation: isolate; background-color: var(--join,#07080b) !important; }
+.polestar.star-waits { visibility: hidden; animation: none; }
+.polestar.star-lit { animation: star-comes .9s cubic-bezier(.2,.7,.2,1), twinkle 7.3s 3s infinite; }
+@keyframes star-comes { from { opacity: .2; transform: scale(.45); } }
+.lamp.lamp-waits { visibility: hidden; }
+.lamp.lamp-comes { animation: lamp-comes 1.4s ease both; }
+@keyframes lamp-comes { 0% { opacity: 0; } 14% { opacity: .5; } 22% { opacity: .34; } 46% { opacity: .82; } 56% { opacity: .7; } }
+.terminal.stands:not(.printed) > img.bare { opacity: 1 !important; }
+.terminal.desk-waits { filter: brightness(.38) saturate(.7); }
+.terminal.desk-comes { animation: desk-comes 1.1s ease both; }
+@keyframes desk-comes { 0% { filter: brightness(.38) saturate(.7); } 16% { filter: brightness(.62); } 26% { filter: brightness(.52); } 100% { filter: brightness(1); } }
+.stage.card-waits { filter: brightness(.3); }
+.stage.card-comes { animation: card-comes 1s ease both; }
+@keyframes card-comes { from { filter: brightness(.3); } to { filter: brightness(1); } }
+/* Canvas-free fallback covers the same surfaces, including the menu. */
+.page-veil { position: fixed; inset: 0; z-index: 125; background: #05070b; pointer-events: none; will-change: opacity; }
 .correspondence .top { z-index: 60; }
 
-/* The phone menu normally closes over the header for 900ms. Let it start
-   closing under the dust and finish out of sight at full coverage. */
-html.dusting:not(.menu-open) .menu { z-index: 49; }
-html.dust-covered:not(.menu-open) .menu { transition: none; }
+/* The menu changes focus at once. Switch its picture only when the
+   last tile has covered the previous one, even on an interrupted trip. */
+html.dusting:is(.menu-arriving,.menu-departing) .menu,
+html.dusting:is(.menu-arriving,.menu-departing) .menu :is(.shot,nav a) {
+    transition: none;
+}
+html.dusting.menu-arriving:not(.dust-covered) .menu { opacity: 0; }
+html.dusting.menu-departing:not(.dust-covered) .menu {
+    visibility: visible;
+    opacity: 1;
+    z-index: 80;
+    pointer-events: none;
+}
+html.dusting.menu-departing:not(.dust-covered) .menu nav a { opacity: 1; translate: none; }
+html.dusting.menu-departing:not(.dust-covered) .menu > .shot { transform: none; }
 
 img.absent { visibility: hidden !important; }

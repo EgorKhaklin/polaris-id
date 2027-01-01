@@ -74,18 +74,85 @@ html.js.night #band .band-label, .night #band .band-label, .night .proof :is(.ta
     font: 500 min(4.24vw,8.8svh)/1.14 var(--font-display);
     text-transform: uppercase;
 }
-/* The first screen says what is wrong with the ID you have, and in gold what
-   this one does. The motto signs it, on one line and at half the size. Every
-   side of the card is set in three lines, so nothing moves when it turns. */
-.night .hero { --hook: calc(.74*var(--motto,var(--h1))); }
-@media (max-width: 600px) { .night .hero { --hook: min(8.6vw,.74*var(--motto,var(--h1))); } }
-.night .hero .callout .name { font-size: calc(.78*var(--hook)); line-height: 1.1; }
-.night .hero .callout .yes { display: block; }
-.night .hero .h1 { display: block; font-size: calc(.5*var(--motto,var(--h1))); line-height: 1.1; letter-spacing: 0; white-space: nowrap; }
+/* Each face of the card speaks in two lines. Leave the original
+   wordmark and the small inscription in the carved capitals. */
+.night #hero .callout .name {
+    font: 400 min(5.65vw,11.15svh)/1.04 var(--book);
+    letter-spacing: -.042em;
+    text-transform: none;
+    margin: 0;
+    text-shadow: 0 2px 24px #020305ad;
+}
+.night #hero .callout .yes {
+    display: block;
+    font-style: italic;
+    font-weight: 400;
+    color: #f3d7ab;
+}
+.night #hero .h1 {
+    display: block;
+    font: 500 clamp(12px,1.04vw,20px)/1.25 var(--font-display);
+    letter-spacing: .145em;
+    white-space: nowrap;
+    text-transform: uppercase;
+    color: #f4d6a7;
+}
 .night .hero .h1-l { display: inline; }
-/* What it is, and under it what it is to become. */
-.night .hero .h1 > h1 { margin: 0; font: inherit; }
-.night .hero .aim { display: block; margin: .3em 0 0; font: 400 var(--aim)/1.4 var(--font-sans); letter-spacing: 0; text-transform: none; color: var(--lit); }
+.night .hero .h1 > h1 { margin: 0; font: inherit; letter-spacing: inherit; }
+.night .hero .aim { display: block; margin: .24em 0 0; font: 400 var(--aim)/1.35 var(--book); letter-spacing: 0; text-transform: none; color: var(--cream); }
+@media (orientation: landscape) {
+    .night #hero .callout { top: 36%; width: 44vw; }
+}
+@media (orientation: portrait) {
+    .night #hero .callout { width: 90vw; }
+    .night #hero .callout .name { font-size: min(11.3vw,6.68svh); }
+}
+@media (max-height: 540px) and (orientation:landscape) {
+    .night #hero .callout .name { font-size: min(5.4vw,10svh); }
+    .night #hero .h1 { font-size: clamp(10px,1.5vw,13px); letter-spacing: .06em; }
+}
+.hero .explore {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    translate: -50%;
+    display: grid;
+    justify-items: center;
+    padding-inline: 12px;
+    gap: 11px;
+    color: #f6e6cc;
+    text-transform: uppercase;
+    font: 500 clamp(11px,.84vw,17px)/1.3 var(--font-display);
+    letter-spacing: .19em;
+    text-decoration: none;
+}
+html.js .hero:not(.live) .explore { visibility: hidden; }
+@media (orientation:portrait),(max-width:780px) { .hero .explore { display: none; } }
+/* Take the light off the room while the visitor looks into the card.
+   Leave the live model, its registering glass and its label untouched. */
+.night #hero > .shot::after {
+    background: radial-gradient(ellipse 47% 47% at 72% 48%,#0305082e,#020306a8);
+    opacity: .12;
+}
+.night #hero:not(.away):has(.stage.over,.stage.held,.pager button:focus-visible) > .shot::after { opacity: .84; }
+@media(orientation:portrait) {
+    .night #hero > .shot::after { background: radial-gradient(ellipse 63% 42% at 50% 34%,#03050826,#020306bb); }
+}
+@media(prefers-reduced-motion:no-preference) {
+    .night #hero > .shot::after { transition: opacity .8s ease; }
+}
+/* Follow the side actually in view, whether reached by a drag, a key or a turn. */
+.night #hero .pager button {
+    font: 500 clamp(12px,.94vw,18px)/1.35 var(--font-display);
+    color: #f8e5c5;
+    letter-spacing: .105em;
+    gap: 1em;
+    text-transform: uppercase;
+}
+.night #hero .pager button:is(:hover,:focus-visible) { color: var(--gold); }
+@media (prefers-reduced-motion:no-preference) {    .hero .pager button:is(:hover,:focus-visible) svg { transform: rotate(-16deg); }
+    .hero .pager button:active svg { transform: scale(.87) rotate(12deg); }
+}
 /* It comes after the last word of the line above it. */
 html.js.night .hero .aim { transition: opacity .7s .45s; }
 html.js.night:not(.again) .hero .h1:not(.in) .aim { opacity: 0; transition: none; }
@@ -137,7 +204,7 @@ html.js.night:not(.again) .hero .h1:not(.in) .aim { opacity: 0; transition: none
     .night :is(.disclosures p,.built details > p,.reason,.findings dd), .night .caps li > p:last-child:not(:first-child),
     .night .built .gets, html.js.night .admitted small, .night .certification .profile, .night .record { font-size: 16px; line-height: 1.5; }
     .night .caps li:first-child > p:last-child { font-size: 18px; }
-    .night .reader-source a, .night .findings dt, .night .aside, .night .foot .foot-cols > div:last-child a { font-size: 14px; line-height: 1.5; }
+    .night .reader-source a, .night .findings dt, .night .aside { font-size: 14px; line-height: 1.5; }
     .night .foot .foot-legal p, .night #credits .foot-legal p { font-size: 13px; line-height: 1.5; }
     .night :is(.how-head .tag,.what-intro .tag,.reader-title .tag,.foot .foot-cols .tag) { font-size: 13px; letter-spacing: .115em; }
     .night :is(.how-head .tag,.what-intro .tag,.reader-title .tag) { margin: 0; }
@@ -146,7 +213,6 @@ html.js.night:not(.again) .hero .h1:not(.in) .aim { opacity: 0; transition: none
     html.js.night .admitted h2 { text-wrap: balance; }
     html.js.night .admitted h2 span { display: inline; max-width: none; margin: 0; }
     .night .admitted .plainly { margin: 10px 0 0; text-align: center; }
-    .night .scenarios { grid-template-columns: 3fr 3fr 4fr; }
     html.js.night .admitted ul { margin-top: 0; }
     .night .built h2 { margin-bottom: 14px; }
     /* The smallest phones, and those whose browser leaves little of the window. */
@@ -156,3 +222,319 @@ html.js.night:not(.again) .hero .h1:not(.in) .aim { opacity: 0; transition: none
     }
     @media (max-height: 620px) { .night .callout .line { font-size: min(15px,4.3vw); line-height: 1.42; } }
 }
+
+.night #hero h1.callout { margin: 0; font: inherit; letter-spacing: normal; text-transform: none; }
+.night #hero .callout .name { display: block; }
+.night :is(#what-title,.what-intro .statement,.built h2,.built .ti,#reader-question,.decision strong,#close .close-line),
+html.js.night #band .band-label,.night #band .band-label {
+    font-family: var(--book);
+    font-weight: 400;
+    text-transform: none;
+    letter-spacing: -.035em;
+}
+.night #band .band-label > span,.night #reader-question { text-wrap: balance; }
+.night #what-title > span:last-child,.night #band .tells { font-style: italic; color: #f3d7ab; }
+.night .built .acc summary { grid-template-rows: auto; row-gap: 0; min-height: 52px; }
+.night .what .what-intro { margin-bottom: 0; }
+.night .what .gloss .sting {
+    font-family: var(--book);
+    font-weight: 400;
+    font-style: italic;
+    letter-spacing: -.018em;
+    color: #f3d7ab;
+}
+.night .what .record-book { position: relative; z-index: 3; }
+.record-book > summary,.guide-links > summary {
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    width: fit-content;
+    min-height: 48px;
+    gap: 1.2em;
+    color: #eacc99;
+    font: 500 clamp(12px,.93vw,17px)/1.45 var(--font-display);
+    text-transform: uppercase;
+    letter-spacing: .1em;
+    list-style: none;
+}
+.record-book,.guide-links { display: flow-root; }
+.record-book > summary { margin: 0 auto; padding-block: 1rem; min-height: calc(48px + 2rem); }
+.guide-links { margin-top: .7em; }
+/* A focus cue inside the label stays intact while the panel clips. */
+#testing > summary:focus-visible {
+    outline: none;
+    text-decoration: underline 2px;
+    text-underline-offset: .45em;
+}
+.record-book > summary::-webkit-details-marker,.guide-links > summary::-webkit-details-marker { display: none; }
+:is(.record-book,.guide-links) > summary { position: relative; }
+@media (prefers-reduced-motion: no-preference) {    :is(.record-book,.guide-links) > summary { transition: color .25s ease; }
+}
+:is(.record-book,.guide-links) > summary:is(:hover,:focus-visible) { color: #fff2dd; }
+.reader-panel .aside:empty { min-height: 0; margin: 0; }
+.reader-panel .reader-source,.guide-links nav { display: flex; flex-wrap: wrap; margin: .8em 0 0; gap: 0 1.25em; }
+.guide-links nav { border-top: 1px solid #ecc48744; padding-top: .4em; }
+.guide-links nav a { display: flex; align-items: center; min-height: 44px; color: #ffe3bb; font-size: .93em; }
+
+.room-view { display: contents; }
+
+/* The upright sequence uses complete frames. The native scroll distance
+   between them also drives the camera, in either direction. */
+@media screen and (max-width:760px) and (min-height:541px), screen and (max-aspect-ratio:1/1) {
+    html.night :is(#how-it-works,#who-acts,#built-for,#reader) {
+        margin-top: 0;
+        min-height: 100svh;
+    }
+    html.night #what-we-do {
+        --crown: clamp(15svh,43svh - .3*var(--wide),22svh);
+        --melt: var(--crown);
+        --wide: min(158vw,91svh);
+        --say: calc(var(--melt) + .55*var(--wide) + 3svh);
+        --at: 0px;
+        --tall: max(100svh,var(--say) + 3.9*var(--type) + 3rem);
+        scroll-margin-top: 0;
+        margin-top: 0;
+    }
+    /* The record extends below the first screen. Its height must not
+       recenter the globe or resize the light under its foot. */
+    html.night #who-acts {
+        --room-pad: max(7svh,3rem);
+        --record-label: calc(48px + 2rem);
+        display: grid;
+        align-content: start;
+        grid-template-columns: minmax(0,1fr);
+        padding-block: var(--room-pad);
+    }
+    html.night #who-acts::before { height: 100svh; }
+    html.night #who-acts .what-intro {
+        min-height: calc(100svh - 2*var(--room-pad) - var(--record-label));
+        align-content: center;
+    }
+    html.night #who-acts #testing > summary { min-height: var(--record-label); }
+    html.night #built-for {
+        --melt: clamp(48px,9svh,95px);
+        --wide: min(165vw,84svh);
+        padding-block: calc(var(--melt) + var(--wide)*.465) max(6svh,2rem);
+    }
+    /* Leave the last control clear of the edge on short phones. */
+    @media (max-width: 600px) and (max-height: 700px) and (orientation: portrait) {
+        html.night #who-acts .atlas { width: min(84vw,44svh,max(32svh,86svh - 290px)); }
+        html.night #who-acts { --record-label: 66px; }
+        html.night #built-for { padding-bottom: 2.6svh; }
+        html.night #built-for .acc summary { min-height: clamp(44px,11svh - 20px,52px); padding-block: .5rem; }
+    }
+    html.night #reader {
+        min-height: calc(100svh + .7*var(--fall));
+        padding-top: max(6svh,2.2rem);
+        padding-bottom: calc(.7*var(--fall) + max(5svh,1.8rem));
+    }
+    @media (prefers-reduced-motion:no-preference) {
+        /* Match the wide vault's time on screen, including its overlap.
+           Reveal the upper part of the same photograph above the statue. */
+        html.js.night:not(.flat) #band { height: calc(172svh + var(--over)); }
+        html.js.night #what-we-do {
+            margin-top: calc(-1*var(--over));
+            overflow: clip visible;
+            --dawn: calc(.21*var(--wide));
+            --lip: 0px;
+            --first: -12svh;
+            --next: 18svh;
+            height: calc(var(--tall) + 42svh);
+            grid-template-rows: 1fr;
+            --promise-at: 30svh;
+            scroll-margin-top: calc(-1*var(--promise-at));
+        }
+        html.js.night #what-we-do > i { display: block; }
+        html.js.night #what-we-do > .shot {
+            --melt: calc(var(--wide)*731/1672);
+            transform-origin: 69% var(--melt);
+            top: calc(var(--crown) - var(--melt));
+            height: calc(var(--tall) + var(--melt) - var(--crown));
+        }
+        html.js.night :is(#what-we-do,#built-for) > .shot,
+        html.js.night :is(#what-we-do .statement > span,.what-intro .statement > span,.reader-title),
+        html.js.night #who-acts::before, html.js.night #who-acts .atlas { animation: none; }
+        /* The next scene moves a full screen during the dissolve. WebKit
+           can otherwise follow a child of that scene and skip the globe. */
+        html.js.night main section { overflow-anchor: none; }
+        /* A counter-translation can round differently from a compositor scroll.
+           Keep the section as the scroll target and fix its contents as a unit.
+           Use the same grid for the threshold, the globe and the mask. */
+        html.js.night section.held > .room-view {
+            position: fixed;
+            inset: 0 0 auto;
+            display: grid;
+            grid-template: inherit;
+            place-content: inherit;
+            place-items: inherit;
+            gap: inherit;
+            min-height: 100svh;
+            padding: inherit;
+            z-index: 1;
+        }
+        html.js.night #reader.held { height: var(--reader-height,auto); }
+        html.js.night #reader.held > .room-view { min-height: inherit; }
+        /* Match the section ID used for the absolute artwork in iris.css.
+           The envelope and the question share one viewport during the fade. */
+        html.js.night #how-it-works.held > .ball,
+        html.js.night section.held > .shot,
+        html.js.night #who-acts.held::before {
+            position: fixed;
+            top: 0;
+            bottom: auto;
+            height: 100svh;
+        }
+        /* Keep each word on its baseline while its line fades in. */
+        html.js.night #what-title .w > span,
+        html.js.night .what-intro :is(.w > span,.gloss[data-r]) {
+            translate: none;
+            transition-property: opacity;
+        }
+        html.js.night main section.passing, html.js.night main section.passing * { pointer-events: none; }
+    }
+}
+
+@media screen and (orientation:landscape) and (max-height:540px) {
+    html.js.night #what-we-do > i { display: block; top: min(95%, 72svh + var(--n)*12svh); }
+}
+
+/* Drive the long, overlapping exposures on the compositor. The vault and
+   the last flight have one shared WebGL camera and keep their own timing. */
+@supports (animation-timeline:view()) and (animation-range:entry 0% entry 100%) {
+    @keyframes statue-pause { from { translate: 0 0; } to { translate: 0 42svh; } }
+    @keyframes fade-room-in {
+        from, 29% { opacity: 0; animation-timing-function: ease-in-out; }
+        71%, to { opacity: 1; }
+    }
+    @keyframes fade-room-out {
+        from, 29% { opacity: 1; animation-timing-function: ease-in-out; }
+        71%, to { opacity: 0; }
+    }
+    @keyframes room-in {
+        from { translate: 0 -100svh; opacity: 0; }
+        29% { opacity: 0; animation-timing-function: ease-in-out; }
+        71% { opacity: 1; }
+        to { translate: 0 0; opacity: 1; }
+    }
+    @keyframes room-out {
+        from { translate: 0 0; opacity: 1; }
+        29% { opacity: 1; animation-timing-function: ease-in-out; }
+        71% { opacity: 0; }
+        to { translate: 0 100svh; opacity: 0; }
+    }
+    @media screen and (prefers-reduced-motion:no-preference) and (max-width:760px) and (min-height:541px),
+           screen and (prefers-reduced-motion:no-preference) and (max-aspect-ratio:1/1) {
+        html.js.night #what-we-do {
+            view-timeline: --statue block;
+            view-timeline-inset: 0 calc(100% - 100svh);
+            animation: room-out linear forwards;
+            animation-timeline: view();
+            animation-range: exit 0% exit 100%;
+        }
+        /* The portrait stays still during the verse. Start the lamp's path
+           at the same point the menu chooses, with the mask and print aligned. */
+        html.js.night #what-we-do .lamp :is(.pool,img) {
+            --face: calc(100svh + var(--promise-at));
+        }
+        html.js.night #what-we-do > :is(.shot,.why-row) {
+            animation: statue-pause linear both;
+            animation-timeline: --statue;
+            animation-range: contain 0% contain 100%;
+        }
+        @keyframes leave-verse { from { opacity: 1; } to { opacity: 0; } }
+        html.js.night #what-we-do #what-title {
+            animation: leave-verse ease-in-out both;
+            animation-timeline: --statue;
+            animation-range: exit 6% exit 35%;
+        }
+        html.js.night :is(#how-it-works,#who-acts,#built-for) {
+            animation: room-in linear backwards, room-out linear forwards;
+            animation-timeline: view(), view();
+            animation-range: entry 0% entry 100%, exit 0% exit 100%;
+        }
+        html.js.night :is(#how-it-works,#who-acts,#built-for).held {
+            animation-name: fade-room-in, fade-room-out;
+        }
+        html.js.night #how-it-works { view-timeline: --ball block; }
+        html.js.night #how-it-works .exchange {
+            animation: leave-verse ease-in-out both;
+            animation-timeline: --ball;
+            animation-range: exit 25% exit 50%;
+        }
+        html.js.night #reader {
+            animation: room-in linear backwards;
+            animation-timeline: view();
+            animation-range: entry 0% entry 100%;
+        }
+        html.js.night #reader.held { animation-name: fade-room-in; }
+    }
+}
+
+/* Begin with all four edges of the envelope in view. The camera moves
+   towards the wax only once the room itself has finished coming in. */
+@media screen and (prefers-reduced-motion:no-preference) {
+    html.js.night #how-it-works .ball,
+    html.js.night #how-it-works .invitation { animation: none; }
+    html.js.night #how-it-works .invitation {
+        scale: 1;
+        transition: opacity .98s var(--ease-out),transform 1.9s var(--ease-out),scale .85s ease-in-out;
+    }
+    html.js.night #how-it-works.arrived .invitation {
+        scale: 1.115;
+        transition-duration: .98s,1.9s,4.6s;
+        transition-timing-function: var(--ease-out),var(--ease-out),cubic-bezier(.24,.08,.14,1);
+        transition-delay: 0s,0s,.18s;
+    }
+}
+@media screen and (orientation:portrait), screen and (max-width:660px) and (min-height:520px) {
+    html.js.night #how-it-works {
+        background: none;
+        border: 0;
+        box-shadow: none;
+    }
+    html.js.night #how-it-works .ball {
+        mask-image: linear-gradient(transparent,#000 11svh,#000 calc(100% - 10svh),transparent);
+    }
+    html.js.night #how-it-works .invitation {
+        --axis: 12%;
+        height: min(96vw,52svh);
+        top: calc(31svh - min(46vw,25svh));
+        transform-origin: 50% 45%;
+        mask-image: linear-gradient(transparent,#000 12% 74%,transparent);
+    }
+    @media (prefers-reduced-motion:no-preference) {
+        html.js.night #how-it-works.arrived .invitation { scale: 1.29; }
+    }
+}
+
+/* The light keeps falling along the thread until somebody follows it. */
+.hero .explore { --drop: clamp(34px,6.4svh,96px); gap: 13px; bottom: max(1.5rem,2.6svh); transition: color .3s ease; }
+.hero .explore::after { content: ""; width: 1px; height: var(--drop); background: linear-gradient(#dbb58400,#ffe1af66 40%,#d9a75a8c); }
+.hero .explore::before { content: ""; position: absolute; left: calc(50% - 1.3em); bottom: calc(var(--drop) - 1.3em); width: 2.6em; height: 2.6em; background: var(--glint); transform: translateY(var(--drop)) scale(.5); }
+.hero .explore:is(:hover,:focus-visible) { color: #fff6e6; }
+@media (prefers-reduced-motion:no-preference) {
+    .hero .explore::before { animation: falling 3.8s cubic-bezier(.5,.05,.6,1) infinite; }
+    .hero.away .explore::before { animation-play-state: paused; }
+    .hero .explore:is(:hover,:focus-visible)::before { animation-duration: 1.5s; }
+}
+@keyframes falling {
+    0% { transform: translateY(0) scale(.2); opacity: 0; }
+    16% { opacity: 1; }
+    70% { transform: translateY(var(--drop)) scale(.72); opacity: 1; }
+    82% { transform: translateY(var(--drop)) scale(.95) rotate(20deg); opacity: 1; }
+    100% { transform: translateY(var(--drop)) scale(.2) rotate(45deg); opacity: 0; }
+}
+/* Three faces of the card, three places for the star. */
+.hero .pager button span { position: relative; padding-bottom: .1em; }
+.hero .pager button span::before { content: ""; position: absolute; inset: auto 0 calc(-.62em - 1.5px); height: 4px; background: radial-gradient(circle at 50% 50%,#f0c583 1.4px,transparent 1.9px) 0 50%/4px 4px no-repeat,radial-gradient(circle at 50% 50%,#f0c583 1.4px,transparent 1.9px) 50% 50%/4px 4px no-repeat,radial-gradient(circle at 50% 50%,#f0c583 1.4px,transparent 1.9px) 100% 50%/4px 4px no-repeat,linear-gradient(#d9ab6780 0 0) 50%/100% 1px no-repeat; }
+.hero .pager button span::after { content: ""; position: absolute; left: -1.2em; bottom: calc(-.62em + .5px - 1.2em); width: calc(100% + 2.4em); height: 2.4em; background-image: var(--glint); background-position: 0 50%; background-size: 2.4em 2.4em; background-repeat: no-repeat; transform: translateX(calc(var(--side,0)*(50% - 1.2em))); }
+@media (prefers-reduced-motion:no-preference) {
+    .hero .pager button svg { transition: transform .5s var(--ease-out); }
+    .hero .pager button span::after { transition: transform .85s cubic-bezier(.3,.7,.2,1); }
+    .hero .pager button:is(:hover,:focus-visible) svg { transform: rotate(-16deg); }
+    .hero .pager button:active svg { transform: scale(.87) rotate(12deg); }
+}
+html body .record-book > summary.wick { display: flex; --under: calc(.5em + 1rem); margin: 0 auto; padding-block: 1rem; min-height: calc(48px + 2rem); }
+.guide-links > summary { gap: .5em; }
+.guide-links > summary .kindle { width: 2.6em; height: 2.6em; }
+

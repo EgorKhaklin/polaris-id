@@ -11503,6 +11503,12 @@ def test_site_pages_render_under_their_headers_check_discriminates(tmp_path):
 
     assert result() == "OK", \
         "must PASS when the policy is strict and the page loads only same-origin stylesheets and images (a canonical link loads nothing)"
+    # The version belongs to the request. The file and every URL in it still need checking.
+    revised = page.replace('href="a.css"', 'href="/a.css?v=abc123"')
+    assert result(site__index_dot_html=revised) == "OK"
+    assert result(site__index_dot_html=revised, site__a_dot_css=None) == "FAIL"
+    assert result(site__index_dot_html=revised,
+                  site__a_dot_css="body{background:url(https://elsewhere.test/img)}") == "FAIL"
     with_fonts = headers.replace("img-src 'self';", "img-src 'self'; font-src 'self';")
     same_origin_sets = ('<img src="logo.png" srcset="logo-1.png 1x, logo-2.png 2x" alt="">\n'
                         '<picture><source type="image/avif" srcset="a-640.avif 640w, a-1280.avif 1280w">'

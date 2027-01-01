@@ -10,6 +10,32 @@ const test = require('node:test');
 const site = path.join(__dirname, '../../site');
 const pages = fs.readdirSync(site).filter(name => name.endsWith('.html'));
 
+test('the home page does not queue a hidden closing card or a guide-only font', () => {
+    const home = fs.readFileSync(path.join(site, 'index.html'), 'utf8');
+    assert.doesNotMatch(home, /id="close-bg"/);
+    assert.doesNotMatch(home, /rel="preload"[^>]*jetbrains-mono/);
+    assert.match(home, /rel="preload"[^>]*fonts\/inter\.[\da-f]+\.woff2" as="font"[^>]*crossorigin/);
+});
+
+test('the biometric illustration waits for the reader or an open disclosure', () => {
+    const css = fs.readFileSync(path.join(site, 'reader.css'), 'utf8');
+    const js = fs.readFileSync(path.join(site, 'reader.js'), 'utf8');
+    assert.doesNotMatch(css, /^\.study-art\s*\{[^}]*url\(/m);
+    assert.match(css, /\.studies\.prepared \.study-art,\s*\.guide-links\[open\] \.study-art\s*\{[^}]*studies\.webp/);
+    assert.match(js, /function expose\(on\)\s*\{[^}]*if\(on\)\s*\{[^}]*studies\??\.classList\.add\('prepared'\)/);
+});
+
+test('the contact POST keeps its origin in WebKit without sharing the page path or query', () => {
+    const source = fs.readFileSync(path.join(site, 'contact.js'), 'utf8');
+    const post = source.match(/window\.fetch\('\/api\/contact',\s*\{([\s\S]*?)\}\)\.then/);
+    assert.ok(post, 'expected a request to the contact worker');
+    assert.match(post[1], /method:\s*'POST'/);
+    assert.match(post[1], /mode:\s*'same-origin'/);
+    // An empty referrer also suppresses Origin in WebKit. The worker rejects null.
+    assert.doesNotMatch(post[1], /\breferrer\s*:/);
+    assert.match(post[1], /referrerPolicy:\s*'strict-origin'/);
+});
+
 test('a shared link has one picture', () => {
     // Some apps show every og:image a page offers, side by side.
     let shown = 0;

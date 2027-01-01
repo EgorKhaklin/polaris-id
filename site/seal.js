@@ -27,6 +27,7 @@
             gl_Position=vec4(surface.xy,-surface.z,1.-surface.z/5.72);
         }`;
     const fs='precision highp float;\n'+basis+`
+        ${glue.lightResponse}
         uniform vec3 fire;
         uniform float breathe;
         float height(vec2 p) { return texture2D(material,p).x; }
@@ -68,11 +69,11 @@
             vec3 metal=foil*(.046+light*.71+.15*fog)*edge;
             metal+=foil*(1.44*shine+.3*lobe(max(dot(N,H),0.),.24))*power;
             metal+=vec3(.8,.88,1.)*(.56*rim+.08*grazing)*occl;
-            vec3 colour=mix(wax,metal,min(1.,m.z*1.1));
-            colour=colour/(.84+.59*colour);
-            gl_FragColor=vec4(pow(max(colour,vec3(0.)),vec3(.51)),1.);
+            vec3 color=mix(wax,metal,min(1.,m.z*1.1));
+            color=color/(.84+.59*color);
+            gl_FragColor=vec4(finishLight(pow(max(color,vec3(0.)),vec3(.51))),1.);
         }`;
-    async function mould(){
+    async function mold(){
         canvas.width=canvas.height=1;
         const gl=glue.context(canvas,{alpha:true,antialias:true,depth:true});
         if(!gl || !gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS)) return;
@@ -164,7 +165,7 @@
     function warm(){
         if(!pending&&!render&&!still.matches) {
             pending=true;
-            mould().then(draw=>{pending=false;render=draw;schedule();}).catch(()=>{pending=false;});
+            mold().then(draw=>{pending=false;render=draw;schedule();}).catch(()=>{pending=false;});
         }
     }
     function expose(on){

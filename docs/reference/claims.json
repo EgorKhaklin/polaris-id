@@ -9,12 +9,12 @@
         "README.md"
       ],
       "evidence": [
-        "file:docs/assets/door-9d4af891.svg",
-        "file:docs/assets/door-tall-3a69b3c6.svg",
+        "file:docs/assets/door-d738f194.svg",
+        "file:docs/assets/door-tall-a5b16997.svg",
         "file:site/index.html"
       ],
       "reproduce": null,
-      "why": "The site's opening line over the Polaris card reference design and the night cathedral, in a wide and a tall cut. It states nothing else."
+      "why": "The line beneath the name and the statue at the end of the site, in a wide and a tall cut. It states nothing else."
     },
     {
       "id": "openid-certified-mark",
@@ -555,7 +555,7 @@
     {
       "id": "site-six-wallets-description",
       "kind": "statement",
-      "claim": "In testing, Polaris accepted credentials from eight independently built wallets without any changes to those wallets.",
+      "claim": "In testing, Polaris accepted credentials from eight independently built wallets, and not one of them had to change.",
       "surfaces": [
         "site/index.html"
       ],
@@ -799,7 +799,7 @@
     {
       "id": "site-signed-ml-dsa-65",
       "kind": "statement",
-      "claim": "Your Polaris credential is signed with post-quantum cryptography: ML-DSA-65, from a standard published by NIST.",
+      "claim": "Your Polaris credential is signed with ML-DSA-65, post-quantum cryptography from a standard published by NIST.",
       "surfaces": [
         "site/index.html"
       ],

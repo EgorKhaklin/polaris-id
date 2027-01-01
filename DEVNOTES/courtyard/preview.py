@@ -59,7 +59,8 @@ def catalog(site):
             continue  # an editor replaced the file while we were scanning
         newest = max(newest, modified)
         assets[path.relative_to(site).as_posix()] = path
-    for name in ("privacy", "contact", "rights"):
+    for name in ("privacy", "contact", "rights", "eu-wallet-python",
+                 "over-18-without-name", "post-quantum-signature"):
         if name + ".html" in assets:
             assets[name] = assets[name + ".html"]
     return assets, f"{newest}-{len(assets)}"

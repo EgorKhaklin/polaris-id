@@ -4,6 +4,89 @@
 // highlight move, leaving each interactive hit area where it was.
 (() => {
     'use strict';
+    /* ---- menu ----------------------------------------------------------- */
+    const root = document.documentElement;
+    const top = document.querySelector('#top');
+    const $ = (selector, parent=document) => parent.querySelector(selector);
+    const menu = $('#menu');
+    const menuBtn = $('#menu-btn');
+    if (!menu || !menuBtn) return;
+    menu.inert = true;
+    menu.hidden = false;
+    root.classList.add('menu-ready');
+    // Beside the chapters stands the room that each of them leads to. The pictures are sent for when the menu is
+    // first wanted, and none comes up before it is whole.
+    const nav = $('nav', menu), chapters = [...nav.querySelectorAll('a')].slice(0,5), view = document.createElement('div');
+    const marks = ['40e246e73320','2ed164d33530','de92d8c6931d','0f3a68d412c5','b0a79c95d056'];
+    view.className = 'menu-view';
+    view.setAttribute('aria-hidden','true');
+    const rooms = chapters.map(() => {
+        const room = new Image();
+        room.alt = '';
+        room.addEventListener('load', () => room.classList.add('whole'));
+        view.append(room);
+        return room;
+    });
+    nav.before(view);
+    let called = false;
+    function call() {
+        if (called || navigator.connection?.saveData) return;
+        called = true;
+        rooms.forEach((room,i) => { room.src = '/cathedral/chapter-'+(i+1)+'.webp?v='+marks[i]; });
+    }
+    function show(link) {
+        const at = chapters.indexOf(link);
+        if (at >= 0) rooms.forEach((room,i) => room.classList.toggle('shown',i === at));
+    }
+    for (const type of ['pointerenter','focus','touchstart']) menuBtn.addEventListener(type, call, {passive:true});
+    for (const type of ['pointerover','focusin']) nav.addEventListener(type, ev => show(ev.target.closest('a')));
+    function menuFocus(open) {
+        [top, $('main'), $('footer')].forEach(function (node) { node.inert = open; });
+        menu.inert = !open;
+        menu.toggleAttribute('data-lenis-prevent', open);
+        if (open) {
+            menu.scrollTop = 0;
+            call();
+            $('a', menu).focus({ preventScroll: true });
+            // After the focus, which would show the first room: the visitor sees the one they come from.
+            show(chapters.find(link => link.classList.contains('on')) || chapters[0]);
+        }
+        else { menuBtn.focus({ preventScroll: true }); }
+        document.dispatchEvent(new Event('plr-menu'));
+    }
+    function closeMenu(animate = true) {
+        if (!root.classList.contains('menu-open')) { return; }
+        root.classList.remove('menu-open');
+        menuFocus(false);
+        menuBtn.setAttribute('aria-expanded', 'false');
+        if (animate) window.pageDust?.menu?.(false);
+    }
+    menuBtn.addEventListener('click', function () {
+        root.classList.add('menu-open');
+        menuBtn.setAttribute('aria-expanded', 'true');
+        menuFocus(true);
+        window.pageDust?.menu?.(true);
+    });
+    if ($('#menu-close')) { $('#menu-close').addEventListener('click', closeMenu); }
+    menu.addEventListener('click', function (ev) { if (!ev.target.closest('nav')) closeMenu(); });
+    const leaveMenu = () => closeMenu(false);
+    window.addEventListener('popstate', leaveMenu);
+    window.addEventListener('pagehide', leaveMenu);
+    menu.querySelectorAll('a').forEach(function (a) { a.addEventListener('click', leaveMenu); });
+    document.addEventListener('keydown', function (ev) {
+        if (!root.classList.contains('menu-open')) { return; }
+        if (ev.key === 'Escape') { closeMenu(); }
+        if (ev.key !== 'Tab') { return; }
+        var first = $('a', menu), last = $('#menu-close');
+        if (document.activeElement === (ev.shiftKey ? first : last)) {
+            ev.preventDefault();
+            (ev.shiftKey ? last : first).focus();
+        }
+    });
+})();
+
+(() => {
+    'use strict';
     const still=matchMedia('(prefers-reduced-motion: reduce)');
     const cast=new Map();
     let frame=0,last=0;
@@ -70,7 +153,7 @@
         s.top=top;
         if(!frame)frame=requestAnimationFrame(tick);
     }
-    const buttons=document.querySelectorAll('.btn,.copy,.menu-btn,.menu-close,#enter');
+    const buttons=document.querySelectorAll('.btn,.copy,#enter');
     for(const node of buttons) {
         let hovering=false;
         const move=e=>{
@@ -133,23 +216,17 @@
         chart.classList.add('mapped');
     }
 
-    // One piece of brass travels under all the engravings. Reveal only the
-    // portion of the dark ink directly over it, including during reversals.
+    // One star travels along the thread under all the cases, and is drawn
+    // out a little while it is on its way.
     // Read sizes only when the group changes size, never inside the spring.
     function selector(group) {
-        const choices=[...group.querySelectorAll('button')];
+        const choices=[...group.querySelectorAll('label')];
+        if(!choices.length)return;
         const edge=coord(0),width=coord(0);
         let previous=0,frame=0,bounds=[],destination;
-        for(const button of choices) {
-            const cover=document.createElement('span');
-            cover.setAttribute('aria-hidden','true');
-            cover.className='inlay';
-            cover.dataset.ink=button.textContent;
-            button.append(cover);
-        }
         function draw() {
-            group.style.setProperty('--edge-x',edge.value.toFixed(3)+'px');
-            group.style.setProperty('--band',width.value.toFixed(3)+'px');
+            group.style.setProperty('--at',(edge.value+.5*width.value).toFixed(2)+'px');
+            group.style.setProperty('--rush',Math.min(1,Math.abs(edge.speed)/2600).toFixed(3));
         }
         function finish() {
             cancelAnimationFrame(frame);
@@ -163,14 +240,14 @@
         function move(now) {
             const dt=previous?Math.min(.08,Math.max(0,(now-previous)*.001)):.012;
             previous=now;
-            advance(edge,destination.x,13.5,dt);
-            advance(width,destination.width,13.5,dt);
+            advance(edge,destination.x,13,dt);
+            advance(width,destination.width,13,dt);
             draw();
             if(edge.speed||width.speed) frame=requestAnimationFrame(move);
             else finish();
         }
         function choose() {
-            const i=choices.findIndex(button=>button.getAttribute('aria-pressed')==='true');
+            const i=choices.findIndex(label=>label.querySelector('input').checked);
             if(!bounds[i]||destination===bounds[i])return;
             destination=bounds[i];
             if(still.matches||document.hidden||!group.classList.contains('sliding'))finish();
@@ -180,84 +257,209 @@
             const rects=choices.map(button=>button.getBoundingClientRect());
             if(!rects[0].width)return;
             bounds=rects.map(r=>({x:r.left-rects[0].left,width:r.width}));
-            choices.forEach((button,i)=>button.style.setProperty('--origin',bounds[i].x+'px'));
             choose();
             finish();
             group.classList.add('sliding');
         }
         const observer=new MutationObserver(choose);
-        observer.observe(group,{subtree:true,attributes:true,attributeFilter:['aria-pressed']});
+        observer.observe(group,{attributes:true,attributeFilter:['data-case']});
+        group.addEventListener('change',choose);
         const sizes=new ResizeObserver(measure);
         for(const button of choices)sizes.observe(button);
         still.addEventListener('change',finish);
         document.addEventListener('visibilitychange',finish);
         measure();
     }
-    if(window.ResizeObserver&&window.MutationObserver&&CSS.supports('clip-path','inset(0)')) {
-        document.querySelectorAll('.seg').forEach(selector);
+    if(window.ResizeObserver&&window.MutationObserver) {
+        document.querySelectorAll('.scenarios').forEach(selector);
     }
+})();
 
-    // Where the browser can interpolate ::details-content, let the
-    // native named group do the work. Other engines need both rows
-    // paintable while one opens and the previous one folds away.
-    const group=document.querySelector('.acc');
-    if(!group || !Element.prototype.animate ||
-        CSS.supports('selector(details::details-content) and (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete)')) return;
-    const rows=[...group.querySelectorAll('details')];
-    const moving=new Map();
-    function settle(row,show){
-        const active=moving.get(row);
-        if(active) {
-            active.size.cancel();
-            active.text.cancel();
-            moving.delete(row);
-        }
-        row.open=show;
-        row.firstElementChild.removeAttribute('aria-expanded');
-        row.lastElementChild.inert=false;
+// Folding panels share one clock for the outgoing and incoming answers.
+// Native summaries still handle keyboard activation and work without JS.
+(() => {
+    'use strict';
+    const still = matchMedia('(prefers-reduced-motion: reduce)');
+    const moving = new Map();
+    const rows = [...document.querySelectorAll('.acc details')];
+    const ledger = document.querySelector('.ledger');
+    if (!rows.length && !ledger && !document.querySelector('.record-book, .guide-links')) return;
+
+    function expanded(row) {
+        return moving.get(row)?.show ?? (row === ledger ? !row.classList.contains('folded') : row.open);
+    }
+    function display(row, show) {
+        if (row === ledger) row.classList.toggle('folded', !show);
+        else row.open = show;
+    }
+    function cancel(row) {
+        const active = moving.get(row);
+        if (!active) return;
+        moving.delete(row);
+        active.size.cancel();
+        active.fades.forEach(fade => fade.cancel());
+    }
+    function settle(row) {
+        const {show, label, parts} = moving.get(row);
+        display(row, show);
+        cancel(row);
+        if (row !== ledger) label.removeAttribute('aria-expanded');
+        parts.forEach(part => { part.inert = false; });
         row.removeAttribute('data-closing');
         row.removeAttribute('data-moving');
     }
-    function change(row,show){
-        const active=moving.get(row);
-        if((active?.show??row.open)===show)return;
-        if(still.matches)return settle(row,show);
-        const label=row.firstElementChild,copy=row.lastElementChild;
-        const current=row.getBoundingClientRect().height;
-        const alpha=row.open?Number(getComputedStyle(copy).opacity):0;
-        const y=row.open?getComputedStyle(copy).transform:'translateY(-7px)';
-        settle(row,true);
-        row.toggleAttribute('data-closing',!show);
-        row.setAttribute('data-moving','');
-        copy.inert=!show;
-        label.setAttribute('aria-expanded',String(show));
-        const style=getComputedStyle(row);
-        const low=label.getBoundingClientRect().height+parseFloat(style.borderTopWidth)+parseFloat(style.borderBottomWidth);
-        const high=low+copy.getBoundingClientRect().height+parseFloat(getComputedStyle(copy).marginBottom);
-        const target=show?high:low;
-        const amount=clamp(Math.abs(target-current)/Math.max(1,high-low));
-        const duration=260+600*Math.sqrt(amount);
-        const size=row.animate([{height:current+'px'},{height:target+'px'}],{
-            duration,easing:'cubic-bezier(.28,.015,.19,1)',fill:'both'
+    function change(row, show) {
+        if (expanded(row) === show) return;
+        const list = row === ledger;
+        const label = list ? row.nextElementSibling : row.firstElementChild;
+        const parts = [...row.children].slice(list ? 5 : 1);
+        if (list) {
+            label.firstElementChild.textContent = show ? 'Show fewer' : 'Show all 16';
+            label.setAttribute('aria-expanded', String(show));
+        }
+        if (!row.animate || still.matches || document.hidden) {
+            if (moving.has(row)) settle(row);
+            display(row, show);
+            return;
+        }
+        // Read the painted frame before cancelling. Even a mid-fold reversal
+        // starts exactly where the last animation left the edge and text.
+        const before = row.getBoundingClientRect().height;
+        const fade = !list && !row.classList.contains('record-book');
+        const opacity = fade && row.open ? Number(getComputedStyle(parts[0]).opacity) : 0;
+        cancel(row);
+        display(row, true);
+        row.setAttribute('data-moving', '');
+        row.toggleAttribute('data-closing', !show);
+        label.setAttribute('aria-expanded', String(show));
+        parts.forEach(part => { part.inert = !show; });
+        const box = row.getBoundingClientRect();
+        const edge = list ? row.children[4] : label;
+        const low = edge.getBoundingClientRect().bottom - box.top + parseFloat(getComputedStyle(row).borderBottomWidth);
+        // The record spans several screens. Release the rest below the fold
+        // after the first screen opens, without scaling its sticky scenes.
+        const high = list ? box.height : Math.min(box.height, low + 1.5 * window.innerHeight);
+        const from = Math.min(before, high);
+        const to = show ? high : low;
+        const fraction = Math.min(1, Math.abs(to - from) / Math.max(1, high - low));
+        const duration = (box.height > high || list ? 570 : 420) * Math.sqrt(fraction);
+        const size = row.animate([{height: from + 'px'}, {height: to + 'px'}], {
+            duration, easing: 'cubic-bezier(.22,.65,.21,1)', fill: 'both'
         });
-        const text=copy.animate([{opacity:alpha,transform:y},
-            {opacity:show?1:0,transform:show?'none':'translateY(-7px)'}],{
-            duration:duration*(show?.74:.46),delay:show&&alpha<.01?duration*.12:0,
-            easing:show?'ease-out':'ease-in',fill:'both'
-        });
-        moving.set(row,{size,text,show});
-        size.onfinish=()=>{if(moving.get(row)?.size===size)settle(row,show);};
+        const fades = fade ? parts.map(part => part.animate([{opacity}, {opacity: show ? 1 : 0}], {
+            duration: duration * (show ? .76 : .46), delay: show && opacity < .01 ? duration * .1 : 0,
+            easing: show ? 'ease-out' : 'ease-in', fill: 'both'
+        })) : [];
+        moving.set(row, {size, fades, show, label, parts});
+        size.onfinish = () => { if (moving.get(row)?.size === size) settle(row); };
     }
-    for(const row of rows){
+    const guides = [...document.querySelectorAll('.guide-links')];
+    const compactReader = matchMedia('(max-width: 860px), (max-width: 960px) and (max-height: 540px), (max-aspect-ratio: 27/25)');
+    let lastGuide;
+    function closeOtherGuides(keep) {
+        if (!compactReader.matches) return;
+        for (const guide of guides) if (guide !== keep) change(guide, false);
+    }
+    if (guides.length) {
+        const reconcile = () => {
+            const focused = document.activeElement?.closest('.guide-links');
+            closeOtherGuides(focused || (lastGuide && expanded(lastGuide) ? lastGuide : guides.find(expanded)));
+        };
+        compactReader.addEventListener('change', reconcile);
+        reconcile();
+    }
+    for (const row of [...rows, ...document.querySelectorAll('.record-book'), ...guides]) {
+        // Keep both answers visible until the old one has rolled shut.
         row.removeAttribute('name');
-        row.firstElementChild.addEventListener('click',e=>{
-            if(e.defaultPrevented)return;
-            e.preventDefault();
-            const show=!(moving.get(row)?.show??row.open);
-            for(const other of rows)change(other,other===row&&show);
+        row.firstElementChild.addEventListener('click', event => {
+            if (event.defaultPrevented) return;
+            event.preventDefault();
+            const show = !expanded(row);
+            if (show && rows.includes(row)) {
+                for (const other of rows) if (other !== row) change(other, false);
+            } else if (show && guides.includes(row)) {
+                lastGuide = row;
+                closeOtherGuides(row);
+            }
+            change(row, show);
+            // On a small screen a row opens under the window's foot. The page comes along with it, and goes back.
+            if (guides.includes(row) && compactReader.matches) {
+                const box = row.getBoundingClientRect(), full = show ? [...row.children].reduce((low, part) => Math.max(low, part.getBoundingClientRect().bottom), 0) : 0;
+                window.polarisStage?.lean?.(row.closest('section'), show ? Math.min(full+22-window.innerHeight, box.top-84) : -Infinity);
+            }
         });
     }
-    still.addEventListener('change',()=>{
-        if(still.matches)for(const [row,{show}] of moving)settle(row,show);
+    // The button travels with the lower edge. Keep it out of the ordered
+    // list so it never interrupts the names or becomes a seventeenth project.
+    if (ledger?.children[5]) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'more';
+        more.setAttribute('aria-expanded', 'false');
+        more.innerHTML = '<span>Show all 16</span><i class="vw kindle" aria-hidden="true"></i>';
+        ledger.after(more);
+        ledger.classList.add('folded');
+        more.addEventListener('click', () => {
+            const show = !expanded(ledger);
+            // A long fold can otherwise carry the button behind the fixed header.
+            const returnToList = !show && ledger.getBoundingClientRect().top < 0;
+            change(ledger, show);
+            if (returnToList) {
+                ledger.scrollIntoView({block: 'start', behavior: still.matches ? 'instant' : 'smooth'});
+            }
+            if (show && more.matches(':focus-visible')) {
+                ledger.children[5].firstElementChild.focus({preventScroll: true});
+            }
+        });
+    }
+    function finish() {
+        for (const row of moving.keys()) settle(row);
+    }
+    still.addEventListener('change', finish);
+    document.addEventListener('visibilitychange', finish);
+    let width = window.innerWidth;
+    window.addEventListener('resize', () => {
+        if (width !== window.innerWidth) finish();
+        width = window.innerWidth;
     });
+})();
+
+(() => {
+    'use strict';
+    /* ---- the header beside the story ------------------------------------ */
+    // On the other pages it travels as it does in the story: out of the way going down, back on the way up.
+    const top = document.querySelector('#top');
+    if (!top || !document.body.matches('.correspondence,.lost,.notice')) return;
+    let turn = 0, away = false, near = false, frame = 0;
+    function hold(next, y) {
+        if (next === away) return;
+        away = next;
+        turn = y;
+        top.classList.toggle('tucked',away);
+    }
+    function travel() {
+        frame = 0;
+        const y = Math.max(0,Math.min(scrollY,document.documentElement.scrollHeight-innerHeight));
+        const tall = top.offsetHeight;
+        if (away ? y > turn : y < turn) turn = y;
+        if (y <= tall*.5 || near || top.matches(':focus-within')) hold(false,y);
+        else if (!away && y-turn > 24) hold(true,y);
+        else if (away && turn-y > 12) hold(false,y);
+        top.classList.toggle('afloat',y > 8);
+    }
+    const ask = () => { frame ||= requestAnimationFrame(travel); };
+    // A page that opens further down begins without it.
+    if (scrollY > top.offsetHeight) hold(true,scrollY);
+    ask();
+    window.addEventListener('scroll',ask,{passive:true});
+    window.addEventListener('resize',ask);
+    window.addEventListener('pageshow',ask);
+    top.addEventListener('focusin',ask);
+    // A mouse at the top edge asks for the header, and keeps it.
+    window.addEventListener('pointermove',event => {
+        if (event.pointerType !== 'mouse') return;
+        const was = near;
+        near = event.clientY < (away ? 26 : top.offsetHeight+12) && scrollY > 0;
+        if (near !== was) ask();
+    },{passive:true});
 })();

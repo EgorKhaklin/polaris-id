@@ -1,0 +1,30 @@
+/* The flight from the hall to Athena stands behind both scenes. While html has the class take, their photographs step aside. */
+@media screen and (prefers-reduced-motion:no-preference) {
+  html.js.night.through.take-long:not(.flat) { --way: 170svh; }
+  html.js.night.through.take-long:not(.flat) #band { --descent: 185svh; }
+  .take-film { position: fixed; z-index: 0; top: 0; left: 0; width: 100%; height: 100vh; height: 100lvh; pointer-events: none; visibility: hidden; }
+  html.take-front .take-film { z-index: 5; }
+  .take-star { z-index: 6; }
+  html.js.night.take-long .hero > .shot { bottom: auto; height: 100vh; height: 100lvh; }
+  html.js.night.take .hero { background: none; }
+  html.js.night.take #hero > .shot { opacity: 0; visibility: hidden; transition: opacity .7s linear,visibility 0s linear .7s; }
+  html.js.night.take-long:not(.take) .hero > .shot > picture { opacity: calc(1 - var(--dim,0)); }
+  html.js.night.take #band .shot { opacity: 0 !important; visibility: hidden !important; animation: none; transition: opacity .7s linear,visibility 0s linear .7s; }
+  html.js.night.take #band .fall, html.js.night.take #band .falling-star { visibility: hidden !important; animation: none; }
+  /* The dust before the two photographs that are not shown, and before her court while no arch is open yet, is not drawn either. */
+  html.js.night.take :is(#hero,#band) .shot > .airfield, html.js.night.take #what-we-do.aloft .airfield { display: none; }
+}
+@media screen and (prefers-reduced-motion:no-preference) and (max-aspect-ratio:1/1), screen and (prefers-reduced-motion:no-preference) and (orientation:landscape) and (max-height:540px) {
+  html.js.night.through.take-long:not(.flat) { --way: 130svh; }
+  html.js.night.through.take-long:not(.flat) #band { --descent: 150svh; }
+}
+@media screen and (prefers-reduced-motion:no-preference) {
+  /* The photograph of the first frame: as wide as the window, or nearer where the window is upright, around the same middle as the camera. */
+  html.js.night.take-long .hero > .shot { background: none; overflow: hidden; }
+  html.js.night.take-long .hero > .shot > picture { position: absolute; inset: 0; transform: none; }
+  html.js.night.take-long .hero > .shot .print { position: absolute; inset: auto; left: 50%; top: 50svh; translate: -50% -50%; width: calc(100vw*var(--near,1)); height: auto; max-width: none; object-fit: fill; filter: none; animation: none; transform: none; }
+  html.js.night.take-long .hero > .shot::before, html.js.night.take-long .hero > .shot::after { content: none; }
+}
+@media screen and (prefers-reduced-motion:no-preference) and (max-aspect-ratio:1/1) { html.js.night.take-long .hero > .shot .print { width: calc(74vw*var(--near,1)); } }
+/* On paper both lines of the vault stand below each other. */
+@media print { html.js.night #band .band-label > span { opacity: 1 !important; transform: none !important; } }

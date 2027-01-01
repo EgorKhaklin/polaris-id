@@ -14,31 +14,99 @@
 <body>
 <main>
     <aside>
-        <p class="logo"><img src="/mark.webp" alt="" width="34" height="34"> Polaris ID</p>
+        <p class="logo"><img src="/mark.webp" alt="" width="34" height="34"> Polaris</p>
         <h1>Mobile preview</h1>
         <div class="options">
-            <label>Screen
-                <select id="sizes">
-                    <option value="320x568">Small · 320 × 568</option>
-                    <option value="375x667">Compact · 375 × 667</option>
-                    <option value="360x800">Narrow · 360 × 800</option>
-                    <option value="393x852" selected>Phone · 393 × 852</option>
-                    <option value="430x932">Large · 430 × 932</option>
-                    <option value="412x915">Tall · 412 × 915</option>
-                    <option value="768x1024">Tablet · 768 × 1024</option>
-                    <option value="1024x1366">Tablet · 1024 × 1366</option>
+            <label>Device
+                <select id="sizes" aria-label="Screen size">
+                    <optgroup label="2026">
+                        <option value="440x956">iPhone 18 Pro Max · 440 × 956</option>
+                        <option value="402x874">iPhone 18 Pro · 402 × 874</option>
+                        <option value="390x844">iPhone 17e · 390 × 844</option>
+                    </optgroup>
+                    <optgroup label="2025">
+                        <option value="440x956">iPhone 17 Pro Max · 440 × 956</option>
+                        <option value="402x874">iPhone 17 Pro · 402 × 874</option>
+                        <option value="402x874">iPhone 17 · 402 × 874</option>
+                        <option value="420x912">iPhone Air · 420 × 912</option>
+                        <option value="390x844">iPhone 16e · 390 × 844</option>
+                    </optgroup>
+                    <optgroup label="iPhone 16">
+                        <option value="440x956">iPhone 16 Pro Max · 440 × 956</option>
+                        <option value="402x874">iPhone 16 Pro · 402 × 874</option>
+                        <option value="430x932">iPhone 16 Plus · 430 × 932</option>
+                        <option value="393x852">iPhone 16 · 393 × 852</option>
+                    </optgroup>
+                    <optgroup label="iPhone 15">
+                        <option value="430x932">iPhone 15 Pro Max · 430 × 932</option>
+                        <option value="393x852">iPhone 15 Pro · 393 × 852</option>
+                        <option value="430x932">iPhone 15 Plus · 430 × 932</option>
+                        <option value="393x852">iPhone 15 · 393 × 852</option>
+                    </optgroup>
+                    <optgroup label="iPhone 14">
+                        <option value="430x932">iPhone 14 Pro Max · 430 × 932</option>
+                        <option value="393x852">iPhone 14 Pro · 393 × 852</option>
+                        <option value="428x926">iPhone 14 Plus · 428 × 926</option>
+                        <option value="390x844" selected>iPhone 14 · 390 × 844</option>
+                    </optgroup>
+                    <optgroup label="iPhone 13">
+                        <option value="428x926">iPhone 13 Pro Max · 428 × 926</option>
+                        <option value="390x844">iPhone 13 Pro · 390 × 844</option>
+                        <option value="390x844">iPhone 13 · 390 × 844</option>
+                        <option value="375x812">iPhone 13 mini · 375 × 812</option>
+                    </optgroup>
+                    <optgroup label="iPhone 12">
+                        <option value="428x926">iPhone 12 Pro Max · 428 × 926</option>
+                        <option value="390x844">iPhone 12 Pro · 390 × 844</option>
+                        <option value="390x844">iPhone 12 · 390 × 844</option>
+                        <option value="375x812">iPhone 12 mini · 375 × 812</option>
+                    </optgroup>
+                    <optgroup label="iPhone 11 and X">
+                        <option value="414x896">iPhone 11 Pro Max · 414 × 896</option>
+                        <option value="375x812">iPhone 11 Pro · 375 × 812</option>
+                        <option value="414x896">iPhone 11 · 414 × 896</option>
+                        <option value="414x896">iPhone XS Max · 414 × 896</option>
+                        <option value="375x812">iPhone XS · 375 × 812</option>
+                        <option value="414x896">iPhone XR · 414 × 896</option>
+                        <option value="375x812">iPhone X · 375 × 812</option>
+                    </optgroup>
+                    <optgroup label="iPhone SE and earlier">
+                        <option value="375x667">iPhone SE (3rd gen) · 375 × 667</option>
+                        <option value="375x667">iPhone SE (2nd gen) · 375 × 667</option>
+                        <option value="320x568">iPhone SE (1st gen) · 320 × 568</option>
+                        <option value="414x736">iPhone 8 Plus · 414 × 736</option>
+                        <option value="375x667">iPhone 8 · 375 × 667</option>
+                        <option value="414x736">iPhone 7 Plus · 414 × 736</option>
+                        <option value="375x667">iPhone 7 · 375 × 667</option>
+                        <option value="414x736">iPhone 6s Plus · 414 × 736</option>
+                        <option value="375x667">iPhone 6s · 375 × 667</option>
+                        <option value="414x736">iPhone 6 Plus · 414 × 736</option>
+                        <option value="375x667">iPhone 6 · 375 × 667</option>
+                        <option value="320x568">iPhone 5s · 320 × 568</option>
+                        <option value="320x568">iPhone 5c · 320 × 568</option>
+                        <option value="320x568">iPhone 5 · 320 × 568</option>
+                    </optgroup>
+                    <optgroup label="Other sizes">
+                        <option value="360x800">Narrow · 360 × 800</option>
+                        <option value="412x915">Tall · 412 × 915</option>
+                        <option value="768x1024">Tablet · 768 × 1024</option>
+                        <option value="1024x1366">Tablet · 1024 × 1366</option>
+                    </optgroup>
                 </select>
             </label>
             <label>Scene
-                <select id="scene"></select>
+                <select id="scene" aria-label="Preview section"></select>
             </label>
         </div>
+        <output id="dimensions"></output>
         <div class="actions">
             <button type="button" id="turn" aria-pressed="false">Rotate</button>
-            <button type="button" id="replay">Restart</button>
+            <button type="button" id="cutout" aria-pressed="true">Cutout</button>
+            <button type="button" id="replay">Replay</button>
+            <button type="button" id="burst" title="Reload the current scene three times">Refresh 3×</button>
             <a href="/?doors" id="visit" target="_blank" rel="noopener">Open site ↗</a>
         </div>
-        <p class="detail">Live site in a resized browser frame. Your own browser controls touch and playback.</p>
+        <p class="detail">Full screen in CSS pixels. Camera cutouts are approximate. Safari toolbars and touch behavior vary by device.</p>
     </aside>
     <div id="display">
         <div class="phone"><iframe title="Polaris ID website" allow="autoplay"></iframe></div>

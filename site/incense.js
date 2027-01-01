@@ -75,7 +75,8 @@
                 vec3 tint=mix(vec3(.47,.56,.7),vec3(1.,.69,.38),ember);
                 float dither=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))))-.5;
                 vec3 color=tint*body*side*(.29+.13*ember);
-                o=vec4(max(vec3(0.),color+dither*.0045*step_(body)),body*.13);
+                vec3 lit=max(vec3(0.),color+dither*.0045*step_(body));
+                o=vec4(lit,max(lit.r,max(lit.g,lit.b)));
             }
         }
     `.replace('step_(body)','min(1.,body*30.)');

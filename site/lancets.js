@@ -12,12 +12,12 @@
     // How far the page has moved, in windows, when each lamp is lit: at 0 the wall
     // fills the window. On a phone the wall also passes by, and a lamp is lit while
     // its window is still coming in, so that it burns when it stands in the middle.
-    const cues=[-.36,-.27,-.18,-.09,0], passing=[-.16,.2,.57,.95,1.32];
+    const cues=[-.36,-.27,-.18,-.09,0];
     const marks=new Map(bays.map((bay,i)=>{
         const mark=document.createElement('i');
         mark.setAttribute('aria-hidden','true');
         mark.style.setProperty('--cue',cues[i]);
-        mark.style.setProperty('--pass',passing[i]);
+        mark.style.setProperty('--pass',i/(bays.length-1)-.12);
         wall.append(mark);
         return [mark,bay];
     }));
@@ -26,7 +26,9 @@
     // The stone under this scene goes on from the course where the scene ends.
     const row=wall.querySelector('ul'), below=wall.parentElement.querySelector('.wall');
     const level=()=>below?.style.setProperty('--under',`${wall.firstElementChild.offsetHeight-row.offsetTop}px`);
-    new ResizeObserver(level).observe(row);
+    const sizes=new ResizeObserver(level);
+    sizes.observe(row);
+    sizes.observe(wall.firstElementChild);
     // On a phone, under the names: how many there are, and how many burn.
     const lamps=document.createElement('p');
     lamps.className='lamps';
@@ -94,6 +96,8 @@
     }).observe(wall);
     // One clock for the whole wall: two lamps are never lit closer together than
     // this, however fast the page goes by, and always in their order.
+    // In the record the light itself goes from window to window and lights them (passage.js).
+    const led=()=>!!wall.closest('.record-hall');
     const beat=260;
     let free=0;
     // The line is the middle of the window. Everything above it counts, so a
@@ -101,7 +105,7 @@
     const watch=new IntersectionObserver(entries=>{
         const now=performance.now();
         for(const {target,isIntersecting} of entries) {
-            if(!isIntersecting) continue;
+            if(!isIntersecting || led()) continue;
             const bay=marks.get(target);
             free=Math.max(now,free+beat);
             const wait=(free-now)/1000;
@@ -115,6 +119,14 @@
             target.remove();
         }
     },{rootMargin:'100000px 0px -50% 0px'});
+    const lamp=window.polarisLamps={ready:false,lit:i=>bays[i].classList.contains('lit'),kindle(i) {
+        const bay=bays[i];
+        if(!lamp.ready || bay.classList.contains('lit')) return;
+        bay.classList.add('lit');
+        lamps.children[i].classList.add('lit');
+        burn(bay,i,1100);
+        for(const [mark,of] of marks) if(of===bay) { watch.unobserve(mark); mark.remove(); }
+    }};
     // No lamp is lit on a wall that is not there yet: the pictures come first.
     // They are asked for two windows ahead.
     const print=name=>{
@@ -131,7 +143,9 @@
         if(!entries.some(entry=>entry.isIntersecting)) return;
         ahead.disconnect();
         Promise.allSettled(names.map(print)).then(()=>{
-            for(const mark of marks.keys()) watch.observe(mark);
+            lamp.ready=true;
+            for(const mark of marks.keys()) if(mark.isConnected) watch.observe(mark);
+            document.dispatchEvent(new Event('plr-lamps'));
         });
     },{rootMargin:'200% 0px'});
     ahead.observe(wall);
@@ -141,9 +155,11 @@
     let asked=false;
     function walk() {
         asked=false;
-        const run=wall.offsetHeight-innerHeight, p=Math.min(1,Math.max(0,-wall.getBoundingClientRect().top/run));
+        const run=wall.offsetHeight-wall.firstElementChild.offsetHeight;
+        const p=run>0?Math.min(1,Math.max(0,-wall.getBoundingClientRect().top/run)):0;
         row.style.setProperty('--along',(4*p).toFixed(4));
     }
     addEventListener('scroll',()=>{ if(!asked&&near) { asked=true; requestAnimationFrame(walk); } },{passive:true});
+    addEventListener('resize',walk);
     walk();
 })();

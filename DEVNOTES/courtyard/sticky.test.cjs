@@ -9,10 +9,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 
 const site = path.join(__dirname, '../../site');
 const page = fs.readFileSync(path.join(site, 'index.html'), 'utf8');
-const sheets = [...page.matchAll(/<link rel="stylesheet" href="([\w.-]+)"/g)].map(found => found[1]);
+const sheets = [...page.matchAll(/<link rel="stylesheet" href="([\w.-]+)(?:\?v=[a-f0-9]+)?"/g)].map(found => found[1]);
 const phone = { width: 390, height: 699, 'aspect-ratio': 390 / 699 };
 const known = {
     'prefers-reduced-motion: no-preference': true, 'prefers-reduced-motion: reduce': false,
@@ -118,10 +119,12 @@ function feature(text) {
     assert.notEqual(answer, undefined, 'a query this test cannot read: ' + text);
     return answer;
 }
-const seen = query => query.split(',').some(one => one.split(/\band\b/).every(part => {
+const holds = one => one.split(/\band\b/).every(part => {
     const word = part.trim();
-    return word === 'screen' || word !== 'print' && feature(word.replace(/^\(|\)$/g, '').trim());
-}));
+    return word === 'screen' || word === 'all' || word !== 'print' && feature(word.replace(/^\(|\)$/g, '').trim());
+});
+// "not" turns the whole query round, not only its first word.
+const seen = query => query.split(',').some(one => /^\s*not\b/.test(one) ? !holds(one.replace(/^\s*not\b/, '')) : holds(one));
 
 // Every rule that speaks of standing still or of cutting off, in the order of the sheets.
 function rules(css) {
@@ -131,7 +134,7 @@ function rules(css) {
         if (css[i] === '{') within.push(css.slice(from, i).trim());
         else if (css[i] === '}') {
             const words = css.slice(from, i), head = within.pop();
-            for (const [, name, value] of (';' + words).matchAll(/;\s*(position|overflow(?:-[xy])?)\s*:\s*([^;]+)/g)) {
+            for (const [, name, value] of (';' + words).matchAll(/;\s*(position|overflow(?:-[xy]|-anchor)?)\s*:\s*([^;]+)/g)) {
                 if (!head.startsWith('@') && within.every(at => !at.startsWith('@media') || seen(at.slice(6)))) found.push({ head, name, value: value.trim() });
             }
         } else continue;
@@ -140,7 +143,7 @@ function rules(css) {
     return found;
 }
 
-test('nothing around what stands still is cut off one way only', () => {
+function cascade() {
     const all = tree(page), said = sheets.flatMap(name => rules(fs.readFileSync(path.join(site, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')));
     all[0].names.push('js', 'night', 'awake');
     const value = (element, name) => {
@@ -152,13 +155,163 @@ test('nothing around what stands still is cut off one way only', () => {
         }
         return last;
     };
+    return {all, value};
+}
+
+test('portrait crossfades cannot drag the scroll position with a moving anchor', () => {
+    const {all, value} = cascade();
+    for (const id of ['what-we-do', 'how-it-works', 'who-acts', 'built-for', 'reader']) {
+        const room = all.find(el => el.id === id);
+        assert.equal(value(room, 'overflow-anchor'), 'none', id);
+    }
+});
+
+test('nothing around what stands still is cut off one way only', () => {
+    const {all, value} = cascade();
     const still = all.filter(element => value(element, 'position') === 'sticky');
     const name = element => element.id || element.names.join('.') || element.tag;
-    assert.deepEqual(still.map(name), ['hero', 'band-pin', 'five', 'shot', 'heaven', 'close-frame']);
+    assert.deepEqual(still.map(name), ['hero', 'band-pin', 'offering-view', 'five', 'shot', 'heaven', 'close-frame']);
     const cut = [];
     for (const element of still) for (let up = element.up; up && up.tag !== 'body'; up = up.up) {
         const how = [value(up, 'overflow'), value(up, 'overflow-x'), value(up, 'overflow-y')].filter(Boolean).join(' ');
         if (how && !/^(visible|clip)$/.test(how)) cut.push(`${name(element)} stands in ${name(up)}, overflow: ${how}`);
     }
     assert.deepEqual(cut, []);
+});
+
+test('all three closing layers stay fixed during the pause and scroll together outside it', () => {
+    const {all, value} = cascade();
+    const scene = all.find(el => el.id === 'close');
+    const layers = all.filter(el => el.up === scene);
+    assert.deepEqual(layers.map(el => el.names[0]), ['shot', 'heaven', 'close-frame']);
+    const script = fs.readFileSync(path.join(site, 'bp.js'), 'utf8');
+    const fn = script.match(/function anchorClosing\(sy\) \{[\s\S]*?\n    \}/);
+    assert.ok(fn, 'the closing scene needs one shared viewport anchor');
+    let changes = 0;
+    const closeSec = {classList: {toggle(name, on) {
+        changes++;
+        scene.names = scene.names.filter(n => n !== name);
+        if (on) scene.names.push(name);
+    }}};
+    const M = {still:6810.56, closeEnd:8802, sceneH:844, vh:844};
+    const readerSec = {classList: {toggle(name) { assert.equal(name, 'outdoors'); }}};
+    const context = vm.createContext({closeSec, readerSec, M, reduce:false});
+    vm.runInContext(fn[0], context);
+    function check(y, position) {
+        context.anchorClosing(y);
+        assert.deepEqual(layers.map(layer => value(layer, 'position')), Array(3).fill(position), String(y));
+    }
+    check(6808, 'sticky');
+    check(6935, 'fixed');
+    const start = changes;
+    M.vh = 902;
+    for (const y of [7310.5, 7310.25, 7309, 7510, 7940, 7326]) check(y, 'fixed');
+    assert.equal(changes, start, 'scrolling inside the hold must not change layers');
+    check(7961, 'sticky');
+    check(7500, 'fixed');
+    check(6660, 'sticky');
+    check(7350, 'fixed');
+    context.reduce = true;
+    check(7350, 'sticky');
+    // It is told first whether the scene is seen through the doors.
+    assert.match(script, /function closing\(sy, now\) \{\s*var film = [^;]+;\s*M\.out = [^;]+;\s*anchorClosing\(sy\)/);
+});
+
+test('the invitation, globe and mask hold one viewport position through both fades', () => {
+    const html = fs.readFileSync(path.join(site, 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(site, 'type.css'), 'utf8');
+    const script = fs.readFileSync(path.join(site, 'bp.js'), 'utf8');
+    const fn = script.match(/function moveRooms\(sy\) \{[\s\S]*?\n    \}/);
+    for (const id of ['how-it-works', 'who-acts', 'built-for']) {
+        const section = html.split('id="' + id + '"')[1].split('</section>')[0];
+        assert.match(section, /<div class="room-view">/);
+        for (const scrollTimelines of [false,true]) {
+            const state = new Set();
+            const node = {style:{}, classList:{toggle(key, on) { if (on) state.add(key); else state.delete(key); }}};
+            const room = {id, node, fits:true, top:4338, bottom:5182};
+            const M = {rooms:[room], pinH:844, vh:844};
+            const env = vm.createContext({M, scrollTimelines, portraitRooms:{matches:true}, reduce:false,
+                unseen(){}, passage:top=>({shift:-top,alpha:.95})});
+            vm.runInContext(fn[0],env);
+            for (const y of [3936,4234.5,4337.75,4338,4338.25,4450,4734,4412.5,3930.5]) {
+                M.vh = y < 4300 ? 844 : 904;
+                env.moveRooms(y);
+                assert.ok(state.has('held'),id + ' at ' + y);
+                assert.ok(!node.style.translate);
+            }
+            env.moveRooms(7100);
+            assert.ok(!state.has('held'), 'release offscreen layers');
+            room.fits = false;
+            env.moveRooms(4340);
+            assert.ok(!state.has('held'), 'let a long answer scroll');
+            room.fits = true;
+            env.reduce = true;
+            env.moveRooms(4341);
+            assert.ok(!state.has('held'), 'respect reduced motion');
+        }
+    }
+    assert.match(css,/\.held > \.room-view\s*\{[^}]*position:\s*fixed/);
+    assert.match(css,/\.held\s*\{[^}]*animation-name:\s*fade-room-in, fade-room-out/);
+    for (const k of ['fade-room-in','fade-room-out']) {
+        const rule = css.split('@keyframes ' + k + ' {')[1].split('\n    }')[0];
+        assert.match(rule,/opacity/);
+        assert.doesNotMatch(rule,/transform|translate/);
+    }
+});
+
+test('text on reading pages enters without moving against the scroll', () => {
+    const css = fs.readFileSync(path.join(site,'folio.css'), 'utf8');
+    const reveal = css.split('@keyframes read-line {')[1].split('\n        }')[0];
+    const arrival = css.split('@keyframes arrive {')[1].split('\n')[0];
+    assert.match(arrival, /opacity/);
+    assert.doesNotMatch(arrival, /translate|transform/);
+    assert.match(reveal, /opacity/);
+    assert.doesNotMatch(reveal, /translate|transform/);
+});
+
+test('the reader holds on return and releases in time for the card to leave', () => {
+    const js = fs.readFileSync(path.join(site,'bp.js'),'utf8');
+    const css = fs.readFileSync(path.join(site,'type.css'),'utf8');
+    const html = fs.readFileSync(path.join(site,'index.html'),'utf8');
+    const reader = html.split('<section id="reader"')[1].split('</section>')[0];
+    assert.match(reader, /class="room-view">\s*<div class="reader-title"/);
+    const move = js.match(/function moveRooms\(sy\) \{[\s\S]*?\n    \}/)[0];
+    const stand = js.match(/function stand\(node\) \{[\s\S]*?\n    \}/)[0];
+    for (const scrollTimelines of [false,true]) {
+        let fixed = false;
+        const node = {style:{},offsetTop:5418,classList:{
+            contains:()=>false, toggle(key, on) { if (key==='held') fixed=on; }
+        }};
+        const frame = {offsetTop:0, classList:{contains:k=>k==='room-view'},parentElement:node,offsetParent:null};
+        const device = {offsetTop:183,classList:{contains:()=>false},get offsetParent(){return fixed?frame:node;}};
+        const room = {id:'reader',node,top:5418,bottom:6439,fits:true};
+        const M = {rooms:[room],pinH:844,vh:844};
+        const env = vm.createContext({M,scrollTimelines,portraitRooms:{matches:true},reduce:false,
+            unseen(){},passage:top=>({shift:-Math.max(0,top),alpha:.9})});
+        vm.runInContext(stand+'\n'+move,env);
+        for (const offset of [301,7,.5,0,-.5,-11,-176,-334,-42,-.5,0,.5,73,212,-100,-800]) {
+            M.vh = offset < 0 ? 912 : 844;
+            env.moveRooms(room.top+offset);
+            assert.equal(fixed,offset<=0 && offset>-717, String(offset));
+            assert.equal(env.stand(device),5601,'device stays in page coordinates');
+            if (fixed) assert.ok(!node.style.translate);
+        }
+        room.fits=false;
+        env.moveRooms(room.top-10);
+        assert.ok(!fixed,'a long disclosure remains scrollable');
+        // An open reader can reserve its full measured height during the return.
+        const sizes = [];
+        node.style.setProperty = (k, v) => sizes.push([k,v]);
+        room.readerHeight = 1291.25;
+        room.held = undefined;
+        env.moveRooms(room.top-30);
+        assert.ok(fixed);
+        env.moveRooms(room.top-100);
+        assert.deepEqual(sizes,[['--reader-height','1291.25px']]);
+        env.moveRooms(room.top+32);
+        assert.ok(!fixed,'the full expanded reader must scroll past the viewport');
+    }
+    assert.match(css,/#reader\.held\s*\{[^}]*animation-name:\s*fade-room-in/);
+    assert.match(css,/#reader\.held > \.room-view\s*\{[^}]*min-height:\s*inherit/);
+    assert.match(js,/top: stand\(receiver\)/);
 });

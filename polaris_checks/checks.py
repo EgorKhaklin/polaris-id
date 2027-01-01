@@ -13291,7 +13291,9 @@ def check_site_pages_render_under_their_headers(root: pathlib.Path) -> list[Find
                 rel_attr = " ".join(v for k, v in attrs if k == "rel").lower()
                 if "stylesheet" in rel_attr:
                     loads += [(rel, "style", u) for u in urls]
-                    sheets.update(u for u in urls if not _URL_WITH_ORIGIN.match(u))
+                    # Keep the complete request above for the policy check. Query
+                    # strings and fragments do not belong to the on-disk filename.
+                    sheets.update(re.split(r"[?#]", u, 1)[0] for u in urls if not _URL_WITH_ORIGIN.match(u))
                 elif "icon" in rel_attr:
                     loads += [(rel, "img", u) for u in urls]
                 elif "preload" in rel_attr:

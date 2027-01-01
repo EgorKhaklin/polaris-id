@@ -219,9 +219,9 @@
             method: 'POST',
             signal: call.signal,
             mode: 'same-origin',
-            // Keep Origin on the POST without sending the page URL as Referer.
-            referrerPolicy: 'same-origin',
-            referrer: '',
+            // WebKit sends a null Origin with an empty referrer. Send only
+            // the site origin, never the contact page path or query string.
+            referrerPolicy: 'strict-origin',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 name: name.value,

@@ -1,4 +1,4 @@
-<a href="https://polaris-id.org/"><picture><source media="(max-width: 640px)" srcset="docs/assets/door-tall-3a69b3c6.svg"><img src="docs/assets/door-9d4af891.svg" width="100%" alt="Polaris ID. Your ID is stuck in the past. This one isn’t."></picture></a>
+<a href="https://polaris-id.org/"><picture><source media="(max-width: 640px)" srcset="docs/assets/door-tall-a5b16997.svg"><img src="docs/assets/door-d738f194.svg" width="100%" alt="Polaris ID. Your ID is stuck in the past. This one isn’t."></picture></a>
 
 <div align="center">
 

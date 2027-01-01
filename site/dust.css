@@ -26,18 +26,21 @@ footer.foot {
 }
 .foot .foot-cols {
     display: grid;
-    grid-template-columns: minmax(0,359fr) repeat(3,minmax(max-content,228.5fr)) max-content;
-    gap: clamp(20px,1.5vw,44px);
+    --mark: clamp(184px,16.8vw,390px);
+    grid-template-columns: minmax(0,1fr) repeat(2,min(13.47em,17vw)) max-content minmax(0,1fr);
+    min-height: calc(.5034*var(--mark) + 1.3rem);
     font: 500 clamp(14px,1.01vw,19px)/1.42 var(--font-display);
     letter-spacing: .045em;
     text-transform: uppercase;
 }
 .foot .foot-brand img {
-    width: clamp(184px,16.8vw,390px);
+    width: var(--mark);
     max-width: 100%;
     height: auto;
     filter: drop-shadow(0 .36em .72em #02040a8a);
 }
+.foot .foot-brand > img { aspect-ratio: 328 / 104; }
+.foot .foot-score img { aspect-ratio: 204 / 38; }
 .foot .foot-cols .tag {
     color: #f4c982;
     margin: 0 0 .65em;
@@ -55,13 +58,6 @@ footer.foot {
     padding: .44em 0;
     text-decoration: none;
     overflow-wrap: anywhere;
-}
-.foot .foot-cols a[href^="mailto"] {
-    letter-spacing: .01em;
-    font-family: var(--font-sans);
-    font-size: 1.12em;
-    min-height: max(33px,2.2em);
-    text-transform: none;
 }
 .foot .foot-cols a::after {
     position: absolute;
@@ -82,33 +78,31 @@ footer.foot {
 .foot .foot-legal {
     display: flex;
     align-items: baseline;
-    justify-content: space-between;
+    justify-content: center;
     margin-top: clamp(16px,1.5vw,38px);
-    gap: 2.5em;
     color: #d7c9b8;
     text-transform: none;
+    text-align: center;
 }
 .foot .foot-legal,.foot .foot-legal p {
     font: 400 clamp(13px,.936vw,18px)/1.58 var(--font-sans);
     letter-spacing: .006em;
     text-wrap: pretty;
 }
-.foot .foot-legal p:last-child { text-align: right; }
 @media (pointer:coarse) {
     .foot .foot-cols a { min-height: 44px; min-width: 44px; }
 }
-@media(max-width:1290px) {
-    .foot .foot-legal { flex-direction: column; gap: .62em; }
-    .foot .foot-legal p:last-child { text-align: left; }
-}
-@media(max-width:970px) {
-    .foot .foot-cols { grid-template-columns: 1fr 1fr 1fr max-content; gap: 20px; }
-    .foot .foot-brand { grid-column: 1/-1; }
-    .foot .foot-cols > div:last-child,.foot .foot-cols > div:nth-child(4) { grid-column: auto; }
+@media(min-width:661px) {
+    /* The lists stand in the middle, under the name, and a mark on either side of them. */
+    .foot .foot-cols > .foot-brand { display: contents; }
+    .foot .foot-cols > .foot-brand > :is(img,.foot-score) { grid-row: 1; align-self: start; width: min(100% - 2.2em,var(--mark)); }
+    .foot .foot-cols > .foot-brand > img { grid-column: 1; }
+    .foot .foot-cols > .foot-brand > a.foot-score { grid-column: 5; justify-self: end; display: flex; align-items: center; aspect-ratio: 328/104; margin: 0; padding: 0; }
+    .foot .foot-cols > .foot-brand > a.foot-score > img { width: 100%; }
 }
 @media(max-width:660px) {
-    /* Run the cast title into the closing shot. Navigation follows the
-       the word in two columns, with a single maker's signature below. */
+    /* Run the cast title into the closing shot. Navigation follows the word
+       in three columns, with a single maker's signature below. */
     html body footer.foot {
         display: flex;
         flex-direction: column;
@@ -129,32 +123,25 @@ footer.foot {
     }
     .foot .foot-cols {
         display: grid;
-        grid-template-columns: repeat(2,minmax(0,1fr));
-        grid-template-areas: "home sources" "social mail" "maker maker";
-        column-gap: 2vw;
+        grid-template-columns: repeat(3,minmax(0,1fr));
+        grid-template-areas: "home sources social" "maker maker maker";
+        min-height: 0;
         row-gap: clamp(18px,3svh,36px);
         font-family: var(--font-display);
         font-size: clamp(13.5px,4.2vw,19px);
         font-weight: 500;
         text-align: center;
         letter-spacing: .024em;
-        background: linear-gradient(transparent,#d8a5605c 14%,#e5c17e65 58%, transparent) center top / 1px 58% no-repeat;
     }
     .foot .foot-cols > div:nth-child(2) { grid-area: home; }
     .foot .foot-cols > div:nth-child(3) { grid-area: sources; }
     .foot .foot-cols > div:nth-child(4) { grid-area: social; }
-    .foot .foot-cols > div:last-child { grid-area: mail; }
     .foot .foot-cols a {
         justify-content: center;
         margin-inline: auto;
         min-height: 46px;
     }
-    .foot .foot-cols > div:last-child a {
-        font: 400 14px/1.4 var(--font-sans);
-        text-transform: none;
-        letter-spacing: 0;
-    }
-    .foot .foot-cols .tag { letter-spacing: .115em; margin: 0 0 .29em; }
+        .foot .foot-cols .tag { letter-spacing: .115em; margin: 0 0 .29em; }
     .foot .foot-brand {
         grid-area: maker;
         display: grid;
@@ -191,9 +178,6 @@ footer.foot {
     /* Two lines on a phone, and the point between them is the break. */
     .foot .foot-legal .mid { display: block; height: 0; overflow: hidden; }
 }
-@media(max-width:355px) {
-    .foot .foot-cols > div:last-child a { font-size: 12px; }
-}
 @media(max-width:540px) and (max-height:700px) {
     html body footer.foot { gap: 14px; padding-block: 22px calc(18px + env(safe-area-inset-bottom)); }
     .foot .foot-cols a { min-height: 44px; }
@@ -229,13 +213,34 @@ footer.foot {
 .foot .foot-cols a.foot-score::after { content: none; }
 @media (hover: hover) { .foot .foot-cols a.foot-score:hover { filter: brightness(1.16); } }
 @media (prefers-reduced-motion: no-preference) {
-    .foot-svg, .foot-dust { transition: opacity .62s cubic-bezier(.35,.04,.24,1); }
+    .dusty :is(.foot-svg,.foot-dust) { transition: opacity .26s cubic-bezier(.35,.04,.24,1); }
     .dusty .foot-dust { opacity: 1; }
     .dusty .foot-svg { opacity: 0; }
 }
 @media (forced-colors: active) { .foot .foot-word, .top .brand { forced-color-adjust: none; } }
 @media (forced-colors: active), print {
+    .foot-svg > g { display: none; }
     .foot-svg > path { fill: currentColor; }
     .dusty .foot-svg { opacity: 1; }
     .foot-dust { display: none; }
 }
+
+/* The marks keep the size of the lists between them, and the great name stands on the same polished floor everywhere. */
+.foot .foot-cols { --mark: clamp(184px,min(16.8vw,28svh),390px); }
+.foot-word:not(:has(.lean-floor)) { -webkit-box-reflect: below 0 linear-gradient(transparent 72%,#0000000d 84%,#00000061); }
+
+/* On an upright tablet the lists have a line of their own and the marks stand under them. */
+@media screen and (min-width:661px) and (max-aspect-ratio:1.08) {
+    .foot .foot-cols.foot-cols { --mark: min(33vw,340px); grid-template-columns: repeat(6,minmax(0,1fr)); row-gap: clamp(26px,4.4svh,76px); font-size: clamp(16px,2.15vw,23px); }
+    .foot .foot-cols.foot-cols .tag { font-size: clamp(14px,1.8vw,19px); }
+    .foot .foot-cols.foot-cols > div:not(.foot-brand) { display: grid; justify-items: center; align-content: start; grid-row: 1; }
+    .foot .foot-cols.foot-cols > div:nth-child(2) { grid-column: 1/3; }
+    .foot .foot-cols.foot-cols > div:nth-child(3) { grid-column: 3/5; }
+    .foot .foot-cols.foot-cols > div:nth-child(4) { grid-column: 5/7; }
+    .foot .foot-cols.foot-cols > .foot-brand > :is(img,.foot-score) { grid-row: 2; width: var(--mark); align-self: center; }
+    .foot .foot-cols.foot-cols > .foot-brand > img { grid-column: 1/4; }
+    .foot .foot-cols.foot-cols > .foot-brand > a.foot-score { grid-column: 4/7; justify-self: end; }
+}
+
+/* The name has its reflection to itself on an upright tablet. */
+@media screen and (min-width:661px) and (max-aspect-ratio:1.08) { .foot .foot-word { margin-bottom: clamp(48px,7.4vw,96px); } }

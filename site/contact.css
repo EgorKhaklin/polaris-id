@@ -192,8 +192,8 @@
     line-height: 1.7;
 }
 .directory .tag { margin-bottom: .82rem; }
-.directory a { display: block; width: fit-content; }
-@media (pointer: coarse) { .directory a { display: flex; align-items: center; min-height: 44px; } }
+/* The company stands under the letter. */
+.directory > div { grid-column: 2; }
 @media(prefers-reduced-motion:no-preference){
     .copy span { transition: opacity .38s .09s ease-out,translate .51s cubic-bezier(.16,.72,.16,1); }
     .copy:not(.copied) span + span,.copy.copied span:first-child { translate: 0 -.33em; transition-delay: 0s; }
@@ -258,7 +258,8 @@
     .sealed { inset: 0 0 auto; translate: none; }
     .shut .sealed { position: static; }
     .writing:has(.shut) { min-height: 0; }
-    .directory { gap: 2rem; grid-template-columns: minmax(0,1fr); padding-block: .8rem 3rem; }
+    .directory { grid-template-columns: minmax(0,1fr); padding-block: .8rem 3rem; }
+    .directory > div { grid-column: 1; }
 }
 /* Without scripts there is no form here, and the page is only as tall as its words. */
 @media (scripting: none) and (max-width:760px),(scripting: none) and (max-aspect-ratio: 4/5) { .writing { min-height: 0; } }
@@ -268,3 +269,7 @@
     caret-color: #ffcc75;
     transition: background-color 100000s 0s;
 }
+
+/* The tail of the written C hangs clear of the address, and the line under the button ends with its words. */
+.address { margin-top: max(.55rem,1.9svh); }
+.contact-send .btn.btn { flex: none; }

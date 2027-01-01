@@ -8,15 +8,14 @@
     min-height: 100svh;
     display: grid;
     grid-template-columns: 41fr 56fr;
-    grid-template-areas: "question device" "verdict device";
+    grid-template-areas: "question instrument" "verdict instrument";
     align-content: center;
     align-items: center;
     column-gap: 2vw;
-    --seal: min(6vw,13.4svh);
+    --seal: min(5.2vw,11svh);
     padding: max(4.8rem,9svh) max(6vw,var(--gutter)) max(2.9rem,6svh);
     color: var(--nave-ink);
 }
-/* The words stand over the wood of the table. */
 .reader-title, .reader-panel { position: relative; z-index: 1; }
 .reader-title { grid-area: question; align-self: end; }
 .reader-title .tag { color: var(--gold); }
@@ -34,39 +33,22 @@
 }
 .terminal {
     position: relative;
-    grid-area: device;
+    grid-area: 1 / 1;
     margin: 0;
-    width: min(108%,104svh);
-    aspect-ratio: 1.36;
+    width: 100%;
+    aspect-ratio: 16 / 9;
     justify-self: center;
     pointer-events: none;
     isolation: isolate;
 }
-/* The table of the mask runs on under the reader, with its shadow and the
-   candles in the polish. The picture fades out into the scene before at its
-   far end. DEVNOTES/courtyard/ledge.py takes it with the reader's camera. */
-.ledge {
+.terminal::before {
+    content: "";
     position: absolute;
-    inset: -62% -30% -22%;
     z-index: -1;
-    transition: opacity .6s ease;
+    inset: -24% -27%;
+    background: radial-gradient(ellipse closest-side at 50% 47%,#24446585,#14273d40 56%,transparent),
+        radial-gradient(ellipse 28% 5% at 50% 73%,#000b,transparent);
 }
-.reader.refused .ledge { opacity: .72; }
-.ledge img { position: absolute; inset: 0; width: 100%; height: 100%; }
-/* The same wood with the same flames burning low lies under the bright one.
-   The candles wait at under half their light, rise with the yes and sink with
-   the no. */
-.ledge picture { position: absolute; inset: 0; }
-.ledge picture + picture img { transition: opacity .6s ease; }
-html.js .reader:not(.read) .ledge picture + picture img { opacity: .45; }
-.reader.refused .ledge picture + picture img { opacity: 0; }
-.ledge picture + picture { will-change: opacity; }
-/* The flames on the four wicks: a still of them, until airfield.js draws them. */
-.ledge > :is(.tapers,canvas) { position: absolute; inset: 33% auto auto 66%; width: 21%; height: 19%; }
-.ledge > .tapers { transition: opacity .6s ease; }
-.ledge.burning > .tapers { display: none; }
-.reader.refused .ledge > .tapers { opacity: .4; }
-/* The light of the third lamp on the stone in front of it. */
 .terminal::after {
     content: "";
     position: absolute;
@@ -86,8 +68,10 @@ html.js .reader:not(.read) .ledge picture + picture img { opacity: .45; }
     height: 100%;
 }
 /* Without scripts the card has been read, and the verdict stands. */
-html:not(.js) .terminal > img { content: url("card/reader-rest.webp"); }
-.terminal #receiver { opacity: 0; }
+html:not(.js) .terminal > img { content: url("card/reader-rest.webp?5"); }
+/* It reaches down to the foot of the window: that is where the phone comes from. On the
+   left and above there is room for the phone to turn in: wing and crown in reader.js. */
+.terminal #receiver { opacity: 0; left: -16%; top: -30%; width: 116%; height: calc(130% + var(--below,0px)); }
 .terminal.lit #receiver { opacity: 1; }
 .terminal.lit > img { opacity: 0; }
 .terminal > img.bare, .terminal.lent:not(.lit) > img { opacity: 0; }
@@ -116,47 +100,14 @@ html:not(.js) .terminal > img { content: url("card/reader-rest.webp"); }
     transform-origin: 0 60%;
 }
 .reader.refused .decision strong { margin-left: -.045em; color: #ff7f50; }
-html.js .reader:not(.read) :is(.decision strong,.reason) { visibility: hidden; }
-/* Real radio buttons under flat plates: gold for a card that is good, a dark
-   one with an ember rim for a card that is not. */
-.scenarios {
-    margin-top: min(3svh,1.6rem);
-    display: grid;
-    grid-template-columns: repeat(3,1fr);
-    background: #100c099c;
-    box-shadow: inset 0 0 0 1px #cda46880;
+html.js .reader:not(.read) .decision strong { display: none; }
+html.js .reader:not(.read) .reason { visibility: hidden; }
+/* Each engraving is the size of its real label. The edge of the moving
+   plate uncovers the dark letters, even if a second tap reverses it. */
+@media (forced-colors: none) and (prefers-reduced-motion: no-preference) {    .findings div::before { transition: background-color .16s,box-shadow .23s; }
+    .findings dd { transition: color .19s; }
 }
-html:not(.js) .scenarios { display: none; }
-.scenarios label { position: relative; display: grid; }
-.scenarios input {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    opacity: 0;
-    cursor: pointer;
-}
-.scenarios span {
-    display: grid;
-    place-items: center;
-    min-height: max(48px,3.5em);
-    padding-inline: .3em;
-    text-align: center;
-    color: var(--nave-ink);
-    font: 600 clamp(12.5px,.94vw,19px)/1.25 var(--font-display);
-    letter-spacing: .02em;
-    text-transform: uppercase;
-    pointer-events: none;
-}
-.scenarios input:hover:not(:checked) + span { background: #ffdaad21; }
-.scenarios input:checked + span { background: #dcb271; color: var(--night); }
-.scenarios input[value="revoked"]:checked + span { background: #180d09; color: #ff7f50; box-shadow: inset 0 0 0 2px #ff7f50; }
-.scenarios input:focus-visible + span { outline: 2px solid #fff1d2; outline-offset: 3px; }
-@media (forced-colors: active) {
-    .scenarios input:checked + span { outline: 3px solid Highlight; outline-offset: -3px; }
-}
-.reason { margin: min(2.6svh,1.3rem) 0 0; min-height: 2.8em; font-size: 1.16em; line-height: 1.4; text-wrap: balance; color: var(--nave-ink); }
+.reason { margin: min(2.6svh,1.3rem) 0 0; min-height: 2.8em; min-height: 2lh; font-size: 1.16em; line-height: 1.4; text-wrap: balance; color: var(--nave-ink); }
 /* The three answers stand in the order of the three lamps, each under its own. */
 .findings {
     margin: min(2.6svh,1.3rem) 0 0;
@@ -187,9 +138,9 @@ html:not(.js) .scenarios { display: none; }
 .findings .no-match::before { background: #ff7f50; box-shadow: 0 0 .9em #ff7f5099; }
 /* Said to the visitor, a breath after the verdict. The reader has no part in it. */
 .aside { margin: .9em 0 0; min-height: 3em; line-height: 1.5; text-wrap: balance; letter-spacing: 0; color: var(--nave-ink); opacity: 0; }
-html:not(.js) .aside { display: none; }
+html:not(.js) .aside, .premise, .sign { display: none; }
 .reader-panel noscript p { margin-top: 1.4em; }
-.aside.told { opacity: 1; transition: opacity .5s ease 1.5s; }
+.aside.told { opacity: 1; transition: opacity .32s ease .18s; }
 .reader-source { display: flex; gap: 1.64em; margin-top: .2em; }
 .reader-source a {
     min-height: 44px;
@@ -207,32 +158,24 @@ html:not(.js) .aside { display: none; }
 .reader-note {
     position: relative;
     z-index: 1;
-    grid-area: device;
+    grid-area: 1 / 1;
     align-self: end;
     justify-self: center;
-    margin: 0 0 1.9rem;
+    margin: 0;
     font: 400 clamp(14px,1vw,19px)/1.4 var(--font-sans);
     letter-spacing: 0;
     text-transform: none;
     color: var(--nave-ink-2);
 }
-/* Upright, the reader stands between the answer and the choices, so that a
-   thumb on the choices leaves both in view. The panel runs behind it. */
-@media (max-width: 860px), (max-aspect-ratio: 1.08) {
+@media (max-width: 860px), (max-aspect-ratio: 27/25) {
     .reader {
         --seal: min(14.6vw,8svh);
-        --device: min(100%,46svh);
         padding-block: clamp(56px,10svh,110px) clamp(24px,4svh,54px);
         grid-template-columns: minmax(0,1fr);
-        grid-template-areas: "question" "verdict";
+        grid-template-areas: "question" "instrument" "verdict";
     }
     .reader-title h2 { font-size: min(8.7vw,4.6svh); margin: .3em 0 0; }
     .reader-panel { font-size: clamp(14px,3.74vw,19px); line-height: 1.48; }
-    .terminal { grid-area: verdict; align-self: start; width: var(--device); margin-top: calc(1.08*var(--seal) - .4rem); }
-    .reader-note { grid-area: verdict; align-self: start; margin-top: calc(1.08*var(--seal) + var(--device)/1.36 - 1.8rem); font-size: 14px; }
-    .decision strong { margin-bottom: calc(var(--device)/1.36 - .2rem); }
-    .scenarios { margin-top: 0; }
-    .scenarios span { font-size: clamp(12px,3.3vw,17px); letter-spacing: 0; min-height: 52px; }
     .reason { margin-top: 1em; font-size: 1.08em; }
     .findings { margin-top: 1em; gap: .8em; }
     .findings div { padding-top: .8em; }
@@ -243,9 +186,15 @@ html:not(.js) .aside { display: none; }
 @media (max-width: 371px) {
     .reader-source a { font-size: 12px; }
 }
+/* A folded screen can be narrower than all three unbroken labels. */
+@media (max-width: 315px) {
+    .findings { grid-template-columns: repeat(3,minmax(0,1fr)); gap: .4em; }
+    .findings dt { white-space: normal; min-height: 2.8em; min-height: 2lh; }
+    .night .reader .findings dd { font-size: 14px; }
+    .aside { min-height: 4.2em; min-height: 3lh; }
+}
 @media (max-width:600px) and (max-height:779px) and (orientation:portrait) {
     .reader {
-        --device: min(100%,39svh);
         padding-block: clamp(48px,9svh,72px) 1.2rem;
         align-content: center;
     }
@@ -254,8 +203,8 @@ html:not(.js) .aside { display: none; }
 @media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
     .reader {
         --seal: min(6.1vw,13svh);
-        grid-template-columns: minmax(0,50fr) minmax(0,47fr);
-        grid-template-areas: "question device" "verdict device";
+        grid-template-columns: minmax(min(56%,280px),50fr) minmax(0,47fr);
+        grid-template-areas: "question instrument" "verdict instrument";
         padding-block: max(56px,15svh) max(8px,2svh);
         padding-inline: max(5vw,var(--gutter));
         align-content: center;
@@ -263,27 +212,296 @@ html:not(.js) .aside { display: none; }
     }
     .reader-title .tag { font-size: clamp(10px,1.36vw,14px); }
     .reader-title h2 { margin: 1.4svh 0 0; font-size: min(3.7vw,7.6svh); }
-    .reader-panel { font-size: clamp(12.5px,1.6vw,17px); line-height: 1.42; }
-    .terminal { grid-area: device; align-self: center; width: min(100%,92svh); margin: 0; }
-    .reader-note { grid-area: device; align-self: end; margin: 0; }
-    .decision strong { margin-bottom: 0; }
-    .scenarios { margin-top: .3em; }
-    .scenarios span { font-size: clamp(12px,1.42vw,14px); min-height: 44px; }
-    .reason { margin-top: .5em; min-height: 1.4em; font-size: .97em; white-space: nowrap; letter-spacing: -.005em; }
-    .findings { margin-top: .5em; }
+    .reader-panel { container-type: inline-size; font-size: clamp(12.5px,1.6vw,17px); line-height: 1.42; }
+    .reason { margin-top: .5em; min-height: 1.4em; font-size: .97em; letter-spacing: -.005em; }
+    .findings { margin-top: .5em; gap: clamp(.4em, 100cqi - 21em, .9em); }
     .findings div { padding-top: .6em; }
-    .aside { margin-top: .5em; min-height: 1.4em; font-size: .92em; line-height: 1.4; white-space: nowrap; }
+    .aside { margin-top: .5em; min-height: 2.8em; font-size: .92em; line-height: 1.4; }
     .reader-source { justify-content: flex-start; margin-block: -.6em -1em; gap: 1.64em; }
     .reader-source a { font-size: clamp(12px,1.5vw,15px); }
-}
-/* The narrowest of them: the sentences take two lines and keep off the glass. */
-@media (min-width:540px) and (max-width:660px) and (max-height:540px) and (orientation:landscape) {
-    .reason, .aside { white-space: normal; text-wrap: balance; }
-    .reason { min-height: 2.84em; }
+    /* Allow for the longer declined message before the choice changes. */
+    @container (width < 28em) { .reason { min-height: 2.8em; } }
 }
 /* It comes up under the last rows of the list, and leaves them to the hand. */
 .reader { pointer-events: none; }
-.reader > :is(.reader-title,.reader-panel) { pointer-events: auto; }
+.reader :is(.reader-title,.reader-panel) { pointer-events: auto; }
 @media print {
     html.js .reader :is(.decision strong,.reason) { visibility: visible; }
+}
+
+/* Three plates from one engraving. The light follows the ink on each plate. */
+.studies {
+    margin-block: .3rem 1.2rem;
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    align-content: center;
+    text-align: center;
+    width: min(100%,62svh,38rem);
+    color: #efd1a0;
+}
+.studies > p {
+    grid-column: 1 / -1;
+    margin: .45em 0;
+    color: var(--nave-ink);
+    text-align: left;
+    text-wrap: pretty;
+}
+#study-glass > p:first-child {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1.5em;
+    margin: 0;
+    font: 500 clamp(10px,.77vw,14px)/1.5 var(--font-sans);
+    letter-spacing: .21em;
+    text-transform: uppercase;
+    color: #dabe91;
+}
+.studies button {
+    display: block;
+    border: 0;
+    padding: 0;
+    background: none;
+    min-height: 44px;
+    text-align: center;
+    font: 400 clamp(15px,1.26vw,24px)/1.3 var(--book);
+    letter-spacing: 0;
+    text-transform: none;
+    color: #f7e6c7;
+}
+.studies button:enabled { cursor: pointer; }
+.studies button:focus-visible { outline: 1.5px solid #ffdc9d; outline-offset: 3px; border-radius: 4px; }
+[data-study="face"] { --place: 50%; --delay: 1.5s; }
+[data-study="iris"] { --place: 100%; --delay: 3s; }
+.study-art {
+    display: block;
+    position: relative;
+    aspect-ratio: 1;
+    width: min(96%,14svh,10rem);
+    margin-inline: auto;
+    background: var(--place,0%) center / 300% 100% no-repeat;
+    mask-image: radial-gradient(closest-side,#000 81%,transparent);
+    mix-blend-mode: screen;
+}
+.studies.prepared .study-art,
+.guide-links[open] .study-art { background-image: url("cathedral/studies.webp"); }
+#study-glass {
+    background: transparent;
+    border: none;
+    margin: auto;
+    padding: 1.2rem;
+    width: min(100%,40rem);
+    max-height: 100svh;
+    color: #faead1;
+    text-align: center;
+    pointer-events: auto;
+}
+#study-glass::backdrop { background: radial-gradient(ellipse at center,#151923f7,#040507fc 70%); }
+html:has(#study-glass[open]) { overflow: hidden; }
+#study-glass .study-art { width: min(100%,40svh,29rem); margin-block: .6svh; }
+#study-title { font: 400 clamp(32px,5.5svh,64px)/1.08 var(--book); letter-spacing: -.03em; margin: 0; }
+.presenters { display: flex; justify-content: center; gap: 1.6em; margin: 1.5svh 0 2.5svh; }
+#study-glass button { font: 500 14px/1.5 var(--font-sans); color: #d8c7ac; }
+#study-glass .presenters button { border-bottom: 1px solid #ebc48a30; }
+#study-glass .presenters [aria-pressed=true] { color: #ffe4b4; border-color: currentColor; }
+.study-result { margin: 0; font: 400 clamp(23px,3.3svh,36px)/1.15 var(--book); color: #ffe2a4; }
+#study-glass[data-person=other] .study-result { color: #ffae89; }
+.study-caption, #study-privacy { margin: .75em auto 0; max-width: 29em; text-wrap: balance; font: 400 clamp(14px,1.07vw,19px)/1.45 var(--font-sans); }
+.study-caption { min-height: 2.8em; min-height: 2lh; }
+#study-privacy { color: #c3baa9; font-size: clamp(12px,1vw,16px); }
+#study-glass form button { margin: 1.6svh auto 0; color: #ebc48a; }
+@media (max-width:510px) {
+    .study-caption { min-height: 4.2em; min-height: 3lh; }
+    #study-glass .study-art { width: min(90%,35svh); }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .studies button .study-art { transition: scale .65s var(--ease-out); }
+    .studies button:is(:hover,:focus-visible) .study-art { scale: 1.09; }
+    .studies.lit:not(:has(dialog[open])) button .study-art::after,
+    #study-glass[open] .study-art::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: inherit;
+        mix-blend-mode: screen;
+        mask-image: linear-gradient(transparent 38%,#000 49%,#000 50%,transparent 60%);
+        mask-size: 100% 300%;
+        animation: study-light 5.4s var(--delay,0s) infinite both;
+    }
+    #study-glass[open] .study-art { animation: examine-plate .68s var(--ease-out) both; }
+    #study-glass[open] .study-art::after { animation: study-light 2s both; }
+    #study-glass[open][data-person=other] .study-art::after { animation-name: recheck; }
+    #study-glass[open] .study-verdict { animation: show-match .48s .64s both; }
+    #study-glass[open][data-person=other] .study-verdict { animation-name: show-miss; }
+    @keyframes recheck { from { mask-position: 0 0; } 50%,to { mask-position: 0 100%; } }
+    @keyframes show-match { from { opacity: 0; translate: 0 .4em; } }
+    @keyframes show-miss { from { opacity: 0; translate: 0 .4em; } }
+    @keyframes study-light {
+        from { mask-position: 0 100%; }
+        50%,to { mask-position: 0 0; }
+    }
+    @keyframes examine-plate {
+        from { opacity: 0; scale: .78; }
+        to { opacity: 1; scale: 1; }
+    }
+}
+
+
+/* The two instruments are one model. Only the approval is interactive. */
+.reader-device {
+    grid-area: instrument;
+    display: grid;
+    width: min(100%,108svh);
+    justify-self: center;
+    isolation: isolate;
+}
+.reader-device .reader-note { grid-area: 2 / 1; font-size: clamp(12px,1vw,17px); margin: -.15rem 0 0; }
+.reader .decision {
+    display: flex;
+    align-items: center;
+    gap: 1.4rem;
+    margin-top: min(2.5svh,1.6rem);
+    min-height: max(48px,1.1*var(--seal));
+}
+@media (max-width:860px), (max-aspect-ratio:27/25) {
+    .reader-device { width: min(100%,56svh); margin-block: .6svh 2.8svh; }
+    .reader .decision { margin-top: 1.2svh; }
+    .reader-panel .reason { margin-top: .3em; }
+    .studies button { font-size: clamp(14px,4.1vw,21px); }
+    .studies button .study-art { width: min(96%,11.8svh); }
+}
+@media (max-height:700px) and (orientation:portrait) {
+    .reader .guide-links { margin-top: 0; }
+}
+@media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
+    .reader-device { width: 100%; margin: 0; }
+}
+/* The keypad is part of the same render even on the first paint.
+   These four lights follow its display when there is no live canvas. */
+.pin-lights, .pin-lights i { position: absolute; }
+.pin-lights { inset: 0; }
+.terminal.lit .pin-lights, .terminal.lent .pin-lights { display: none; }
+.pin-lights i {
+    left: 68.4%;
+    top: 37%;
+    translate: -50% -50%;
+    width: 1.64%;
+    height: 1.88%;
+    border-radius: 50%;
+    rotate: 5deg;
+}
+.pin-lights i:nth-child(2) { left: 72%; top: 37.56%; }
+.pin-lights i:nth-child(3) { left: 75.64%; top: 38.15%; }
+.pin-lights i:nth-child(4) { left: 79.29%; top: 38.73%; }
+.terminal[data-marks="1"] i:first-child,.terminal[data-marks="2"] i:nth-child(-n+2),
+.terminal[data-marks="3"] i:nth-child(-n+3),.terminal[data-marks="4"] i { background: #ffedc4; box-shadow: 0 0 6px #ffd188; }
+
+/* Switch the instrument in the same pool of light. */
+.reader-note {
+    display: flex;
+    flex-wrap: wrap;
+    max-width: 100%;
+    justify-content: center;
+    align-items: center;
+    column-gap: 1.4em;
+    text-align: center;
+    color: #c9c1b4;
+}
+.reader-note span { text-wrap: balance; }
+.wallet-view {
+    pointer-events: auto;
+    position: relative;
+    cursor: pointer;
+    min-height: 44px;
+    padding: 0;
+    font: inherit;
+    color: #f3d3a2;
+}
+.wallet-view:not([hidden]) { display: inline-flex; align-items: center; gap: .7em; }
+.wallet-view::before {
+    content: "";
+    width: .67em;
+    height: 1.16em;
+    border: 1px solid;
+    border-radius: .19em;
+    background: linear-gradient(currentColor,currentColor) center 91%/.26em 1px no-repeat;
+}
+.wallet-view[aria-pressed="true"]::before { width: 1.24em; height: .84em; }
+.wallet-view:is(:hover,:focus-visible) { color: #fff7e7; }
+.wallet-still { display: none; }
+.terminal.wallet:not(.lit) .wallet-still {
+    display: block;
+    translate: -6.5% -8%;
+    position: absolute;
+    inset: 0;
+    transform-origin: 23.6% 40.7%;
+    background: url("card/wallet.webp") center / contain no-repeat;
+}
+/* Cover the card painted on the static handset while the real one flies. */
+.terminal.wallet.lent:not(.lit) .wallet-still::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(132deg,#19283e,#111927 38%,#161d27);
+    clip-path: polygon(16.4% 12%,36.3% 22.2%,34.1% 47.6%,12.5% 35.5%);
+}
+@media (prefers-reduced-motion:no-preference) {
+    .reader.checking .terminal.wallet:not(.lit) .wallet-still {
+        animation: tap-reader 1.85s ease-in-out;
+    }
+    @keyframes tap-reader {
+        46%,61% { translate: 14.9% 11.8%; transform: perspective(640px) rotateX(43deg) scale(.88); }
+    }
+}
+@media (max-width:600px) {
+    .reader-note { column-gap: 1em; }
+    .reader-device { margin-block: 0 1svh; }
+    .reader .reader-note { font-size: clamp(12px,3.4vw,15px); }
+}
+
+/* Three cases on one thread. The star goes to the one that is asked about,
+   gold for a good card, an ember for a cancelled one, blue under duress. */
+.scenarios { --flame: #ffd58c; position: relative; isolation: isolate; display: flex; justify-content: space-between; gap: 1.2em; margin: min(2.4svh,1.3rem) 2.4vw 0 0; padding-bottom: .1em; font: 500 clamp(12.5px,.98vw,19px)/1.25 var(--font-display); letter-spacing: .1em; text-transform: uppercase; }
+html:not(.js) .scenarios { display: none; }
+.scenarios[data-case="revoked"] { --flame: #ff6a3c; }
+.scenarios[data-case="duress"] { --flame: #a9c9ff; }
+.scenarios::before { content: ""; position: absolute; inset: auto 0 .55em; height: 1px; background: linear-gradient(90deg,#c0976280,#c0976266 70%,#c0976222); }
+.scenarios::after { content: ""; position: absolute; z-index: 1; left: -1.4em; bottom: calc(.55em + .5px - 1.4em); width: 2.8em; height: 2.8em; background: var(--flame); -webkit-mask: var(--spike); mask: var(--spike); transform: translateX(var(--at,2.4em)) scaleX(calc(1 + 1.6*var(--rush,0))); pointer-events: none; transition: background-color .45s ease; }
+.scenarios label { position: relative; display: grid; }
+.scenarios input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.scenarios span { display: grid; align-items: center; min-height: 52px; padding-bottom: .9em; color: #d9ccb8; text-shadow: 0 1px 10px #050407; white-space: nowrap; pointer-events: none; transition: color .35s ease,text-shadow .35s ease; }
+.scenarios input:hover:not(:checked) + span { color: #fff1d9; }
+.scenarios input:checked + span { color: var(--flame); text-shadow: 0 0 1.1em color-mix(in srgb,var(--flame) 46%,transparent),0 1px 10px #050407; }
+.scenarios input:focus-visible + span { outline: 1.5px solid #ffdc9d; outline-offset: 5px; border-radius: 4px; }
+@media (forced-colors:active) {
+    .scenarios::after { content: none; }
+    .scenarios input:checked + span { outline: 3px solid Highlight; outline-offset: -3px; }
+}
+.reader .decision strong { margin: 0; font-size: calc(.78*var(--seal)); }
+.reader .approve.wick { font-size: clamp(14px,1.12vw,21px); }
+.reader .approve:disabled { cursor: default; color: #d8bd92; }
+.reader.checking .approve::before { background-size: 38% 100%,100% 100%,100% 100%; background-position: -62% 0,0 0,0 0; transition: background-size 1.7s cubic-bezier(.4,.1,.5,1); }
+.reader.read .approve.wick { --star: 2em; font-size: clamp(12.5px,.93vw,17px); }
+@media (max-width:860px), (max-aspect-ratio:27/25) {
+    .scenarios { margin: 0; font-size: clamp(11.5px,3.15vw,17px); letter-spacing: .06em; }
+    .reader .decision strong { font-size: min(10.4vw,6svh); }
+    .reader .approve.wick { font-size: clamp(14px,3.7vw,20px); }
+    .reader.read .approve.wick { font-size: clamp(12px,3vw,16px); }
+}
+@media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
+    .scenarios { margin: 0 1.6vw 0 0; font-size: clamp(11px,1.3vw,14px); letter-spacing: .05em; }
+    .reader .decision { gap: 1rem; }
+    .reader .decision strong { font-size: calc(.78*var(--seal)); }
+    .reader .approve.wick { font-size: clamp(12px,1.5vw,15px); }
+    .reader.read .approve.wick { font-size: clamp(11px,1.25vw,13px); }
+    .scenarios span { min-height: 44px; }
+}
+
+/* The star on the button is lit by the light that lands on the card. */
+html body .reader.dim .approve.wick { --ink: #a08e70; transition: color .6s ease; }
+html body .reader.dim .approve.wick::before { opacity: .45; }
+html body .reader.dim .approve.wick::after { opacity: .2; transform: scale(.3); animation: none; transition: transform .5s ease,opacity .5s ease; }
+@media (prefers-reduced-motion:no-preference) {
+    html body .reader.kindled:not(.read,.checking) .approve.wick:not(:hover,:focus-visible)::after { animation: alight 1s cubic-bezier(.2,.7,.2,1),ember 4.6s ease-in-out 1s infinite; }
+    @keyframes alight { 0% { opacity: .2; transform: scale(.3); } 28% { opacity: 1; transform: scale(1.35) rotate(45deg); } 100% { opacity: .82; transform: scale(.46) rotate(90deg); } }
 }

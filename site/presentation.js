@@ -7,7 +7,8 @@
     'use strict';
     const stage=document.getElementById('stage'),band=document.getElementById('band');
     const card=document.getElementById('laminate'),close=document.getElementById('close');
-    if(!card||!stage||!window.polarisLaminator||location.protocol==='file:') return;
+    if(!card||!stage||!window.polarisLaminator) return;
+    const localPrint=location.protocol==='file:';
     const motion=matchMedia('(prefers-reduced-motion: reduce)');
     const {sin,cos,PI,exp}=Math;
     const tau=2*PI;
@@ -59,8 +60,12 @@
         close.classList.remove('ready');
         miss();
     });
-    const prime=()=>second.prime().then(drawn=>{
+    const prime=()=>localPrint?Promise.resolve(false):second.prime(true).then(drawn=>{
         if(!drawn) document.dispatchEvent(new Event('plr-flat'));
+        // It is drawn once, unseen and at rest, so that its first picture under the vault does not have to wait for its memory.
+        else if(window.polarisTake?.keeps) window.PolarisGL.quietly(()=>{
+            if(!band.classList.contains('ready')&&card.parentNode===home) second.render(1,(w,h)=>opened(1,.35,w,h,0),undefined,undefined,{trace:[0,0],morn:[0,0],rim:[0,0,0],vault:[1,0]});
+        });
         return drawn;
     });
 
@@ -77,7 +82,7 @@
         };
     }
     // Same right-handed axes, focal length and aspect as the vertex shader.
-    // The lens is anchored in millimetres. To drag it, intersect the mouse
+    // The lens is anchored in millimeters. To drag it, intersect the mouse
     // ray with the outward-facing enamel, even on the back of the card.
     let projection;
     function camera([pitch,yaw,roll,x,y,size],w,h) {
@@ -89,8 +94,8 @@
         const ex=rotate(1,0,0),ey=rotate(0,1,0),normal=rotate(0,0,1);
         const side=normal[2]<0?-1:1, z=side*.38;
         const f=246,k=size/85.6;
-        function project(a,b){
-            const p=rotate(a,b,z);
+        function project(a,b,raised=0){
+            const p=rotate(a,b,z+raised);
             const span=k*f/(f-p[2]);
             return [x+p[0]*span/w,y-p[1]*span/h];
         }
@@ -104,7 +109,7 @@
         }
         const alignment=ease((Math.abs(normal[2])-.09)/.315);
         // Mirror the eye across the wet flags. The nave shader intersects
-        // its rays with this same plane in millimetres, including on a turn.
+        // its rays with this same plane in millimeters, including on a turn.
         function floor(rect,room,strength) {
             const cx=(rect.left-room.left+x*rect.width)/room.width;
             const cy=(rect.top-room.top+y*rect.height)/room.width;
@@ -114,9 +119,16 @@
             const rise=Math.max(bottom,clearance)+3.2;
             return {basis:[...ex,...ey,...normal],pose:[cx,cy,mm,-2*rise],strength};
         }
-        return {trace,project,alignment,side,floor};
+        // The middle and two edges of it, in px of a picture that lies at `rect`, each with how much nearer than its middle it is.
+        function hang(rect,dx=0,dy=0) {
+            const at=(a,b)=>{const p=rotate(a,b,z),near=f/(f-p[2]);return [rect.left+x*rect.width+p[0]*k*near+dx,rect.top+y*rect.height-p[1]*k*near+dy,near];};
+            return {span:size,middle:at(0,0),right:at(42.8,0),up:at(0,26.99)};
+        }
+        return {trace,project,alignment,side,floor,hang,face:normal[2]};
     }
-    // Positions in the winding, module and foil, in card coordinates.
+    // The sun on its face, in card coordinates.
+  const SUN=[18.84,4.48];
+  // Positions in the winding, module and foil, in card coordinates.
     const stations=[
         [[-27.8,2.98],[32.36,-17.87]],
         [[-35.2,4.6],[32.19,-15.25]],
@@ -125,6 +137,8 @@
     const yawSpring=oscillator(7.6),pitchSpring=oscillator(8.57);
     const tilt=oscillator(15.4);
     let last=0;
+    // Room above the stage for a corner of the card as it turns over, in heights of the stage. concert.css has the same.
+    const ROOM=.14;
     const poses=[
         [.69,.081,-.065,.628,.454,.493],
         [.586,-.16,.118,.626,.458,.478],
@@ -171,6 +185,21 @@
     // Where the stage has to stand for the card to be on its way to the
     // next room, in pixels. See `carry` below.
     const course=[0,0];
+    // Where the sun on its face is in the window while it is on that way.
+    const mark=[0,0];
+    // Where the light leaves it, on the side that is up: its sun, or on the back the small star on the ring
+    // that is nearer the window. Where it comes back: over the upper edge, into the chip.
+    const RING=[31,.42],CHIP=[-27.8,2.98],BRIM=[-27.8,37];
+    // start: x and y in the window, how much of its side faces the window, and 1 for the great sun, 0 for the small star.
+    // The side is chosen while the light still rests. `leaving` holds it for as long as the light is on its way.
+    const start=[0,0,1,1],chip=[0,0],brim=[0,0];
+    let born=0;
+    // It begins to sway when it is first drawn, always out of the attitude its photograph shows: so nothing moves as it takes that one's place.
+    let began=null;
+    // How far the light has come from the chip through the stars, and how bright the chip and the sun are of it.
+    const thread=[0,0],morn=[0,0],dawn=[0,0,0],rim=[0,0,0],moon=[0,0];
+    // Where it hangs in the hall, for the shadow that it throws there (take.js).
+    let hung=null;
     function hero({now,lens,x,y,grip,arrival=1,scale=1,rect,room,density=1,carry,said=-1}) {
         if(motion.matches) return;
         const t=now*.001,dt=Math.min(.12,(now-last)*.001);
@@ -185,17 +214,21 @@
         // On the way to the vault the card turns once through the light and
         // ends in the pose, place and size of the one that opens there.
         const go=carry?ease(carry.way):0,arc=sin(PI*go),kept=1-go;
+        const [wasX,wasY]=course;
         course[0]=course[1]=0;
         // The room lights the card, and the answer runs along its stars to the
         // sun. Both are left behind on the way to the vault.
         const lit=kept*ease(said/.2),run=clip(said/1.6),after=ease((said-2.3)/2.4);
         const answer=[mix(-1,46,run*(.6+.4*run)),lit*(1-.72*after),
             lit*ease((said-1.5)/.45)*(1-.42*after)];
-        const active=first.render(t,(width,height)=>{
-            const pitch=pose[0]-.24*a-.59*travel+drift*(wy*.127+.027*cos(t*.637))+dy;
-            const yaw=pose[1]+1.159*travel+drift*(wx*.183+.037*sin(t*.541));
-            const roll=pose[2]-.067*travel+.073*a+.013*cos(t*.714)*drift;
-            const y=pose[4]+.113*travel+.0029*sin(.967*t)*drift-.009*a;
+        const active=first.render(t,(width,full)=>{
+            // The canvas reaches out over the stage at the top. Everything here is told in the stage.
+            const height=full/(1+ROOM);
+            const sway=t-(began??=t);
+            const pitch=pose[0]-.24*a-.59*travel+drift*(wy*.127+.027*cos(sway*.637))+dy;
+            const yaw=pose[1]+1.159*travel+drift*(wx*.183+.037*sin(sway*.541));
+            const roll=pose[2]-.067*travel+.073*a+.013*cos(sway*.714)*drift;
+            const y=pose[4]+.113*travel+.0029*sin(.967*sway)*drift-.009*a;
             const span=pose[5]*width*(1.-.092*a-.22*travel);
             const optic=[pitch,yaw,roll,pose[3]-.048*travel,y,span,0];
             if(go) {
@@ -213,34 +246,62 @@
             }
             projection=camera(optic,width,height);
             projection.station=stations[sideOf(facing)];
+            if(rect) {
+                const at=projection.project(SUN[0],SUN[1]);
+                mark[0]=rect.left+at[0]*rect.width+course[0]-wasX;
+                mark[1]=rect.top+at[1]*rect.height+course[1]-wasY;
+                if(!window.polarisCard.leaving) born=sideOf(facing)===1?1:0;
+                const up=born?-1:1;
+                start[2]=ease((up*projection.face-.1)/.3);
+                start[3]=1-born;
+                [[born?RING:SUN,start],[CHIP,chip],[BRIM,brim]].forEach(([spot,out],i)=>{
+                    const on=projection.project(spot[0],spot[1],i?0:.38*(up-projection.side));
+                    out[0]=rect.left+on[0]*rect.width+course[0]-wasX;
+                    out[1]=rect.top+on[1]*rect.height+course[1]-wasY;
+                });
+            }
             if(rect && room && room.width>0) {
                 projection.reflection=projection.floor(rect,room,density*ease(arrival)*(1-ease(go*2.4)));
+                hung=Object.assign(projection.hang({left:rect.left,top:rect.top,width,height},course[0]-wasX,course[1]-wasY),{at:now,there:density*ease(arrival)*(1-ease(go*1.6))});
             }
-            return optic;
-        },typeof lens==='function'?()=>lens(projection):lens,[wx*kept,wy*kept],{hall:kept,answer});
+            const shown=optic.slice();
+            shown[4]=(ROOM+optic[4])/(1+ROOM);
+            return shown;
+        },typeof lens==='function'?()=>{const [u,v,r,k]=lens(projection);return [u,v/(1+ROOM),r,k];}:lens,[wx*kept,wy*kept],{hall:kept*(1-moon[0]),answer,trace:thread,morn,dawn,rim,vault:moon});
         if(active&&!stage.classList.contains('machined')) stage.classList.add('machined');
         return !!active;
     }
-    window.PolarisGL.leave([stage],first.rest);
+    window.PolarisGL.leave([stage],()=>{if(!window.polarisTake?.keeps) first.rest();});
+    // On a computer both are handed to and fro with every turn of the wheel, so they stay as long as one of their scenes is near.
+    const from=node=>node.getBoundingClientRect().top+scrollY,gap=(a,b)=>Math.max(0,a-scrollY,scrollY-b)/innerHeight;
+    window.PolarisGL.reside(specimen,{distance:()=>gap(0,from(band)+innerHeight),give:()=>first.rest(),take:()=>first.wake()});
+    window.PolarisGL.reside(card,{distance:()=>Math.min(gap(from(band)-.5*innerHeight,from(band)+band.offsetHeight),gap(from(close)-(window.PolarisGL.slim()?1:2.2)*innerHeight,from(close)+close.offsetHeight)),give:()=>second.rest(),take:()=>second.wake()});
     // Pinned, it never leaves the window by itself. Once the vault has taken
     // over and the page stays there, the first card needs no memory.
     let yielding=0;
     document.addEventListener('plr-unseen',()=>{
         clearTimeout(yielding);
-        if(stage.closest('.unseen')) yielding=setTimeout(()=>{if(stage.closest('.unseen')) first.rest();},1300);
+        // With the one long shot the two cards are handed to and fro at every turn of the wheel. Setting one up anew holds the page up, so a computer keeps both.
+        if(stage.closest('.unseen')&&!window.polarisTake?.keeps) yielding=setTimeout(()=>{if(stage.closest('.unseen')&&!window.polarisTake?.keeps) first.rest();},1300);
     });
-    window.PolarisGL.leave([band,close],second.rest);
+    window.PolarisGL.leave([band,close],()=>{if(!window.polarisTake?.keeps) second.rest();});
     // Let the page fetch the sequence of printed frames only when the
     // real card cannot draw. The first draw is warmed under the moon.
     let report;
     const available=new Promise(resolve=>{report=resolve;});
     const activate=()=>{
         if(motion.matches) return;
-        first.prime().then(report,()=>report(false));
+        if(localPrint) { report(false); return; }
+        first.prime(true).then(drawn=>{
+            // Behind the closed doors it is drawn once, seen by nobody: a first drawing takes the chip a tenth of a second, and that must not fall into the moment they open.
+            if(drawn&&document.documentElement.classList.contains('arriving')&&!stage.classList.contains('machined')) first.render(0,(w,h)=>[0,0,0,.5,.5,.6*w,0]);
+            report(drawn);
+        },()=>report(false));
     };
     if (window.polarisDoors) {
-        // Start the live card when the room opens. An interrupted visit
+        // The live card is made ready while the doors stand closed. An interrupted visit
         // skips straight to rest, so it also needs a chance to start.
+        document.addEventListener('plr-stand',activate,{once:true});
         document.addEventListener('plr-open',activate,{once:true});
         document.addEventListener('plr-settled',activate,{once:true});
     } else activate();
@@ -301,6 +362,7 @@
         // Upright, the nearest sheet would come too close to the glass, and
         // in a wide window the top one too close to the header.
         if(w<=h*1.08) {
+            pose[4]+=.045*pose[6];
             pose[5]*=1-.09*spread;
             pose[3]-=.018*pose[6];
         } else {
@@ -326,17 +388,42 @@
         close.classList.remove('ready');
         (parent||home).appendChild(card);
     }
-    function manual(progress,now,rise=0,shut=0) {
+    // Where the sun on its face is in the window, for the light that leaves it.
+  const sun=[0,0],seen=[0,0];
+  function poised(t,w,h,progress,rise,shut,lean) {
+            const pose=opened(t,progress,w,h,shut);
+            pose[0]-=.33*ease(shut);
+            // The upright vault allows more space for its heading. Return
+            // to the same exit height as the wide shot as the card closes.
+            if(w<=h*1.08) pose[4]-=.045*ease(shut);
+            pose[4]-=rise;
+      if(lean) {
+        // The camera tilts down, and the card goes by overhead: it hangs nearer than the ceiling.
+        const from=Math.atan((.5-pose[4])/lean.lens),turn=Math.min(1.45,from+1.3*lean.tilt);
+        pose[0]-=turn-from;
+        pose[4]=.5-lean.lens*Math.tan(turn);
+        pose[5]*=Math.min(2,(cos(from)/cos(turn))**.8);
+      }
+      return pose;
+  }
+  // The light asks before the card is drawn. Taken from the picture before, its place would jump whenever a picture came late.
+  function where(progress,now,rise=0,shut=0,lean=null) {
+      if(!seen[0]) return null;
+      const at=camera(poised(now*.001,seen[0],seen[1],progress,rise,shut,lean),seen[0],seen[1]).project(SUN[0],SUN[1]);
+      return [at[0],at[1]];
+  }
+  function manual(progress,now,rise=0,shut=0,lean=null) {
         if (motion.matches) return;
         if (card.parentNode===holder) relocate();
         if (card.parentNode!==home) return;
         const t=now*.001;
         if(second.render(t,(w,h)=>{
-            const pose=opened(t,progress,w,h,shut);
-            pose[0]-=.33*ease(shut);
-            pose[4]-=rise;
+            const pose=poised(t,w,h,progress,rise,shut,lean);
+            seen[0]=w;seen[1]=h;
+      const eye=camera(pose,w,h),at=eye.project(SUN[0],SUN[1]);
+      sun[0]=at[0];sun[1]=at[1];
             return pose;
-        })) band.classList.add('ready');
+        },undefined,undefined,{trace:thread,morn,rim,vault:moon})) band.classList.add('ready');
         else summon();
     }
     let mouseX=0,mouseY=0,previous=0;
@@ -353,6 +440,18 @@
     // there. Both scenes have the same camera, so the first frame here is the last
     // one there. The lift goes from 0, on the reader, to 1, and so does `near`.
     let origin=null,held=false,printed=0,tall=0;
+    const flight=window.polarisLift;
+    let pickup=flight?.resume,shift=0,residualX=0,residualY=0;
+    function release() {
+        pickup=null;
+        origin=null;
+        flight?.clear();
+        holder.style.visibility='hidden';
+        close.classList.remove('ready');
+        held=false;
+        window.polarisReader?.lend(0);
+    }
+    motion.addEventListener?.('change',()=>{if(motion.matches)release();});
     new ResizeObserver(()=>{ tall=holder.clientHeight; }).observe(holder);
     const toward=(a,b,k)=>Object.fromEntries(Object.keys(a).map(key=>[key,Array.isArray(a[key])
         ?a[key].map((v,i)=>mix(v,b[key][i],k)):mix(a[key]||0,b[key]||0,k)]));
@@ -366,34 +465,60 @@
         const k=Math.min(.58*w/span(xs),.56*h/span(ys));
         return {seven,pose:[0,0,roll,.5-k*mid(xs)/w,.49-k*mid(ys)/h,k*85.6,0,0]};
     }
+    // The reader can have the card raised, tilted, or high on a phone.
+    // Project its actual center with the same lens as the laminate shader.
+    function center([pitch,yaw,roll],span,[a,b,c]) {
+        const x=a*cos(yaw)-c*sin(yaw),z=a*sin(yaw)+c*cos(yaw);
+        const y=b*cos(pitch)+z*sin(pitch);
+        const k=span/85.6*246/(246-z*cos(pitch)+b*sin(pitch));
+        return [k*(x*cos(roll)-y*sin(roll)),-k*(x*sin(roll)+y*cos(roll))];
+    }
+    function glide(from,device,x,y,p) {
+        const [dx,dy]=center(from.angles,from.span,from.offset);
+        return [mix(device.left+from.x+dx,x,p),mix(device.top+from.y+dy,y,p)];
+    }
+    // Where it ends when it goes out through the doors ahead of the visitor: its
+    // own star on the pole star over there, and the other six where the sky has them.
+    function aloft({x,y,k},w,h) {
+        const {seven}=square(w,h),roll=1.9635,s=sin(roll),n=cos(roll),mm=2.091*k,[u,v]=seven[0];
+        return {seven,pose:[0,0,roll,(x-mm*(u*n+v*s))/w,(y-mm*(v*n-u*s))/h,mm*85.6,0,0]};
+    }
     // Returns where the seven stars of the card are in the window.
-    function coda(lift,near,now,device) {
+    function coda(lift,near,now,device,goal) {
         if(!holder||motion.matches) return null;
-        const wide=innerWidth,high=tall||innerHeight,end=square(wide,high);
-        const cast=(pose,w,h)=>{
-            const eye=camera(pose,w,h);
-            return end.seven.map(([x,y])=>{ const at=eye.project(x,-y); return [at[0]*w,at[1]*h]; });
-        };
-        const closer=k=>end.pose.map((v,i)=>i===5?v*(.72+.28*k):v);
-        // Without live cards the reader keeps its own. The stars come up all the same.
-        if(document.documentElement.classList.contains('flat')) {
-            if(held) {
-                held=false;
-                window.polarisReader?.lend(0);
-                close.classList.remove('ready');
-                holder.style.visibility='hidden';
-            }
-            return cast(closer(ease(near)),wide,high);
+        if(lift<=0) {
+            if(held||pickup) release();
+            return null;
         }
-        if(lift<=0&&!held) return null;
+        const wide=innerWidth,high=tall||innerHeight,end=goal?aloft(goal,wide,high):square(wide,high);
+        // The stars go with the card, also while it is still held off its own middle.
+        const cast=(pose,w,h,[dx,dy,dz,turn]=[0,0,0,0])=>{
+            const eye=camera(pose,w,h),c=cos(turn),s=sin(turn);
+            return end.seven.map(([x,y])=>{ const at=eye.project(x*c+y*s+dx,x*s-y*c+dy,dz); return [at[0]*w,at[1]*h]; });
+        };
+        const flat=document.documentElement.classList.contains('flat');
         if(card.parentNode===home) relocate(holder);
         if(card.parentNode!==holder) return null;
-        const t=now*.001,dt=Math.min(.13,(now-previous)*.001);
+        // Keep the surface angle and the pointer's influence across the new
+        // performance clock. The new pointer takes over gradually.
+        if(pickup) {
+            origin={...pickup.from,spent:0};
+            held=true;
+            shift=pickup.time-now*.001;
+            residualX=pickup.dx;
+            residualY=pickup.dy;
+            previous=now;
+            pickup=null;
+        }
+        const t=now*.001+shift,dt=Math.min(.13,Math.max(0,(now-previous)*.001));
         previous=now;
-        const dx=returnX(mouseX,dt),dy=returnY(mouseY,dt);
+        residualX*=exp(-3*dt);
+        residualY*=exp(-3*dt);
+        const dx=returnX(mouseX,dt)+residualX,dy=returnY(mouseY,dt)+residualY;
         const reader=window.polarisReader,stance=reader?.stance;
         // The dark has it. There is nothing left to draw.
         if(near>=1) {
+            flight?.clear();
             holder.style.visibility='hidden';
             held=true;
             reader?.lend(1);
@@ -402,50 +527,60 @@
         // It is met where the reader shows it, live or as a photograph. Should the
         // live one wake up while the card is away, its place there moves over.
         if(stance) origin=held&&origin?toward(origin,stance,1-exp(-5*dt)):stance;
-        else if(!held||!origin) origin={angles:[.847,-.213,.038],x:.489*device.width,y:.505*device.height,
-            span:Math.min(.575*device.width,.658*device.height),offset:[2.7,2.4,32,.126],spent:0};
+        else if(!held||!origin) origin={angles:[.8846,.1946,-.2495],x:.345*device.width,y:.44*device.height,
+            span:Math.min(.386*device.width,.66*device.height),offset:[0,3.11,1.18,.019],spent:0};
         const from=origin;
-        const go=ease(lift),place=ease(lift*1.72),arc=sin(PI*go),come=ease(near),still=1-come;
+        const go=ease(lift),arc=sin(PI*go),come=goal?.at??ease(near),still=1-come;
+        const offset=from.offset.map(v=>v*(1-go));
         let points=null;
-        const ok=second.render(t,(w,h)=>{
+        let current;
+        const compose=(w,h)=>{
             const portrait=w<=h*1.08;
-            const span=portrait?Math.min(.796*w,.51*h):Math.min(.417*w,.782*h);
+            const span=(portrait?Math.min(.796*w,.51*h):Math.min(.417*w,.782*h))*(goal?.74:1);
             const pitch=.566+.13*sin(.36*t)+.237*dy;
             const yaw=.195*sin(t*.461)-.146+.49*dx;
             const roll=.138+.043*sin(t*.721)+.069*dx;
-            const x=(portrait?.499:mix(.71,.53,ease((lift-.25)/.7)))*w,y=((portrait?.315:.512)+.007*sin(t*.84))*h;
+            const x=(portrait?.499:mix(.71,.53,ease((lift-.25)/.7)))*w,y=((portrait?.406:.512)+.007*sin(t*.84))*h;
+            const [cx,cy]=glide(from,device,x,y,go);
             const pose=[mix(from.angles[0],pitch,go)-.34*arc,mix(from.angles[1],yaw,go)-.71*arc,mix(from.angles[2],roll,go)+.09*arc,
-                mix(device.left+from.x,x,place)/w,mix(device.top+from.y,y,place)/h,
+                cx/w,cy/h,
                 mix(from.span,span,go)*(1+.05*arc),0,.55*ease((lift-.58)/.42)*(1-ease(near/.5))];
-            const last=square(w,h).pose;
+            const last=w===wide&&h===high?end.pose:goal?end.pose.map((v,i)=>i===5?v*w/wide:v):square(w,h).pose;
             // It is square to the window before it is all the way there, and grows
             // by equal parts, as what comes nearer does.
-            const face=ease(near/.8);
+            const face=ease((goal?.at??near)/.8);
             for(let i=0;i<3;i++) pose[i]=mix(pose[i],last[i],face);
             for(let i=3;i<5;i++) pose[i]=mix(pose[i],last[i],come);
-            pose[5]*=(last[5]/pose[5])**(near*near*(3-2*near));
-            points=cast(pose,w,h);
+            pose[5]*=(last[5]/pose[5])**(goal?come:near*near*(3-2*near));
+            // Cancel the moving local pivot as the reader's offset unwinds.
+            const [ox,oy]=center(pose,pose[5],offset);
+            pose[3]-=ox/w;
+            pose[4]-=oy/h;
+            points=cast(pose,w,h,offset);
+            current=pose;
             return pose;
-        },[.5,.5,2,0],[dx*go*still,dy*go*still],{offset:from.offset.map(v=>v*(1-go)),spent:(from.spent||0)*(1-go),
-            outside:ease((lift-.3)/.7),thin:ease((near-.5)/.4)});
+        };
+        const ok=!flat&&second.render(t,compose,[.5,.5,2,0],[dx*go*still,dy*go*still],{offset,spent:(from.spent||0)*(1-go),
+            outside:ease((lift-.3)/.7),thin:ease((near-(goal?.40:.5))/.4),into:goal?1:0});
         if(!ok) {
-            summon();
-            return near>0?cast(closer(come),wide,high):null;
-        }
+            if(!flat) summon();
+            compose(wide,high);
+            flight?.show(holder,current,offset,wide,high);
+        } else flight?.hide();
         // A photograph of the reader has one without its card. Until that is in,
         // this one comes up out of the dark, once the reader is out of the window,
         // or as soon as the live reader has taken the photograph's place.
         if(!held) printed=stance||reader?.bare?0:1;
         else if(stance&&printed) printed=Math.max(0,printed-dt/.42);
-        const seen=mix(1,ease((lift-.42)/.24),printed)*(1-ease((near-.62)/.36));
+        const seen=mix(1,ease((lift-.42)/.24),printed)*(1-ease((near-(goal?.72:.62))/(goal?.16:.36)));
+        flight?.record(current,offset,from,lift,seen,t,dx,dy);
+        holder.classList.toggle('projected',!ok);
         holder.style.opacity=seen<1?seen.toFixed(3):'';
         holder.style.visibility='';
-        held=lift>0;
+        held=true;
         reader?.lend(lift);
         close.classList.add('ready');
-        // It lies on the reader again from the next frame on.
-        if(!held) requestAnimationFrame(()=>{ if(!held) holder.style.visibility='hidden'; });
         return points;
     }
-    window.polarisCard={available,manual,prime,hero,coda,summon,course,turn,nudge,get side(){return sideOf(facing);},get camera(){return projection;}};
+    window.polarisCard={leaving:false,get hung(){return hung;},available,manual,where,sun,mark,start,chip,brim,thread,morn,dawn,rim,moon,prime,hero,coda,summon,course,turn,nudge,get side(){return sideOf(facing);},get camera(){return projection;}};
 })();

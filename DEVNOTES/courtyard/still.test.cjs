@@ -21,6 +21,8 @@ function stage(idle) {
         performance: { now: () => now },
         sessionStorage: { getItem: () => null, setItem() {} },
         requestAnimationFrame() {},
+        navigator: { userAgent: '' },
+        matchMedia: () => ({ matches: true, addEventListener() {} }),        // a mouse, and so a computer
         requestIdleCallback: window.requestIdleCallback,
         addEventListener: (type, fn) => { (heard[type] ??= []).push(fn); },
         setTimeout: (fn, ms) => { timers.set(++id, [now + ms, fn]); return id; },
@@ -28,7 +30,7 @@ function stage(idle) {
     }), { filename: 'scene.js' });
     const built = [];
     return {
-        built, layers,
+        built, layers, quietly: window.PolarisGL.quietly,
         build: (name, first) => window.PolarisGL.quietly(() => built.push([name, now]), first),
         fail: () => window.PolarisGL.quietly(() => { throw new Error('no context'); }),
         names: () => built.map(x => x[0]).join(''),
@@ -42,6 +44,26 @@ function stage(idle) {
         }
     };
 }
+
+test('scrolling past the reader does not build a GPU scene during the closing flight', () => {
+    const page = stage(true);
+    const source = fs.readFileSync(path.join(__dirname, '../../site/reader.js'), 'utf8');
+    const desk = {soon:page.quietly, quiet:{matches:false}, visible:true, inFrame:true,
+        asked:false, ready:false, lent:0, document:{hidden:false}, schedule(){},
+        prime(){page.built.push(['reader']);return Promise.resolve(true);}};
+    vm.runInNewContext(source.match(/function wake\(\) \{[\s\S]*?\n    \}/)[0],desk);
+    desk.wake();
+    page.pass(1200,true);
+    assert.equal(page.names(),'');
+    desk.inFrame=false;
+    page.pass(500);
+    assert.equal(page.names(),'');
+    desk.inFrame=true;
+    desk.wake();
+    page.pass(500);
+    assert.equal(page.names(),'reader');
+    assert.doesNotMatch(source,/observe\(home,.*prime\(/);
+});
 
 test('a scroll that starts at the last moment still comes first', () => {
     const page = stage(true);

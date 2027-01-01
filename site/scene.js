@@ -1,18 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
-// Small WebGL 1 helpers shared by the nave, the card and the rooms. Each scene
+// Small WebGL helpers shared by the nave, the card and the rooms. Each scene
 // owns its context and keeps its static alternative until the first draw.
 (() => {
     'use strict';
+    // page-dust.js asks again for what is lost on the way, and pre.js for page-dust.js. When both are lost it falls to this file.
+    if(!window.polarisFirst&&!window.pageDust) try {
+        const last=JSON.parse(sessionStorage.getItem('plr-lost')||'null'),turn=last?.path===location.pathname?last.turn:0;
+        if(turn<4) {
+            document.documentElement.classList.add('menu-ready');
+            setTimeout(()=>{
+                sessionStorage.setItem('plr-lost',JSON.stringify({path:location.pathname,visit:last?.visit||performance.getEntriesByType?.('navigation')[0]?.type,turn:turn+1}));
+                location.reload();
+            },200*(turn+1)**2);
+            return;
+        }
+    } catch { /* Then the page stays as it is. */ }
     // Decoding large maps on a worker thread keeps the burning wick and
     // the door swing moving while the next set is being prepared.
-    async function photograph(src,signal) {
+    // A file can get lost on the way. It is asked for three times more before anything goes on without it.
+    async function again(ask, gone) {
+        for(let turn=0;;turn++) {
+            try { return await ask(turn); }
+            catch(error) {
+                if(turn>2||gone?.()) throw error;
+                await new Promise(done=>setTimeout(done,[350,1500,3000][turn]));
+            }
+        }
+    }
+    // A picture that has arrived and is ready to be drawn.
+    const arrive=image=>again(async turn=>{
+        if(turn&&!image.naturalWidth) image.src=image.src;
+        await image.decode();
+        return image;
+    });
+    // alpha: 'premultiply' for a picture whose colors are to be multiplied by what is clear in it. The chip takes a bitmap as it is.
+    const photograph=(src,signal,alpha='none')=>again(()=>develop(src,signal,alpha),()=>signal?.aborted);
+    async function develop(src,signal,alpha) {
         if (typeof createImageBitmap==='function' && location.protocol!=='file:') {
             const response=await fetch(src,{signal});
             if(!response.ok) throw new Error('Cannot load '+src);
             const blob=await response.blob();
             try {
-                return await createImageBitmap(blob,{premultiplyAlpha:'none'});
+                return await createImageBitmap(blob,{premultiplyAlpha:alpha});
             } catch(e) {
                 if(signal?.aborted) throw e;
             }
@@ -49,7 +79,13 @@
         }
         return ceiling;
     }
+    // Whatever a triangle hands to its pixels is read inside the triangle. On strips thinner than a pixel, like the
+    // edges of the card, the older way reads past them, and they come out as a row of bright dots.
+    const within = (text, seen) => /^\s*#version/.test(text) ? text : '#version 300 es\n'+(seen ? 'out highp vec4 inkOut;\n' : '')+text
+        .replace(/\bvarying\b/g,'centroid '+(seen ? 'in' : 'out')).replace(/\battribute\b/g,'in')
+        .replace(/\btexture2D\b/g,'texture').replace(/\bgl_FragColor\b/g,'inkOut');
     function link(gl, vertex, fragment) {
+        if (window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext) { vertex = within(vertex,false); fragment = within(fragment,true); }
         const object = gl.createProgram();
         for (const [kind, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
             const shader = gl.createShader(kind);
@@ -64,6 +100,15 @@
     function program(gl, vertex, fragment, name) {
         return inspect(gl,link(gl,vertex,fragment),name);
     }
+    // The first question about a program is answered when the card has done all it was sent. Until then the page goes on.
+    async function caughtUp(gl) {
+        if (!gl.fenceSync || gl.isContextLost()) return;
+        const mark=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+        if (!mark) return;
+        gl.flush();
+        for (let turn=0;turn<15&&!gl.isContextLost()&&gl.clientWaitSync(mark,0,0)===gl.TIMEOUT_EXPIRED;turn++) await new Promise(requestAnimationFrame);
+        gl.deleteSync(mark);
+    }
     // The instruments are prepared while another WebGL context is on
     // screen. Do not block that shot waiting for a new shader to compile.
     async function prepare(gl, vertex, fragment, name) {
@@ -73,6 +118,8 @@
             await new Promise(requestAnimationFrame);
         } while(compiler && !gl.isContextLost() &&
             !gl.getProgramParameter(object, compiler.COMPLETION_STATUS_KHR));
+        await caughtUp(gl);
+        if (covered()) await lull();
         return inspect(gl,object,name);
     }
     function inspect(gl, object, name) {
@@ -91,6 +138,19 @@
         return { object, u: location };
     }
 
+    // Asking the graphics card a question holds up the page until all that was sent before it is done. So it is asked
+    // while nothing is on its way yet, and the answer is kept for as long as the canvas has the card.
+    const slants=new WeakMap();
+    function slant(gl) {
+        let known=slants.get(gl);
+        if(!known) {
+            gl.getExtension('KHR_parallel_shader_compile');
+            const more=gl.getExtension('EXT_texture_filter_anisotropic');
+            known=more?[more.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(more.MAX_TEXTURE_MAX_ANISOTROPY_EXT))]:[0,0];
+            if(!gl.isContextLost()) slants.set(gl,known);
+        }
+        return known;
+    }
     function texture(gl, image, slot, repeat = false, format = gl.RGBA) {
         const tex = gl.createTexture();
         gl.activeTexture(gl.TEXTURE0 + slot);
@@ -104,8 +164,8 @@
         if (repeat) {
             gl.generateMipmap(gl.TEXTURE_2D);
             // Fine lines hold together on a surface that is seen at a slant.
-            const slant=gl.getExtension('EXT_texture_filter_anisotropic');
-            if(slant) gl.texParameterf(gl.TEXTURE_2D,slant.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(slant.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+            const [name,most]=slant(gl);
+            if(most>1) gl.texParameterf(gl.TEXTURE_2D,name,most);
         }
         return tex;
     }
@@ -132,6 +192,40 @@
         };
     }
 
+    // The same for a large picture (WebGL 2): it goes to the chip in strips, a little in each moment, so that no frame waits for it.
+    // `data`: one byte for each dot, and no picture (foil.js). That goes in any WebGL.
+    async function strips(gl,image,slot,{inner=gl.RGBA8,format=gl.RGBA,wrap=gl.REPEAT,fine=false}={}) {
+        const {width:w,height:h,data}=image,tex=gl.createTexture(),high=data?Math.floor(2097152/w):Math.max(64,Math.floor(524288/w)),bind=()=>{gl.activeTexture(gl.TEXTURE0+slot);gl.bindTexture(gl.TEXTURE_2D,tex);};
+        const flip=gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL),alpha=gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
+        bind();
+        // A sheet of alpha alone the chip cannot fill or make smaller by itself: the processor does it, and the page waits. A sheet of red it can.
+        const own=!data||typeof gl.texStorage2D==='function';
+        if(!own) {format=gl.ALPHA;gl.texImage2D(gl.TEXTURE_2D,0,format,w,h,0,format,gl.UNSIGNED_BYTE,null);}
+        else gl.texStorage2D(gl.TEXTURE_2D,Math.floor(Math.log2(Math.max(w,h)))+1,inner,w,h);
+        for(let y=0;y<h&&!gl.isContextLost();y+=high) {
+            if(y) await (data?beat(gl):pause());
+            bind();
+            if(data) {
+                gl.texSubImage2D(gl.TEXTURE_2D,0,0,y,w,Math.min(high,h-y),format,gl.UNSIGNED_BYTE,data.subarray(y*w,Math.min(h,y+high)*w));
+                continue;
+            }
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,flip);
+            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,alpha);
+            gl.pixelStorei(gl.UNPACK_SKIP_ROWS,y);
+            gl.texSubImage2D(gl.TEXTURE_2D,0,0,y,w,Math.min(high,h-y),format,gl.UNSIGNED_BYTE,image);
+            gl.pixelStorei(gl.UNPACK_SKIP_ROWS,0);
+        }
+        if(data) await beat(gl);
+        bind();
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+        for(const side of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,side,wrap);
+        if(fine) {const [name,most]=slant(gl);if(most>1) gl.texParameterf(gl.TEXTURE_2D,name,most);}
+        image.close?.();
+        return tex;
+    }
+
     const quad = [[0,0],[1,0],[0,1],[0,1],[1,0],[1,1]];
 
     // Every scene draws at full resolution until the display starts to
@@ -140,34 +234,48 @@
     // have to be late. At the bottom, the best of several samples is held
     // against the best at full size. If nothing was bought (a busy
     // processor, or a browser holding the page at 30 frames a second to
-    // save power), the pixels are returned and the question is closed.
+    // save power), the pixels are returned and the question rests.
     const grades=[1,.84,.7,.58,.48];
-    let grade=0,held=false;
+    let grade=0,held=false,since0=0,patience=20000;
+    const steps=[];
     let ticking=0,asked=0,at=0,time=0,count=0,slow=0,late=0,calm=0,skip=0;
-    let best=Infinity,full=0,from=0,limit=0,rising=false,proved=false;
+    let best=Infinity,full=0,from=0,limit=0,rising=false,proved=false,trial=false;
     function settle(next) {
         grade=next;
         skip=6;
         late=calm=0;
         best=Infinity;
     }
-    function judge(mean,behind) {
+    function judge(mean,behind,even) {
         calm=mean<18.4?calm+1:0;
         late=behind?late+1:0;
         best=Math.min(best,mean);
-        if(late>1&&grade<grades.length-1) {
+        if(held) {
+            // The answer stands as long as the beat does. Back at full speed, or slower than ever, the question is open again.
+            if(mean<18.4||late>1&&mean>full*1.4) {held=proved=false;full=0;late=0;}
+        } else if(trial) {
+            // One look is enough: a third of the pixels, and still the same beat.
+            trial=false;
+            proved=best<full*.9;
+            if(!proved) {held=true;settle(from);}
+        } else if(late>1&&grade<grades.length-1) {
             if(!full) {full=best;from=grade;}
-            // A step back up that costs frames is not tried again.
-            if(rising)limit=grade+1;
-            const down=rising?1:mean>90?4:mean>42?2:1;
+            // A step back up that costs frames is not tried again at once.
+            // After a while it is, once: what was busy then may be done. Each time it costs frames the next one waits six times as long.
+            if(rising) {limit=grade+1;patience=Math.min(600000,patience*6);}
+            // Late by the same time in every frame looks like a phone or a laptop that saves power. Ask that at once, not grade by grade.
+            trial=even&&!rising&&!proved&&grade<2;
+            const down=rising?1:trial||mean>90?3:mean>42?2:1;
             rising=false;
+            since0=performance.now();
             settle(Math.min(grades.length-1,grade+down));
         } else if(late>4&&!proved) {
             proved=best<full*.9;
             if(!proved) {held=true;settle(from);}
-        } else if(calm>9&&grade>limit) {
-            // Something else may have been busy. Ask for one step back.
+        } else if(calm>3&&(grade>limit||grade&&performance.now()-since0>patience)) {
+            // Something else may have been busy. Ask for one step back, and after a while once more for one that failed.
             rising=true;
+            limit=Math.min(limit,grade-1);
             settle(grade-1);
         }
     }
@@ -177,20 +285,25 @@
     function tick(now) {
         const step=at<0?0:now-at;
         at=now;
-        if(held||document.hidden||performance.now()-asked>700+step) {
+        if(document.hidden||performance.now()-asked>700+step) {
             ticking=0;
             return;
         }
         ticking=requestAnimationFrame(tick);
-        if(step<=0||step>4000)time=count=slow=late=0;
+        // While the page still builds its scenes a late frame says nothing about how many pixels it can bear.
+        // Work that only waits for the visitor to stop does not count: under a steady hand there is always some, and the question was never asked.
+        if(step<=0||step>4000||performance.now()-worked<160||document.documentElement.classList.contains('waking')) time=count=slow=late=steps.length=0;
         else if(skip)skip--;
         else {
             time+=step;
             count++;
+            steps.push(step);
             if(step>20.5)slow++;
             if(time>=420&&count>5||time>=900&&count>2) {
-                judge(time/count,slow>count*.5);
-                time=count=slow=0;
+                // The frame in the middle counts and not the mean, which one long wait would spoil.
+                const middle=steps.sort((a,b)=>a-b)[steps.length>>1];
+                judge(middle,slow>count*.5,steps.filter(step=>Math.abs(step-middle)<middle*.12).length>count*.75);
+                time=count=slow=steps.length=0;
             }
         }
     }
@@ -198,23 +311,46 @@
     // that says how many pixels it has to a point at its best is never sent under
     // what the lines of the card can bear: 1.4 on a fine display, 1 on a plain one.
     function share(worth=0) {
-        if(!held) {
-            asked=performance.now();
-            if(!ticking&&!document.hidden) {
-                at=-1;
-                time=count=slow=late=0;
-                ticking=requestAnimationFrame(tick);
-            }
+        asked=performance.now();
+        if(!ticking&&!document.hidden) {
+            at=-1;
+            time=count=slow=late=steps.length=0;
+            ticking=requestAnimationFrame(tick);
         }
         const least=Math.max(1,Math.min(1.4,.7*devicePixelRatio));
         return worth?Math.max(grades[grade],Math.min(1,least/worth)):grades[grade];
+    }
+    // A scene that fills the window may be drawn a little softer while the page moves, just as much as this chip needs to keep the
+    // beat, and is sharp again as soon as the page rests. What the cathedral has learned about the chip is where it begins.
+    // A browser that holds the page at thirty pictures a second is found out: softer pictures come no faster, so they stay sharp.
+    let ease=0,seenAt=0,easedAt=0,plainly=0,tied=0;
+    const gaps=[];
+    function strain() {
+        const now=performance.now(),gap=now-seenAt;
+        seenAt=now;
+        if(!ease) {ease=Math.max(.6,window.polarisTake?.held?.()??1);easedAt=now;}
+        if(now-stirred>200) {gaps.length=0;return 1;}
+        if(gap>=250) gaps.length=0;
+        else if(gaps.push(gap)===10) {
+            const list=gaps.sort((a,b)=>a-b),middle=list[5],late=list.filter(v=>v>1.4*Math.min(list[4],16.9)).length;
+            gaps.length=0;
+            if(tied&&(middle<18.4||middle>1.4*tied)) tied=0;
+            if(tied) ease=1;
+            else if(late>3) {
+                if(ease>.98) plainly=middle;
+                if(ease<.7&&plainly&&middle>.93*plainly) {tied=middle;ease=1;plainly=0;}
+                else ease=Math.max(.55,ease*.84);
+                easedAt=now;
+            } else if(!late&&ease<1&&now-easedAt>2500) {ease=Math.min(1,ease*1.12);easedAt=now;}
+        }
+        return ease>.93?1:ease>.78?.86:ease>.65?.72:.6;
     }
     // Building a scene (its context, shaders and textures) holds up the
     // page for a moment. Do it while the page lies still, one at a time,
     // never under a finger or in the middle of a scroll. The printed
     // version keeps the place until then.
     const queue=[];
-    let stirred=0,touching=false,turn=0;
+    let stirred=0,touching=false,turn=0,worked=0;
     for(const type of ['scroll','touchstart','touchend','touchcancel']) {
         addEventListener(type,event=>{
             stirred=performance.now();
@@ -246,45 +382,81 @@
             // The page may have moved while the browser found a moment.
             if(asked!==stirred&&!overdue()) return next();
             // A scene that cannot be built keeps its print. The rest go on.
+            worked=performance.now();
             try { queue.shift()(); }
             catch(err) { console.warn('A scene keeps its print.',err); }
+            worked=performance.now();
             turn=queue.length?setTimeout(next,180):0;
-            if(!turn) plan(320);
         };
         if(window.requestIdleCallback) requestIdleCallback(run,{timeout:250});
         else run();
     }
-    // What is further down is built while the visitor still looks at the first
-    // picture, the nearest first. A quick scroll then finds everything ready.
-    const ahead=[];
-    let planned=0;
-    function plan(ms) {
-        clearTimeout(planned);
-        planned=setTimeout(()=>{
-            if(turn||document.hidden||!document.querySelector('.hero.shown')) return;
-            let best=null,least=Infinity;
-            for(const one of ahead) {
-                if(one.begun()) continue;
-                const way=Math.abs(one.element.getBoundingClientRect().top);
-                if(way<least) {least=way;best=one;}
-            }
-            best?.begin();
-        },ms);
+    // Long work is done in small pieces, one after the other. Between any two of them the page may draw or answer
+    // the visitor, so it can go on under a quick hand on the wheel. They are longer once somebody waits for them.
+    const turns=[],relay=typeof MessageChannel==='function'?new MessageChannel():null;
+    let since=0,hurried=false;
+    const resume=()=>{since=performance.now();if(turns.length)worked=since;turns.shift()?.();};
+    if(relay) relay.port1.onmessage=resume;
+    // Nothing moves on a page that is dark or out of sight.
+    const still=()=>document.hidden||document.documentElement.classList.contains('waking');
+    // What was asked of the chip so far is sent to it, and the next part waits for the next picture. Sent together, it would be one long block there.
+    async function beat(gl) {
+        gl.flush();
+        if(document.hidden) return pause();
+        await new Promise(done=>{const late=setTimeout(done,80);requestAnimationFrame(()=>{clearTimeout(late);done();});});
+        await pause();
     }
-    document.addEventListener('plr-settled',()=>plan(1100));
-    document.addEventListener('visibilitychange',()=>plan(1100));
+    function pause() {
+        return new Promise(done=>{
+            turns.push(done);
+            if(relay) relay.port2.postMessage(0);
+            else setTimeout(resume);
+        });
+    }
+    // For the few steps that cannot be cut in pieces, a new context or a large picture for the chip:
+    // they wait until the page lies still, unless somebody waits for them already.
+    // Behind the open room of the record nobody waits for a scene of the page: there they wait longer.
+    const covered=()=>!!document.querySelector('dialog.record-hall[open]');
+    async function lull() {
+        const from=performance.now();
+        for(;;) {
+            const behind=covered();
+            // While the great doors open, nothing that can wait is done behind them.
+            if(document.documentElement.classList.contains('arriving')&&performance.now()-from<8000) {await new Promise(done=>setTimeout(done,60));continue;}
+            if(hurried&&!behind||still()||!touching&&performance.now()-stirred>=220||performance.now()-from>=(behind?60000:8000)) break;
+            await new Promise(done=>setTimeout(done,40));
+        }
+        await pause();
+    }
+    const spent=()=>performance.now()-since>(still()?40:hurried?11:4);
+    async function rows(count,work) {
+        for(let i=0;i<count;i++) {
+            if(spent()) await pause();
+            work(i);
+        }
+    }
+    const hurry=on=>{hurried=on;};
     // Keep setup separate from play. Warm the next chapter once, without
     // advancing its clock. Only exposed pixels can start the frame loop.
     function observe(element,show,warm,margin=530) {
         let hot=false,warmed=!warm,near=false,visible=false,playing=false;
-        margin=Math.max(margin,innerHeight*1.5);
-        const job=()=>{warmed=true;warm();sync();};
+        margin=Math.min(innerHeight,Math.max(margin,innerHeight*.65));
+        if(window.polarisTake?.wanted&&element.closest?.('#band')) margin=3.4*innerHeight;
+        const job=()=>{
+            // The visitor can pass a whole chapter while this job is queued.
+            if((!visible&&!near)||document.hidden||document.documentElement.classList.contains('menu-open')) {
+                hot=false;
+                return;
+            }
+            warmed=true;
+            warm();
+            sync();
+        };
         const begin=first=>{hot=true;quietly(job,first);};
-        if(warm) ahead.push({element,begin,begun:()=>hot});
         function sync() {
             const obscured=document.documentElement.classList.contains('menu-open');
-            const canPlay=visible&&!document.hidden&&!obscured;
-            if((canPlay||near)&&!hot&&!document.hidden&&warm) begin(canPlay);
+            const canPlay=visible&&!document.hidden&&!obscured&&!element.closest?.('.unseen');
+            if((canPlay||near)&&!hot&&!document.hidden&&!obscured&&warm) begin(canPlay);
             else if(canPlay&&hot&&!warmed) hasten(job);
             const play=canPlay&&warmed;
             if(playing!==play)show(playing=play);
@@ -293,7 +465,7 @@
             if(warm) {
                 const next=new IntersectionObserver(entries=>{
                     near=entries[entries.length-1].isIntersecting;
-                    if(near)next.disconnect();
+                    if(warmed)next.disconnect();
                     sync();
                 },{rootMargin:margin+'px 0px'});
                 next.observe(element);
@@ -316,10 +488,13 @@
         }
         document.addEventListener('visibilitychange',sync);
         document.addEventListener('plr-menu',sync);
+        document.addEventListener('plr-unseen',sync);
     }
     // A canvas and its samples take several times the memory of the picture
     // they show. A scene that is more than a window away gives them back.
     // It keeps its shaders and shapes, and draws again when it is called on.
+    // To make them anew costs a stall on the way back, so a computer keeps them a good while. A phone has no room for that.
+    const roomy=matchMedia('(any-hover:hover) and (any-pointer:fine)');
     function leave(places,rest) {
         if(!('IntersectionObserver' in window)) return ()=>{};
         const close=new Set();
@@ -330,24 +505,78 @@
                 else close.delete(target);
             }
             clearTimeout(wait);
-            if(!close.size) wait=setTimeout(rest,1300);
+            if(!close.size) wait=setTimeout(rest,roomy.matches?45000:1300);
         },{rootMargin:'70% 0px'});
         for(const place of places) watch.observe(place);
         return ()=>{ clearTimeout(wait);watch.disconnect(); };
     }
-    // All pages of a site share sixteen contexts. When one more is wanted, the
-    // browser takes away the one that has rested the longest, and it does not
-    // bring it back by itself. A scene that is near again asks for its own.
-    const stages=[];
+    // Where the visitor is decides what lies in the chip's memory. The surface a scene is drawn on takes many times the room of
+    // its pictures, and only one or two scenes are ever in sight. Programs and pictures stay; the surfaces are given back two
+    // and a half windows away, and only while the page lies still: whoever turns round at once finds everything as it was.
+    // On the way towards a scene its surface is there again before it is seen, the sooner the faster the visitor comes.
+    // distance: how many windows away the scene is; give, take: what gives its surface back and what makes it anew. One at a time.
+    const kept=[],FAR=2.4,NEAR=1.5,AHEAD=1.3;
+    let strolling=0,strolled=0;
+    // there: whether it lies in the memory now, undefined while that is not for us to say. A phone has less room: there both lines are
+    // closer, and `leave` above still lets go of a scene a moment after it was passed. ahead: how many seconds before the visitor it has to be back.
+    const slim=()=>!roomy.matches;
+    function reside(canvas,{distance,give,take,near,far,there,ahead=AHEAD}) {
+        kept.push({canvas,distance:distance||(()=>away({canvas})),give,take,ahead,there:there||(()=>canvas.width>1),
+            near:far?near:slim()?.65:near||NEAR,far:far||(slim()?1.3:FAR),before:NaN,since:performance.now()});
+        if(!strolling) strolling=setTimeout(stroll,900);
+    }
+    function stroll() {
+        strolling=0;
+        if(document.hidden) return;
+        const now=performance.now(),dt=Math.max(.03,(now-strolled)/1000),calm=now-stirred>420&&!touching;
+        strolled=now;
+        let more=!calm,done=false;
+        for(const one of kept) {
+            const d=one.distance(),there=one.there(),coming=dt<1?(one.before-d)/dt:0;
+            if(!(d>=0)||there===undefined) continue;
+            one.before=d;
+            if(done) { more=true; continue; }
+            if(!there&&(d<one.near||coming>.25&&d/coming<one.ahead)) {one.since=now;one.take();done=true;}
+            else if(there&&d>one.far) {
+                if(calm&&now-one.since>1200) {one.since=now;one.give();done=true;}
+                else more=true;
+            }
+        }
+        if(more||done) strolling=setTimeout(stroll,done?70:calm?400:110);
+    }
+    addEventListener('scroll',()=>{if(kept.length&&!strolling) strolling=setTimeout(stroll,60);},{passive:true});
+    document.addEventListener('visibilitychange',()=>{if(kept.length&&!document.hidden&&!strolling) strolling=setTimeout(stroll,300);});
+    // A browser keeps sixteen contexts for all pages of a site together, and eight on Android. When one more
+    // is wanted it takes away the one that has rested the longest, which can be the very next scene, and does
+    // not bring it back by itself. So the scene that is furthest from the visitor gives its own up before that,
+    // and a scene that is near again asks for one.
+    const stages=[],most=/Android/.test(navigator.userAgent)?8:16;
     let missing=false,looking=0;
-    function context(canvas,options,again) {
-        const gl=canvas.getContext('webgl',options);
+    // How many windows away the visitor is. Of the scenes that are fixed to the window passage.js knows it.
+    function away({canvas}) {
+        const known=window.polarisPassage?.away?.(canvas);
+        if(known!==undefined) return known;
+        const box=(canvas.parentElement||canvas).getBoundingClientRect();
+        return Math.max(0,box.top-innerHeight,-box.bottom)/innerHeight;
+    }
+    function giveWay(canvas) {
+        const live=stages.filter(one=>one.canvas!==canvas&&!one.gl.isContextLost());
+        if(live.length<most) return;
+        const [far,last]=live.map(one=>[away(one),one]).sort((a,b)=>b[0]-a[0])[0];
+        if(far>away({canvas})+.5) last.lever?.loseContext();
+    }
+    function context(canvas,options,again,kind='webgl') {
+        if(!stages.some(one=>one.canvas===canvas)) giveWay(canvas);
+        const gl=canvas.getContext(kind,options);
         if(!gl||stages.some(one=>one.canvas===canvas)) return gl;
         const lever=gl.getExtension('WEBGL_lose_context');
         const one={canvas,gl,again,lever,since:-1e4,tries:0};
         stages.push(one);
-        canvas.addEventListener('webglcontextlost',()=>{missing=true;look();});
-        canvas.addEventListener('webglcontextrestored',()=>{one.tries=0;});
+        // Asked now, before there is anything to wait for. The answer is kept by the browser.
+        const early=()=>{ if(gl.texStorage2D) gl.getExtension('EXT_color_buffer_float');slant(gl); };
+        early();
+        canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();slants.delete(gl);missing=true;look();});
+        canvas.addEventListener('webglcontextrestored',()=>{one.tries=0;early();});
         return gl;
     }
     function look() { if(!looking) looking=setTimeout(recall,160); }
@@ -359,19 +588,83 @@
         for(const one of stages) {
             if(!one.gl.isContextLost()) continue;
             missing=true;
-            const box=(one.canvas.parentElement||one.canvas).getBoundingClientRect();
-            if(box.top>innerHeight*2||box.bottom<-innerHeight||now-one.since<3000||one.tries>3) continue;
+            const far=away(one);
+            if(far>1.2||now-one.since<3000||one.tries>3) continue;
             one.since=now;
             one.tries++;
             quietly(()=>{
                 if(!one.gl.isContextLost()) return;
+                giveWay(one.canvas);
                 if(!one.again) return one.lever?.restoreContext();
                 stages.splice(stages.indexOf(one),1);
                 one.again();
-            },box.top<innerHeight&&box.bottom>0);
+            },far===0);
         }
     }
     addEventListener('scroll',()=>{if(missing)look();},{passive:true});
     document.addEventListener('visibilitychange',()=>{if(missing)look();});
-    window.PolarisGL = { context, program, prepare, mesh, texture, quad, photograph, pixels, vault, observe, leave, quietly, share };
+    // For the final visible pass only. Preserve the midtones and let
+    // polished details approach white gently. The grain stays fixed to
+    // the display, below one code value, even when the light moves.
+    const lightResponse=`
+        vec3 finishLight(vec3 value) {
+            vec3 c=max(value,vec3(0.));
+            c+=.072*c*max(vec3(0.),1.-4.*c);
+            vec3 top=max(vec3(0.),5.*(c-.8));
+            c=min(c,vec3(.8))+.2*top*inversesqrt(1.+top*top);
+            float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))-.5;
+            return c+(.88/255.)*grain*min(1.,32.*max(c.r,max(c.g,c.b)));
+        }
+    `;
+    // The finish of the film: one last step for every picture that is drawn on this page, with the numbers of the walk
+    // through the cathedral. At 0 it leaves no trace in a shader and touches no picture.
+    const FILM={color:0,grain:0};
+    const tenth=n=>n.toFixed(3), wide=()=>Math.max(1,innerWidth*Math.min(2,devicePixelRatio||1));
+    const film=!FILM.color&&!FILM.grain?`
+        #define filmLight(c) (c)
+        #define filmOver(c) (c)
+        #define filmEdge(uv,wide) 1.
+    `:`
+        uniform float filmReel;
+        float filmStep(float a,float b,float x) { x=clamp((x-a)/(b-a),0.,1.); return x*x*(3.-2.*x); }
+        float filmDust(vec2 p) { vec3 q=fract(p.xyx*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+        float filmSilver(vec2 p) {
+            vec2 i=floor(p)+filmReel*vec2(17.,59.),f=fract(p);
+            f=f*f*(3.-2.*f);
+            return mix(mix(filmDust(i),filmDust(i+vec2(1.,0.)),f.x),mix(filmDust(i+vec2(0.,1.)),filmDust(i+1.),f.x),f.y)*2.-1.;
+        }
+        vec3 filmLight(vec3 c) {
+            float l=dot(c,vec3(.30,.55,.15));
+            vec3 more=(c-.24)*c*(1.-c)*.42+vec3(-.0045,.0010,.0065)*(1.-filmStep(.03,.34,l))+vec3(.014,.003,-.013)*filmStep(.30,.85,l);
+            float dust=filmSilver(gl_FragCoord.xy*${tenth(Math.min(1,1100/wide()))})*(.0070+.0110*filmStep(.02,.22,l)*(1.-filmStep(.45,.95,l)));
+            // The night of the page itself stays as it is, or the edge of every picture would show against it.
+            return c+filmStep(.032,.075,l)*(${tenth(FILM.color)}*more+${tenth(FILM.grain)}*dust);
+        }
+        // The lens loses a tenth of the light in the very corners. A wide window counts as 1.6 times its height.
+        float filmEdge(vec2 uv,float wide) { vec2 way=(uv-.5)*vec2(min(1.6,wide),1.); float far=dot(way,way)/(.25*(min(1.6,wide)*min(1.6,wide)+1.)); return 1.-.10*${tenth(FILM.color)}*far*far; }
+        vec4 filmOver(vec4 c) { return c.a>.004?vec4(filmLight(c.rgb/c.a)*c.a,c.a):c; }
+    `;
+    // Twenty-four times a second there is new grain, as long as the scene is being drawn.
+    const reel=()=>Math.floor(performance.now()*.024)%4096;
+    // The same light for a picture that is put together once and then only moved. The grain would move along, so it gets none.
+    async function tint(canvas) {
+        if(!FILM.color||!canvas?.width) return canvas;
+        const ink=canvas.getContext('2d'),step=(a,b,x)=>{x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2*x);};
+        const curve=Float32Array.from({length:256},(_,i)=>(i/255-.24)*(i/255)*(1-i/255)*.42*255), cold=curve.map((_,i)=>255*(1-step(.03,.34,i/255))), warm=curve.map((_,i)=>255*step(.30,.85,i/255)), own=curve.map((_,i)=>FILM.color*step(.032,.075,i/255));
+        for(let top=0;top<canvas.height;top+=128) {
+            await pause();
+            const strip=ink.getImageData(0,top,canvas.width,Math.min(128,canvas.height-top)),d=strip.data;
+            for(let i=0;i<d.length;i+=4) {
+                if(!d[i+3]) continue;
+                const r=d[i],g=d[i+1],b=d[i+2],l=Math.round(.30*r+.55*g+.15*b);
+                d[i]=r+own[l]*(curve[r]-.0045*cold[l]+.014*warm[l]);
+                d[i+1]=g+own[l]*(curve[g]+.0010*cold[l]+.003*warm[l]);
+                d[i+2]=b+own[l]*(curve[b]+.0065*cold[l]-.013*warm[l]);
+            }
+            ink.putImageData(strip,0,top);
+        }
+        return canvas;
+    }
+    if(FILM.color) document.documentElement.classList.add('film');
+    window.PolarisGL = { film, reel, tint, lightResponse, context, program, prepare, mesh, texture, strips, strain, quad, photograph, arrive, pixels, vault, observe, leave, reside, slim, quietly, share, pause, beat, lull, spent, rows, hurry };
 })();

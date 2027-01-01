@@ -159,7 +159,9 @@
             float sky=1.-texture2D(masonry,at/vec2(1672.,941.)).a;
             if(sky>0.){
                 float disk=1.-smoothstep(116.1,118.2,d);
-                vec3 core=texture2D(moon,.5+q*.003725).rgb*vec3(.73,.813,.899)+vec3(.332,.351,.382);
+                vec3 core=pow(texture2D(moon,.5+q*.003725).rgb,vec3(1.25))*vec3(1.05,1.12,1.19)+vec3(.06,.08,.11);
+                // The bright rays keep their lines.
+                core-=.4*max(core-.58,0.);
                 vec3 blue=vec3(.476,.655,.961);
                 float rim=max(0.,d-117.);
                 vec3 clear=vec3(.018,.041,.066)+vec3(.048,.064,.084)*smoothstep(-50.,710.,at.y);
@@ -169,7 +171,10 @@
                 clear+=blue*scatter(at)*(1.-exp(-rim*.009));
                 core+=vec3(.159,.189,.207)*exp(-abs(117.-d)*.114);
                 vec3 light=mix(clear,core,disk);
-                light=clouds(light,q/117.,t+23.);
+                vec3 over=clouds(light,q/117.,t+23.);
+                // Before the bright disc a cloud is darker than what it covers.
+                float thick=min(1.,dot(abs(over-light),vec3(.8)));
+                light=mix(over,core*(1.-.62*thick),disk);
                 float grain=texture2D(wind,at*.0047).r-.5;
                 col=mix(col,light+grain*.023,sky);
             }
@@ -244,6 +249,8 @@
         };
         canvas.addEventListener('webglcontextlost',e=>{
             e.preventDefault();
+            // A lost drawing shows as a white sheet in some browsers. The picture stands in for it.
+            canvas.classList.remove('awake');
             life.abort();
             paint=null;
         },{once:true});

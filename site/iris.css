@@ -1,79 +1,315 @@
 /* SPDX-License-Identifier: Apache-2.0
    Copyright 2026 Egor Khaklin and the Polaris contributors */
 
-/* The dial can be wound on its own, tapped, or operated from the
-   four entries. Leave room for the lower edge and the cast shadow. */
-.night .how {
-    min-height: 100svh;
+/* Keep the scene at the size of the window. The hands, eyes and key
+   each have a different focal point when the sides of the shot are lost. */
+.night #how-it-works {
+    --candle: #edc892;
+    --edge: max(5vw,env(safe-area-inset-left),env(safe-area-inset-right));
+    position: relative;
+    isolation: isolate;
+    z-index: 2;
     display: grid;
-    /* The dial and the shadow it throws, then the words. */
-    --leaf: min(48.8%,74svh + 9vw);
-    grid-template-columns: var(--leaf) minmax(0,1fr);
-    grid-template-areas: "dial title" "dial stages";
-    column-gap: 5.2vw;
+    grid-template-columns: 57% 43%;
     align-content: center;
+    min-height: 100svh;
+    padding: max(84px,12svh) var(--edge) max(94px,13svh);
+    scroll-margin-top: 0;
+}
+.night #how-it-works::before { content: none; }
+.night #how-it-works .ball {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: clip;
+    background: var(--join);
+    /* Fade each print into the same ink inside the mask. A fractional
+       row at either end can otherwise expose the moving candlelight. */
+    --plate-edges: linear-gradient(var(--join) max(8px,1.5%),transparent 7% 93%,var(--join) calc(100% - max(8px,1.5%)));
+    mask-image: linear-gradient(transparent 2%,#00000008 4%,#00000035 7%,#0008 10%,
+        #000000de 14%,#000 19% 83%,#000000eb 87%,#0008 92%,#00000016 97%,transparent 99%);
+    mask-repeat: no-repeat;
+    pointer-events: none;
+}
+.ball > div,.ball::after {
+    position: absolute;
+    inset: 0;
+    background: no-repeat var(--axis) 44% / cover;
+    transform-origin: var(--axis) 44%;
+    opacity: 0;
+}
+.ball > div canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    mix-blend-mode: screen;
+    pointer-events: none;
+}
+.ball .invitation { --axis: 35%; }
+.ball .ballroom { --axis: 31%; }
+.ball .chamber { --axis: 29%; }
+.ball > div::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 42% 61% at var(--axis) 46%,#ffc77b2e,transparent);
+    opacity: 0;
+}
+.ball .chamber::after {
+    background: linear-gradient(90deg,transparent 29%,#ffc88512 43%,#ffdb9670 51%,#ffc88517 60%,transparent 75%);
+}
+.admitted-guest .ball > div::after { opacity: 1; }
+.how.develop .invitation,html:not(.js) .how .invitation { background-image: url("cathedral/act-invitation.webp?2"); }
+.how.develop.load-ballroom .ballroom { background-image: url("cathedral/act-ballroom.webp"); }
+.how.develop.load-chamber .chamber { background-image: url("cathedral/act-chamber.webp"); }
+.ball::after {
+    content: "";
+    inset: -3px 0;
+    z-index: 1;
+    opacity: 1;
+    background: var(--plate-edges),linear-gradient(90deg,transparent 42%,#0a06052e 54%,#08050680 72%,#06040529),
+        linear-gradient(#08060970,transparent 28%,transparent 69%,#080609b3);
+}
+.how:not([data-act]) .invitation,.how[data-act="invitation"] .invitation,
+.how[data-act="ballroom"] .ballroom,.how[data-act="chamber"] .chamber { opacity: 1; }
+
+.night #how-it-works .exchange {
+    position: static;
+    /* The desktop room wrapper uses display: contents. Stack the grid item
+       itself above the artwork without moving the act and test ID controls. */
+    z-index: 1;
+    grid-column: 2;
+    text-align: center;
+    align-self: center;
+    min-width: 0;
+    color: var(--cream);
+    text-shadow: 0 2px 18px #0a060580;
+    text-transform: none;
+    letter-spacing: 0;
+}
+#how-title {
+    display: flex;
     align-items: center;
-    padding-block: max(6.4rem,10svh) max(3.6rem,6svh);
-}
-/* The dial hangs on the wall, so nothing behind it moves on its own. */
-.night .how::before { content: none; }
-.night .how-head {
-    grid-area: title;
-    align-self: end;
-    display: block;
+    justify-content: center;
+    gap: 1.25em;
     margin: 0;
+    font: 500 clamp(12px,1vw,19px)/1.3 var(--font-display);
+    letter-spacing: .23em;
+    text-transform: uppercase;
+    color: var(--candle);
 }
-.how-head h2 {
-    margin: min(2.2svh,1.65rem) 0 min(3svh,2.3rem);
-    font: 500 min(4.59vw,9.3svh)/1.08 var(--font-display);
-    color: var(--nave-ink);
-    letter-spacing: -.04em;
+#how-title::before,#how-title::after {
+    content: "";
+    height: 1px;
+    width: min(3.5vw,62px);
+    background: linear-gradient(to right,transparent,#e7bc80b3);
+}
+#how-title::after { transform: scaleX(-1); }
+#how-it-works [hidden] { display: none; }
+.request h3 {
+    margin: .29em 0 .31em;
+    font: 400 min(6.05vw,12svh,138px)/1.08 var(--book);
+    letter-spacing: -.047em;
+    color: #fff0d7;
+    text-wrap: balance;
+}
+.how[data-act="chamber"] .request h3 { font-size: min(4.25vw,8.4svh,104px); margin-block: .6em; }
+.request-line {
+    white-space: pre-line;
+    margin: 0 auto;
+    max-width: 20em;
+    min-height: 3lh;
+    font: 400 clamp(18px,min(1.68vw,3.27svh),34px)/1.38 var(--book);
+    color: #f6e9d8;
+    text-wrap: balance;
+}
+.request-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: .35em 2.2em;
+    margin: clamp(8px,2.3svh,33px) auto 0;
+    font: 500 clamp(13px,1.05vw,20px)/1.4 var(--font-display);
+}
+.request-actions > * {
+    display: inline-flex;
+    position: relative;
+    align-items: center;
+    gap: 1em;
+    min-height: 48px;
+    padding: .6em 0;
+    color: #dfcdb5;
+    font: inherit;
+    text-decoration: none;
+    letter-spacing: .06em;
+}
+.request[data-choice="pending"] .share,.request-actions :is(.next-act,a) {
+    order: -1;
+    letter-spacing: .09em;
+    color: var(--candle);
+    text-transform: uppercase;
+}
+.request[data-choice="pending"] .share::before,.request-actions :is(.next-act,a)::before {
+    content: "";
+    position: absolute;
+    inset: auto 0 3px;
+    height: 1px;
+    background: linear-gradient(90deg,#dbb87b99,#f7d6a8 45%,#e1b97d99);
+}
+.request[data-choice="pending"] .share::after,.request-actions :is(.next-act,a)::after {
+    content: "";
+    width: 2.4em;
+    height: .66em;
+    background: currentColor;
+    clip-path: polygon(0 44%,88% 44%,76% 0,100% 50%,76% 100%,88% 56%,0 56%);
+}
+.request-actions > :hover,.request-actions > :focus-visible { color: #fff5da; }
+
+.acts,.inspect {
+    position: absolute;
+    bottom: max(6.1svh,env(safe-area-inset-bottom));
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    color: #ead9bf;
+    font: 500 clamp(12px,.96vw,18px)/1.4 var(--font-display);
+}
+.acts { inset-inline: 0; width: fit-content; margin-inline: auto; gap: 3em; }
+.acts label {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    cursor: pointer;
+    color: #dac7ad;
+}
+.acts input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; cursor: inherit; opacity: 0; }
+.acts label+label::before {
+    content: "";
+    position: absolute;
+    right: 100%;
+    height: 1px;
+    width: 3em;
+    background: linear-gradient(90deg,#bc975753,#e6c88ab0,#bc975753);
+}
+.acts label::after {
+    content: "";
+    position: absolute;
+    bottom: 2px;
+    width: .38em;
+    aspect-ratio: 1;
+    rotate: 45deg;
+    background: currentColor;
+    opacity: 0;
+}
+.acts label:has(:checked)::after { opacity: 1; box-shadow: 0 0 .7em #d59a46; }
+.acts label:is(:hover,:has(:checked)),.inspect:hover { color: #ffdda3; }
+.acts label:has(:disabled) { cursor: default; color: #aa9a86; }
+.acts label:has(:disabled)::before { opacity: .4; }
+.request[data-choice="declined"] .decline { color: var(--candle); letter-spacing: .09em; text-transform: uppercase; border-bottom: 1px solid #dcba83; }
+@media (prefers-reduced-motion:no-preference) {
+    .ball::after { transition: background-color .94s ease; }
+    .how:has([data-choice="declined"]) .ball::after { background-color: #07070c70; }
+}
+.acts label:has(:focus-visible) { outline: 1px solid var(--candle); }
+.inspect {
+    --diameter: clamp(72px,min(7.2vw,12svh),108px);
+    left: var(--edge);
+    bottom: calc(max(6.1svh,env(safe-area-inset-bottom)) + 22px - .5*var(--diameter));
+    gap: .95em;
+    min-height: 44px;
+    letter-spacing: .1em;
+    white-space: nowrap;
+    text-shadow: 0 1px 5px #080408,0 0 15px #080408;
+    cursor: pointer;
+}
+.inspect-dial {
+    position: relative;
+    flex: none;
+    width: var(--diameter);
+    aspect-ratio: 1;
+    isolation: isolate;
+    pointer-events: none;
+}
+.inspect-dial::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: url("card/dial.webp?2") center/contain no-repeat;
+    filter: drop-shadow(0 3px 7px #000b);
+}
+.inspect-dial canvas {
+    position: absolute;
+    inset: 29%;
+    display: block;
+    width: 42%;
+    height: 42%;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at 38% 28%,#2c2c32,#0d1520 78%);
+    box-shadow: inset 0 0 0 1px #e7be7b80;
+}
+.inspect-dial::after {
+    content: "";
+    position: absolute;
+    inset: 6%;
+    border-radius: 50%;
+    background: linear-gradient(115deg,transparent 37%,#fff0c5a6 49%,transparent 61%) 100% center/300% 100%;
+    mix-blend-mode: screen;
+}
+
+.inspect-caption { position: relative; text-align: left; }
+.inspect-result {
+    position: absolute;
+    left: 0;
+    bottom: 100%;
+    font: 400 1.62em/1.12 var(--book);
+    letter-spacing: -.01em;
+    color: #ffe4ad;
+    text-transform: none;
+}
+.request[data-choice="declined"] .inspect-dial { filter: saturate(.3) brightness(.75); }
+.request:is([data-choice="shared"],[data-choice="verified"]) .inspect-dial::before { rotate: 90deg; }
+.request[data-choice="verified"] .inspect-caption { transform: translateY(.88em); }
+.request[data-choice="verified"] .inspect-dial canvas {
+    background: linear-gradient(135deg,#c18a42 2%,#fff2c5 42%,#e3b66e 74%,#92612c);
+    box-shadow: inset 0 0 0 1px #fff0b88c,0 0 12px #f5b54c7a;
+}
+
+/* The top layer covers the flight path from the seal to the instrument. */
+#proof-glass {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    color: var(--cream);
+    text-align: left;
+    overscroll-behavior: contain;
+    overflow: auto;
+}
+#proof-glass[open] { display: flex; }
+#proof-glass::backdrop { background: #070608f2; }
+html:has(#proof-glass[open]) { overflow: hidden; }
+.glass-content {
+    display: flex;
+    margin: auto;
+    max-width: 100%;
+    gap: 4vw;
+    align-items: center;
+    padding: max(2vw,env(safe-area-inset-top)) 2vw max(2vw,env(safe-area-inset-bottom));
 }
 .iris {
     position: relative;
-    grid-area: dial;
-    /* Its rim stands on the left line of the page. */
-    --face: min(110%,74svh);
-    width: var(--face);
-    margin: 0 0 0 calc(var(--face)*-.055);
+    flex: none;
+    width: min(41vw,69svh,532px);
+    margin: 0;
     aspect-ratio: 1;
-}
-.night .how > .iris { z-index: 0; }
-/* The wall it is fixed to, lit from the left by one lamp, with the shadow
-   the dial throws on it. The picture is measured in widths of the dial. */
-.iris::before {
-    content: "";
-    position: absolute;
-    inset: -40%;
-    background: center/100% no-repeat;
-    mask-image: radial-gradient(closest-side,#000 64%,#0000 98%),linear-gradient(#0000 10%,#000 30%,#000 76%,#0000 92%);
-    mask-composite: intersect;
-    pointer-events: none;
-}
-.how.develop .iris::before, html:not(.js) .iris::before {
-    background-image: url("cathedral/wall.webp");
-    background-image: image-set(url("cathedral/wall.avif") type("image/avif"),url("cathedral/wall.webp") type("image/webp"));
-}
-/* In a wide window that wall is one print for this room and the one above it
-   (concert.css), laid from the middle of the dial: its corner is 1.1 rims to
-   the left and 1.7 up. bp.js measures the place, and until then it is
-   reckoned. The rim is .885 of the picture. The wall goes out under the dial. */
-@media (min-aspect-ratio: 1.001/1) {
-    .night .how { --rim: 65.5svh; --dial-x: calc(max(var(--gutter),6vw) + 33svh); --dial-y: 53svh; }
-    .night .how > .iris { z-index: 1; }
-    .iris::before { content: none; }
-    .night .how::before {
-        content: "";
-        inset: 0;
-        z-index: 0;
-        height: auto;
-        animation: none;
-        background: calc(var(--dial-x) - 1.1*var(--rim)) calc(var(--dial-y) - 1.7*var(--rim))/calc(4.5*var(--rim)) calc(3.6*var(--rim)) no-repeat;
-        mask-image: linear-gradient(#000 calc(var(--dial-y) + .4*var(--rim)),#000000b8 calc(var(--dial-y) + .52*var(--rim)),#00000047 calc(var(--dial-y) + .62*var(--rim)),#0000 calc(var(--dial-y) + .72*var(--rim)));
-    }
-    .night .how.develop::before, html:not(.js).night .how::before {
-        background-image: image-set(url("cathedral/clock-wide.avif") type("image/avif"),url("cathedral/clock-wide.webp") type("image/webp"));
-    }
 }
 .iris canvas,.iris img {
     position: absolute;
@@ -86,143 +322,146 @@
 .iris.polished canvas { opacity: 1; }
 .iris.polished img { visibility: hidden; transition: visibility 0s .4s; }
 .iris.unprinted img { visibility: hidden; transition: none; }
-.iris.polished canvas { touch-action: pan-y pinch-zoom; cursor: grab; }
+.iris canvas:not(.stamp) { touch-action: pan-y pinch-zoom; cursor: grab; }
 .iris.polished canvas:active { cursor: grabbing; }
-.disclosures {
-    grid-area: stages;
-    align-self: start;
-    display: grid;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-.disclosures li {
-    position: relative;
-    display: grid;
-    grid-template-columns: minmax(2.8rem,4.1vw) minmax(0,1fr);
-    align-items: baseline;
-    padding-block: clamp(12px,2.1svh,46px);
-    row-gap: .36em;
-    border-top: 1px solid;
-    border-image: linear-gradient(90deg,#d7ab6259,#ddbf8f43 67%,transparent) 1;
-}
-.disclosures h3,.disclosures .index {
-    font: 500 clamp(21px,min(2.2vw,4.5svh),56px)/1.13 var(--font-display);
-    letter-spacing: -.014em;
-    color: #f7ead4;
-    margin: 0;
-}
-.disclosures .index {
-    color: #cba86d;
-    font-size: clamp(17px,min(1.46vw,2.8svh),38px);
-    text-align: center;
-    padding-right: 1.41vw;
-    letter-spacing: .015em;
-}
-.disclosures button { font: inherit; text-align: left; letter-spacing: inherit; }
-.disclosures button::after { content: ""; position: absolute; inset: 0; }
-.disclosures button:focus-visible::after { outline: 2px solid var(--rubric); }
-.disclosures button:focus-visible { outline: 0; }
-.disclosures button[aria-pressed=true], .disclosures .cued .index,
-.disclosures button:hover { color: #ffda91; }
-.disclosures li::before {
-    content: "";
-    position: absolute;
-    top: -1px;
-    width: 100%;
-    height: 1px;
-    background: linear-gradient(90deg,#ffd089,#e7ba7e78 56%,transparent);
-    opacity: 0;
-    transform-origin: left;
-    scale: .04 1;
-}
-.disclosures li.cued::before { opacity: 1; scale: 1; }
-.disclosures li::after {
-    content: "";
-    position: absolute;
-    top: -1px;
-    left: 0;
-    width: .43rem;
-    height: .43rem;
-    translate: -50% -50%;
-    rotate: 45deg;
+.iris .stamp {
+    inset: 36%;
+    width: 28%;
+    height: 28%;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at 32% 70%,#25313e,#111b29 63%,#080f19);
     pointer-events: none;
-    background: #996c35;
 }
-.disclosures .cued::after { background: #fff4ce; box-shadow: 0 0 .8rem .14rem #ee9b48; }
-.disclosures p {
-    grid-column: 2;
-    margin: 0;
-    font: 400 clamp(17px,min(1.6vw,3.2svh),36px)/1.45 var(--font-sans);
-    letter-spacing: .005em;
-    text-transform: none;
-    color: var(--paper-ink-2);
-    text-wrap: pretty;
-    max-width: 34em;
-}
-.disclosures .cued p { color: #fff2dd; }
-@media(prefers-reduced-motion:no-preference){
-    /* The breath: the wall goes dark with the brass, and the steps sink but
-       for the one that says what is happening. */
-    .iris::before { transition: opacity .8s ease; }
-    .disclosures li { transition: opacity .5s ease; }
-    .sunk .iris::before { opacity: .16; transition-duration: .3s; }
-    /* Both halves of the wall go down by the same light, so no line shows between them. */
-    @media (min-aspect-ratio: 1.001/1) {
-        .night .how::before, .night #what-we-do::after { transition: filter .8s ease; }
-        .night .how.sunk::before, .night #what-we-do:has(+ .how.sunk)::after { filter: brightness(.42); transition-duration: .3s; }
+.iris:not(.polished,.unprinted) .stamp { opacity: 1; }
+.iris:is(.polished,.unprinted) .stamp { opacity: 0; pointer-events: none; }
+.proof-detail { max-width: min(36vw,23em); font: 400 clamp(15px,1.25vw,21px)/1.5 var(--font-sans); }
+.proof-detail h4 { margin: 0; font: 400 2.4em/1.16 var(--book); }
+.proof-detail button { min-height: 48px; margin-top: .7em; color: var(--candle); font: 500 .84em/1.35 var(--font-display); }
+.receipt { margin: 1.2em 0; }
+.receipt > div { display: flex; justify-content: space-between; gap: .8em; border-top: 1px solid #e6cb9136; padding: .65em 0; }
+.receipt > div:first-child { color: var(--candle); }
+.receipt dd { margin: 0; }
+.disclosures { margin: 1em auto 0; padding: 0; list-style: none; max-width: 30em; }
+.disclosures h3,.disclosures p { margin: .4em auto; }
+.disclosures h3 { font: 400 1.55em/1.2 var(--book); }
+.disclosures p { text-wrap: balance; font: 400 clamp(16px,1.4vw,21px)/1.4 var(--book); }
+.disclosures .index { display: none; }
+
+@media (prefers-reduced-motion:no-preference) {
+    .ball > div { transition: opacity .98s cubic-bezier(.37,0,.23,1),transform 1.9s cubic-bezier(.19,.6,.22,1); }
+    .ball > div::after { transition: opacity 1.3s ease; }
+    @supports (animation-timeline: view()) {
+        /* Bring the room up from shadow without lifting the words or
+           the controls. Reversing the scroll reverses the exposure. */
+        .night #how-it-works .ball {
+            animation: enter-ballroom linear both;
+            animation-timeline: view();
+            animation-range: entry 0% entry 63%;
+        }
+        @keyframes enter-ballroom { from { opacity: .22; } to { opacity: 1; } }
+        .ball > div {
+            animation: approach linear both;
+            animation-timeline: view();
+        }
+        @keyframes approach { from { scale: 1.045; } to { scale: 1; } }
     }
-    .sunk .disclosures li:not(:nth-child(2)) { opacity: .68; transition-duration: .3s; }
-    .disclosures li::after,.disclosures .index,.disclosures button,.disclosures p {
-        transition: background .6s ease,box-shadow .72s ease,color .67s ease;
+    .admitted-guest .ball > div { transform: scale(1.035); }
+    .acts label::after,.request-actions > *,.request-actions > *::after,.inspect {
+        transition: opacity .36s, transform .46s var(--ease-out), color .3s;
     }
-    .disclosures li::before { transition: scale 1.64s cubic-bezier(.19,.51,.13,1),opacity .5s ease; }
+    .request-actions > :hover::after { transform: translateX(.32em); }
+    .inspect-dial { transition: filter .5s ease; }
+    .inspect-dial::before { transition: transform .84s var(--ease-out),rotate .96s cubic-bezier(.45,0,.16,1); }
+    .inspect-caption { transition: transform .44s var(--ease-out); }
+    .inspect-result:not(:empty) { animation: examine .48s var(--ease-out); }
+    .request[data-choice="shared"] .inspect-dial canvas { animation: strike .99s ease-in-out both; }
+    .request[data-choice="verified"] .inspect-dial::after { animation: sweep-dial .86s ease-out; }
+    @keyframes strike { 56%,100% { filter: brightness(.48); scale: .88; } }
+    .inspect:is(:hover,:focus-visible) .inspect-dial::before { transform: rotate(22.5deg); }
+    .inspect:is(:hover,:focus-visible) .inspect-dial::after { animation: sweep-dial .96s ease-out; }
+    @keyframes sweep-dial { to { background-position: 0 center; } }
+    #proof-glass[open]::backdrop { animation: glass-shade .48s ease-out; }
+    #proof-glass.returning::backdrop { animation: glass-lift .42s ease-in forwards; }
+    #proof-glass[open] .proof-detail { animation: examine .54s .14s var(--ease-out) backwards; }
+    #proof-glass.returning .proof-detail { animation: none; opacity: 0; transition: opacity .22s ease; }
+    @keyframes glass-shade { from { background: transparent; } }
+    @keyframes glass-lift { to { background: transparent; } }
+    @keyframes examine { from { opacity: 0; transform: translateY(12px); } }
 }
-@media(max-width:760px),(max-aspect-ratio: 4/5){
-    .night .how {
-        grid-template-columns: minmax(0,1fr);
-        grid-template-areas: "title" "dial" "stages";
-        padding-block: calc(.5*var(--melt) + 1rem) calc(.8*var(--rest) + 1.6rem);
+@media (max-aspect-ratio: 4/3) and (orientation:landscape) {
+    .night #how-it-works { grid-template-columns: 54% 46%; }
+    .ball::after { background: var(--plate-edges),linear-gradient(90deg,transparent 32%,#080505db 60%,#06050761); }
+    .ball .invitation { --axis: 49%; }
+}
+@media (orientation:portrait), (max-width: 660px) and (min-height: 520px) {
+    .night #how-it-works {
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr auto;
+        align-content: stretch;
+        padding: min(48svh,83vw) var(--edge) max(80px,12svh);
+        min-height: 100svh;
     }
-    .how-head h2 { margin: 1.6svh 0 0; font-size: min(9vw,6.8svh); }
-    .iris { --face: min(76vw,30svh); justify-self: center; margin: .5svh 0 1.2svh; }
-    .disclosures li { padding-block: max(6px,.74svh); row-gap: .26em; grid-template-columns: 2.5rem minmax(0,1fr); }
-    .disclosures .index { font-size: 16px; padding-right: .78rem; }
-    .disclosures h3 { font-size: clamp(19px,5.3vw,28px); }
-    .disclosures p { font-size: clamp(15px,3.95vw,19px); line-height: 1.42; }
-    /* The dial keeps its light while the steps below it are read. */
-    .sunk .iris::before { opacity: .7; }
-}
-/* On a phone, and in a long low window, the link that leads here has just
-   said the small line over the title. Without it the dial, the steps and the entry share one window. */
-@media(max-width:760px) and (orientation:portrait),(max-height:540px) and (orientation:landscape){
-    .night .how-head .tag { display: none; }
-    .night .how-head h2 { margin-top: 0; padding-top: 2.5svh; }
-}
-@media(min-width:961px) and (min-aspect-ratio: 2/1){
-    .night .how-head .tag { display: none; }
-    .night .how-head h2 { margin-top: 0; padding-top: 4svh; }
-}
-@media(max-width:760px) and (max-height:700px) and (orientation:portrait){
-    .iris { --face: min(76vw,28.6svh); margin-bottom: .4svh; }
-    .disclosures li { padding-block: 5px; }
-}
-@media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
-    .night .how {
-        grid-template-columns: minmax(0,.86fr) minmax(0,1.14fr);
-        grid-template-areas: "title stages" "dial stages";
-        align-content: center;
-        align-items: center;
-        padding-block: 5.5svh;
+    .night #how-it-works .ball { mask-image: linear-gradient(transparent 2%,#00000016 4%,#0009 8%,#000 14% 86%,#0009 92%,transparent 98%); }
+    .ball > div { bottom: auto; height: 67%; background-position: var(--axis) center; }
+    .ball .invitation { --axis: 24%; }
+    .ball .ballroom { --axis: 17%; }
+    .ball .chamber { --axis: 22%; }
+    .ball .chamber::after { background: radial-gradient(ellipse at 90% 35%,#ffcd8b47,transparent 49%); }
+    .ball::after { background: var(--plate-edges),linear-gradient(#08060969,transparent 18% 32%,#0d090864 42%,#0d0908de 55%,#0d0908 66%); }
+    .night #how-it-works .exchange { grid-column: 1; grid-row: 2; margin-bottom: 2svh; }
+    .request h3 { font-size: min(13.1vw,8.5svh); margin-block: .24em .34em; }
+    .how[data-act="chamber"] .request h3 { font-size: min(9.3vw,6.3svh); margin-block: .62em; }
+    #how-title { font-size: clamp(11px,2.65vw,16px); }
+    .request-line { font-size: clamp(17px,min(5vw,2.5svh),25px); }
+    .request-actions { margin-top: 1.3svh; gap: .3em 1.7em; }
+    .acts { bottom: max(3svh,env(safe-area-inset-bottom)); }
+    .acts { left: auto; right: var(--edge); gap: 1em; }
+    .acts label+label::before { width: 1em; }
+    .inspect {
+        --diameter: clamp(52px,min(16vw,8svh),76px);
+        bottom: max(env(safe-area-inset-bottom),3svh + 22px - .5*var(--diameter));
+        font-size: 11px;
+        gap: .62em;
+        letter-spacing: .05em;
     }
-    html.js.night .how { padding-bottom: calc(var(--rest) + 1rem); --dawn: 9svh; }
-    .night .how-head { justify-self: start; padding-top: 2svh; }
-    .how-head h2 { margin: 2svh 0 1svh; font-size: min(4.19vw,8.2svh); }
-    .iris { --face: min(63svh,35vw); justify-self: start; margin-block: 0; }
-    /* The first step starts below the header. */
-    .disclosures { align-self: center; padding-top: 5.6svh; }
-    .disclosures li { grid-template-columns: 1.93rem auto; padding-block: clamp(5px,1.4svh,13px); row-gap: 1px; }
-    .disclosures .index { font-size: 15px; padding-right: .72rem; }
-    .disclosures h3 { font-size: clamp(16px,2.08vw,21px); }
-    .disclosures p { font-size: clamp(14px,1.9vw,18px); line-height: 1.36; }
+    .glass-content { flex-direction: column; gap: 2svh; }
+    .iris { width: min(72vw,40svh); }
+    .proof-detail { max-width: min(83vw,23em); }
+    .proof-detail h4 { text-align: center; font-size: 1.9em; }
+    .proof-detail form { text-align: center; }
+    .disclosures { font-size: 15px; }
+}
+@media(max-width: 750px) and (orientation:landscape) {
+    .acts { left: auto; right: var(--edge); gap: 1em; }
+    .acts label+label::before { width: 1em; }
+}
+@media(max-width: 370px) {
+    .inspect { gap: .4em; letter-spacing: .02em; }
+    .acts { gap: .3em; }
+    .acts label+label::before { content: none; }
+}
+@media(max-width: 350px) {
+    .acts { gap: 0; }
+    .acts label+label::before { content: none; }
+    .request-actions { font-size: 12px; gap: .3em 1.15em; }
+}
+@media(max-height: 540px) and (orientation:landscape) {
+    .night #how-it-works { padding-block: 64px; }
+    #how-title { font-size: 11px; }
+    .request h3 { font-size: min(5.95vw,11svh); }
+    .request-line { font-size: clamp(16px,2.35vw,19px); }
+    .request-actions { font-size: 12px; gap: .25em 1.2em; margin-top: 0; }
+    .acts { bottom: 3svh; }
+    .inspect {
+        --diameter: clamp(46px,13svh,64px);
+        bottom: calc(3svh + 22px - .5*var(--diameter));
+        font-size: 11px;
+    }
+    .proof-detail h4 { font-size: 1.65em; }
+    .receipt { margin: .5em 0; }
+    .receipt > div { padding: .35em 0; }
+    .proof-detail button { margin-top: 0; }
+}
+@media(forced-colors:active) {
+    .acts label:has(:checked) { text-decoration: underline; }
 }

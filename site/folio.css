@@ -32,7 +32,7 @@
     /* The home page builds its header on this step, so the words of the header
        stand in the same places here. */
     --step: clamp(12px,min(2.08333vw,3.4svh),20px);
-    --bar: calc(2.3*var(--step) + max(44px,3.5vw));
+    --bar: calc(2*clamp(10px,2.35svh,32px) + max(44px,min(2.7vw,51px)) + env(safe-area-inset-top));
     --small: clamp(14px,1.02vw,18px);
     --label: clamp(13px,.93vw,19px);
     color-scheme: dark;
@@ -94,13 +94,6 @@ h1 {
 .brand img { width: clamp(41.6px,3.5vw,68px); height: auto; }
 .brand .brand-word { width: auto; height: clamp(17.6px,1.42vw,28.8px); }
 .top-r { gap: max(20px,1.5*var(--step)); }
-/* On the home page the last word lies on a plate. Here it stands where it stood there. */
-@media(min-width:960px) and (min-height:500px) {
-    .top-r > :last-child { margin-inline: 1.35em; }
-    .correspondence .top-r > :last-child { margin-right: 3.46em; }
-}
-@media(min-width:960px) and (max-width:1079px) { .top-r { gap: calc(1.03*var(--step)); } }
-.top-link { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding-block: .9em; }
 .btn {
     display: inline-flex;
     align-items: center;
@@ -130,10 +123,12 @@ h1 {
 /* The shades and the grain lie on the photograph. Only the live light moves,
    over all of them, so nothing beneath it is drawn again from frame to frame. */
 .setting .airfield { z-index: 2; }
+/* Keep text and font layout from moving a restored reading position. */
+html.restoring-place { overflow-anchor: none; }
 @media(prefers-reduced-motion:no-preference) {
-    @keyframes arrive { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-    /* The rise is no reason for the page to move when it is loaded again half way down. */
-    .folio-entry { overflow-anchor: none; animation: arrive 1.08s cubic-bezier(.23,.69,.19,1) both; }
+    /* Keep the reading position stable even if scrolling begins during the fade. */
+    @keyframes arrive { from { opacity: 0; } to { opacity: 1; } }
+    html:not(.revisit) .folio-entry { overflow-anchor: none; animation: arrive 1.08s cubic-bezier(.23,.69,.19,1) both; }
     .top-link { transition: color .45s; }
 }
 @media(max-width:899px) {
@@ -151,11 +146,10 @@ h1 {
 }
 @media(max-width:440px) { .top .top-link[href^="https"] { display: none; } }
 /* On a small phone the credits keep the same air under the great letters and
-   over the second pair of labels as on a larger one. */
+   over the two marks as on a larger one. */
 @media(max-width:540px) and (max-height:700px) {
     html body footer.foot .foot-word { margin-bottom: 14px; }
-    html body footer.foot .foot-cols > div:is(:nth-child(4),:last-child) { margin-top: 12px; }
-    html body footer.foot .foot-brand { margin-top: 0; }
+    html body footer.foot .foot-brand { margin-top: 12px; }
     html body footer.foot .foot-cols a.foot-score { margin-top: 14px; }
 }
 .incense {
@@ -169,3 +163,34 @@ h1 {
 /* The page you are on, among the links at its foot. */
 .foot .foot-cols a[aria-current] { color: #ffdc96; }
 @media print { * { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+
+/* Keep the display face and pacing of the home page on the reading pages. */
+body main :is(h1,.sealed-line),.notice main h2 {
+    font-family: var(--book);
+    font-weight: 400;
+    letter-spacing: -.036em;
+    text-transform: none;
+}
+.notice main h2 { color: #f8d9ab; letter-spacing: -.018em; }
+.notice main .lines { border: none; border-left: 1px solid #ebbe776b; border-radius: 0; }
+.notice main .lines.said { border-left-color: #e4dcd33b; background: #171310a1; }
+@media (prefers-reduced-motion:no-preference) {
+    @supports (animation-timeline: view()) {
+        .notice main :is(h2,p,pre), .correspondence .field {
+            animation: read-line linear both;
+            animation-timeline: view();
+            animation-range: entry 0% entry 75%;
+        }
+        @keyframes read-line {
+            from { opacity: .52; }
+            to { opacity: 1; }
+        }
+    }
+}
+
+/* The corner behind Contact is dark enough to read it. */
+.rights .top { background: radial-gradient(ellipse 30% 120% at 100% 0,#04060ae0,#04060a8c 45%,transparent), linear-gradient(#04060a87,transparent); }
+
+/* In a narrow window the word lies on the bright window itself, which goes into the dark there. */
+@media (max-width:900px) { .rights .setting picture::after { content: ""; position: absolute; z-index: 1; inset: 0 0 auto auto; width: min(62%,420px); height: 190px; background: radial-gradient(ellipse at 100% 0,#04060af0 22%,#04060ab8 46%,transparent 74%); } }
+@media (min-width:600px) and (max-width:900px) { .rights .setting picture::after { height: 300px; background: radial-gradient(ellipse at 100% 0,#04060af5 30%,#04060ac2 52%,transparent 76%); } }
