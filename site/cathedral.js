@@ -98,7 +98,7 @@
     };
     if (!root.document) { root.onmessage = async ({data:[id,what,url]}) => { try { const r = await WORK[what](url); root.postMessage([id,r],Object.values(r).filter(v => ArrayBuffer.isView(v)).map(v => v.buffer)); } catch (e) { root.postMessage([id,null,String(e)]); } }; return; }
 
-    async function open(canvas,{files = 'cathedral/night/',lean = false} = {}) {
+    async function open(canvas,{files = 'cathedral/night/',lean = false,phone = false} = {}) {
         const gl = canvas.getContext('webgl2',{alpha:true,antialias:false,depth:false,stencil:false,premultipliedAlpha:true,powerPreference:'high-performance'});
         if (!gl) throw new Error('no webgl2');
         if (gl.isContextLost()) throw new Error('lost');
@@ -201,7 +201,7 @@
         // View and projection of a look tilted by q, column by column.
         function place([ex,ey,ez],q,wide,high,near = .16,rim = 110) { const C = cos(q), S = sin(q), k = (rim+near)/(rim-near), b = -2*rim*near/(rim-near), A = [0,S,-C,-ey*S+ez*C], X = [1/wide,0,0,-ex/wide], Y = [0,C,S,-ey*C-ez*S].map(v => v/high), Z = A.map((v,i) => k*v+(i === 3 ? b : 0)); return new Float32Array([0,1,2,3].flatMap(i => [X[i],Y[i],Z[i],A[i]])); }
         const keys = info.keys.map((k,i) => { const [a,b] = k.lon.map(v => v*RAD), l = k.lat*RAD, half = (b-a)/2+.035; return {...k,i,a,b,l,tex:null,M:place([0,...k.eye],(a+b)/2,tan(l+.02)/cos(half),tan(half))}; });
-        const DEEP = lean ? 640 : 1280, pool = new Map(), sheetOfDepth = () => { const t = texture(DEEP,DEEP,gl.DEPTH_COMPONENT16); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL); const f = gl.createFramebuffer(); made.frames.add(f); gl.bindFramebuffer(gl.FRAMEBUFFER,f); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,t,0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); return {t,f}; };
+        const DEEP = phone ? 640 : lean ? 896 : 1280, pool = new Map(), sheetOfDepth = () => { const t = texture(DEEP,DEEP,gl.DEPTH_COMPONENT16); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL); const f = gl.createFramebuffer(); made.frames.add(f); gl.bindFramebuffer(gl.FRAMEBUFFER,f); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,t,0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); return {t,f}; };
         // The picture of distances for one key is made when it is first needed.
         function deep(key) {
             let p = pool.get(key); if (!p) {
@@ -345,7 +345,7 @@
         const sharp = t => { if (slant) { bind(15,t); gl.texParameterf(gl.TEXTURE_2D,slant.TEXTURE_MAX_ANISOTROPY_EXT,min(lean ? 4 : 8,gl.getParameter(slant.MAX_TEXTURE_MAX_ANISOTROPY_EXT))); } };
         // The relief is the step from one point to the next: in a picture of half the size that step is twice as long.
         const skin = (from,deep_,wide) => { const s = sheet(from.w,from.h,{levels:floor(log2(max(from.w,from.h)))+1,small:gl.LINEAR_MIPMAP_LINEAR,wrap:gl.REPEAT}); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(false); bind(0,from); relief.use().i('from',0).f('step_',1/from.w,1/from.h).f('deep_',deep_*from.w/wide); full(s); bind(15,s.t); gl.generateMipmap(gl.TEXTURE_2D); sharp(s.t); gl.bindFramebuffer(gl.FRAMEBUFFER,null); made.frames.delete(s.f); gl.deleteFramebuffer(s.f); return s.t; };
-        const stones = async hurry => { [S.course,S.hewn,S.front] = await Promise.all([...['course.webp','hewn.webp'].map(f => picture((lean ? 's/' : '')+f,{levels:true,wrap:gl.REPEAT,hurry})),picture('wall.webp',{hurry})]); alive(); sharp(S.course); sharp(S.hewn); S.skin0 = skin(S.course,1.6,1536); S.skin1 = skin(S.hewn,1.3,1024); };
+        const stones = async hurry => { [S.course,S.hewn,S.front] = await Promise.all([...['course.webp','hewn.webp'].map(f => picture((phone ? 's/' : '')+f,{levels:true,wrap:gl.REPEAT,hurry})),picture('wall.webp',{hurry})]); alive(); sharp(S.course); sharp(S.hewn); S.skin0 = skin(S.course,1.6,1536); S.skin1 = skin(S.hewn,1.3,1024); };
         await Promise.all([fetchKey(keys[0],true),stones(),moonlight(),yardPictures()]); alive(); leave(GONE); mark('pictures');
         // A phone has less room: while it rests there its stones and the court go, too, and are fetched again before the first picture (the browser still has the files).
         let whole_ = true, fetching = null, naps = 0; const STONES = ['court','garden','her','course','hewn','front','skin0','skin1'];

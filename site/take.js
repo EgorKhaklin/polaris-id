@@ -35,7 +35,7 @@
     const start = () => { if (begun || T.failed) return; if (falls > 1) { give('it went down twice'); return; } begun = true; if (!document.hidden) aloft(true); begin().catch(e => { if (e !== OVER) give(e); }); };
     async function begin() {
         const mine = ++turn, over = () => { if (mine !== turn) { made?.dispose?.(); throw OVER; } }; let made = null;
-        made = await window.cathedral.open(cv,{files:NIGHT,lean}); over(); scene = made; T.sharp = () => made.window.scale; T.held = () => made.pace?.held ?? 1; T.ms.first = performance.now()-t0; size(true);
+        made = await window.cathedral.open(cv,{files:NIGHT,lean,phone:!!window.PolarisGL?.phone}); over(); scene = made; T.sharp = () => made.window.scale; T.held = () => made.pace?.held ?? 1; T.ms.first = performance.now()-t0; size(true);
         if (scene.light) window.polarisCard && (window.polarisCard.room = scene.light);
         // The first picture is drawn, unseen, before anything is taken away for it.
         if (T.t < .004) { paint(performance.now(),true); if (blank()) throw new Error('it draws nothing'); await breath(); over(); T.live = true; call(); }
@@ -68,7 +68,7 @@
     const size = force => { if (asleep && !force) return [win.w,high_(),max(win.h,tall)]; const D = min(lean && !small ? 1.5 : 2,devicePixelRatio || 1), w = win.w, h = max(win.h,tall), key = [w,h,D].join(); if (key !== sized || force === true) { sized = key; scene?.size(w,high_(),h,D); dirty = true; } return [w,high_(),h]; };
     // A room or two further down its large pictures are given back, and fetched again when the visitor turns round.
     // To give them back takes the chip a moment: it waits until the page lies still. To fetch them it does not wait.
-    let napping = 0; const nap = () => { if (small || !scene || !T.whole) return; const past = T.u > 1 && marks ? (win.y-marks[2])/win.h : 0, far = past > (T.keeps ? 3 : 1.2); clearTimeout(napping); if (far === asleep) return; if (far ? !T.calm() && !(small && past > 2) : window.PolarisGL?.hasty?.()) { napping = setTimeout(nap,far ? 300 : 90); return; } asleep = far; if (far) { scene.rest?.(); cv.width = cv.height = 1; sized = ''; } else Promise.resolve(size(true) && scene.wake?.()).then(() => { dirty = true; wakeUp(); },give); };
+    let napping = 0; const nap = () => { if (window.PolarisGL?.phone || !scene || !T.whole) return; const past = T.u > 1 && marks ? (win.y-marks[2])/win.h : 0, far = past > (T.keeps ? 3 : 1.2); clearTimeout(napping); if (far === asleep) return; if (far ? !T.calm() && !(small && past > 2) : window.PolarisGL?.hasty?.()) { napping = setTimeout(nap,far ? 300 : 90); return; } asleep = far; if (far) { scene.rest?.(); cv.width = cv.height = 1; sized = ''; } else Promise.resolve(size(true) && scene.wake?.()).then(() => { dirty = true; wakeUp(); },give); };
     // How the page frames the court behind the arch: where the arch stands in the window, how long the lens is, where her face is. The page knows (fall.plan); until it does, a good guess.
     let framed = null, guess = null;
     const frame = () => { const [w,h,high] = size(), key = w+'x'+h+'x'+high; if (guess?.key !== key) guess = Object.assign(way_.frame(w,h,high),{key}); return framed && framed.w === w && framed.h === h ? framed : guess; };

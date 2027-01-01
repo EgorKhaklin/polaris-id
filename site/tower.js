@@ -1183,11 +1183,11 @@ function tower(canvas, {path = '',boards = 'cathedral/boards.webp',mask = 'cathe
         finally { const go = queue.shift(); go ? go() : busy--; }
     }
     // A phone shows the room on some eight hundred points across. There these pictures come at half their size, which is the finest the chip would look at; HALF are numbers, and it makes them smaller itself.
-    const phone = min(screen.width,screen.height) < 700, SMALL = new Set(phone ? ['land','roofs','color','milky','own','clouds','study-pages','boards'] : []), HALF = new Set(phone ? ['cuts','form'] : []);
+    const phone = !!root.PolarisGL?.phone, SMALL = new Set(phone ? ['land','roofs','color','milky','own','clouds','study-pages','boards'] : []), HALF = new Set(phone ? ['cuts','form'] : []);
     const plank = SMALL.has('boards') ? path+'s/boards.webp'+mark : boards, face = SMALL.has('unlit') ? path+'s/masque-unlit.webp'+mark : mask;
     // The files may come long before the tower is built.
     // A large window gets the country and the roofs half as fine again.
-    const broad = innerWidth > 900 && innerHeight > 560 && !lighter, file = name => (SMALL.has(name) ? 's/' : '')+name+(broad && (name === 'land' || name === 'roofs') ? '-wide' : '')+'.webp';
+    const broad = !phone && innerWidth > 900 && innerHeight > 560 && !lighter, file = name => (SMALL.has(name) ? 's/' : '')+name+(broad && (name === 'land' || name === 'roofs') ? '-wide' : '')+'.webp';
     let bag = null; const gather = () => bag ||= {pictures:PICTURES.map(name => load(file(name),'blob')),sill:load('sill.bin','arrayBuffer'),carved:load('carved.bin','arrayBuffer').catch(() => null),study:Promise.all([load('study.bin','arrayBuffer'),load(file('study-pages'),'blob'),load('study-shade.webp','blob')]).catch(() => null)};      // without the last three the desk is only empty
     const ahead = () => { const {pictures,sill,carved,study} = gather(); return Promise.all([...pictures,sill,carved,study]).then(() => true,() => { bag = null; return false; }); };
     // Of the large pictures only the files are kept, as they came: from them they are back on the chip in a moment (shed, refill).

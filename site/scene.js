@@ -557,8 +557,9 @@
     let strolling=0,strolled=0;
     // there: whether it lies in the memory now, undefined while that is not for us to say. A phone has less room: there both lines are
     // closer, and `leave` above still lets go of a scene a moment after it was passed. ahead: how many seconds before the visitor it has to be back.
-    // A phone is known by its screen. Somebody may have joined a mouse to it, and then it still has a phone's memory.
-    const glass=window.screen,phone=!!glass&&Math.min(glass.width,glass.height)<700,slim=()=>phone||!roomy.matches;
+    // A phone is known by its screen: small, and touched or short even the long way. Somebody may have joined a mouse to it, and then it still has a phone's
+    // memory. A laptop whose screen is low is none: it has neither a thumb nor a phone's shape.
+    const glass=window.screen,phone=!!glass&&Math.min(glass.width,glass.height)<700&&(Math.max(glass.width,glass.height)<1000||matchMedia('(pointer: coarse)').matches),slim=()=>phone||!roomy.matches;
     // A phone's pictures are small enough to lie in its memory all at once. So nothing is taken away there while the visitor moves, and hardly anything after:
     // what is thrown away at every turn is made again at the next one, and a phone frees memory later than a page asks for it.
     const STILL=5000,settled=()=>!phone||performance.now()-stirred>STILL&&!touching,resting=()=>performance.now()-stirred>420&&!touching;
