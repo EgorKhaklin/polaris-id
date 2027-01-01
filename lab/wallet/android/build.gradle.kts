@@ -51,7 +51,7 @@ dependencies {
     implementation("org.multipaz:multipaz:0.103.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // Drawable.toBitmap, for the icon that the phone's credential service shows.
-    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.core:core-ktx:1.20.0")
     // A page's request through the phone's credential service, and what that service is told about this wallet.
     implementation("androidx.credentials:credentials:1.7.0-alpha03")
     implementation("androidx.credentials.registry:registry-provider-play-services:1.0.0-alpha05")
