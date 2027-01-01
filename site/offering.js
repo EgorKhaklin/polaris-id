@@ -558,7 +558,10 @@
         });
     }
     if (BESIDE) {
-        self.onmessage = async ({data:{order,known}}) => {
+        self.onmessage = async event => {
+            // Only the page that made this worker can speak to it, and such a message names no origin.
+            if (event.origin && event.origin !== self.location.origin) return;
+            const {order,known} = event.data;
             try {
                 const open = async ([name,source]) => { const answer = await fetch(source); if (!answer.ok) throw new Error(name); return [name,await createImageBitmap(await answer.blob())]; };
                 const pictures = Object.fromEntries(await Promise.all(Object.entries(order.sources).map(open)));

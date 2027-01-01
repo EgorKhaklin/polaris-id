@@ -24,8 +24,10 @@ test('the check sees a picture that changed, one that is gone, a tag that is mis
         for (const name of fs.readdirSync(site)) if (/\.html$|^sitemap\.xml$/.test(name)) fs.copyFileSync(path.join(site, name), path.join(copy, name));
         for (const name of fs.readdirSync(path.join(site, 'share'))) fs.copyFileSync(path.join(site, 'share', name), path.join(copy, 'share', name));
         assert.equal(check(copy).status, 0);
+        // What stood there before, or nothing when the file is new.
+        const before = at => { try { return fs.readFileSync(at); } catch (why) { if (why.code === 'ENOENT') return null; throw why; } };
         const spoil = (file, change, words) => {
-            const at = path.join(copy, file), was = fs.existsSync(at) ? fs.readFileSync(at) : null;
+            const at = path.join(copy, file), was = before(at);
             change(at);
             const {status, stdout} = check(copy);
             assert.equal(status, 1, words);
