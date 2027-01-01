@@ -13,10 +13,10 @@ repositories {
 }
 
 dependencies {
-    implementation("org.multipaz:multipaz:0.102.0")
+    implementation("org.multipaz:multipaz:0.103.0")
     // Multipaz's own HTTP engine on the JVM (a runtime dependency of it); the wallet names it to
     // hand it to uriSchemePresentment().
-    implementation("io.ktor:ktor-client-java:3.6.2")
+    implementation("io.ktor:ktor-client-java:3.6.3")
     // The key attestation verifier Multipaz 0.102.0 adds pulls these in; they resolve at the releases
     // scripts/polaris-osv-gradle.sh accepts.
     constraints {
