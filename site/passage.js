@@ -2215,7 +2215,7 @@ async function beam(canvas) {
         if (globe.contains(node)) return gap(reach(1.05),reach(aloft ? 3.62 : 2.45));
         if (node === doorway || reader.contains(node)) return gap(reach(3.75),holds[2]+view.height);
     }
-    let lanes = 0, begin = false, here = -1;
+    let lanes = 0, begin = false, here = -1, pausing = 0;
     // Where the visitor is, or is on the way to.
     function standing() {
         const to = window.pageDust?.destination, y = to ? place(to) ?? to.offsetTop : scroll || window.scrollY;
@@ -2223,14 +2223,19 @@ async function beam(canvas) {
         works.forEach((work,i) => { if (y >= work.from()) here = i; });
         return here;
     }
+    // Ahead it is two windows. Behind it is more: a room is still in sight long after the place where it began.
+    const close = way => way < 2.2*view.height && way > -4.6*view.height;
     const unbuilt = work => !!work && !work.state && !(work.later > performance.now());
     function next() {
         standing();
+        // While somebody swipes past on a phone nothing is built. It is asked again until the page is calm, or the room they stop in would stay dark.
+        const kit = window.PolarisGL, thin = kit?.slim();
+        if (thin && kit.hasty()) { clearTimeout(pausing); pausing = setTimeout(conduct,150); return null; }
         // Somebody waits in the dark for this one room. Until it is there the next ones do not take turns with it.
         if (works[here]?.state === 1 && (root.classList.contains('waking') || gloom.since > 0 || aerie.held)) return null;
         const near = [works[here],works[here+1]].find(unbuilt);
-        // A phone has no room for all of them at once: there a room is built when it is four windows away.
-        return near || (thrift ? null : works.find(work => unbuilt(work) && (!window.PolarisGL?.slim() || work.from()-Math.max(scroll,window.scrollY) < 4*view.height)));
+        // A phone has no room for all of them at once: there a room is built when it is two windows away.
+        return near || (thrift ? null : works.find(work => unbuilt(work) && (!thin || close(work.from()-Math.max(scroll,window.scrollY)))));
     }
     async function lane() {
         lanes++;
@@ -3229,7 +3234,7 @@ function descend(u, sun, time) {
         });
     }));
     compose(matchMedia('(prefers-reduced-motion: reduce)').matches);
-    window.polarisPassage = {caught,ride,open,compose,prepare:conduct,veil,away,measure,pose,show,place,walk,unwalk,descend,rise,
+    window.polarisPassage = {busy:() => lanes > 0,caught,ride,open,compose,prepare:conduct,veil,away,measure,pose,show,place,walk,unwalk,descend,rise,
         // Whether every room that can be seen from here has been drawn.
         ready:() => !on || !Object.values(dims).some(room => room.seen() > .01 && !room.whole()),
         settled:() => holds[0]};

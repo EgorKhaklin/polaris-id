@@ -549,7 +549,8 @@ float wear(vec3 v) {
         else last=0;
     }
     function begin(){
-        if(!visible||document.hidden||film()) return;
+        // On the walk the globe stands in the tower window (tower.js). This one is for a page without it.
+        if(!visible||document.hidden||film()||document.documentElement.classList.contains('take-long')&&!motion.matches) return;
         const late=!draw&&!place.classList.contains('modeled');
         if(portrait.matches&&!motion.matches) place.classList.add('assembling');
         prime().then(ok=>{

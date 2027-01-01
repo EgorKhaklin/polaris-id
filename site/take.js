@@ -6,10 +6,9 @@
     'use strict';
     const {min,max,abs,exp,round,sqrt,hypot,sin,cos,PI} = Math, root = document.documentElement, clamp = (v,a = 0,b = 1) => min(b,max(a,v)), smooth = (a,b,v) => { v = clamp((v-a)/(b-a)); return v*v*(3-2*v); }, mix = (a,b,k) => a+(b-a)*k, even = (a,b,k,v) => { v = clamp((v-a)/(b-a)); return (v < k ? v*v/(2*k) : v > 1-k ? 1-k-(1-v)*(1-v)/(2*k) : v-k/2)/(1-k); }, /* at one pace, with a soft beginning and a soft end */ pulse = (v,a,b,c,d) => smooth(a,b,v)*(1-smooth(c,d,v)), NIGHT = 'cathedral/night/', way_ = window.flight;
     const T = window.polarisTake = {wanted:false,live:false,on:false,failed:false,way:-1,u:-9,t:0,ms:{},frames:null};
-    // Who wants no motion keeps the photographs of the hall and of the vault. Where nothing can be drawn in space, the older walk through the hall comes in.
+    // Who wants no motion keeps the photographs of the hall and of the vault. So does everybody for whom nothing can be drawn in space: it is the same church.
     const quiet = matchMedia('(prefers-reduced-motion: reduce)');
-    const older = () => { root.classList.remove('take-long'); for (const s of document.querySelectorAll('.hero > .shot source[srcset*="take/"]')) s.remove(); const s = document.createElement('script'); s.src = window.polarisTakeSpare || 'nave.js'; document.head.append(s); };
-    if (!root.classList.contains('take-long')) { if (!quiet.matches) older(); return; }
+    if (!root.classList.contains('take-long')) return;
     const main = document.querySelector('main'), pin = document.querySelector('#band .band-pin'), t0 = performance.now();
     if (!main || !pin) return;
     const cv = document.createElement('canvas'); cv.className = 'take-film'; cv.setAttribute('aria-hidden','true');
@@ -18,8 +17,8 @@
     // A phone that runs out of memory throws the whole page away and loads it again. A note says how often the page went down in this tab while the flight was in sight; a quiet minute takes one back.
     const note = v => { try { if (v === undefined) return min(2,+sessionStorage.getItem('plr-flight') || 0); sessionStorage.setItem('plr-flight',v); } catch {} return 0; }, falls = note(), aloft = on => note(on ? falls+1 : performance.now()-t0 > 60000 ? max(0,falls-1) : falls);
     let scene = null, star = null, low = null;
-    // When it cannot go on: at the top the older walk takes over; further down the photographs stay where they are, so that nothing moves under the reader.
-    const give = why => { if (T.failed) return; T.failed = true; try { scene?.dispose?.(); } catch {} scene = null; if (!/lost|twice/.test(why)) aloft(false); T.keeps = false; T.live = T.on = false; T.why = String(why); root.classList.remove('take','take-front'); cv.remove(); star?.remove(); low?.remove(); if (!quiet.matches && scrollY < 40 && falls < 2) older(); document.dispatchEvent(new Event('plr-take')); };
+    // When it cannot go on, the photographs stay where they are, so that nothing moves under the reader.
+    const give = why => { if (T.failed) return; T.failed = true; try { scene?.dispose?.(); } catch {} scene = null; if (!/lost|twice/.test(why)) aloft(false); T.keeps = false; T.live = T.on = false; T.why = String(why); root.classList.remove('take','take-front'); cv.remove(); star?.remove(); low?.remove(); document.dispatchEvent(new Event('plr-take')); };
     if (!gl) { give(window.cathedral ? 'no webgl2' : 'no building'); return; }
     T.wanted = true; main.prepend(cv);
     let stirred = -1e4; addEventListener('scroll',() => { stirred = performance.now(); },{passive:true}); T.calm = () => performance.now()-stirred > 350;      // whether the page lies still
@@ -66,9 +65,9 @@
     // The bars of a phone slide away with the first swipe and the window grows, but the page stays laid out as it was: so does the picture, or the arch would part from the court behind it.
     let held = [0,0]; const bars = d => d === 0 || touch.matches && (small || abs(d) < 130), high_ = () => { const w = innerWidth, h = innerHeight; if (framed && framed.w === w && bars(framed.h-h)) held = [w,framed.h]; else if (held[0] !== w || !bars(h-held[1])) held = [w,h]; return held[1]; };
     const size = force => { if (asleep && !force) return [innerWidth,high_(),max(innerHeight,tall)]; const D = min(lean && !small ? 1.5 : 2,devicePixelRatio || 1), w = innerWidth, h = max(innerHeight,tall), key = [w,h,D].join(); if (key !== sized || force === true) { sized = key; scene?.size(w,high_(),h,D); dirty = true; } return [w,high_(),h]; };
-    // Two rooms further down its large pictures are given back, and fetched again when the visitor turns round.
+    // A room or two further down its large pictures are given back, and fetched again when the visitor turns round.
     // To give them back takes the chip a moment: it waits until the page lies still. To fetch them it does not wait.
-    let napping = 0; const nap = () => { if (!scene || !T.whole) return; const far = T.u > 1 && marks && scrollY > marks[2]+(T.keeps ? 3 : 2)*innerHeight; clearTimeout(napping); if (far === asleep) return; if (far && !T.calm()) { napping = setTimeout(nap,500); return; } asleep = far; if (far) { scene.rest?.(); cv.width = cv.height = 1; sized = ''; } else Promise.resolve(size(true) && scene.wake?.()).then(() => { dirty = true; wakeUp(); },give); };
+    let napping = 0; const nap = () => { if (!scene || !T.whole) return; const past = T.u > 1 && marks ? (scrollY-marks[2])/innerHeight : 0, far = past > (T.keeps ? 3 : 1.2); clearTimeout(napping); if (far === asleep) return; if (far ? !T.calm() && !(small && past > 2) : window.PolarisGL?.hasty?.()) { napping = setTimeout(nap,far ? 300 : 90); return; } asleep = far; if (far) { scene.rest?.(); cv.width = cv.height = 1; sized = ''; } else Promise.resolve(size(true) && scene.wake?.()).then(() => { dirty = true; wakeUp(); },give); };
     // How the page frames the court behind the arch: where the arch stands in the window, how long the lens is, where her face is. The page knows (fall.plan); until it does, a good guess.
     let framed = null, guess = null;
     const frame = () => { const [w,h,high] = size(), key = w+'x'+h+'x'+high; if (guess?.key !== key) guess = Object.assign(way_.frame(w,h,high),{key}); return framed && framed.w === w && framed.h === h ? framed : guess; };
