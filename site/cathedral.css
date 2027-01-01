@@ -161,9 +161,6 @@ footer.foot, body:has(> .shot) { position: relative; }
     background-size: cover;
     background-position: var(--position);
 }
-.shot[data-plate="nave"] { --quick: url("cathedral/nave-small.webp"); }
-.shot[data-plate="vault"] { --quick: url("cathedral/vault-small.webp"); }
-.shot[data-plate="aisle"] { --quick: url("cathedral/aisle-small.webp"); }
 .shot img, .shot::before, .shot::after {
     position: absolute;
     inset: 0;
@@ -829,7 +826,7 @@ html.js .hero:not(.carousel) :is(.lens,.callout,.pager,.stage-xray) {
 /* The nave behind the opening. */
 .hero .shot[data-plate="nave"] {
     --position: center 65%;
-    --quick: url("cathedral/basilica-small.webp?2");
+    --quick: url("cathedral/take/hall-small.webp");
     --shade: linear-gradient(#03050aa6, transparent 24% 59%, #0a0704a1 89%, var(--join)),
         radial-gradient(ellipse 43% 47% at 6% 40%, #050509bf, transparent),
         linear-gradient(90deg, #06060a36, #04060b12 50%, #13090533);

@@ -82,8 +82,16 @@
     const sent = !Number.isFinite(saved?.place) && !motion.matches && root.contains('night') && /^#(?!hero$)[\w-]+$/.test(location.hash);
     if (asleep || sent) {
         root.add('waking');
-        setTimeout(window.polarisWake, 5000);
+        // Not before the walk stands: the page below it is still laid out in another way, and the place would show another scene.
+        setTimeout(function late() {
+            if (root.contains('take-long') && !root.contains('through') && !root.contains('plain')) setTimeout(late,250);
+            else window.polarisWake();
+        },5000);
     }
+    // Until the walk stands there is only the hall (take.css), and nobody gets into rooms that are not ready. All scripts have
+    // run when the page is loaded. If the walk is not there by then it will not come, and the page is shown as it was written.
+    const plain = () => { if (!root.contains('through')) { root.add('plain'); window.polarisWake(); } };
+    window.addEventListener('load',plain,{once:true});
     // Store only scene geometry and display choices, never answers, form data,
     // arbitrary URLs or HTML. Each history entry owns its own view.
     const heroKeys = ['--leave','--hush'];
@@ -381,9 +389,11 @@
         clear() { latest=null; hide(); }
     };
     const prints = new Map([
-        ['band','ribs-tall'],['what-we-do',motion.matches?'athena':'athena-dusk'],
+        ['band','take/vault-tall'],['what-we-do',motion.matches?'athena':'athena-dusk'],
         ['how-it-works','act-invitation'],['built-for','masque-tall'],['close','cloister-court']
     ]);
+    // Behind the curtain of a refresh the walk draws the one room that is wanted. Prints of the others would only hold it up.
+    const drawn = asleep && root.contains('take-long');
     const rooms = new Set(returning && Array.isArray(saved.rooms) ? saved.rooms.filter(id=>prints.has(id)) : []);
     if (returning && saved.cloister) rooms.add('close');
     const posterSource='card/exploded-still-1600.webp?3';
@@ -437,7 +447,7 @@
             if (saved.place>innerHeight*.004) hero.classList.add('away');
             if (saved.place>=innerHeight) hero.style.setProperty('--leave','1');
         }
-        for (const [id,file] of prints) {
+        for (const [id,file] of drawn ? [] : prints) {
             const room=document.getElementById(id);
             // Their first frame is drawn, never the photograph itself.
             if (!room || asleep && (id==='how-it-works' || id==='built-for')) continue;
@@ -465,7 +475,7 @@
             const picture=document.createElement('picture'),source=document.createElement('source');
             source.type='image/avif';
             const edition=file==='cloister-court'?'?5':['athena','athena-dusk'].includes(file)?'?2':'';
-            const single=file.endsWith('-court');
+            const single=file.endsWith('-court')||file.startsWith('take/');
             if (!single) source.srcset='cathedral/'+file+'.avif'+edition;
             const image=new Image();
             image.className='print exposed';
@@ -503,9 +513,9 @@
             document.head.append(link);
         }
         if (rooms.has('close')) root.add('returning-end');
-        for (const id of rooms) {
+        for (const id of drawn ? [] : rooms) {
             if (id==='how-it-works') continue;      // the letter is drawn; its print is only for a browser that cannot
-            const file=prints.get(id),type=file.endsWith('-court')?'webp':'avif';
+            const file=prints.get(id),type=file.endsWith('-court')||file.startsWith('take/')?'webp':'avif';
             const link=document.createElement('link');
             link.rel='preload';
             link.as='image';
@@ -575,7 +585,8 @@
             delete window.polarisDoors;
             // On a slow line, give the bandwidth of doors that will not be
             // seen back to the page behind them.
-            if (!root.contains('posed')) for (const image of assets) image.removeAttribute('src');
+            // The card's own picture stands in for it until it can be drawn.
+            if (!root.contains('posed')) { root.add('unopened'); for (const image of assets) image.removeAttribute('src'); }
             function dispose() {
                 controller.abort();
                 root.remove('arriving', 'posed', 'opening', 'forged');

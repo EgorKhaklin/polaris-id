@@ -529,8 +529,8 @@
     // there: whether it lies in the memory now, undefined while that is not for us to say. A phone has less room: there both lines are
     // closer, and `leave` above still lets go of a scene a moment after it was passed. ahead: how many seconds before the visitor it has to be back.
     const slim=()=>!roomy.matches;
-    // How fast the visitor goes, in windows a second. Whoever swipes through several rooms at once sees none of them: a phone
-    // builds nothing then, and what lies behind is put away on the way and not only when the page rests.
+    // How fast the visitor goes, in windows a second. Whoever swipes through several rooms at once sees none of them: nothing
+    // is built then, and what lies behind is put away on the way and not only when the page rests.
     let rush=0,rushed=0,was=0;
     addEventListener('scroll',()=>{
         const now=performance.now(),past=now-rushed;
@@ -540,7 +540,7 @@
         was=y;
         rushed=now;
     },{passive:true});
-    const HASTE=2.6,hasty=()=>slim()&&performance.now()-rushed<130&&rush>HASTE;
+    const hasty=()=>performance.now()-rushed<130&&rush>(slim()?2.6:5);
     function reside(canvas,{distance,give,take,near,far,there,ahead=AHEAD}) {
         kept.push({canvas,distance:distance||(()=>away({canvas})),give,take,ahead,there:there||(()=>canvas.width>1),
             near:far?near:slim()?.65:near||NEAR,far:far||(slim()?1.3:FAR),before:NaN,since:performance.now()});
@@ -560,11 +560,11 @@
             if(done) { more=true; continue; }
             if(!there&&(d<one.near||coming>.25&&d/coming<one.ahead)) {if(wild) {more=true;continue;} one.since=now;one.take();done=true;}
             else if(there&&d>one.far) {
-                if(calm&&now-one.since>(thin?500:1200)||thin&&d>one.far+.6&&now-one.since>300) {one.since=now;one.give();done=true;}
+                if(calm&&now-one.since>(thin?500:1200)||d>one.far+(thin?.6:2.6)&&now-one.since>300) {one.since=now;one.give();done=true;}
                 else more=true;
             }
         }
-        if(thin&&!done&&lend(now)) done=true;
+        if(!done&&lend(now,thin||calm?0:2.5)) done=true;
         if(more||done) strolling=setTimeout(stroll,done?70:calm?400:110);
     }
     addEventListener('scroll',()=>{if(kept.length&&!strolling) strolling=setTimeout(stroll,60);},{passive:true});
@@ -582,14 +582,16 @@
         const box=(canvas.parentElement||canvas).getBoundingClientRect();
         return Math.max(0,box.top-innerHeight,-box.bottom)/innerHeight;
     }
-    // A phone keeps the scene the visitor is in, the one before and the one after. Everything else gives up all it has on the chip,
-    // pictures, shapes and programs, the way the browser would take it, and is made anew two windows before it is seen again.
-    const LENT=3,BACK=2.1,far_=one=>{const own=kept.filter(k=>k.canvas===one.canvas).map(k=>k.distance()).filter(d=>d>=0);return own.length?Math.min(...own):away(one);};
-    function lend(now) {
+    // A phone keeps the scene the visitor is in, the one before and the one after; a computer a few more on either side, and it lets go
+    // only while the page rests. Everything else gives up all it has on the chip,
+    // pictures, shapes and programs, the way the browser would take it, and is made anew two windows before it is seen again (four on a computer).
+    const gone=()=>slim()?3:6.2,back=()=>slim()?2.1:4.4,far_=one=>{const own=kept.filter(k=>k.canvas===one.canvas).map(k=>k.distance()).filter(d=>d>=0);return own.length?Math.min(...own):away(one);};
+    // more: how much farther a scene has to be while a computer's page is moving.
+    function lend(now,more=0) {
         if(window.polarisPassage?.busy?.()) return false;
         for(const one of stages) {
             const work=making.get(one.gl);
-            if(one.lent||!one.lever||one.gl.isContextLost()||now-one.made<2500||!work||work.n||now-work.at<1500||!(far_(one)>LENT)) continue;
+            if(one.lent||!one.lever||one.gl.isContextLost()||now-one.made<2500||!work||work.n||now-work.at<1500||!(far_(one)>gone()+more)) continue;
             one.lent=true;
             one.lever.loseContext();
             return true;
@@ -626,7 +628,7 @@
             if(!one.gl.isContextLost()) continue;
             missing=true;
             const far=one.lent?far_(one):away(one);
-            if(one.lent) { if(far>BACK||now-one.since<400) continue; if(hasty()) { look(); continue; } }
+            if(one.lent) { if(far>back()||now-one.since<400) continue; if(hasty()) { look(); continue; } }
             else if(far>1.2||now-one.since<3000||one.tries>3) continue;
             one.since=now;
             one.tries++;

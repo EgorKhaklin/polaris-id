@@ -28,3 +28,9 @@
 @media screen and (prefers-reduced-motion:no-preference) and (max-aspect-ratio:1/1) { html.js.night.take-long .hero > .shot .print { width: calc(74vw*var(--near,1)); } }
 /* On paper both lines of the vault stand below each other. */
 @media print { html.js.night #band .band-label > span { opacity: 1 !important; transform: none !important; } }
+/* Until the walk stands, there is only the hall: what lies below is laid out anew by it (passage.js). pre.js lifts this if it never comes. */
+@media screen and (prefers-reduced-motion:no-preference) {
+  html.js.night.take-long:not(.through,.plain) main > section:not(.hero), html.js.night.take-long:not(.through,.plain) > body > .foot { display: none; }
+  /* The globe stands in the tower window. The one in the page is for who has no walk. */
+  html.js.night.take-long:not(.plain) .atlas .armillary { display: none; }
+}
