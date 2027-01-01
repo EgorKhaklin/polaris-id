@@ -511,13 +511,16 @@ root.skyMap = {CUT,key,place,time,LONG,unpack,map,spot,pen,eye,old,turnBack,WAY,
 'use strict';
 const near = 5.5/(5.5+.78), {camera,project,LAMP} = root.globeWay;
 function layout(w, h, given = {}) {
-    const wide = w > h, a = wide ? Math.min(.36*w,.64*h) : Math.min(.84*w,.44*h), unit = .385*a, l = {width:w,height:h,unit};
+    const wide = w > h, a = wide ? Math.min(.36*w,.64*h) : Math.min(.84*w,.44*h); const full = .385*a; let unit = full, deep = .60*h;
+    // Upright it stands below the words, on the same sill. Where the window is low it is a little smaller, so that nothing of it runs through the last line.
+    if (!wide && given.calm) { const foot = deep+1.7*unit, fits = (foot-given.calm[3]-8)/2.78; if (fits < unit) { unit = Math.max(.7*unit,fits); deep = foot-1.7*unit; } }
+    const l = {width:w,height:h,unit};
     if (wide) {
         const x = w-Math.max(.238*w,1.30*unit+.045*w), left = -(x-.040*w)/(unit*near), right = 1.98, W = right-left;
         Object.assign(l,{x,y:.46*h,calm:[.06*w-8,.19*h,.515*w,.71*h],seal:[.705*w,.48*h],wick:[w-.0497*w,.2*h],pane:{x:.687*w,y:.244*h,wide:.0691*w},window:{left,right,low:.70,r1:1.5,a1:58,r2:1.05*W,beam:4.2,tall:.86*W}});
     } else {
-        const right = (.5*w-.055*w)/(unit*near);
-        Object.assign(l,{x:.5*w,y:.60*h,calm:[.06*w,.10*h,.94*w,.36*h],seal:[.5*w,.6*h],wick:[.8*w,.25*h],pane:{x:.35*w,y:.25*h,wide:.12*w},window:{left:-right,right,low:3.25,r1:.8,a1:48,r2:3.4,beam:5.5,tall:8.2}});
+        const right = (.5*w-.055*w)/(unit*near), more = full/unit;                          // the window stays as high as it was
+        Object.assign(l,{x:.5*w,y:deep,calm:[.06*w,.10*h,.94*w,.36*h],seal:[.5*w,.6*h],wick:[.8*w,.25*h],pane:{x:.35*w,y:.25*h,wide:.12*w},window:{left:-right,right,low:3.25*more+(deep-.60*h)/(unit*near),r1:.8*more,a1:48,r2:3.4*more,beam:5.5*more,tall:8.2*more}});
     }
     { const k = (wide ? Math.min(w,1.78*h) : 1.65*w)/1672; l.mask = {k,left:w-1672*k,high:.07*h-731*k}; }
     for (const k of ['mask','calm','seal','wick','pane']) if (given[k]) l[k] = given[k];
@@ -1043,7 +1046,9 @@ async function create(gl, art, tools) {
         if (cam.away < .7) for (const o of [G.brass,G.frost]) { if (s.only && s.only !== o.name) continue; const u = common(o.prog); gl.uniformMatrix3fv(u.turn,false,pose.turn); if (cam.back > .1 && u.spark) { const w = smooth(.12,.34,cam.back); gl.uniform3fv(u.spark,[mix(at[0],tip[0],w),mix(at[1],tip[1],w),mix(at[2],.5,w)]); gl.uniform4f(u.power,power[0],power[1],power[2]*mix(1,.62,w),power[3]); } gl.bindVertexArray(o.vao); s.thin && (s.lighter || cam.back > .22) || cam.back > .5 ? put(o.thinAt,o.thinCount) : put(o.at,o.count); }
         if (cam.away < .8) {
             const {win,parts} = build(layout.window), deg = PI/180, set = u => { if (u.range) gl.uniform1f(u.range,art.sillRange); if (u.open) gl.uniform4f(u.open,win.left,win.right,win.low,win.r2); if (u.vault) gl.uniform3f(u.vault,win.r1,cos(win.a1*deg),sin(win.a1*deg)); if (u.plank) { const {h,z,grain} = layout.desk, k = lit.f/h/grain; gl.uniform4f(u.plank,(lit.cx0-layout.seal[0])/grain,(lit.cy0-layout.seal[1])/grain-z*k,k,k); } if (u.head) gl.uniform4f(u.head,win.mid,win.H+.40,win.tall,win.rise); };
-            const up = .62*smooth(.0,.34,s.s)*(1-.95*smooth(.60,.95,cam.back)), low = u => gl.uniform4f(u.power,power[0]*max(up,.34*smooth(.5,.9,cam.back)),power[1]*up,power[2]*mix(1,11,s.candle || 0),power[3]);
+            const up = .62*smooth(.0,.34,s.s)*(1-.95*smooth(.60,.95,cam.back)), // An upright window is half full of bare planks. The spark's light is off them before the eye goes on, or they would be seen to slide.
+                hush = innerHeight > innerWidth ? smooth(.63,.735,cam.gone)*(1-smooth(.88,.99,cam.back)) : 0,
+                low = u => gl.uniform4f(u.power,power[0]*max(up,.34*smooth(.5,.9,cam.back)),power[1]*up,power[2]*mix(1,11,s.candle || 0)*(1-.985*hush),power[3]);
             if (things && (s.only ? s.only === 'study' : !out_(things.ball,0,0,9e9))) { const u = common(things.prog); set(u); low(u); gl.bindVertexArray(things.vao); gl.drawElements(gl.TRIANGLES,things.solid,gl.UNSIGNED_SHORT,0); }
             piece(L,set,win.mid,win.H+1.26); for (const k of ['column','table','wall','head']) piece(parts[k],k !== 'table' ? set : u => { set(u); if (u.card) { const [X,Y,Z] = inRoom(EDGE[0],EDGE[1]), [X1,Y1] = inRoom(EDGE[2],EDGE[3]); gl.uniform4f(u.card,X,Y,1/(X1-X),1/(Y-Y1)); gl.uniform1f(u.easel,cam.back > 0 ? Z : 0); } low(u); });
             if (things && things.glass && (s.only ? s.only === 'study' : !out_(things.ball,0,0,9e9))) { const u = common(things.prog); set(u); low(u); gl.bindVertexArray(things.vao); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA); gl.drawElements(gl.TRIANGLES,things.glass,gl.UNSIGNED_SHORT,2*things.solid); gl.disable(gl.BLEND); gl.depthMask(true); }
@@ -1182,10 +1187,10 @@ function tower(canvas, {path = '',boards = 'cathedral/boards.webp',mask = 'cathe
     const broad = innerWidth > 900 && innerHeight > 560 && !lighter, file = name => name+(broad && (name === 'land' || name === 'roofs') ? '-wide' : '')+'.webp';
     let bag = null; const gather = () => bag ||= {pictures:PICTURES.map(name => load(file(name),'blob')),sill:load('sill.bin','arrayBuffer'),carved:load('carved.bin','arrayBuffer').catch(() => null),study:Promise.all([load('study.bin','arrayBuffer'),load('study-pages.webp','blob'),load('study-shade.webp','blob')]).catch(() => null)};      // without the last three the desk is only empty
     const ahead = () => { const {pictures,sill,carved,study} = gather(); return Promise.all([...pictures,sill,carved,study]).then(() => true,() => { bag = null; return false; }); };
-    // Of the large pictures a phone keeps only the files, as they came: from them they are back on the chip in a moment (shed, refill).
-    const thin = !!root.PolarisGL?.slim?.(), files = {}, hung = new Map(); let bare = false, filling = null;
+    // Of the large pictures only the files are kept, as they came: from them they are back on the chip in a moment (shed, refill).
+    const files = {}, hung = new Map(); let bare = false, filling = null;
     async function picture(name, coming) {
-        const blob = await coming; if (thin) files[name] = blob;
+        const blob = await coming; files[name] = blob;
         if (typeof createImageBitmap === 'function') try { return await createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'}); } catch {}
         const image = new Image(); image.src = name === 'boards' ? boards : name === 'unlit' ? mask : path+file(name)+mark; await image.decode(); return image;
     }
@@ -1206,7 +1211,7 @@ function tower(canvas, {path = '',boards = 'cathedral/boards.webp',mask = 'cathe
             for (let y = 0; y < h && !gl.isContextLost(); y += high) { if (y) { await pause(); gl.activeTexture(gl.TEXTURE0+slot); gl.bindTexture(gl.TEXTURE_2D,t); } gl.pixelStorei(gl.UNPACK_SKIP_ROWS,y); gl.texSubImage2D(gl.TEXTURE_2D,0,0,y,w,min(high,h-y),kind,gl.UNSIGNED_BYTE,image); gl.pixelStorei(gl.UNPACK_SKIP_ROWS,0); } }
         if (mip) { gl.generateMipmap(gl.TEXTURE_2D); const e = gl.getExtension('EXT_texture_filter_anisotropic'); if (e && name !== 'land') gl.texParameterf(gl.TEXTURE_2D,e.TEXTURE_MAX_ANISOTROPY_EXT,slant ??= min(8,gl.getParameter(e.MAX_TEXTURE_MAX_ANISOTROPY_EXT))); }
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,rough || name === 'air' ? gl.REPEAT : gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,name === 'worn' || name === 'boards' ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-        image.close?.(); if (thin) hung.set(slot,{t,name,from:name === 'pages' || name === 'shade' ? 'study-'+name : name});
+        image.close?.(); hung.set(slot,{t,name,from:name === 'pages' || name === 'shade' ? 'study-'+name : name});
     }
     async function make() {
         const options = {antialias:false,alpha:false,depth:false,stencil:false,powerPreference:'high-performance',preserveDrawingBuffer:false}; await root.PolarisGL?.lull?.();
@@ -1307,7 +1312,7 @@ function tower(canvas, {path = '',boards = 'cathedral/boards.webp',mask = 'cathe
         // Far from here the pictures go, on the way back they come again, one after the other. Until the last one is there the page shows its still ones.
         get stock() { return !core || lost || filling ? undefined : bare ? false : dry ? undefined : true; },
         shed() {
-            if (!thin || !core || lost || dry || bare || [...hung.values()].some(o => !files[o.from])) return; bare = dry = true; this.leave();
+            if (!core || lost || dry || bare || [...hung.values()].some(o => !files[o.from])) return; bare = dry = true; this.leave();
             for (const [slot,o] of hung) { gl.activeTexture(gl.TEXTURE0+slot); gl.bindTexture(gl.TEXTURE_2D,null); gl.deleteTexture(o.t); } gl.flush();
         },
         refill() {

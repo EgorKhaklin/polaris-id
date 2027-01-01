@@ -563,7 +563,7 @@
             if (event.origin && event.origin !== self.location.origin) return;
             const {order,known} = event.data;
             try {
-                const open = async ([name,source]) => { const answer = await fetch(source); if (!answer.ok) throw new Error(name); return [name,await createImageBitmap(await answer.blob())]; };
+                const open = async ([name,source]) => { let answer = await fetch(source); if (!answer.ok) answer = await fetch(source,{cache:'reload'}); if (!answer.ok) throw new Error(name); return [name,await createImageBitmap(await answer.blob())]; };
                 const pictures = Object.fromEntries(await Promise.all(Object.entries(order.sources).map(open)));
                 let stone = null;
                 const plates = (await carve(order,pictures,marble => { if (!known) stone = sliver(marble); })).map(one => one.transferToImageBitmap());

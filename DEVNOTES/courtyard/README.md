@@ -70,11 +70,10 @@ To check the preview catalog and page aliases, run
   The high-resolution `rose-bloom` rotates around the grip and stays in
   shadow until the lamp arrives. The generated `rose-marble` detail follows the
   cheek under the lamp. Reduced motion uses the still `rose` or `rose-tall`.
-- `altar.py` models the altar in the camera of the nave's photograph.
-  `mend.py` sets it in place and redraws the candles that ran together, each
-  with one wick and one flame. Keep the list of flames in `site/nave.js` on
-  the same wicks. Both run in Blender, and the first lines of each give the
-  command.
+- `vault.cjs` photographs the vault of the flight (`cathedral.js`) from the scene itself, without
+  the card: `take/vault`, `take/vault-tall` and `take/vault-small`. They stand there until the
+  flight is drawn, in the menu and for visitors who prefer reduced motion. Run it again when the
+  church changes, so that no older one is ever seen.
 - `embers.py` lets the light of a candle gallery fall off towards its floor,
   blue first and red last, so no flame ends as a gray spot on stone. That
   gallery stood behind the reader until the table took its place.
@@ -95,14 +94,12 @@ To check the preview catalog and page aliases, run
 - `lancets-glow` is the same wall in the light of all five lamps: its stones,
   sills and shafts, relit from the five sills. The glass in it is left plain,
   since the page never shows that part of it.
-- `desk-tall`, `cloister-high` and `ribs-tall` are the desk, the cloister and
-  the vault carried on past the edge of the first photograph, for upright
+- `desk-tall` and `cloister-high` are the desk and the cloister
+  carried on past the edge of the first photograph, for upright
   windows and for the walk from one scene into the next.
 - `seal-lit` is the wax seal cut out of `desk-tall` and lit from the candle's
   side. The contact page lays it over the seal once a message has been sent.
   Make it again whenever `desk-tall` changes. It has no source of its own.
-- `vault.cjs` paints `ribs-tall` from `ribs`: one lit window, its shaft down to
-  the open card, and the next bay of the ceiling above.
 - `lampout.py` puts out the lamps of the cloister and of its floor, so that the
   pole star, the snow and one lit arch are the light in the last scene. Its
   prints are `cloister-night` and `floor-night`. `cloister-high` and `floor` are
@@ -116,7 +113,7 @@ To check the preview catalog and page aliases, run
 - `sparks` at the head of `site/dust.js` is the one switch for the gold flecks
   on the name.
 - After a change to a photograph in `cathedral/`, `prints.sh` makes its AVIF
-  copy, the small print for a quick first exposure and the maps the scenes use.
+  copy.
 - `stills.cjs` prints the first pose of the reader, the age dial, the sphere
   and the card from the live scenes, with real transparency. Run it with a
   preview open whenever one of them changes, and copy the card's geometry that

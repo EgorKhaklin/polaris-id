@@ -1025,7 +1025,8 @@
             window.requestAnimationFrame(fitWindow);
         }
         window.clearTimeout(place.timer);
-        place.timer = window.setTimeout(finishResize, 320);
+        /* A phone is turned in one go. Nobody draws at its edge. */
+        place.timer = window.setTimeout(finishResize, coarse.matches ? 90 : 320);
     }
     ['wheel', 'touchstart', 'pointerdown', 'keydown', 'click', 'popstate'].forEach(function (type) {
         window.addEventListener(type, releasePlace, { passive: true, capture: true });
@@ -1884,7 +1885,8 @@
             var asked = performance.now(), steady = 0;
             requestAnimationFrame(function wait() {
                 if (!root.classList.contains('waking')) { return; }
-                var whole = document.readyState === 'complete' && M.awake && (!M.film || M.film.ready()) && (!M.offering || M.offering.ready());
+                /* The walk knows whether the one room that is wanted stands. What the others still fetch is not waited for. */
+                var whole = (document.readyState === 'complete' || M.film && root.classList.contains('through')) && M.awake && (!M.film || M.film.ready()) && (!M.offering || M.offering.ready());
                 steady = whole ? steady + 1 : 0;
                 /* the scene is asked again once the page stands where it was */
                 if (steady === 1) { goBack(); }

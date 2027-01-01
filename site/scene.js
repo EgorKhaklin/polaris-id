@@ -35,10 +35,11 @@
         return image;
     });
     // alpha: 'premultiply' for a picture whose colors are to be multiplied by what is clear in it. The chip takes a bitmap as it is.
-    const photograph=(src,signal,alpha='none')=>again(()=>develop(src,signal,alpha),()=>signal?.aborted);
-    async function develop(src,signal,alpha) {
+    const photograph=(src,signal,alpha='none')=>again(turn=>develop(src,signal,alpha,turn),()=>signal?.aborted);
+    // turn: a second try goes past what the browser has kept, or a file that was missing once would stay missing for a day.
+    async function develop(src,signal,alpha,turn=0) {
         if (typeof createImageBitmap==='function' && location.protocol!=='file:') {
-            const response=await fetch(src,{signal});
+            const response=await fetch(src,turn?{signal,cache:'reload'}:{signal});
             if(!response.ok) throw new Error('Cannot load '+src);
             const blob=await response.blob();
             try {
@@ -111,7 +112,15 @@
     }
     // The instruments are prepared while another WebGL context is on
     // screen. Do not block that shot waiting for a new shader to compile.
-    async function prepare(gl, vertex, fragment, name) {
+    // How many programs of a scene are on their way, and when the last one came: a scene that is still being made is left alone.
+    const making=new WeakMap();
+    async function prepare(...of) {
+        const gl=of[0],mine=making.get(gl)||{n:0,at:0};
+        making.set(gl,mine);
+        mine.n++;
+        try { return await compile(...of); } finally { mine.n--;mine.at=performance.now(); }
+    }
+    async function compile(gl, vertex, fragment, name) {
         const compiler=gl.getExtension('KHR_parallel_shader_compile');
         const object=link(gl,vertex,fragment);
         do {
@@ -520,6 +529,18 @@
     // there: whether it lies in the memory now, undefined while that is not for us to say. A phone has less room: there both lines are
     // closer, and `leave` above still lets go of a scene a moment after it was passed. ahead: how many seconds before the visitor it has to be back.
     const slim=()=>!roomy.matches;
+    // How fast the visitor goes, in windows a second. Whoever swipes through several rooms at once sees none of them: nothing
+    // is built then, and what lies behind is put away on the way and not only when the page rests.
+    let rush=0,rushed=0,was=0;
+    addEventListener('scroll',()=>{
+        const now=performance.now(),past=now-rushed;
+        if(past<12) return;
+        const y=window.scrollY||0,speed=past<200?Math.abs(y-was)/(window.innerHeight||1)/past*1000:0;
+        rush=past<200?rush+(speed-rush)*.4:speed;
+        was=y;
+        rushed=now;
+    },{passive:true});
+    const hasty=()=>performance.now()-rushed<130&&rush>(slim()?2.6:5);
     function reside(canvas,{distance,give,take,near,far,there,ahead=AHEAD}) {
         kept.push({canvas,distance:distance||(()=>away({canvas})),give,take,ahead,there:there||(()=>canvas.width>1),
             near:far?near:slim()?.65:near||NEAR,far:far||(slim()?1.3:FAR),before:NaN,since:performance.now()});
@@ -530,18 +551,20 @@
         if(document.hidden) return;
         const now=performance.now(),dt=Math.max(.03,(now-strolled)/1000),calm=now-stirred>420&&!touching;
         strolled=now;
+        const thin=slim(),wild=hasty();
         let more=!calm,done=false;
         for(const one of kept) {
             const d=one.distance(),there=one.there(),coming=dt<1?(one.before-d)/dt:0;
             if(!(d>=0)||there===undefined) continue;
             one.before=d;
             if(done) { more=true; continue; }
-            if(!there&&(d<one.near||coming>.25&&d/coming<one.ahead)) {one.since=now;one.take();done=true;}
+            if(!there&&(d<one.near||coming>.25&&d/coming<one.ahead)) {if(wild) {more=true;continue;} one.since=now;one.take();done=true;}
             else if(there&&d>one.far) {
-                if(calm&&now-one.since>1200) {one.since=now;one.give();done=true;}
+                if(calm&&now-one.since>(thin?500:1200)||d>one.far+(thin?.6:2.6)&&now-one.since>300) {one.since=now;one.give();done=true;}
                 else more=true;
             }
         }
+        if(!done&&lend(now,thin||calm?0:2.5)) done=true;
         if(more||done) strolling=setTimeout(stroll,done?70:calm?400:110);
     }
     addEventListener('scroll',()=>{if(kept.length&&!strolling) strolling=setTimeout(stroll,60);},{passive:true});
@@ -559,6 +582,24 @@
         const box=(canvas.parentElement||canvas).getBoundingClientRect();
         return Math.max(0,box.top-innerHeight,-box.bottom)/innerHeight;
     }
+    // A phone keeps the scene the visitor is in, the one before and the one after; a computer a few more on either side, and it lets go
+    // only while the page rests. Everything else gives up all it has on the chip,
+    // pictures, shapes and programs, the way the browser would take it, and is made anew two windows before it is seen again (four on a computer).
+    const gone=()=>slim()?3:6.2,back=()=>slim()?2.1:4.4,far_=one=>{const own=kept.filter(k=>k.canvas===one.canvas).map(k=>k.distance()).filter(d=>d>=0);return own.length?Math.min(...own):away(one);};
+    // more: how much farther a scene has to be while a computer's page is moving.
+    function lend(now,more=0) {
+        if(window.polarisPassage?.busy?.()) return false;
+        for(const one of stages) {
+            const work=making.get(one.gl);
+            // The cards and the dust on the name hold next to nothing while they rest. To make them anew would cost more than it saves.
+            if(/specimen|laminate|foot-dust/.test(one.canvas.id+one.canvas.className)) continue;
+            if(one.lent||!one.lever||one.gl.isContextLost()||now-one.made<2500||!work||work.n||now-work.at<1500||!(far_(one)>gone()+more)) continue;
+            one.lent=true;
+            one.lever.loseContext();
+            return true;
+        }
+        return false;
+    }
     function giveWay(canvas) {
         const live=stages.filter(one=>one.canvas!==canvas&&!one.gl.isContextLost());
         if(live.length<most) return;
@@ -570,13 +611,13 @@
         const gl=canvas.getContext(kind,options);
         if(!gl||stages.some(one=>one.canvas===canvas)) return gl;
         const lever=gl.getExtension('WEBGL_lose_context');
-        const one={canvas,gl,again,lever,since:-1e4,tries:0};
+        const one={canvas,gl,again,lever,since:-1e4,tries:0,made:performance.now(),lent:false};
         stages.push(one);
         // Asked now, before there is anything to wait for. The answer is kept by the browser.
         const early=()=>{ if(gl.texStorage2D) gl.getExtension('EXT_color_buffer_float');slant(gl); };
         early();
         canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();slants.delete(gl);missing=true;look();});
-        canvas.addEventListener('webglcontextrestored',()=>{one.tries=0;early();});
+        canvas.addEventListener('webglcontextrestored',()=>{one.tries=0;one.lent=false;one.made=performance.now();early();});
         return gl;
     }
     function look() { if(!looking) looking=setTimeout(recall,160); }
@@ -588,8 +629,9 @@
         for(const one of stages) {
             if(!one.gl.isContextLost()) continue;
             missing=true;
-            const far=away(one);
-            if(far>1.2||now-one.since<3000||one.tries>3) continue;
+            const far=one.lent?far_(one):away(one);
+            if(one.lent) { if(far>back()||now-one.since<400) continue; if(hasty()) { look(); continue; } }
+            else if(far>1.2||now-one.since<3000||one.tries>3) continue;
             one.since=now;
             one.tries++;
             quietly(()=>{
@@ -666,5 +708,5 @@
         return canvas;
     }
     if(FILM.color) document.documentElement.classList.add('film');
-    window.PolarisGL = { film, reel, tint, lightResponse, context, program, prepare, mesh, texture, strips, strain, quad, photograph, arrive, pixels, vault, observe, leave, reside, slim, quietly, share, pause, beat, lull, spent, rows, hurry };
+    window.PolarisGL = { film, reel, tint, lightResponse, context, program, prepare, mesh, texture, strips, strain, quad, photograph, arrive, pixels, vault, observe, leave, reside, slim, hasty, quietly, share, pause, beat, lull, spent, rows, hurry };
 })();

@@ -13,8 +13,11 @@
     const {min,max,sin,cos,tan,atan,PI,exp,log,hypot} = Math, clamp = (v,a = 0,b = 1) => min(b,max(a,v)), mix = (a,b,k) => a+(b-a)*k, ramp = (a,b,v) => { v = clamp((v-a)/(b-a)); return v*v*(3-2*v); };
     // t, x, y, z, tilt, focal length (share of the window's width), horizon below the middle (points of a window 1470 wide)
     const CAMERA = [[-.2,0,1.5,0,0,.5,123],[.045,0,1.5,0,0,.5,123],[.12,0,2.3,-.5,9,.52,90],[.20,0,4.2,-1.5,34,.56,40],[.28,0,6.2,-2.6,74,.63,8],[.325,0,6.9,-2.9,90,.682,0],[.52,0,6.9,-2.9,90,.682,0],[.575,0,7.6,-4.0,60,.62,0],[.635,0,8.6,-8.2,21,.60,0],[.70,0,8.3,-17.6,9,.60,0],[.76,0,7.8,-28.5,7.5,.62,0],[.815,0,7.2,-38.5,14,.66,0],[.865,0,6.6,-44.6,34,.74,0],[.905,0,6.3,-46.2,46,.78,0],[1.2,0,6.3,-46.2,46,.78,0]];
-    const WALL = -50.55, ring = a => [5.95*sin(a),20.42+5.95*cos(a),WALL];
-    const SPARK = [[-.1,-5.037,1.525,-7.469],[.03,-5.037,1.525,-7.469],[.07,-4.3,2.7,-9.2],[.13,-1.2,8.5,-24],[.18,-.1,15,-42],[.205,0,20.4,-49],[.235,0,25.6,-42],[.265,0,26.4,-28],[.30,0,26.4,-13],[.325,0,14,-4.2],[.345,.30,8.72,-2.78],[.40,.30,8.72,-2.78],[.41,-.2,8.72,-2.95],[.45,-.2,8.72,-2.95],[.46,.34,8.72,-3.1],[.515,.34,8.72,-3.1],[.545,.1,17,-7],[.575,0,26.2,-14],[.625,0,26.3,-32],[.66,...ring(-.12)],...Array.from({length:12},(_,i) => [.665+.055*(i/11),...ring(-.12+3.26*i/11)]),
+    // The first flight is a short one: once round the card's height and up to the star of the vault. The long one through the nave comes after the card, to the rose window.
+    // Its bends are as wide as the window lets one see: an upright window sees a narrow strip of the nave, a wide one the whole of it.
+    const WIND = [.07,.29],
+        WALL = -50.55, ring = a => [5.95*sin(a),20.42+5.95*cos(a),WALL];
+    const SPARK = [[-.1,-5.037,1.525,-7.469],[.03,-5.037,1.525,-7.469],[.07,-3.6,3.2,-10.5],[.105,-2.3,5.6,-13],[.14,.3,8.6,-14.4],[.17,2.1,12.2,-14.6],[.20,1.7,16.6,-13.6],[.23,-.6,21,-12],[.26,-1.2,24.4,-10.4],[.29,0,25.6,-8.4],[.325,0,14,-4.2],[.345,.30,8.72,-2.78],[.40,.30,8.72,-2.78],[.41,-.2,8.72,-2.95],[.45,-.2,8.72,-2.95],[.46,.34,8.72,-3.1],[.515,.34,8.72,-3.1],[.545,.1,17,-7],[.575,0,26.2,-14],[.625,0,26.3,-32],[.66,...ring(-.12)],...Array.from({length:12},(_,i) => [.665+.055*(i/11),...ring(-.12+3.26*i/11)]),
         // Off the window it comes down past the carved star, on the visitor's side of it; pulls out from the wall, dives, dips under the point of the arch (10.06 high), and goes through close below its stones and on.
         [.742,.02,14.0,WALL+.3],[.762,.34,13.0,WALL+.22],[.780,.66,12.25,WALL+.26],[.795,.62,11.5,WALL+.70],[.806,.36,10.62,WALL+1.02],[.819,.10,9.82,WALL+.62],[.832,-.05,9.34,WALL+.04],[.845,-.05,9.21,WALL-.62],[.858,.03,9.22,WALL-1.46],[.873,.11,9.17,WALL-2.75],[.890,.15,8.92,WALL-4.6],[.91,.16,8.35,WALL-6.7],[1,0,7,WALL-9],[1.2,0,7,WALL-9]];
     const PASS = [[.59,-.38],[.785,.22],[.835,.375],[.915,.59],[.968,.82],[1,1],[1.4,1]];
@@ -42,7 +45,8 @@
     }
     const see = (c,p) => { const d = p.map((v,i) => v-c.eye[i]), q = c.tilt*PI/180, z = -d[2]*cos(q)+d[1]*sin(q), u = d[1]*cos(q)+d[2]*sin(q); return [c.x+c.f*d[0]/z,c.y-c.f*u/z,z]; };
     function flown(t,F) {
-        const c = camera(t,F), to = soft(SPARK,t,.010,15), near = 1-min(.19,.34/hypot(...to.map((v,i) => v-c.eye[i])))*ramp(.752,.778,t)*(1-ramp(.858,.874,t)), p = to.map((v,i) => c.eye[i]+(v-c.eye[i])*near), k = ramp(.868,.972,t); let [x,y,z] = see(c,p);
+        const c = camera(t,F), to = soft(SPARK,t,.010,15), bend = ramp(WIND[0],WIND[0]+.05,t)*(1-ramp(WIND[1]-.04,WIND[1]+.02,t)); if (bend > 0) to[0] *= mix(1,min(2.1,max(.72,1.05*F.w/c.f)),bend);
+        const near = 1-min(.19,.34/hypot(...to.map((v,i) => v-c.eye[i])))*ramp(.752,.778,t)*(1-ramp(.858,.874,t)), p = to.map((v,i) => c.eye[i]+(v-c.eye[i])*near), k = ramp(.868,.972,t); let [x,y,z] = see(c,p);
         if (!(z > .3)) { const q = c.tilt*PI/180, d = p.map((v,i) => v-c.eye[i]); z = .3; x = c.x+c.f*d[0]/z; y = c.y-c.f*(d[1]*cos(q)+d[2]*sin(q))/z; }
         if (k > 0) { x = mix(x,F.face[0],k)-.055*F.w*sin(PI*k)**2; y = mix(y,F.face[1],k); z = mix(z,13,k); }      // ahead to her face
         const a = (x-c.x)/c.f*z, b = (c.y-y)/c.f*z, q = c.tilt*PI/180; return {at:[x,y],z,p:[c.eye[0]+a,c.eye[1]+b*cos(q)+z*sin(q),c.eye[2]+b*sin(q)-z*cos(q)]};

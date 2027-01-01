@@ -544,9 +544,15 @@ l*=.35+.65*h(i*8.8);float w=(eye.z-q.z)/eye.z;gl_Position=vec4(2.*(eye.x*w+q.x-e
         return [max(.1,force),max(-1.2,min(1.2,lean))];
     }
 
+    let seenAt, busy = 0, odd = false;
     function draw(time,lamp) {
         if (!alive || !R || document.hidden) return;
-        const now = time/1000, step = last ? min(.1,now-last) : .016;
+        const now = time/1000;
+        // While nobody moves anything only the flames do. Every other picture is enough for them.
+        if (abs(hall.scrollTop-(seenAt ?? -1)) > .1 || abs(lamp.vx)+abs(lamp.vy) > 6 || lamp.on || lamp.home || lamp.ride) busy = now;
+        seenAt = hall.scrollTop;
+        if (now-busy > 7 && !stale && (odd = !odd)) return;
+        const step = last ? min(.1,now-last) : .016;
         last = now;
         const W0 = hall.clientWidth, H0 = hall.clientHeight, stamp = W0+'x'+H0+'x'+hall.scrollHeight;
         if (stamp !== size) { size = stamp; stale = true; }

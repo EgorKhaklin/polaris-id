@@ -501,11 +501,11 @@ html #menu nav a:not(:focus-visible) { text-decoration: none; }
 html #menu [aria-current=page] { color: #f2cc90; }
 html:not(.night).menu-open #menu {
     background: linear-gradient(95deg,#04050af5 4%,#07070acf 50%,#09070895),
-        url("cathedral/ribs.webp") center / cover #07080b;
+        url("cathedral/take/vault.webp") center / cover #07080b;
 }
 @media (orientation:portrait) {
     html:not(.night).menu-open #menu {
-        background-image: linear-gradient(#07080b96,#07080bd6),url("cathedral/ribs.webp");
+        background-image: linear-gradient(#07080b96,#07080bd6),url("cathedral/take/vault.webp");
     }
 }
 html #menu nav a:nth-child(-n+5) {

@@ -26,11 +26,11 @@
         }
         const portrait = { nave: 'portrait' };
         const inMenu = shot.parentElement.id === 'menu';
-        const whole = { masque: 'masque-tall', ribs: inMenu ? 'ribs' : 'ribs-tall', cloister: 'cloister-court', floor: 'floor-court' };
+        const whole = { masque: 'masque-tall', ribs: inMenu ? 'take/vault' : 'take/vault-tall', cloister: 'cloister-court', floor: 'floor-court' };
         // The statue waits in the dark for the lamp, and is lit where nothing moves.
         if (!quiet.matches) whole.athena = 'athena-dusk';
         const name = (upright.matches && portrait[plate]) || whole[plate] || plate;
-        const single = inMenu || ['ribs-tall','cloister-court','masque-tall','athena','athena-dusk','floor-court'].includes(name);
+        const single = inMenu || ['take/vault-tall','cloister-court','masque-tall','athena','athena-dusk','floor-court'].includes(name);
         const moving = !quiet.matches && !single;
         const version = name + moving;
         const previous = loaded.get(shot);
@@ -46,7 +46,7 @@
             const source = document.createElement('source');
             source.type = 'image/avif';
             // The court and its floor are kept in one form only.
-            if (!file.endsWith('-court')) source.srcset = new URL(file + '.avif' + edition(file), base).href;
+            if (!file.endsWith('-court') && !file.startsWith('take/')) source.srcset = new URL(file + '.avif' + edition(file), base).href;
             const image = new Image();
             image.decoding = 'async';
             image.alt = '';

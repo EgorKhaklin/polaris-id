@@ -15,7 +15,8 @@
     /* With no 3D card above the two rooms, hold the printed face in the
        light a little longer. It clears before the next face is fully visible. */
     html.js.night.flat .hero:not(.carried) { opacity: calc(1 - var(--leave,0) * var(--leave,0)); }
-    html.js.again:not(.arriving) .hero:not(.shown) .stage-still.on { opacity: 1; }
+    html.js:is(.again,.unopened):not(.arriving) .hero:not(.shown) .stage-still.on { opacity: 1; }
+    html.js.unopened:not(.arriving) .stage:not(.machined) .stage-still.on { opacity: 1; animation: none; transition: none; }
     html.js.night .hero.away :is(.callout,.pager,.explore) { filter: opacity(calc(1 - var(--hush,0))); }
     /* Its card stays, over both rooms, and turns into the one that opens.
        Until that one can take over the vault keeps its own back. */
@@ -143,7 +144,7 @@
     /* Nothing but these words stands beside it. */
     html.js #band .band-label { top: 48svh; max-width: 41vw; font-size: min(5vw,10.4svh); }
     .shot[data-plate="ribs"] {
-        --quick: url("cathedral/ribs-small.webp");
+        --quick: url("cathedral/take/vault-small.webp");
         --shade: linear-gradient(#07080b1f var(--bay,0svh), #06070b08 calc(100% - 77svh), #03030918 calc(100% - 23svh), var(--join)),
             radial-gradient(ellipse 44vw 58svh at 14% calc(100% - 50svh), #06070be0 30%, #07070a00),
             radial-gradient(ellipse 34vw 46svh at 69% calc(100% - 48svh), #08070a94 35%, #05050a14);
@@ -242,8 +243,8 @@
 .why > :is(.tag,.why-row), .built .built-l, .menu > nav { position: relative; z-index: 1; }
 
 /* Without scripts there is no second exposure to wait for. */
-html.night:not(.js) .shot[data-plate="nave"] { --quick: url("cathedral/basilica.webp?2"); }
-html.night:not(.js) .shot[data-plate="ribs"] { --quick: url("cathedral/ribs-tall.webp"); }
+html.night:not(.js) .shot[data-plate="nave"] { --quick: url("cathedral/take/hall-still.webp?2"); }
+html.night:not(.js) .shot[data-plate="ribs"] { --quick: url("cathedral/take/vault-tall.webp"); }
 html.night:not(.js) .shot[data-plate="athena"] { --quick: url("cathedral/athena.webp?2"); }
 html.night:not(.js) .shot[data-plate="cloister"] { --quick: url("cathedral/cloister-court.webp?5"); }
 html.night:not(.js) #close .shot {
@@ -368,7 +369,7 @@ html.night:not(.js) footer.foot .shot {
         @keyframes walk { from { scale: 1.06; } to { scale: 1; } }
     }
 }
-.night .shot[data-plate="ribs"] { --quick: url("cathedral/ribs-small.webp"); }
+.night .shot[data-plate="ribs"] { --quick: url("cathedral/take/vault-small.webp"); }
 .night .shot[data-plate="athena"] {
     --quick: url("cathedral/athena-air.webp");
     --position: right 0 top calc(var(--melt) - var(--wide)*731/1672);
@@ -1068,7 +1069,7 @@ html.js:not(.flat) .band-poster { visibility: hidden; }
     left: max(6vw,var(--gutter));
     top: calc(50svh + 1.64*min(4.59vw,9.4svh) + 2.1rem);
     min-height: 48px;
-    
+    white-space: nowrap;
     pointer-events: auto;
 }
 .close-ask .btn-arrow { width: .75em; height: .75em; }

@@ -780,8 +780,8 @@ function damp(gl, slot, field) {
     async function porch(canvas) {
         const kit = window.PolarisGL, gl = kit?.context(canvas,{alpha:true,antialias:false,depth:false,powerPreference:'low-power'},null,'webgl2');
         if (!gl) return null;
-        // What hangs in which place. A phone gives it back far from here (shed) and hangs it again on the way (refill).
-        const thin = kit.slim(), hung = new Map(), put = async (slot,picture,how) => { const t = await kit.strips(gl,picture,slot,how); if (thin) hung.set(slot,{t,how}); };
+        // What hangs in which place. It is given back far from here (shed) and hung again on the way (refill).
+        const thin = kit.slim(), hung = new Map(), put = async (slot,picture,how) => { const t = await kit.strips(gl,picture,slot,how); hung.set(slot,{t,how}); };
         // The night outside is as high as the window there and not half as high again.
         const night_ = async () => { const image = await kit.photograph('cathedral/cloister-court.webp?5'); if (!thin || typeof createImageBitmap !== 'function') return image; try { const less = await createImageBitmap(image,{resizeWidth:1672,resizeHeight:Math.round(1672*image.height/image.width),resizeQuality:'high',premultiplyAlpha:'none',colorSpaceConversion:'none'}); image.close?.(); return less; } catch { return image; } };
         const pictures = await Promise.all(['door-oak.webp?1','course.webp','slabs.webp','hewn.webp','door-form.webp?1','gate-form.webp?1'].map(name => kit.photograph('cathedral/'+name))), forms = pictures.splice(4);
@@ -880,7 +880,7 @@ function damp(gl, slot, field) {
         };
         let bare = false, filling = null; const FILES = {0:'door-oak.webp?1',1:'course.webp',2:'slabs.webp',3:'hewn.webp',5:'',6:'floor-court.webp',9:'door-form.webp?1',10:'gate-form.webp?1'};
         Object.defineProperty(paint,'stock',{get:() => gl.isContextLost() || filling ? undefined : !bare});
-        paint.shed = () => { if (!thin || bare || filling || gl.isContextLost()) return false; bare = true; for (const [slot,o] of hung) { gl.activeTexture(gl.TEXTURE0+slot); gl.bindTexture(gl.TEXTURE_2D,null); gl.deleteTexture(o.t); } gl.flush(); return true; };
+        paint.shed = () => { if (bare || filling || gl.isContextLost()) return false; bare = true; for (const [slot,o] of hung) { gl.activeTexture(gl.TEXTURE0+slot); gl.bindTexture(gl.TEXTURE_2D,null); gl.deleteTexture(o.t); } gl.flush(); return true; };
         paint.refill = () => filling || (!bare ? Promise.resolve(true) : filling = (async () => {
             for (const [slot,{how}] of [...hung]) { const image = await (FILES[slot] ? kit.photograph('cathedral/'+FILES[slot]) : night_()); if (gl.isContextLost()) return false; gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false); await put(slot,image,how); gl.flush(); await kit.pause(); }
             bare = false; return true;
@@ -1475,6 +1475,7 @@ async function beam(canvas) {
     function compose(reduce) {
         on = !reduce && root.classList.contains('js') && root.classList.contains('night');
         root.classList.toggle('through',on);
+        root.classList.toggle('plain',!on);
         window.polarisStage = on ? stage : undefined;
         bind();
         if (on) { mount(); soar(tower ? ALOFT : 0); vouch(); }
@@ -1672,7 +1673,7 @@ async function beam(canvas) {
             if (painter && plan) survey();
             if (painter && !doorway.resides) { doorway.resides = true; window.PolarisGL.reside(doorway,{give:() => { doorway.width = doorway.height = 1; doorDrawn = ''; },take:() => { spreadDoor(); rouse(); }});
                 // The pictures on the doors and behind them, on a phone. While they are away the still doors hang there.
-                if (window.PolarisGL.slim()) window.PolarisGL.reside(doorway,{near:1.7,far:2.4,ahead:3,there:() => paintDoor?.stock,
+                window.PolarisGL.reside(doorway,{...(window.PolarisGL.slim() ? {near:1.7,far:2.4,ahead:3} : {near:3.6,far:5.4,ahead:4}),there:() => paintDoor?.stock,
                     give:() => { if (paintDoor?.shed()) gate.classList.remove('built'); },
                     take:() => { const painter = paintDoor; painter?.refill().then(whole => { if (!whole || painter !== paintDoor) return; gate.classList.add('built'); doorDrawn = ''; rouse(); }); }}); }
             rouse();
@@ -2011,8 +2012,8 @@ async function beam(canvas) {
         // sizes: how far the heights and the light in its pictures reach (written by the builder of the pictures).
         aerie.glass = make('',aerie.place,'canvas');
         tower = window.polarisTower(aerie.glass,{path:'cathedral/tower/',mark:'?23',sizes:{sillRange:0.15541,airRange:5.91167},given:() => lie});
-        window.PolarisGL.reside(aerie.glass,{near:2.1,there:() => tower?.ready ? aerie.glass.width > 1 : undefined,give:() => { if (!aerie.shown) tower?.leave(); },take:() => tower?.wake()});
-        if (window.PolarisGL.slim()) window.PolarisGL.reside(aerie.glass,{near:1.7,far:2.4,ahead:3,there:() => tower?.stock,give:() => { if (!tower.shown) tower.shed(); },take:() => { fill(); tower.refill(); }});
+        window.PolarisGL.reside(aerie.glass,{near:1.5,far:window.PolarisGL.slim() ? 1.3 : 1.8,there:() => tower?.ready ? aerie.glass.width > 1 : undefined,give:() => { if (!aerie.shown) tower?.leave(); },take:() => tower?.wake()});
+        window.PolarisGL.reside(aerie.glass,{...(window.PolarisGL.slim() ? {near:1.7,far:2.4,ahead:3} : {near:3.6,far:5.4,ahead:4}),there:() => tower?.stock,give:() => { if (!tower.shown) tower.shed(); },take:() => { fill(); tower.refill(); }});
         addEventListener('pointermove',event => { if (event.pointerType === 'mouse' && tower?.shown) tower.point(event.clientX/view.width*2-1,event.clientY/view.height*2-1); },{passive:true});
     }
     // How many windows of scroll the flight has. The styles make the section as much longer.
@@ -2215,7 +2216,7 @@ async function beam(canvas) {
         if (globe.contains(node)) return gap(reach(1.05),reach(aloft ? 3.62 : 2.45));
         if (node === doorway || reader.contains(node)) return gap(reach(3.75),holds[2]+view.height);
     }
-    let lanes = 0, begin = false, here = -1;
+    let lanes = 0, begin = false, here = -1, pausing = 0;
     // Where the visitor is, or is on the way to.
     function standing() {
         const to = window.pageDust?.destination, y = to ? place(to) ?? to.offsetTop : scroll || window.scrollY;
@@ -2223,14 +2224,19 @@ async function beam(canvas) {
         works.forEach((work,i) => { if (y >= work.from()) here = i; });
         return here;
     }
+    // Ahead it is two windows, five on a computer. Behind it is more: a room is still in sight long after the place where it began.
+    const close = way => { const thin = window.PolarisGL?.slim(); return way < (thin ? 2.2 : 5)*view.height && way > -(thin ? 4.6 : 7)*view.height; };
     const unbuilt = work => !!work && !work.state && !(work.later > performance.now());
     function next() {
         standing();
+        // While somebody races past nothing is built. It is asked again until the page is calm, or the room they stop in would stay dark.
+        const kit = window.PolarisGL;
+        if (kit?.hasty()) { clearTimeout(pausing); pausing = setTimeout(conduct,150); return null; }
         // Somebody waits in the dark for this one room. Until it is there the next ones do not take turns with it.
         if (works[here]?.state === 1 && (root.classList.contains('waking') || gloom.since > 0 || aerie.held)) return null;
         const near = [works[here],works[here+1]].find(unbuilt);
-        // A phone has no room for all of them at once: there a room is built when it is four windows away.
-        return near || (thrift ? null : works.find(work => unbuilt(work) && (!window.PolarisGL?.slim() || work.from()-Math.max(scroll,window.scrollY) < 4*view.height)));
+        // They do not all lie in the memory at once: a room is built when the visitor comes near it.
+        return near || (thrift ? null : works.find(work => unbuilt(work) && close(work.from()-Math.max(scroll,window.scrollY))));
     }
     async function lane() {
         lanes++;
@@ -2265,7 +2271,7 @@ async function beam(canvas) {
     }
     document.addEventListener('plr-open',fetchAhead,{once:true});
     document.addEventListener('plr-settled',() => { begin = true; conduct(); },{once:true});
-    if (window.PolarisGL?.slim()) { let later = 0; addEventListener('scroll',() => { if (!later && !lanes && works.some(unbuilt)) later = setTimeout(() => { later = 0; conduct(); },180); },{passive:true}); }
+    { let later = 0; addEventListener('scroll',() => { if (!later && !lanes && works.some(unbuilt)) later = setTimeout(() => { later = 0; conduct(); },180); },{passive:true}); }
     // A place typed into the address bar: the browser would go by the page's own measure and end up beside the scene.
     window.addEventListener('hashchange',() => {
         const to = on && document.getElementById(location.hash.slice(1)), y = to ? place(to) : undefined;
@@ -2336,7 +2342,8 @@ async function beam(canvas) {
     const chapel = q => smooth(aloft ? 2.3 : 2.4,aloft ? 2.8 : 2.74,q)*(1-below(q));
     function steer(q, before, step) {
         const from = berth.t;
-        if (dimmed('reader')) berth.own = 0;
+        // A light already on its way goes on and waits in the dark where the card will be. It never goes back to the candle for it.
+        if (dimmed('reader') && from < .02) berth.own = 0;
         else berth.own = !step || Math.abs(q-before) > .9 ? 1 : Math.min(1,berth.own+step/.7);
         berth.t = q < 1 ? 0 : smooth(3.46,3.96,q)*smooth(0,1,berth.own);
         // The candle catches as the light comes down on the wick, or as soon as the candle can be seen.
@@ -3229,7 +3236,7 @@ function descend(u, sun, time) {
         });
     }));
     compose(matchMedia('(prefers-reduced-motion: reduce)').matches);
-    window.polarisPassage = {caught,ride,open,compose,prepare:conduct,veil,away,measure,pose,show,place,walk,unwalk,descend,rise,
+    window.polarisPassage = {busy:() => lanes > 0,caught,ride,open,compose,prepare:conduct,veil,away,measure,pose,show,place,walk,unwalk,descend,rise,
         // Whether every room that can be seen from here has been drawn.
         ready:() => !on || !Object.values(dims).some(room => room.seen() > .01 && !room.whole()),
         settled:() => holds[0]};

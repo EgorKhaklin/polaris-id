@@ -63,7 +63,7 @@
 
     /* ---- unpacking: done beside the page by this same file in a worker of its own; where there is none, right here ---- */
     // A dropped connection is asked again, three times, each time a little later.
-    async function reach(url,signal,on = () => {}) { for (let i = 0;; i++) { try { const r = await fetch(url,{signal}); if (r.ok) return r; if (r.status < 500 || i > 2) throw new Error(url.split('/').pop()+' '+r.status); } catch (e) { on(); if (i > 2 || !(e instanceof TypeError)) throw e; } await new Promise(r => setTimeout(r,250*3**i)); on(); } }
+    async function reach(url,signal,on = () => {}) { for (let i = 0;; i++) { try { const r = await fetch(url,i ? {signal,cache:'reload'} : {signal}); if (r.ok) return r; if (i > 2) throw new Error(url.split('/').pop()+' '+r.status); } catch (e) { on(); if (i > 2 || !(e instanceof TypeError)) throw e; } await new Promise(r => setTimeout(r,250*3**i)); on(); } }
     async function unzip(url,signal) { const r = await reach(url,signal); if (!root.DecompressionStream) throw new Error('cannot unpack'); return new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()); }
     // The building comes in slices along the nave. Here every slice is parted again, by side and by height, so that a look is only sent what it can see: the light alone looks to six sides.
     // And a copy without the corners that differ in nothing but the way they face: how far a thing is does not depend on that.
@@ -337,7 +337,7 @@
             for (const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_R,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D,k,v); gl.bindTexture(gl.TEXTURE_3D,null); S.moon = t; S.box = {lo:b.slice(0,3),size:b.slice(3)};
         }
         async function yardPictures() {
-            const [a,b,c,{v,w,h}] = await Promise.all([picture('court.webp',{levels:true}),picture('garden.webp'),picture('athena.webp',{levels:true}),work('court','court.bin')]); alive();
+            const [a,b,c,{v,w,h}] = await Promise.all([picture(lean ? 's/court.webp' : 'court.webp',{levels:true}),picture('garden.webp'),picture('athena.webp',{levels:true}),work('court','court.bin')]); alive();
             const t = texture(w,h,gl.R16UI,{filter:gl.NEAREST}); gl.pixelStorei(gl.UNPACK_ALIGNMENT,2); gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RED_INTEGER,gl.UNSIGNED_SHORT,v); gl.pixelStorei(gl.UNPACK_ALIGNMENT,4); Object.assign(S,{garden:b,her:c,depth:t,court:a});
         }
         const sharp = t => { if (slant) { bind(15,t); gl.texParameterf(gl.TEXTURE_2D,slant.TEXTURE_MAX_ANISOTROPY_EXT,min(lean ? 4 : 8,gl.getParameter(slant.MAX_TEXTURE_MAX_ANISOTROPY_EXT))); } };
