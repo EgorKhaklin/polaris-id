@@ -22,3 +22,61 @@
 .guide main .said { white-space: pre-wrap; border-style: dashed; }
 @media (max-width: 900px) { .guide main .lines { font-size: 13px; padding: 1em; } }
 .guide .whole { white-space: nowrap; }
+.guide .setting .airfield { pointer-events: none; }
+.guide .setting[data-plate="signet"] .airfield { mix-blend-mode: screen; }
+.guide .setting img { object-position: 76% 45%; }
+/* The canal passes behind the same shade and grain as the stone railing. */
+.guide .setting[data-plate="portico"] .airfield { z-index: 0; }
+.guide .setting[data-plate="portico"] img { object-position: 76% 30%; }
+/* The photograph comes up under the live canal, in step with its lamps. Where
+   the canal cannot be drawn, it comes up by itself. */
+@media (prefers-reduced-motion:no-preference) {
+    @keyframes evening { from { opacity: 0; } }
+    @keyframes evening-lit { from { opacity: 0; } }
+    .guide .setting[data-plate="portico"] img { animation: evening 2.6s ease 2.4s both; }
+    .guide .setting[data-plate="portico"].alive img { animation: evening-lit 2.6s ease both; }
+    .guide .setting[data-plate="portico"].plain img { animation: evening-lit .9s ease both; }
+    .revisit .guide .setting[data-plate="portico"] img { animation: none; }
+}
+/* The words stand on the dark side. The shade leaves the lantern on the rail its light. */
+.guide .setting[data-plate="portico"]::before {
+    background: linear-gradient(90deg,#07080b 4%,#07080bbb 39%,#07080b00 63%),
+        linear-gradient(#07080b70,transparent 24%,transparent 84%,#07080b5c),
+        linear-gradient(90deg,#07080bc2 37%,transparent 61%);
+}
+.guide .setting[data-plate="hourglass"] img { object-position: 78% 18%; }
+@media (max-aspect-ratio:9/10) {
+    .guide .setting img, .guide .setting[data-plate="portico"] img { object-position: 100% 50%; }
+    .guide .setting[data-plate="hourglass"] img { object-position: 97% 50%; }
+    .guide .setting::before, .guide .setting[data-plate="portico"]::before {
+        background: linear-gradient(#07080bd6,transparent 30%,transparent 74%,#07080b);
+    }
+}
+/* On a sideways phone the picture shares the width with the heading. */
+@media (max-width: 760px) and (aspect-ratio > 5/4) {
+    .guide main { container-type: inline-size; }
+    .guide h1 { font-size: min(12cqi,10svh); }
+}
+
+/* A link from the home page leads here: the heading comes to rest under the masthead. */
+#tested { scroll-margin-top: calc(clamp(72px,15svh,132px) + env(safe-area-inset-top,0px)); }
+
+/* The written C makes this title a little wider. It stays on its two lines beside the hourglass, and on three on a
+   phone on its side. */
+@media (min-width: 900px) and (min-aspect-ratio: 5/4) { .guide .setting[data-plate="hourglass"] ~ main h1 { width: max(100%,11.15em); } }
+@media (max-width: 760px) and (aspect-ratio > 5/4) { .guide .setting[data-plate="hourglass"] ~ main h1 { font-size: min(11.2cqi,10svh); } }
+
+/* Code stands in a box as wide as its longest line. Where more of it waits to the right, the edge fades. */
+.guide main .lines { width: fit-content; min-width: min(100%,30em); }
+@property --ahead { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll()) {
+    @keyframes more-ahead { from { --ahead: 3.4em; } 96% { --ahead: 3.4em; } to { --ahead: 0px; } }
+    .guide main .lines { mask-image: linear-gradient(90deg,#000 calc(100% - var(--ahead)),transparent calc(100% + 1px)); animation: more-ahead linear both; animation-timeline: scroll(self inline); }
+}
+
+/* All boxes of a page have one width, and their letters grow with the window. */
+.guide main .lines { width: min(100%,48.5em); min-width: 0; font-size: clamp(14px,.86vw,18px); }
+@media (max-width: 900px) { .guide main .lines { font-size: 13px; width: 100%; } }
+
+/* Three lines, like the other two pages of this kind. "Over 18" stays together, clear of the moon. */
+@media (min-width: 900px) and (min-aspect-ratio: 5/4) { .guide .setting[data-plate="hourglass"] ~ main h1 { width: auto; } }

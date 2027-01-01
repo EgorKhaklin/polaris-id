@@ -23,7 +23,7 @@ DEST.mkdir(exist_ok=True, parents=True)
 def source(name):
     html = (SITE / name).read_text()
     svg = html.split('id="foot-word"')[1].split('</svg>')[0]
-    return re.search(r'<path fill="currentColor" d="([^"]+)', svg)[1]
+    return re.search(r'<path fill="(?:currentColor|url\(#foot-metal\))" d="([^"]+)', svg)[1]
 
 
 def contour(code):

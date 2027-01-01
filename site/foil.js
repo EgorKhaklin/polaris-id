@@ -19,11 +19,9 @@
     const handle=[dipper[2],[-4.19,.26],[5.05,-3.17],pole];
     window.polarisPattern={outline,thickness,contacts,land,dipper,handle,pole};
     let material;
-    function etch(sun,owl) {
-        const sheet=document.createElement('canvas');
-        const n=2048,half=n/2;
-        sheet.width=sheet.height=n;
-        const ctx=sheet.getContext('2d');
+    // Draws one face, or both, on a sheet of n by n dots.
+    function etch(ctx,n,sun,owl,only=-1) {
+        const half=n/2;
         const {sin,cos,PI}=Math,tau=PI*2;
         function start(face){
             ctx.save();
@@ -49,16 +47,24 @@
             ctx.roundRect(inset-42.8,inset-26.99,85.6-inset*2,53.98-inset*2,Math.max(.12,3.18-inset));
             stroke(a,width);
         }
+        const ourA=new Path2D('M334.8 -2.6 381.1 99.1H360L328 20.3ZM334.8 -2.6 335.6 12.4 298.7 99.6H289L327.1 14.8Q327.3 14.3 328.3 12.1Q329.3 9.9 330.5 7Q331.7 4.2 332.6 1.5Q333.4 -1.1 333.5 -2.6ZM302.9 89.7Q301.2 93.9 303.4 96.3Q305.6 98.6 308.4 98.6H309.6V100H279.7V98.6Q279.7 98.6 280.3 98.6Q280.9 98.6 280.9 98.6Q284.1 98.6 287.6 96.5Q291.2 94.4 293.4 89.6ZM356.1 89.7 376.8 89.6Q379 94.4 382.6 96.5Q386.1 98.6 389.4 98.6Q389.4 98.6 390 98.6Q390.5 98.6 390.5 98.6V100H349.5V98.6H350.8Q353.5 98.6 355.6 96.3Q357.6 93.9 356.1 89.7Z'),ours=[279.7,390.5];
         function lettering(text,x,y,size,spacing,opacity,align='right',family='Cinzel') {
             ctx.save();
             ctx.globalAlpha=opacity;
             ctx.scale(.01,.01);
             ctx.font='600 '+size*100+'px "'+family+'"';
-            const advances=[...text].map(c=>ctx.measureText(c).width+spacing*100);
+            const advances=[...text].map(c=>ctx.measureText(c).width+spacing*100), own=text==='POLARIS'?ctx.measureText('I').actualBoundingBoxAscent/100:0;
             const total=advances.reduce((a,b)=>a+b)-spacing*100;
             let dx=x*100-(align==='center'?total*.5:align==='left'?0:total);
             for (const [i,c] of [...text].entries()){
-                ctx.fillText(c,dx,y*100);
+                // The name has an A of its own, as in the masthead and at the foot of the page.
+                if (own&&c==='A') {
+                    ctx.save();
+                    ctx.translate(dx+(advances[i]-spacing*100-(ours[1]-ours[0])*own)*.5-ours[0]*own,y*100-100*own);
+                    ctx.scale(own,own);
+                    ctx.fill(ourA);
+                    ctx.restore();
+                } else ctx.fillText(c,dx,y*100);
                 dx+=advances[i];
             }
             ctx.restore();
@@ -89,6 +95,7 @@
             ctx.globalAlpha=power;
             ctx.fill();
         }
+        if(only!==1) {
         start(0);
         border(1.28,.074,.33);
         border(1.65,.046,.15);
@@ -146,6 +153,8 @@
         ctx.drawImage(sun,cx-7.05,cy-7.05,14.1,14.1);
         lettering('POLARIS',37.64,20.61,4.32,1.33,1);
         ctx.restore();
+        }
+        if(only===0) return;
         start(1);
         border(1.18,.083,.53);
         border(1.57,.062,.25);
@@ -161,7 +170,32 @@
         ctx.drawImage(owl,-22.12,-8.13,44.24,14.03);
         lettering('PC-0001   /   REV A',0,20.35,1.84,.26,.91,'center','JetBrains Mono');
         ctx.restore();
-        return sheet;
+    }
+    // Only its alpha is needed (laminate.js). So it is drawn strip by strip on a low canvas, and of every strip one byte
+    // for each dot is kept: no step takes longer than a picture, and the whole sheet weighs a quarter.
+    async function engrave(sun,owl) {
+        // On a phone the card is at most 1000 dots wide: two thousand are enough there.
+        const n=Math.min(innerWidth,innerHeight)*(devicePixelRatio||1)>1100&&Math.min(innerWidth,innerHeight)>600?4096:2048,high=n/16;
+        const strip=document.createElement('canvas'),data=new Uint8Array(n*n);
+        strip.width=n;
+        strip.height=high;
+        const ctx=strip.getContext('2d',{willReadFrequently:true});
+        for(let y=0;y<n;y+=high) {
+            await window.PolarisGL?.pause();
+            ctx.setTransform(1,0,0,1,0,0);
+            ctx.clearRect(0,0,n,high);
+            ctx.translate(0,-y);
+            etch(ctx,n,sun,owl,+(y>=n/2));
+            const dots=ctx.getImageData(0,0,n,high).data;
+            for(let i=3,j=y*n;i<dots.length;i+=4) data[j++]=dots[i];
+        }
+        strip.width=strip.height=1;
+        return {width:n,height:n,data,small(size) {
+            const sheet=document.createElement('canvas');
+            sheet.width=sheet.height=size;
+            etch(sheet.getContext('2d'),size,sun,owl);
+            return sheet;
+        }};
     }
     window.polarisArtwork=()=>{
         if(!material){
@@ -170,7 +204,7 @@
             owl.src='khaklin.svg';
             material=Promise.all([sun.decode(),owl.decode(),
                 document.fonts.load('600 82px Cinzel'),document.fonts.load('400 16px "JetBrains Mono"')])
-                .then(()=>etch(sun,owl));
+                .then(()=>engrave(sun,owl));
         }
         return material;
     };

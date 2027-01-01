@@ -128,6 +128,7 @@
     `;
     const fs=`
         precision highp float;
+        ${window.PolarisGL.lightResponse}
         ${draft}
         uniform sampler2D church, flameMask, stamping, grit, altar;
         uniform float detailed;
@@ -137,8 +138,32 @@
         uniform float presence;
         uniform vec3 reach;
         uniform float time, arrival, exposure;
+        // What the light that travels does here. torch is the spark, w its strength. blaze: how far out from
+        // its middle the window burns, how strongly, and how dark the hall is without them.
+        uniform sampler2D rosette,petals;
+        uniform vec4 torch;
+        uniform vec3 blaze;
+// How far the glass has melted into light.
+uniform float melt;
         varying vec2 point;
         varying vec3 place;
+        const vec3 PANE=vec3(9.,-1075.,3830.);
+        const float SPAN=390.;
+        // Pane after pane, from the middle outwards, each a little before or after its neighbors.
+        float kindled(vec2 q) {
+            float r=length(q),ring=floor(r*4.6),leaf=floor(atan(q.y,q.x)*1.90986*(ring<2.?1.:2.)+.5);
+            float own=fract(sin(dot(vec2(ring,leaf),vec2(12.9898,78.233)))*43758.5453);
+            float since=blaze.x-r-.2*own;
+            return smoothstep(0.,.13,since)*(1.+1.1*exp(-9.*max(0.,since)));
+        }
+        // The window thrown down the nave, as the sun would throw it.
+        vec3 thrown(vec3 at) {
+            float run=PANE.z-at.z;
+            vec2 q=(at.xy-PANE.xy-vec2(0.,.47*run))/(SPAN*(1.+run*.00016));
+            float r=length(q);
+            if(r>1.) return vec3(0.);
+            return texture2D(petals,q*.5+.5).rgb*(1.-smoothstep(.84,1.,r))*smoothstep(0.,.35,blaze.x-r);
+        }
         const vec3 amber=vec3(1.,.537,.225);
         float pulse(float seed) {
             return .49*sin(7.26*time+seed)+.28*sin(11.64*time+seed*.79)+.19*sin(17.2*time+.37*seed);
@@ -335,8 +360,58 @@
             float hall=smoothstep(.0,1.,arrival);
             float shadow=(1.-smoothstep(hall*1027.,hall*1027.+214.,side))*.49+.51;
             color*=shadow*exposure*(1.-.69*smoothstep(0.,312.,extra));
-            gl_FragColor=vec4(color,1.);
-        }
+            if(blaze.z>.001) {
+                color*=mix(1.,.2,blaze.z);
+                vec3 stuff=.012+1.25*low*vec3(1.,.93,.84);
+                if(torch.w>.001) {
+                    vec3 away=place-torch.xyz;
+                    float wide=190.+.13*torch.z;
+                    color+=stuff*vec3(1.,.69,.4)*torch.w/(1.+dot(away,away)/(wide*wide));
+                }
+                if(blaze.y>.001) {
+                    vec2 q=(point-vec2(838.5,312.5))/108.;
+                    float r=length(q);
+                    vec3 mean=vec3(1.,.55,.24);
+                    float full=smoothstep(0.,1.15,blaze.x);
+                    // The glass itself, and the air in front of it.
+                    if(r<1.) color+=texture2D(rosette,q*.5+.5).rgb*kindled(q)*blaze.y*1.5*(1.-melt);
+                    color+=mean*blaze.y*full*(.15*exp(-2.6*max(0.,r-.55))+.05*exp(-.75*r));
+                    // The stone around it takes its light, less with every pier.
+                    vec3 gap=PANE-place;
+                    color+=stuff*mean*blaze.y*full*1.5/(1.+dot(gap,gap)/2.6e6);
+                    // Its image lies on the wet floor and on the feet of the piers.
+                    vec3 image=thrown(place);
+                    color+=image*blaze.y*mix(.4+4.*dot(low,vec3(.4)),1.+.6*clamp(cut,-1.,1.)+3.6*dot(low,vec3(.33)),flags);
+                    vec3 ray=place-eye;
+                    if(flags>.001) {
+                        // Wet stone gives the window back as long streaks.
+                        vec2 back=(place.xy+vec2(ray.x,-ray.y)*(PANE.z-place.z)/ray.z-PANE.xy)/SPAN;
+                        back.x+=.05*cut;
+                        vec3 streak=vec3(0.);
+                        for(int i=0;i<6;i++) {
+                            float at=-.75+.3*float(i),off=(back.y-at)*.36;
+                            streak+=texture2D(petals,clamp(vec2(back.x,at)*.5+.5,0.,1.)).rgb*exp(-off*off);
+                        }
+                        color+=streak*full*blaze.y*flags*(.12+.07*clamp(cut,-1.,1.))*(1.-smoothstep(.8,1.05,abs(back.x)));
+                    }
+                    // And in between it stands in the dust.
+                    vec3 air=vec3(0.);
+                    float grain=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+                    for(int i=0;i<14;i++) air+=thrown(eye+ray*(float(i)+grain)/14.);
+                    float drift=.8+.2*sin(.011*point.x-.007*point.y+.35*time);
+                    color+=air/14.*blaze.y*2.1*drift*smoothstep(250.,1500.,place.z);
+                }
+            }
+            // At last the glass is only light. Its drawing goes first, then its edge, and what is left has neither.
+  if(melt>.001) {
+    vec2 q=(point-vec2(838.5,312.5))/108.;
+    float r=length(q),open=melt*melt*(3.-2.*melt);
+    vec3 light=vec3(1.,.56,.27)*(.72*exp(-1.15*r*r)+.42*exp(-.36*r*r)+.14*exp(-.07*r*r));
+    float over=open*exp(-.8*r*r);
+    color=mix(color,light*blaze.y,over)+light*blaze.y*open*(1.-over)*.75;
+  }
+  gl_FragColor=vec4(finishLight(color),1.);
+}
     `;
     const dustVS=optics+draft+`
         attribute vec4 mote;
@@ -388,11 +463,40 @@
             gl_FragColor=vec4(light.rgb,light.a*exp(-20.*r*r));
         }
     `;
+    // The rose window as a light of its own: only its glass, in the colors it has against the day. Its middle
+    // and its radius are measured on the photograph.
+    const ROSE=[838.5,312.5,108];
+    const glow=window.polarisHall={rose:null,front:0,burn:0,dusk:0,melt:0,torch:null,push:0,at:null,live:false};
+    function glaze(image) {
+        const size=256,sheet=document.createElement('canvas'),[x,y,r]=ROSE;
+        sheet.width=sheet.height=size;
+        const pen=sheet.getContext('2d',{willReadFrequently:true});
+        pen.imageSmoothingQuality='high';
+        pen.drawImage(image,x-r,y-r,2*r,2*r,0,0,size,size);
+        const patch=pen.getImageData(0,0,size,size),d=patch.data;
+        const step=(a,b,v)=>{v=Math.min(1,Math.max(0,(v-a)/(b-a)));return v*v*(3-2*v);};
+        for(let i=0;i<d.length;i+=4) {
+            const n=i/4,px=(n%size-127.5)/128,py=((n/size|0)-127.5)/128,far=Math.hypot(px,py);
+            const hi=Math.max(d[i],d[i+1],d[i+2],1),lo=Math.min(d[i],d[i+1],d[i+2]),sat=(hi-lo)/hi;
+            const glass=step(.13,.42,hi/255)*step(.3,.62,sat)*(1-step(.9,.96,far));
+            const body=glass*(.42+.58*Math.min(1,hi/175));
+            // Gold in the petals. Further out ruby and sapphire take turns, as such windows are glazed.
+            const leaf=Math.round(Math.atan2(py,px)*12/Math.PI),outer=step(.5,.62,far),blue=outer*(leaf&1?step(.6,.72,far):0),red=outer*(1-blue);
+            const tint=[1-.62*blue,1-.34*blue-.5*red,1+2.6*blue-.35*red];
+            for(let k=0;k<3;k++) d[i+k]=Math.min(255,255*body*Math.pow(d[i+k]/hi,1.35)*tint[k]+(k===2?95*blue*body:0));
+            d[i+3]=255;
+            }
+        pen.putImageData(patch,0,0);
+        return sheet;
+    }
     async function create() {
         const canvas=document.createElement('canvas');
         canvas.className='candle-air';
         const gl=window.PolarisGL.context(canvas,{alpha:false,antialias:false,depth:false},()=>{
             canvas.remove();
+            glow.live=false;
+            room.classList.remove('drawn');
+            room.classList.add('undrawn');
             cancelAnimationFrame(frame);
             frame=drawn=0;
             const now=performance.now();
@@ -406,6 +510,10 @@
         if (!gl) return null;
         const [view,dust,photograph]=await Promise.all([link(gl,vs,fs,'The nave'),
             link(gl,dustVS,dustFS,'Dust in the clerestory'),window.PolarisGL.pixels(print)]);
+        glow.rose||=glaze(photograph.data?await createImageBitmap(photograph):photograph);
+        const mild=document.createElement('canvas');
+        mild.width=mild.height=40;
+        mild.getContext('2d').drawImage(glow.rose,0,0,40,40);
         const {list,faces}=vault();
         const surface=mesh(gl,view.object,list,{vertex:3});
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
@@ -413,6 +521,11 @@
         wickMap(gl);
         gl.useProgram(view.object);
         gl.uniform1i(view.u.flameMask,1);
+        texture(gl,glow.rose,5);
+        texture(gl,mild,6);
+        gl.useProgram(view.object);
+        gl.uniform1i(view.u.rosette,5);
+        gl.uniform1i(view.u.petals,6);
         // Packed, periodic noise. Keep the entrance independent of a
         // second download or the timing of a network texture upload.
         let grain=20421;
@@ -441,10 +554,7 @@
             if(!window.polarisArtwork || motion.matches) return;
             window.polarisArtwork().then(sheet=>{
                 if(gl.isContextLost()) return;
-                const mask=document.createElement('canvas');
-                mask.width=mask.height=512;
-                mask.getContext('2d').drawImage(sheet,0,0,512,512);
-                texture(gl,mask,2,true);
+                texture(gl,sheet.small(512),2,true);
                 gl.useProgram(view.object);
                 gl.uniform1i(view.u.stamping,2);
                 polished=true;
@@ -460,7 +570,9 @@
         texture(gl,photograph,0);
         gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
         print.parentNode.appendChild(canvas);
-        let width,height,density,dirty=true,portion=1;
+        canvas.addEventListener('animationend',()=>{if(!gl.isContextLost()&&!canvas.hidden)room.classList.add('drawn');});
+        let width,height,density,dirty=true,portion=1,taken,sill=.65;
+        const mix=(a,b,k)=>a+(b-a)*k;
         const resize=()=>{dirty=true;};
         window.addEventListener('resize',resize);
         window.visualViewport?.addEventListener('resize',resize);
@@ -484,6 +596,8 @@
                 portion=share;
                 width=room.clientWidth;
                 height=room.clientHeight;
+                // How the photograph is laid into the room.
+                sill=(parseFloat(getComputedStyle(print).objectPosition.split(' ')[1])||0)/100;
                 // Zoomed in, a visitor sees a part of the room. Spend more on it.
                 const zoom=window.visualViewport?.scale || 1;
                 const budget=Math.max(1,Math.sqrt(2800000*Math.min(2.6,zoom)/(width*height)));
@@ -501,14 +615,25 @@
             const entry=window.polarisDoors?.camera;
             const advance=109.73-43*(1-(entry?.draw??1));
             const handoff=advance+34*smooth((ms-1420)/2350);
-            const travel=handoff+drift*(5.2*Math.sin(time*.32)+.16*mouse.x);
+            const travel=handoff+drift*(5.2*Math.sin(time*.32)+.16*mouse.x)+150*glow.push;
             // The nave and doorway share the same physical camera until
             // the last hinge has cleared the lens. Match the world units.
             const side=206*(entry?.x||0)+drift*(Math.sin(time*.221)*2.4+mouse.x*3.9);
             const lift=206*(entry?.y||0)+drift*(Math.sin(time*.29)*.76+.91*mouse.y);
-            const focal=Math.max((1-done)*.69*width+done*width*.63,height*1.14,width*.643);
-            const rise=height*(.116*done);
+            // Whoever has seen the photograph first finds the drawn hall in exactly its place, and is
+            // then led in slowly. Behind shut doors it needs no such start.
+            const angles=window.polarisDoors?.camera?.angles;
+            if(taken===undefined) taken=angles&&!angles[0]&&!angles[1]?0:now;
+            const led=taken?smooth((now-taken)/4200):1;
+            const flat=Math.max(width/1672,height/941);
+            const focal=mix(1060*flat,Math.max((1-done)*.69*width+done*width*.63,height*1.14,width*.643),led);
+            const rise=mix(sill*(height-941*flat)+610*flat-.5*height,height*(.116*done),led);
             const mirror=polished && window.polarisCard?.camera?.reflection;
+            // Where the window is in the room, for the light that flies into it, and where that light is in the hall.
+            const sight=z=>focal/(z-travel*led),pane=sight(3830);
+            glow.at=[width/2+(9-side*led)*pane,height/2+rise+(-1075-lift*led)*pane,361*pane];
+            glow.live=true;
+            const torch=glow.torch&&[side*led+(glow.torch[0]-width/2)/sight(glow.torch[2]),lift*led+(glow.torch[1]-height/2-rise)/sight(glow.torch[2]),glow.torch[2],glow.torch[3]];
             // The short entrance uses its own hinges. Keep the small
             // pressure wave moving down the aisle after the doors are gone.
             if (entry) airSince=now-entry.time*1000;
@@ -521,7 +646,7 @@
                     gl.uniform4fv(u.card,mirror.pose);
                     gl.uniformMatrix3fv(u.basis,false,mirror.basis);
                 }
-                gl.uniform3f(u.eye,side,lift,travel);
+                gl.uniform3f(u.eye,side*led,lift*led,travel*led);
                 gl.uniform3f(u.sensor,width,height,focal);
                 gl.uniform3f(u.pitch,0,rise,0);
                 gl.uniform1f(u.time,time);
@@ -530,6 +655,9 @@
             project(view);
             gl.uniform3f(view.u.plate,canvas.width,canvas.height,density);
             gl.uniform1f(view.u.arrival,progress);
+            gl.uniform4fv(view.u.torch,torch||[0,0,0,0]);
+            gl.uniform3f(view.u.blaze,glow.front,glow.burn,glow.dusk);
+      gl.uniform1f(view.u.melt,glow.melt);
             gl.uniform1f(view.u.detailed,close);
             // Upright, the image has only the strip above the headline.
             if(width>height) gl.uniform3f(view.u.reach,1.5,1.2,2.);

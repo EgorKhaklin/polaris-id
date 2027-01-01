@@ -28,11 +28,9 @@ To check the preview catalog and page aliases, run
 - `node "$tools/frontispiece.cjs" "$POLARIS_ART_OUT"` exposes the same
   joinery for the CSS fallback at six aspect ratios. The owl has its own
   alpha channel. Keep it separate so it disappears in one piece.
-- `node "$tools/press.cjs" "$POLARIS_SET/press" --all` makes the offline
-  artwork studio, crops, size index, platform icons and GitHub preview.
-  [The kit guide](press-kit.md) explains the formats. Running `press.cjs`
-  without arguments writes the public artwork into the site and the
-  repository image into `.github/`. `icons.cjs` makes the public icons.
+- [The press](press/README.md) makes the banners, the preview of every shared
+  link, the picture at the head of the README and the repository image, and
+  checks them. `press.test.cjs` runs that check.
 - `letters.py` uses Blender to mesh the existing letter outlines for the
   footer. `seal.py` and `impression.cjs` make the wax seal.
 
@@ -57,6 +55,21 @@ To check the preview catalog and page aliases, run
   way of one lamp for `lamp`: brow, shoulder, arm, owl and hand. As the page is
   scrolled, a pool of that light (`.pool` in `site/concert.css`) goes the same
   way over the dark print. Without motion the page shows `athena`.
+- `site/offering.js` carries the same camera from the owl to the rose.
+  Hold on the man through both lines, then descend to the invitation
+  without further lateral motion. The generated `athena-west` extends
+  `athena-dusk` into the adjoining bay. The rail, sill and intermediate
+  posts share one projection behind the owl. On the 1672 px print the
+  posts at x = 1009 and 1106 give the spacing. At x = 1009 the rail and
+  sill are near rows 1205 and 1301. Their slopes are -0.066 and -0.053.
+  Keep the left window clear of branches. One `airfield.js` canvas spans
+  both sides. Trace the openings from the same origin, 731 rows down.
+  The moving light uses the same `rose` photograph twice. Both it and
+  `rose-tall` include the generated left palm and thumb around the stem.
+  Run `revise.cjs` after changing either print or the adjoining bay.
+  The high-resolution `rose-bloom` rotates around the grip and stays in
+  shadow until the lamp arrives. The generated `rose-marble` detail follows the
+  cheek under the lamp. Reduced motion uses the still `rose` or `rose-tall`.
 - `altar.py` models the altar in the camera of the nave's photograph.
   `mend.py` sets it in place and redraws the candles that ran together, each
   with one wick and one flame. Keep the list of flames in `site/nave.js` on
@@ -65,12 +78,11 @@ To check the preview catalog and page aliases, run
 - `embers.py` lets the light of a candle gallery fall off towards its floor,
   blue first and red last, so no flame ends as a gray spot on stone. That
   gallery stood behind the reader until the table took its place.
-- `ledge.py` models the oak table under the reader, with its candles, in the
-  camera of `site/reader.js`: once as they burn, and once burned low, for a
-  card that is refused. The angles of the reader (`stand`) and the frame of
-  `.ledge` in `site/reader.css` have to agree with it. The four flames are not
-  in it: `site/airfield.js` draws them, and `tapers` is a still of its canvas
-  for a page without motion or scripts.
+- `ledge.py` models the oak table and candles from the previous reader scene.
+  The current reader, attached keypad and wallet share the model in
+  `site/reader.js`. Regenerate `reader`, `reader-bare`, `reader-rest`,
+  `reader-refused` and `wallet` together with `stills.cjs`. The phone layers
+  over the bare reader for visitors who prefer reduced motion.
 - `keys.py` models the sixteen keys beside the list of tested projects, each
   with the shadow it throws on the wall. `keys` is its sheet: eight to a row.
 - `polestar.py` works out the star of the not-found page as a lens would take it.

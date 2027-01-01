@@ -23,6 +23,8 @@ function stage(fine = 2) {
         document: { hidden: false, documentElement: { classList: { contains: () => false } }, addEventListener() {} },
         performance: { now: () => now },
         addEventListener() {},
+        navigator: { userAgent: '' },
+        matchMedia: () => ({ matches: true, addEventListener() {} }),
         sessionStorage: { getItem: () => null, setItem: (...entry) => kept.push(entry) },
         requestAnimationFrame: fn => queue.push(fn)
     }), { filename: 'scene.js' });
@@ -73,18 +75,20 @@ test('pixels are returned when giving them up buys no time', () => {
     for (const pace of [33.4, 70]) {
         const view = stage();
         assert.equal(view.play(25, () => pace).last, 1);
-        assert.ok(!view.open(), 'the question is closed');
+        // The answer stands as long as the beat does.
         assert.deepEqual([...view.play(30, () => pace).used], [1]);
     }
 });
 
 test('sharpness comes back after something else was busy', () => {
+    // Late by another time in every frame: no display that saves power, something that has work to do.
     const view = stage();
-    assert.ok(view.play(4, () => 120).last < 1);
+    let turn = 0;
+    assert.ok(view.play(4, () => turn++ % 2 ? 60 : 180).last < 1);
     assert.equal(view.play(25, steady).last, 1);
 });
 
-test('a step up that costs frames is not tried twice', () => {
+test('a step up that costs frames is tried once more, and then not for two minutes', () => {
     const view = stage();
     // Smooth at .7 and below, late above it.
     const display = share => share > .7 ? 30 : 16.7;

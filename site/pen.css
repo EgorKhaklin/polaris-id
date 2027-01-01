@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 Egor Khaklin and the Polaris contributors */
+
+/* Written capitals. The outline of the letter stands in the page, and pen.js writes it. In the text it is still a
+   letter like the others, for whoever listens, copies or searches. --adv is how much room it takes, for a letter one
+   em high, and --ini how large it stands beside its line. The line itself never grows. */
+.ini-defs { position: absolute; }
+.ini-w { white-space: nowrap; }
+.ini-l { font-size: 1px; letter-spacing: 0; color: transparent; text-shadow: none; }
+/* The rest of a line can wait for its letter. */
+.ini-r { opacity: var(--rest,1); }
+.ini { --ini: 1.5; display: inline-block; position: relative; width: calc((var(--adv) - .05)*var(--ini)*1em); height: 0; letter-spacing: 0; pointer-events: none; }
+.ini svg { position: absolute; left: 0; bottom: 0; width: calc(var(--ini)*1em); height: calc(var(--ini)*1em); max-width: none; overflow: visible; fill: currentColor; }
+.ini-Y { --adv: .6; } .ini-P { --adv: .953; } .ini-H { --adv: 1.135; } .ini-T { --adv: .948; } .ini-N { --adv: 1.099; }
+.ini-I { --adv: .975; } .ini-R { --adv: 1.51; } .ini-C { --adv: 1.028; } .ini-O { --adv: .729; }
+/* The curl of the W stays clear of the l of "Would". */
+.ini-W { --adv: .91; }
+.ini.ini-wet svg > use, html.pen-comes h1 .ini svg > use { visibility: hidden; }
+.ini:not(.ini-wet) svg > g { display: none; }
+.ini .ini-ink path { fill: none; stroke-linecap: round; }
+.ini .ini-ink .ini-line { stroke: currentColor; }
+.ini .ini-ink .ini-warm { stroke: #ff9f3c; stroke-opacity: .5; }
+.ini .ini-ink .ini-hot { stroke: #ffd48a; stroke-opacity: .75; }
+.ini .ini-nib { mix-blend-mode: screen; }
+@media print { .ini-r { opacity: 1 !important; } .ini svg > use { visibility: visible !important; } .ini svg > g { display: none !important; } }
+@media (forced-colors:active) { .ini svg { forced-color-adjust: auto; fill: CanvasText; } }

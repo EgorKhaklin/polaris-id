@@ -23,6 +23,13 @@
         }
         vec2 die(vec2 xy) { return .5+.5*xy/gate.w; }
         float rim(float r){ return 1.-smoothstep(.968,1.,r); }
+        // The light is on the other side. It finds the seam behind the seal
+        // first, then runs up and down it until the leaves give way.
+        float dawn(){ return smoothstep(-1.34,-.36,time)*(1.-smoothstep(.5,1.5,time)); }
+        float along(float y){
+            float reach=1.75*smoothstep(-1.4,-.12,time);
+            return 1.-smoothstep(max(0.,reach-.6),reach+.02,abs(y));
+        }
     `;
     const vertex=`#version 300 es
         ${common}
@@ -58,7 +65,7 @@
         ${common}
         in vec3 pos, local, face;
         in vec2 finish;
-        out vec4 colour;
+        out vec4 color;
         uniform sampler2D oak, relief;
         uniform bool cutting;
         const vec3 flame=vec3(1.,.619,.282);
@@ -130,6 +137,15 @@
             vec3 col=alloy*(.29+.99*mainLight+.24*rimLight)*rub*occlusion;
             col+=metalLight(n,v,key,fill,min(1.13,glaze),mix(.094,.032,leaf),1.,pulse);
             col+=night*(.027+.064*leaf)*max(0.,-n.y);
+            // A reflection crosses the relief before the two leaves part.
+            // Only the burnished facets of the seal catch the grazing light.
+            float sweep=mix(-1.26,1.26,smoothstep(-1.05,-.27,time));
+            float across=dot(p,vec2(.94,.342))-sweep+.17*n.x;
+            float catchLight=exp(-22.*across*across)*occlusion*leaf;
+            col+=vec3(1.,.79,.48)*catchLight*(.083+.25*rimLight+.09*mainLight);
+            // It comes up through the metal along the seam and in every cut.
+            float under=dawn()*(.55*exp(-abs(p.x)*7.)+.45*exp(-r*1.4));
+            col+=vec3(1.,.6,.23)*under*(1.35*(1.-occlusion)+.5*(1.-leaf)*(1.-.6*r)+.22*leaf);
             return col;
         }
         vec3 carved(vec3 v, vec3 key, vec3 fill,float pulse){
@@ -145,19 +161,19 @@
             vec2 uv=rail?a.yx*.31+vec2(.07,.28):
                 vec2(a.x*.257+id,a.y*.56+.01*id);
             vec3 cut=texture(oak,uv,-.38).rgb;
-            float fibre=texture(oak,uv*vec2(.47,3.55)+.173).g;
+            float fiber=texture(oak,uv*vec2(.47,3.55)+.173).g;
             float flake=texture(oak,uv.yx*2.+.415).r;
             float dust=grain(floor(local.xy/gate.z*1316.));
             float hue=.91+.36*id;
-            float rub=clamp(.28+1.47*cut.g+.54*fibre+.41*flake, .48, 1.48);
+            float rub=clamp(.28+1.47*cut.g+.54*fiber+.41*flake, .48, 1.48);
             float metal=clamp(finish.x,0.,1.);
             float wear=smoothstep(.25,.84,rub*.81+.16*(dust-.5));
             vec3 patina=mix(vec3(.195,.097,.044),vec3(.608,.337,.139),wear);
             float lines=texture(oak,uv*vec2(.254,6.27)+.426).r;
             vec3 wood=max(vec3(.037,.018,.014),vec3(.174,.089,.045)*
-                (.021+2.64*cut+.99*fibre+1.65*(fibre-.28)+.18*flake+1.2*(lines-.346))*hue);
+                (.021+2.64*cut+.99*fiber+1.65*(fiber-.28)+.18*flake+1.2*(lines-.346))*hue);
             vec3 base=mix(wood,patina,metal);
-            vec3 scatter=vec3(fibre*1.95+cut.g+.24*dust-1.,flake*2.47-.79,.0);
+            vec3 scatter=vec3(fiber*1.95+cut.g+.24*dust-1.,flake*2.47-.79,.0);
             vec3 n=normalize(turn(normalize(face)+scatter*(.058+.104*metal)));
             float facing=max(0.,dot(n,key));
             float response=max(0.,dot(n,fill));
@@ -189,12 +205,16 @@
             col*=.724+.276*max(high,corner);
             col+=flame*((.055+.165*metal)*glow+(.063+.114*metal)*opening*exp(-seam*12.));
             col+=flame*(.192+.21*focus)*exp(-abs(seam-.00165)*701.);
+            float lit=dawn()*along(y)*(1.-smoothstep(.12,.7,opening));
+            // Bright enough to lose its color in the middle, never to turn yellow.
+            float beam=lit*(1.5*exp(-seam*620.)+.34*exp(-seam*62.)*(.4+rub)+.085*exp(-seam*14.)*(.3+1.4*metal+.5*facing)*visibility);
+            col+=mix(vec3(1.,.56,.24),vec3(1.,.84,.62),smoothstep(.35,1.4,beam))*(1.-exp(-1.25*beam));
             float distanceFromSeal=length(local.xy)/gate.w;
             if (boss<.5) {
                 float contact=.42+.58*smoothstep(.995,1.29,distanceFromSeal);
                 float shadow=.4+.6*smoothstep(.985,1.35,length(local.xy/gate.w-vec2(.05,.082)));
                 col*=mix(1.,contact*shadow,mark);
-                col*=.44+.56*smoothstep(.00028,.0021,seam);
+                col*=mix(.44+.56*smoothstep(.00028,.0021,seam),1.,min(1.,lit*1.4));
                 col*=.38+.62*smoothstep(.0,.054,pin-seam);
             }
             col*=max(.15,finish.y);
@@ -202,7 +222,7 @@
         }
         void main(){
             if(cutting) {
-                colour=vec4(clamp(-local.z/(gate.z*.119),0.,1.),0.,0.,1.);
+                color=vec4(clamp(-local.z/(gate.z*.119),0.,1.),0.,0.,1.);
                 return;
             }
             vec3 v=normalize(eye-pos);
@@ -211,13 +231,13 @@
             vec3 fill=normalize(vec3(.44*side,.291+.018*cos(time*1.67),-.287)-pos);
             vec3 rgb=finish.x> -1.5 && finish.x<-.5 ? brass(v,key,fill,pulse) :
                 carved(v,key,fill,pulse);
-            colour=vec4(max(rgb,vec3(0.)),boss>.5 ? mark : 1.);
+            color=vec4(max(rgb,vec3(0.)),boss>.5 ? mark : 1.);
         }
     `;
     const clamp=v=>Math.max(0,Math.min(1,v));
     const ease=t=>t*t*t*(10+t*(6*t-15));
     // A short stillness between the dissolve and the moving seam.
-    function seal(t) { return 1-ease(clamp((3*t+.633)/.595)); }
+    function seal(t) { return 1-ease(clamp((2.4*t+.49)/.459)); }
     function exposure(t) {
         const draw=ease(clamp((t-.204)/.796));
         const settle=Math.sin(Math.PI*draw);
@@ -280,7 +300,8 @@
             gl.deleteBuffer(vertexBuffer);
             gl.deleteBuffer(indexBuffer);
             gl.deleteProgram(object);
-            extension?.loseContext();
+            // To give the chip back takes a tenth of a second: not while the page moves.
+            Promise.resolve(window.PolarisGL?.lull?.()).then(()=>extension?.loseContext());
         },{once:true});
         window.addEventListener('resize',()=>{dirty=true;},{signal});
 

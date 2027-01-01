@@ -9,6 +9,17 @@ import preview
 
 
 class PreviewTest(unittest.TestCase):
+    def test_guide_urls_match_their_canonical_paths(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            guides = ("eu-wallet-python", "over-18-without-name", "post-quantum-signature")
+            for name in (*guides, "404"):
+                (root / f"{name}.html").write_text(name)
+            entries, _ = preview.catalog(root)
+            for name in guides:
+                self.assertEqual(preview.lookup(entries, name), (root / f"{name}.html", 200))
+            self.assertEqual(preview.lookup(entries, "unlisted"), (root / "404.html", 404))
+
     def test_only_catalogued_files_are_served(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

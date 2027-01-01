@@ -110,7 +110,7 @@ h2.tag { margin: 0; }
    the frame. The revealed room and the controls are the actual page. */
 .portal { display: none; }
 html.arriving .portal {
-    --travel: 3000ms;
+    --travel: 2400ms;
     display: block;
     position: fixed;
     z-index: 110;
@@ -196,8 +196,10 @@ html.posed .portal { animation: welcome 195ms ease-out both; }
     transform-origin: right center;
     transform: rotateY(-90deg);
 }
-html.opening .portal-leaf i::after { animation: reflected-light 2620ms ease-in-out both; }
-html.opening .portal::before { animation: enter-nave 2660ms both; }
+html.posed .portal canvas { animation: door-exposure .46s ease-out both; }
+@keyframes door-exposure { from { opacity: .56; } }
+html.opening .portal-leaf i::after { animation: reflected-light 2100ms ease-in-out both; }
+html.opening .portal::before { animation: enter-nave 2150ms both; }
 html.opening .portal::after { animation: threshold-light var(--travel) both; }
 @keyframes enter-nave {
     0%, 10% { opacity: 1; }
@@ -273,14 +275,23 @@ html.js .top { position: fixed; }
 }
 /* the mark is the contact page's size at every width (px, as this page's root size differs from that page's) */
 .brand img { width: clamp(41.6px, 3.5vw, 68px); height: clamp(41.6px, 3.5vw, 68px); }
-/* the name is drawn, not typed: outlines of the display face, the A cut as a lambda, ID on a gold plate */
+/* The lettering is shared with wordmark.svg. Only the small star takes the light as the doors open. */
 .brand-word { display: block; width: auto; height: clamp(17.6px, 1.42vw, 28.8px); overflow: visible; }
 @media (max-width: 899px) {
     .brand { gap: 6.72px; }
     .brand img { width: clamp(32px, 9.3vw, 42.4px); height: clamp(32px, 9.3vw, 42.4px); }
     .brand-word { height: clamp(12.8px, 3.35vw, 19.2px); }
 }
-.bw-gold { fill: var(--gold); transition: fill var(--dur-base) var(--ease-out); }
+@media (prefers-reduced-motion: no-preference) {
+    html.opening .brand-word .bw-star {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: catch-starlight .72s 1.63s ease-in-out;
+    }
+    @keyframes catch-starlight {
+        58% { transform: scale(1.45); fill: #fff7da; }
+    }
+}
 .top.on-paper .bw-gold { fill: currentColor; }
 .nav { position: absolute; left: 50%; top: 1.2rem; display: grid; gap: 0.05rem; }
 .nav a { position: relative; padding-left: 1.3rem; text-decoration: none; opacity: 0.55; transition: opacity var(--dur-base); }
@@ -307,100 +318,6 @@ html.js .top { position: fixed; }
 .btn-arrow { width: 0.46rem; height: 0.46rem; fill: none; stroke: currentColor; stroke-width: 1.1; transition: translate var(--dur-base) var(--ease-out); }
 .top.on-paper .btn { background: var(--paper-ink); color: var(--paper); }
 .menu-btn { display: none; padding: 0.72rem 0; }
-
-.menu[hidden] { display: none; }
-.menu {
-    position: fixed;
-    inset: 0;
-    z-index: 80;
-    display: flex;
-    flex-direction: column;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    height: 100dvh;
-    padding: calc(2rem + env(safe-area-inset-top)) var(--gutter) max(22px,env(safe-area-inset-bottom));
-    align-items: center;
-    gap: clamp(1rem,3.4svh,3rem);
-    background: #07080b;
-    color: var(--nave-ink);
-    opacity: 0;
-    pointer-events: none;
-    visibility: hidden;
-    transition: opacity .49s ease, visibility 0s .49s;
-}
-html.menu-open,html.menu-open body { overflow: hidden; }
-html.menu-open .menu { visibility: visible; pointer-events: auto; opacity: 1; transition: opacity .58s ease; }
-.menu > .shot { transform: scale(1.12); transition: transform 1.5s cubic-bezier(.21,.52,.16,1); }
-html.menu-open .menu > .shot { transform: none; }
-.menu nav,.menu .menu-close { width: min(100%,31rem); flex: none; }
-.menu nav {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    margin-block: auto;
-    text-shadow: 0 2px 7px #020304;
-}
-.menu nav a {
-    position: relative;
-    display: flex;
-    align-items: center;
-    min-height: max(46px,7svh);
-    font: 500 clamp(15px,4.1vw,21px)/1.18 var(--font-display);
-    letter-spacing: .055em;
-    text-decoration: none;
-    color: #eecf9b;
-    border-bottom: 1px solid #c096643d;
-    translate: 0 .9rem;
-    opacity: 0;
-    transition: opacity .32s,translate .55s var(--ease-out),color .39s,text-shadow .48s;
-}
-.menu nav a:nth-child(-n+4) {
-    grid-column: 1 / -1;
-    font-size: clamp(22px,6.98vw,44px);
-    min-height: max(51px,9svh);
-    letter-spacing: -.025em;
-    color: var(--nave-ink);
-}
-.menu nav a:nth-child(2) { --delay: .145s; }
-.menu nav a:nth-child(3) { --delay: .20s; }
-.menu nav a:nth-child(4) { --delay: .255s; }
-.menu nav a:nth-child(n+5) { --delay: .31s; }
-.menu nav a:nth-child(n+7) { --delay: .365s; }
-.menu nav a:is(.on,:hover,:focus-visible) { color: #ffe2a9; text-shadow: 0 0 .64em #eda04594; }
-.menu nav .on::after {
-    content: "";
-    position: absolute;
-    right: .25em;
-    width: .35em;
-    aspect-ratio: 1;
-    background: var(--leaf);
-    rotate: 45deg;
-    box-shadow: 0 0 .61em #d9a35e99;
-}
-.menu .menu-close { min-height: 48px; padding: .85rem 0; letter-spacing: .14em; }
-html.menu-open .menu nav a {
-    opacity: 1;
-    translate: none;
-    transition-delay: var(--delay,.09s),var(--delay,.09s),0s,0s;
-    transition-duration: .57s,.94s,.36s,.36s;
-}
-@media(max-height:530px) and (orientation:landscape) {
-    .menu { padding-block: max(12px,env(safe-area-inset-top)) max(11px,env(safe-area-inset-bottom)); gap: 1rem; }
-    .menu nav {
-        width: 100%;
-        margin-block: auto;
-        grid-template-columns: 1.15fr .85fr;
-        grid-template-rows: repeat(4,1fr);
-        grid-auto-flow: column;
-        gap: 0 6vw;
-    }
-    .menu nav a:nth-child(-n+4) {
-        grid-column: auto;
-        font-size: clamp(17px,3.74vw,28px);
-        min-height: max(44px,13svh);
-    }
-    .menu nav a:nth-child(n+5) { font-size: clamp(15px,3.2vw,22px); }
-    .menu .menu-close { width: min(45%,22rem); min-height: 44px; }
-}
 
 /* --------------------------------------------------------------------- hero */
 .hero { position: relative; height: 100vh; height: 100svh; min-height: 28rem; overflow: clip; background: #000; }
@@ -599,29 +516,31 @@ html.js .band-stage > img { position: absolute; inset: 0; height: 100%; }
 .acc { overflow-anchor: none; interpolate-size: allow-keywords; }
 .acc details { border-top: 1px solid var(--nave-line-strong); }
 .acc details:last-child { border-bottom: 1px solid var(--nave-line-strong); }
-.acc details[data-moving] { overflow: hidden; overflow: clip; }
+:is(.acc details,.record-book,.guide-links,.ledger)[data-moving] { overflow: hidden; overflow: visible clip; }
+:is(.record-book,.guide-links,.ledger) { overflow-anchor: none; }
+.night .proof .ledger[data-moving] { align-content: start; grid-auto-rows: max-content; }
 .acc details[data-moving] summary:focus-visible { outline-offset: -.18rem; }
 /* The named group closes the previous item and opens its neighbour in
    one layout. Keep the outgoing text paintable until that move ends. */
 @media (prefers-reduced-motion: no-preference) {
     @supports selector(details::details-content) and (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete) {
-        .acc details::details-content {
+        .acc details[name]::details-content {
             display: flow-root;
             block-size: 0;
             overflow: clip;
             opacity: 0;
             translate: 0 -.44rem;
-            transition: block-size .86s cubic-bezier(.28,.015,.19,1),
-                content-visibility .86s allow-discrete,
-                opacity .31s ease-in, translate .57s cubic-bezier(.28,.015,.19,1);
+            transition: block-size .42s cubic-bezier(.22,.65,.21,1),
+                content-visibility .42s allow-discrete,
+                opacity .14s ease-in, translate .28s var(--ease-out);
         }
-        .acc details[open]::details-content {
+        .acc details[name][open]::details-content {
             block-size: auto;
             opacity: 1;
             translate: 0 0;
-            transition: block-size .86s cubic-bezier(.28,.015,.19,1),
-                content-visibility .86s allow-discrete,
-                opacity .59s .12s ease-out, translate .73s .05s cubic-bezier(.28,.015,.19,1);
+            transition: block-size .42s cubic-bezier(.22,.65,.21,1),
+                content-visibility .42s allow-discrete,
+                opacity .28s .04s ease-out, translate .36s .03s var(--ease-out);
         }
     }
 }
@@ -635,8 +554,6 @@ html.js .band-stage > img { position: absolute; inset: 0; height: 100%; }
 
 /* ------------------------------------------------------------------ closing */
 .close { position: relative; display: grid; place-items: center; height: 100vh; height: 100svh; min-height: 30rem; overflow: clip; background: #000; }
-.close-bg { position: absolute; inset: -14% 0; will-change: transform; }
-.close-bg img { width: 100%; height: 100%; object-fit: cover; object-position: 66% 46%; scale: 1.35; opacity: 0.4; }
 /* phones and tablets (a window under 1024 px wide, or taller than it is wide): every picture shows whole. A landscape
    window 1024 px wide or more keeps the rules above. */
 @media (max-width: 1023.98px), (max-aspect-ratio: 1/1) {
@@ -644,28 +561,9 @@ html.js .band-stage > img { position: absolute; inset: 0; height: 100%; }
     .caps figure { aspect-ratio: auto; }
     .caps img { height: auto; object-fit: contain; }
 
-    /* the closing section stacks: the whole card, as wide as the window allows inside the page's side margin, and
-       the line below it, so the line never stands over the card. The scroll drift of #close-bg (set inline by bp.js)
-       is off here: it would move the card toward the line. */
     .close { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4rem; }
-    .close-bg { position: relative; inset: auto; flex: none; width: calc(100% - 2 * var(--gutter)); transform: none !important; will-change: auto; }
-    .close-bg img {
-        width: 100%;
-        height: auto;
-        aspect-ratio: 16 / 9;
-        object-fit: contain;
-        object-position: 50% 50%;
-        scale: none;
-        opacity: 0.92;
-        -webkit-mask-image: linear-gradient(to right, transparent 0, #000 15%, #000 85%, transparent 100%), linear-gradient(to bottom, transparent 0, #000 15%, #000 85%, transparent 100%);
-        -webkit-mask-composite: source-in;
-        mask-image: linear-gradient(to right, transparent 0, #000 15%, #000 85%, transparent 100%), linear-gradient(to bottom, transparent 0, #000 15%, #000 85%, transparent 100%);
-        mask-composite: intersect;
-    }
-    /* a window wider than tall (a phone held sideways): the card and the line side by side */
     @media (min-aspect-ratio: 1/1) {
         .close { flex-direction: row; gap: 1.4rem; padding: 0 var(--gutter); }
-        .close-bg { width: 54%; }
         .close .close-line { flex: 1 1 0; min-width: 0; max-width: none; padding: 0; font-size: clamp(1.3rem, 3.9vw, var(--h1)); }
     }
 }

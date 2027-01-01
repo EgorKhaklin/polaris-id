@@ -1,0 +1,237 @@
+{
+ "w16": {
+  "window": [
+   1920,
+   1080
+  ],
+  "dots": 2,
+  "scenes": {
+   "nave": 0.42,
+   "vault": 3.09,
+   "rose": 5.5,
+   "owl": 7.02,
+   "gift": 8.1,
+   "letter": 9.83,
+   "globe": 12.36,
+   "desk": 14.19,
+   "mask": 15.17,
+   "reader": 16.6,
+   "garden": 18.8,
+   "statue": {
+    "end": 0
+   }
+  }
+ },
+ "uw": {
+  "window": [
+   1720,
+   720
+  ],
+  "dots": 2,
+  "scenes": {
+   "nave": 0.42,
+   "vault": 3.09,
+   "rose": 5.5,
+   "owl": 7.02,
+   "gift": 8.1,
+   "letter": 9.83,
+   "globe": 12.36,
+   "desk": 14.19,
+   "mask": 15.17,
+   "reader": 16.6,
+   "garden": 18.8
+  }
+ },
+ "b3": {
+  "window": [
+   1650,
+   550
+  ],
+  "dots": 1.8182,
+  "scenes": {
+   "nave": 0.42,
+   "vault": 3.09,
+   "rose": 5.5,
+   "owl": 7.02,
+   "gift": 8.1,
+   "letter": 9.83,
+   "globe": 12.36,
+   "desk": 14.19,
+   "mask": 15.17,
+   "reader": 16.6,
+   "garden": 18.8
+  }
+ },
+ "og": {
+  "window": [
+   1440,
+   756
+  ],
+  "dots": 1.66667,
+  "scenes": {
+   "nave": 0.42,
+   "vault": 3.09,
+   "rose": 5.5,
+   "owl": 7.02,
+   "gift": 8.1,
+   "letter": 9.83,
+   "globe": 12.36,
+   "desk": 14.19,
+   "mask": 15.17,
+   "reader": 16.6,
+   "garden": 18.8,
+   "statue": {
+    "end": 0
+   }
+  }
+ },
+ "x2": {
+  "window": [
+   1440,
+   720
+  ],
+  "dots": 1.77778,
+  "scenes": {
+   "statue": {
+    "end": 0
+   }
+  }
+ },
+ "sq": {
+  "window": [
+   720,
+   720
+  ],
+  "dots": 3.33333,
+  "phone": true,
+  "scenes": {
+   "nave": 0.3,
+   "vault": 2.62,
+   "rose": 4.3,
+   "owl": 5.35,
+   "gift": 6.2,
+   "letter": 8.3,
+   "globe": 10.6,
+   "mask": 13.4,
+   "reader": 14.8,
+   "garden": 17.2
+  }
+ },
+ "p45": {
+  "window": [
+   720,
+   900
+  ],
+  "dots": 2,
+  "phone": true,
+  "scenes": {
+   "nave": 0.3,
+   "vault": 2.62,
+   "rose": 4.3,
+   "owl": 5.35,
+   "gift": 6.2,
+   "letter": 8.3,
+   "globe": 10.6,
+   "mask": 13.4,
+   "reader": 14.8,
+   "garden": 17.2
+  }
+ },
+ "p916": {
+  "window": [
+   540,
+   960
+  ],
+  "dots": 2,
+  "phone": true,
+  "scenes": {
+   "nave": 0.3,
+   "vault": 2.62,
+   "rose": 4.3,
+   "owl": 5.35,
+   "gift": 6.2,
+   "letter": 8.3,
+   "globe": 10.6,
+   "mask": 13.4,
+   "reader": 14.8,
+   "garden": 17.2,
+   "statue": {
+    "end": 0
+   }
+  }
+ },
+ "s-uw": {
+  "window": [
+   1600,
+   900
+  ],
+  "dots": 2.15,
+  "scenes": {
+   "statue": {
+    "end": 0,
+    "clip": [
+     0,
+     0.115,
+     1,
+     0.74419
+    ]
+   }
+  }
+ },
+ "s-b3": {
+  "window": [
+   1600,
+   900
+  ],
+  "dots": 1.875,
+  "scenes": {
+   "statue": {
+    "end": 0,
+    "clip": [
+     0,
+     0.125,
+     1,
+     0.59259
+    ]
+   }
+  }
+ },
+ "s-sq": {
+  "window": [
+   640,
+   900
+  ],
+  "dots": 3.75,
+  "scenes": {
+   "statue": {
+    "end": 0,
+    "clip": [
+     0,
+     0.14,
+     1,
+     0.71111
+    ]
+   }
+  },
+  "phone": true
+ },
+ "s-p45": {
+  "window": [
+   600,
+   1000
+  ],
+  "dots": 3.6,
+  "scenes": {
+   "statue": {
+    "end": 0,
+    "clip": [
+     0,
+     0.14,
+     1,
+     0.75
+    ]
+   }
+  },
+  "phone": true
+ }
+}

@@ -33,6 +33,7 @@ Entries use the [Keep a Changelog](https://keepachangelog.com/) groups: Security
 
 ### Changed
 
+- The site is drawn anew: one walk through a cathedral at night, from the card in the nave to the statue at the end, on a computer and on a phone. Each page has its own picture when its address is shared, and the README, the repository preview and the console's icons match.
 - `deploy/linux/install.sh` stops before its first step when the folder already holds a signing key or a session key and the server has no `/etc/polaris/polaris.env`, as after copying one authority's folder to another server, and when the domain given is the example's or not the one in that file. The message says how to go on. A run that goes on says whether the signing key was found or made now ([LINUX-SERVER.md](docs/operator/LINUX-SERVER.md)).
 - The verifier's container image installs polaris-oid4vp 1.5.2, by hash; its next tag is v1.5.2.
 - The emulated card answers in card profile version 2: it signs with a key made for the one reader's scope, or with the key its card object names, and every answer carries a seal that tells its authority which PIN was used. The verifier device checks that answer itself and is given the authorities' card keys per authority, as `card_keys`; migration 2026-12-30-010 words the comments of `CardPersonalization` to match and changes no row ([card-profile.md](docs/design/card-profile.md)).

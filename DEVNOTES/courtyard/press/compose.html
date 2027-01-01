@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0
+     Copyright 2026 Egor Khaklin and the Polaris contributors -->
+<!-- One banner at a time, set at its own size: the picture, one short line in the hand of the site, the name.
+     compose(spec) lays it out; compose.cjs photographs it. All places are parts of the banner's width (x, w, sizes) or height (y). -->
+<html lang="en"><head><meta charset="utf-8"><title>Polaris ID banner</title>
+<style>
+html,body{margin:0;background:#05060a;overflow:hidden}
+#sheet{position:relative;overflow:hidden;background:#05060a;color:#fff2dd}
+#sheet>.art{position:absolute;display:block;max-width:none}
+#sheet>.veil{position:absolute;inset:0}
+.say{position:absolute;white-space:nowrap;font-family:Baskerville,"Iowan Old Style","Palatino Linotype",Georgia,serif;font-weight:400;letter-spacing:-.036em;word-spacing:-.03em;line-height:1;text-shadow:0 .03em .34em rgba(2,3,5,.78)}
+.say .row{display:block;line-height:var(--step,1.06)}
+.say .gold{font-style:italic;color:#f3d7ab}
+.say .ini{display:inline-block;position:relative;height:0;letter-spacing:0;width:calc((var(--adv) - .05)*1.42em);margin-left:.26em}
+.say .ini svg{position:absolute;left:0;bottom:0;width:1.42em;height:1.42em;overflow:visible;fill:currentColor;filter:drop-shadow(0 .03em .16em rgba(2,3,5,.7))}
+.say .nip{margin-right:-.13em}
+.name{position:absolute;display:flex;align-items:center;gap:6%}
+.name img{width:22.4%;height:auto;display:block}
+.name svg{width:71.6%;height:auto;display:block;color:#fff2dd;filter:drop-shadow(0 1px 6px rgba(2,3,5,.7))}
+</style></head><body><div id="sheet"></div>
+<script>
+'use strict';
+const ADV={Y:.6,P:.953,H:1.135,T:.948,N:1.099,I:.975,R:1.51,C:1.028,O:.729,W:.91};
+let PEN={},WORD='';
+// line: "^Your identity." starts with a written capital; "*Yours to share." is set in gold italics; "1.1>…" stands 1.1 em in.
+function row(text) {
+    let inset=0,m;
+    if((m=text.match(/^([\d.]+)>/))) {inset=+m[1];text=text.slice(m[0].length);}
+    const r=document.createElement('span');r.className='row';
+    if(inset) r.style.paddingLeft=inset+'em';
+    for(let part of text.split('|')) {
+        let out=r;if(part[0]==='*') {part=part.slice(1);out=document.createElement('span');out.className='gold';r.append(out);}
+        if(part[0]==='^') {
+            const c=part[1],i=document.createElement('span');i.className='ini';i.style.setProperty('--adv',ADV[c]);
+            i.innerHTML='<svg viewBox="0 -1000 1000 1000"><path transform="scale(1,-1)" d="'+PEN[c]+'"/></svg>';out.append(i);part=part.slice(2);
+        }
+        part.split('~').forEach((t,i,all)=>{out.append(t);if(i<all.length-1) {const n=document.createElement('span');n.className='nip';n.textContent=' ';out.append(n);}});
+    }
+    return r;
+}
+window.compose=async spec=>{
+    const {w,h,src,at,fade={},light=1,warm=1,veil=[],star,say,also,name}=spec,S=document.getElementById('sheet');
+    S.textContent='';S.style.width=w+'px';S.style.height=h+'px';
+    const art=new Image();art.className='art';art.src=src;await art.decode();
+    const W=at[2]*w,H=W*art.naturalHeight/art.naturalWidth,X=at[0]*w,Y=at[1]*h;
+    Object.assign(art.style,{left:X+'px',top:Y+'px',width:W+'px',height:H+'px',filter:light!==1||warm!==1?'brightness('+light+') saturate('+warm+')':''});
+    // Where the picture ends inside the banner it goes out in the dark it was painted in.
+    const edges=[];const soft=(dir,start,size,whole)=>edges.push('linear-gradient('+dir+',transparent '+(100*start/whole).toFixed(2)+'%,rgba(0,0,0,.12) '+(100*(start+.22*size)/whole).toFixed(2)+'%,rgba(0,0,0,.5) '+(100*(start+.5*size)/whole).toFixed(2)+'%,rgba(0,0,0,.88) '+(100*(start+.78*size)/whole).toFixed(2)+'%,#000 '+(100*(start+size)/whole).toFixed(2)+'%)');
+    if(fade.l) soft('90deg',Math.max(0,-X),fade.l*w,W);if(fade.r) soft('270deg',Math.max(0,X+W-w),fade.r*w,W);
+    if(fade.t) soft('180deg',Math.max(0,-Y),fade.t*h,H);if(fade.b) soft('0deg',Math.max(0,Y+H-h),fade.b*h,H);
+    if(edges.length) {art.style.maskImage=edges.join(',');art.style.maskComposite='intersect';}
+    S.append(art);
+    for(const v of veil) {const d=document.createElement('div');d.className='veil';d.style.background=v;S.append(d);}
+    if(star) {const i=new Image();i.src=window.SITE+'cathedral/polestar.webp';await i.decode();const z=star.size*w;Object.assign(i.style,{position:'absolute',width:z+'px',height:z+'px',left:star.x*w-z/2+'px',top:star.y*h-z/2+'px',mixBlendMode:'screen'});S.append(i);}
+    for(const [n,say_] of [say,also].entries()) if(say_) {
+        const say=say_;const d=document.createElement('div');d.className='say'+(n?' also':'');d.style.fontSize=say.size*w+'px';if(say.step) d.style.setProperty('--step',say.step);
+        for(const line of say.lines) d.append(row(line));
+        S.append(d);const b=d.getBoundingClientRect(),x=say.x*w,y=say.y*h;
+        d.style.left=(say.align==='center'?x-b.width/2:say.align==='right'?x-b.width:x)+'px';d.style.top=y+'px';
+    }
+    if(name) {
+        const d=document.createElement('div');d.className='name';d.style.width=name.w*w+'px';
+        const sun=new Image();sun.src=window.SITE+'mark.webp';await sun.decode();d.append(sun);d.insertAdjacentHTML('beforeend',WORD);
+        S.append(d);const b=d.getBoundingClientRect(),x=name.x*w,y=name.y*h;
+        d.style.left=(name.align==='center'?x-b.width/2:name.align==='right'?x-b.width:x)+'px';d.style.top=y-b.height/2+'px';
+    }
+    await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    // Where words and name ended up, for the checks.
+    const box=q=>{const n=S.querySelector(q);if(!n) return null;let [l,t,r,b]=[1e9,1e9,-1e9,-1e9];for(const e of n.querySelectorAll(q==='.say'?'.row,path':'img,svg')) {const range=e.matches('.row')?(()=>{const g=document.createRange();g.selectNodeContents(e);return g.getBoundingClientRect();})():e.getBoundingClientRect();if(!range.width) continue;l=Math.min(l,range.left);t=Math.min(t,range.top);r=Math.max(r,range.right);b=Math.max(b,range.bottom);}return [l/w,t/h,r/w,b/h].map(v=>+v.toFixed(4));};
+    return {say:box('.say'),name:box('.name'),scale:+(W/art.naturalWidth).toFixed(2)};
+};
+window.prepare=(pen,word,site)=>{PEN=pen;WORD=word;window.SITE=site;return true;};
+</script></body></html>

@@ -55,3 +55,53 @@ iframe {display:block;border:0;border-radius:30px;box-shadow:0 0 0 3px #06070a;b
     select,a,button {padding:6px;font-size:13px}
     #display {width:100%;height:calc(100dvh - 140px)}
 }
+aside,.options,label {min-width:0}
+select {max-width:100%;text-overflow:ellipsis}
+#dimensions {display:block;font:13px/1.5 Inter,sans-serif;font-variant-numeric:tabular-nums;color:#dfcdb0;margin:0 0 14px}
+.phone.square {border-radius:13px}
+.phone.square iframe {border-radius:4px}
+@media(max-width:810px), (max-height:540px) {
+    #dimensions {font-size:12px;margin:0 0 5px}
+    .actions > * {padding:4px;min-height:36px;font-size:12px}
+    .actions {gap:5px}
+    #display {min-height:180px;height:calc(100dvh - 154px)}
+}
+@media(max-width:360px) { .actions {display:grid;grid-template-columns:1fr 1fr} #display {height:calc(100dvh - 197px)} }
+/* Models with the same screen size may have different camera cutouts.
+   Keep the hardware outside the document, even when the scene moves. */
+.phone:not(.square) {border-radius:52px}
+.phone:not(.square) iframe {border-radius:44px}
+.phone[data-cutout=island],.phone[data-cutout=compact] {border-radius:62px}
+.phone[data-cutout=island] iframe,.phone[data-cutout=compact] iframe {border-radius:54px}
+.phone {--lens:126px;--height:37px;--above:11px;--curve:20px}
+.phone[data-cutout=compact] {--lens:94px}
+.phone[data-cutout=notch],.phone[data-cutout=narrow] {--lens:210px;--height:31px;--above:0px;--curve:0 0 19px 19px}
+.phone[data-cutout=narrow] {--lens:160px;--height:33px}
+.phone:not([data-cutout=none])::after {
+    content:"";
+    pointer-events:none;
+    position:absolute;
+    top:calc(9px + var(--above));
+    left:50%;
+    transform:translateX(-50%);
+    width:var(--lens);
+    height:var(--height);
+    background:radial-gradient(circle at calc(100% - 17px) 50%,#191f31 0,#080c18 2px,#020307 4px,#000 6px);
+    border-radius:var(--curve);
+    box-shadow:0 0 0 .7px #fff1;
+}
+.phone.sideways:not([data-cutout=none])::after {
+    top:50%;left:calc(9px + var(--above) + .5*var(--height));
+    transform:translate(-50%,-50%) rotate(-90deg);
+}
+#cutout:disabled {opacity:.45;cursor:default}
+@media(max-width:810px), (max-height:540px) {
+    .actions {display:grid;grid-template-columns:repeat(5,1fr)}
+    .actions > * {padding:4px 2px}
+}
+@media(max-width:460px) {
+    .actions {grid-template-columns:repeat(6,1fr)}
+    .actions > * {grid-column:span 2}
+    .actions > :nth-child(n+4){grid-column:span 3}
+    #display {height:calc(100dvh - 197px)}
+}
