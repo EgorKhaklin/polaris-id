@@ -26,13 +26,12 @@ test('everything on a quiet page can be read at once, with nothing to open and n
 test('the quiet pages say only what the project says elsewhere, word for word', () => {
     const told = source('llms.txt').replace(/\s+/g,' '), plain = page('invitation').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
     for (const sentence of ['An authority signs an ID, a person holds it, and anyone can check the signature offline.',
-        'If the ID is lost, the authority ends it and the person goes through recovery to receive a new one.',
-        'A copy in a phone wallet can prove that a person is over 18 without showing the name or the birth date.']) {
+        'If the ID is lost, the authority ends it and the person goes through recovery to receive a new one.']) {
         assert.ok(told.includes(sentence),'llms.txt: '+sentence);
         assert.ok(plain.includes(sentence),'the page: '+sentence);
     }
     assert.match(plain,/an emulator today/);
-    assert.match(plain,/runs on test data today/);
+    assert.match(plain,/Prove only what’s asked, such as your age, your name or simply a yes\. Everything else stays private\./);
 });
 
 test('their pictures wait until they are near, and a phone gets the small one', () => {

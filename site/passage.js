@@ -1719,7 +1719,7 @@ async function beam(canvas) {
         // When the window is full of it and the doors are shut, somebody makes sure that there is something to see.
         // One dot is proof enough. Only three drawings with nothing at all in them bring the still doors.
         const painter = paintDoor;
-        if (painter.sure || painter.asking || w || now < PASS.from+.25 || turn > .02) return;
+        if (painter.sure || painter.asking || w || now < 4.08 || turn > .02) return;
         painter.asking = true;
         // To read a drawing back holds the chip up for a moment. It is asked when the page has lain still for a while, never under way.
         if (!painter.due) { whenStill(() => { painter.asking = false; painter.due = true; doorDrawn = ''; rouse(); }); return; }

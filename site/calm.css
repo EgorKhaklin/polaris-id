@@ -47,7 +47,6 @@
 .facts > div, .whom > div { border-top: 1px solid #c0976259; padding-top: 1.25em; }
 .facts dt, .whom dt { margin: 0; font: 400 clamp(23px,1.9vw,39px)/1.2 var(--book); letter-spacing: -.018em; color: var(--nave-ink); }
 .facts dd, .whom dd { margin: .55em 0 0; color: var(--nave-ink-2); text-wrap: pretty; }
-.calm .state { max-width: 1680px; margin: clamp(38px,6svh,80px) auto 0; font-size: .92em; color: #b9ad9a; }
 
 /* Five groups of people, all of them at once. The picture stands still beside them. */
 .calm.people .calm-in { grid-template-columns: minmax(0,1fr) minmax(0,1.08fr); align-items: start; }
