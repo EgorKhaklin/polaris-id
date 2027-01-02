@@ -434,12 +434,12 @@
         }
     },{passive:true});
     const returnX=oscillator(6.73),returnY=oscillator(6.1);
-    // The last shot. The card on the reader is lifted off the glass and turns
-    // through the light of the window. Then it comes up to the window, square to
+    // The last shot. The card hangs before the closed doors, and its first
+    // step is the visitor's. Then it comes up to the window, square to
     // it, and goes dark but for its stars: firmament.js takes the night from
     // there. Both scenes have the same camera, so the first frame here is the last
-    // one there. The lift goes from 0, on the reader, to 1, and so does `near`.
-    let origin=null,held=false,printed=0,tall=0;
+    // one there. The lift goes from 0, before the doors, to 1, and so does `near`.
+    let origin=null,held=false,tall=0;
     const flight=window.polarisLift;
     let pickup=flight?.resume,shift=0,residualX=0,residualY=0;
     function release() {
@@ -449,7 +449,6 @@
         holder.style.visibility='hidden';
         close.classList.remove('ready');
         held=false;
-        window.polarisReader?.lend(0);
     }
     motion.addEventListener?.('change',()=>{if(motion.matches)release();});
     new ResizeObserver(()=>{ tall=holder.clientHeight; }).observe(holder);
@@ -465,7 +464,6 @@
         const k=Math.min(.58*w/span(xs),.56*h/span(ys));
         return {seven,pose:[0,0,roll,.5-k*mid(xs)/w,.49-k*mid(ys)/h,k*85.6,0,0]};
     }
-    // The reader can have the card raised, tilted, or high on a phone.
     // Project its actual center with the same lens as the laminate shader.
     function center([pitch,yaw,roll],span,[a,b,c]) {
         const x=a*cos(yaw)-c*sin(yaw),z=a*sin(yaw)+c*cos(yaw);
@@ -486,7 +484,9 @@
     // Returns where the seven stars of the card are in the window.
     function coda(lift,near,now,device,goal) {
         if(!holder||motion.matches) return null;
-        if(lift<=0) {
+        // passage.js says when the room with the doors is there, and how bright it is.
+        const room=window.polarisStage,hung=lift<=0;
+        if(hung&&!room?.hung) {
             if(held||pickup) release();
             return null;
         }
@@ -515,20 +515,18 @@
         residualX*=exp(-3*dt);
         residualY*=exp(-3*dt);
         const dx=returnX(mouseX,dt)+residualX,dy=returnY(mouseY,dt)+residualY;
-        const reader=window.polarisReader,stance=reader?.stance;
+        const stance=window.polarisReader?.stance(now);
         // The dark has it. There is nothing left to draw.
         if(near>=1) {
             flight?.clear();
             holder.style.visibility='hidden';
             held=true;
-            reader?.lend(1);
             return cast(end.pose,wide,high);
         }
-        // It is met where the reader shows it, live or as a photograph. Should the
-        // live one wake up while the card is away, its place there moves over.
-        if(stance) origin=held&&origin?toward(origin,stance,1-exp(-5*dt)):stance;
-        else if(!held||!origin) origin={angles:[.8846,.1946,-.2495],x:.345*device.width,y:.44*device.height,
-            span:Math.min(.386*device.width,.66*device.height),offset:[0,3.11,1.18,.019],spent:0};
+        // It leaves from where it hangs at that moment. After a return its place there moves over.
+        if(stance) origin=held&&origin&&!hung&&lift<1?toward(origin,stance,1-exp(-5*dt)):stance;
+        else if(!held||!origin) origin={angles:[.15,-.2,-.03],x:.5*device.width,y:.5*device.height,
+            span:Math.min(.96*device.width,1.49*device.height),offset:[0,0,0,0],spent:0};
         const from=origin;
         const go=ease(lift),arc=sin(PI*go),come=goal?.at??ease(near),still=1-come;
         const offset=from.offset.map(v=>v*(1-go));
@@ -540,7 +538,7 @@
             const pitch=.566+.13*sin(.36*t)+.237*dy;
             const yaw=.195*sin(t*.461)-.146+.49*dx;
             const roll=.138+.043*sin(t*.721)+.069*dx;
-            const x=(portrait?.499:mix(.71,.53,ease((lift-.25)/.7)))*w,y=((portrait?.406:.512)+.007*sin(t*.84))*h;
+            const x=.5*w,y=((portrait?.406:.49)+.007*sin(t*.84))*h;
             const [cx,cy]=glide(from,device,x,y,go);
             const pose=[mix(from.angles[0],pitch,go)-.34*arc,mix(from.angles[1],yaw,go)-.71*arc,mix(from.angles[2],roll,go)+.09*arc,
                 cx/w,cy/h,
@@ -552,7 +550,7 @@
             for(let i=0;i<3;i++) pose[i]=mix(pose[i],last[i],face);
             for(let i=3;i<5;i++) pose[i]=mix(pose[i],last[i],come);
             pose[5]*=(last[5]/pose[5])**(goal?come:near*near*(3-2*near));
-            // Cancel the moving local pivot as the reader's offset unwinds.
+            // Cancel the moving local pivot as the offset unwinds.
             const [ox,oy]=center(pose,pose[5],offset);
             pose[3]-=ox/w;
             pose[4]-=oy/h;
@@ -567,18 +565,14 @@
             compose(wide,high);
             flight?.show(holder,current,offset,wide,high);
         } else flight?.hide();
-        // A photograph of the reader has one without its card. Until that is in,
-        // this one comes up out of the dark, once the reader is out of the window,
-        // or as soon as the live reader has taken the photograph's place.
-        if(!held) printed=stance||reader?.bare?0:1;
-        else if(stance&&printed) printed=Math.max(0,printed-dt/.42);
-        const seen=mix(1,ease((lift-.42)/.24),printed)*(1-ease((near-(goal?.72:.62))/(goal?.16:.36)));
-        flight?.record(current,offset,from,lift,seen,t,dx,dy);
+        // It comes out of the dark with the room around it.
+        // It is there before the light in the seam behind it, which would show through.
+        const seen=(hung?ease((room.dawn??1)/.45):1)*(1-ease((near-(goal?.72:.62))/(goal?.16:.36)));
+        if(hung) flight?.record(null); else flight?.record(current,offset,from,lift,seen,t,dx,dy);
         holder.classList.toggle('projected',!ok);
         holder.style.opacity=seen<1?seen.toFixed(3):'';
         holder.style.visibility='';
         held=true;
-        reader?.lend(lift);
         close.classList.add('ready');
         return points;
     }

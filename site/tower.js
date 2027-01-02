@@ -435,7 +435,7 @@ const WAY = {rise:[0,.56],touch:.55,leave:[.90,1.70],draw:1.44,whole:2.62,find:[
 const CUT = [.88,3.92], came = s => s < 2.4 ? 0 : smooth(CUT[1],CUT[1]+.42,s);
 // The pace. Everything here is written in the film's own time s; the page scrolls through it slower wherever much light passes the eye, so that no small
 // step of the wheel ever changes the picture by a jump. Every row: from, to, how many windows of scroll one of the film's takes more (or less) from there on.
-const PACE = [[0,.12,1.55],[.25,.37,-.60],[.33,.50,-.55],[.54,.64,-.75],[.80,.94,.35],[.98,1.07,1.05],[1.12,1.22,-.5],[1.34,1.48,-.55],[3.36,3.50,.45],[3.72,3.90,-.45],[4.24,4.32,1.1],[4.54,4.62,-1.1],[4.66,4.80,.9],[4.98,5.07,2.0],[5.10,5.34,-2.9]];
+const PACE = [[0,.12,1.55],[.25,.37,-.60],[.33,.50,-.55],[.54,.64,-.40],[.80,.94,0],[.98,1.07,1.05],[1.12,1.22,-.5],[1.34,1.48,-.55],[3.36,3.50,.45],[3.72,3.90,-.45],[4.24,4.32,1.1],[4.54,4.62,-1.1],[4.66,4.80,.9],[4.98,5.07,2.0],[5.10,5.34,-2.9]];
 const paced = s => { let y = s; for (const [a,b,more] of PACE) if (s > a) { const t = min(1,(s-a)/(b-a)); y += more*((b-a)*(t*t*t-t*t*t*t/2)+max(0,s-b)); } return y; };
 const place = s => s <= CUT[0] ? paced(s) : paced(CUT[0])+max(0,paced(s)-paced(CUT[1]));
 const LONG = place(5.6)-5.6;
@@ -600,7 +600,8 @@ out vec3 P,N,T; out vec4 M; flat out int S,G;
 void main(){ int g=int(mark.w+.5); mat3 R=turn[g]; P=R*vertex; N=R*normal; T=R*along; M=mark; S=int(stuff+.5); G=g; gl_Position=seen(P); }`;
 const metalF = HEAD+LENS+NIGHT+RINGS+SNOW+TONE+`
 centroid in vec3 P,N,T; centroid in vec4 M; flat in int S,G; out vec4 ink;
-uniform sampler2D cuts,worn,world; uniform vec3 spark,moon; uniform float still;
+uniform sampler2D cuts,worn,world; uniform vec3 spark,moon; uniform float still,shy; // shy: 1 once the light is the star: far away it glints softly
+
 const vec3 WARM=vec3(1.,.60,.27),COLD=vec3(.60,.76,1.);
 // the rows of the engraving: first line and height, of 768
 const vec2 ROW[10]=vec2[10](vec2(736,32),vec2(0,128),vec2(128,128),vec2(512,80),vec2(256,160),vec2(592,64),vec2(656,48),vec2(736,32),vec2(704,32),vec2(416,96));
@@ -669,7 +670,7 @@ void main(){
   if(gloss>0.) light+=sky(R,.1)*(.04+.96*pow(1.-nv,5.))*gloss;
   vec3 l=spark-P; float r=length(l); l/=r; float ls=min(.35,.022/r*.5),axs=min(1.,ax+ls),ays=min(1.,ay+ls);
   // (light that wouldn't show is not asked for its shadow)
-  if(dot(n,l)>0.&&power.z>0.){ vec3 k=WARM*power.z/(r*r+.0006)*lamp(n,t,b,V,l,f0,flat_,axs,ays)*(ax*ay)/(axs*ays); if(k.r+k.g>.0006) light+=k*clearway(o,l,.0012,.022/r,r-.03,.03); }
+  if(dot(n,l)>0.&&power.z>0.){ vec3 k=WARM*power.z/(r*r+.005)*lamp(n,t,b,V,l,f0,flat_,axs,ays)*(ax*ay)/(axs*ays); k/=1.+max(k.r,k.g)*mix(.34,1.5,shy); if(k.r+k.g>.0006) light+=k*clearway(o,l,.0012,.022/r,r-.03,.03); }
   if(dot(n,moon)>0.&&power.y>0.){ vec3 k=COLD*power.y*lamp(n,t,b,V,moon,f0,flat_,min(1.,ax+.01),min(1.,ay+.01)); if(k.r+k.g>.0006) light+=k*clearway(o,moon,.0012,.012,9.,.03); }
   // light that runs from the tip along the axle and the scales
   ink=vec4(print(light),1.);
@@ -695,8 +696,8 @@ void main(){ vec2 n=at*2.-1.; vec2 d=vec2((n.x-lens.z)/lens.x,(n.y-lens.w)/lens.
   c+=GOLD*GOLD*150.*g*quiet;
   c=mix(vec3(7.,8.,11.)*.5,c,dawn); ink=vec4(c/255.*power.w+(grain(gl_FragCoord.xy)-.5)/255.,1.); }`;
 // A painted plate that stands `far` away. from, size: the picture in the window of the camera at rest (tangent units).
-const plateV = HEAD+LENS+`in vec2 corner; uniform vec4 frame; uniform float far; uniform vec2 wide,sway; out vec2 at;
-void main(){ vec2 q=vec2(mix(wide.x,wide.y,corner.x),corner.y*(far>900.?2.4:1.)); at=q; vec2 d=frame.xy+frame.zw*q; d+=sway*mix(1.,.50,min(q.y,1.2)); vec3 p=vec3(0.,-.62,5.5)+vec3(d.x,d.y,-1.)*far; vec3 e=far>900.?p-vec3(0.,-.62,5.5)+eye:p; gl_Position=seen(e); gl_Position.z=.9999*gl_Position.w; }`;
+const plateV = HEAD+LENS+`in vec2 corner; uniform vec4 frame; uniform float far; uniform vec2 wide; out vec2 at;
+void main(){ vec2 q=vec2(mix(wide.x,wide.y,corner.x),corner.y*(far>900.?2.4:1.)); at=q; vec2 d=frame.xy+frame.zw*q; vec3 p=vec3(0.,-.62,5.5)+vec3(d.x,d.y,-1.)*far; vec3 e=far>900.?p-vec3(0.,-.62,5.5)+eye:p; gl_Position=seen(e); gl_Position.z=.9999*gl_Position.w; }`;
 const plateF = HEAD+NIGHT+TONE+`in vec2 at; out vec4 ink; uniform sampler2D plate; uniform vec4 calm; uniform float dawn,dots,high,fold,hush; uniform vec3 spark2;
 void main(){ vec2 q=at; if(fold>.5){ q.x=abs(q.x); q.x=q.x>1.?2.-q.x:q.x; } if(q.x<0.||q.x>1.) discard; float under=max(0.,q.y-.94); vec4 c=texture(plate,vec2(q.x,fold>.5?min(q.y,.94+.05*(1.-exp(-under*20.))):q.y)); if(fold>.5) c=vec4(mix(c.rgb,vec3(.030,.050,.082),smoothstep(0.,.10,under))*exp(-under*.9),mix(c.a,1.,step(.0001,under))); vec2 s=vec2(gl_FragCoord.x,high-gl_FragCoord.y)/dots; float away=length(max(max(calm.xy-s,s-calm.zw),0.));
   float dim=dawn*mix(1.,mix(.42,1.,smoothstep(0.,230.,away)),hush); ink=vec4((c.rgb*dim*power.w+(grain(gl_FragCoord.xy)-.5)/255.)*c.a,c.a); }`;
@@ -730,7 +731,8 @@ const lineF = HEAD+PLACE+`in vec3 at; in float tone; in vec2 pos; out vec4 ink; 
 const figureV = HEAD+PLACE+`in vec2 corner; in vec4 piece,frame; in vec2 side,start; in float which; uniform float grown[30],strength,focus; out vec2 at,pos; out float tone,near; flat out float done;
 void main(){ int f=int(which+.5); done=grown[f]; vec2 c=frame.xy+frame.zw*corner.x+side*corner.y; float s=sin(chart.w),k=cos(chart.w); vec2 p=lay(vec2(c.x*k+c.y*s,c.y*k-c.x*s)); near=length(c-start)*1.45/(length(frame.zw)+length(side)); at=mix(piece.xy,piece.zw,corner); pos=p; tone=strength*(f==0?mix(1.,.72,focus):mix(1.,.34,focus)); gl_Position=done<=0.||strength<.004?vec4(2.,2.,2.,1.):put(p); }`;
 const figureF = HEAD+PLACE+`in vec2 at,pos; in float tone,near; flat in float done; out vec4 ink; uniform sampler2D figures; void main(){ float v=texture(figures,at).r,far=(1.-v)*8.,pix=length(fwidth(at))*.7071*2048.,w=max(.62,pix*.62),k=smoothstep(w+pix*.75,w-pix*.75,far)*min(1.,.62/w*1.25); float shown=smoothstep(near-.10,near+.02,done*1.12); ink=vec4(vec3(.78,.60,.36)*k*tone*shown*quiet(pos,4.,64.,0.)*smoothstep(67.6,66.4,length(pos-chart.xy)/chart.z),0.); }`;
-const glintV = HEAD+`in vec2 corner; uniform vec4 spot; uniform vec2 view,shake; out vec2 at; void main(){ at=corner*2.-1.; gl_Position=vec4((spot.xy+at*spot.z)/view*vec2(2.,-2.)+vec2(-1.,1.)+shake,0.,1.); }`;
+// home: a place in the room, so that whatever stands in front of it covers it; its last number 0: only a place in the picture.
+const glintV = HEAD+LENS+`in vec2 corner; uniform vec4 spot,home; uniform vec2 view,shake; out vec2 at; void main(){ at=corner*2.-1.; if(home.w>.5){ vec4 c=seen(home.xyz); gl_Position=vec4(c.xy+at*spot.z/view*vec2(2.,-2.)*c.w,c.z,c.w); } else gl_Position=vec4((spot.xy+at*spot.z)/view*vec2(2.,-2.)+vec2(-1.,1.)+shake,0.,1.); }`;
 const glintF = HEAD+`in vec2 at; uniform vec4 spot; out vec4 ink; void main(){ float r=length(at); vec2 a=abs(at); float ray=exp(-46.*a.x-4.6*a.y)+exp(-46.*a.y-6.4*a.x); float k=(.20*exp(-13.*r*r)+.7*exp(-190.*r*r)+.7*ray)*(1.-smoothstep(.6,1.,r))*spot.w; ink=vec4(vec3(1.,.83,.52)*k,0.); }`;
 // the names, in the letters of the rim: always upright, small, and only while the map is a map
 const nameV = HEAD+PLACE+`in vec2 corner; in vec4 spot,piece; in float when; uniform float size; uniform vec4 shown; out vec2 at; out float tone; void main(){ vec2 p=where(spot.x,spot.y-chart.w); float h=spot.z*size,w=h*(piece.z-piece.x)/(piece.w-piece.y)*5.12; int i=int(when+.5); tone=i<100?shown.x:i==100?shown.y:i==101?shown.z:shown.w; vec2 o=i<100?vec2(-.5,-.5):i==101?vec2(.10,-1.25):i==100?vec2(-1.12,-.1):vec2(.10,-1.35); if(i>=100) o.y*=1.; p+=vec2(corner.x*w+o.x*w,(1.-corner.y)*h+o.y*h); at=mix(piece.xw,piece.zy,corner); tone*=quiet(p,4.,40.,0.); gl_Position=tone<.004?vec4(2.,2.,2.,1.):put(p); }`;
@@ -1000,7 +1002,7 @@ async function create(gl, art, tools) {
     await rest(); const quad = store(new Float32Array([0,0,1,0,0,1,1,1])), corner = {buffer:quad,stride:2,fields:[['corner',2,0]]};
     const Q = {sky:shape(sky,[corner]),plate:shape(plate,[corner]),glint:shape(glint,[corner]),lead:shape(lead,[corner])};
     const N = 14, ribbon = []; for (let i = 0; i <= N; i++) ribbon.push(i/N,-1,i/N,1);
-    const heaven = unpack(root.towerStars), stars_ = {buffer:store(heaven.stars),stride:4,fields:[['star',4,0]],each:true}, COUNT = heaven.count, strip = {buffer:store(new Float32Array(ribbon)),stride:2,fields:[['corner',2,0]]};
+    const heaven = unpack(root.towerStars), stars_ = {buffer:store(heaven.stars.map((v,i) => i === 4*heaven.polaris+2 ? 99 : v)),stride:4,fields:[['star',4,0]],each:true}, COUNT = heaven.count, strip = {buffer:store(new Float32Array(ribbon)),stride:2,fields:[['corner',2,0]]};
     const T = {trail:shape(star,[strip,stars_]),point:shape(star,[corner,stars_])};
     const said = []; { const box = ([a,b,c,d]) => [a/1024,b/200,c/1024,d/200]; for (const [r,a,f,...b] of root.towerStars.names) said.push(r,a,f < 5 ? 12.5 : 11,0,...box(b),f); root.towerStars.called.forEach(([i,...b],n) => said.push(heaven.stars[4*i],heaven.stars[4*i+1],n === 2 ? 17 : 15,0,...box(b),100+n)); }
     const NAMES = said.length/9, nameShape = shape(names,[corner,{buffer:store(new Float32Array(said)),stride:9,fields:[['spot',4,0],['piece',4,4],['when',1,8]],each:true}]);
@@ -1014,23 +1016,24 @@ async function create(gl, art, tools) {
     for (const [name,slot] of [['pages',18],['shade',19]]) if (art[name]) { cards[name] = slot; await tools.texture(gl,art[name],slot,name); await rest(); }
     if (!art.shade) { cards.shade = 19; gl.activeTexture(gl.TEXTURE0+19); gl.bindTexture(gl.TEXTURE_2D,gl.createTexture()); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255])); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); }
     for (const {p,u} of Object.values(S)) { gl.useProgram(p); for (const [name,slot] of Object.entries(cards)) if (u[name]) gl.uniform1i(u[name],slot); }
-    // one picture. s: {s, time, spring, swept, layout, spark:{x,y,depth,power,star}, wide, high (points), dots, nudge:[x,y] (points), look:[x,y]}
+    // one picture. s: {s, time, spring, swept, layout, spark:{x,y,depth,power,star}, wide, high (points), dots, nudge:[x,y] (points)}
     function draw(s) {
         let cam = eye(s.s,s.layout); const {layout,dots} = s, [over,above,width,height] = s.frame || [0,0,layout.width,layout.height], q = old(s.s), m = moves(s.s,s.time,s.spring), calm = layout.calm || [-999,-999,-998,-998];
-        if (s.look) { cam.eye[0] += s.look[0]; cam.eye[1] += s.look[1]; cam.cx += s.look[0]*cam.f/5.5*(1-cam.back); cam.cy -= s.look[1]*cam.f/5.5*(1-cam.back); }
         cam.cx += over; cam.cy += above;                                           // frame: how much more than the window is wanted at the left and above, and the whole size (for the pictures that stand in)
         const lit = cam; if (s.hold !== undefined) cam = eye(s.hold,layout);      // hold: look from another moment, to see what the light alone does
         const [jx,jy] = s.nudge || [0,0], lens = [2*cam.f/width,2*cam.f/height,2*(cam.cx+jx/dots)/width-1,1-2*(cam.cy+jy/dots)/height], tilt = [cos(cam.pitch),sin(cam.pitch)];
         const tip = LAMP, tipAt = project(cam,tip), pose = root.globePose(m.spin,m.lean), out = {cam,tip:tipAt,moves:m,sheet:cam.back > 0 ? easel(cam,EDGE) : null};
-        const sp = s.spark || {power:0}, at = sp.star > .999 || !('x' in sp) ? [tip[0],tip[1],.06] : (() => { const f = unproject(lit,sp.x,sp.y,sp.depth), t = [tip[0],tip[1],.06], k = sp.star || 0; return f.map((v,i) => mix(v,t[i],k)); })();
-        const power = [m.dawn*(s.day ?? 1),1.25*m.dawn*(s.day ?? 1),3.98*(sp.power ?? 1),s.gain ?? 1], moon = [.50,.62,-.72].map(v => v/hypot(.50,.62,-.72));
+        const sp = s.spark || {power:0}, beyond = [tip[0]*1.7,tip[1]*1.7,.06], at = sp.star > .999 || !('x' in sp) ? beyond : (() => { const f = unproject(lit,sp.x,sp.y,sp.depth), t = beyond, k = sp.star || 0; return f.map((v,i) => mix(v,t[i],k)); })();
+        const power = [m.dawn*(s.day ?? 1),1.25*m.dawn*(s.day ?? 1),3.98*(sp.power ?? 1)*(1+1.1*(sp.star || 0)),s.gain ?? 1], moon = [.50,.62,-.72].map(v => v/hypot(.50,.62,-.72));
         // The chart is laid again for the eye that the hand has moved a little.
         const chart = map(s.s,layout,s.time,cam);
+        // When the star leaves, everything that pointed to it goes with it: the Bear, the line, the net, and the turning of the night.
+        if (s.pole < 1 && s.s > 3) { chart.lines *= s.pole; chart.lead *= s.pole; chart.net[1] *= s.pole; chart.arc *= s.pole; }
         // The hand moves the eye, and the globe stands nearer than the stars: they stay with the hills. The axis runs parallel to the look at the pole star, wherever the eye is.
         const back = turnBack(chart.m); chart.height_ = height;
-        out.chart = chart; const ball = project(cam,[0,0,0]), horizon = cam.cy-cam.f*tan(-cam.pitch), words = quiet_(s.s)*(1-smooth(4.34,4.84,s.s));      // how far it has grown quiet behind the words
+        out.chart = chart; const ball = project(cam,[0,0,0]), horizon = cam.cy-cam.f*tan(-cam.pitch), words = max(quiet_(s.s),s.words || 0)*(1-smooth(4.34,4.84,s.s));      // how far it has grown quiet behind the words
         const shake = [2*jx/s.wide,-2*jy/s.high], common = ({p,u}) => { gl.useProgram(p); if (u.shake) gl.uniform2fv(u.shake,shake); if (u.eye) gl.uniform3fv(u.eye,cam.eye); if (u.tilt) gl.uniform2fv(u.tilt,tilt); if (u.lens) gl.uniform4fv(u.lens,lens); if (u.power) gl.uniform4fv(u.power,power); if (u.dawn) gl.uniform1f(u.dawn,m.dawn*(s.day ?? 1)); if (u.calm) gl.uniform4fv(u.calm,calm); if (u.dots) gl.uniform1f(u.dots,dots); if (u.high) gl.uniform1f(u.high,s.high); if (u.view) gl.uniform2f(u.view,width,height);
-            if (u.spark) gl.uniform3fv(u.spark,at); if (u.moon) gl.uniform3fv(u.moon,moon); if (u.chart) gl.uniform4f(u.chart,chart.x,chart.y,chart.k,chart.turn); if (u.dome) gl.uniformMatrix3fv(u.dome,false,chart.m); if (u.back) gl.uniformMatrix3fv(u.back,false,back); if (u.hush) gl.uniform1f(u.hush,words); if (u.disc) gl.uniform1f(u.disc,chart.rim[1]*smooth(.2,.9,chart.rim[0])); if (u.ball) gl.uniform4f(u.ball,ball[0],ball[1],cam.f/max(.1,ball[2]),mix(1,.30,smooth(3.5,3.95,s.s))); if (u.ground) gl.uniform2f(u.ground,horizon-.055*cam.f,horizon-.012*cam.f); if (u.bandA) { gl.uniform4fv(u.bandA,pose.bandA); gl.uniform4fv(u.bandB,pose.bandB); } return u; };
+            if (u.shy) gl.uniform1f(u.shy,sp.star || 0); if (u.spark) gl.uniform3fv(u.spark,at); if (u.moon) gl.uniform3fv(u.moon,moon); if (u.chart) gl.uniform4f(u.chart,chart.x,chart.y,chart.k,chart.turn); if (u.dome) gl.uniformMatrix3fv(u.dome,false,chart.m); if (u.back) gl.uniformMatrix3fv(u.back,false,back); if (u.hush) gl.uniform1f(u.hush,words); if (u.disc) gl.uniform1f(u.disc,chart.rim[1]*smooth(.2,.9,chart.rim[0])); if (u.ball) gl.uniform4f(u.ball,ball[0],ball[1],cam.f/max(.1,ball[2]),mix(1,.30,smooth(3.5,3.95,s.s))); if (u.ground) gl.uniform2f(u.ground,horizon-.055*cam.f,horizon-.012*cam.f); if (u.bandA) { gl.uniform4fv(u.bandA,pose.bandA); gl.uniform4fv(u.bandB,pose.bandB); } return u; };
         gl.viewport(0,0,s.wide,s.high); gl.depthMask(true); gl.clearColor(7/255,8/255,11/255,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT); s.cull === false ? gl.disable(gl.CULL_FACE) : gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
         // What stands outside of the picture costs nothing, not even a program. While the picture moves the nets are thinner; lighter: also hand by hand, and the globe too.
         const [la,lb,lc,ld] = lens, [cs,sn] = tilt, e = cam.eye, slope = [hypot(la,lc-1),hypot(la,lc+1),hypot(lb,ld-1),hypot(lb,ld+1)];
@@ -1043,14 +1046,14 @@ async function create(gl, art, tools) {
         }
         // first what stands in front, so that nothing is painted twice
         gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND);
-        if (cam.away < .7) for (const o of [G.brass,G.frost]) { if (s.only && s.only !== o.name) continue; const u = common(o.prog); gl.uniformMatrix3fv(u.turn,false,pose.turn); if (cam.back > .1 && u.spark) { const w = smooth(.12,.34,cam.back); gl.uniform3fv(u.spark,[mix(at[0],tip[0],w),mix(at[1],tip[1],w),mix(at[2],.5,w)]); gl.uniform4f(u.power,power[0],power[1],power[2]*mix(1,.62,w),power[3]); } gl.bindVertexArray(o.vao); s.thin && (s.lighter || cam.back > .22) || cam.back > .5 ? put(o.thinAt,o.thinCount) : put(o.at,o.count); }
+        if (cam.away < .7) for (const o of [G.brass,G.frost]) { if (s.only && s.only !== o.name) continue; const u = common(o.prog); gl.uniformMatrix3fv(u.turn,false,pose.turn); if (cam.back > .1 && u.spark) { const w = smooth(.12,.34,cam.back); gl.uniform3fv(u.spark,[mix(at[0],beyond[0],w),mix(at[1],beyond[1],w),mix(at[2],.5,w)]); gl.uniform4f(u.power,power[0],power[1],power[2]*mix(1,.62,w),power[3]); } gl.bindVertexArray(o.vao); s.thin && (s.lighter || cam.back > .22) || cam.back > .5 ? put(o.thinAt,o.thinCount) : put(o.at,o.count); }
         if (cam.away < .8) {
             const {win,parts} = build(layout.window), deg = PI/180, set = u => { if (u.range) gl.uniform1f(u.range,art.sillRange); if (u.open) gl.uniform4f(u.open,win.left,win.right,win.low,win.r2); if (u.vault) gl.uniform3f(u.vault,win.r1,cos(win.a1*deg),sin(win.a1*deg)); if (u.plank) { const {h,z,grain} = layout.desk, k = lit.f/h/grain; gl.uniform4f(u.plank,(lit.cx0-layout.seal[0])/grain,(lit.cy0-layout.seal[1])/grain-z*k,k,k); } if (u.head) gl.uniform4f(u.head,win.mid,win.H+.40,win.tall,win.rise); };
             const up = .62*smooth(.0,.34,s.s)*(1-.95*smooth(.60,.95,cam.back)), // An upright window is half full of bare planks. The spark's light is off them before the eye goes on, or they would be seen to slide.
                 hush = s.layout.height > s.layout.width ? smooth(.63,.735,cam.gone)*(1-smooth(.88,.99,cam.back)) : 0,
-                low = u => gl.uniform4f(u.power,power[0]*max(up,.34*smooth(.5,.9,cam.back)),power[1]*up,power[2]*mix(1,11,s.candle || 0)*(1-.985*hush),power[3]);
+                low = u => gl.uniform4f(u.power,power[0]*max(up,.34*smooth(.5,.9,cam.back)),power[1]*up,power[2]*mix(1,11,s.candle || 0)*(1-.985*hush)*(1-(sp.star || 0)),power[3]);
             if (things && (s.only ? s.only === 'study' : !out_(things.ball,0,0,9e9))) { const u = common(things.prog); set(u); low(u); gl.bindVertexArray(things.vao); gl.drawElements(gl.TRIANGLES,things.solid,gl.UNSIGNED_SHORT,0); }
-            piece(L,set,win.mid,win.H+1.26); for (const k of ['column','table','wall','head']) piece(parts[k],k !== 'table' ? set : u => { set(u); if (u.card) { const [X,Y,Z] = inRoom(EDGE[0],EDGE[1]), [X1,Y1] = inRoom(EDGE[2],EDGE[3]); gl.uniform4f(u.card,X,Y,1/(X1-X),1/(Y-Y1)); gl.uniform1f(u.easel,cam.back > 0 ? Z : 0); } low(u); });
+            piece(L,set,win.mid,win.H+1.26); for (const k of ['column','table','wall','head']) piece(parts[k],k !== 'table' ? u => { set(u); gl.uniform4f(u.power,power[0],power[1],power[2]*(1-.9*(sp.star || 0)),power[3]); } : u => { set(u); if (u.card) { const [X,Y,Z] = inRoom(EDGE[0],EDGE[1]), [X1,Y1] = inRoom(EDGE[2],EDGE[3]); gl.uniform4f(u.card,X,Y,1/(X1-X),1/(Y-Y1)); gl.uniform1f(u.easel,cam.back > 0 ? Z : 0); } low(u); });
             if (things && things.glass && (s.only ? s.only === 'study' : !out_(things.ball,0,0,9e9))) { const u = common(things.prog); set(u); low(u); gl.bindVertexArray(things.vao); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA); gl.drawElements(gl.TRIANGLES,things.glass,gl.UNSIGNED_SHORT,2*things.solid); gl.disable(gl.BLEND); gl.depthMask(true); }
         }
         gl.disable(gl.CULL_FACE);
@@ -1066,7 +1069,7 @@ async function create(gl, art, tools) {
             if (chart.grown[0] > 0 && chart.lines > .004) { const u = common(line); gl.uniform1fv(u.grown,chart.grown); gl.uniform1f(u.size,big*mix(1.06,1.4,smooth(1.2,3,chart.k/layout.sky.far[2]))); gl.uniform1f(u.strength,1.12*chart.lines*(s.day ?? 1)); gl.uniform1f(u.focus,chart.focus); gl.bindVertexArray(lineShape); gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,LINES); }
         }
         if (chart.point > 0 && chart.lead > .004) {      // Merak, Dubhe, and on
-            const at = i => spot(chart,heaven.stars[4*i],heaven.stars[4*i+1]), M = at(heaven.merak), D = at(heaven.dubhe), P = at(heaven.polaris), u = common(lead), one = hypot(D[0]-M[0],D[1]-M[1]), all = hypot(P[0]-D[0],P[1]-D[1]);
+            const at = i => spot(chart,heaven.stars[4*i],heaven.stars[4*i+1]), M = at(heaven.merak), D = at(heaven.dubhe), P = [chart.x,chart.y], u = common(lead), one = hypot(D[0]-M[0],D[1]-M[1]), all = hypot(P[0]-D[0],P[1]-D[1]);
             const strokes = [[M,D,one*min(1,chart.point/.28),1e6],[D,P,(all-5*big)*clamp((chart.point-.30)/.70),all/5]]; gl.uniform1f(u.size,big); gl.uniform2f(u.view,width,height); gl.bindVertexArray(Q.lead);
             for (const [a,b,drawn,mark] of strokes) if (drawn > 1) { gl.uniform4f(u.lead,...a,...b); gl.uniform4f(u.marks,0,mark,drawn,chart.lead); gl.drawArrays(gl.TRIANGLE_STRIP,0,4); }
         }
@@ -1074,15 +1077,24 @@ async function create(gl, art, tools) {
         gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
         // The country far away, and the roofs of the cathedral nearer: valley/valley.py and valley/roofs.py, drawn for the eye at the window. left, top, width, height in tangents, 0 is the sphere and the horizon.
         const u = common(plate); gl.bindVertexArray(Q.plate);
-        gl.uniform4f(u.frame,-1.58,.30,2.22,-.60); { const w = s.sway || [0,0]; gl.uniform2f(u.sway,.24*w[0],.13*w[1]); }
+        gl.uniform4f(u.frame,-1.58,.30,2.22,-.60);
         gl.uniform1i(u.plate,cards.land); gl.uniform1f(u.far,1000); gl.uniform1f(u.fold,1); gl.uniform2f(u.wide,-1,2); gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-        gl.uniform4f(u.frame,-1.62,.20,2.28,-.54); { const w = s.sway || [0,0]; gl.uniform2f(u.sway,.07*w[0],.04*w[1]); } gl.uniform1i(u.plate,cards.roofs); gl.uniform1f(u.far,22); gl.uniform1f(u.fold,0); gl.uniform2f(u.wide,0,1); gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+        gl.uniform4f(u.frame,-1.62,.20,2.28,-.54); gl.uniform1i(u.plate,cards.roofs); gl.uniform1f(u.far,22); gl.uniform1f(u.fold,0); gl.uniform2f(u.wide,0,1); gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
         gl.blendFunc(gl.ONE,gl.ONE);
         // The flakes are not part of the picture that several frames make together, or each would leave a scratch. They go into its fourth channel, and the last pass lays them over it.
         gl.colorMask(false,false,false,true); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
         if (s.flakes !== false) { const u = common(flake); gl.uniform1f(u.now,s.time+100); gl.uniform1f(u.size,dots); gl.uniform2f(u.view,s.wide,s.high); gl.bindVertexArray(F); gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,1000); } gl.colorMask(true,true,true,false);
         // Polaris itself stands two thirds of a degree beside the pole: the glow lies on the star, and moves over to the pole while the tip of the axis comes to meet it.
-        const north = (sp.north || 0)*(s.day ?? 1), own = spot(chart,heaven.stars[4*heaven.polaris],heaven.stars[4*heaven.polaris+1]), to = smooth(3.14,3.34,s.s), at_ = north > 0 && cam.away ? [mix(own[0],chart.x,to),mix(own[1],chart.y,to)] : [chart.x,chart.y], glow = max(north,s.s > .98 && s.s < 3.4 ? 0 : (sp.star || 0)*(s.day ?? 1)), wide_ = .36*.5*cam.f/5.5*1.9;
+        const north = (sp.north || 0)*(s.day ?? 1), own = spot(chart,heaven.stars[4*heaven.polaris],heaven.stars[4*heaven.polaris+1]), to = smooth(3.14,3.34,s.s), at_ = north > 0 && cam.away ? [mix(own[0],chart.x,to),mix(own[1],chart.y,to)] : [chart.x,chart.y], glow = max(north,s.s > .98 && s.s < 3.4 ? 0 : (sp.star || 0)*(1-(sp.inside || 0))*(s.day ?? 1)), wide_ = .36*.5*cam.f/5.5*1.9;
+        // The spark inside the globe, and a few smaller ones behind it while it moves. What stands in front of them covers them, and lets their light by on either side.
+        if (sp.inside > .004) {
+            const u = common(glint), dot = (p,size,much) => { gl.uniform4f(u.home,...unproject(lit,p.x,p.y,p.deep),1); gl.uniform4f(u.spot,0,0,size,much); gl.drawArrays(gl.TRIANGLE_STRIP,0,4); }, girth = p => wide_*mix(2.3*clamp(5.5/p.deep,.5,1.3),1,p.star || 0), lit_ = mix(1.7,1,sp.star || 0);
+            gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.bindVertexArray(Q.glint);
+            const run = s.swift || 0, stir = min(1,abs(run)*1.5)*(1-(sp.star || 0)); if (stir > .02) for (let n = 1; n < 6; n++) { const p = light(s.s-Math.sign(run)*n*min(.011,.0035+.012*abs(run)),s.layout,heaven,chart); if (p.inside && p.deep) dot(p,girth(p)*(.62-.07*n),sp.inside*p.inside*stir*(.62-.1*n)); }
+            dot(sp,girth(sp),sp.inside*lit_*(s.day ?? 1)); gl.uniform4f(u.home,0,0,0,0); gl.disable(gl.DEPTH_TEST);
+            // The air round it is bright, too: that much of it is seen past the rings and round the edge of the earth.
+            const air = .30*(1-(sp.star || 0)); if (air > .01) { gl.uniform4f(u.spot,sp.x,sp.y,1.35*girth(sp),sp.inside*air); gl.drawArrays(gl.TRIANGLE_STRIP,0,4); }
+        }
         if (sp.pen > .004) { const u = common(glint), far = smooth(1.0,1.75,s.s); gl.disable(gl.DEPTH_TEST); gl.uniform4f(u.spot,s.s < 1 ? tipAt[0] : sp.x,s.s < 1 ? tipAt[1] : sp.y,mix(wide_,27*big,far),mix(1,.74,far)*sp.pen); gl.bindVertexArray(Q.glint); gl.drawArrays(gl.TRIANGLE_STRIP,0,4); }
         if (glow > .004) { const u = common(glint); gl.disable(gl.DEPTH_TEST); gl.uniform4f(u.spot,at_[0],at_[1],wide_,glow); gl.bindVertexArray(Q.glint); gl.drawArrays(gl.TRIANGLE_STRIP,0,4); }
         gl.disable(gl.BLEND); gl.depthMask(true); gl.colorMask(true,true,true,true); gl.bindVertexArray(null);
@@ -1106,7 +1118,9 @@ const OUT = [[1.06,.63,1.30,-.38],[1.10,.35,1.67,-1.05],[1.14,-.04,2.14,-2.2],[1
 // The way back to the candle, by how far the eye has come back.
 const LOW = .285, HOME = [[.22,.62,.90,1.55],[.33,.10,-.45,3.0],[.45,-.95,-1.72,4.75],[.54,-1.50,-2.22,6.05],[.62,-1.05,-2.36,6.95],[.69,-.42,-2.34,7.55],[.75,.12,-2.12,8.35],[.82,.62,-1.62,9.75],[.90,1.20,-1.05,11.3]], WICK = [1567,826];
 // SIGHT: when the light goes along the axis, from and to, and how far before the middle it goes in.
-const SIGHT = [.50,.82,1.05], along = w => pole(LEAN).map(v => v/root.globeWay.TIP*w);
+const SIGHT = [.50,.82,1.05], along = w => { const p = pole(LEAN).map(v => v/root.globeWay.TIP*w); p[2] -= .34*exp(-w*w/.09); return p; };      // and round the back of the earth, which hides it for a moment
+// From when to when the light is a part of the room: in front of it, before, it is drawn over the picture (passage.js).
+const within = s => smooth(.405,.465,s);
 // The spark: from the seal through the globe along its axis to the pole star, up into the sky where it draws, home again, and at last to the candle.
 function light(s, layout, heaven, chart) {
     const {height} = layout, tip = LAMP, rest = project(camera(REST,layout),tip), cam = eye(s,layout), bend = (a,b,c,t) => [0,1].map(n => (1-t)*(1-t)*a[n]+2*t*(1-t)*b[n]+t*t*c[n]);
@@ -1114,14 +1128,14 @@ function light(s, layout, heaven, chart) {
         const foot = along(-SIGHT[2]), [x,z] = layout.desk.seal, y = DESK, q = project(cam,key(max(-.2,s),[[-.2,x,y+.02,z],[-.1,x,y+.12,z-.02],[.0,x+.01,y+.38,z-.14],...UP(x,z),[SIGHT[0],...foot]]));
         // The look comes up while the light goes to the foot of the globe. In the window that is one shallow bow to the near end of the axis, not a fall and a climb.
         if (s > LOW) { const a = light(LOW,layout), to = project(cam,foot), over = smooth(LOW,LOW+.09,s), p = bend([a.x,a.y],[mix(a.x,to[0],.36),max(a.y,to[1])+.24*height],to,smooth(LOW,SIGHT[0],s)); q[0] = mix(q[0],p[0],over); q[1] = mix(q[1],p[1],over); }
-        return {x:q[0],y:q[1],depth:q[2],power:smooth(-.21,-.12,s),star:0};
+        return {x:q[0],y:q[1],depth:q[2],deep:q[2],inside:within(s),power:smooth(-.21,-.12,s),star:0};
     }
     // In between the rings, along the axis from its near end to the far one, and on in the same line, out of the window, to where the pole star stands. seen: how much of that line, as the eye sees it.
     if (s < SIGHT[1]) {
-        const g = smooth(...SIGHT,s), a = -.9515*SIGHT[2]/(5.5-.9515*SIGHT[2]), seen = mix(a,1,g), w = 5.5*seen/(.9515*max(.012,1-seen)), q = project(cam,along(w)), last = smooth(.93,1,g);
-        return {x:mix(q[0],rest[0],last),y:mix(q[1],rest[1],last),depth:mix(min(q[2],7.2),5.44,smooth(.55,1,g)),power:1,star:smooth(.80,1,g)};
+        const g = smooth(SIGHT[0],SIGHT[1],s), a = -.9515*SIGHT[2]/(5.5-.9515*SIGHT[2]), seen = mix(a,1,g), w = 5.5*seen/(.9515*max(.012,1-seen)), q = project(cam,along(w)), last = smooth(.93,1,g);
+        return {x:mix(q[0],rest[0],last),y:mix(q[1],rest[1],last),depth:mix(min(q[2],7.2),5.44,smooth(.55,1,g)),deep:min(q[2],60),inside:1,power:1,star:smooth(.80,1,g)};
     }
-    if (s < 1.0) return {x:rest[0],y:rest[1],depth:5.44,power:1,star:smooth(WAY.touch,WAY.touch+.18,s),pen:0};
+    if (s < 1.0) return {x:rest[0],y:rest[1],depth:5.44,deep:60,inside:1,power:1,star:1,pen:0};
     if (s < WAY.home[1]) {
         const draws = heaven ? pen(max(s,WAY.draw+.0001),heaven,{...chart,height_:height}) : [rest[0],rest[1]], near = smooth(3.46,WAY.home[1],s), over = smooth(1.22,WAY.draw,s), far = smooth(.96,1.85,s)*10.56+5.44; let p = draws, depth = mix(far,5.44,near);
         if (over < 1) { const q = project(cam,s < OUT.at(-1)[0] ? key(s,[[1,tip[0],tip[1],.06],...OUT]) : OUT.at(-1).slice(1)); p = [mix(q[0],draws[0],over),mix(q[1],draws[1],over)]; depth = mix(q[2],far,over); }
@@ -1164,16 +1178,16 @@ void main(){ vec2 p=at*part.xy+part.zw,c=clamp(floor(p)+.5,vec2(.5),part.xy-.5),
   if(dust>0.){ k+=(1.-k)*vec3(.80,.91,1.)*b.a; if(film.y>0.){ vec2 z=vec2(textureSize(one,0)),o=1.35/sheet.xy*part.xy,q=clamp(p,vec2(2.5),part.xy-2.5); k=mix(k,(texture(one,(q+vec2(o.x,0.))/z).rgb+texture(one,(q-vec2(o.x,0.))/z).rgb+texture(one,(q+vec2(0.,o.y))/z).rgb+texture(one,(q-vec2(0.,o.y))/z).rgb)*.25,.55*corner_(at)*film.y); } k=finished(k,at); }
   ink=vec4(k+(g(gl_FragCoord.xy)-.5)*dust/255.,mix(way.x*exp(-1.5*dot(d,d)),way.x,way.y)); }`;
 function tower(canvas, {path = '',boards = 'cathedral/boards.webp',mask = 'cathedral/masque-unlit.webp?3',mark = '',sizes,given = () => ({}),most = 4.2e6,lighter = false} = {}) {
-    let gl = null, core = null, lay = null, ready = null, lost = false, wide = 0, high = 0, dots = 1, frame = 0, still = 0, clock = 0, before = null, crossed = null, calmed = 0, held = 0, last = null, drawn = 0, stale = true, dry = false;
+    let gl = null, core = null, lay = null, ready = null, lost = false, wide = 0, high = 0, dots = 1, frame = 0, still = 0, clock = 0, before = null, crossed = null, calmed = 0, held = 0, last = null, drawn = 0, stale = true, dry = false, shown_ = [0,1];
     // How much of its full size the picture is drawn at, while it moves and while it rests. Slower machines get fewer points, never fewer pictures.
     // The sky is light work and the room is heavy: each has its own number (far, move), or the way back into the room would begin with the many points that only the sky can bear.
     const FIRST = devicePixelRatio > 1.4 ? .70 : min(1,Math.sqrt(2.1e6/(innerWidth*innerHeight*devicePixelRatio**2))), pace = {move:FIRST,far:FIRST,rest:1}, late = {move:0,far:0,rest:0}, fine = {move:0,far:0,rest:0}, wait = {move:100,far:100,rest:60}, raised = {move:0,far:0,rest:0};
     function judge(kind, ms) {
         if (ms > 220) return; if (ms > (kind === 'rest' ? 42 : 22.8)) { late[kind]++; fine[kind] = 0; } else if (++fine[kind]%12 === 0) late[kind] = max(0,late[kind]-1);
-        if (late[kind] > 7) { pace[kind] = max(innerWidth > 1000 ? .6 : .5,pace[kind]*.87); if (raised[kind]) wait[kind] = min(1500,2*wait[kind]); late[kind] = raised[kind] = 0; }
+        if (late[kind] > 7) { pace[kind] = max(innerWidth > 1000 && !(devicePixelRatio > 1.4 && kind !== 'rest') ? .6 : .5,pace[kind]*.87); if (raised[kind]) wait[kind] = min(1500,2*wait[kind]); late[kind] = raised[kind] = 0; }
         else if (fine[kind] >= wait[kind] && pace[kind] < 1) { pace[kind] = min(1,pace[kind]*1.07); fine[kind] = 0; raised[kind] = 70; } else if (raised[kind]) raised[kind]--;
     }
-    const spring = [0,0,0,0], speed = [0,0,0,0], look = [0,0], aim = [0,0], sway = [0,0], gust = [0,0], target = {};
+    const spring = [0,0,0,0], speed = [0,0,0,0], target = {}; let swift = 0;
     const pause = () => new Promise(done => root.scheduler?.postTask ? root.scheduler.postTask(done,{priority:'user-visible'}) : setTimeout(done));
     // Three files at a time, and none is given up at the first failure: a small server or a weak line drops one now and then.
     let busy = 0; const queue = [], rest = time => new Promise(done => setTimeout(done,time));
@@ -1270,42 +1284,43 @@ function tower(canvas, {path = '',boards = 'cathedral/boards.webp',mask = 'cathe
     // How far the picture moved since the last one, in points: a few places in the tower and in the sky.
     // The spark counts for a part, too: it moves alone over the desk, and its light must not drag behind it.
     function moved(o, lamp) {
-        const {cam,chart,tip,moves} = o, P = root.globeWay.project, at = [P(cam,[1.2,0,0]),P(cam,[lay.window.left,0,-.8]),P(cam,[lay.window.right,2,.6]),[chart.x,chart.y],[chart.x+60*chart.k*Math.sin(chart.turn),chart.y+60*chart.k*Math.cos(chart.turn)],[moves.spin[0]*lay.unit,0],[moves.spin[1]*lay.unit*.7,0],[.24*sway[0]*cam.f,.13*sway[1]*cam.f],cam.back > 0 ? [.4*lamp.x,.4*lamp.y] : [0,0]];
+        const {cam,chart,tip,moves} = o, P = root.globeWay.project, at = [P(cam,[1.2,0,0]),P(cam,[lay.window.left,0,-.8]),P(cam,[lay.window.right,2,.6]),[chart.x,chart.y],[chart.x+60*chart.k*Math.sin(chart.turn),chart.y+60*chart.k*Math.cos(chart.turn)],[moves.spin[0]*lay.unit,0],[moves.spin[1]*lay.unit*.7,0],cam.back > 0 ? [.4*lamp.x,.4*lamp.y] : lamp.inside ? [lamp.x,lamp.y] : [0,0]];
         let far = 0; if (before) at.forEach((p,i) => { if (isFinite(p[0]) && (p[2] === undefined || p[2] > .3 && before[i][2] > .3)) far = max(far,hypot(p[0]-before[i][0],p[1]-before[i][1])); }); else far = 1e3; before = at; return far*dots;
     }
     // The finish of the film, 0 (off) to 1: a number for all of it, or {grain,soft,color,edge,night} each for itself.
     function film(one, finish) {
         const v = k => typeof finish === 'number' ? finish : finish[k] || 0; gl.uniform4f(one.film,pace.move < .56 ? 0 : v('grain'),v('soft'),v('color'),v('edge')); gl.uniform4f(one.sheet,wide,high,Math.floor(clock*24)%997,v('night'));
     }
-    function draw(s, step, {day = 1,pole = 1,spark,words,candle = 0,finish = 0,quiet = false,size = 0,only} = {}) {
+    function draw(s, step, {day = 1,pole = 1,spark,words,candle = 0,finish = 0,quiet = false,size = 0,only,going = false,bare: clear_ = [0,1]} = {}) {
         if (!core || lost || dry && !quiet || !fit()) return null; step = min(.1,max(0,step)+held); held = 0; const now = performance.now(), asleep = calmed > 14 && s === crossed && pole === last?.pole && words === last?.words && day === last?.day && candle === last?.candle;
         // At rest every second picture is enough: nothing there moves faster than a snowflake.
         if (asleep && !quiet && step && last && !last.skipped) { held = step; last.skipped = true; return last; }
         // By the mask nothing in the window moves any more: the picture stays as it is.
         if (!quiet && last?.cam.back >= 1 && s === crossed && candle === last.candle && pole === last.pole && still > 16) { drawn = 0; return last; }
-        const kind = asleep ? 'rest' : 'move'; if (step && drawn && !quiet) judge(kind === 'rest' ? kind : last?.gait || kind,now-drawn); drawn = now; if (!quiet) clock += step;
+        // While the page goes by in front of a picture that stands still, it is drawn as one that moves: the full sharpness would be paid for just when the scroll needs the chip.
+        const kind = asleep && !going ? 'rest' : 'move'; if (step && drawn && !quiet && !(asleep && going)) judge(kind === 'rest' ? kind : last?.gait || kind,now-drawn); drawn = now; if (!quiet) clock += step;
         // The rings are heavy: scrolling gives them a push, they swing past and come to rest.
         const rush = crossed === null || !step ? 0 : max(-3.2,min(3.2,(s-crossed)/step)), push = [2.6,-3.4,4.2,-3.0];
         for (let n = 0; n < 4; n++) for (let i = 0; i < 4; i++) { const k = [9,13,16,20][i], h = step/4; speed[i] += (rush*push[i]-k*spring[i]-1.9*speed[i])*h; spring[i] += speed[i]*h; }
         if (crossed !== null && !quiet) { for (const at of [WAY.touch,WAY.home[1]]) if (crossed < at !== s < at) { const way = s < at ? -1 : 1; speed[0] += 1.4*way; speed[1] -= 1.9*way; speed[2] += 2.3*way; } }
-        crossed = s;
-        // The room follows the mouse a little, but not by the mask: the photograph lies over it there, and that stays where it is.
-        look[0] += (aim[0]-look[0])*(1-exp(-3.2*step)); look[1] += (aim[1]-look[1])*(1-exp(-3.2*step));
-        // The country outside gives more than the room does, the mountains most of all, and it swings a little past before it comes to rest.
-        for (let n = 0; n < 4; n++) for (const i of [0,1]) { const h = step/4; gust[i] += (46*(aim[i]-sway[i])-6.2*gust[i])*h; sway[i] += gust[i]*h; }
-        const chart = root.skyMap.map(s,lay,clock), lamp = spark || root.towerCore.light(s,lay,core.heaven,chart), view_ = root.towerCore.eye(s,lay), calm = view_.away === 0, follow = 1-root.globeWay.smooth(.30,.80,view_.back || 0); if (pole < 1) lamp.star = (lamp.star || 0)*pole, lamp.north = (lamp.north || 0)*pole, lamp.power *= .35+.65*pole;
+        crossed = s; if (!quiet) swift += (rush-swift)*(1-exp(-11*step));
+        const chart = root.skyMap.map(s,lay,clock), lamp = spark || root.towerCore.light(s,lay,core.heaven,chart), view_ = root.towerCore.eye(s,lay); if (pole < 1) lamp.star = (lamp.star || 0)*pole, lamp.north = (lamp.north || 0)*pole, lamp.inside = (lamp.inside || 0)*pole, lamp.power *= .35+.65*pole;
         // lighter: for a computer that has run warm. While it moves in front of the window, half the points, and only the pieces that are in the picture; at rest all of them.
         const light = root.polarisLighter ?? lighter, away = light && kind === 'move' && !quiet ? root.globeWay.smooth(.62,.80,root.towerCore.eye(s,lay).away) : 1;
         const gait = kind === 'move' && view_.away > .8 ? 'far' : kind, part = size || (quiet ? 1 : away < 1 ? min(pace.move,root.globeWay.mix(.5,pace.move,away)) : kind === 'move' ? max(min(.45,pace[gait]),pace[gait]*(root.PolarisGL?.crisp?.() ?? 1)) : pace[gait]), w = max(2,round(wide*part)), h = max(2,round(high*part)), shift = HALTON[frame++%HALTON.length];
-        const {a:raw,b:flat} = shelf(quiet && size ? 'tiny' : part > FIRST+.001 ? 'rest' : 'move',w,h); gl.bindFramebuffer(gl.FRAMEBUFFER,raw.f); const o = core.draw({s,time:clock,spring:quiet ? [0,0,0,0] : spring,layout:lay,spark:lamp,wide:w,high:h,dots:dots*part,day,words,look:calm && follow > 0 ? [look[0]*follow,look[1]*follow] : [0,0],sway:calm && follow > 0 ? [sway[0]*follow,sway[1]*follow] : [0,0],nudge:shift,thin:kind !== 'rest',lighter:light,only,candle}), far = moved(o,lamp); calmed = far < 1.1 ? calmed+1 : 0;
-        gl.invalidateFramebuffer(gl.FRAMEBUFFER,[gl.DEPTH_ATTACHMENT]); gl.bindFramebuffer(gl.READ_FRAMEBUFFER,raw.f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,flat.f); gl.disable(gl.SCISSOR_TEST); gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST); gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER,[gl.COLOR_ATTACHMENT0,gl.DEPTH_ATTACHMENT]);
+        // Only the rows that no sheet of paper covers (passage.js says from where to where, in parts of the height). Rows that come to be seen have no earlier pictures to be mixed with.
+        const [top_,low_] = quiet || dry ? [0,1] : clear_, rows = (from,to,W,H) => gl.scissor(0,max(0,Math.floor((1-to)*H)),W,Math.ceil((to-from)*H)+1), had = shown_; shown_ = [top_,low_];
+        const {a:raw,b:flat} = shelf(quiet && size ? 'tiny' : part > FIRST+.001 ? 'rest' : 'move',w,h); gl.bindFramebuffer(gl.FRAMEBUFFER,raw.f); gl.enable(gl.SCISSOR_TEST); rows(top_,low_,w,h); const o = core.draw({s,pole,time:clock,spring:quiet ? [0,0,0,0] : spring,layout:lay,spark:lamp,wide:w,high:h,dots:dots*part,day,words,swift,nudge:shift,thin:kind !== 'rest',lighter:light,only,candle}), far = moved(o,lamp); calmed = far < 1.1 ? calmed+1 : 0;
+        gl.invalidateFramebuffer(gl.FRAMEBUFFER,[gl.DEPTH_ATTACHMENT]); gl.bindFramebuffer(gl.READ_FRAMEBUFFER,raw.f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,flat.f); gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST); gl.disable(gl.SCISSOR_TEST); gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER,[gl.COLOR_ATTACHMENT0,gl.DEPTH_ATTACHMENT]);
         // On the way back over the table everything goes through the lens once more: what is out of focus, and the mask.
         let seen = flat; if (o.cam.back > 0 && core.lens) { const own = shelf(quiet && size ? 'tiny' : part > FIRST+.001 ? 'rest' : 'move',w,h); seen = own.d ||= plain(gl.RGBA8,true,own.w,own.h); gl.bindFramebuffer(gl.FRAMEBUFFER,seen.f); gl.disable(gl.SCISSOR_TEST); gl.viewport(0,0,w,h); core.lens(o,{layout:lay,spark:lamp,phase:kind === 'rest' ? still*.618034%1 : 0},flat.t[0],w,h,dots*part,own.w,own.h); }
         const {copy,grow} = target; gl.disable(gl.DEPTH_TEST); gl.activeTexture(gl.TEXTURE15); gl.viewport(0,0,wide,high);
         // Several pictures make one without steps. The faster it moves the less of the last ones stays.
         // While it moves fast nothing of the last ones is needed: then it goes straight to the window.
-        still = far > 6 ? 0 : still+1; const straight = far > 6 || !target.c, fresh = straight || stale ? 1 : max(1/(still+1),min(1,.11+far*.16)), run_ = min(1,max(0,(fresh-.35)*2.2,part < .99 ? .9-.09*still : 0));      // the first few of a rest are smoothed: one alone would show single points along bright rims
-        stale = straight; if (dry) { gl.enable(gl.SCISSOR_TEST); gl.scissor(0,0,1,1); } gl.bindFramebuffer(gl.FRAMEBUFFER,straight ? null : target.c.f); gl.useProgram(grow.p); gl.uniform1f(grow.dust,straight ? 1 : 0); film(grow,finish); gl.bindVertexArray(grow.vao); gl.uniform1i(grow.one,15); gl.uniform4f(grow.part,w,h,shift[0],-shift[1]); gl.uniform3f(grow.way,fresh,run_,part); gl.bindTexture(gl.TEXTURE_2D,seen.t[0]);
+        // So it does while the page goes by: to keep a large picture of many costs as much as a third of the room, and only who stands still can see it.
+        const quick = far > 6 || going && !quiet && far > .05; still = quick ? 0 : still+1; const straight = quick || !target.c, fresh = straight || stale ? 1 : max(1/(still+1),min(1,.11+far*.16)), run_ = min(1,max(0,(fresh-.35)*2.2,part < .99 ? .9-.09*still : 0));      // the first few of a rest are smoothed: one alone would show single points along bright rims
+        stale = straight; gl.enable(gl.SCISSOR_TEST); if (dry) gl.scissor(0,0,1,1); else rows(top_,low_,wide,high); gl.bindFramebuffer(gl.FRAMEBUFFER,straight ? null : target.c.f); gl.useProgram(grow.p); gl.uniform1f(grow.dust,straight ? 1 : 0); film(grow,finish); gl.bindVertexArray(grow.vao); gl.uniform1i(grow.one,15); gl.uniform4f(grow.part,w,h,shift[0],-shift[1]); gl.uniform3f(grow.way,fresh,run_,part); gl.bindTexture(gl.TEXTURE_2D,seen.t[0]);
+        if (fresh < 1 && !dry) for (const [from,to] of [[top_,min(had[0],low_)],[max(had[1],top_),low_]]) if (to > from) { rows(from,to,wide,high); gl.uniform3f(grow.way,1,run_,part); gl.drawArrays(gl.TRIANGLE_STRIP,0,4); gl.uniform3f(grow.way,fresh,run_,part); rows(top_,low_,wide,high); }
         if (fresh < 1) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE); } gl.drawArrays(gl.TRIANGLE_STRIP,0,4); gl.disable(gl.BLEND);
         if (!straight) { gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.useProgram(copy.p); gl.bindVertexArray(copy.vao); gl.uniform1i(copy.one,15); gl.uniform1i(copy.falls,20); gl.uniform4f(copy.part,w,h,shift[0],-shift[1]); gl.activeTexture(gl.TEXTURE0+20); gl.bindTexture(gl.TEXTURE_2D,seen.t[0]); gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D,target.c.t[0]); gl.uniform1f(copy.grain,1); film(copy,finish); gl.uniform1f(copy.keep,1); gl.drawArrays(gl.TRIANGLE_STRIP,0,4); } gl.bindVertexArray(null); gl.disable(gl.SCISSOR_TEST);
         o.part = part; o.kind = kind; o.gait = gait; o.pole = pole; o.words = words; o.day = day; o.candle = candle; last = o;
@@ -1315,7 +1330,7 @@ function tower(canvas, {path = '',boards = 'cathedral/boards.webp',mask = 'cathe
     canvas.addEventListener('webglcontextrestored',() => { lost = false; wide = 0; prime(); });
     const prime = () => ready ||= make().catch(why => { console.warn('The tower stays a picture.',why); core = null; return false; }); // asked again only by again()
     return {prime,ahead,draw,get ready() { return !!core && !lost && !dry; },get layout() { return lay; },get dots() { return dots*(last?.part || 1); },get pace() { return {...pace,kind:last?.kind}; },get heaven() { return core?.heaven; },
-        point(x,y) { aim[0] = .20*x; aim[1] = -.10*y; },again() { measure(); still = 0; if (lay) lay = {...lay,width:0}; },leave() { if (core && wide > 1) { canvas.width = canvas.height = 1; wide = high = 0; for (const k of ['move','rest','tiny']) { drop(target[k],'a','b','d'); target[k] = null; } drop(target,'c'); drawn = 0; before = null; } },
+        again() { measure(); still = 0; if (lay) lay = {...lay,width:0}; },leave() { if (core && wide > 1) { canvas.width = canvas.height = 1; wide = high = 0; for (const k of ['move','rest','tiny']) { drop(target[k],'a','b','d'); target[k] = null; } drop(target,'c'); drawn = 0; before = null; } },
         // Far from here the pictures go, on the way back they come again, one after the other. Until the last one is there the page shows its still ones.
         get stock() { return !core || lost || filling ? undefined : bare ? false : dry ? undefined : true; },
         shed() {

@@ -140,12 +140,10 @@
         const o=f?.from;
         return o && f.height===innerHeight && list(f.pose,6) && f.pose[5]>0 && list(f.offset,4) &&
             list(o.angles,3) && list(o.offset,4) && number(o.x) && number(o.y) && number(o.span) && o.span>0 &&
-            unit(f.amount) && f.amount>0 && unit(f.opacity) && unit(f.part) && typeof f.wallet==='boolean' &&
+            unit(f.amount) && f.amount>0 && unit(f.opacity) && unit(f.part) &&
             [f.time,f.dx,f.dy].every(Number.isFinite);
     }
     const resume=returning && !motion.matches && validFlight(saved.flight) ? saved.flight : null;
-    const wallet=resume?resume.wallet:!!(returning && saved.wallet===true &&
-        Array.isArray(saved.rooms) && saved.rooms.includes('reader'));
     // Start decoding in the head. A preload alone can leave the very first
     // frame empty even when these files have already reached the cache.
     function warm(file) {
@@ -162,8 +160,6 @@
         return image;
     }
     let firstCard=resume?warm('hero-still-1600.webp?2'):null;
-    let firstReader=resume||wallet?warm('reader-bare.webp?5'):null;
-    if (wallet) warm('wallet.webp');
     const sky=returning && !motion.matches && saved.sky?.height===innerHeight &&
         Array.isArray(saved.sky.points) && saved.sky.points.length===7 &&
         saved.sky.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)) &&
@@ -379,23 +375,23 @@
         const m=matrix(pose,offset,w,h);
         if (m.every(Number.isFinite)) print.style.transform='matrix3d('+m.join(',')+')';
     }
-    window.polarisLift={resume,wallet,matrix,show,hide,sky,clearSky,land,starPainter,paintSky,
+    window.polarisLift={resume,matrix,show,hide,sky,clearSky,land,starPainter,paintSky,
         record(pose,offset,from,amount,opacity,time,dx,dy) {
-            latest={pose,offset,from,amount,opacity,time,dx,dy};
+            latest=pose&&{pose,offset,from,amount,opacity,time,dx,dy};
         },
-        save(part,wallet) {
+        save(part) {
             if (!latest || motion.matches) return null;
             const {pose,offset,from,amount,opacity,time,dx,dy}=latest;
             const {angles,x,y,span}=from;
             // No signed answer, simulated input, transaction or image data.
             return {pose:pose.slice(0,6),offset,from:{angles,x,y,span,offset:from.offset},
-                amount,opacity,time,dx,dy,part,wallet:!!wallet,height:innerHeight};
+                amount,opacity,time,dx,dy,part,height:innerHeight};
         },
         clear() { latest=null; hide(); }
     };
     const prints = new Map([
         ['band','take/vault-tall'],['what-we-do',motion.matches?'athena':'athena-dusk'],
-        ['how-it-works','act-invitation'],['built-for','masque-tall'],['close','cloister-court']
+        ['close','cloister-court']
     ]);
     // Behind the curtain of a refresh the walk draws the one room that is wanted. Prints of the others would only hold it up.
     const drawn = asleep && root.contains('take-long');
@@ -412,34 +408,16 @@
         const close=document.getElementById('close');
         if (close && !motion.matches) land(close,sky?null:saved.orbit);
         if (sky) {
-            document.querySelector('#reader .reader-panel')?.style.setProperty('--part','1');
+            document.querySelector('#reader > .room-view')?.style.setProperty('opacity','0');
             restoreSky();
-        }
-        if (wallet) {
-            const unit=document.querySelector('#reader .terminal');
-            if (unit) {
-                unit.classList.add('wallet');
-                const device=unit.querySelector('img');
-                device.loading='eager';
-                device.src='card/reader-bare.webp?5';
-                document.querySelector('#reader .reader-note span').textContent='Wallet simulation';
-            }
         }
         if (resume) {
             const holder=document.querySelector('#close .assembly');
-            const unit=document.querySelector('#reader .terminal');
-            const panel=document.querySelector('#reader .reader-panel');
-            if (holder && unit && panel) {
-                panel.style.setProperty('--part',resume.part);
+            const room=document.querySelector('#reader > .room-view');
+            if (holder && room) {
+                room.style.opacity=1-resume.part;
                 holder.style.opacity=resume.opacity;
                 show(holder,resume.pose,resume.offset,innerWidth,holder.clientHeight||innerHeight);
-                unit.classList.add('lent','returned');
-                unit.classList.toggle('wallet',resume.wallet);
-                const bare=firstReader;
-                firstReader=null;
-                bare.className='bare';
-                bare.alt='';
-                unit.querySelector('img').after(bare);
             }
         }
         if (!motion.matches) {
@@ -526,7 +504,7 @@
             link.as='image';
             link.type='image/'+type;
             link.fetchPriority='high';
-            link.href='cathedral/'+file+'.'+type+(file==='cloister-court'?'?5':['athena','athena-dusk','masque-tall'].includes(file)?'?2':'');
+            link.href='cathedral/'+file+'.'+type+(file==='cloister-court'?'?5':['athena','athena-dusk','take/vault-tall'].includes(file)?'?2':'');
             document.head.append(link);
         }
         // Restore as soon as the markup has a height. The deferred scripts
@@ -578,8 +556,14 @@
             return image;
         });
         root.add('arriving');
-        const hold = 1180, swing = 2400;
-        let frame, limit, budget, ended = false;
+        // Shut for this long, and for as long again as the hall behind them still needs, but not without end. Then they turn.
+        const hold = 1180, patience = 2600, swing = 3200, fading = 490;
+        let frame, limit, budget, ended = false, loaded = false;
+        // Whether there is something to see behind them: the hall and its card are drawn, or it is known that photographs will do.
+        const hall = () => {
+            const take = window.polarisTake;
+            return loaded && (!take || take.failed || !take.wanted || !!take.on && gate.card !== false);
+        };
         const gate = window.polarisDoors = { signal, assets, swing, end: clear };
         function clear(event) {
             if (ended) return;
@@ -610,13 +594,15 @@
             if (event?.type !== 'pagehide' || event.persisted) gate.finish?.();
         }
         // Missing materials or scripts must never hold up the real page.
-        limit = setTimeout(clear, 1550);
+        limit = setTimeout(clear, 2200);
         for (const name of ['pointerdown', 'wheel', 'keydown', 'touchstart', 'pagehide', 'hashchange']) {
             window.addEventListener(name, clear, { passive: true, capture: true, signal });
         }
         motion.addEventListener('change', clear, { signal });
+        // They are hung as soon as their own script is there. All the others can come while they stand.
         const ready = new Promise(resolve => {
-            document.addEventListener('DOMContentLoaded', resolve, { once: true });
+            document.addEventListener('plr-doors', resolve, { once: true });
+            document.addEventListener('DOMContentLoaded', () => { loaded = true; resolve(); }, { once: true });
         });
         ready.then(async () => {
             if (ended || scrollY > 1) return clear();
@@ -630,7 +616,7 @@
             if (ended) return;
             clearTimeout(limit);
             clearTimeout(budget);
-            limit = setTimeout(clear, hold + swing + 920);
+            limit = setTimeout(clear, hold + patience + swing + 920);
             frame = requestAnimationFrame(() => {
                 if (ended) return;
                 root.toggle('forged', !!draw);
@@ -639,21 +625,23 @@
                 remember();
                 // Count the hold only after the first closed view has
                 // had a frame to reach the screen, even on a cold GPU.
-                let start;
+                let start, waited = 0, shown;
                 render(-hold/swing, gate.exposure(0));
                 function expose(now) {
                     if (ended) return;
                     if (start === undefined) { start = now; document.dispatchEvent(new Event('plr-stand')); }
-                    if (gate.start === undefined && now - start >= hold) {
+                    // The owl stays on them until the hall is there. While nothing on them moves they are not drawn either, and the hall gets all of the chip.
+                    if (gate.start === undefined && !hall()) waited = Math.max(waited, Math.min(patience, now - start - hold + fading));
+                    if (gate.start === undefined && now - start >= hold + waited) {
                         gate.start = now;
                         root.add('opening');
                         gate.release?.(now);
                     }
-                    const elapsed = gate.start === undefined ? now - start - hold : now - gate.start;
+                    const elapsed = gate.start === undefined ? now - start - hold - waited : now - gate.start;
                     if (elapsed >= swing) return clear();
                     const t = elapsed/swing;
                     gate.camera = gate.exposure(Math.max(0, t));
-                    render(t, gate.camera);
+                    if (elapsed > -fading || shown === undefined) { shown = t; render(t, gate.camera); }
                     frame = requestAnimationFrame(expose);
                 }
                 frame = requestAnimationFrame(expose);

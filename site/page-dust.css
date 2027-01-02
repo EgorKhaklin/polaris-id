@@ -40,10 +40,6 @@ html.spark-coming .guide { visibility: hidden; }
 .lamp.lamp-waits { visibility: hidden; }
 .lamp.lamp-comes { animation: lamp-comes 1.4s ease both; }
 @keyframes lamp-comes { 0% { opacity: 0; } 14% { opacity: .5; } 22% { opacity: .34; } 46% { opacity: .82; } 56% { opacity: .7; } }
-.terminal.stands:not(.printed) > img.bare { opacity: 1 !important; }
-.terminal.desk-waits { filter: brightness(.38) saturate(.7); }
-.terminal.desk-comes { animation: desk-comes 1.1s ease both; }
-@keyframes desk-comes { 0% { filter: brightness(.38) saturate(.7); } 16% { filter: brightness(.62); } 26% { filter: brightness(.52); } 100% { filter: brightness(1); } }
 .stage.card-waits { filter: brightness(.3); }
 .stage.card-comes { animation: card-comes 1s ease both; }
 @keyframes card-comes { from { filter: brightness(.3); } to { filter: brightness(1); } }

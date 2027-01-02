@@ -43,8 +43,9 @@
             title: ease(.39,.501)*(1-ease(.66,.76)),
             parting: 1-ease(.66,.76),
             token: ease(.435,.545)*(1-ease(.675,.775)),
-            push: ease(.6,1.06),
-            dusk: ease(.74,1),
+            // Near enough to see how he holds it. His arm stays in the moonlight until the camera has left it behind.
+            push: .8*ease(.6,1.06),
+            dusk: .36*ease(.74,1),
             fade: ease(.7,.86),
             // In a narrow window there is no room for her beside the words. She steps back into the dark once the light has left her.
             aside: ease(.3,.42)
@@ -911,19 +912,24 @@
             view.style.opacity = dusk ? 1-dusk : '';
             // She goes first. The light is on his hand now.
             shot.style.opacity = phone ? 1-cue.aside : cue.at > .7 ? 1-cue.fade : '';
-            pair.style.transform = 'translate3d('+x.toFixed(2)+'px,'+(y+ceiling).toFixed(2)+'px,0)'+(zoom > 1 ? ' scale('+zoom.toFixed(5)+')' : '');
+            // At the end the camera goes over to the page on the right, and he stays behind with the rose in his hand.
+            const swerve = scene?.swerve?.(position) || 0;
+            pair.style.transform = 'translate3d('+(x-swerve).toFixed(2)+'px,'+(y+ceiling).toFixed(2)+'px,0)'+(zoom > 1 ? ' scale('+zoom.toFixed(5)+')' : '');
             pair.style.setProperty('--near',(-.085*stone*(1-cue.glide)).toFixed(2)+'px');
             // Read where he is only now, or the light and the flower would
             // trail one frame behind the hand.
             let him = null, eye = null;
-            if (cue.at > .3 && cue.at < 1.1) {
-                const box = crack.getBoundingClientRect();
-                eye = [box.x+.5*box.width,box.y+.2*box.height];
-                if (cue.at > .46) him = {x:box.x+box.width/2,y:box.y+box.height/2,scale:man.offsetWidth/PRINT*zoom};
+            if (cue.at > .3) {
+                // Told from the corner of the window that the browser pins for this scene. Safari says where a pinned thing was before the last piece of
+                // the scroll; both are late by the same, and what is between them is right.
+                const here_ = crack.getBoundingClientRect(), pinned = view.getBoundingClientRect(), box = {x:here_.x-pinned.x,y:here_.y-pinned.y,width:here_.width,height:here_.height};
+                eye = [box.x+swerve+.5*box.width,box.y+.2*box.height];
+                if (cue.at > .46) him = {x:box.x+swerve+box.width/2,y:box.y+box.height/2,scale:man.offsetWidth/PRINT*zoom};
             }
-            scene?.pose(cue.at,rose,him,cue.at < .52 ? wisp(t,x,y,eye) : null);
-            if (parked !== (dusk > .999)) {
-                parked = dusk > .999;
+            scene?.pose(cue.at,rose,him,cue.at < .52 ? wisp(t,x,y,eye) : null,swerve);
+            const left = swerve >= 1.159*width;
+            if (parked !== left) {
+                parked = left;
                 pair.classList.toggle('unseen',parked);
                 view.classList.toggle('empty',parked);
                 document.dispatchEvent(new Event('plr-unseen'));

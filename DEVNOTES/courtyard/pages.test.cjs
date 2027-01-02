@@ -17,12 +17,12 @@ test('the home page does not queue a hidden closing card or a guide-only font', 
     assert.match(home, /rel="preload"[^>]*fonts\/inter\.[\da-f]+\.woff2" as="font"[^>]*crossorigin/);
 });
 
-test('the biometric illustration waits for the reader or an open disclosure', () => {
-    const css = fs.readFileSync(path.join(site, 'reader.css'), 'utf8');
-    const js = fs.readFileSync(path.join(site, 'reader.js'), 'utf8');
-    assert.doesNotMatch(css, /^\.study-art\s*\{[^}]*url\(/m);
-    assert.match(css, /\.studies\.prepared \.study-art,\s*\.guide-links\[open\] \.study-art\s*\{[^}]*studies\.webp/);
-    assert.match(js, /function expose\(on\)\s*\{[^}]*if\(on\)\s*\{[^}]*studies\??\.classList\.add\('prepared'\)/);
+test('the scene at the doors asks for no picture of its own', () => {
+    const home = fs.readFileSync(path.join(site, 'index.html'), 'utf8').split('<section id="reader"')[1].split('</section>')[0];
+    assert.doesNotMatch(fs.readFileSync(path.join(site, 'reader.css'), 'utf8'), /url\(/);
+    assert.doesNotMatch(fs.readFileSync(path.join(site, 'reader.js'), 'utf8'), /\.webp|new Image/);
+    // Only without motion or a live card the still of the opening hangs there, and it waits until it is near.
+    assert.deepEqual([...home.matchAll(/<img src="([^"?]+)[^>]*loading="(\w+)"/g)].map(found => found.slice(1)), [['card/hero-still-1600.webp','lazy']]);
 });
 
 test('the contact POST keeps its origin in WebKit without sharing the page path or query', () => {

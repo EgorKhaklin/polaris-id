@@ -110,7 +110,7 @@ h2.tag { margin: 0; }
    the frame. The revealed room and the controls are the actual page. */
 .portal { display: none; }
 html.arriving .portal {
-    --travel: 2400ms;
+    --travel: 3200ms;
     display: block;
     position: fixed;
     z-index: 110;
@@ -198,9 +198,12 @@ html.posed .portal { animation: welcome 195ms ease-out both; }
 }
 html.posed .portal canvas { animation: door-exposure .46s ease-out both; }
 @keyframes door-exposure { from { opacity: .56; } }
-html.opening .portal-leaf i::after { animation: reflected-light 2100ms ease-in-out both; }
-html.opening .portal::before { animation: enter-nave 2150ms both; }
+html.opening .portal-leaf i::after { animation: reflected-light calc(.875*var(--travel)) ease-in-out both; }
+html.opening .portal::before { animation: enter-nave calc(.896*var(--travel)) both; }
 html.opening .portal::after { animation: threshold-light var(--travel) both; }
+/* While they wait the light on the wood breathes. Only the opacity of one layer changes. */
+html.posed:not(.opening) .portal::after { animation: waiting-light 2.4s ease-in-out infinite alternate; }
+@keyframes waiting-light { from { opacity: 1; } to { opacity: .58; } }
 @keyframes enter-nave {
     0%, 10% { opacity: 1; }
     55% { opacity: .32; }

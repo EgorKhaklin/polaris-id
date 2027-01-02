@@ -13,10 +13,7 @@ was used for those elements and the three Masquerade scenes (the sealed
 letter, the masked guest and the private chamber). The guide illustrations
 (hourglass and matching empty glass, canal and brass seal) also use OpenAI
 image generation. The site draws the moving sand, water and light in code.
-
-The gloved hand that holds the letter is shaped on the base body of
-[MakeHuman](https://github.com/makehumancommunity/makehuman), which is under
-[CC0](../../LICENSES/CC0-1.0.txt). The glove, its seams and its plates are the project's.
+The letter, the mask and its flame on the quiet pages are stills of these scenes.
 
 The stars in the map of the sky stand where [d3-celestial](https://github.com/ofrohn/d3-celestial)
 places them, after the Hipparcos catalog, under the

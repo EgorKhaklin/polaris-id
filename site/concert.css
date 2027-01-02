@@ -144,7 +144,7 @@
     /* Nothing but these words stands beside it. */
     html.js #band .band-label { top: 48svh; max-width: 41vw; font-size: min(5vw,10.4svh); }
     .shot[data-plate="ribs"] {
-        --quick: url("cathedral/take/vault-small.webp");
+        --quick: url("cathedral/take/vault-small.webp?2");
         --shade: linear-gradient(#07080b1f var(--bay,0svh), #06070b08 calc(100% - 77svh), #03030918 calc(100% - 23svh), var(--join)),
             radial-gradient(ellipse 44vw 58svh at 14% calc(100% - 50svh), #06070be0 30%, #07070a00),
             radial-gradient(ellipse 34vw 46svh at 69% calc(100% - 48svh), #08070a94 35%, #05050a14);
@@ -244,7 +244,7 @@
 
 /* Without scripts there is no second exposure to wait for. */
 html.night:not(.js) .shot[data-plate="nave"] { --quick: url("cathedral/take/hall-still.webp?2"); }
-html.night:not(.js) .shot[data-plate="ribs"] { --quick: url("cathedral/take/vault-tall.webp"); }
+html.night:not(.js) .shot[data-plate="ribs"] { --quick: url("cathedral/take/vault-tall.webp?2"); }
 html.night:not(.js) .shot[data-plate="athena"] { --quick: url("cathedral/athena.webp?2"); }
 html.night:not(.js) .shot[data-plate="cloister"] { --quick: url("cathedral/cloister-court.webp?5"); }
 html.night:not(.js) #close .shot {
@@ -347,7 +347,7 @@ html.night:not(.js) footer.foot .shot {
     /* Large words go out under the header, not through it. */
     @media (prefers-reduced-motion: no-preference) and (min-width: 960px) and (min-height: 500px) {
         @keyframes depart { from { opacity: 1; } to { opacity: 0; } }
-        .night :is(.why .statement > span,.what-intro .tag,.what-intro .statement > span,.how-head,.reader-title) {
+        .night :is(.why .statement > span,.what-intro .tag,.what-intro .statement > span,.how-head) {
             animation: depart linear forwards;
             animation-timeline: view(block 5svh 0px);
             animation-range: exit 0% exit 90%;
@@ -369,7 +369,7 @@ html.night:not(.js) footer.foot .shot {
         @keyframes walk { from { scale: 1.06; } to { scale: 1; } }
     }
 }
-.night .shot[data-plate="ribs"] { --quick: url("cathedral/take/vault-small.webp"); }
+.night .shot[data-plate="ribs"] { --quick: url("cathedral/take/vault-small.webp?2"); }
 .night .shot[data-plate="athena"] {
     --quick: url("cathedral/athena-air.webp");
     --position: right 0 top calc(var(--melt) - var(--wide)*731/1672);
@@ -962,15 +962,8 @@ html.js:not(.flat) .band-poster { visibility: hidden; }
     --drop: max(0px,.47823*var(--wide) - var(--high));
     --pole: calc(100svh - .47823*var(--wide) + var(--drop));
 }
-.night .reader {
-    --rest: var(--fall);
-    --melt: var(--come-in);
-    min-height: calc(100svh + .66*var(--fall));
-    padding-bottom: calc(max(2.9rem,6svh) + .66*var(--fall));
-}
 @media (max-aspect-ratio: 1/1), (max-width: 760px) {
     .night { --fall: 30svh; }
-    .night .reader { padding-bottom: calc(.7*var(--fall) + 1.2rem); }
 }
 .night #close {
     --melt: var(--fall);
@@ -1125,9 +1118,6 @@ html.js:not(.flat) .band-poster { visibility: hidden; }
 /* The far lip of a print catches the light. */
 .walk .prints .lip { fill: #b9cdea; opacity: .4; }
 #band.ready:not(.waiting,.met) #laminate { animation: come-up .6s ease-out backwards; }
-@media (prefers-reduced-motion: no-preference) {
-    html.js.night .reader-panel { opacity: calc(1 - var(--part,0)); }
-}
 @media screen and (prefers-reduced-motion: no-preference) {
     /* The scene stands in the window from the last look at the reader on. The
        card is lifted off it there, and the words are said in place while the night
@@ -1408,18 +1398,12 @@ html.js .admitted { height: calc(100svh + var(--run)); }
     background: 0 0/calc(5*var(--pitch)) 100% no-repeat;
     background-position-x: calc(var(--west) + .5*var(--bay) - (var(--at) + .5)*var(--pitch));
 }
-.what.develop .admitted li::before, html:not(.js) .admitted li::before {
-    background-image: url("cathedral/lancets-dark.webp");
-    background-image: image-set(url("cathedral/lancets-dark.avif") type("image/avif"), url("cathedral/lancets-dark.webp") type("image/webp"));
-}
-.what.develop .admitted li::after, html:not(.js) .admitted li::after {
-    background-image: url("cathedral/lancets-lit.webp");
-    background-image: image-set(url("cathedral/lancets-lit.avif") type("image/avif"), url("cathedral/lancets-lit.webp") type("image/webp"));
-}
+
+
 /* The light of the candle behind each window, leaning left and leaning right. */
 .flame { z-index: -2; opacity: 0; pointer-events: none; }
-.what.develop .flame { background-image: url("cathedral/lancets-left.webp"); background-image: image-set(url("cathedral/lancets-left.avif") type("image/avif"), url("cathedral/lancets-left.webp") type("image/webp")); }
-.what.develop .flame.bent { background-image: url("cathedral/lancets-right.webp"); background-image: image-set(url("cathedral/lancets-right.avif") type("image/avif"), url("cathedral/lancets-right.webp") type("image/webp")); }
+
+
 .admitted li > span {
     display: block;
     font: 500 min(2.05vw,2.3cqw,4.6svh)/1.15 var(--font-display);
@@ -1465,10 +1449,7 @@ html.js .admitted { height: calc(100svh + var(--run)); }
     mask-image: linear-gradient(#0000 70.5%,#000 73%),
         linear-gradient(90deg,#000 calc(var(--mid) - .194*var(--pitch)),#0000 calc(var(--mid) - .15*var(--pitch)) calc(var(--mid) + .15*var(--pitch)),#000 calc(var(--mid) + .194*var(--pitch)));
 }
-.what.develop .admitted li > span::before, html:not(.js) .admitted li > span::before {
-    background-image: url("cathedral/lancets-glow.webp");
-    background-image: image-set(url("cathedral/lancets-glow.avif") type("image/avif"), url("cathedral/lancets-glow.webp") type("image/webp"));
-}
+
 .lamps { display: none; }
 .admitted > i { position: absolute; top: calc((var(--cue) + .5)*100svh); width: 1px; height: 1px; }
 /* Before its lamp is lit a window is dark and its name is stone. */
@@ -1603,11 +1584,11 @@ html.js .admitted { height: calc(100svh + var(--run)); }
     html.js .admitted .cast { --wide: calc(.37*var(--plate)); top: calc(1.16*var(--plate) - 2*var(--wide)); left: calc(50% - .5*var(--wide)); }
     html.js .admitted li::after { mask-image: none; }
     html.js .admitted li:nth-child(even)::before, html.js .admitted li:nth-child(even)::after, html.js .admitted li:nth-child(even) .flame { scale: -1 1; }
-    html.js .what.develop .admitted ul::before { background-image: url("cathedral/lancet-wall.webp"); background-image: image-set(url("cathedral/lancet-wall.avif") type("image/avif"), url("cathedral/lancet-wall.webp") type("image/webp")); }
-    html.js .what.develop .admitted li::before { background-image: url("cathedral/lancet-dark.webp"); background-image: image-set(url("cathedral/lancet-dark.avif") type("image/avif"), url("cathedral/lancet-dark.webp") type("image/webp")); }
-    html.js .what.develop .admitted li::after { background-image: url("cathedral/lancet-lit.webp"); background-image: image-set(url("cathedral/lancet-lit.avif") type("image/avif"), url("cathedral/lancet-lit.webp") type("image/webp")); }
-    html.js .what.develop .flame { background-image: url("cathedral/lancet-left.webp"); background-image: image-set(url("cathedral/lancet-left.avif") type("image/avif"), url("cathedral/lancet-left.webp") type("image/webp")); }
-    html.js .what.develop .flame.bent { background-image: url("cathedral/lancet-right.webp"); background-image: image-set(url("cathedral/lancet-right.avif") type("image/avif"), url("cathedral/lancet-right.webp") type("image/webp")); }
+
+
+
+
+
     html.js .admitted li > span { font-size: min(9.4vw,5.1svh); line-height: 1.1; }
     /* The names do not travel with the wall. They stand in the middle, and halfway
        from one window to the next one goes and the other comes, quickly. */
@@ -1670,12 +1651,7 @@ html.js .admitted { height: calc(100svh + var(--run)); }
     background: linear-gradient(90deg,#07080b1f,#07080b8c 46%,#07080be0);
     mask-image: linear-gradient(#0000,#000 34svh,#000 calc(100% - var(--rest)*1.5),#0000);
 }
-.paper.develop .wall::before, html:not(.js) .wall::before {
-    background-image: linear-gradient(90deg,#07080b1f,#07080b8c 46%,#07080be0), url("cathedral/masonry.webp");
-    background-image: linear-gradient(90deg,#07080b1f,#07080b8c 46%,#07080be0),
-        image-set(url("cathedral/masonry.avif") type("image/avif"),url("cathedral/masonry.webp") type("image/webp"));
-    background-size: auto,max(128vw,1500px) auto;
-}
+
 .night .proof { display: block; border: 0; padding-top: max(3.4vw,44px); }
 /* The certification mark keeps its own colors. */
 .night .proof .certification {
@@ -1978,10 +1954,7 @@ html.js .admitted { height: calc(100svh + var(--run)); }
         mask-image: linear-gradient(#0000 20px,#000 190px calc(100% - 52svh),#0000);
     }
     /* Bricks of one wall, none of them the mirror of another. */
-    .paper.develop .wall::before, html:not(.js) .wall::before {
-        background: linear-gradient(#07080b38,#07080b38), url("cathedral/masonry.webp") 38% 0/1300px auto;
-        background: linear-gradient(#07080b38,#07080b38), image-set(url("cathedral/masonry.avif") type("image/avif"),url("cathedral/masonry.webp") type("image/webp")) 38% 0/1300px auto;
-    }
+
     /* The stone of the windows goes on under their names and gives way to it. */
     .wall::after {
         content: "";
@@ -1991,10 +1964,7 @@ html.js .admitted { height: calc(100svh + var(--run)); }
         height: 210px;
         mask-image: linear-gradient(#000 20px,#0000 190px);
     }
-    .paper.develop .wall::after, html:not(.js) .wall::after {
-        background: url("cathedral/lancet-wall.webp") calc(50vw - .5*var(--bay)) calc(-1*var(--under,0px))/calc(2*var(--bay)) calc(3*var(--plate));
-        background-image: image-set(url("cathedral/lancet-wall.avif") type("image/avif"),url("cathedral/lancet-wall.webp") type("image/webp"));
-    }
+
     .night .proof { padding-top: clamp(22px,4.5svh,44px); }
     .night .proof .certification { justify-items: center; text-align: center; }
     .night .record { padding-top: 0; text-align: center; }
@@ -2044,7 +2014,6 @@ html.js .admitted { height: calc(100svh + var(--run)); }
     .night .built .shot {
         --shade: linear-gradient(#0000 calc(var(--melt) + var(--wide)*.36),#07080b8c calc(var(--melt) + var(--wide)*.52),#07080bb3 calc(var(--melt) + var(--wide)*.78),var(--join));
     }
-    .night .reader { min-height: 0; padding-top: max(6.4svh,2.2rem); }
 
     /* A horizontal sweep between the working drawings. The three brass
        strokes are also large independent targets for hands and keys. */
@@ -2250,9 +2219,8 @@ main [tabindex="-1"]:focus { outline: none; }
     html.js .band, html.js.night .prologue { height: auto; }
     html.js .admitted { --run: 0svh; height: auto; }
     .five { position: static; min-height: 0; }
-    .night .admitted li::after { opacity: 1; animation: none; background-image: url("cathedral/lancets-lit.webp"); }
-    html.js.night :is(#hero,#hero .h1,#hero > .shot,#hero .callout,#band .band-label,.reader-panel,.close-ask) { opacity: 1 !important; transform: none !important; translate: none !important; visibility: visible !important; }
-    html.js :is(.decision,.findings dd) { visibility: visible !important; }
+    .night .admitted li::after { opacity: 1; animation: none; }
+    html.js.night :is(#hero,#hero .h1,#hero > .shot,#hero .callout,#band .band-label,.close-ask) { opacity: 1 !important; transform: none !important; translate: none !important; visibility: visible !important; }
     html.js.night:not(.flat) #close .close-frame { margin-top: 0; }
     html.js.night #band + .why { margin-top: 0 !important; }
     html.js.night #band { margin-top: 0; break-before: page; }

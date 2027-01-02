@@ -19,7 +19,7 @@
 
 /* ---- the question place ----------------------------------------------- */
 /* One place on the glass and one size of letter for whoever speaks first: the
-   question at the door, the motto, the question at the reader, the last line. */
+   question at the door, the motto, the question at the end, the last line. */
 .night {
     --ask: min(5.65vw,10.35svh);
     --ask-left: max(6vw,var(--gutter));
@@ -36,18 +36,17 @@
 /* ---- what is read first --------------------------------------------- */
 .night :is(.h1,.callout .name,.statement,.band-label,.how-head h2,.admitted h2,.caps h3,.built h2,.built .ti,.reader-title h2,.close-line), .night :is(.disclosures h3,.disclosures button),
 .night .proof :is(.tag,.tally span,.ledger li a), .night .certification .profile,
-.night :is(.callout .line,.gloss,.disclosures .cued p,.caps li > p:last-child,.built details > p,.reason,.findings .confirmed dd) { color: var(--cream); }
+.night :is(.callout .line,.gloss,.disclosures .cued p,.caps li > p:last-child,.built details > p) { color: var(--cream); }
 
 /* ---- what may be followed, and what is counted ----------------------- */
-.night :is(.tag,.goes,.impression,.results,.reader-source a,.built details a),
+.night :is(.tag,.goes,.impression,.results,.built details a),
 .night .admitted h2 b, .night .proof .tally b,
 .night .proof .ledger a::after, .night .record { color: var(--gold); }
 
 /* ---- answered, chosen, lit ------------------------------------------- */
 .night :is(.callout .yes,.sting),
 .night .disclosures :is(button[aria-pressed=true],.cued .index,button:hover),
-.night .built :is(details[open]:not([data-closing]) .ti,summary:focus-visible .ti),
-.night .reader:not(.refused) .decision strong { color: var(--lit); }
+.night .built :is(details[open]:not([data-closing]) .ti,summary:focus-visible .ti) { color: var(--lit); }
 .night .built details > p { text-wrap: pretty; }
 .night .built details > p a { white-space: nowrap; }
 
@@ -55,16 +54,16 @@
 .whole { display: inline-block; }
 
 /* ---- what is read second --------------------------------------------- */
-.night :is(.disclosures li:not(.cued) p,.built .gets,.admitted small,.plainly,.findings dt,.forge .forge-how,.foot .foot-legal p,.foot .foot-legal p:last-child) { color: var(--quiet); }
+.night :is(.disclosures li:not(.cued) p,.built .gets,.admitted small,.plainly,.forge .forge-how,.foot .foot-legal p,.foot .foot-legal p:last-child) { color: var(--quiet); }
 .night :is(.disclosures li:not(.cued)::after,.lamps i:not(.lit)) { background: var(--brass); opacity: 1; }
 
 /* ---- the letters ------------------------------------------------------ */
 .night :is(.why .statement,.paper .statement,.how-head h2,.admitted h2,.caps li:first-child h3,.built h2,.reader-title h2,.close-line),
 html.js.night #band .band-label, .night #band .band-label, .night .proof :is(.tag,.tally span) { letter-spacing: -.02em; }
-.night :is(.callout .line,.gloss,.plainly,.disclosures p,.caps li > p:last-child,.built .gets,.built details > p,.reader-panel,.findings dd) { letter-spacing: 0; }
+.night :is(.callout .line,.gloss,.plainly,.disclosures p,.caps li > p:last-child,.built .gets,.built details > p) { letter-spacing: 0; }
 /* A question asked twice is set the same way twice. */
 /* One label. */
-.night :is(.how-head .tag,.what-intro .tag,.reader-title .tag,.foot .foot-cols .tag) {
+.night :is(.how-head .tag,.what-intro .tag,.foot .foot-cols .tag) {
     font: 600 clamp(13px,.93vw,19px)/1.4 var(--font-display);
     letter-spacing: .1em;
     text-transform: uppercase;
@@ -177,7 +176,6 @@ html.js.night:not(.again) .hero .h1:not(.in) .aim { opacity: 0; transition: none
     /* From the foot of a label to the head of its heading. */
     .night .what-intro .tag { margin-bottom: 0; }
     .night .what-intro .statement { margin-top: clamp(16px,2.2svh,30px); }
-    .night .reader-title h2 { margin-top: clamp(14px,2svh,26px); }
     html.js.night .admitted ul { margin-top: clamp(16px,3svh,40px); }
     .night .record { padding-top: 0; }
     /* The third side of the card is set like the other two. Its label stands over it. */
@@ -195,20 +193,19 @@ html.js.night:not(.again) .hero .h1:not(.in) .aim { opacity: 0; transition: none
     .night .how-head h2, html.js.night .admitted h2, .night .admitted h2 { font-size: var(--two); line-height: 1.08; }
     /* Two lines on every phone. */
     html.js.night .admitted h2, .night .admitted h2 { font-size: min(8.4vw,5svh); }
-    .night .paper .statement, .night .built h2, .night .reader-title h2 { font-size: var(--three); line-height: 1.14; }
+    .night .paper .statement, .night .built h2 { font-size: var(--three); line-height: 1.14; }
     @media (prefers-reduced-motion: no-preference) { html.js.night .admitted li > span { font-size: var(--three); line-height: 1.14; } }
     .night .proof :is(.tag,.tally span), .night .caps li:not(:first-child) h3 { font-size: var(--four); line-height: 1.15; }
     .night :is(.disclosures h3,.results), .night .built .acc .ti { font-size: var(--five); line-height: 1.15; }
     .night .caps li:first-child > p:last-child { font-size: 18px; line-height: 1.5; }
     .night .callout .line, .night .gloss, .night .plainly,
-    .night :is(.disclosures p,.built details > p,.reason,.findings dd), .night .caps li > p:last-child:not(:first-child),
+    .night :is(.disclosures p,.built details > p), .night .caps li > p:last-child:not(:first-child),
     .night .built .gets, html.js.night .admitted small, .night .certification .profile, .night .record { font-size: 16px; line-height: 1.5; }
     .night .caps li:first-child > p:last-child { font-size: 18px; }
-    .night .reader-source a, .night .findings dt, .night .aside { font-size: 14px; line-height: 1.5; }
     .night .foot .foot-legal p, .night #credits .foot-legal p { font-size: 13px; line-height: 1.5; }
-    .night :is(.how-head .tag,.what-intro .tag,.reader-title .tag,.foot .foot-cols .tag) { font-size: 13px; letter-spacing: .115em; }
-    .night :is(.how-head .tag,.what-intro .tag,.reader-title .tag) { margin: 0; }
-    .night :is(.how-head h2,.what-intro .statement,.reader-title h2) { margin: 12px 0 0; }
+    .night :is(.how-head .tag,.what-intro .tag,.foot .foot-cols .tag) { font-size: 13px; letter-spacing: .115em; }
+    .night :is(.how-head .tag,.what-intro .tag) { margin: 0; }
+    .night :is(.how-head h2,.what-intro .statement) { margin: 12px 0 0; }
     html.js.night #band .band-label { bottom: auto; }
     html.js.night .admitted h2 { text-wrap: balance; }
     html.js.night .admitted h2 span { display: inline; max-width: none; margin: 0; }
@@ -218,14 +215,13 @@ html.js.night:not(.again) .hero .h1:not(.in) .aim { opacity: 0; transition: none
     /* The smallest phones, and those whose browser leaves little of the window. */
     @media (max-width: 371px) {
         .night .callout .line { font-size: 14.5px; line-height: 1.45; }
-        .night .findings dt { font-size: 12px; letter-spacing: -.01em; }
     }
     @media (max-height: 620px) { .night .callout .line { font-size: min(15px,4.3vw); line-height: 1.42; } }
 }
 
 .night #hero h1.callout { margin: 0; font: inherit; letter-spacing: normal; text-transform: none; }
 .night #hero .callout .name { display: block; }
-.night :is(#what-title,.what-intro .statement,.built h2,.built .ti,#reader-question,.decision strong,#close .close-line),
+.night :is(#what-title,.what-intro .statement,.built h2,.built .ti,#reader-question,#close .close-line),
 html.js.night #band .band-label,.night #band .band-label {
     font-family: var(--book);
     font-weight: 400;
@@ -271,10 +267,6 @@ html.js.night #band .band-label,.night #band .band-label {
 @media (prefers-reduced-motion: no-preference) {    :is(.record-book,.guide-links) > summary { transition: color .25s ease; }
 }
 :is(.record-book,.guide-links) > summary:is(:hover,:focus-visible) { color: #fff2dd; }
-.reader-panel .aside:empty { min-height: 0; margin: 0; }
-.reader-panel .reader-source,.guide-links nav { display: flex; flex-wrap: wrap; margin: .8em 0 0; gap: 0 1.25em; }
-.guide-links nav { border-top: 1px solid #ecc48744; padding-top: .4em; }
-.guide-links nav a { display: flex; align-items: center; min-height: 44px; color: #ffe3bb; font-size: .93em; }
 
 .room-view { display: contents; }
 
@@ -323,11 +315,6 @@ html.js.night #band .band-label,.night #band .band-label {
         html.night #built-for { padding-bottom: 2.6svh; }
         html.night #built-for .acc summary { min-height: clamp(44px,11svh - 20px,52px); padding-block: .5rem; }
     }
-    html.night #reader {
-        min-height: calc(100svh + .7*var(--fall));
-        padding-top: max(6svh,2.2rem);
-        padding-bottom: calc(.7*var(--fall) + max(5svh,1.8rem));
-    }
     @media (prefers-reduced-motion:no-preference) {
         /* Match the wide vault's time on screen, including its overlap.
            Reveal the upper part of the same photograph above the statue. */
@@ -352,7 +339,7 @@ html.js.night #band .band-label,.night #band .band-label {
             height: calc(var(--tall) + var(--melt) - var(--crown));
         }
         html.js.night :is(#what-we-do,#built-for) > .shot,
-        html.js.night :is(#what-we-do .statement > span,.what-intro .statement > span,.reader-title),
+        html.js.night :is(#what-we-do .statement > span,.what-intro .statement > span),
         html.js.night #who-acts::before, html.js.night #who-acts .atlas { animation: none; }
         /* The next scene moves a full screen during the dissolve. WebKit
            can otherwise follow a child of that scene and skip the globe. */
@@ -372,8 +359,6 @@ html.js.night #band .band-label,.night #band .band-label {
             padding: inherit;
             z-index: 1;
         }
-        html.js.night #reader.held { height: var(--reader-height,auto); }
-        html.js.night #reader.held > .room-view { min-height: inherit; }
         /* Match the section ID used for the absolute artwork in iris.css.
            The envelope and the question share one viewport during the fade. */
         html.js.night #how-it-works.held > .ball,

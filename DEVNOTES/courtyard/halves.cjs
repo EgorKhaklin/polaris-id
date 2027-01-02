@@ -10,7 +10,7 @@ const site = path.join(process.argv[2],'cathedral'), tmp = fs.mkdtempSync(path.j
 const LIST = {
     'night/s':['night/course.webp','night/hewn.webp'],
     'tower/s':[...['land','roofs','color','milky','own','clouds','study-pages'].map(n => 'tower/'+n+'.webp'),'boards.webp'],
-    's':['course.webp','slabs.webp','hewn.webp','gate-form.webp','floor-court.webp','letter.webp','hand-arm.webp','hand-side.webp']
+    's':['course.webp','slabs.webp','hewn.webp','gate-form.webp','floor-court.webp']
 };
 const read = file => { const b = execFileSync('dwebp',['-quiet','-pam',file,'-o','-'],{maxBuffer:1e9}), end = b.indexOf('ENDHDR\n')+7, head = b.subarray(0,end).toString(), n = k => +head.match(new RegExp(k+' (\\d+)'))[1]; return {w:n('WIDTH'),h:n('HEIGHT'),n:n('DEPTH'),d:b.subarray(end)}; };
 const write = (file,{w,h,n,d}) => fs.writeFileSync(file,Buffer.concat([Buffer.from(`P7\nWIDTH ${w}\nHEIGHT ${h}\nDEPTH ${n}\nMAXVAL 255\nTUPLTYPE ${n === 4 ? 'RGB_ALPHA' : 'RGB'}\nENDHDR\n`),d]));

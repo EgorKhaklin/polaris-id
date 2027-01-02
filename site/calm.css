@@ -1,0 +1,104 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 Egor Khaklin and the Polaris contributors */
+
+/* The quiet pages between the scenes. They are paper: they lie over the film and slide like any other page, only the
+   first one comes in from the side (passage.css, .glide), and nothing in them has to be pressed. Two things live: the first letter is written as it comes up, and the candle by the mask burns. passage.js draws nothing while one covers
+   the whole window. */
+.calm {
+    --edge: max(6vw,var(--gutter),env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
+    position: relative;
+    z-index: 7;
+    box-sizing: border-box;
+    min-height: 130svh;
+    padding: clamp(84px,15svh,190px) var(--edge) clamp(84px,14svh,180px);
+    background: #07080b;
+    color: var(--nave-ink);
+    font: 400 clamp(16px,1.14vw,23px)/1.6 var(--font-sans);
+    letter-spacing: 0;
+    text-transform: none;
+}
+/* Its upper and lower edge are soft, as if the light of the scene fell on them. */
+.calm::before, .calm::after { content: ""; position: absolute; left: 0; right: 0; height: 15svh; pointer-events: none; }
+.calm::before { bottom: calc(100% - 1px); background: linear-gradient(#07080b00,#07080b8a 46%,#07080b); }
+.calm::after { top: calc(100% - 1px); background: linear-gradient(#07080b,#07080b8a 54%,#07080b00); }
+.calm-in { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.02fr); column-gap: clamp(36px,5.6vw,120px); align-items: center; max-width: 1680px; margin: 0 auto; }
+.calm h2 { margin: 0; font: 400 clamp(38px,4.5vw,92px)/1.06 var(--book); letter-spacing: -.035em; color: var(--nave-ink); text-wrap: balance; }
+.calm .gloss { margin: .7em 0 0; font: italic 400 clamp(20px,1.72vw,35px)/1.32 var(--book); letter-spacing: -.012em; color: #f3d7ab; text-wrap: balance; }
+.calm .lead { margin: 1.5em 0 0; max-width: 33em; font-size: 1.13em; line-height: 1.58; text-wrap: pretty; }
+.calm p { color: var(--nave-ink-2); }
+.calm .lead { color: var(--nave-ink); }
+.calm a { color: #f4c982; text-decoration-color: #c0976280; text-underline-offset: .28em; text-decoration-thickness: 1px; }
+.calm a:is(:hover,:focus-visible) { color: #fff2dd; }
+
+/* The picture belongs to the page. Its edges go out into the dark of the paper. */
+.calm figure { margin: 0; }
+.calm figure img { display: block; width: 100%; height: auto; }
+.calm figure > div {
+    position: relative;
+    isolation: isolate;
+    -webkit-mask: linear-gradient(90deg,#0000,#000 16% 88%,#0000),linear-gradient(#0000,#000 12% 84%,#0000);
+    mask: linear-gradient(90deg,#0000,#000 16% 88%,#0000),linear-gradient(#0000,#000 12% 84%,#0000);
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+}
+/* The light that comes along writes the letter: the pen needs none of its own. */
+.calm.led .ini-nib { visibility: hidden; }
+/* The flame is a picture of its own over a candle that is out, and the light it throws is another. Only how large they are,
+   how they lean and how bright they are changes, each in a time of its own, so that it never seems to repeat. */
+.candle :is(.flame-tip,.warmth) { position: absolute; mix-blend-mode: screen; pointer-events: none; }
+.candle .flame-tip { left: 86.857%; top: 2.92%; width: 7.286%; aspect-ratio: 102/154; background: url("cathedral/calm-flame.webp") center/100% 100% no-repeat; transform-origin: 50% 97%; }
+.candle .warmth { left: 42%; top: -34%; width: 97%; aspect-ratio: 1; background: radial-gradient(closest-side,#ffb45a40,#ff9a3c1f 30%,#ff8a2a0d 58%,#ff8a2a00); opacity: .7; }
+
+/* Three things, side by side. */
+.facts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: clamp(28px,3.4vw,76px); max-width: 1680px; margin: clamp(52px,9svh,120px) auto 0; }
+.facts > div, .whom > div { border-top: 1px solid #c0976259; padding-top: 1.25em; }
+.facts dt, .whom dt { margin: 0; font: 400 clamp(23px,1.9vw,39px)/1.2 var(--book); letter-spacing: -.018em; color: var(--nave-ink); }
+.facts dd, .whom dd { margin: .55em 0 0; color: var(--nave-ink-2); text-wrap: pretty; }
+
+/* Five groups of people, all of them at once. The picture stands still beside them. */
+.calm.people .calm-in { grid-template-columns: minmax(0,1fr) minmax(0,1.08fr); align-items: start; }
+.calm.people figure { margin-top: 1.4em; }
+.whom { display: grid; row-gap: 1.55em; margin: .35em 0 0; }
+/* As high as a finger needs, without moving the lines apart. */
+.whom dd a { display: inline-block; margin: -.5em 1.1em -.5em 0; padding: .5em 0; }
+
+/* Upright windows, and the low ones of a phone. A small window that is wider than high, as of an unfolded phone, has room for both columns. */
+@media (max-width: 619px), (max-width: 860px) and (max-height: 540px), (max-aspect-ratio: 27/25) {
+    .calm { --edge: max(7vw,var(--gutter)); padding-block: clamp(72px,12svh,140px) clamp(64px,11svh,130px); font-size: clamp(16px,2.1vw,20px); }
+    .calm-in, .calm.people .calm-in { grid-template-columns: minmax(0,1fr); row-gap: 8px; }
+    .calm h2 { font-size: clamp(38px,10.8vw,84px); }
+    .calm .gloss { font-size: clamp(20px,5.5vw,36px); }
+    .calm .lead { font-size: 1.08em; max-width: none; }
+    .calm figure { margin: 6px calc(-1*var(--edge)) 0; }
+    /* The envelope first. */
+    #invitation .calm-in > figure { order: -1; margin-top: -3svh; }
+    .facts { grid-template-columns: minmax(0,1fr); gap: 30px; margin-top: 26px; }
+    .facts dt, .whom dt { font-size: clamp(23px,6.1vw,38px); }
+    .calm.people figure { margin-top: 6px; order: 0; }
+    .whom { margin-top: 18px; row-gap: 26px; }
+}
+@media (min-width: 540px) and (max-height: 540px) and (orientation: landscape) {
+    .calm { padding-block: 62px 56px; font-size: 15px; }
+    /* A phone on its side has room for two columns, and the title is in the window with its picture. */
+    .calm-in, .calm.people .calm-in { grid-template-columns: minmax(0,1fr) minmax(0,.84fr); column-gap: 30px; align-items: start; }
+    #invitation .calm-in > figure, .calm.people figure { order: 0; margin: 0; }
+    .calm h2 { font-size: 34px; }
+    .calm .gloss { font-size: 18px; }
+    .facts { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 24px; margin-top: 30px; }
+    .facts dt, .whom dt { font-size: 21px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .candle.burning .flame-tip { animation: flame-tall 2.3s ease-in-out infinite, flame-lean 3.7s ease-in-out infinite, flame-light 1.7s ease-in-out infinite; }
+    .candle.burning .warmth { animation: flame-warm 2.9s ease-in-out infinite; }
+    @keyframes flame-tall { 0%, 100% { scale: 1 1; } 18% { scale: .97 1.06; } 36% { scale: 1.02 .955; } 52% { scale: .98 1.035; } 70% { scale: 1.025 .93; } 86% { scale: .985 1.02; } }
+    @keyframes flame-lean { 0%, 100% { rotate: 0deg; } 21% { rotate: 1.9deg; } 39% { rotate: -1.2deg; } 58% { rotate: .7deg; } 77% { rotate: -2.3deg; } }
+    @keyframes flame-light { 0%, 100% { opacity: 1; } 30% { opacity: .93; } 47% { opacity: .99; } 66% { opacity: .88; } 84% { opacity: .97; } }
+    @keyframes flame-warm { 0%, 100% { opacity: .72; } 17% { opacity: .9; } 34% { opacity: .58; } 52% { opacity: .82; } 71% { opacity: .5; } 88% { opacity: .78; } }
+}
+
+/* Without the film the two places that only it needs are not there. */
+html:not(.through) :is(#how-it-works,#built-for) { display: none; }
+html:not(.through) .calm { min-height: 0; }
+html:not(.through) .calm::before, html:not(.through) .calm::after { content: none; }
+@media print { .calm { min-height: 0; background: none; } .calm::before, .calm::after { content: none; } }

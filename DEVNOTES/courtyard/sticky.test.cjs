@@ -269,7 +269,7 @@ test('text on reading pages enters without moving against the scroll', () => {
     assert.doesNotMatch(reveal, /translate|transform/);
 });
 
-test('the reader holds on return and releases in time for the card to leave', () => {
+test('the scene at the doors holds on return and releases in time for the card to leave', () => {
     const js = fs.readFileSync(path.join(site,'bp.js'),'utf8');
     const css = fs.readFileSync(path.join(site,'type.css'),'utf8');
     const html = fs.readFileSync(path.join(site,'index.html'),'utf8');
@@ -297,21 +297,10 @@ test('the reader holds on return and releases in time for the card to leave', ()
             if (fixed) assert.ok(!node.style.translate);
         }
         room.fits=false;
+        room.held=undefined;
         env.moveRooms(room.top-10);
-        assert.ok(!fixed,'a long disclosure remains scrollable');
-        // An open reader can reserve its full measured height during the return.
-        const sizes = [];
-        node.style.setProperty = (k, v) => sizes.push([k,v]);
-        room.readerHeight = 1291.25;
-        room.held = undefined;
-        env.moveRooms(room.top-30);
-        assert.ok(fixed);
-        env.moveRooms(room.top-100);
-        assert.deepEqual(sizes,[['--reader-height','1291.25px']]);
-        env.moveRooms(room.top+32);
-        assert.ok(!fixed,'the full expanded reader must scroll past the viewport');
+        assert.ok(!fixed,'a room taller than the window remains scrollable');
     }
     assert.match(css,/#reader\.held\s*\{[^}]*animation-name:\s*fade-room-in/);
-    assert.match(css,/#reader\.held > \.room-view\s*\{[^}]*min-height:\s*inherit/);
-    assert.match(js,/top: stand\(receiver\)/);
+    assert.match(js,/top: stand\(berth\)/);
 });

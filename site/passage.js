@@ -5,7 +5,7 @@
 // Every position is a function of the scroll, so it all runs backwards too.
 (() => {
     'use strict';
-    const WIDE = 1672, SEAL = [1087,421], BOX = [687,109,800,560], LIMB = [960.0,507.9,2190.4,754.8], SCALE_ = 3.7, HEAP = [-2122,-420,2560,1152];
+    const WIDE = 1672, SEAL = [1087,421];
     // The flame in the picture of the mask, and the star printed on the card.
     const FLAME = [1567,826], CARD = [.4265,.409];
     const root = document.documentElement;
@@ -24,132 +24,21 @@
     const tallest = (node,height) => Math.max(height,Math.min(1.4*height,node.offsetHeight || 0));
     const chance = (i,n) => { const x = Math.sin(i*127.1+n*311.7)*43758.5453; return x-Math.floor(x); };
 
-    /* ---- one lamp for the rose, the wax and the paper ---- */
-    // The letter's picture is a mirror (FLIP), from the time when it was cut out of a painting. LEAN: how far the letter is turned about its seal. He sits at the left end of the table; it is his left hand, and the letter lies in it.
-    const FLIP = -1, LEAN = .15;
-    // Envelope: build/envelope.py; arm: hand/. HEAP: the box of both on the table, in dots from the seal (build/armlay.sh says all three). ELBOW: where the plain sleeve goes on behind it in a very wide window, and which way.
-    const ELBOW = [2855.7,1086.8,.9551,.2962];
-    const PLACE = 'attribute vec2 corner;uniform vec2 view,spot;uniform float unit;uniform vec4 box;uniform vec2 turn;uniform mat3 lay;varying vec2 uv,at;' +
+    /* ---- one lamp for the rose and the hand that holds it ---- */
+    const PLACE = 'attribute vec2 corner;uniform vec2 view,spot;uniform float unit;uniform vec4 box;uniform vec2 turn;varying vec2 uv,at;' +
         'void main(){uv=corner;vec2 q=(corner-.5)*box.zw;q=vec2(q.x*turn.x-q.y*turn.y,q.x*turn.y+q.y*turn.x)+box.xy;' +
-        'at=(q-spot)/unit;vec3 k=lay*vec3(q,1.);gl_Position=vec4(k.x/view.x*2.-k.z,k.z-k.y/view.y*2.,0.,k.z);}';
-    // The same for what has a body: a net, lifted by the map of heights. rise: where a point goes that stands one css px higher; tall: css px of the whole map; lift: how high all of it hangs.
-    const BODY = PLACE.replace('varying vec2 uv,at;','uniform sampler2D form;uniform vec4 part;uniform vec3 rise;uniform float tall,lift;varying vec2 uv,at;')
-        .replace('vec3 k=lay*vec3(q,1.);','vec3 k=lay*vec3(q,1.)+rise*(texture2D(form,part.xy+corner*part.zw).b*tall+lift);');
+        'at=(q-spot)/unit;gl_Position=vec4(q.x/view.x*2.-1.,1.-q.y/view.y*2.,0.,1.);}';
     const LAMP = 'precision highp float;'+(window.PolarisGL?.film || '\n#define filmOver(c) (c)\n')+'varying vec2 uv,at;uniform vec4 lamp;uniform float reach,veil;' +
         'const vec3 GOLD=vec3(1.,.83,.6),NIGHT=vec3(.0275,.0314,.0431);' +
         'float grain(vec2 p){return fract(sin(dot(floor(p),vec2(127.1,311.7)))*43758.5453);}' +
         'vec3 aim(out float fall){vec3 l=vec3(lamp.xy-at,lamp.z);float d=dot(l,l)/(reach*reach);fall=lamp.w/((1.+d)*(1.+d));return normalize(l);}';
-    // summit: the highest of all that lies over a place, in dots of the letter.
-    const PAPER = LAMP + 'float mottle(vec2 p){vec2 i=floor(p),f=fract(p);f*=f*(3.-2.*f);return mix(mix(grain(i),grain(i+vec2(1.,0.)),f.x),mix(grain(i+vec2(0.,1.)),grain(i+1.),f.x),f.y);}' +
-        'uniform sampler2D color,relief,form,tops;uniform vec4 part,zone;uniform float own,glow,hem,flip,shell,reachOf,hide;uniform vec2 turn;const vec2 SEAL=vec2(400.,312.),SIZE=vec2(800.,560.);const vec3 L3=vec3(.3,.59,.11);float summit(vec2 p){return (texture2D(tops,p).a-.3)*228.57;}' +
-        'vec3 knee(vec3 x){return mix(x,.62+.38*(1.-exp((.62-x)/.38)),step(.62,x));}float lobe(vec3 n,vec3 h,float r){float a=r*r;a*=a;float d=max(0.,dot(n,h));d=d*d*(a-1.)+1.;return a/(d*d);}' +
-        'void main(){vec4 c=texture2D(color,uv);if(c.a<.004)discard;' +
-        // Under the sheet that is seen lie the others, each torn a little differently: they show at the cut edge as soon as the eye looks from the side.
-        'if(shell<1.){float worn=mottle(uv*vec2(230.,197.)+shell*31.);if(c.a<.35+.55*worn)discard;float f0;vec3 l0=aim(f0);vec3 leaf=vec3(.60,.47,.33)*(.30+.46*shell)*(.8+.4*worn);gl_FragColor=filmOver(vec4(max(leaf*(own*vec3(1.1,1.2,1.5)+f0*(.22+.4*l0.z)*vec3(1.55,1.38,1.16)),NIGHT*.6),1.))*veil;return;}' +
-        'vec4 r=texture2D(relief,uv);float wax=r.b,own_=(r.a-.3)*45.71;vec2 e=r.rg*2.-1.;' +
-        // The arm (hand/dress.py): black leather and old gold. Its picture holds only what it is made of; all light on it is from here. For the thumb, which lies over the letter, the rest is left out (relief).
-        'if(hide>.5){float fur=r.a;if(fur<.01)discard;c*=fur;vec2 px=uv*zone.zw;vec4 f=texture2D(form,uv);float high=f.b*400.,open_=f.a;vec3 k=pow(max(c.rgb/max(c.a,.01),vec3(0.)),vec3(2.2)),lw=normalize(vec3(.18,-.62,.76)),cool=own*vec3(.72,.79,.98),tint=mix(vec3(1.),vec3(1.15,.40,.17),smoothstep(.2,1.,glow));' +
-        'float metal=smoothstep(.10,.24,k.r-k.b),pore=mottle(px*.62+7.);e=f.rg*2.-1.;e+=(vec2(mottle(px*.62),mottle(px*.62+31.))-.5)*.085*(1.-metal);e/=max(1.,length(e)*1.02);vec3 n=normalize(vec3(e,sqrt(max(.04,1.-dot(e,e)))));float fall;vec3 l=aim(fall);float side=dot(n,l),face=max(0.,side);vec3 h=normalize(l+vec3(0.,0.,1.));' +
-        'vec2 off=(lamp.xy-at)/max(.3,lamp.z);off*=min(1.,2.4/length(off));float mesh=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5,thrown=0.;for(int i=0;i<8;i++){float t=2.5+(float(i)+.5+mesh)*(float(i)+1.)*1.7;vec2 q=uv+off*t/zone.zw;if(q.x<0.||q.y<0.||q.x>1.||q.y>1.)break;thrown=max(thrown,smoothstep(0.,14.+.55*t,texture2D(form,q).b*400.-high-t));}' +
-        'float wrap=max(0.,(side+.20)/1.20),top=.25+.75*max(0.,dot(n,lw)),free=1.-.85*thrown,rough=mix(.42+.06*pore,.30,metal);vec3 f0=mix(vec3(.05),k*1.35,metal);' +
-        'vec3 v=k*(1.-metal)*(cool*2.3*top*open_+fall*tint*(.05+.95*wrap*wrap)*free*(.3+.7*open_)*vec3(7.4,5.9,4.5))+f0*lobe(n,h,rough)*face*free*open_*fall*tint*vec3(1.35,1.08,.78)*mix(1.25,.95,metal)+f0*lobe(n,normalize(lw+vec3(0.,0.,1.)),rough+.06)*open_*open_*cool*mix(.80,.34,metal)+(.014+.24*metal)*pow(1.-max(0.,n.z),3.)*open_*(cool*.9+fall*tint*wrap*free*vec3(.5,.4,.3))+metal*k*(cool*.30*top+fall*tint*.75*wrap*free)*(.35+.65*open_);' +
-        'vec3 lit=sqrt(1.-exp(-1.15*v))*c.a;float still_=hem*(1.-smoothstep(reachOf,reachOf+.10,uv.x));lit=mix(lit,c.a*NIGHT+max(vec3(0.),lit-c.a*NIGHT)*.17,still_);gl_FragColor=filmOver(vec4(max(lit,c.a*NIGHT*.8),c.a))*veil;return;}' +
-        // The large forms, and how open each place lies: the map of heights.
-        'vec2 fu=uv;vec4 f=texture2D(form,uv);float open_=f.a,high=f.b*160.;{float o=0.;for(int i=0;i<6;i++){float a=float(i)*1.0472+.3;o+=clamp((summit(fu+vec2(cos(a),sin(a))*17./SIZE)-high)/24.,0.,1.);}open_=1.-.6*o/6.;}e+=(f.rg*2.-1.)*(1.-wax);e/=max(1.,length(e)*1.03);' +
-        'vec2 g=uv*vec2(1964.,1682.);e+=(vec2(grain(g),grain(g+17.))-.5)*mix(.022,.012,wax);e.x*=flip;' +
-        'vec3 n=normalize(vec3(e,sqrt(max(.05,1.-dot(e,e)))));float fall;vec3 l=aim(fall);float side=dot(n,l),face=max(0.,side);vec3 h=normalize(l+vec3(0.,0.,1.));' +
-        'float lum=dot(c.rgb,L3),shine=pow(max(0.,dot(n,h)),9.)*.012;' +
-        // The wax stands on the paper and keeps the light off it, longer the lower the light.
-        'vec2 px=(uv*SIZE-SEAL),off=lamp.xy-at;off=vec2((off.x*turn.x+off.y*turn.y)*flip,off.y*turn.x-off.x*turn.y)/max(.3,lamp.z);off*=min(1.,2.2/length(off));' +
-        'float mesh=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5,under=0.;if(dot(px,px)<48400.)for(int i=0;i<7;i++){float k=max(0.,float(i)+mesh);under+=texture2D(relief,uv+off*(1.5+3.1*k)/SIZE).b*(1.-.09*k);}under=min(1.,under/4.6)*(1.-wax);' +
-        'float close=0.;if(dot(px,px)<48400.)for(int i=0;i<8;i++){float a=float(i)*.7854;vec2 v=vec2(cos(a),sin(a));close+=texture2D(relief,uv+v*7./SIZE).b*(.18+1.9*max(0.,dot(v,off)/max(.001,length(off))));}close=close/8.*(1.-wax);' +
-        // Once the spark has gone into the seal, what reaches the paper has come through the wax, and is as red as it.
-        'float within=smoothstep(.2,1.,glow);under*=1.-within;' +
-        // What stands higher towards the light keeps it off: the thumb off the paper, the flap off the sheet below it.
-        'float thrown=0.;for(int i=0;i<9;i++){float t=2.+(float(i)+.5+mesh)*(float(i)+1.)*1.55;vec2 p=fu+off*t/SIZE;if(p.x<0.||p.y<0.||p.x>1.||p.y>1.)break;thrown=max(thrown,smoothstep(0.,5.+.22*t,summit(p)-high-t));}' +
-        // The same close by, for the edges of the flaps: their own small height is in the fine picture.
-        'if(wax<.5)for(int i=0;i<6;i++){float t=.7+(float(i)+.5+mesh)*(float(i)+1.)*.52;vec4 o=texture2D(relief,uv+off*t/SIZE);thrown=max(thrown,.80*smoothstep(0.,1.6+.42*t,(o.a-.3)*45.71*(1.-o.b)-own_-t));}thrown*=1.-within;' +
-        'vec3 lit=c.rgb*(own*vec3(.86,.80,.80)*(1.-.5*close)*(.30+.70*open_)+fall*(.13+.91*face)*(1.-.8*under)*(1.-.22*close)*(1.-.84*thrown)*(.55+.45*open_)*mix(vec3(1.55,1.38,1.16),vec3(1.62,.82,.5),within))+c.a*GOLD*shine*fall;lit=knee(lit);' +
-        // Wax. The light goes in a little way and comes out red beside where it fell, and a skin like glass lies over it.
-        'if(wax>.004){float rose=smoothstep(.02,.1,c.g-c.b*.55),rough=mix(.27,.5,rose);' +
-        'vec3 k=c.rgb*c.rgb*1.5;' +
-        // Its own shadows: the lip on the field, the petals on each other.
-        'float up=own_,rise=l.z/max(.05,length(l.xy)),dark=0.;vec2 way=off/max(.001,length(off));' +
-        'for(int i=0;i<9;i++){float s=1.6+float(i)*(1.4+.42*float(i));vec4 o=texture2D(relief,uv+way*s/SIZE);dark=max(dark,((o.a-.3)*45.71*o.b-up-.5-s*rise)/(1.2+.22*s));}' +
-        'float open=1.-.9*clamp(dark,0.,1.);' +
-        'vec3 soft=vec3(max(0.,(side+.55)/1.55),max(0.,(side+.12)/1.12),face);soft*=soft*mix(1.,.6,soft.x);' +
-        'vec3 cold=own*vec3(.5,.66,1.)*(.35+.65*max(0.,dot(n,vec3(-.42,-.6,.68))));' +
-        'float f=(.04+.5*pow(1.-max(0.,n.z),4.))*smoothstep(.2,.75,n.z)*smoothstep(.0,.3,max(c.r,.05));' +
-        // Right under the spark the wax stays red: only its skin may go white.
-        'fall*=(1.-.94*within)*(1.-.75*thrown);vec3 w=k*(cold*1.1+1.2*fall/(1.+.32*fall)*soft*mix(vec3(.55,.2,.18),vec3(1.),open)*vec3(1.95,1.55,1.2));' +
-        'w+=GOLD*fall*face*open*f*(lobe(n,h,rough)*.5+lobe(n,h,rough*2.)*.35*mix(.35,1.,smoothstep(0.,.06,1.-n.z)))+vec3(.45,.6,1.)*own*f*lobe(n,normalize(vec3(-.42,-.6,1.68)),rough)*.35;' +
-        // Light that has gone into the wax comes back through its raised parts.
-        // It is ruby then, not fire: the green and the blue stay in the wax, and only the highest lips turn gold.
-        'float deep=exp(-dot(at,at)*1.25);w+=glow*(1.-within)*deep*(k*vec3(1.5,.6,.42)*.5+vec3(.1,.004,.002)*(.25+.75*n.z*n.z));' +
-        // With the spark inside, the seal is its own lantern. The farther the way through the wax, the darker and redder: the field
-        // is thin, the petals and the lip are thick, and the gilding lets nothing through.
-        'if(within>0.){float far=length(at),thick=.2+1.18*far+up*.05;thick*=.84+.22*mottle(px*.045+3.)+.13*mottle(px*.13+9.);' +
-        'w+=glow*within*(4.8*exp(-vec3(1.85,4.7,7.5)*thick)*(.5+.5*n.z+.9*(1.-n.z)*smoothstep(1.2,.2,far))+vec3(1.,.17,.02)*.5*exp(-far*far*20.))*(1.-.5*rose);}' +
-        'lit=mix(lit,sqrt(1.-exp(-w*1.05)),wax);}' +
-        'gl_FragColor=filmOver(vec4(max(lit,c.a*NIGHT),c.a))*veil;}';
-    // The arm as a body (hand/dress.py body): a net of its own, seen from above by one picture and from the front by another; tag says which, and whether it is part of what lies over the letter. While the eye hangs
-    // straight over it all this is the same as the flat picture; as soon as it tilts, the arm has sides. up_: how high a point is, look: where the eye is.
-    const FRAME = 'uniform vec4 ends;uniform vec2 rows;', BONES = 'attribute vec3 bone_;attribute vec4 face;'+FRAME+'uniform vec2 view,spot;uniform float unit,lift;uniform vec4 box;uniform vec2 turn;uniform mat3 lay;uniform vec3 rise;varying vec2 uv,uv2,at;varying vec3 shape;varying float tag,up_;' +
-        'void main(){vec3 bone=bone_*.025;vec2 d=(bone.xy-vec2(ends.x+ends.y,ends.z+ends.w)*.5)*vec2(1.,-1.)*box.z,q=vec2(d.x*turn.x-d.y*turn.y,d.x*turn.y+d.y*turn.x)+box.xy;float high=(bone.z+2.*box.w)*box.z+lift;up_=high/unit;at=(q-spot)/unit;uv=vec2((bone.x-ends.x)/(ends.y-ends.x),(ends.w-bone.y)/(ends.w-ends.z));' +
-        'uv2=vec2(uv.x,(rows.y-(bone.y*.61566+bone.z*.78801))/(rows.y-rows.x));tag=face.w;vec3 m=face.xyz*vec3(1.,-1.,1.);shape=vec3(m.x*turn.x-m.y*turn.y,m.x*turn.y+m.y*turn.x,m.z);' +
-        'vec3 k=lay*vec3(q,1.)+rise*high;float far=(k.z-1.)/(k.z+1.);if(abs(rise.z)<1e-7)far-=high*2e-4;gl_Position=vec4(k.x/view.x*2.-k.z,k.z-k.y/view.y*2.,far*k.z,k.z);}';
-    const LEATHER = PAPER.slice(0,PAPER.indexOf('uniform sampler2D color,relief')).replace('varying vec2 uv,at;','varying vec2 uv,uv2,at;varying vec3 shape;varying float tag,up_;')+'uniform sampler2D color,form,color2,form2;uniform vec4 zone;uniform float own,glow,hem,reachOf,over,dot_;uniform vec2 lean;uniform vec3 look;' +
-        'float lobe(vec3 n,vec3 h,float r){float a=r*r;a*=a;float d=max(0.,dot(n,h));d=d*d*(a-1.)+1.;return a/(d*d);}void main(){' +
-        'float side_=step(0.,tag);if(over>.5&&abs(tag)<.6)discard;vec4 fa=texture2D(form,uv),fb=texture2D(form2,uv2),c=vec4(mix(texture2D(color,uv).rgb,texture2D(color2,uv2).rgb,side_),1.);float plain=max(1.-step(.2,abs(tag)),step(.62,-tag)*step(-tag,.8));c.rgb=mix(c.rgb,vec3(.135,.128,.125),plain);c.a=clamp((uv.x-.009)/.072,0.,1.);c.a=c.a*c.a*(3.-2.*c.a);c.rgb*=c.a;vec2 px=mix(uv,uv2,side_)*zone.zw;float high=fa.b*400.,open_=mix(fa.a,fb.b,side_);vec3 k=pow(max(c.rgb/max(c.a,.01),vec3(0.)),vec3(2.2)),lw=normalize(vec3(.18,-.62,.76)),cool=own*vec3(.72,.79,.98),tint=mix(vec3(1.),vec3(1.15,.40,.17),smoothstep(.2,1.,glow));' +
-        'float metal=smoothstep(.10,.24,k.r-k.b),pore=mottle(px*.62+7.);vec2 e=mix(fa.rg,fb.rg,side_)*2.-1.;e+=(vec2(mottle(px*.62),mottle(px*.62+31.))-.5)*.085*(1.-metal);e/=max(1.,length(e)*1.02);float r_=sqrt(max(.04,1.-dot(e,e)));vec3 n=normalize(side_>.5?vec3(e.x,r_,e.y):vec3(e,r_));n=normalize(mix(n,normalize(normalize(shape)+vec3(mottle(px*.62)-.5,mottle(px*.62+31.)-.5,0.)*.22),plain));open_=mix(open_,.80,plain);vec3 l=vec3(lamp.xy-at,lamp.z-up_);float d_=dot(l,l)/(reach*reach),fall=lamp.w/((1.+d_)*(1.+d_));l=normalize(l);float side=dot(n,l),face=max(0.,side);vec3 h=normalize(l+look);' +
-        'vec2 off=(lamp.xy-at)/max(.3,lamp.z);off*=min(1.,2.4/length(off));float mesh=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5,thrown=0.;if(side_<.5&&fall>.004)for(int i=0;i<8;i++){float t=2.5+(float(i)+.5+mesh)*(float(i)+1.)*1.7;vec2 q=uv+off*t/zone.zw;if(q.x<0.||q.y<0.||q.x>1.||q.y>1.)break;thrown=max(thrown,smoothstep(0.,14.+.55*t,texture2D(form,q).b*400.-high-t));}' +
-        // The letter lies over the palm and keeps the light off it: where the way to the lamp goes through the sheet. The deeper the hand under it, the softer.
-        'if(up_<0.&&over<.5){vec2 w=(at-(lamp.xy-at)/max(.3,lamp.z-up_)*up_)*dot_;w=vec2(w.x*lean.x+w.y*lean.y,w.y*lean.x-w.x*lean.y);w=abs(w-vec2(0.,-32.))-vec2(369.,244.);float deep_=3.-up_*dot_*.42;thrown=max(thrown,smoothstep(deep_,-deep_,max(w.x,w.y)));open_*=1.-.55*smoothstep(26.,-10.,max(w.x,w.y));}' +
-        'float wrap=max(0.,(side+.20)/1.20),top=.25+.75*max(0.,dot(n,lw)),free=1.-.85*thrown,rough=mix(.42+.06*pore,.30,metal);vec3 f0=mix(vec3(.05),k*1.35,metal);' +
-        'vec3 v=k*(1.-metal)*(cool*2.3*top*open_+fall*tint*(.05+.95*wrap*wrap)*free*(.3+.7*open_)*vec3(7.4,5.9,4.5))+f0*lobe(n,h,rough)*face*free*open_*fall*tint*vec3(1.35,1.08,.78)*mix(1.25,.95,metal)+f0*lobe(n,normalize(lw+look),rough+.06)*open_*open_*cool*mix(.80,.34,metal)+(.014+.24*metal)*pow(1.-max(0.,dot(n,look)),3.)*open_*(cool*.9+fall*tint*wrap*free*vec3(.5,.4,.3))+metal*k*(cool*.30*top+fall*tint*.75*wrap*free)*(.35+.65*open_);' +
-        'vec3 lit=sqrt(1.-exp(-1.15*v))*c.a;float still_=hem*(1.-smoothstep(reachOf,reachOf+.10,uv.x));lit=mix(lit,c.a*NIGHT+max(vec3(0.),lit-c.a*NIGHT)*.17,still_);float edge=smoothstep(.0,.20,dot(normalize(shape),look));gl_FragColor=filmOver(vec4(max(lit,c.a*NIGHT*.8),c.a))*veil*edge;}';
-    // His arm goes on where the painting ends: a sleeve of black velvet, drawn as the tube it is. It begins under the cuff, along its line; behind it the cloth is pushed together, further back it falls in long folds.
-    // behind: dots of the letter from the cuff back; w: round about, -1 to 1. base, ax, ay: where the elbow lies in the window and where one dot to the right and one down go.
-    const WAIST = 'float half_(float b){return 212.+.075*max(0.,b)+4.*sin(b*.0173+1.)+2.5*sin(b*.041);}';
-    const TUBE = 'attribute vec2 corner;uniform vec2 view,spot,base,ax,ay;uniform float unit,lift,scale;uniform vec4 elbow;uniform mat3 lay;uniform vec3 rise;varying vec2 uv,at;'+WAIST+
-        'void main(){float b=-46.+1500.*corner.x*corner.x*.55+1500.*corner.x*.45,w=corner.y*2.-1.,a=w*1.5708,h=half_(b),across=h*sin(a),along=b;vec2 d=elbow.zw,p=d*along+vec2(d.y,-d.x)*across,q=base+ax*p.x+ay*p.y;uv=vec2(b,w);at=(q-spot)/unit;' +
-        'vec3 k=lay*vec3(q,1.)+rise*(h*.42*cos(a)*scale+lift);gl_Position=vec4(k.x/view.x*2.-k.z,k.z-k.y/view.y*2.,0.,k.z);}';
-    const SLEEVE = LAMP + WAIST + 'uniform float own,scale;uniform vec2 ax,ay;uniform vec4 elbow;' +
-        'float soft_(vec2 p){vec2 i=floor(p),f=fract(p);f*=f*(3.-2.*f);return mix(mix(grain(i),grain(i+vec2(1.,0.)),f.x),mix(grain(i+vec2(0.,1.)),grain(i+1.),f.x),f.y);}' +
-        'float ridge(float x){x=.5+.5*sin(x);return x*x*(1.6-.6*x);}' +
-        // Folds: short bows behind the cuff, that die away towards the edges and into each other; long ones further back. In dots of the letter.
-        'float fold(vec2 q){float b=q.x,w=q.y,n=exp(-max(0.,b)*.0030),s=soft_(vec2(b*.0055+3.,w*1.6)),bow=b*.030+1.9*(w+.15)*(w+.15)+2.6*s;return n*(26.*ridge(bow)*(.35+.65*soft_(vec2(b*.012,w*2.3+5.)))+9.*ridge(bow*2.1+w*4.))+(1.-n)*30.*ridge(w*5.4+1.2*sin(b*.0060)+b*.0019+2.2*s)*(.4+.6*soft_(vec2(b*.0035+7.,w*1.3)));}' +
-        'void main(){float b=uv.x,w=uv.y,a=w*1.5708,h=half_(b),fall;vec3 l=aim(fall);vec2 d=elbow.zw,away=normalize(ax*d.x+ay*d.y),over=normalize(ax*d.y-ay*d.x);' +
-        'float fa=(fold(vec2(b+4.,w))-fold(vec2(b-4.,w)))/8.,fw=(fold(vec2(b,w+.02))-fold(vec2(b,w-.02)))/(.04*h*1.5708*max(.25,cos(a)));' +
-        'vec3 n=normalize(vec3(over*(.62*sin(a)-fw*cos(a))-away*fa,max(.02,cos(a)))),lw=vec3(.18,-.62,.76);float side=dot(n,l),wrap=max(0.,(side+.30)/1.30),rim=pow(1.-max(0.,n.z),2.4),top=.22+.78*max(0.,dot(n,lw)),deep=clamp(.58+.024*fold(uv),.35,1.15)*(.62+.38*cos(a));' +
-        'vec3 nap=vec3(.088,.086,.094)*(.80+.24*soft_(vec2(b*.05,w*9.))+.26*soft_(vec2(b*.42,w*66.)));' +
-        'vec3 v=nap*(own*vec3(4.5,4.9,5.7)*top*deep+fall*(.10+.90*wrap)*deep*vec3(2.5,2.0,1.55))+rim*(own*vec3(1.4,1.6,2.0)*top+fall*vec3(.62,.49,.37)*wrap)*deep;' +
-        'float on=smoothstep(-26.,16.,b);gl_FragColor=filmOver(vec4(max(v,NIGHT*(.70+.30*cos(a))),1.))*(on*veil);}';
-    // The table it lies on. Boards of oak, and the shadow of the letter on them.
-    // Every board is its own: the five that the letter lies on are as they were painted, each of the others comes from another place in the picture, turned round or not, darker or paler. The same sum stands in tower.js.
-    const TABLE = LAMP + 'vec2 plank_(vec2 u,float b,float set_,float at_,out float own){float f=fract(u.x*5.);own=1.;if(set_<.5&&b>=0.&&b<5.)return u;float g=set_>.5?floor(b/3.)+177.:b;vec2 h=fract(sin(vec2(g*12.9898+1.,g*78.233+4.))*4375.5453);own=.78+.46*h.y;return vec2((mod(floor(h.x*5.)+at_,5.)+f)/5.,(h.y<.5?-u.y:u.y)+h.x*3.7+g*.37);}uniform sampler2D color,relief;uniform vec3 cam;uniform vec2 slip;uniform vec4 leaf;uniform float own,bare,full;const vec3 L=vec3(.3,.59,.11);vec3 knee(vec3 x){return mix(x,.55+.45*(1.-exp((.55-x)/.45)),step(.55,x));}' +
-        // How high something stands over this place, in dots of the letter: letter, hand and arm in one map.
-        'float heap(vec2 p){return texture2D(relief,(p-leaf.xy)/leaf.zw).r*400.;}' +
-        // Where letter and arm lie in front nothing of the wood is worked out (full: both are drawn whole), and where no light falls no shadow is looked for. Once the tower's own boards are seen (bare) only the shadow is left.
-        'void main(){vec2 p=at-slip;p=vec2(p.x*cam.x+p.y*cam.y,p.y*cam.x-p.x*cam.y)/cam.z;if(full>.5&&p.x>leaf.x+300.&&min(heap(p),min(min(heap(p+vec2(9.,0.)),heap(p-vec2(9.,0.))),min(heap(p+vec2(0.,9.)),heap(p-vec2(0.,9.)))))>62.){gl_FragColor=filmOver(vec4(NIGHT,1.))*veil;return;}' +
-        'float fall;vec3 l=aim(fall);vec2 away=(at-lamp.xy)/max(lamp.z,.3);away=vec2(away.x*cam.x+away.y*cam.y,away.y*cam.x-away.x*cam.y)/cam.z;vec2 to=-away*cam.z;to*=min(1.,3./max(.001,length(to)));float mesh=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5,dim=0.;' +
-        // The letter keeps the light off the wood beside it, more the lower the light.
-        'if(fall>.004||bare>0.)for(int i=0;i<11;i++){float t=1.5+(float(i)+.5+mesh)*(float(i)+1.)*1.45;dim=max(dim,smoothstep(0.,7.+.5*t,heap(p+to*t)-t)*(1.-.0024*t));}' +
-        'float rim=0.;for(int i=0;i<8;i++){float a=float(i)*.7854;vec2 v=vec2(cos(a),sin(a));rim+=min(1.,heap(p+v*(15.+mesh*9.))/70.);}rim/=8.;float lit=(1.-.86*dim)*(1.-.55*rim);if(bare>=1.){gl_FragColor=vec4(0.,0.,0.,veil*(1.-lit*(1.-.30*rim)));return;}' +
-        'vec2 u=vec2(p.y/1180.+.36,p.x/1770.+.2);vec2 s=vec2(.0016,.0011);float one=floor(u.x*5.),in_=fract(u.x*5.),mine,joint=(one<0.||one>=5.||one==4.&&in_>.9||one==0.&&in_<.1)?smoothstep(0.,.016,min(in_,1.-in_)):1.;u=plank_(u,one,0.,0.,mine);mine*=joint;' +
-        'vec3 c=mix(texture2D(color,u,.6).rgb,texture2D(color,u,2.6).rgb,.55);float m=dot(c,L);vec2 e=vec2(dot(texture2D(color,u-vec2(0.,s.y)).rgb-texture2D(color,u+vec2(0.,s.y)).rgb,L),dot(texture2D(color,u-vec2(s.x,0.)).rgb-texture2D(color,u+vec2(s.x,0.)).rgb,L))*vec2(.6,1.);' +
-        'e/=max(1.,length(e)*1.2);vec3 n=normalize(vec3(e,sqrt(max(.05,1.-dot(e,e)))));float face=max(0.,dot(n,l));vec3 h=normalize(l+vec3(0.,0.,1.));' +
-        'vec3 k=c*c*mine;k=mix(k,vec3(dot(k,L)),.3)*vec3(1.04,.94,.82);' +
-        'vec3 sheen=normalize(vec3(e.x*.12,e.y*.4,1.));float glint=pow(max(0.,dot(sheen,normalize(vec3(h.x*.55,h.y,h.z)))),44.);' +
-        // Once the moon lies on the table, the tower's own boards are seen, and only the shadow of the letter is still laid on them from here.
-        'gl_FragColor=filmOver(vec4(knee(NIGHT+k*(own*vec3(.5,.66,1.)*(1.-.75*rim)+fall*(.16+face)*lit*vec3(3.3,2.6,1.9))+GOLD*glint*.11*fall*lit*(.35+1.4*m)),1.))*veil;if(bare>0.)gl_FragColor=vec4(gl_FragColor.rgb*(1.-bare),veil*mix(1.,1.-lit*(1.-.30*rim),bare));}';
     const ROSE = LAMP + 'uniform sampler2D color;uniform float own;void main(){vec4 c=texture2D(color,uv);if(c.a<.004)discard;const vec3 L=vec3(.3,.59,.11);const float s=.0045;' +
         'vec2 e=vec2(dot(texture2D(color,uv-vec2(s,0.)).rgb-texture2D(color,uv+vec2(s,0.)).rgb,L),dot(texture2D(color,uv-vec2(0.,s)).rgb-texture2D(color,uv+vec2(0.,s)).rgb,L))*3.4;' +
         'e/=max(1.,length(e)*1.2);vec3 n=normalize(vec3(e,sqrt(max(.05,1.-dot(e,e)))));float fall;vec3 l=aim(fall);float face=max(0.,dot(n,l));vec3 h=normalize(l+vec3(0.,0.,1.));' +
         // With no light near it, only its form is left, in the cool of the hand (see asleep in offering.js), and a breath of its red.
         'float form=pow(dot(c.rgb,vec3(.56,.27,.17))/c.a/.53,1.5);gl_FragColor=filmOver(vec4(max(c.a*own*(NIGHT+form*vec3(.25,.141,.18))+c.rgb*fall*(face*vec3(1.7,1.35,1.1)+vec3(.95,.3,.2))+c.a*GOLD*pow(max(0.,dot(n,h)),16.)*.16*fall,c.a*NIGHT),c.a))*veil;}';
     // The marble hand. The lamp is warm on it, and the stem keeps its green.
-    const STONE = LAMP + 'uniform sampler2D color,form;uniform float own,gone;uniform vec2 turn;void main(){vec4 c=texture2D(color,uv);if(c.a<.004)discard;vec3 f=texture2D(form,uv).rgb;' +
+    const STONE = LAMP + 'uniform sampler2D color,form;uniform float own;uniform vec2 turn;void main(){vec4 c=texture2D(color,uv);if(c.a<.004)discard;vec3 f=texture2D(form,uv).rgb;' +
         // Which way the stone faces. The sheet it is on is turned a little, and that with it.
         'vec2 e=f.rg*2.-1.;e=vec2(e.x*turn.x-e.y*turn.y,e.x*turn.y+e.y*turn.x);e/=max(1.,length(e)*1.02);vec3 n=normalize(vec3(e,sqrt(max(.03,1.-dot(e,e)))));' +
         // The light dies away down his arm, where the picture behind goes on.
@@ -163,10 +52,10 @@
         'float shade=mix(1.,.2+.4*smoothstep(.365,.43,uv.y),smoothstep(.3,.335,uv.y));' +
         'vec3 green=c.rgb/c.a;green=mix(vec3(dot(green,vec3(.3,.59,.11))),green,.8);warm=mix(warm,green*vec3(1.7,1.5,1.1)*(.08+1.1*face)*shade,leaf);cold=mix(cold,green*vec3(.2,.26,.36)*shade,leaf);' +
         'vec3 k=cold*own+1.-exp(-warm*fall*1.12);k+=vec3(1.,.86,.62)*(pow(max(0.,dot(n,h)),26.)*.05+pow(max(0.,dot(n,h)),90.)*.2)*fall*stone;' +
-        'gl_FragColor=filmOver(vec4(max(k,NIGHT)*c.a,c.a))*veil*(1.-smoothstep(1.02-1.1*gone,1.40-1.1*gone,length((uv-vec2(.79,.25))*vec2(1.5,1.))));}';
+        'gl_FragColor=filmOver(vec4(max(k,NIGHT)*c.a,c.a))*veil*(1.-smoothstep(1.02,1.40,length((uv-vec2(.79,.25))*vec2(1.5,1.))));}';
 
-    async function studio(canvas, cut, rose, palm, wood) {
-        const options = {alpha:true,antialias:false,depth:true,powerPreference:'low-power'};
+    async function studio(canvas, rose, palm) {
+        const options = {alpha:true,antialias:false,depth:false,powerPreference:'low-power'};
         await lull();
         const gl = window.PolarisGL ? window.PolarisGL.context(canvas,options) : canvas.getContext('webgl',options);
         if (!gl) return null;
@@ -181,7 +70,6 @@
                 gl.attachShader(program,shader);
             }
             gl.bindAttribLocation(program,0,'corner');
-            if (vertex === BONES) { gl.bindAttribLocation(program,1,'bone_'); gl.bindAttribLocation(program,2,'face'); }
             gl.linkProgram(program);
             return program;
         };
@@ -199,9 +87,9 @@
             }
             return {program,at};
         };
-        const flat = !gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS), sent = [send(flat ? BODY.replace(/texture2D\([^)]*\)\.b/,'0.') : BODY,PAPER),send(PLACE,ROSE),palm && send(PLACE,STONE),wood && send(PLACE,TABLE),send(TUBE,SLEEVE),cut.pictures.net && send(BONES,LEATHER)], ready = [];
+        const sent = [send(PLACE,ROSE),palm && send(PLACE,STONE)], ready = [];
         for (const program of sent) ready.push(await build(program));
-        const [paper,flower,stone,table,sleeve,bones] = ready;
+        const [flower,stone] = ready;
         const load = fill => {
             const texture = gl.createTexture();
             gl.bindTexture(gl.TEXTURE_2D,texture);
@@ -210,57 +98,15 @@
             for (const kind of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D,kind,gl.LINEAR);
             return texture;
         };
-        const raw = (data,{w,h}) => load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,data));
-        const plush = raw(new Uint8Array([128,128,0,255]),{w:1,h:1});
         await idle();
-        const sheetOf = picture => { const texture = load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,picture)); picture.close?.(); return texture; }, {letter:sheet_,relief:lines,letterForm,heap:pile,arm,armForm,over} = cut.pictures;
-        const relief = sheetOf(lines);
-        await lull();
-        const heights = sheetOf(letterForm), heaps = sheetOf(pile);
-        await idle();
-        await lull();
-        const limb = {form:sheetOf(armForm)};
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
-        await lull();
-        const color = sheetOf(sheet_);
-        await lull();
-        if (!bones) { limb.color = sheetOf(arm); await lull(); }
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
-        if (!bones) limb.over = sheetOf(over);
-        if (bones) {
-            const {net,front,frontForm} = cut.pictures, [points,faces,over] = new Uint32Array(net,0,3), at = 40, turn = at+6*points+(points%2 ? 2 : 0), ways = turn+4*points, hold = (kind,data) => { const buffer = gl.createBuffer(); gl.bindBuffer(kind,buffer); gl.bufferData(kind,data,gl.STATIC_DRAW); return buffer; };
-            await lull();
-            limb.body = {points:hold(gl.ARRAY_BUFFER,new Int16Array(net,at,3*points)),turns:hold(gl.ARRAY_BUFFER,new Int8Array(net,turn,4*points)),ways:hold(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(net,ways,3*faces)),faces,over,ends:[...new Float32Array(net,16,4)],rows:[...new Float32Array(net,32,2)]};
-            await lull(); limb.whole = sheetOf(arm); await lull(); limb.color2 = sheetOf(front); await lull(); limb.form2 = sheetOf(frontForm);
-        }
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
         const bloom = load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,rose));
         await lull();
         const skin = palm && load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,palm.canvas));
         await lull();
         const form = palm && load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,palm.form));
-        await lull();
-        const boards = wood && load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,wood));
-        if (boards) {
-            gl.generateMipmap(gl.TEXTURE_2D);
-            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-            for (const side of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,side,gl.REPEAT);
-            const fine = gl.getExtension('EXT_texture_filter_anisotropic');
-            if (fine) gl.texParameterf(gl.TEXTURE_2D,fine.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(fine.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-        }
         const store = data => { const buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buffer); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW); return buffer; };
         const quad = store([0,0,1,0,0,1,1,1]);
-        // A net of n by m meshes, from the far side to the near one, so that what stands in front is drawn last.
-        const net = (n,m) => {
-            const spots = [], ways = [];
-            for (let j = 0; j <= m; j++) for (let i = 0; i <= n; i++) spots.push(i/n,j/m);
-            for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) { const a = j*(n+1)+i; ways.push(a,a+1,a+n+1,a+1,a+n+2,a+n+1); }
-            const buffer = store(spots), index = gl.createBuffer();
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);
-            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(ways),gl.STATIC_DRAW);
-            return () => { gl.bindBuffer(gl.ARRAY_BUFFER,buffer); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index); gl.drawElements(gl.TRIANGLES,ways.length,gl.UNSIGNED_SHORT,0); };
-        };
-        const cloth = net(84,72), pipe = net(44,28);
         gl.enableVertexAttribArray(0);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
@@ -277,7 +123,6 @@
                 gl.uniform1f(at.unit,unit);
                 gl.uniform4f(at.box,...box);
                 gl.uniform2f(at.turn,Math.cos(angle),Math.sin(angle));
-                gl.uniformMatrix3fv(at.lay,false,cue.lay ? cue.lay.m : [1,0,0,0,1,0,0,0,1]);
                 gl.uniform4f(at.lamp,...cue.lamp);
                 gl.uniform1f(at.reach,cue.reach);
                 gl.uniform1f(at.veil,veil);
@@ -285,20 +130,6 @@
             };
             gl.bindBuffer(gl.ARRAY_BUFFER,quad);
             gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
-            if (table && cue.veil > .004 && !cue.lay?.gone) {
-                gl.activeTexture(gl.TEXTURE1);
-                gl.bindTexture(gl.TEXTURE_2D,heaps);
-                gl.activeTexture(gl.TEXTURE0);
-                gl.bindTexture(gl.TEXTURE_2D,boards);
-                sheet(table,cue.lay ? cue.lay.table : [view.width/2,view.height/2,view.width,view.height],0,cue.veil);
-                gl.uniform1i(table.at.relief,1);
-                gl.uniform3f(table.at.cam,Math.cos(cue.roll),Math.sin(cue.roll),cue.scale/unit);
-                gl.uniform2f(table.at.slip,cue.shift[0]/unit,cue.shift[1]/unit);
-                gl.uniform4f(table.at.leaf,...HEAP);
-                gl.uniform1f(table.at.own,cue.own);
-                gl.uniform1f(table.at.bare,cue.lay ? 1-cue.lay.wood : 0); gl.uniform1f(table.at.full,!cue.lay && cue.veil > .999 ? 1 : 0);
-                gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-            }
             if (cue.rose && cue.rose.veil > .004) {
                 const {x,y,size,ratio,angle,veil,own} = cue.rose, turn = angle*Math.PI/180, down = .24*size;
                 gl.activeTexture(gl.TEXTURE0);
@@ -309,7 +140,7 @@
             }
             // His fingers close in front of the stem.
             if (stone && cue.hand && cue.hand.veil > .004) {
-                const {x,y,scale,veil,own,gone} = cue.hand, turn = -.24435, c = Math.cos(turn), s = Math.sin(turn);
+                const {x,y,scale,veil,own} = cue.hand, turn = -.24435, c = Math.cos(turn), s = Math.sin(turn);
                 const du = (palm.left+palm.wide/2-321)*scale, dv = (palm.top+palm.high/2-527)*scale;
                 gl.activeTexture(gl.TEXTURE1);
                 gl.bindTexture(gl.TEXTURE_2D,form);
@@ -318,89 +149,7 @@
                 sheet(stone,[x+du*c-dv*s,y+du*s+dv*c,palm.wide*scale,palm.high*scale],turn,veil);
                 gl.uniform1i(stone.at.form,1);
                 gl.uniform1f(stone.at.own,own);
-                gl.uniform1f(stone.at.gone,gone);
                 gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-            }
-            if (cue.veil > .004 && !cue.lay?.gone) {
-                const k = cue.scale;
-                gl.activeTexture(gl.TEXTURE1);
-                gl.bindTexture(gl.TEXTURE_2D,relief);
-                gl.activeTexture(gl.TEXTURE0);
-                gl.bindTexture(gl.TEXTURE_2D,color);
-                const c = Math.cos(cue.roll+LEAN), s = Math.sin(cue.roll+LEAN);
-                const lift = 0, rise = cue.rise;
-                // From a dot of the letter's picture to its place in the window. Hand and letter lie still: it is the eye that leaves them.
-                const spotOf = (x,y) => { const X = FLIP*(x-SEAL[0]), Y = y-SEAL[1]; return [spot.x+cue.shift[0]+(X*c-Y*s)*k,spot.y+cue.shift[1]+(X*s+Y*c)*k]; };
-                const leaf = ([x,y,w,h]) => [...spotOf(x+w/2,y+h/2),FLIP*w*k,h*k];
-                const base = spotOf(ELBOW[0],ELBOW[1]), right = spotOf(ELBOW[0]+1,ELBOW[1]), down = spotOf(ELBOW[0],ELBOW[1]+1);
-                sheet(sleeve,[0,0,1,1],0,cue.veil);
-                gl.uniform2f(sleeve.at.base,...base);
-                gl.uniform2f(sleeve.at.ax,right[0]-base[0],right[1]-base[1]);
-                gl.uniform2f(sleeve.at.ay,down[0]-base[0],down[1]-base[1]);
-                gl.uniform4f(sleeve.at.elbow,...ELBOW);
-                gl.uniform3f(sleeve.at.rise,...rise);
-                gl.uniform1f(sleeve.at.scale,k);
-                gl.uniform1f(sleeve.at.lift,lift);
-                gl.uniform1f(sleeve.at.own,cue.own);
-                pipe();
-                const bindTo = (place, texture) => { gl.activeTexture(gl.TEXTURE0+place); gl.bindTexture(gl.TEXTURE_2D,texture); };
-                bindTo(3,heights);
-                const lay = (box, color, relief, form) => {
-                    bindTo(2,form);
-                    bindTo(1,relief);
-                    bindTo(0,color);
-                    sheet(paper,leaf(box),cue.roll+LEAN,cue.veil);
-                    gl.uniform1f(paper.at.flip,FLIP);
-                    gl.uniform1i(paper.at.relief,1);
-                    gl.uniform1i(paper.at.form,2);
-                    gl.uniform1i(paper.at.tops,3);
-                    gl.uniform4f(paper.at.part,0,0,1,1);
-                    gl.uniform4f(paper.at.zone,(box[0]-BOX[0])/BOX[2],(box[1]-BOX[1])/BOX[3],box[2]/BOX[2],box[3]/BOX[3]);
-                    gl.uniform3f(paper.at.rise,...rise);
-                    gl.uniform1f(paper.at.hide,0);
-                    gl.uniform1f(paper.at.own,cue.own);
-                    gl.uniform1f(paper.at.glow,cue.glow);
-                    gl.uniform1f(paper.at.lift,lift);
-                    gl.uniform1f(paper.at.shell,1);
-                    gl.uniform1f(paper.at.tall,160*k);
-                };
-                // The arm lies level, whichever way the letter is turned. It is drawn twice: all of it under the letter, and the thumb once more over it.
-                const reach_ = mix(.80,.70,clamp((view.width/view.height-1.35)/.55)), layArm = mask => {
-                    bindTo(2,limb.form); bindTo(1,mask); bindTo(0,limb.color);
-                    const [x,y,w,h] = leaf(LIMB);
-                    sheet(paper,[x,y,FLIP*w,h],cue.roll,cue.veil);
-                    const {at} = paper;
-                    gl.uniform1i(at.relief,1); gl.uniform1i(at.form,2); gl.uniform1i(at.tops,3);
-                    gl.uniform4f(at.part,0,0,1,1); gl.uniform4f(at.zone,0,0,LIMB[2],LIMB[3]); gl.uniform3f(at.rise,...rise);
-                    for (const [name,value] of [['flip',1],['hide',1],['own',cue.own],['glow',cue.glow],['hem',cue.hush],['reachOf',reach_],['lift',lift],['shell',1],['tall',0]]) gl.uniform1f(at[name],value);
-                    cloth();
-                };
-                const drawArm = (over, mask) => {
-                    const it = limb.body;
-                    if (!it) { layArm(mask); return; }
-                    const [x,y] = leaf(LIMB), {at} = bones;
-                    bindTo(3,limb.form2); bindTo(2,limb.form); bindTo(1,limb.color2); bindTo(0,limb.whole);
-                    sheet(bones,[x,y,SCALE_*k,1],cue.roll,cue.veil);
-                    gl.uniform1i(at.color,0); gl.uniform1i(at.color2,1); gl.uniform1i(at.form,2); gl.uniform1i(at.form2,3);
-                    gl.uniform4f(at.ends,...it.ends); gl.uniform2f(at.rows,...it.rows); gl.uniform4f(at.zone,0,0,LIMB[2],LIMB[3]); gl.uniform3f(at.rise,...rise); gl.uniform3f(at.look,...(cue.lay ? cue.lay.look : [0,0,1])); gl.uniform1f(at.dot_,unit/k); gl.uniform2f(at.lean,c,s);
-                    for (const [name,value] of [['own',cue.own],['glow',cue.glow],['hem',cue.hush],['reachOf',reach_],['lift',lift],['over',over ? 1 : 0]]) gl.uniform1f(at[name],value);
-                    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.clear(gl.DEPTH_BUFFER_BIT);
-                    gl.bindBuffer(gl.ARRAY_BUFFER,it.points); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1,3,gl.SHORT,false,6,0);
-                    gl.bindBuffer(gl.ARRAY_BUFFER,it.turns); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2,4,gl.BYTE,true,4,0);
-                    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,it.ways);
-                    if (over) gl.drawElements(gl.TRIANGLES,3*it.over,gl.UNSIGNED_SHORT,6*(it.faces-it.over)); else gl.drawElements(gl.TRIANGLES,3*it.faces,gl.UNSIGNED_SHORT,0);
-                    gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.disable(gl.DEPTH_TEST); bindTo(3,heights);
-                };
-                drawArm(false,plush);
-                // The leaves of the letter, from the lowest to the one that is seen.
-                lay(BOX,color,relief,heights);
-                const leaves = cue.lay ? 5 : 1;
-                for (let n = 1; n <= leaves; n++) {
-                    gl.uniform1f(paper.at.shell,n/leaves);
-                    gl.uniform1f(paper.at.tall,160*k*n/leaves);
-                    cloth();
-                }
-                drawArm(true,limb.over);
             }
         };
     }
@@ -418,7 +167,7 @@ uniform vec2 view;uniform float dots,time,shade;
 // the end of the walk, and the three walls of the walk that are painted in it.
 uniform vec3 stand;uniform vec4 frame,laid;uniform vec3 wall1,wall2,wall3;
 uniform sampler2D plate,flags,bays,air;
-uniform vec4 eye,door,spark,post,night,dawn;uniform vec3 hue;
+uniform vec4 eye,door,spark,night,dawn;uniform vec3 hue;
 uniform sampler2D oak,course,slabs,hewn,cloud,leafy,gatey;uniform float crest; // crest: how high the hall is
 out vec4 ink;
 const float HS=1.5,Z1=.52,PI=3.14159265;
@@ -699,10 +448,10 @@ void main(){
     // Light presses through the seam and under the leaves while they are shut.
     float gap=mix(1.,smoothstep(.34,.66,fbm(vec2(p.y*1.9+3.,.7)))*(.45+.75*noise(vec2(p.y*21.,4.))),1.-smoothstep(0.,.5,night.x)),slit=(exp(-(1.-k.x)*230.)+.10*exp(-(1.-k.x)*40.))*gap+.34*exp(-p.y*90.)*smoothstep(1.02,.5,1.-k.x)*mix(1.,.35+.9*fbm(vec2(k.x*3.*side,9.)),1.-smoothstep(0.,.5,night.x));
     float up=mix(1.,smoothstep(night.w,night.w-.25,p.y/3.2),step(.001,night.w));
-    // x: what the check adds, y: what is always there, z: the ember of a no, w: how high the check has climbed.
-    vec3 seam=mix(COLD,vec3(1.,.93,.8),.55)*(night.y+night.x*up)+vec3(1.,.25,.1)*night.z;
+    // x: what the signs add, y: what is always there, w: how high it has climbed.
+    vec3 seam=mix(COLD,vec3(1.,.93,.8),.55)*(night.y+night.x*up);
     // It ends below the masthead.
-    c+=seam*(slit*1.5+(.022+.078*smoothstep(0.,.5,night.x+night.z))*exp(-(1.-k.x)*7.))*(1.-smoothstep(.0,.2,S))*smoothstep(3.3,1.6,p.y)*smoothstep(.1,.3,at.y/view.y);
+    c+=seam*(slit*1.5+(.022+.078*smoothstep(0.,.5,night.x))*exp(-(1.-k.x)*7.))*(1.-smoothstep(.0,.2,S))*smoothstep(3.3,1.6,p.y)*smoothstep(.1,.3,at.y/view.y);
   }else if(zone==6.){
     // The wall of the walk, with its arch open to the court.
     vec3 f=seen(p),W=k1.x>=hit?wall1:k1.z>=hit?wall3:wall2,d2=d+vec3(fine,0.,0.),d3=d-vec3(0.,fine,0.);
@@ -717,29 +466,6 @@ void main(){
     float begin=min(.3,end);
     for(int i=0;i<9;i++){float t=mix(begin,end,(float(i)+jit)/9.);vec3 v=o+d*t;sum+=gate(v)*(.55+.9*noise(v.xy*1.7+vec2(time*.05,v.z+time*.03)));}
     c+=COLD*sum/9.*(end-begin)*.017*mix(1.,.0,smoothstep(Z1-.6,Z1,o.z));
-  }
-  // The pillar that carries the reader, close in front of the eye.
-  if(post.w>0.){
-    vec2 g=(at-post.xy)/post.z;float y=g.y;
-    float R=y<.0?0.:y<.2?1.9:y<.3?1.72:y<.46?1.8:y<1.5?1.02+.66*pow(clamp((1.5-y)/1.04,0.,1.),1.8):y<1.72?1.16:.92;
-    float w=1.2/post.z;
-    float cover=smoothstep(R+w,R-w,abs(g.x))*step(0.,y);
-    if(cover>0.){
-      float x=clamp(g.x/R,-1.,1.),an=asin(x);vec3 n;
-      float dent=1.;if(y>1.72||(y>.46&&y<1.5)){float f=fract(an*6./PI+.5)*2.-1.;float turn=an*.55+asin(clamp(f*.96,-1.,1.))*.72;n=vec3(sin(turn),0.,-cos(turn));dent=smoothstep(1.,.72,abs(f));}
-      else{float band=y<.2?(y/.2)*2.-1.:y<.3?.0:y<.46?((y-.3)/.16)*2.-1.:((y-1.5)/.22)*2.-1.;n=normalize(vec3(sin(an),-band*.8,-cos(an)));}
-      vec2 t3;vec3 tone=skin(hewn,vec2(an*.16,y*.13),vec2(.13/post.z/dots,0.),vec2(0.,.13/post.z/dots),4.,t3)*mix(.22,1.,dent)*(y>.2&&y<.3?.35:1.);
-      n=normalize(n+vec3(t3.x,t3.y,0.)*.5);
-      float D=L-post.w;vec3 p2=vec3((at.x-eye.x)/lens*D+o.x,o.y-(at.y-eye.y)/lens*D,-post.w);
-      vec3 k=light(p2,n,dn,tone,.03);
-      // The reader stands on it and keeps the light off its head.
-      // The lamp lies on the reader: down here there is only what the floor gives back, and the cold from the door along one side.
-      k=k*mix(.05,.42,smoothstep(.1,4.2,y-.3*g.x/R))+tone*vec3(.085,.09,.12)*mix(.35,1.,smoothstep(0.,1.4,y));
-      k+=tone*COLD*(night.y+night.x)*1.5*pow(max(0.,-n.x),2.5)*smoothstep(-.1,.7,y);
-      k+=COLD*(1.-C)*pow(abs(x),7.)*.30;
-      float dim=smoothstep(9.,2.,y);
-      c=mix(c,k*mix(.25,1.,dim),cover);a=mix(a,1.,cover);raw*=1.-cover;
-    }
   }
   // Words stand on this side.
   float veil=1.-shade*(1.-smoothstep(.12,.52,at.x/view.x));
@@ -825,7 +551,43 @@ function damp(gl, slot, field) {
         const hall = gl.getParameter(gl.CURRENT_PROGRAM);
         const feed = program => { const corner = gl.getAttribLocation(program,'corner'); gl.enableVertexAttribArray(corner); gl.vertexAttribPointer(corner,2,gl.FLOAT,false,0,0); };
         feed(hall);
-        const paint = ({view,dots,seconds,shade,place,laid,eye,door,spark,post,night,dawn,hue,crest,soft = 1}) => {
+        // The air of the court, as a picture for the chip. Smoothed in fine steps: a canvas has too few of them for a dark this soft.
+        // It is made in four parts, so that it can be made ahead of time without holding anything up.
+        function* haze_(air) {
+            const wide = air.width, dots = air.getContext('2d').getImageData(0,0,wide,wide).data;
+            let from = new Float32Array(dots.length), to = new Float32Array(dots.length);
+            for (let i = 0; i < dots.length; i += 4) {
+                const alpha = dots[i+3]/255;
+                for (let n = 0; n < 3; n++) from[i+n] = dots[i+n]/255*alpha;
+                from[i+3] = alpha;
+            }
+            for (const step of [4,4*wide,4,4*wide]) {
+                yield;
+                // A running sum of seven: one dot comes in and one goes out.
+                for (let line = 0; line < wide; line++) for (let n = 0; n < 4; n++) {
+                    const first = line*(step === 4 ? 4*wide : 4)+n, end = first+(wide-1)*step;
+                    let sum = 4*from[first]+from[first+step]+from[first+2*step]+from[first+3*step];
+                    for (let x = 0, i = first; x < wide; x++, i += step) {
+                        to[i] = sum/7;
+                        sum += from[x+4 < wide ? i+4*step : end]-from[x > 2 ? i-3*step : first];
+                    }
+                }
+                [from,to] = [to,from];
+            }
+            yield;
+            if (hazes.has(air) || gl.isContextLost()) return;
+            if (hazes.size > 3) { for (const old of hazes.values()) gl.deleteTexture(old); hazes.clear(); dusk = null; }
+            const haze = gl.createTexture();
+            hazes.set(air,haze);
+            gl.activeTexture(gl.TEXTURE8);
+            gl.bindTexture(gl.TEXTURE_2D,haze);
+            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,wide,wide,0,gl.RGBA,gl.FLOAT,from);
+            for (const name of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D,name,gl.LINEAR);
+            for (const side of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,side,gl.CLAMP_TO_EDGE);
+            // What the drawing had in this place is put back with its next picture.
+            dusk = null;
+        }
+        const paint = ({view,dots,seconds,shade,place,laid,eye,door,spark,night,dawn,hue,crest,soft = 1}) => {
             // Softer: only a part of the canvas is drawn, from its lower left corner, and the page shows that part over the whole window. The canvas itself keeps its size, so nothing waits.
             const wide_ = Math.round(canvas.width*soft), high_ = Math.round(canvas.height*soft), over = soft < 1 ? 'scale('+canvas.width/wide_+','+canvas.height/high_+')' : '';
             if (canvas.style.transform !== over) { canvas.style.transformOrigin = '0 100%'; canvas.style.transform = over; }
@@ -833,41 +595,11 @@ function damp(gl, slot, field) {
             gl.viewport(0,0,wide_,high_);
             gl.useProgram(hall);
             gl.uniform1f(u.crest,crest);
-            if (place && dusk !== place.air && hazes.has(place.air)) {
-                dusk = place.air;
-                gl.activeTexture(gl.TEXTURE8);
-                gl.bindTexture(gl.TEXTURE_2D,hazes.get(dusk));
-            }
             if (place && dusk !== place.air) {
+                if (!hazes.has(place.air)) for (const part of haze_(place.air)) void part;
                 dusk = place.air;
-                if (hazes.size > 3) { for (const old of hazes.values()) gl.deleteTexture(old); hazes.clear(); }
-                const haze = gl.createTexture();
-                hazes.set(dusk,haze);
-                // Smoothed in fine steps: a canvas has too few of them for a dark this soft.
-                const wide = dusk.width, dots = dusk.getContext('2d').getImageData(0,0,wide,wide).data;
-                let from = new Float32Array(dots.length), to = new Float32Array(dots.length);
-                for (let i = 0; i < dots.length; i += 4) {
-                    const alpha = dots[i+3]/255;
-                    for (let n = 0; n < 3; n++) from[i+n] = dots[i+n]/255*alpha;
-                    from[i+3] = alpha;
-                }
-                for (const step of [4,4*wide,4,4*wide]) {
-                    // A running sum of seven: one dot comes in and one goes out.
-                    for (let line = 0; line < wide; line++) for (let n = 0; n < 4; n++) {
-                        const first = line*(step === 4 ? 4*wide : 4)+n, end = first+(wide-1)*step;
-                        let sum = 4*from[first]+from[first+step]+from[first+2*step]+from[first+3*step];
-                        for (let x = 0, i = first; x < wide; x++, i += step) {
-                            to[i] = sum/7;
-                            sum += from[x+4 < wide ? i+4*step : end]-from[x > 2 ? i-3*step : first];
-                        }
-                    }
-                    [from,to] = [to,from];
-                }
                 gl.activeTexture(gl.TEXTURE8);
-                gl.bindTexture(gl.TEXTURE_2D,haze);
-                gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,wide,wide,0,gl.RGBA,gl.FLOAT,from);
-                for (const name of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D,name,gl.LINEAR);
-                for (const side of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,side,gl.CLAMP_TO_EDGE);
+                gl.bindTexture(gl.TEXTURE_2D,hazes.get(dusk) || null);
             }
             const {stand,hang,walls} = place || {stand:[0,0,1],hang:[0,0,0,0],walls:[[0,1,1e4],[0,1,1e4],[0,1,1e4]]};
             gl.uniform3f(u.stand,...stand);
@@ -884,7 +616,6 @@ function damp(gl, slot, field) {
             gl.uniform4f(u.eye,...eye);
             gl.uniform4f(u.door,...door);
             gl.uniform4f(u.spark,...spark);
-            gl.uniform4f(u.post,...post);
             gl.uniform4f(u.night,...night);
             gl.uniform4f(u.dawn,...dawn);
             gl.uniform3f(u.hue,...hue);
@@ -893,6 +624,7 @@ function damp(gl, slot, field) {
         };
         let bare = false, filling = null; const FILES = {0:'door-oak.webp?1',1:small+'course.webp',2:small+'slabs.webp',3:small+'hewn.webp',5:'',6:small+'floor-court.webp',9:'door-form.webp?1',10:small+'gate-form.webp?1'};
         Object.defineProperty(paint,'stock',{get:() => gl.isContextLost() || filling ? undefined : !bare});
+        paint.foresee = async air => { if (!hazes.has(air)) for (const part of haze_(air)) { void part; await lull(); } };
         paint.shed = () => { if (bare || filling || gl.isContextLost()) return false; bare = true; for (const [slot,o] of hung) { gl.activeTexture(gl.TEXTURE0+slot); gl.bindTexture(gl.TEXTURE_2D,null); gl.deleteTexture(o.t); } gl.flush(); return true; };
         paint.refill = () => filling || (!bare ? Promise.resolve(true) : filling = (async () => {
             for (const [slot,{how}] of [...hung]) { const image = await (FILES[slot] ? kit.photograph('cathedral/'+FILES[slot]) : night_()); if (gl.isContextLost()) return false; gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false); await put(slot,image,how); gl.flush(); await kit.pause(); }
@@ -1133,6 +865,13 @@ async function beam(canvas) {
     const pulse = (q,a,b,c,d) => smooth(a,b,q)*(1-smooth(c,d,q));
     // From the mask to the reader it is one cut: the room goes dark, the light goes over alone, and the reader wakes where it comes to rest.
     // Between from and to the film runs slower: it takes more windows of the page (--pass in passage.css says the same).
+    // Between the scenes lie two pages of paper (calm.css). They slide over the film, and under them it goes from one scene to the next.
+    // papers: those two; sheets: where each begins and ends on the page; gate_: where the hall with the doors begins.
+    const papers = ['#invitation','#people'].map(id => document.querySelector(id)), candle = document.querySelector('.candle');
+    let leaves_ = null, inks = [], quill = [[1e9,2e9],[1e9,2e9]], slide = [1e9,2e9], parted = 1e9, heads = [1e9,1e9], sheets = [[0,0],[0,0]], ball_ = 0, gate_ = 0;
+    // The film's time at which the globe is uncovered, and the one at which the next page begins to cover it. BLOOM: how far the rose may go; DARK: the hall before the light is in it.
+    // WRITE: how many windows longer the globe's film waits for the light, which first writes the letter of its title.
+    const WRITE = .62, BLOOM = -1.12, DARK = 3.6, uncovers = () => aloft ? 1+far(.45) : 1.5, covers_ = () => aloft ? 1+far(4.5) : 1.9;
     const PASS = {from:3.46,to:4,more:.35}, broad = PASS.to-PASS.from+PASS.more;
     const slowed = r => r <= PASS.from ? r : r <= PASS.from+broad ? PASS.from+(r-PASS.from)*(PASS.to-PASS.from)/broad : r-PASS.more;
     const spread = q => q <= PASS.from ? q : q <= PASS.to ? PASS.from+(q-PASS.from)*broad/(PASS.to-PASS.from) : q+PASS.more;
@@ -1159,7 +898,7 @@ async function beam(canvas) {
     const ball = letter && $('.ball',letter), lines = letter ? [...letter.querySelectorAll('.verse > *')] : [];
     if (!ball || !globe || !mask || !reader || !ball.append) return;
     const atlas = $('.atlas',globe), told = $('.what-intro > div',globe), record = $('#testing');
-    const shot = $('.shot',mask), list = $('.built-l',mask), tray = $('#receiver')?.parentElement, dish = tray;
+    const shot = $('.shot',mask), list = $('.built-l',mask), dish = $('.berth',reader);
     const rooms = [globe,mask,reader].map(section => $('.room-view',section));
     const make = (name,parent,tag = 'div') => { const node = document.createElement(tag); node.className = name; parent.append(node); return node; };
 
@@ -1167,13 +906,13 @@ async function beam(canvas) {
     // Where the vault and the court begin, measured with the rest. They are asked for in every picture.
     let tops = {band:0,court:0}, calmly = [0,0];
     let start = 0, stay = 0, holds = [0,0,0], extra = [0,0], flame = {x:0,y:0,size:1}, card = {x:0,y:0,size:1};
-    let wisp = null, aim = -9, now = -9, scroll = 0, rose = null, him = null, beat = 0, frame = 0, clock = 0, seconds = 0, rush = 0, canvas, guide, sparks = [];
+    let wisp = null, aim = -9, now = -9, scroll = 0, rose = null, him = null, beat = 0, swerved = 0, frame = 0, clock = 0, seconds = 0, rush = 0, canvas, guide, sparks = [];
     let live = false, seat = null, alive = 1, stir = 0, haste = 0, gate = null, panels = [], walls, puff;
     // The doorway: its canvas, its painter, its plan, and the leaves as they swing.
-    let slot = null, doorway = null, paintDoor = null, doorAsked = false, plan = null, doorDrawn = '';
-    // Where the reader stands low at the hand, with the words above it. passage.css has the same.
+    let doorway = null, paintDoor = null, doorAsked = false, plan = null, doorDrawn = '';
+    // Upright, the signs stand under the card and the cases one under the other. reader.css has the same.
     const low = matchMedia('(max-width:539px), (max-width:860px) and (min-height:541px), (max-aspect-ratio:27/25) and (min-height:541px)');
-    const wings = {turn:0,speed:0,climb:0,no:0,glow:0,ember:0,red:0,free:0};
+    const wings = {climb:0,glow:0};
     let lapse = 0, beamed = {x:0,y:0,glow:0};
     const wake = [];
     const trip = {leg:0,star:null,fold:null,age:0,span:1,from:[0,0],at:[0,0],glow:0,nest:70,lent:0,since:0,puff:9};
@@ -1308,7 +1047,6 @@ async function beam(canvas) {
         put(parts[8],lamp.x,lamp.y,lamp.size/320*flicker,Math.sin(beat*.6)*3);
         put(parts[7],lamp.x,lamp.y,lamp.size*2.1/320);
         parts[8].style.opacity = parts[7].style.opacity = 1;
-        parts[9].style.opacity = parts[10].style.opacity = 0;
         for (let i = 0; i < 7; i++) {
             let rest = (i+1)*(.07+.004*i)*lamp.size, x = lamp.x, y = lamp.y;
             for (let n = 1; n < lamp.wake.length && rest > 0; n++) {
@@ -1410,7 +1148,9 @@ async function beam(canvas) {
             root.classList.add('record-open');
             document.dispatchEvent(new Event('plr-menu'));
         }
-        requestAnimationFrame(() => requestAnimationFrame(() => { if (reading) hall.classList.add('risen'); }));
+        // The words come up with the wall, not before it. A slow chip gets a second for that.
+        const asked = performance.now(), rise = () => { if (!reading) return; if (window.polarisRoom?.there !== false || performance.now()-asked > 1000) hall.classList.add('risen'); else requestAnimationFrame(rise); };
+        requestAnimationFrame(() => requestAnimationFrame(rise));
         const goal = part && document.getElementById(part);
         if (goal && hall.contains(goal) && goal !== leaves[0]) hall.scrollTop = goal.offsetTop-90;
         return true;
@@ -1426,7 +1166,7 @@ async function beam(canvas) {
         for (const node of [told,list,...lines]) node.style.willChange = 'translate';
         if (record.parentElement !== told) told.append(record);
         if (!hall) {
-            hall = make('record-hall',globe,'dialog');
+            hall = make('record-hall carving',globe,'dialog');
             hall.setAttribute('aria-label',label.textContent.trim());
             hall.setAttribute('data-lenis-prevent','');
             // The page itself is what is opened, not its first button.
@@ -1442,11 +1182,10 @@ async function beam(canvas) {
             hall.addEventListener('click',event => {
                 const link = event.target.closest?.('a[href^="#"]');
                 if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                if (link.hash !== '#built-for') { shut(); return; }
-                event.preventDefault();
-                event.stopPropagation();
-                pass();
+                shut();
             },true);
+            // The wall is begun with the touch, before the tap is over.
+            for (const sign of ['pointerenter','pointerdown','focusin']) label.addEventListener(sign,() => { if (on) window.polarisRoom?.open(hall); },{passive:true});
             record.addEventListener('click',event => {
                 if (!on || !event.target.closest('summary')) return;
                 event.preventDefault();
@@ -1484,7 +1223,7 @@ async function beam(canvas) {
             clearTimeout(waits.get(target));
             if (isIntersecting) waits.set(target,setTimeout(() => target.classList.add('printed'),7200));
         }));
-        for (const node of [$('#what-we-do'),atlas,tray]) if (node) watch.observe(node);
+        for (const node of [$('#what-we-do'),atlas]) if (node) watch.observe(node);
     }
 
     function compose(reduce) {
@@ -1503,8 +1242,6 @@ async function beam(canvas) {
             for (let i = 0; i < 7; i++) sparks.push(make('spark',guide,'i'));
             make('halo',guide,'i');
             make('north',guide,'i');
-            make('coal',guide,'i');
-            make('whisper',guide,'i');
             if (hall && !lamp.group) equip();
             gloom.sheet = make('gloom',$('main'));
             gloom.sheet.setAttribute('aria-hidden','true');
@@ -1537,18 +1274,18 @@ async function beam(canvas) {
         cancelAnimationFrame(frame);
         frame = 0;
         delete stage.landed;
-        window.polarisReader?.kindle();
-        for (const name of ['invited','proof','north','mask','door']) window.polarisPen?.(name,null);
+        window.polarisReader?.kindle(false);
+        for (const name of ['plain','people','north','door']) window.polarisPen?.(name,null);
         for (const node of [ball,...lines,told,atlas,record,shot,list,...rooms,reader,globe,mask]) for (const name of ['will-change','opacity','translate','transform','scale','transform-origin','--tall','--kept'])
             node.style.removeProperty(name);
         for (const section of [letter,globe,mask,reader]) section.classList.remove('live','coming','away');
+        papers[0]?.style.removeProperty('transform');
+        leaves_?.forEach(leaf => { leaf.style.visibility = 'hidden'; });
         if (guide) guide.style.opacity = 0;
         calm();
         if (gloom.sheet) { gloom.sheet.style.visibility = 'hidden'; gloom.star.style.opacity = gloom.amount = gloom.glow = 0; }
         unwalk();
         step1 = 0;
-        for (const name of ['translate','scale','opacity','visibility']) tray.style.removeProperty(name);
-        reader.classList.remove('dawning');
     }
 
     const spread_ = () => { if (canvas.view) resize(canvas,Math.round(view.width*canvas.dots),Math.round(canvas.view.height*canvas.dots)); };
@@ -1559,33 +1296,13 @@ async function beam(canvas) {
         try {
             await window.PolarisGL.arrive(flower);
             await idle();
-            // The envelope (build/envelope.py) and the arm in black leather (hand/sim.py, hand/dress.py), laid together by build/armlay.py.
-            // They are unpacked beside the page: the chip gets them ready made, one in a picture.
-            const fetched = async list => Object.fromEntries(await Promise.all(list.map(async ([name,file,alpha]) => [name,await window.PolarisGL.photograph('cathedral/'+(window.PolarisGL.phone && /^(letter|hand-arm|hand-side)$/.test(file) ? 's/' : '')+file+'.webp?18',undefined,alpha)])));
-            const [pictures,body] = await Promise.all([
-                fetched([['letter','letter','premultiply'],['relief','letter-relief'],['letterForm','letter-form'],['heap','letter-heap'],['armForm','hand-arm-form']]),
-                Promise.all([fetch('cathedral/hand-arm.bin?18').then(answer => answer.ok ? answer.arrayBuffer() : null),fetched([['arm','hand-arm'],['front','hand-side'],['frontForm','hand-side-form']])]).catch(() => [])
-            ]);
-            // Without its body the arm is drawn as the flat picture that it is made from.
-            Object.assign(pictures,body[0] ? {net:body[0],...body[1]} : await fetched([['arm','hand-arm','premultiply'],['over','hand-over']]));
-            const cut = {pictures};
-            await idle();
             const held = $('.suitor img');
             let palm = null;
             try {
                 if (held && window.polarisOffering?.palm) palm = await window.polarisOffering.palm(view.upright ? 3.4 : 4.267);
             } catch (error) { palm = null; }
             await idle();
-            const wood = new Image();
-            const phone = window.PolarisGL.phone, side = phone ? 512 : 1024;
-            wood.src = phone ? 'cathedral/tower/s/boards.webp?23' : 'cathedral/boards.webp';
-            await window.PolarisGL.arrive(wood).catch(() => {});
-            // Repeating boards have to be a power of two for this kind of canvas.
-            const deal = wood.naturalWidth ? document.createElement('canvas') : null;
-            if (deal) { deal.width = side; deal.height = 2*side; deal.getContext('2d').drawImage(wood,0,0,side,2*side); }
-            await idle();
-            draw = await studio(canvas,cut,flower,palm,deal);
-            if (deal) deal.width = 0;
+            draw = await studio(canvas,flower,palm);
             lost = !draw;
             if (palm) palm.canvas.width = 0;
             ready = !!draw;
@@ -1625,8 +1342,32 @@ async function beam(canvas) {
         resize(canvas,Math.round(width*dots),Math.round(canvas.view.height*dots));
         canvas.dots = dots;
         start = letter.offsetTop;
+        // A page that the browser holds does not tell where it lies: the strip it glides in does.
+        sheets = papers.map(leaf => { const strip = leaf.closest('.glide'), one = strip || leaf; return [one.offsetTop+(strip ? height : 0),one.offsetTop+one.offsetHeight]; });
+        ball_ = globe.offsetTop;
+        heads = papers.map((paper,i) => { const title = $('h2',paper); let top = 0; for (let node = title; node && node !== paper; node = node.offsetParent) top += node.offsetTop; return sheets[i][0]+top; });
+        // Places on a page are measured from the page itself, wherever it is at the moment.
+        const on_ = (i,node) => { const own = papers[i].getBoundingClientRect(), box = node?.getBoundingClientRect(); return box?.width ? {x:box.left-own.left,y:box.top-own.top+sheets[i][0],w:box.width,h:box.height} : null; };
+        {
+            // The light comes along his arm to the rose and does not stop there (parted). A moment later the camera goes after it, to the right, and the letter is begun before the page stands.
+            const home = sheets[0][0], run = start-court.offsetTop;
+            parted = start-run*(1-.943/1.476);
+            slide = [parted+.17*height,home-.08*height];
+            const write = Math.max(mix(...slide,.735),heads[0]-.92*height);
+            quill = [[write,Math.max(slide[1]+.10*height,write+.25*height)],[heads[1]-.80*height,heads[1]-.44*height]];
+        }
+        const film = globe.offsetTop+(uncovers()-GLOBE.top)*height;
+        inks = papers.map((paper,i) => { const ini = $('h2 .ini',paper), box = on_(i,ini?.querySelector('svg')); paper.classList.toggle('led',!!box && !!aloft && !!chartOf); return box && {ini,...box}; });
+        {
+            // The title by the globe stands still in the window. Its letter is begun as soon as the paper has left the place, and is done before the light goes on.
+            const ini = $('.statement .ini',told), box = ini?.querySelector('svg')?.getBoundingClientRect(), own = rooms[0].getBoundingClientRect(), last = $('.record-book > summary',told)?.getBoundingClientRect();
+            inks[2] = aloft && box?.width ? {ini,x:box.left-own.left,y:box.top-own.top,w:box.width,h:box.height,right:(last?.right || box.right)-own.left} : null;
+            const from = inks[2] && Math.max(film-.60*height,sheets[0][1]-inks[2].y+.10*height);
+            quill[2] = inks[2] ? [from,from+.26*height,film] : null;
+        }
+        courier.pad = parseFloat(getComputedStyle(papers[0]).paddingRight) || .06*width;
+        gate_ = reader.offsetTop;
         tops = {band:pin ? pin.parentElement.offsetTop : 0,court:court.offsetTop};
-        if (!reader.classList.contains('coming')) reader.style.setProperty('--kept',reader.offsetHeight+'px');
         extra = rooms.slice(0,2).map(room => Math.max(0,Math.round(room.offsetHeight-height)));
         [globe,mask].forEach((section,i) => section.style.setProperty('--tall',extra[i]+'px'));
         holds = [globe.offsetTop+(held()-GLOBE.top)*height,mask.offsetTop+(MASK.hold-MASK.top)*height,reader.offsetTop+reader.clientTop];
@@ -1648,20 +1389,13 @@ async function beam(canvas) {
     // the doors, the width of a leaf, the foot of the wall, and the pillar.
     const inside = (node,room) => { let x = 0, y = 0; while (node && node !== room && node !== room.parentElement) { x += node.offsetLeft; y += node.offsetTop; node = node.offsetParent; } return [x,y]; };
     function survey() {
-        const held = reader.classList.contains('leaving');
-        if (held) reader.classList.remove('leaving');
-        const [cx,cy] = inside(dish,reader);
-        card = {left:cx,top:cy,x:cx+CARD[0]*dish.offsetWidth,y:cy+CARD[1]*dish.offsetHeight,size:dish.offsetWidth};
-        // On a phone the reader is as high as half the window. What the doors open on shows over its upper edge.
-        const seated = window.polarisReader?.seat;
-        if (seated) { card.x = cx+seated.sun[0]; card.y = cy+seated.sun[1]; }
+        const [cx,cy] = inside(dish,reader), sun = window.polarisReader?.sun || [.72*dish.offsetWidth,.45*dish.offsetHeight];
+        card = {left:cx,top:cy,x:cx+sun[0],y:cy+sun[1],size:dish.offsetWidth};
+        // The doors stand in the middle of the window, straight ahead. Upright they are as wide as it allows, and the words lie on the dark floor before them.
         const {width,height} = view, upright = low.matches, side = !upright && height <= 540;
-        const lens = .78*Math.max(width,1.2*height), half = upright ? Math.min(seated ? .46*width : .365*width,(seated ? .24 : .19)*height) : Math.min(.2*width,.46*height);
-        const ox = .5*width, mid = (upright ? .5 : .47)*width, oy = seated ? cy+.8*seated.rim : (upright ? .47 : .5)*height, foot = seated ? oy+.26*height : (upright ? .73 : side ? .86 : .82)*height;
-        if (held) reader.classList.add('leaving');
-        const wide = dish.offsetWidth, high = dish.offsetHeight, span = Math.min(.386*wide,.66*high);
-        const post = seated ? {x:card.left+seated.foot[0],y:card.top+seated.foot[1],r:seated.r} : {x:card.left+.345*wide+.22*span,y:card.top+.44*high+.45*span,r:.145*span};
-        plan = {wide:!!seated,lens,half,ox,oy,mid,foot,wall:lens/half,near:.45*lens/half,post,tray:[card.left+wide/2,card.top+high/2]};
+        const lens = .78*Math.max(width,1.2*height), half = upright ? Math.min(.46*width,.24*height) : Math.min(.2*width,.46*height);
+        const ox = .5*width, mid = ox, oy = (upright ? .3 : .5)*height, foot = (upright ? .56 : side ? .86 : .82)*height;
+        plan = {lens,half,ox,oy,mid,foot,wall:lens/half,near:.45*lens/half};
         const dots = Math.min(1.5,window.devicePixelRatio || 1);
         plan.dots = dots*(window.PolarisGL?.share(dots) || 1);
         // A phone's window grows when its bars slide away. The painting is as high as it can get, and hangs from the top.
@@ -1674,7 +1408,7 @@ async function beam(canvas) {
     let roomy = 0, settling = 0;
     function stretch() {
         const high = low.matches ? window.polarisView?.h ?? innerHeight : 0;
-        if (high === roomy || reader.classList.contains('leaving')) return;
+        if (high === roomy) return;
         roomy = high;
         if (high) reader.style.setProperty('--u',(high/100).toFixed(3)+'px');
         else reader.style.removeProperty('--u');
@@ -1699,33 +1433,14 @@ async function beam(canvas) {
             rouse();
         }).catch(error => { console.warn('Using the still doors.',error); gate.plain = true; });
     }
-    // The leaves are heavy: they start slowly and come to rest slowly, and fall shut.
+    // The leaves are heavy. They open with the steps of the visitor. Until then there is only the light in the seam between
+    // them, and it climbs with every sign that is lit.
     function heave(step, w) {
-        const open = reader.classList.contains('read') && !reader.classList.contains('refused');
-        // Upright the reader stands before them, so there they swing further.
-        const goal = open ? plan?.wide ? 1.3 : 1.02 : 0, pull = goal > wings.turn ? 1.9 : 7.5;
-        if (!step) wings.turn = goal;
-        else {
-            wings.speed += (pull*pull*(goal-wings.turn)-2*pull*wings.speed)*step;
-            wings.turn = Math.max(0,wings.turn+wings.speed*step);
-            if (!wings.turn && wings.speed < 0) wings.speed = 0;
-        }
-        const checking = reader.classList.contains('checking'), refused = reader.classList.contains('refused');
-        // The light in the seam climbs with the check, and the red of a no comes at once. Both go slowly.
-        const to = (name,value,time) => { wings[name] = step ? value+(wings[name]-value)*Math.exp(-step/time) : value; };
-        if (wings.glow < .02) wings.climb = 0;
-        if (checking) wings.climb = Math.min(1,wings.climb+step/1.7);
-        to('glow',checking ? .2+.5*wings.climb : 0,checking ? .07 : .2);
-        wings.no = refused ? wings.no+step : 0;
-        if (refused) wings.ember = .9*Math.exp(-2.4*wings.no)+.12;
-        else to('ember',0,.24);
-        to('red',refused ? 1 : 0,refused ? .03 : .3);
-        // A card that has passed opens them. For whoever walks on without a yes they stay shut until the words have gone.
-        to('free',open ? 1 : 0,.2);
-        return Math.max(wings.turn,1.52*smooth(mix(.12,.03,wings.free),.35,w));
+        const told = window.polarisReader?.told || 0, to = (name,value,time) => { wings[name] = step ? value+(wings[name]-value)*Math.exp(-step/time) : value; };
+        to('climb',told,.3);
+        to('glow',told ? .24+.3*told : 0,.26);
+        return 1.52*smooth(.03,.35,w);
     }
-    // Upright, the pillar stands in the middle of the way. The visitor goes round it, and a wide window passes it on its left.
-    const aside = w => low.matches ? smooth(0,.3,w)*.7*view.width : smooth(.05,.34,w)*.2*view.width;
     // How high the ceiling of the hall is over the eye: higher than the tip of the arch over its doors.
     const roof_ = () => Math.max(plan.oy/plan.lens*plan.wall*1.04,4.72-(plan.foot-plan.oy)/plan.half);
     function whenStill(then) {
@@ -1738,18 +1453,15 @@ async function beam(canvas) {
         look();
     }
     function dress(w, turn) {
-        const {lens,half,ox,oy,mid,foot,wall,near,post,dots} = plan, m = path ? path.m/half : 0;
-        const left = near-0, gap = wall-left-m, s = gap > .1 ? (wall-left)/gap : 0;
-        // The light in the room, in towards the wall first and then to the reader, and out through the door with the card.
+        const {lens,half,ox,oy,mid,foot,wall,near:left,dots} = plan, m = path ? path.m/half : 0;
+        // The light in the room, in towards the wall first and then to the card, and out through the door with the card.
         // The stone gets brighter and darker only as it comes and goes.
         const out = smooth(.08,.44,w)*(left+3.4), berthed = mix(1.4-wall,-left-.14,smooth(.1,.9,berth.t))+Math.sin(Math.PI*Math.min(1,berth.t/.94))**2+out, deep = berthed, far = Math.max(.2,wall+deep-m);
-        const {x:side,ox:axis,dy} = path?.real ? path.eye : {x:(ox-mid)/half,ox,dy:0}, high = (foot-oy)/half, tall = high, slip = (side-(ox-mid)/half)*half*wall/(wall-left)*s;
-        const lamp = [((beamed.x-axis)/lens)*far+side,tall-((beamed.y-oy-dy)/lens)*far,deep,1.3*beamed.glow*(1-smooth(.4,.7,w))];
-        const red = wings.red*(1-smooth(.02,.11,w)), warm = 1-red;
-        const risen = Math.max(0,scroll - holds[2]-(path ? Math.max(0,rests.y) : 0));
-        const cue = {soft:Math.min(window.PolarisGL.strain(),window.PolarisGL.crisp()),view:{width:view.width,height:plan.high},dots,place:path?.real ? path.place : null,seconds:turn > .02 ? Math.round(seconds*30)/30 : 0,shade:(low.matches ? 0 : .5)*(1-smooth(.02,.24,w)),
+        const {x:side,ox:axis,dy} = path?.real ? path.eye : {x:(ox-mid)/half,ox,dy:0}, high = (foot-oy)/half, tall = high;
+        const lamp = [((beamed.x-axis)/lens)*far+side,tall-((beamed.y-oy-dy)/lens)*far,deep,mix(2.5,1.3,stage.dawn)*beamed.glow*(1-smooth(.4,.7,w))];
+        const cue = {soft:Math.min(window.PolarisGL.strain(),window.PolarisGL.crisp()),view:{width:view.width,height:plan.high},dots,place:path?.real ? path.place : null,seconds:turn > .02 ? Math.round(seconds*30)/30 : 0,shade:0,
             eye:[axis,oy+dy,lens,m],door:[half,side,tall,turn],laid:[.714/high,.714/high*1304.3*(path?.real ? path.place.stand[2] : Math.max(view.width,1.7768*view.height))/(WIDE*lens),0,2.4],spark:lamp,
-            post:[axis+(post.x-ox+aside(w))*s-slip,oy+dy+(post.y-risen-oy)*s,post.r*s,s ? left : 0],night:[wings.glow*warm,(plan.wide ? .3+.45*wings.free*(1-smooth(.05,.3,w)) : .3)*warm*stage.dawn,wings.ember*red,wings.climb],dawn:[beamed.x,beamed.y,.26*Math.max(view.width,view.height),stage.dawn],hue:[1,mix(.7,.36,red),mix(.4,.2,red)],crest:roof_()+high};
+            night:[wings.glow,(.3+.35*wings.climb*(1-smooth(.05,.3,w)))*stage.dawn*stage.dawn,0,wings.climb],dawn:[beamed.x,beamed.y,.26*Math.max(view.width,view.height),stage.dawn],hue:[1,.7,.4],crest:roof_()+high};
         const key = JSON.stringify(cue,(name,value) => name === 'air' ? 0 : typeof value === 'number' ? Math.round(value*2000)/2000 : value);
         if (key === doorDrawn) return;
         if (doorway.width < 2) spreadDoor();
@@ -1761,7 +1473,7 @@ async function beam(canvas) {
         // When the window is full of it and the doors are shut, somebody makes sure that there is something to see.
         // One dot is proof enough. Only three drawings with nothing at all in them bring the still doors.
         const painter = paintDoor;
-        if (painter.sure || painter.asking || w || now < PASS.from+.25 || turn > .02) return;
+        if (painter.sure || painter.asking || w || now < 4.08 || turn > .02) return;
         painter.asking = true;
         // To read a drawing back holds the chip up for a moment. It is asked when the page has lain still for a while, never under way.
         if (!painter.due) { whenStill(() => { painter.asking = false; painter.due = true; doorDrawn = ''; rouse(); }); return; }
@@ -1851,43 +1563,30 @@ async function beam(canvas) {
         return {all,level,court,from,axis,bay,stand:[0,away,wide],hang:[axis,level,left,top],walls,air:dusk(door.top)};
     }
     let path = null, step1 = 0;
-    // How far the page has gone on since the walk began. Counted from there, it is never a picture late.
-    const rests = {from:1e9,get y() { return scroll-this.from; }};
-    // On the way out the page goes on and the reader stays, and upright its words too, until they have faded. The window itself holds it. A script that gives back
-    // what the finger has moved is always one picture late, and the reader would tremble on its pillar.
-    // What can move the reader in its section: the window and the words above it.
-    const lines_ = () => view.width+'x'+view.height+' '+roomy+' '+reader.textContent.length;
-    let surveyed = '', moored = '';
-    // Upright the walk begins the moment the reader has its place, so nobody would hold it in between.
-    const early = () => low.matches && stay > 0;
-    function moor(held) {
-        if (held === reader.classList.contains('leaving')) return;
-        // On a phone that swipes to and fro over the door the places are the same ones every time: they stay written where they are.
-        const said = held && window.PolarisGL?.phone ? lines_() : '';
-        if (held && (!said || said !== moored)) {
-            moored = said;
-            const look = tray.style, was = [look.translate,look.scale];
-            look.translate = look.scale = '';
-            // The window can already have gone on since the page last told where it is. Upright the reader moves with the page from its own place on, unless it is still held there.
-            const down = reader.classList.contains('coming') ? 0 : Math.max(0,window.scrollY-(early() ? holds[2] : rests.from));
-            const box = tray.getBoundingClientRect(), {width,height} = getComputedStyle(tray);
-            [look.translate,look.scale] = was;
-            for (const [name,value] of [['--px',box.left+'px'],['--py',box.top+down+'px'],['--pw',width],['--ph',height],...[['--title','.reader-title'],['--device','.reader-device'],['--panel','.reader-panel']].map(([name,part]) => [name,$(part,reader).getBoundingClientRect().top+down+'px'])]) reader.style.setProperty(name,value);
-        }
-        reader.classList.toggle('leaving',held);
-        if (!held) stretch();
+    // What the way out needs only once is made before anybody stands at the doors: the air of the court and the sky over it.
+    async function foresee() {
+        window.polarisSky?.prime?.();
+        const door = window.polarisGoal?.(), painter = paintDoor;
+        if (!door || !painter?.foresee) return;
+        await lull();
+        if (!on || !plan || path || painter !== paintDoor) return;
+        // The air looks as it does once the court stands behind the doors. Nothing of this is ever shown.
+        const was = ending.classList.contains('outdoors');
+        ending.classList.add('outdoors');
+        const {air} = settled(door);
+        if (!was) ending.classList.remove('outdoors');
+        await painter.foresee(air);
     }
+    // How far the page has gone on since the walk began. Counted from there, it is never a picture late.
     function unwalk() {
         path = null;
-        moor(false);
         yard[0]?.parentElement.classList.remove('beyond');
         for (const node of yard) if (node) node.style.transform = node.style.opacity = '';
     }
     // w: how much of the step is made. door: the lit door over there and the top of
     // that picture, in the window, when it has come to its place.
-    function walk(w, door, down) {
+    function walk(w, door) {
         if (!on || !gate || !yard[0]) return null;
-        rests.from = (window.polarisView ? window.polarisView.y : window.scrollY)-down;
         if (path && path.real !== !!paintDoor) unwalk();
         if (!path) {
             const {left,wide,high,foot} = door, top = foot-high;
@@ -1940,45 +1639,193 @@ async function beam(canvas) {
     // Where a link to a scene should stop.
     function place(section) {
         if (!on) return;
-        return section === globe ? holds[0] : section === mask ? holds[1] : section === reader ? holds[2]-Math.round(.6*stay) : undefined;
+        return section === papers[0] ? quill[0][1]+.02*view.height : section === papers[1] ? sheets[1][0] : section === globe ? holds[0] : section === reader ? holds[2]-Math.round(.6*stay) : undefined;
     }
     const when = y => brief(whence(y));
     function whence(y) {
-        const {height} = view;
-        if (y <= holds[0]) return (y-start)/height;
-        if (y <= holds[0]+extra[0]) return held();
-        if (y <= holds[1]) return held()+(y-holds[0]-extra[0])/height;
-        if (y <= holds[1]+extra[1]) return long(MASK.hold);
-        // At the reader the time stands still for a while.
-        return long(slowed(MASK.hold+(y-holds[1]-extra[1]-Math.max(0,Math.min(stay,y-holds[2]+stay)))/height));
+        const {height} = view, [a,b] = sheets, early = 1.35*height;
+        if (y < b[0]) {
+            // Covered by the first page. A third of a window before its lower edge comes up the globe is drawn again.
+            if (y < a[1]-early) return -9;
+            const t = GLOBE.top+(y-ball_)/height;
+            return Math.max(uncovers(),y <= holds[0] ? t : y <= holds[0]+extra[0] ? held() : Math.min(covers_(),t-extra[0]/height));
+        }
+        if (y < b[1]-early) return -9;
+        // At the doors the time stands still for a while.
+        return long(Math.max(DARK,slowed(READER+PASS.more+(y-gate_-clamp(y-gate_,0,stay))/height)));
     }
-    function pose(at, flower, statue, spark) {
+    // On the pages of paper the light goes along with the reader: out of the scene before, to the first letter of the title,
+    // which it writes, down the margin, where no word stands, and into the next scene. Where it changes hands both are at
+    // the same place, and there is never a second one.
+    const courier = {node:null,goal:null,x:0,y:0,size:0,glow:0,wake:[],time:0,frame:0,pad:0};
+    // Where the scenes have it: beside the rose, on the pole, and at the foot of the globe's axis. The hall takes it over at the margin.
+    const stops_ = {
+        rose:() => trail(Math.min(BLOOM,(beat-1.476)*2.1)),
+        star:() => { const p = window.towerCore.light(4.5,chartOf); return {x:p.x,y:p.y,size:1.1*chartOf.unit}; },
+        axis:s => { const p = window.towerCore.light(s,chartOf); return {x:p.x,y:p.y,size:1.1*chartOf.unit}; }
+    };
+    const margin = (at,high = .44) => ({x:.46*courier.pad,y:mix(high,LOW_,at)*view.height,size:view.width < 700 ? 30 : .05*Math.min(view.width,view.height)+14}), LOW_ = .62;
+    // From where to where on the page a title is written: while it comes up from the lower edge to the middle of the window.
+    const inked = (i,y) => (y-quill[i][0])/(quill[i][1]-quill[i][0]);
+    // The seam in the dark before the doors: where the light is on it, from 0 near the floor to 1, where the hall takes it over.
+    const seam_ = at => ({x:.5*view.width,y:mix(.80,.30,at)*view.height,size:1.25*margin(0).size});
+    // How far the camera has gone to the right, from the courtyard to the first page, and how far that page still has to come. Courtyard and page lie side by side, and nothing between them moves.
+    const pan_ = y => view.width*1.16*smooth(...slide,y), aside_ = y => view.width*1.16-pan_(y), stood = (i,at,y) => ({x:at.x+(i ? 0 : aside_(y)),y:at.y-(i ? y : Math.max(y,sheets[0][0]))});
+    const cubic = (t,a,b,c,d) => (1-t)**3*a+3*(1-t)**2*t*b+3*(1-t)*t*t*c+t**3*d;
+    // The tip of the pen in the window.
+    const nib = (i,y) => { const box = inks[i], tip = box && window.polarisInk?.tip?.(box.ini); return tip ? {...(i > 1 ? {x:box.x+tip[0]*box.w,y:box.y+tip[1]*box.h} : stood(i,{x:box.x+tip[0]*box.w,y:box.y+tip[1]*box.h},y)),size:.5*margin(0).size+8,wet:tip[2]} : null; };
+    // The light that has flown ahead still shines on the rose and on the hand, from the side where it is, and less the farther it is.
+    // While it comes up to the rose it lights it from where it really is, and brighter from step to step. Only when it flies off does the rose keep some of it,
+    // and lets go of that slowly.
+    function shone(at) {
+        const {height} = view, dx = courier.x-at.x, dy = courier.y-at.y, far_ = Math.hypot(dx,dy) || 1, kept = smooth(parted+.12*height,parted+.46*height,scroll);
+        const near = mix(.58,.95,smooth(slide[0]+.05*height,slide[0]+.72*height,scroll)), k = mix(1,Math.min(1,near*at.size/far_),kept);
+        return {x:at.x+dx*k,y:at.y+dy*k,left:mix(1,mix(1,.7,smooth(1,3.4,far_/at.size)),kept)};
+    }
+    function escort(y) {
+        const {width,height} = view;
+        for (let i = 0; i < 2; i++) {
+            const [top,bottom] = sheets[i], first = i ? top-height : parted, film = i ? gate_-.86*height : ball_+(uncovers()-GLOBE.top)*height, last = film+(i ? 0 : .05*height);
+            if (y < first || y > last || !aloft || !chartOf) continue;
+            const [write,dry] = quill[i], wrote = dry-.1*(dry-write), aside = wrote+.26*height, tee = i ? null : quill[2], home = tee ? tee[0]-.40*height : film-(i ? .72 : .62)*height, pen = nib(i,y),
+                // While the first page stands still it goes on from where the letter ends, never back up.
+                foot = i || !inks[0] ? .44 : clamp((inks[0].y+1.06*inks[0].h-top)/height,.44,.8), edge = at => margin(smooth(aside,home,at),foot);
+            let p, firm = 0;
+            if (y < write || !pen) {
+                const b = pen || edge(aside);
+                if (!i && pen) {
+                    // Past the rose and on to the right, ahead of the camera, into the first stroke of the letter: one way, in which it never turns back and never stops. It is told on the wall along which the camera goes.
+                    const a = stops_.rose(), u = clamp((y-first)/(write-first)), t = .3*(u-2*u*u+u**3)+3*u*u-2*u**3+.5*(u**3-u*u), x3 = b.x+pan_(y), box = inks[0], run = [.083*box.w,-.072*box.h], k = (width > 700 ? .13 : .2)*width/Math.hypot(...run);
+                    p = {x:cubic(t,a.x,a.x+.3*width,x3-run[0]*k,x3)-pan_(y),y:cubic(t,a.y,Math.max(.05*height,a.y-.26*height),b.y-run[1]*k,b.y),size:mix(a.size,b.size,t)};
+                    firm = Math.max(1-smooth(0,.12,u),smooth(.8,1,u));
+                }
+                else {
+                    // It lets go slowly and comes down to the title in one bow, below the words of the scene.
+                    const a = i ? stops_.star() : stops_.rose(), t = smooth(first,write,y), [x,z] = bend([a.x,a.y],[mix(a.x,b.x,i ? .12 : .5),mix(a.y,b.y,i ? .98 : .7)],[b.x,b.y],t);
+                    p = {x,y:z,size:mix(a.size,b.size,smooth(0,.8,t))};
+                    firm = Math.max(1-smooth(0,.12,t),smooth(.9,1,t));
+                }
+            }
+            else if (y < wrote) { p = pen; firm = 1; }
+            else if (y < aside) {
+                const b = edge(aside), t = smooth(wrote,aside,y), [x,z] = bend([pen.x,pen.y],[b.x,pen.y+.06*height],[b.x,b.y],t);
+                p = {x,y:z,size:mix(pen.size,b.size,t)};
+                firm = 1-smooth(0,.2,t);
+            }
+            else if (y <= home) p = edge(y);
+            else if (i) {
+                // Under the last line it goes to the middle of the window and up there, and behind it stands the seam along which the dark will part.
+                const a = edge(home), b = seam_(0), turn = film-.36*height, t = smooth(home,turn,y), [x,z] = bend([a.x,a.y],[mix(a.x,b.x,.5),.88*height],[b.x,b.y],t);
+                p = y < turn ? {x,y:z,size:mix(a.size,b.size,t)} : seam_(smooth(turn,film,y));
+                firm = smooth(.8,1,t);
+            }
+            else if (tee && y < tee[0]) {
+                // Up the margin behind the last lines of the page, and round to where the letter by the globe begins.
+                const a = edge(home), b = nib(2,y), box = inks[2], k = .10*width/Math.hypot(.14*box.w,.07*box.h), u = clamp((y-home)/(tee[0]-home)), t = u*u*(1.6-.6*u);
+                p = {x:cubic(t,a.x,a.x,b.x+.14*box.w*k,b.x),y:cubic(t,a.y,b.y+.06*height,b.y-.07*box.h*k,b.y),size:mix(a.size,b.size,t)};
+                firm = smooth(.8,1,u);
+            }
+            else if (tee && y < tee[0]+.82*(tee[1]-tee[0])) { p = nib(2,y); firm = 1; }
+            else if (tee) {
+                // And from its end to the globe: over the title where the globe stands beside it, and round its left side where it stands below.
+                const from = tee[0]+.82*(tee[1]-tee[0]), a = nib(2,y), b = stops_.axis(moment(Math.max(uncovers(),GLOBE.top+(y-ball_)/height)-1)), u = clamp((y-from)/(film-from)), t = .6*(u-2*u*u+u**3)+3*u*u-2*u**3+u**3-u*u;
+                const [c,d] = inks[2].right < b.x-.1*width ? [[mix(a.x,b.x,.24),.09*height],[mix(a.x,b.x,.80),.09*height]] : [[-.16*width,a.y-.15*height],[0,b.y+.075*height]];
+                p = {x:cubic(t,a.x,c[0],d[0],b.x),y:cubic(t,a.y,c[1],d[1],b.y),size:mix(a.size,b.size,smooth(.3,1,t))};
+                firm = Math.max(1-smooth(0,.12,u),smooth(.86,1,u));
+            }
+            else {
+                // Under the last line of the page it goes over to the globe.
+                const a = edge(home), b = stops_.axis(moment(Math.max(uncovers(),GLOBE.top+(y-ball_)/height)-1)), t = smooth(home,film,y), [x,z] = bend([a.x,a.y],[mix(a.x,b.x,.6),.84*height],[b.x,b.y],t);
+                p = {x,y:z,size:mix(a.size,b.size,smooth(.3,1,t))};
+                firm = smooth(.86,1,t);
+            }
+            // The star itself sets out, and goes out up there as it does: there is one light. At the globe it is taken over while it moves.
+            return {...p,firm,pen:y >= write && y < wrote ? i+1 : tee && y >= tee[0] && y < tee[0]+.82*(tee[1]-tee[0]) ? 3 : 0,glow:(i ? smooth(first,first+.1*height,y) : 1)*(i ? 1 : 1-smooth(film,last,y))};
+        }
+        return null;
+    }
+    function fly(time) {
+        courier.frame = 0;
+        const {goal} = courier;
+        if (!goal || !on) { if (courier.node && courier.glow) { courier.glow = courier.time = 0; courier.wake.length = 0; courier.node.style.opacity = 0; } return; }
+        if (!courier.node) { courier.node = guide.cloneNode(true); courier.node.className = 'guide courier'; $('main').append(courier.node); }
+        const step = courier.time ? clamp((time-courier.time)/1000,.001,.05) : 0, k = step && courier.glow > .01 ? mix(1-Math.exp(-step*13),1,goal.firm) : 1;
+        courier.time = time;
+        // Where the page rests in the middle of a letter the pen goes on alone to its end, and the light with it.
+        const pen = goal.pen && nib(goal.pen-1,scroll);
+        if (pen) Object.assign(goal,pen);
+        for (const n of ['x','y','size']) courier[n] += (goal[n]-courier[n])*k;
+        courier.glow = goal.glow;
+        const {x,y,size,node,wake} = courier, parts = node.children, put = (part,a,b,s) => { part.style.transform = 'translate('+a.toFixed(2)+'px,'+b.toFixed(2)+'px) scale('+s.toFixed(4)+')'; };
+        wake.unshift([x,y]);
+        wake.length = Math.min(wake.length,9);
+        const [ox,oy] = wake[1] || wake[0], stir = step ? clamp(Math.hypot(x-ox,y-oy)/step/(6*size)) : 0;
+        node.style.opacity = courier.glow.toFixed(3);
+        put(parts[8],x,y,size/320);
+        put(parts[7],x,y,size*2.1/320);
+        parts[7].style.opacity = parts[8].style.opacity = 1;
+        for (let i = 0; i < 7; i++) {
+            let left = (i+1)*(.07+.004*i)*size, a = x, b = y;
+            for (let n = 1; n < wake.length && left > 0; n++) { const run = Math.hypot(wake[n][0]-a,wake[n][1]-b), part = Math.min(1,left/(run || 1)); a = mix(a,wake[n][0],part); b = mix(b,wake[n][1],part); left -= run; }
+            put(parts[i],a,b,size*(.165-.016*i)/320*8);
+            parts[i].style.opacity = (stir*(.56-.065*i)).toFixed(3);
+        }
+        // Where the reader rests it rests, too.
+        if (Math.hypot(goal.x-x,goal.y-y) > .25 || stir > .01 || pen && pen.wet > 0 && pen.wet < .9) courier.frame = requestAnimationFrame(fly);
+        else courier.time = 0;
+    }
+    function pose(at, flower, statue, spark, swerve = 0) {
         beat = at;
+        // Both are told as if the camera had not gone to the side. paint() takes them along, by exactly as much as his photograph has been moved: that follows
+        // the scroll a little more softly than everything else, and with a measure of its own the hand would slide about on the arm.
+        swerved = swerve;
         rose = flower;
         him = statue;
         wisp = spark || null;
         fall.hand = swap;
         fall.rest = wisp && {x:wisp.x,y:wisp.y,size:.66*unit*(1-.5*wisp.into)};
     }
+    // The court with the statues and the one behind the doors are painted while the visitor rests somewhere before them, and not in the frame in which they appear.
+    let warming = 0;
+    function warm() {
+        const {height} = view, near = [[court,-1e9,tops.court+.6*height],[ending,gate_-height,holds[2]+1.5*height]];
+        for (const [room,from,to] of near) room?.classList.toggle('warm',on && scroll >= from && scroll <= to);
+    }
     function show(y) {
         if (!on) return;
         scroll = y;
         const {height} = view;
-        wish = y >= start ? whence(y) : beat && y > start-2.4*height ? (beat-1.476)*2.1 : -9;
+        clearTimeout(warming);
+        warming = setTimeout(warm,360);
+        // The first letter of a page is written while its title comes up, by the light itself. The candle burns as long as it can be seen.
+        ['plain','people'].forEach((name,i) => window.polarisPen?.(name,0,1,inked(i,y)));
+        // The first page: while it is on its way it lies beside the window.
+        set(papers[0],'transform',y < slide[1] ? 'translate3d('+aside_(y).toFixed(1)+'px,0,0)' : '');
+        candle?.classList.toggle('burning',y > sheets[1][0]-height && y < sheets[1][1]);
+        courier.goal = escort(y);
+        // In the hall it is there before the page above it has gone up: until then it stays over the paper.
+        const film = gate_-.86*height;
+        guide?.classList.toggle('over',y > film-.1*height && y < film+.6*height);
+        if (aloft && chartOf) {
+            if (!leaves_) leaves_ = ['left','right'].map(side => { const leaf = make('parting '+side,$('main')); leaf.setAttribute('aria-hidden','true'); make('',leaf,'i'); return leaf; });
+            const open = smooth(film,film+.56*height,y)**1.25, drawn = smooth(film-.36*height,film,y), there = y > sheets[1][1]-1.1*height && open < 1;
+            leaves_.forEach((leaf,i) => {
+                set(leaf,'visibility',there ? 'visible' : 'hidden');
+                if (!there) return;
+                set(leaf,'transform','translate3d('+((i ? 104 : -104)*open).toFixed(2)+'%,0,0)');
+                // The line is as high as the light has come, and goes out as the leaves go apart.
+                set(leaf.firstChild,'transform','scaleY('+(.02+.98*drawn).toFixed(3)+')');
+                set(leaf.firstChild,'opacity',(smooth(0,.2,drawn)*(1-smooth(.25,.95,open))).toFixed(3));
+            });
+        }
+        if ((courier.goal || courier.glow) && !courier.frame) fly(document.timeline?.currentTime ?? performance.now());
+        wish = y >= start ? whence(y) : beat && y > start-2.4*height ? Math.min(BLOOM,(beat-1.476)*2.1) : -9;
         aim = brief(wish);
         if (fall.u >= 1 && fall.state.startsWith('take')) court.classList.toggle('falling',gripped());
-        letter.classList.toggle('live',aim > -1.9 && aim < 1.42 || aloft && aim > 0 && wish < 1+far(LAID));
-        // Where the rooms begin has been measured already. To ask for it here would have the whole page laid out anew in the middle of every picture.
-        const dawn = holds[0]-(GLOBE.hold-GLOBE.top)*height, dusk = holds[1]-(MASK.hold-MASK.top)*height;
-        globe.classList.toggle('live',y > dawn-2 && aim < 2.6);
-        globe.classList.toggle('coming',y > dawn-2 && y < holds[0]+calmly[0]);
-        mask.classList.toggle('live',y > dusk-2 && aim < 4.1);
-        mask.classList.toggle('coming',y > dusk-2 && y < holds[1]+calmly[1]);
-        reader.classList.toggle('coming',y > holds[2]-(.98+PASS.more)*height && y < holds[2]);
-        // Words that go up under the masthead dissolve before they reach it.
-        const past = low.matches && y > holds[2]+3 ? Math.round(y-holds[2]) : 0;
-        reader.classList.toggle('leant',past > 0);
-        if (past) reader.style.setProperty('--past',past+'px');
+        letter.classList.toggle('live',aim > -1.9 && aim < 0);
+        globe.classList.toggle('live',wish > 0 && y < sheets[1][0]);
+        globe.classList.toggle('coming',y > sheets[0][0] && y < holds[0]+calmly[0]);
+        reader.classList.toggle('coming',y > holds[2]-(.98+PASS.more)*height && y < holds[2]+.6*height);
         // On the way out the step is made first, and then what it leads past is drawn.
         if (path) due = true;
         else draft();
@@ -2024,17 +1871,17 @@ async function beam(canvas) {
             return !!stone;
         }},
         {from:() => start-1.15*view.height,run:() => prepare()},
-        {from:() => reach(1.05),run:async () => aloft && await tower.prime() || ground()},
-        {from:() => reach(2.35),run:() => plates(mask)},
-        {from:() => reach(3.75),run:async () => {
-            for (const image of tray.querySelectorAll('img')) image.loading = 'eager';
-            await Promise.all([hang(),window.polarisReader?.prime?.(),plates(ending)]);
+        {from:() => sheets[0][0]-.5*view.height,run:async () => aloft && await tower.prime() || ground()},
+        {from:() => sheets[1][0]-.5*view.height,run:async () => {
+            window.polarisCard?.summon();
+            await Promise.all([hang(),plates(ending)]);
+            await foresee();
         }},
         {from:() => holds[2]+.3*view.height,run:() => window.polarisWord?.prime()}
     ];
     // The tower stands behind the globe's words and in front of the letter's room, and the mask's picture comes up over it.
     // Where it cannot run (no WebGL 2, saved data, files that do not come) a still picture of the same window takes its place.
-    const aerie = {shot:false,eased:false,room:0,place:null,glass:null,still:null,stand:null,held:false,clear:0,drift:0,glide:1,face:-1,up:1,ready:false,wide:null,rest:0};
+    const aerie = {shot:false,eased:false,room:0,place:null,glass:null,still:null,stand:null,held:false,clear:0,drift:0,glide:1,face:-1,up:1,ready:false,wide:null,rest:0,at:-1,went:0};
     function mount() {
         if (aerie.place) return;
         aerie.place = make('aerie',globe);
@@ -2045,13 +1892,11 @@ async function beam(canvas) {
         tower = window.polarisTower(aerie.glass,{path:'cathedral/tower/',mark:'?23',sizes:{sillRange:0.15541,airRange:5.91167},given:() => lie});
         window.PolarisGL.reside(aerie.glass,{near:1.5,far:window.PolarisGL.slim() ? 1.3 : 1.8,there:() => tower?.ready ? aerie.glass.width > 1 : undefined,give:() => { if (!aerie.shown) tower?.leave(); },take:() => tower?.wake()});
         if (!window.PolarisGL.phone) window.PolarisGL.reside(aerie.glass,{...(window.PolarisGL.slim() ? {near:1.7,far:2.4,ahead:3} : {near:3.6,far:5.4,ahead:4}),there:() => tower?.stock,give:() => { if (!tower.shown) tower.shed(); },take:() => { fill(); tower.refill(); }});
-        addEventListener('pointermove',event => { if (event.pointerType === 'mouse' && tower?.shown) tower.point(event.clientX/view.width*2-1,event.clientY/view.height*2-1); },{passive:true});
     }
     // How many windows of scroll the flight has. The styles make the section as much longer.
     function soar(far) {
         aloft = far;
-        if (far) { globe.style.setProperty('--aloft',(100*far).toFixed(2)); globe.style.setProperty('--hover',(100*(held()-GLOBE.hold)).toFixed(2)); }
-        else for (const name of ['--aloft','--hover']) globe.style.removeProperty(name);
+        for (const [name,value] of [['--enter',.77+(aloft ? WRITE : 0)-uncovers()],['--hover',held()-GLOBE.hold],['--reel',covers_()+.05]]) globe.style.setProperty(name,(100*value).toFixed(2));
     }
     // The still picture. Whoever has already come past the flight stays where he is.
     async function ground() {
@@ -2148,25 +1993,6 @@ async function beam(canvas) {
     const sure = s => s > CUT[0] && s < CUT[1] ? CUT[s < 2.4 ? 0 : 1] : s;
     // The window in the mask's picture: the middle of it, the height where its high arch begins, and its width, in the picture's own points.
     let lie = {}, chartOf = null;
-    // Until when something of the letter's table can be in the picture, in the tower's own time: a tall window sees it longest. bed() says when hand and letter have really left it (gone).
-    const LAID = .86;
-    // From the letter's flat picture into the tower's room: the matrix for a moment, the box of the whole table in the letter's measure, how much of
-    // the wood is still drawn there (the tower's own has the same boards), and where the light is above the paper.
-    function bed(s, lamp, breath) {
-        const {eye,DESK} = {...window.skyMap,...window.globeWay}, cam = eye(s,chartOf), {h,z} = chartOf.desk, k = h/cam.f, c = Math.cos(cam.pitch), n = Math.sin(cam.pitch);
-        const at = (x,y) => { const X = (x-cam.cx0)*k-cam.eye[0], Y = DESK-cam.eye[1], Z = z+(y-cam.cy0)*k-cam.eye[2], far = Y*n-Z*c; return [cam.cx*far+cam.f*X,cam.cy*far-cam.f*(Y*c+Z*n),far]; };
-        const o = at(0,0), a = at(1000,0), b = at(0,1000), scale = 1/h, m = [...a.map((v,i) => (v-o[i])/1000*scale),...b.map((v,i) => (v-o[i])/1000*scale),...o.map(v => v*scale)];
-        const px = X => cam.cx0+X/k, py = Z => cam.cy0+(Z-z)/k, [x0,x1,y0,y1] = [px(-3.95),px(2.65),py(1.85),py(7)];
-        const {x,y,depth} = window.towerCore.light(s,chartOf,null,null), p = window.globeWay.unproject(cam,x,y,depth);
-        lamp.x = (px(p[0])-spot.x)/unit; lamp.y = (py(p[2])-spot.y)/unit; lamp.z = Math.max(.34,(p[1]-DESK)/k/unit); lamp.power = breath;
-        const gone = [[-380,-330],[430,-330],[HEAP[0],-20],[-380,40]].every(([u,v]) => { const X = spot.x+u*scale, Y = spot.y+v*scale, far = m[2]*X+m[5]*Y+m[8]; return far < .02 || (m[1]*X+m[4]*Y+m[7])/far > view.height+.1*view.height; });
-        return {m,gone,rise:[cam.cx*n/cam.f,(cam.cy*n-cam.f*c)/cam.f,n/cam.f],table:[(x0+x1)/2,(y0+y1)/2,x1-x0,y1-y0],wood:1-smooth(.02,.26,s),moon:smooth(.02,.32,s),look:[0,c,-n]};
-    }
-    // The same while the eye still hangs straight over the table.
-    function over() {
-        const cam = chartOf && window.skyMap ? window.skyMap.eye(0,chartOf) : {f:1.3*view.height,cx:view.width/2,cy:view.height/2};
-        return [-cam.cx/cam.f,-cam.cy/cam.f,-1/cam.f];
-    }
     // Where the words, the seal, the candle and that window are, for the tower.
     function berthTower(k, high) {
         if (!aloft) return berthStill();
@@ -2184,7 +2010,7 @@ async function beam(canvas) {
         if (s > 1 && s < SKY.home[1]-.3 && !tower.heaven) return {x:.5*view.width,y:.4*view.height,size:girth,glow:0};
         const at = window.towerCore.light(s,chartOf,tower.heaven,window.skyMap.map(s,chartOf,0)), near = smooth(1,1.36,r), gone = smooth(2.3,2.74,r);
         return {x:at.x,y:at.y,size:mix(mix(.5*unit+1.5*unit*smooth(.8,.98,r),girth,near),2.3*flame.size,gone),
-            glow:smooth(.79,.88,r)*(s > 1 && s < SKY.back ? 0 : at.bare ?? 1-at.star*lamp.pole)*(1-smooth(2.72,2.9,q))};
+            glow:smooth(.79,.88,r)*(s > 1 && s < SKY.back ? 0 : at.bare ?? 1-Math.max(at.inside || 0,at.star)*lamp.pole)*(1-smooth(2.72,2.9,q))};
     }
     // How much of the photograph of the mask is there: it takes over from the tower's own when both lie in the same place and the focus has come to it.
     const homeward = s => window.globeWay.glide(clamp((s-SKY.back)/.66)), stands = s => smooth(.86,.965,homeward(s));
@@ -2202,7 +2028,6 @@ async function beam(canvas) {
     function watch(q, step) {
         const {place,glass} = aerie, live = aloft && tower.ready, s = moment(flown-1);
         // One shot with the letter when both canvases are ready before the look lifts. It is settled while the eye still hangs over the letter, or has left the room.
-        if (aloft && (q < .985 || q > 2)) aerie.shot = !!live && ready;
         if (aloft && !live && q > .2) fill();
         // The mask stands in the tower's own room when the tower is there before the eye turns back to it. Whoever came too early for that sees its
         // photograph, and the room comes in behind it as soon as it can.
@@ -2229,23 +2054,26 @@ async function beam(canvas) {
         aerie.held = posed;
         if (!aloft) return;
         // The tower comes up over the picture that stood there.
-        if (live && aerie.stand && !aerie.clear) { aerie.drift = aerie.room ? 0 : (aerie.stand[aerie.face]?.s ?? s)-s; aerie.glide = 0; }
+        if (live && aerie.stand && !aerie.clear) { aerie.drift = aerie.room ? 0 : (aerie.stand[aerie.face]?.s ?? s)-s; aerie.glide = 0; aerie.until = aerie.drift > 0 ? s+aerie.drift : 0; }
+        // A picture that was ahead of the page waits there until the page has come as far. The camera never goes back for it.
+        if (aerie.until) { aerie.drift = Math.max(0,aerie.until-s); aerie.glide = 0; if (!aerie.drift) aerie.until = 0; }
         aerie.clear = !live ? 0 : aerie.stand ? Math.min(1,aerie.clear+step/.7) : 1;
-        if (aerie.drift && !aerie.stand && (aerie.glide += step/Math.min(1.8,.6+1.4*Math.abs(aerie.drift))) >= 1) aerie.drift = 0;
+        if (aerie.drift && !aerie.until && !aerie.stand && (aerie.glide += step/Math.min(1.8,.6+1.4*Math.abs(aerie.drift))) >= 1) aerie.drift = 0;
         set(glass,'opacity',aerie.clear === 1 ? '' : smooth(0,1,aerie.clear).toFixed(3));
         if (live && aerie.stand && aerie.clear === 1) strike();
-        if (!gone) tower.draw(Math.min(sure(s+drift()),SKY.end),step,{pole:lamp.pole,finish:window.polarisFinish || 0,candle:Math.round(64*clamp(shot.glimmer ?? 0)*stands(sure(s+drift())))/64});
+        // What the two pages of paper leave to be seen, and a good piece more: the browser scrolls them ahead of this picture.
+        const high = view.height, spare = .28, bare = [clamp((sheets[0][1]-scroll)/high-spare),clamp((sheets[1][0]-scroll)/high+spare)];
+        if (scroll !== aerie.at) { aerie.at = scroll; aerie.went = clock; }
+        if (!gone && bare[1] > bare[0]) tower.draw(Math.min(sure(s+drift()),SKY.end),step,{going:clock-aerie.went < 260,bare,words:aloft && quill[2] ? Math.round(32*smooth(.1,1,inked(2,scroll)))/32 : 0,pole:lamp.pole*(courier.goal ? 1-courier.goal.glow : 1),finish:window.polarisFinish || 0,candle:Math.round(64*clamp(shot.glimmer ?? 0)*stands(sure(s+drift())))/64});
     }
-    // The place on the page for a time in the film.
-    const reach = q => long(q) <= held() ? start+long(q)*view.height : q <= MASK.hold ? holds[0]+extra[0]+(long(q)-held())*view.height : holds[1]+extra[1]+(spread(q)-MASK.hold)*view.height;
     // How far the visitor is from the room that a canvas belongs to, in windows. scene.js asks when the browser has none left.
     function away(node) {
         if (!on || view.height < 2) return;
         const gap = (from,to) => Math.max(0,from-scroll,scroll-to)/view.height;
         if (node === fall.canvas) return gap(tops.band,tops.court+.5*view.height);
-        if (letter.contains(node)) return gap(start-1.6*view.height,start+1.95*view.height);
-        if (globe.contains(node)) return gap(reach(1.05),reach(aloft ? 3.62 : 2.45));
-        if (node === doorway || reader.contains(node)) return gap(reach(3.75),holds[2]+view.height);
+        if (letter.contains(node)) return gap(start-1.6*view.height,start);
+        if (globe.contains(node)) return gap(sheets[0][1]-view.height,sheets[1][0]);
+        if (node === doorway || reader.contains(node)) return gap(sheets[1][1]-view.height,holds[2]+view.height);
     }
     let lanes = 0, begin = false, here = -1, pausing = 0;
     // Where the visitor is, or is on the way to.
@@ -2289,12 +2117,14 @@ async function beam(canvas) {
         if (!lanes || standing() >= 0 && unbuilt(works[here])) lane();
     }
     async function fetchAhead() {
+        // Not while the entrance doors turn: they have the moment to themselves.
+        while (document.documentElement.classList.contains('opening')) await rest(160);
         if (thrift || !on) return;
-        for (const section of aboard() ? [court,mask,ending] : [$('#band'),court,mask,ending]) await plates(section);
+        for (const section of aboard() ? [court,ending] : [$('#band'),court,ending]) await plates(section);
         fill();
         // Then what the rooms are built from, one at a time and behind everything else, so that no room waits for the road.
         for (const file of ['cathedral/door-oak.webp?1','cathedral/door-form.webp?1','cathedral/gate-form.webp?1','cathedral/course.webp','cathedral/slabs.webp','cathedral/hewn.webp','cathedral/cloister-court.webp?5','cathedral/floor-court.webp','cathedral/athena-arm.webp',
-            'cathedral/letter.webp?18','cathedral/letter-relief.webp?18','cathedral/hand-arm.webp?18','cathedral/hand-arm-form.webp?18','cathedral/rose-bloom.webp?v=0f3272b1845f','cathedral/hand.webp?v=bf46a51d12ab','cathedral/hand-form.webp?v=dc37b25de731','cathedral/boards.webp','cathedral/studies.webp']) {
+            'cathedral/rose-bloom.webp?v=0f3272b1845f','cathedral/hand.webp?v=bf46a51d12ab','cathedral/hand-form.webp?v=dc37b25de731','cathedral/boards.webp']) {
             if (!on) return;
             const picture = new Image();
             picture.fetchPriority = 'low';
@@ -2322,7 +2152,7 @@ async function beam(canvas) {
         sphere:{seen:() => pulse(now,1.12,1.3,2.2,2.42),whole:() => aloft ? tower.ready || aerie.held : aerie.ready},
         mask:{seen:() => pulse(now,2.4,2.66,3.44,3.6),whole:() => printed(mask)},
         reader:{seen:() => smooth(3.83,4,now)*(1-smooth(.3,.5,step1)),
-            whole:() => tray.matches('.lit,.printed,.lent') && (!!paintDoor || !!gate.plain) && printed(ending)},
+            whole:() => (!window.polarisCard || ending.classList.contains('ready')) && (!!paintDoor || !!gate.plain) && printed(ending)},
         yard:{seen:() => smooth(.3,.5,step1),whole:() => printed(ending)}
     };
     const dimmed = name => !!dims[name].dark;
@@ -2367,7 +2197,6 @@ async function beam(canvas) {
 
     // How far the light has come from the candle to the card: a matter of the scroll alone, so that going back shows the
     // same pictures as going on, each with the light where it was. Only a reader that was not ready yet is reached on a clock.
-    let given = 0;
     const berth = {t:0,at:null,own:1,due:false};
     const arrival = () => berth.t;
     // How much of the room with the candle and the mask is there.
@@ -2378,7 +2207,7 @@ async function beam(canvas) {
         // A light already on its way goes on and waits in the dark where the card will be. It never goes back to the candle for it.
         if (dimmed('reader') && from < .02) berth.own = 0;
         else berth.own = !step || Math.abs(q-before) > .9 ? 1 : Math.min(1,berth.own+step/.7);
-        berth.t = q < 1 ? 0 : smooth(3.46,3.96,q)*smooth(0,1,berth.own);
+        berth.t = q < 1 ? 0 : smooth(DARK,3.98,q)*smooth(0,1,berth.own);
         // The candle catches as the light comes down on the wick, or as soon as the candle can be seen.
         if (from > .05 && berth.t <= .05 && q < before) berth.due = true;
         if (berth.t > .05 || q < 3.3) berth.due = false;
@@ -2423,13 +2252,15 @@ async function beam(canvas) {
             const [x,y] = bend(pole,[mix(pole[0],wick[0],.6),Math.min(pole[1],wick[1])-.1*height],wick,t);
             return {x,y,size:mix(1.9*girth,2.3*flame.size,t),glow:1-smooth(2.72,2.9,q)};
         }
+        // In the dark before the doors it has come up the seam.
+        if (q >= DARK) return {...seam_(1),glow:1};
         // It gathers over the wick before it leaves, and comes to rest there on the way back. The dark is never empty.
         return {x:wick[0],y:wick[1],size:2.3*flame.size,glow:smooth(3.28,3.46,q)};
     }
     function light(q) {
         const base = trail(q), {t} = berth, {width,height} = view;
         if (!t || q < .8) return base;
-        const rest = Math.max(0,scroll - holds[2]-Math.max(0,rests.y)), guest = seat;
+        const guest = seat;
         if (guest) berth.at = [card.left+guest.x,card.top+guest.y,.44*guest.span];
         const [gx,gy,wide] = berth.at || [card.x,card.y,.17*card.size];
         const [x,y] = bend([base.x,base.y],[mix(base.x,gx,.42),Math.min(base.y,gy)-.05*height],[gx,gy],t);
@@ -2438,10 +2269,10 @@ async function beam(canvas) {
         // There it becomes the star over the door.
         if (stage.cast && stage.lift > 0) {
             const up = smooth(0,.12,stage.lift);
-            return {x:mix(x,stage.cast[0],up),y:mix(y-rest,stage.cast[1],up),size:mix(mix(land,.2*Math.min(width,height),smooth(.1,.9,stage.lift)),.1*Math.min(width,height),smooth(0,1,stage.came)),
+            return {x:mix(x,stage.cast[0],up),y:mix(y,stage.cast[1],up),size:mix(mix(land,.2*Math.min(width,height),smooth(.1,.9,stage.lift)),.1*Math.min(width,height),smooth(0,1,stage.came)),
                 glow:1-smooth(.9,1,stage.came),guest:null};
         }
-        return {x,y:y-rest,size:land,glow:shine*(stage.cast ? 1 : 1-smooth(4.5,4.8,q)),guest:t > .98 ? guest : null};
+        return {x,y,size:land,glow:shine*(stage.cast ? 1 : 1-smooth(4.5,4.8,q)),guest:t > .98 ? guest : null};
     }
 
     // The camera between the card and the court. It hangs under the ceiling, tilts down and sinks along a wall,
@@ -2914,16 +2745,22 @@ function descend(u, sun, time) {
         stage.star = pulse(q,1.6,1.74,1.96,2.04)*lamp.pole;
         // Over the tower the words come when the star is home, and go before the eye steps back into the room.
         const [w0,w1,w2,w3] = aloft ? [far(SKY.words)+.86,far(SKY.words)+1.12,far(SKY.back)+.8,far(SKY.back)+1.04] : [1.4,1.62,1.98,2.18], t = aloft ? flown : q;
-        const said = pulse(t,w0,w1,w2,w3);
-        const north = !!window.polarisPen?.('north',w0-.04,w1+.04,dimmed('sphere') ? -9 : t);
-        fade(told,(north ? (t > w0-.04 ? 1-smooth(w2,w3,t) : 0) : said)*(1-read));
-        fade(record,smooth(w0+.1,w0+.26,t));
+        // The light has written their first letter before it went into the globe. Without that they come when the star is home.
+        const tee = aloft && quill[2] ? inked(2,scroll) : null, said = tee === null ? pulse(t,w0,w1,w2,w3) : smooth(.5,1,tee)*(1-smooth(w2,w3,t));
+        const north = tee === null ? !!window.polarisPen?.('north',w0-.04,w1+.04,dimmed('sphere') ? -9 : t) : !!window.polarisPen?.('north',0,1,dimmed('sphere') ? -9 : tee);
+        fade(told,(north ? ((tee === null ? t > w0-.04 : tee > 0) ? 1-smooth(w2,w3,t) : 0) : said)*(1-read));
+        // Upright the globe stands right behind the lines under the title until the eye goes back from it. They wait for that.
+        const back = tee === null || !view.upright ? 1 : smooth(quill[2][2]+.05*view.height,quill[2][2]+.20*view.height,scroll), gloss = $('.gloss',told);
+        fade(record,tee === null ? smooth(w0+.1,w0+.26,t) : view.upright ? back : smooth(.9,1.5,tee));
+        if (gloss) fade(gloss,back);
         set(told,'translate','0 '+((north ? 0 : (1-smooth(w0,w1,t))*26)-smooth(w2,w3,t)*26).toFixed(3)+'px');
         globe.classList.toggle('away',said < .5);
-        const hall = chapel(q);
+        // Whoever rests at these words may go into the record next: its wall is built in that quiet moment.
+        if (said > .99 && !hall?.begun && hall && window.PolarisGL?.resting?.()) { hall.begun = true; window.PolarisGL.quietly(() => { if (on) window.polarisRoom?.open(hall); }); }
+        const den = chapel(q);
         if (aloft && aerie.eased) unveil(q);
         else {
-            fade(shot,hall);
+            fade(shot,den);
             if (aloft) { mask.classList.remove('staged'); shot.waits = false; set(shot,'transformOrigin',flame.x.toFixed(1)+'px '+flame.y.toFixed(1)+'px'); }
         }
         // Once the light is home the candle burns, wherever the page has stopped.
@@ -2936,55 +2773,23 @@ function descend(u, sun, time) {
         set(list,'translate','0 '+((bare ? 0 : (1-smooth(2.8,3.02,q))*26)-smooth(3.36,3.52,q)*26+26*lamp.hush).toFixed(3)+'px');
         mask.classList.toggle('away',choice < .5);
         const door = smooth(3.83,4.08,q);
-        if (!reader.classList.contains('read') && !reader.classList.contains('checking')) given = 0;
-        else if (q < Math.min(3.97,(given = Math.max(given,Math.min(q,4.17)))-.05) && q > 3) { window.polarisReader?.leave(); stage.slam = performance.now(); }
         // The room with the mask is gone before anything of this one shows. The spark crosses the dark between them alone,
         // then it comes along the wall and shows the stone it goes by.
-        // The room follows out of the dark. The reader stands there from the start, a dark shape until the light is on it, and the words come last.
+        // The room follows out of the dark. The card hangs there from the start, a dark shape until the light is on it, and the words come last.
         const ahead = !!paintDoor && !!plan, wall = ahead ? smooth(3.61,3.85,q) : door;
         stage.dawn = ahead ? smooth(3.84,4.12,q) : 1;
         reader.style.opacity = wall > .999 ? '' : wall.toFixed(3);
-        const dawning = ahead && door < .999;
-        reader.classList.toggle('dawning',dawning);
-        for (const [name,value] of [['--dawn',door],['--near',Math.max(door,.8*smooth(.6,1,berth.t))]]) {
-            if (dawning) reader.style.setProperty(name,value.toFixed(3));
-            else reader.style.removeProperty(name);
-        }
+        // How much of the words is there. bp.js fades them, in one layer, and takes them away again with the first steps.
+        stage.words = ahead && door < .999 ? door : 1;
         window.polarisPen?.('door',3.86,4.07,dimmed('reader') ? -9 : q);
-        // While the scene comes or goes the court is seen in the doorway only, never through the walls.
-        const whole = door > .999 || !plan;
-        if (whole) slot = null;
-        else if (!slot && door > .1) slot = yard.map(node => {
-            if (!node) return '';
-            const box = node.getBoundingClientRect(), k = box.width/node.offsetWidth || 1;
-            return [box.right,box.left,k,box.height];
-        });
-        const angle = Math.min(1.5,wings.turn), leaf = whole ? 0 : .86*plan.half*(1-Math.cos(angle)), deep = whole ? 1 : plan.wall/(plan.wall+Math.sin(angle));
-        const edge = side => plan.ox+(plan.mid+side*leaf-plan.ox)*deep;
-        yard.forEach((node,i) => {
-            if (!node) return;
-            set(node,'opacity',whole ? '' : smooth(.08,.7,door).toFixed(3));
-            set(node,'clipPath',slot && slot[i] ? 'inset(0 '+((slot[i][0]-edge(1))/slot[i][2]).toFixed(1)+'px 2.1% '+((edge(-1)-slot[i][1])/slot[i][2]).toFixed(1)+'px)' : '');
-        });
         reader.classList.toggle('away',door < .5);
-        // They stand in the dark behind the reader, and the card goes out through them.
-        const w = step1, m = path ? path.m : 0, gone = !!path && m > path.lens+path.half, close = q > 3.5 && !(path && (path.real ? w >= 1 : path.s > .985));
-        stage.shut = door > .999 || q > 3.8 && wings.turn > .02 || q > 3.8 && performance.now()-(stage.slam || -1e4) < 700;
+        // They stand in the dark behind the card, and it goes out through them.
+        const w = step1, m = path ? path.m : 0, gone = !!path && m > path.lens+path.half, close = q > DARK && !(path && (path.real ? w >= 1 : path.s > .985));
+        // The card is drawn a little before anything can be seen of the room. The court behind the doors stays away until they open.
+        stage.hung = stage.shut = q > DARK;
         if (q > 1.4 && !gate.classList.contains('hung')) { gate.classList.add('hung'); conduct(); }
-        // The words above it can have changed since the page was measured.
-        if (close && !gate.classList.contains('near')) { const said = lines_(); if (said !== surveyed) { surveyed = said; survey(); } }
         gate.classList.toggle('near',close);
-        // The reader is left behind on the way to the door. It is taken over while the page itself still holds it, and given back there:
-        // once the page has gone on, a script is a picture or two behind a quick hand, and the whole reader would jump.
-        moor(w > 0 || early() && scroll > holds[2]-(window.PolarisGL?.pace() > .8 ? .96 : .58)*stay && scroll < holds[2]+view.height);
         if (paintDoor) {
-            // It stands on its pillar, and the pillar goes by.
-            const room = plan.wall-plan.near, s = w ? Math.min(6,room/Math.max(.05,room-m/plan.half)) : 1;
-            set(tray,'translate',w ? ((path?.real ? path.eye.ox-plan.ox : 0)+(plan.tray[0]-plan.ox)*(s-1)+aside(w)*s-(path?.real ? (path.eye.x-path.eye.from)*plan.half*plan.wall/room*s : 0)).toFixed(1)+'px '+((path?.real ? path.eye.dy : 0)+(plan.tray[1]-Math.max(0,scroll - holds[2]-Math.max(0,rests.y))-plan.oy)*(s-1)).toFixed(1)+'px' : '');
-            // What stands in the hall shows only under its ceiling.
-            set(tray,'scale',w ? s.toFixed(4) : '');
-            set(tray,'opacity',w ? (1-(low.matches ? smooth(2.4,3.6,s) : smooth(4.2,5,s))).toFixed(3) : '');
-            set(tray,'visibility',s > (low.matches ? 3.6 : 5) ? 'hidden' : '');
             gate.style.setProperty('--light',(1-smooth(.02,.22,w)).toFixed(3));
             const turn = heave(lapse,w), over = !!path && w >= 1;
             set(doorway,'visibility',over ? 'hidden' : '');
@@ -2992,11 +2797,8 @@ function descend(u, sun, time) {
             set(walls,'visibility','hidden');
             return;
         }
-        const pass = smooth(0,.34,w);
-        for (const node of [tray,walls]) { set(node,'clipPath',''); set(node,'visibility',''); }
-        set(tray,'translate',w ? (.16*pass*view.width).toFixed(1)+'px '+(.3*pass*view.height).toFixed(1)+'px' : '');
-        set(tray,'scale',w ? (1+.62*pass).toFixed(4) : '');
-        set(tray,'opacity',w ? (1-smooth(.08,.3,w)).toFixed(3) : '');
+        set(walls,'clipPath','');
+        set(walls,'visibility','');
         if (!close) return;
         const swing = smooth(.02,.46,w);
         panels.forEach(panel => set(panel,'visibility',gone ? 'hidden' : ''));
@@ -3155,16 +2957,16 @@ function descend(u, sun, time) {
         settle(q);
         watch(q,step);
         // Nothing answers before the light is on the card.
-        const landed = q > 3.96 && arrival(q) > .985 && !dimmed('reader');
+        const landed = q > 4.04 && arrival(q) > .985 && !dimmed('reader');
         if (landed !== stage.landed) { stage.landed = landed; window.polarisReader?.kindle(landed); }
         if (trip.leg === 2) stage.wick = 1;
         stage.wick *= 1-.52*trip.lent;
         // It stays dark until the light from the record is there, and the words come with the flame.
         if (lamp.due) stage.wick = 0;
         else if (lamp.hush) lamp.hush = lamp.hush < .004 ? 0 : lamp.hush*Math.exp(-step*3.4);
-        // On the card the light answers to the reader, on a clock of its own.
+        // Once it has landed the light goes from sign to sign, on a clock of its own.
         // It moves as one with what carries it. Only where it changes hands it glides across.
-        const told = q > 3.4 && aim < 5.4 ? window.polarisReader?.spark : null, keep = Math.exp(-step*(seat?.far ? 9 : 20));
+        const told = q > 3.4 && aim < 5.4 ? window.polarisReader?.spark(time) : null, keep = Math.exp(-step*(seat?.far ? 9 : 20));
         if (told) {
             const leap = seat && Math.hypot(...told.on.map((v,i) => v-seat.on[i])) > 12;
             const [dx,dy] = !seat ? [0,0] : leap ? [seat.x-told.x,seat.y-told.y] : [seat.off[0]*keep,seat.off[1]*keep];
@@ -3174,9 +2976,9 @@ function descend(u, sun, time) {
         const beam = beamed = errand || light(q), {x,y,guest} = beam, led = guest || errand || beside(q) || berth.t > .002 && berth.t < .985;
         const life = guest ? guest.glow : 1;
         alive = guest ? alive+(life-alive)*(1-Math.exp(-step*(life < alive ? 16 : 4.5))) : 1;
-        const run = guest && guest.ran > 0 && !guest.flare && !guest.ember ? 1 : 0;
+        const run = guest && guest.ran > 0 && !guest.flare ? 1 : 0;
         haste += (run-haste)*(1-Math.exp(-step*9));
-        const size = beam.size*(1-.42*haste)*(1+1.35*(guest?.flare || 0)), glow = beam.glow*alive;
+        const size = beam.size*(1-.42*haste)*(1+1.35*(guest?.flare || 0)), glow = beam.glow*alive*(courier.goal ? 0 : 1);
         wake.unshift([x,y]);
         wake.length = Math.min(wake.length,8);
         const [ox,oy] = wake[1] || wake[0];
@@ -3186,18 +2988,10 @@ function descend(u, sun, time) {
         set(guide,'opacity',lit && !hall?.open ? glow.toFixed(3) : '0');
         breathe(q,x,y,step,glow);
         if (lit) {
-            const [halo,north,coal,whisper] = [7,8,9,10].map(i => guide.children[i]);
+            const halo = guide.children[7], north = guide.children[8];
             const put = (node,px,py,s,turn) => { node.style.transform = 'translate('+px.toFixed(2)+'px,'+py.toFixed(2)+'px) scale('+s.toFixed(4)+')'+(turn ? ' rotate('+turn.toFixed(2)+'deg)' : ''); };
             put(north,x,y,size/320*flicker,Math.sin(seconds*.6)*3);
             put(halo,x,y,size*2.1/320*(1+.05*Math.sin(seconds*2.3)));
-            const cool = guest?.ember || 0, secret = guest?.secret || 0;
-            set(north,'opacity',(1-.86*cool).toFixed(3));
-            set(coal,'opacity',cool.toFixed(3));
-            if (cool) put(coal,x,y,size*1.5/320);
-            // Seen by the holder, not at the door: it leaves for the issuer.
-            const far = clamp(secret/2.3);
-            set(whisper,'opacity',(smooth(0,.1,far)*(1-smooth(.72,1,far))*.85).toFixed(3));
-            if (secret) put(whisper,x+view.width*(.05*Math.sin(far*5)+.09*far),y-(y+90)*far**1.5,size*(.5-.12*far)/320);
             sparks.forEach((spark,i) => {
                 const swing = Math.sin(seconds*3+i*2.1)*size*.02*(i+1);
                 if (stir > .02) {
@@ -3226,39 +3020,19 @@ function descend(u, sun, time) {
             set(puff,'transform','translate('+flame.x.toFixed(1)+'px,'+flame.y.toFixed(1)+'px) scale('+(flame.size/100*(1+.5*burst)).toFixed(3)+')');
             set(puff,'opacity',burst.toFixed(3));
         }
-        const ahead = aloft ? moment(flown-1) : 0, shot = aloft && aerie.shot;
-        if (ready && q > -1.9 && (shot ? ahead < LAID : q < 1.46)) {
-            const [,,height] = along(Math.max(-1.36,q)), dusk = 1-smooth(1,1.12,beat);
-            const sink = shot || aloft ? 0 : smooth(.76,1.36,q), front = 1+.45*(1-smooth(-.98,-.44,q));      // the eye has come to rest before the spark lights the boards: a table does not move
-            const lamp = {x:(x-spot.x)/unit,y:(y-spot.y)/unit,z:q < .8 ? height : .34+1.6*(q-.8),power:(q < .8 ? 1 : 1-(aloft ? smooth(1.02,1.4,q) : smooth(.84,1.08,q)))*breath};
-            const lay = shot && q > .8 ? bed(ahead,lamp,breath) : null;
-            const power = lamp.power*smooth(-1.8,-1.4,q)*mix(1.75,1.5,smooth(-.6,0,q))*(1-.35*smooth(.55,.66,q));
-            const flower = rose && dusk > .004 ? {...rose,own:1-smooth(-1.12,-.88,q),veil:rose.alpha*dusk} : null;
-            const hand = him && {...him,own:1-smooth(.74,1,beat),gone:smooth(.90,1.08,beat),veil:smooth(.6,.655,beat)*(1-smooth(1,1.1,beat))};
+        // His hand and the rose, until the first page of paper has come.
+        if (ready && q > -1.9 && q < 0) {
+            const [,,height] = along(Math.max(-1.36,q)), held_ = rose && {...rose,x:rose.x-swerved}, from = held_ && courier.goal ? shone(held_) : {x,y};
             if (canvas.width < 2) spread_();
             draw({
-                rose:flower,
-                hand,
-                lamp:[lamp.x,lamp.y,lamp.z,power],
-                reach:mix(mix(2.7,1.9,smooth(-1.2,-.85,q)),4.4,smooth(-.8,-.08,q))*(1-.45*pulse(q,.14,.32,.52,.7))*(lay ? mix(1,2.4,smooth(.20,.46,ahead)) : 1),
-                lay,
-                hush:view.upright ? 0 : .66*(1-smooth(.98,1.16,q)),
-                rise:lay ? lay.rise : over(),
-                own:.075*smooth(-.7,0,q)*(shot ? 1 : 1-(aloft ? smooth(1.1,1.42,q) : smooth(.9,1.1,q)))+(lay ? .12*lay.moon : 0),
-                glow:(.16*pulse(q,.24,.4,.5,.6)+1.05*smooth(.55,.68,q)*mix(1,breath,1.4))*(1-smooth(.82,1.04,q)),
-                veil:smooth(-1.1,-.8,q)*(shot ? 1 : 1-(aloft ? smooth(1.16,1.42,q) : smooth(.98,1.12,q))),
-                scale:scale*front*(1-.08*sink),
-                shift:[-.03*view.width*sink,.95*view.height*sink*sink],
-                roll:5*sink*Math.PI/180*.35
+                rose:held_ && {...held_,own:1-smooth(-1.12,-.88,q),veil:held_.alpha},
+                hand:him && {...him,x:him.x-swerved,own:1-.36*smooth(.74,1,beat),veil:smooth(.6,.655,beat)},
+                lamp:[(from.x-spot.x)/unit,(from.y-spot.y)/unit,height,(from.left || 1)*breath*smooth(-1.8,-1.4,q)*1.75],
+                reach:mix(2.7,1.9,smooth(-1.2,-.85,q))
             },canvas.view,spot,unit,seconds,canvas.dots);
         }
         if (awake()) frame = requestAnimationFrame(tick);
         else { set(guide,'opacity','0'); calm(); }
-    }
-    // Where the reader moves its card or phone later in the same frame, the light goes along.
-    function ride() {
-        const told = seat && stage.landed ? window.polarisReader?.spark : null;
-        if (told && told.on[2] === seat.on[2]) set(guide,'translate',(told.x+seat.off[0]-seat.x).toFixed(2)+'px '+(told.y+seat.off[1]-seat.y).toFixed(2)+'px');
     }
     // What has come back while the page lies still is drawn once.
     function rouse() { if (!document.hidden && on && !frame) { clock = 0; frame = requestAnimationFrame(tick); } }
@@ -3273,7 +3047,7 @@ function descend(u, sun, time) {
         });
     }));
     compose(matchMedia('(prefers-reduced-motion: reduce)').matches);
-    window.polarisPassage = {busy:() => lanes > 0,caught,ride,open,compose,prepare:conduct,veil,away,measure,pose,show,place,walk,unwalk,descend,rise,
+    window.polarisPassage = {busy:() => lanes > 0,caught,open,compose,prepare:conduct,veil,away,measure,pose,swerve:y => on && view.width ? pan_(y) : 0,show,place,walk,unwalk,descend,rise,
         // Whether every room that can be seen from here has been drawn.
         ready:() => !on || !Object.values(dims).some(room => room.seen() > .01 && !room.whole()),
         settled:() => holds[0]};

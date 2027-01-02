@@ -86,7 +86,7 @@
     function sign(ini, time, wait) { if (ink) { ink.sign(ini, time, wait); } }
     function signed(ini) { if (ink) { ink.signed(ini); } }
     /* by the scroll. passage.js calls it for its scenes: where the pen begins, where the letter is dry, where the page is */
-    [['invited', '#how-title', '#how-title'], ['proof', '#how-it-works .verse p', '#how-it-works .verse p'], ['north', '.what-intro .statement', '.what-intro > div'], ['mask', '.built-l h2', '.built-l'], ['peace', '.close-line', '.close-line'], ['token', '.film-title p > span', '.film-title p > span'], ['door', '#reader-question', '#reader-question'], ['real', '#band .band-label .asks', '#band .band-label .asks'], ['issued', '.why .statement > span', '.why .statement > span']].forEach(function (one) {
+    [['plain', '#plain-title', '#plain-title'], ['people', '#people-title', '#people-title'], ['north', '.what-intro .statement', '.what-intro > div'], ['peace', '.close-line', '.close-line'], ['token', '.film-title p > span', '.film-title p > span'], ['door', '#reader-question', '#reader-question'], ['real', '#band .band-label .asks', '#band .band-label .asks'], ['issued', '.why .statement > span', '.why .statement > span']].forEach(function (one) {
         var line = $(one[1]), home = $(one[2]), first = line && ($('.w > span', line) || line), text = first && first.firstChild;
         if (!text || text.nodeType !== 3) { return; }
         var words = text.data.trim(), end = words.search(/\s|$/), group = document.createElement('span'), parts = ink && ink.capital(words.charAt(0));
@@ -239,8 +239,8 @@
     var tile = $('#tile');
     var closeSec = $('#close');
     var readerSec = $('#reader');
-    var readerPanel = $('.reader-panel');
-    var receiver = $('#receiver');
+    var readerRoom = $('#reader > .room-view');
+    var berth = $('#reader .berth');
     var footWord = $('#foot-word');
     /* the woman who leans on it, where there is one */
     var leaning = footWord && footWord.querySelector('.leaning'), leanShade = leaning && footWord.querySelector('.lean-shade g g'), ROBE = [300, 264, 1228, 1266];
@@ -309,7 +309,7 @@
     showRecord();
     window.addEventListener('hashchange', showRecord);
     /* where a scene is seen best: whole, in the middle of the window under the header, or from its top if it is taller */
-    var framed = ['#who-acts', '#built-for', '#how-it-works', '#reader', '.proof'].map(function (at) {
+    var framed = ['#who-acts', '#reader', '.proof'].map(function (at) {
         var parts = $$(at + ' > :not(.shot,.ball,.room-view), ' + at + ' > .room-view > *');
         /* the first of these opens with the globe, by itself: the five windows are a scene of their own */
         return { section: $(at), parts: at === '#who-acts' ? parts.slice(0, 1) : parts };
@@ -494,7 +494,6 @@
     function loadPrints() {
         modeled = false;
         flatten(true);
-        if (readerPanel) { readerPanel.inert = false; }
         print(xray, 'card/xray-still-', '?2');
         if (bandPrint) { print(bandPrint, 'card/exploded-still-', '?3'); }
         decoded(xray).then(function (drawn) { if (drawn) { stage.classList.add('printed'); } });
@@ -638,6 +637,8 @@
     M.offering = window.polarisOffering?.($('.offering'), $('#how-it-works'), reduce);
     // From the seal to the reader the page is one shot with its own clock.
     M.film = window.polarisPassage;
+    /* where the way out of the doors leads */
+    window.polarisGoal = function () { return M.goal; };
     var scrollTimelines = window.CSS && CSS.supports('animation-timeline:view()') && CSS.supports('animation-range:entry 0% entry 100%');
     function moveRooms(sy) {
         if (M.lastFrame === sy || !M.rooms) { return; }
@@ -659,15 +660,12 @@
             var dark = moving && !carrying && !(M.fall && room.arches) && (room.top - sy >= h * .71 || room.id !== 'reader' && room.bottom - sy <= h * .29);
             if (room.dark !== dark) { room.dark = dark; unseen(el, dark); }
             // During a dissolve, let the viewport hold a screenful of type.
-            // The reader has only an entrance. As soon as it reaches the top,
+            // The door has only an entrance. As soon as it reaches the top,
             // release it so the card can travel with the rest of the page.
-            var held = moving && (room.fits || room.readerHeight > 0) && Math.abs(room.top - sy) < .85 * h &&
+            var held = moving && room.fits && Math.abs(room.top - sy) < .85 * h &&
                 (room.id !== 'reader' || sy <= room.top);
             if (room.held !== held) {
                 room.held = held;
-                if (held && room.readerHeight) {
-                    el.style.setProperty('--reader-height', room.readerHeight + 'px');
-                }
                 el.classList.toggle('held', held);
             }
             if (room.id === 'how-it-works') {
@@ -724,27 +722,18 @@
         }
         M.vw = window.innerWidth;
         M.vh = window.innerHeight;
-        if (closeSec && receiver) {
-            /* on the way out the reader hangs in the window, not in the page */
+        if (closeSec && berth) {
             window.polarisPassage?.unwalk?.();
-            /* the reader's screen, in the page, and the stretch in which its card is lifted off */
-            var dish = receiver.parentElement, spot = dish;
-            /* the reader stands still for a while before its card leaves: the page goes on by that much above it */
-            var kept = readerSec.clientTop, readerAt = readerSec.offsetTop + kept, readerEnd = stand(readerPanel) + kept + readerPanel.offsetHeight;
-            M.device = { left: 0, top: stand(dish) + kept, width: dish.offsetWidth, height: dish.offsetHeight };
+            /* where the card hangs, in the page, and the stretch in which it goes out */
+            var spot = berth;
+            /* the scene stands still for a while before its card leaves: the page goes on by that much above it */
+            var kept = readerSec.clientTop, readerAt = readerSec.offsetTop + kept;
+            M.device = { left: 0, top: stand(berth) + kept, width: berth.offsetWidth, height: berth.offsetHeight };
             while (spot) { M.device.left += spot.offsetLeft; spot = spot.offsetParent; }
             M.sceneH = closeFrame.offsetHeight || M.vh;
             M.liftTo = M.closeTop - M.sceneH * .07;
-            M.liftFrom = Math.min(M.liftTo - M.sceneH * .42, Math.max(readerAt + M.sceneH * .17,
-                readerEnd - M.sceneH * .83));
-            // On a short screen, release the card while its top edge is
-            // still in view. The floating layer must already be pinned.
-            M.partFrom = M.liftFrom;
-            M.liftFrom = Math.min(M.liftFrom, Math.max(M.closeTop - M.sceneH * 1.075,
-                readerAt, M.device.top + .34 * M.device.height - .145 * M.sceneH));
-            /* The reader stands on its pillar. Where the whole page of it fits in the window, it stays
-               where it is from the first step on, and only the words leave. */
-            if (readerEnd <= readerAt + M.vh) { M.partFrom = M.liftFrom = readerAt; }
+            /* The whole scene is as high as the window. The card leaves with the first step, and the words with it. */
+            M.partFrom = M.liftFrom = readerAt;
             M.skyCast = null;
             /* the pole star, as the closing picture shows it: from the left, and up from its end */
             var chart = $('.polestar').getBoundingClientRect(), view = $('.heaven'), ground = view.getBoundingClientRect().bottom;
@@ -867,13 +856,8 @@
         });
         M.secs = $$('main section, .foot').map(function (s) {
             var frame = $(':scope > .room-view', s);
-            // Keep the reader's place in the document while its contents are
-            // fixed. An open disclosure can make it taller than its flight path.
-            var readerHeight = s === readerSec && frame && portraitRooms.matches && !reduce
-                ? (frame.offsetHeight ? frame : s).getBoundingClientRect().height : 0;
             var y = s === hero ? 0 : s.offsetTop;               /* it stands still while the page moves */
             return { node: s, top: y, bottom: y + s.offsetHeight, paper: s.classList.contains('paper'), id: s.id,
-                readerHeight: readerHeight,
                 fits: !!frame && Math.max(s.offsetHeight, frame.offsetHeight) <= (M.pinH || M.vh),
                 arches: s.id === 'what-we-do' && $('.shot', s),
                 exchange: s.id === 'how-it-works' && $('.exchange', s) };
@@ -1070,9 +1054,11 @@
         appear: 690, fly: 600, land: 1780,
         title: 1180, rest: entry ? entry.swing : 0
     };
+    /* All of it was written for doors that turn for 2.4 seconds. They take their time, and so does what comes up behind them. */
+    var slow = entry ? entry.swing / 2400 : 1;
     function track(element, keys, at, duration, easing) {
         var animation = element.animate(keys, {
-            delay: at, duration: Math.min(duration, beat.rest - at), easing: easing || 'cubic-bezier(.32,0,.18,1)', fill: 'both'
+            delay: at * slow, duration: Math.min(duration * slow, beat.rest - at * slow), easing: easing || 'cubic-bezier(.32,0,.18,1)', fill: 'both'
         });
         animation.startTime = releaseAt;
         tracks.push(animation);
@@ -1155,7 +1141,7 @@
     }
     function opening(now) {
         if (releaseAt === null) { return; }
-        var t = now - releaseAt;
+        var t = (now - releaseAt) / slow;
         if (t >= beat.appear - 360 && live && !reduce) {
             var cardBounds=stage.getBoundingClientRect();
             var roomBounds=hero.getBoundingClientRect();
@@ -1175,7 +1161,8 @@
         return (window.PolarisGL ? window.PolarisGL.arrive(image) : image.decode()).then(function () { return true; }, function () { return false; });
     }
     function wake() {
-        Promise.resolve(window.polarisCard?.available).then(function (drawn) { live = !!drawn; });
+        if (entry) { entry.card = !window.polarisCard; }
+        Promise.resolve(window.polarisCard?.available).then(function (drawn) { live = !!drawn; }).finally(function () { if (entry) { entry.card = true; } });
     }
     // Reserve the pager's place and include it in the score. Its controls become
     // available with the second pair of images, fetched only after the opening.
@@ -1187,7 +1174,6 @@
             score();
             unlock();
             reveal();
-            loadViews();
         };
         entry.finish = function () { settle(performance.now()); };
         wake();
@@ -1195,7 +1181,9 @@
         settle(holdAt);
         if (!reduce) { wake(); }
     }
-    function interrupt() {
+    /* Only a visitor ends the entrance early. The scenes wake each other with a scroll event of their own (take.js). */
+    function interrupt(event) {
+        if (event && event.type === 'scroll' && (!event.isTrusted || window.scrollY < 2)) { return; }
         if (!introDone && releaseAt !== null) { settle(performance.now()); }
     }
     window.addEventListener('scroll', interrupt, { passive: true });
@@ -1489,7 +1477,7 @@
             var came = clamp((run + .84) / .5, 0, 1), over = clamp((run + .36) / (LATE + .33), 0, 1);
             var floor = Math.max(M.out ? M.view.rest : M.view.end - sy, Math.min(M.view.rest, M.closeEnd - sy));
             /* Out through the doors the card goes ahead, up into that sky, and is its star before the walk is over. */
-            var ahead = null, yard = film && near ? film(w, M.goal, sy - M.liftFrom) : null;
+            var ahead = null, yard = film && near ? film(w, M.goal) : null;
             if (yard) {
                 lift = clamp(w / .4, 0, 1);
                 came = clamp((w - .43) / .55, 0, 1);
@@ -1514,18 +1502,15 @@
                 /* the words have gone before the card comes to where they stood */
                 var part = smooth(clamp(((sy - M.partFrom) / (M.liftTo - M.partFrom) - .005) / .2, 0, 1));
                 M.part = part;
-                readerSec.style.setProperty('--part', part.toFixed(3)); readerPanel.style.setProperty('--part', part.toFixed(3));
-                var away = part > .6 && !!window.polarisCard;
-                /* the keyboard may still be in there, or on its way back */
-                readerPanel.inert = away && !readerPanel.querySelector(':focus-visible');
-                if (part > .985 && away) {
-                    window.polarisReader?.settle();
-                    /* nobody walks out on a refused card */
-                    var first = readerPanel.querySelector('input[name=case][value=active]');
-                    if (first && !first.checked) { first.click(); }
-                }
+                if (lift > 0) { window.polarisReader?.finish(); }
             }
-            if (lift === 1) { window.polarisReader?.settle(); }
+            /* One layer fades, and not every word in it. They come with the room, and go with the first steps. */
+            var there = (1 - (M.part || 0)) * (film ? window.polarisStage.words ?? 1 : 1);
+            if (there !== M.there) {
+                M.there = there;
+                readerRoom.style.opacity = there < .999 ? there.toFixed(3) : '';
+                readerRoom.style.visibility = there < .002 ? 'hidden' : '';
+            }
         }
         window.polarisPassage?.caught?.();
     }
@@ -1578,7 +1563,15 @@
     }
     function scene(now) {
         if (!introDone) {
-            if (!document.hidden) { opening(now); }
+            if (!document.hidden) {
+                /* The hall is built and hung behind the closed doors. They wait for it (pre.js). */
+                var take = window.polarisTake;
+                if (entry && take && take.wanted && !take.failed && M.bandTop && window.scrollY < 2) {
+                    take.see(0, M.bandTop, M.fall);
+                    take.rise(0, null, now);
+                }
+                opening(now);
+            }
             return;
         }
         if (lenis) { roll(now); }
@@ -1827,11 +1820,7 @@
     syncFrame();
 
     /* A control the keyboard comes back to is brought into view with its scene, not under the next one. */
-    [[hero, function () { return 0; }], [readerSec, function () {
-        /* on a phone held upright the reader is taller than the window */
-        var y = placeOf(readerSec);
-        return clamp(window.scrollY, y, y + (M.portrait ? Math.max(0, readerSec.offsetHeight - M.vh) : 0));
-    }],
+    [[hero, function () { return 0; }],
     [$('#how-title') && $('#how-title').closest('section'), function (section) { return M.portrait ? window.scrollY : placeOf(section); }]].forEach(function (pair) {
         if (!pair[0] || reduce) { return; }
         pair[0].addEventListener('focusin', function (e) {
@@ -1843,16 +1832,6 @@
             });
         });
     });
-    /* the way back by keyboard leads through the reader, whose words are put away while the card is gone */
-    if (closeAsk && readerPanel) {
-        closeAsk.addEventListener('keydown', function (e) {
-            if (e.key === 'Tab' && e.shiftKey) { readerPanel.inert = false; }
-        });
-    }
-
-    /* On paper the reader has given its answer. */
-    window.addEventListener('beforeprint', function () { window.polarisReader?.settle(); });
-
     /* ---- the place ------------------------------------------------------ */
     /* A page refreshed again before it has arrived can lose its place. It is kept with the page's own entry in the
        history. A visitor who has already moved on is never taken back. */
@@ -1923,10 +1902,9 @@
                 }
                 window.history.replaceState(Object.assign({}, window.history.state, {
                     place: Math.round(y), wide: window.innerWidth, tucked: tucked,
-                    flight: window.polarisLift?.save(M.part, window.polarisReader?.wallet),
+                    flight: window.polarisLift?.save(M.part),
                     sky: window.polarisSky?.snapshot(),
                     orbit: M.crossed ? last.gone : null,
-                    wallet: !!window.polarisReader?.wallet,
                     rooms: M.secs.filter(s => s.bottom > y && s.top < y + M.vh).map(s => s.id),
                     flat: root.classList.contains('flat'), exposure: window.polarisExposure?.(hero,band),
                     cloister: !!closeSec && M.closeTop > 0 && y >= M.closeTop - M.vh * .5
@@ -1934,7 +1912,7 @@
             } catch (e) { /* The browser keeps the place on its own. */ }
         }
         function pauseView() {
-            if (resting || M.lift > 0 || window.scrollY >= M.liftFrom || window.polarisReader?.wallet || state?.wallet) {
+            if (resting || M.lift > 0 || window.scrollY >= M.liftFrom) {
                 window.clearTimeout(resting);
                 rememberView();
             }

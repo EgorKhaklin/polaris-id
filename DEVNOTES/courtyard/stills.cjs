@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Egor Khaklin and the Polaris contributors
-// Print the first pose of each drawn scene: the reader, its three lamps
-// unlit, without its card and with both of its answers, the age dial, its iris shut and open, the
+// Print the first pose of each drawn scene: the age dial, its iris shut and open, the
 // armillary sphere, and the card
 // from its three sides, whole, under the x-ray and taken apart. Each scene
 // takes over from its own print, and the print stays where there is no WebGL.
@@ -14,35 +13,6 @@ const os = require('node:os');
 const path = require('node:path');
 const site = path.resolve(process.env.POLARIS_SITE || path.join(__dirname, '../../site'));
 
-// Only the offline print page needs to freeze a pose. Leave the page's
-// public controls alone. The wallet print goes over the bare reader.
-function readerSource(code) {
-    const end=code.lastIndexOf('})();');
-    if(end<0 || !code.includes('body.bind();')) throw Error('Reader print hooks changed');
-    return code.slice(0,end).replace('body.bind();','if (!state.wallet) { body.bind();')
-        .replace('gl.drawArrays(gl.TRIANGLES,0,body.count);','gl.drawArrays(gl.TRIANGLES,0,body.count); }') +  `
-    window.polarisReader.prime=prime;
-    window.polarisReader.print=name=>{
-        from=null;
-        pan=0;
-        preview=2;
-        blend=+(name==='wallet');
-        lent=+(name==='reader-bare');
-        waiting=name!=='reader-rest'&&name!=='reader-refused';
-        time=waiting?0:8;
-        return pose(2,waiting?fall:8,name==='reader-refused');
-    };
-})();`;
-}
-const reader = async name => {
-    const canvas = document.getElementById('receiver');
-    Object.assign(canvas.style, {width: '800px', height: '450px'});
-    window.PolarisGL.share = () => 1;
-    if (!await window.polarisReader.prime()) throw Error('Reader unavailable');
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (!window.polarisReader.print(name)) throw Error('No exposure');
-    return [canvas.width, canvas.height, canvas.toDataURL('image/png').split(',')[1]];
-};
 // The hand is sent to a step and drawn once it has come to rest there. The
 // picture is read right after a drawing, before the browser shows it.
 const dial = step => new Promise(resolve => {
@@ -177,9 +147,6 @@ function plane(samples) {
 const three = [1600, 2560, 3840], card = (view, inside, name) => ({name, expose: side, with: [view, inside],
     out: three.map(w => [`card/${name}-${w}.webp`, w, inside ? 58 : 66]), room: true});
 const work = [
-    ...['reader','reader-bare','reader-rest','reader-refused','wallet'].map(name=>({
-        name, anchor: '#reader', expose: reader, with: name, size: [1600,900], out: [['card/'+name+'.webp',1600,86]]
-    })),
     {name: 'dial', expose: dial, with: 3, size: [896, 896], out: [['card/dial.webp', 720, 72]]},
     {name: 'dial-open', expose: dial, with: 0, size: [896, 896], out: [['card/dial-open.webp', 720, 72]]},
     {name: 'sphere', anchor: '#what-we-do', expose: sphere, out: [['card/sphere.webp', 1008, 78]]},
@@ -202,13 +169,8 @@ async function bake(chromium, url = 'http://127.0.0.1:4733/', names = []) {
                 deviceScaleFactor: 2, reducedMotion: 'no-preference'
             });
             await page.addInitScript(() => sessionStorage.setItem('plr-pre', '1'));
-            if (expose === reader) {
-                const body = readerSource(fs.readFileSync(path.join(site,'reader.js'),'utf8'));
-                await page.route('**/reader.js*', route => route.fulfill({contentType: 'application/javascript', body}));
-            }
             await page.goto(new URL(anchor, url).href);
-            if (expose === reader) await page.waitForFunction(() => window.polarisReader?.print);
-            else await page.waitForFunction(() => window.polarisReader && window.polarisCard && window.polarisSphere);
+            await page.waitForFunction(() => window.polarisReader && window.polarisCard && window.polarisSphere);
             const [w, h, image, geometry] = await page.evaluate(expose, given);
             if (size && (w !== size[0] || h !== size[1])) throw Error(`${name}: wrong exposure, ${w} by ${h}`);
             const plate = path.join(desk, `${name}.png`);
@@ -231,6 +193,5 @@ async function bake(chromium, url = 'http://127.0.0.1:4733/', names = []) {
     }
 }
 module.exports = bake;
-module.exports.readerSource = readerSource;
 if (require.main === module) bake(require('playwright').chromium, process.argv[2], process.argv.slice(3))
     .catch(error => { console.error(error); process.exitCode = 1; });

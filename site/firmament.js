@@ -46,6 +46,16 @@
         if (view && exposure) blend();
     };
     new ResizeObserver(()=>{stale=true;if(ready)draw(...last);}).observe(chart);
+    // Its sheet is laid out and drawn on once, unseen, while the page rests on the way here.
+    function prime() {
+        if(!edge.src) edge.src='cathedral/sky-line.webp?5';
+        edge.decode().then(()=>window.PolarisGL?.quietly(()=>{
+            const [drawn,gone]=last;
+            if(!ready||!stale||drawn||view) return;
+            draw(.001,gone);
+            draw(drawn,gone);
+        }),()=>{});
+    }
     // How much of the Bear is drawn, and how far the night has gone: 0 to 1.
     function draw(drawn,gone) {
         last=[drawn,gone];
@@ -189,5 +199,5 @@
         blend();
         north(sky,light,near,k,came);
     }
-    window.polarisSky={draw,cross,snapshot};
+    window.polarisSky={draw,cross,snapshot,prime};
 })();
