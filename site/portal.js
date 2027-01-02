@@ -237,7 +237,8 @@
     const clamp=v=>Math.max(0,Math.min(1,v));
     const ease=t=>t*t*t*(10+t*(6*t-15));
     // A short stillness between the dissolve and the moving seam.
-    function seal(t) { return 1-ease(clamp((2.4*t+.49)/.459)); }
+    const seconds=(gate.swing||2400)/1000;
+    function seal(t) { return 1-ease(clamp((seconds*t+.49)/.459)); }
     function exposure(t) {
         const draw=ease(clamp((t-.204)/.796));
         const settle=Math.sin(Math.PI*draw);
@@ -423,4 +424,5 @@
     gate.ready=prepare().catch(error=>{
         if(!gate.signal.aborted) console.warn('Using the oak stills.',error);
     });
+    document.dispatchEvent(new Event('plr-doors'));
 })();

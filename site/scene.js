@@ -411,7 +411,7 @@
     function next() {
         const page=document.documentElement.classList;
         const since=performance.now()-stirred,asked=stirred;
-        if(since<150&&!overdue()||touching&&since<3000||page.contains('arriving')) {
+        if(since<150&&!overdue()||touching&&since<3000||page.contains('opening')) {
             turn=setTimeout(next,Math.max(50,150-since));
             return;
         }
@@ -458,8 +458,8 @@
         const from=performance.now();
         for(;;) {
             const behind=covered();
-            // While the great doors open, nothing that can wait is done behind them.
-            if(document.documentElement.classList.contains('arriving')&&performance.now()-from<8000) {await new Promise(done=>setTimeout(done,60));continue;}
+            // While the great doors turn, nothing that can wait is done behind them. As long as they are shut it is the best time for it.
+            if(document.documentElement.classList.contains('opening')&&performance.now()-from<8000) {await new Promise(done=>setTimeout(done,60));continue;}
             if(hurried&&!behind||still()||!touching&&performance.now()-stirred>=220||performance.now()-from>=(behind?60000:8000)) break;
             await new Promise(done=>setTimeout(done,40));
         }

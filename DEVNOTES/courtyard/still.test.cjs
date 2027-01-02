@@ -113,11 +113,22 @@ for (const idle of [true, false]) {
     test('nothing is built while the doors open' + how, () => {
         const page = stage(idle);
         page.layers.add('arriving');
+        page.layers.add('opening');
         page.build('a');
         page.pass(9000);
         assert.equal(page.names(), '');
+        page.layers.delete('opening');
         page.layers.delete('arriving');
         page.pass(400);
+        assert.equal(page.names(), 'a');
+    });
+
+    test('behind closed doors everything that waits is built' + how, () => {
+        const page = stage(idle);
+        page.layers.add('arriving');
+        page.layers.add('posed');
+        page.build('a');
+        page.pass(700);
         assert.equal(page.names(), 'a');
     });
 

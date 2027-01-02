@@ -16,7 +16,7 @@ canvas.crack { display: none; }
 .night main { overflow: clip; }
 /* What was pressing on the doors comes through as they part. */
 .arriving .portal::before { content: ""; position: absolute; inset: 0; background: radial-gradient(42% 78% at 50% 47%,#ffc98f9e,#e08d4457 34%,#7d3d1426 62%,transparent 82%); opacity: 0; pointer-events: none; }
-.arriving.opening .portal::before { animation: spill 1.7s cubic-bezier(.3,.2,.4,1) both; }
+.arriving.opening .portal::before { animation: spill 2.2s cubic-bezier(.3,.2,.4,1) both; }
 @keyframes spill { from { opacity: 1; } }
 /* After a refresh the night is there first, and the scene comes up in it. */
 html.waking { background: #07080b; }

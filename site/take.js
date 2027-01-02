@@ -155,6 +155,8 @@
         frameId = 0; if (T.failed) return; const seen = T.on && scene && !asleep && T.u < 1.01 && !document.hidden; cv.style.visibility = seen ? 'visible' : 'hidden'; if (seen) frameId = requestAnimationFrame(tick);
         if (!seen || T.halt) return;
         size(); if (still > .5 && !dirty && abs(T.t-lastT) < 2e-5 && (odd = (odd+1)%(scene.pace?.full > 20 ? 3 : 2))) return;                    // at rest only flames, smoke and grain move: every other picture is enough, on a slow chip every third
+        // While the entrance doors turn they have the chip to themselves: behind them stands the picture that is already there.
+        if (lastDraw && root.classList.contains('opening') && win.y < 2) return;
         dirty = false; paint(now);
     }
     const wakeUp = () => { if (!frameId && !T.failed) frameId = requestAnimationFrame(tick); };

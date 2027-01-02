@@ -802,6 +802,42 @@ function damp(gl, slot, field) {
         const hall = gl.getParameter(gl.CURRENT_PROGRAM);
         const feed = program => { const corner = gl.getAttribLocation(program,'corner'); gl.enableVertexAttribArray(corner); gl.vertexAttribPointer(corner,2,gl.FLOAT,false,0,0); };
         feed(hall);
+        // The air of the court, as a picture for the chip. Smoothed in fine steps: a canvas has too few of them for a dark this soft.
+        // It is made in four parts, so that it can be made ahead of time without holding anything up.
+        function* haze_(air) {
+            const wide = air.width, dots = air.getContext('2d').getImageData(0,0,wide,wide).data;
+            let from = new Float32Array(dots.length), to = new Float32Array(dots.length);
+            for (let i = 0; i < dots.length; i += 4) {
+                const alpha = dots[i+3]/255;
+                for (let n = 0; n < 3; n++) from[i+n] = dots[i+n]/255*alpha;
+                from[i+3] = alpha;
+            }
+            for (const step of [4,4*wide,4,4*wide]) {
+                yield;
+                // A running sum of seven: one dot comes in and one goes out.
+                for (let line = 0; line < wide; line++) for (let n = 0; n < 4; n++) {
+                    const first = line*(step === 4 ? 4*wide : 4)+n, end = first+(wide-1)*step;
+                    let sum = 4*from[first]+from[first+step]+from[first+2*step]+from[first+3*step];
+                    for (let x = 0, i = first; x < wide; x++, i += step) {
+                        to[i] = sum/7;
+                        sum += from[x+4 < wide ? i+4*step : end]-from[x > 2 ? i-3*step : first];
+                    }
+                }
+                [from,to] = [to,from];
+            }
+            yield;
+            if (hazes.has(air) || gl.isContextLost()) return;
+            if (hazes.size > 3) { for (const old of hazes.values()) gl.deleteTexture(old); hazes.clear(); dusk = null; }
+            const haze = gl.createTexture();
+            hazes.set(air,haze);
+            gl.activeTexture(gl.TEXTURE8);
+            gl.bindTexture(gl.TEXTURE_2D,haze);
+            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,wide,wide,0,gl.RGBA,gl.FLOAT,from);
+            for (const name of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D,name,gl.LINEAR);
+            for (const side of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,side,gl.CLAMP_TO_EDGE);
+            // What the drawing had in this place is put back with its next picture.
+            dusk = null;
+        }
         const paint = ({view,dots,seconds,shade,place,laid,eye,door,spark,night,dawn,hue,crest,soft = 1}) => {
             // Softer: only a part of the canvas is drawn, from its lower left corner, and the page shows that part over the whole window. The canvas itself keeps its size, so nothing waits.
             const wide_ = Math.round(canvas.width*soft), high_ = Math.round(canvas.height*soft), over = soft < 1 ? 'scale('+canvas.width/wide_+','+canvas.height/high_+')' : '';
@@ -810,41 +846,11 @@ function damp(gl, slot, field) {
             gl.viewport(0,0,wide_,high_);
             gl.useProgram(hall);
             gl.uniform1f(u.crest,crest);
-            if (place && dusk !== place.air && hazes.has(place.air)) {
-                dusk = place.air;
-                gl.activeTexture(gl.TEXTURE8);
-                gl.bindTexture(gl.TEXTURE_2D,hazes.get(dusk));
-            }
             if (place && dusk !== place.air) {
+                if (!hazes.has(place.air)) for (const part of haze_(place.air)) void part;
                 dusk = place.air;
-                if (hazes.size > 3) { for (const old of hazes.values()) gl.deleteTexture(old); hazes.clear(); }
-                const haze = gl.createTexture();
-                hazes.set(dusk,haze);
-                // Smoothed in fine steps: a canvas has too few of them for a dark this soft.
-                const wide = dusk.width, dots = dusk.getContext('2d').getImageData(0,0,wide,wide).data;
-                let from = new Float32Array(dots.length), to = new Float32Array(dots.length);
-                for (let i = 0; i < dots.length; i += 4) {
-                    const alpha = dots[i+3]/255;
-                    for (let n = 0; n < 3; n++) from[i+n] = dots[i+n]/255*alpha;
-                    from[i+3] = alpha;
-                }
-                for (const step of [4,4*wide,4,4*wide]) {
-                    // A running sum of seven: one dot comes in and one goes out.
-                    for (let line = 0; line < wide; line++) for (let n = 0; n < 4; n++) {
-                        const first = line*(step === 4 ? 4*wide : 4)+n, end = first+(wide-1)*step;
-                        let sum = 4*from[first]+from[first+step]+from[first+2*step]+from[first+3*step];
-                        for (let x = 0, i = first; x < wide; x++, i += step) {
-                            to[i] = sum/7;
-                            sum += from[x+4 < wide ? i+4*step : end]-from[x > 2 ? i-3*step : first];
-                        }
-                    }
-                    [from,to] = [to,from];
-                }
                 gl.activeTexture(gl.TEXTURE8);
-                gl.bindTexture(gl.TEXTURE_2D,haze);
-                gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,wide,wide,0,gl.RGBA,gl.FLOAT,from);
-                for (const name of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D,name,gl.LINEAR);
-                for (const side of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,side,gl.CLAMP_TO_EDGE);
+                gl.bindTexture(gl.TEXTURE_2D,hazes.get(dusk) || null);
             }
             const {stand,hang,walls} = place || {stand:[0,0,1],hang:[0,0,0,0],walls:[[0,1,1e4],[0,1,1e4],[0,1,1e4]]};
             gl.uniform3f(u.stand,...stand);
@@ -869,6 +875,7 @@ function damp(gl, slot, field) {
         };
         let bare = false, filling = null; const FILES = {0:'door-oak.webp?1',1:small+'course.webp',2:small+'slabs.webp',3:small+'hewn.webp',5:'',6:small+'floor-court.webp',9:'door-form.webp?1',10:small+'gate-form.webp?1'};
         Object.defineProperty(paint,'stock',{get:() => gl.isContextLost() || filling ? undefined : !bare});
+        paint.foresee = async air => { if (!hazes.has(air)) for (const part of haze_(air)) { void part; await lull(); } };
         paint.shed = () => { if (bare || filling || gl.isContextLost()) return false; bare = true; for (const [slot,o] of hung) { gl.activeTexture(gl.TEXTURE0+slot); gl.bindTexture(gl.TEXTURE_2D,null); gl.deleteTexture(o.t); } gl.flush(); return true; };
         paint.refill = () => filling || (!bare ? Promise.resolve(true) : filling = (async () => {
             for (const [slot,{how}] of [...hung]) { const image = await (FILES[slot] ? kit.photograph('cathedral/'+FILES[slot]) : night_()); if (gl.isContextLost()) return false; gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false); await put(slot,image,how); gl.flush(); await kit.pause(); }
@@ -1793,6 +1800,20 @@ async function beam(canvas) {
         return {all,level,court,from,axis,bay,stand:[0,away,wide],hang:[axis,level,left,top],walls,air:dusk(door.top)};
     }
     let path = null, step1 = 0;
+    // What the way out needs only once is made before anybody stands at the doors: the air of the court and the sky over it.
+    async function foresee() {
+        window.polarisSky?.prime?.();
+        const door = window.polarisGoal?.(), painter = paintDoor;
+        if (!door || !painter?.foresee) return;
+        await lull();
+        if (!on || !plan || path || painter !== paintDoor) return;
+        // The air looks as it does once the court stands behind the doors. Nothing of this is ever shown.
+        const was = ending.classList.contains('outdoors');
+        ending.classList.add('outdoors');
+        const {air} = settled(door);
+        if (!was) ending.classList.remove('outdoors');
+        await painter.foresee(air);
+    }
     // How far the page has gone on since the walk began. Counted from there, it is never a picture late.
     function unwalk() {
         path = null;
@@ -1940,6 +1961,7 @@ async function beam(canvas) {
         {from:() => reach(3.75),run:async () => {
             window.polarisCard?.summon();
             await Promise.all([hang(),plates(ending)]);
+            await foresee();
         }},
         {from:() => holds[2]+.3*view.height,run:() => window.polarisWord?.prime()}
     ];
@@ -1956,7 +1978,6 @@ async function beam(canvas) {
         tower = window.polarisTower(aerie.glass,{path:'cathedral/tower/',mark:'?23',sizes:{sillRange:0.15541,airRange:5.91167},given:() => lie});
         window.PolarisGL.reside(aerie.glass,{near:1.5,far:window.PolarisGL.slim() ? 1.3 : 1.8,there:() => tower?.ready ? aerie.glass.width > 1 : undefined,give:() => { if (!aerie.shown) tower?.leave(); },take:() => tower?.wake()});
         if (!window.PolarisGL.phone) window.PolarisGL.reside(aerie.glass,{...(window.PolarisGL.slim() ? {near:1.7,far:2.4,ahead:3} : {near:3.6,far:5.4,ahead:4}),there:() => tower?.stock,give:() => { if (!tower.shown) tower.shed(); },take:() => { fill(); tower.refill(); }});
-        addEventListener('pointermove',event => { if (event.pointerType === 'mouse' && tower?.shown) tower.point(event.clientX/view.width*2-1,event.clientY/view.height*2-1); },{passive:true});
     }
     // How many windows of scroll the flight has. The styles make the section as much longer.
     function soar(far) {
@@ -2095,7 +2116,7 @@ async function beam(canvas) {
         if (s > 1 && s < SKY.home[1]-.3 && !tower.heaven) return {x:.5*view.width,y:.4*view.height,size:girth,glow:0};
         const at = window.towerCore.light(s,chartOf,tower.heaven,window.skyMap.map(s,chartOf,0)), near = smooth(1,1.36,r), gone = smooth(2.3,2.74,r);
         return {x:at.x,y:at.y,size:mix(mix(.5*unit+1.5*unit*smooth(.8,.98,r),girth,near),2.3*flame.size,gone),
-            glow:smooth(.79,.88,r)*(s > 1 && s < SKY.back ? 0 : at.bare ?? 1-at.star*lamp.pole)*(1-smooth(2.72,2.9,q))};
+            glow:smooth(.79,.88,r)*(s > 1 && s < SKY.back ? 0 : at.bare ?? 1-Math.max(at.inside || 0,at.star)*lamp.pole)*(1-smooth(2.72,2.9,q))};
     }
     // How much of the photograph of the mask is there: it takes over from the tower's own when both lie in the same place and the focus has come to it.
     const homeward = s => window.globeWay.glide(clamp((s-SKY.back)/.66)), stands = s => smooth(.86,.965,homeward(s));

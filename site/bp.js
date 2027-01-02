@@ -637,6 +637,8 @@
     M.offering = window.polarisOffering?.($('.offering'), $('#how-it-works'), reduce);
     // From the seal to the reader the page is one shot with its own clock.
     M.film = window.polarisPassage;
+    /* where the way out of the doors leads */
+    window.polarisGoal = function () { return M.goal; };
     var scrollTimelines = window.CSS && CSS.supports('animation-timeline:view()') && CSS.supports('animation-range:entry 0% entry 100%');
     function moveRooms(sy) {
         if (M.lastFrame === sy || !M.rooms) { return; }
@@ -1052,9 +1054,11 @@
         appear: 690, fly: 600, land: 1780,
         title: 1180, rest: entry ? entry.swing : 0
     };
+    /* All of it was written for doors that turn for 2.4 seconds. They take their time, and so does what comes up behind them. */
+    var slow = entry ? entry.swing / 2400 : 1;
     function track(element, keys, at, duration, easing) {
         var animation = element.animate(keys, {
-            delay: at, duration: Math.min(duration, beat.rest - at), easing: easing || 'cubic-bezier(.32,0,.18,1)', fill: 'both'
+            delay: at * slow, duration: Math.min(duration * slow, beat.rest - at * slow), easing: easing || 'cubic-bezier(.32,0,.18,1)', fill: 'both'
         });
         animation.startTime = releaseAt;
         tracks.push(animation);
@@ -1137,7 +1141,7 @@
     }
     function opening(now) {
         if (releaseAt === null) { return; }
-        var t = now - releaseAt;
+        var t = (now - releaseAt) / slow;
         if (t >= beat.appear - 360 && live && !reduce) {
             var cardBounds=stage.getBoundingClientRect();
             var roomBounds=hero.getBoundingClientRect();
@@ -1157,7 +1161,8 @@
         return (window.PolarisGL ? window.PolarisGL.arrive(image) : image.decode()).then(function () { return true; }, function () { return false; });
     }
     function wake() {
-        Promise.resolve(window.polarisCard?.available).then(function (drawn) { live = !!drawn; });
+        if (entry) { entry.card = !window.polarisCard; }
+        Promise.resolve(window.polarisCard?.available).then(function (drawn) { live = !!drawn; }).finally(function () { if (entry) { entry.card = true; } });
     }
     // Reserve the pager's place and include it in the score. Its controls become
     // available with the second pair of images, fetched only after the opening.
@@ -1169,7 +1174,6 @@
             score();
             unlock();
             reveal();
-            loadViews();
         };
         entry.finish = function () { settle(performance.now()); };
         wake();
@@ -1177,7 +1181,9 @@
         settle(holdAt);
         if (!reduce) { wake(); }
     }
-    function interrupt() {
+    /* Only a visitor ends the entrance early. The scenes wake each other with a scroll event of their own (take.js). */
+    function interrupt(event) {
+        if (event && event.type === 'scroll' && (!event.isTrusted || window.scrollY < 2)) { return; }
         if (!introDone && releaseAt !== null) { settle(performance.now()); }
     }
     window.addEventListener('scroll', interrupt, { passive: true });
@@ -1557,7 +1563,15 @@
     }
     function scene(now) {
         if (!introDone) {
-            if (!document.hidden) { opening(now); }
+            if (!document.hidden) {
+                /* The hall is built and hung behind the closed doors. They wait for it (pre.js). */
+                var take = window.polarisTake;
+                if (entry && take && take.wanted && !take.failed && M.bandTop && window.scrollY < 2) {
+                    take.see(0, M.bandTop, M.fall);
+                    take.rise(0, null, now);
+                }
+                opening(now);
+            }
             return;
         }
         if (lenis) { roll(now); }

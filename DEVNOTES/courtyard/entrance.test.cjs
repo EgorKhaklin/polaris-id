@@ -317,7 +317,7 @@ test('one intact owl fades before either hinge moves and the room starts at rele
         assert.deepEqual(events, []);
     }
     let previous = [0, 0];
-    for (let ms = 0; ms < 2400; ms += 12) {
+    for (let ms = 0; ms < 3200; ms += 12) {
         view.frame(1700 + ms);
         assert.deepEqual(events, [1700]);
         assert.equal(marked(), 0);
@@ -327,12 +327,33 @@ test('one intact owl fades before either hinge moves and the room starts at rele
         previous = angles;
     }
     assert.ok(previous.every(angle => angle > 1.49 && angle < Math.PI / 2));
-    view.frame(4100);
+    view.frame(4900);
     assert.deepEqual(events, [1700, 'end']);
     assert.equal(view.window.polarisDoors, undefined);
     assert.equal(view.layers.has('arriving'), false);
     assert.equal(view.pending.size + view.timers.size, 0);
     assert.ok(view.requests.every(file => /quarter-sawn|escutcheon|portico-/.test(file)), 'the opening loads its doors and its owl, nothing else');
+});
+
+test('the doors stay shut until the hall behind them is there, and not without end', async () => {
+    for (const late of [400, 1900, Infinity]) {
+        const view = page(), gate = view.window.polarisDoors, take = view.window.polarisTake = {wanted:true,on:false};
+        let released = null, drawn = 0;
+        gate.release = time => { released = time; };
+        await view.start();
+        view.frame(490);
+        const camera = gate.exposure;
+        gate.exposure = t => { drawn++; return camera(t); };
+        for (let ms = 0; ms <= 4400 && released === null; ms += 10) {
+            if (ms >= late) take.on = true;
+            view.frame(520 + ms);
+        }
+        // Never earlier than before, never more than 2.6 seconds later; and the owl has its half second to fade once the hall is there.
+        const wait = released - 520;
+        if (late === 400) assert.ok(wait >= 1180 && wait < 1200, 'a hall in time holds nothing up: ' + wait);
+        if (late === 1900) assert.ok(wait >= 1900 + 480 && wait < 1900 + 520, 'opens as soon as the hall is there: ' + wait);
+        if (late === Infinity) assert.ok(wait >= 1180 + 2590 && wait <= 1180 + 2620, 'a hall that never comes does not keep them shut: ' + wait);
+    }
 });
 
 test('the first action or an asset timeout always gives the page back', async () => {

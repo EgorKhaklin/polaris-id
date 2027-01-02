@@ -556,8 +556,14 @@
             return image;
         });
         root.add('arriving');
-        const hold = 1180, swing = 2400;
-        let frame, limit, budget, ended = false;
+        // Shut for this long, and for as long again as the hall behind them still needs, but not without end. Then they turn.
+        const hold = 1180, patience = 2600, swing = 3200, fading = 490;
+        let frame, limit, budget, ended = false, loaded = false;
+        // Whether there is something to see behind them: the hall and its card are drawn, or it is known that photographs will do.
+        const hall = () => {
+            const take = window.polarisTake;
+            return loaded && (!take || take.failed || !take.wanted || !!take.on && gate.card !== false);
+        };
         const gate = window.polarisDoors = { signal, assets, swing, end: clear };
         function clear(event) {
             if (ended) return;
@@ -588,13 +594,15 @@
             if (event?.type !== 'pagehide' || event.persisted) gate.finish?.();
         }
         // Missing materials or scripts must never hold up the real page.
-        limit = setTimeout(clear, 1550);
+        limit = setTimeout(clear, 2200);
         for (const name of ['pointerdown', 'wheel', 'keydown', 'touchstart', 'pagehide', 'hashchange']) {
             window.addEventListener(name, clear, { passive: true, capture: true, signal });
         }
         motion.addEventListener('change', clear, { signal });
+        // They are hung as soon as their own script is there. All the others can come while they stand.
         const ready = new Promise(resolve => {
-            document.addEventListener('DOMContentLoaded', resolve, { once: true });
+            document.addEventListener('plr-doors', resolve, { once: true });
+            document.addEventListener('DOMContentLoaded', () => { loaded = true; resolve(); }, { once: true });
         });
         ready.then(async () => {
             if (ended || scrollY > 1) return clear();
@@ -608,7 +616,7 @@
             if (ended) return;
             clearTimeout(limit);
             clearTimeout(budget);
-            limit = setTimeout(clear, hold + swing + 920);
+            limit = setTimeout(clear, hold + patience + swing + 920);
             frame = requestAnimationFrame(() => {
                 if (ended) return;
                 root.toggle('forged', !!draw);
@@ -617,21 +625,23 @@
                 remember();
                 // Count the hold only after the first closed view has
                 // had a frame to reach the screen, even on a cold GPU.
-                let start;
+                let start, waited = 0, shown;
                 render(-hold/swing, gate.exposure(0));
                 function expose(now) {
                     if (ended) return;
                     if (start === undefined) { start = now; document.dispatchEvent(new Event('plr-stand')); }
-                    if (gate.start === undefined && now - start >= hold) {
+                    // The owl stays on them until the hall is there. While nothing on them moves they are not drawn either, and the hall gets all of the chip.
+                    if (gate.start === undefined && !hall()) waited = Math.max(waited, Math.min(patience, now - start - hold + fading));
+                    if (gate.start === undefined && now - start >= hold + waited) {
                         gate.start = now;
                         root.add('opening');
                         gate.release?.(now);
                     }
-                    const elapsed = gate.start === undefined ? now - start - hold : now - gate.start;
+                    const elapsed = gate.start === undefined ? now - start - hold - waited : now - gate.start;
                     if (elapsed >= swing) return clear();
                     const t = elapsed/swing;
                     gate.camera = gate.exposure(Math.max(0, t));
-                    render(t, gate.camera);
+                    if (elapsed > -fading || shown === undefined) { shown = t; render(t, gate.camera); }
                     frame = requestAnimationFrame(expose);
                 }
                 frame = requestAnimationFrame(expose);

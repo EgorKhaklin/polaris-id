@@ -1086,7 +1086,7 @@
         }
         let previous=0,elapsed=sceneTimes.get(shot)||0,lastPaint=elapsed;
         let shown=0,odd=false,seen=true;
-        let look=0,veiled=false;
+        let look=0,veiled=false,warmed=false;
         function tick(now) {
             frame=0;
             if(!shot.isConnected) {disconnect();return;}
@@ -1096,6 +1096,8 @@
             if(look--<=0||veiled) {
                 look=8;
                 veiled=!manual&&getComputedStyle(shot).visibility==='hidden';
+                // Its sheets are laid out while it is still hidden, in a quiet moment, and not when the doors begin to open.
+                if(veiled&&!warmed) {warmed=true;window.PolarisGL?.quietly(()=>{if(veiled&&shot.isConnected) draw(elapsed);});}
                 if(veiled) {previous=0;frame=-1;setTimeout(()=>{if(frame===-1) frame=requestAnimationFrame(tick);},90);return;}
             }
             if(previous)elapsed+=Math.max(0,Math.min(.076,(now-previous)*.001));
