@@ -16,7 +16,7 @@
     let ready = false;
     // A photograph that was replaced under its own name has a new address, so
     // that a browser which still keeps the earlier one asks again.
-    const edition = name => name === 'cloister-court' ? '?5' : ['athena','athena-dusk','masque-tall'].includes(name) ? '?2' : '';
+    const edition = name => name === 'cloister-court' ? '?5' : ['athena','athena-dusk','masque-tall','take/vault','take/vault-tall'].includes(name) ? '?2' : '';
 
     function load(shot) {
         const plate = shot.dataset.plate;

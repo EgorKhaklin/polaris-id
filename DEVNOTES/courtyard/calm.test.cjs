@@ -120,10 +120,15 @@ test('the camera goes over to the first page, and courtyard and page move as one
 test('the rose stays in his hand until both have left the picture', () => {
     const film = source('passage.js'), court = source('offering.js');
     // Rose, hand and the photograph of him are moved by the same measure.
-    assert.match(film,/const gone_ = pan_\(scroll\), held_ = rose && \{\.\.\.rose,x:rose\.x-gone_\}/);
-    assert.match(film,/const hand = him && \{\.\.\.him,x:him\.x-gone_,/);
+    assert.match(film,/held_ = rose && \{\.\.\.rose,x:rose\.x-swerved\}/);
+    // The same number, not one worked out again from the scroll: his photograph follows that more softly (offering.js, follow).
+    assert.match(court,/scene\?\.pose\(cue\.at,rose,him,[^;]+,swerve\);/);
+    assert.match(film,/function pose\(at, flower, statue, spark, swerve = 0\) \{[^}]*swerved = swerve;/);
+    assert.match(film,/hand:him && \{\.\.\.him,x:him\.x-swerved,/);
     assert.match(court,/const swerve = scene\?\.swerve\?\.\(position\) \|\| 0;/);
     assert.match(court,/'translate3d\('\+\(x-swerve\)/);
+    // Safari tells a late place for everything in a pinned scene while it scrolls. Only what is told from the scene's own corner is right.
+    assert.match(court,/const here_ = crack\.getBoundingClientRect\(\), pinned = view\.getBoundingClientRect\(\), box = \{x:here_\.x-pinned\.x,y:here_\.y-pinned\.y,/);
     // Hand and arm have the same share of the moonlight, and keep it. They are put away only when they are outside.
     const arm = +court.match(/dusk: (\.\d+)\*ease\(\.74,1\)/)[1], hand = +film.match(/own:1-(\.\d+)\*smooth\(\.74,1,beat\)/)[1];
     assert.equal(arm,hand);
@@ -182,10 +187,27 @@ test('by the globe it writes the first letter of the title before it goes in', (
 test('the envelope lies there by itself', () => {
     assert.match(page('invitation'),/calm-letter\.webp\?3/);
     assert.doesNotMatch(source('calm.css'),/wax|glove/);
+    // And nobody fetches the arm that held it, nor the letter of the old film.
+    assert.doesNotMatch(source('passage.js'),/hand-arm|hand-side|cathedral\/letter|letter-relief/);
+    assert.ok(!fs.existsSync(path.join(site,'cathedral/hand-arm.bin')));
 });
 
 test('the soft edge of a sheet lies outside of it, where the room under it is still drawn', () => {
     // globe.test.cjs holds how many rows more than the sheets leave are drawn. The edge has to fit into them.
     assert.match(source('calm.css'),/\.calm::before, \.calm::after \{[^}]*height: 15svh;/);
     assert.ok(+source('passage.js').match(/spare = (\.\d+), bare/)[1] >= .15+.05);
+});
+
+test('the two courts are painted while the page rests before them, and the entrance doors turn undisturbed', () => {
+    const code = source('passage.js'), css = source('passage.css');
+    // Asked for after a pause of the scroll, and only on the way to the scene.
+    assert.match(code,/clearTimeout\(warming\);\s*warming = setTimeout\(warm,360\);/);
+    assert.match(code,/room\?\.classList\.toggle\('warm',on && scroll >= from && scroll <= to\)/);
+    // As good as unseen until the scene begins, and never longer.
+    for (const rule of [/#what-we-do\.aloft\.warm \.offering-view \{ visibility: visible; opacity: \.004; \}/,/#close\.outdoors\.warm:not\(\.ajar\) > \.shot \{ visibility: visible; opacity: \.004; \}/]) assert.match(css,rule);
+    assert.match(code,/async function fetchAhead\(\) \{[^}]*classList\.contains\('opening'\)\) await rest/);
+});
+
+test('upright the first words stand below the candles', () => {
+    assert.match(source('passage.css'),/@media \(max-aspect-ratio: 1\/1\) \{ \.night #hero \.callout \{ top: 71svh; \} \}/);
 });

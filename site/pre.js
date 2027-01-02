@@ -391,7 +391,7 @@
     };
     const prints = new Map([
         ['band','take/vault-tall'],['what-we-do',motion.matches?'athena':'athena-dusk'],
-        ['how-it-works','act-invitation'],['built-for','masque-tall'],['close','cloister-court']
+        ['close','cloister-court']
     ]);
     // Behind the curtain of a refresh the walk draws the one room that is wanted. Prints of the others would only hold it up.
     const drawn = asleep && root.contains('take-long');
@@ -504,7 +504,7 @@
             link.as='image';
             link.type='image/'+type;
             link.fetchPriority='high';
-            link.href='cathedral/'+file+'.'+type+(file==='cloister-court'?'?5':['athena','athena-dusk','masque-tall'].includes(file)?'?2':'');
+            link.href='cathedral/'+file+'.'+type+(file==='cloister-court'?'?5':['athena','athena-dusk','take/vault-tall'].includes(file)?'?2':'');
             document.head.append(link);
         }
         // Restore as soon as the markup has a height. The deferred scripts

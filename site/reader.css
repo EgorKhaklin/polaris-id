@@ -110,7 +110,7 @@
     .proofs { grid-area: signs; grid-template-columns: repeat(4,minmax(0,1fr)); width: min(100%,calc(62*var(--u))); column-gap: 0; }
     .proofs li { width: auto; gap: max(5px,calc(.9*var(--u))); }
     .proofs li:nth-child(3) { grid-column: auto; }
-    .proofs span { font-size: clamp(10px,min(2.9vw,calc(1.7*var(--u))),17px); letter-spacing: .035em; }
+    .proofs span { font-size: clamp(11px,min(2.9vw,calc(1.7*var(--u))),17px); letter-spacing: .03em; }
     .cases { --lead: clamp(104px,31vw,250px); grid-template-columns: minmax(0,1fr); width: min(100%,calc(70*var(--u))); margin-top: calc(3*var(--u)); row-gap: calc(2.5*var(--u)); text-align: left; }
     .cases::before { top: 1.2em; bottom: 2.4em; left: calc(.68em - .5px); right: auto; width: 1px; height: auto; background: linear-gradient(#c0976200,#c0976270 8% 92%,#c0976200); }
     .cases > div { display: grid; grid-template: auto minmax(min-content,1fr) / var(--lead) minmax(0,1fr); align-items: start; column-gap: 3.4vw; padding: 0 0 0 1.9em; font-size: clamp(12px,min(3.68vw,calc(1.95*var(--u))),20px); }
@@ -130,12 +130,12 @@
     .night .reader .reader-title h2 { font-size: clamp(19px,calc(7.2*var(--u)),30px); }
     .proofs { column-gap: 2.2vw; }
     .proofs li { gap: 4px; }
-    .proofs span { font-size: clamp(9.5px,1.28vw,12px); letter-spacing: .03em; }
+    .proofs span { font-size: clamp(11px,1.28vw,12px); letter-spacing: .02em; }
     .cases { column-gap: 2vw; width: min(100%,82vw); }
     .cases::before { top: .5em; }
     .cases > div { padding-top: 1.05em; font-size: 12px; }
     .cases > div::before { width: 1em; height: 1em; }
-    .cases dt { font-size: clamp(10px,1.3vw,12.5px); }
+    .cases dt { font-size: clamp(11px,1.3vw,12.5px); }
     .cases dd { font-size: clamp(11px,1.42vw,13.5px); line-height: 1.32; }
     .cases strong { margin: 0; font-size: 1.36em; }
     .reader-note { margin-top: calc(1.6*var(--u)); font-size: clamp(10.5px,1.3vw,12.5px); }

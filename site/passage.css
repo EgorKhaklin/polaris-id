@@ -171,6 +171,9 @@ html.js.night #reader.outdoors { z-index: 1; }
 html.js.night #close.outdoors { isolation: auto; }
 html.js.night #close.outdoors > :is(.shot,.heaven) { z-index: 0; visibility: hidden; -webkit-mask: none; mask: none; will-change: transform; overflow: visible; contain: none; clip-path: none; }
 html.js.night #close.outdoors.ajar > :is(.shot,.heaven) { visibility: visible; }
+/* warm (passage.js): painted before it is needed, and as good as unseen. Safari unpacks and paints a large picture in the frame in which it is first shown, and that frame is late. */
+html.js.night #close.outdoors.warm:not(.ajar) > .shot { visibility: visible; opacity: .004; }
+html.js.night #close.outdoors.warm:not(.ajar) > .shot .airfield { visibility: hidden; }
 html.js.night #close.outdoors > .close-frame { z-index: 3; }
 
 /* On an upright screen the picture is wider than the window: its air is too. */
@@ -432,6 +435,7 @@ html.js.night.through #what-we-do.aloft .offering-view .airfield { visibility: h
 #band .falling-star { z-index: 3; }
     html.js.night.through #what-we-do.falling .offering-view { position: fixed; inset: 0 0 auto; overflow: visible; clip-path: inset(-110svh -30vw calc(100svh - 100lvh) -60vw); will-change: transform; }
     html.js.night.through #what-we-do.aloft .offering-view { visibility: hidden; }
+    html.js.night.through #what-we-do.aloft.warm .offering-view { visibility: visible; opacity: .004; }
     html.js.night.through #what-we-do > i { top: calc(var(--at) + 100svh + var(--first) + var(--n)*var(--next) + var(--wait,0px)); }
 /* The three lines come close enough together to be read as one before the light goes on to him. */
     html.js.night.through #what-we-do { --next: 10.5svh; }
@@ -543,6 +547,8 @@ html.night:not(.js) footer.foot:has(.leaning) { overflow: clip visible; }
 /* ---- written capitals ----
    pen.css has the letters, pen.js writes them. Here is how each line of this page makes room and waits for its own. */
 .callout .ini { --ini: 1.4; }
+/* Upright the words stand on the dark floor, below the candles and their glow and above the control. */
+@media (max-aspect-ratio: 1/1) { .night #hero .callout { top: 71svh; } }
 .callout .ini-Y { margin-left: .28em; }
 .night #hero .callout .yes { margin-left: .95em; }
 .night #hero .callout .ini-w:has(.ini-Y) ~ .yes { margin-left: 1.12em; }

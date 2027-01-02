@@ -920,11 +920,13 @@
             // trail one frame behind the hand.
             let him = null, eye = null;
             if (cue.at > .3) {
-                const box = crack.getBoundingClientRect();
+                // Told from the corner of the window that the browser pins for this scene. Safari says where a pinned thing was before the last piece of
+                // the scroll; both are late by the same, and what is between them is right.
+                const here_ = crack.getBoundingClientRect(), pinned = view.getBoundingClientRect(), box = {x:here_.x-pinned.x,y:here_.y-pinned.y,width:here_.width,height:here_.height};
                 eye = [box.x+swerve+.5*box.width,box.y+.2*box.height];
                 if (cue.at > .46) him = {x:box.x+swerve+box.width/2,y:box.y+box.height/2,scale:man.offsetWidth/PRINT*zoom};
             }
-            scene?.pose(cue.at,rose,him,cue.at < .52 ? wisp(t,x,y,eye) : null);
+            scene?.pose(cue.at,rose,him,cue.at < .52 ? wisp(t,x,y,eye) : null,swerve);
             const left = swerve >= 1.159*width;
             if (parked !== left) {
                 parked = left;

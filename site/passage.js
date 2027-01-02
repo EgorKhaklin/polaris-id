@@ -5,7 +5,7 @@
 // Every position is a function of the scroll, so it all runs backwards too.
 (() => {
     'use strict';
-    const WIDE = 1672, SEAL = [1087,421], BOX = [687,109,800,560], LIMB = [960.0,507.9,2190.4,754.8], SCALE_ = 3.7, HEAP = [-2122,-420,2560,1152];
+    const WIDE = 1672, SEAL = [1087,421];
     // The flame in the picture of the mask, and the star printed on the card.
     const FLAME = [1567,826], CARD = [.4265,.409];
     const root = document.documentElement;
@@ -24,125 +24,14 @@
     const tallest = (node,height) => Math.max(height,Math.min(1.4*height,node.offsetHeight || 0));
     const chance = (i,n) => { const x = Math.sin(i*127.1+n*311.7)*43758.5453; return x-Math.floor(x); };
 
-    /* ---- one lamp for the rose, the wax and the paper ---- */
-    // The letter's picture is a mirror (FLIP), from the time when it was cut out of a painting. LEAN: how far the letter is turned about its seal. He sits at the left end of the table; it is his left hand, and the letter lies in it.
-    const FLIP = -1, LEAN = .15;
-    // Envelope: build/envelope.py; arm: hand/. HEAP: the box of both on the table, in dots from the seal (build/armlay.sh says all three). ELBOW: where the plain sleeve goes on behind it in a very wide window, and which way.
-    const ELBOW = [2855.7,1086.8,.9551,.2962];
-    const PLACE = 'attribute vec2 corner;uniform vec2 view,spot;uniform float unit;uniform vec4 box;uniform vec2 turn;uniform mat3 lay;varying vec2 uv,at;' +
+    /* ---- one lamp for the rose and the hand that holds it ---- */
+    const PLACE = 'attribute vec2 corner;uniform vec2 view,spot;uniform float unit;uniform vec4 box;uniform vec2 turn;varying vec2 uv,at;' +
         'void main(){uv=corner;vec2 q=(corner-.5)*box.zw;q=vec2(q.x*turn.x-q.y*turn.y,q.x*turn.y+q.y*turn.x)+box.xy;' +
-        'at=(q-spot)/unit;vec3 k=lay*vec3(q,1.);gl_Position=vec4(k.x/view.x*2.-k.z,k.z-k.y/view.y*2.,0.,k.z);}';
-    // The same for what has a body: a net, lifted by the map of heights. rise: where a point goes that stands one css px higher; tall: css px of the whole map; lift: how high all of it hangs.
-    const BODY = PLACE.replace('varying vec2 uv,at;','uniform sampler2D form;uniform vec4 part;uniform vec3 rise;uniform float tall,lift;varying vec2 uv,at;')
-        .replace('vec3 k=lay*vec3(q,1.);','vec3 k=lay*vec3(q,1.)+rise*(texture2D(form,part.xy+corner*part.zw).b*tall+lift);');
+        'at=(q-spot)/unit;gl_Position=vec4(q.x/view.x*2.-1.,1.-q.y/view.y*2.,0.,1.);}';
     const LAMP = 'precision highp float;'+(window.PolarisGL?.film || '\n#define filmOver(c) (c)\n')+'varying vec2 uv,at;uniform vec4 lamp;uniform float reach,veil;' +
         'const vec3 GOLD=vec3(1.,.83,.6),NIGHT=vec3(.0275,.0314,.0431);' +
         'float grain(vec2 p){return fract(sin(dot(floor(p),vec2(127.1,311.7)))*43758.5453);}' +
         'vec3 aim(out float fall){vec3 l=vec3(lamp.xy-at,lamp.z);float d=dot(l,l)/(reach*reach);fall=lamp.w/((1.+d)*(1.+d));return normalize(l);}';
-    // summit: the highest of all that lies over a place, in dots of the letter.
-    const PAPER = LAMP + 'float mottle(vec2 p){vec2 i=floor(p),f=fract(p);f*=f*(3.-2.*f);return mix(mix(grain(i),grain(i+vec2(1.,0.)),f.x),mix(grain(i+vec2(0.,1.)),grain(i+1.),f.x),f.y);}' +
-        'uniform sampler2D color,relief,form,tops;uniform vec4 part,zone;uniform float own,glow,hem,flip,shell,reachOf,hide;uniform vec2 turn;const vec2 SEAL=vec2(400.,312.),SIZE=vec2(800.,560.);const vec3 L3=vec3(.3,.59,.11);float summit(vec2 p){return (texture2D(tops,p).a-.3)*228.57;}' +
-        'vec3 knee(vec3 x){return mix(x,.62+.38*(1.-exp((.62-x)/.38)),step(.62,x));}float lobe(vec3 n,vec3 h,float r){float a=r*r;a*=a;float d=max(0.,dot(n,h));d=d*d*(a-1.)+1.;return a/(d*d);}' +
-        'void main(){vec4 c=texture2D(color,uv);if(c.a<.004)discard;' +
-        // Under the sheet that is seen lie the others, each torn a little differently: they show at the cut edge as soon as the eye looks from the side.
-        'if(shell<1.){float worn=mottle(uv*vec2(230.,197.)+shell*31.);if(c.a<.35+.55*worn)discard;float f0;vec3 l0=aim(f0);vec3 leaf=vec3(.60,.47,.33)*(.30+.46*shell)*(.8+.4*worn);gl_FragColor=filmOver(vec4(max(leaf*(own*vec3(1.1,1.2,1.5)+f0*(.22+.4*l0.z)*vec3(1.55,1.38,1.16)),NIGHT*.6),1.))*veil;return;}' +
-        'vec4 r=texture2D(relief,uv);float wax=r.b,own_=(r.a-.3)*45.71;vec2 e=r.rg*2.-1.;' +
-        // The arm (hand/dress.py): black leather and old gold. Its picture holds only what it is made of; all light on it is from here. For the thumb, which lies over the letter, the rest is left out (relief).
-        'if(hide>.5){float fur=r.a;if(fur<.01)discard;c*=fur;vec2 px=uv*zone.zw;vec4 f=texture2D(form,uv);float high=f.b*400.,open_=f.a;vec3 k=pow(max(c.rgb/max(c.a,.01),vec3(0.)),vec3(2.2)),lw=normalize(vec3(.18,-.62,.76)),cool=own*vec3(.72,.79,.98),tint=mix(vec3(1.),vec3(1.15,.40,.17),smoothstep(.2,1.,glow));' +
-        'float metal=smoothstep(.10,.24,k.r-k.b),pore=mottle(px*.62+7.);e=f.rg*2.-1.;e+=(vec2(mottle(px*.62),mottle(px*.62+31.))-.5)*.085*(1.-metal);e/=max(1.,length(e)*1.02);vec3 n=normalize(vec3(e,sqrt(max(.04,1.-dot(e,e)))));float fall;vec3 l=aim(fall);float side=dot(n,l),face=max(0.,side);vec3 h=normalize(l+vec3(0.,0.,1.));' +
-        'vec2 off=(lamp.xy-at)/max(.3,lamp.z);off*=min(1.,2.4/length(off));float mesh=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5,thrown=0.;for(int i=0;i<8;i++){float t=2.5+(float(i)+.5+mesh)*(float(i)+1.)*1.7;vec2 q=uv+off*t/zone.zw;if(q.x<0.||q.y<0.||q.x>1.||q.y>1.)break;thrown=max(thrown,smoothstep(0.,14.+.55*t,texture2D(form,q).b*400.-high-t));}' +
-        'float wrap=max(0.,(side+.20)/1.20),top=.25+.75*max(0.,dot(n,lw)),free=1.-.85*thrown,rough=mix(.42+.06*pore,.30,metal);vec3 f0=mix(vec3(.05),k*1.35,metal);' +
-        'vec3 v=k*(1.-metal)*(cool*2.3*top*open_+fall*tint*(.05+.95*wrap*wrap)*free*(.3+.7*open_)*vec3(7.4,5.9,4.5))+f0*lobe(n,h,rough)*face*free*open_*fall*tint*vec3(1.35,1.08,.78)*mix(1.25,.95,metal)+f0*lobe(n,normalize(lw+vec3(0.,0.,1.)),rough+.06)*open_*open_*cool*mix(.80,.34,metal)+(.014+.24*metal)*pow(1.-max(0.,n.z),3.)*open_*(cool*.9+fall*tint*wrap*free*vec3(.5,.4,.3))+metal*k*(cool*.30*top+fall*tint*.75*wrap*free)*(.35+.65*open_);' +
-        'vec3 lit=sqrt(1.-exp(-1.15*v))*c.a;float still_=hem*(1.-smoothstep(reachOf,reachOf+.10,uv.x));lit=mix(lit,c.a*NIGHT+max(vec3(0.),lit-c.a*NIGHT)*.17,still_);gl_FragColor=filmOver(vec4(max(lit,c.a*NIGHT*.8),c.a))*veil;return;}' +
-        // The large forms, and how open each place lies: the map of heights.
-        'vec2 fu=uv;vec4 f=texture2D(form,uv);float open_=f.a,high=f.b*160.;{float o=0.;for(int i=0;i<6;i++){float a=float(i)*1.0472+.3;o+=clamp((summit(fu+vec2(cos(a),sin(a))*17./SIZE)-high)/24.,0.,1.);}open_=1.-.6*o/6.;}e+=(f.rg*2.-1.)*(1.-wax);e/=max(1.,length(e)*1.03);' +
-        'vec2 g=uv*vec2(1964.,1682.);e+=(vec2(grain(g),grain(g+17.))-.5)*mix(.022,.012,wax);e.x*=flip;' +
-        'vec3 n=normalize(vec3(e,sqrt(max(.05,1.-dot(e,e)))));float fall;vec3 l=aim(fall);float side=dot(n,l),face=max(0.,side);vec3 h=normalize(l+vec3(0.,0.,1.));' +
-        'float lum=dot(c.rgb,L3),shine=pow(max(0.,dot(n,h)),9.)*.012;' +
-        // The wax stands on the paper and keeps the light off it, longer the lower the light.
-        'vec2 px=(uv*SIZE-SEAL),off=lamp.xy-at;off=vec2((off.x*turn.x+off.y*turn.y)*flip,off.y*turn.x-off.x*turn.y)/max(.3,lamp.z);off*=min(1.,2.2/length(off));' +
-        'float mesh=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5,under=0.;if(dot(px,px)<48400.)for(int i=0;i<7;i++){float k=max(0.,float(i)+mesh);under+=texture2D(relief,uv+off*(1.5+3.1*k)/SIZE).b*(1.-.09*k);}under=min(1.,under/4.6)*(1.-wax);' +
-        'float close=0.;if(dot(px,px)<48400.)for(int i=0;i<8;i++){float a=float(i)*.7854;vec2 v=vec2(cos(a),sin(a));close+=texture2D(relief,uv+v*7./SIZE).b*(.18+1.9*max(0.,dot(v,off)/max(.001,length(off))));}close=close/8.*(1.-wax);' +
-        // Once the spark has gone into the seal, what reaches the paper has come through the wax, and is as red as it.
-        'float within=smoothstep(.2,1.,glow);under*=1.-within;' +
-        // What stands higher towards the light keeps it off: the thumb off the paper, the flap off the sheet below it.
-        'float thrown=0.;for(int i=0;i<9;i++){float t=2.+(float(i)+.5+mesh)*(float(i)+1.)*1.55;vec2 p=fu+off*t/SIZE;if(p.x<0.||p.y<0.||p.x>1.||p.y>1.)break;thrown=max(thrown,smoothstep(0.,5.+.22*t,summit(p)-high-t));}' +
-        // The same close by, for the edges of the flaps: their own small height is in the fine picture.
-        'if(wax<.5)for(int i=0;i<6;i++){float t=.7+(float(i)+.5+mesh)*(float(i)+1.)*.52;vec4 o=texture2D(relief,uv+off*t/SIZE);thrown=max(thrown,.80*smoothstep(0.,1.6+.42*t,(o.a-.3)*45.71*(1.-o.b)-own_-t));}thrown*=1.-within;' +
-        'vec3 lit=c.rgb*(own*vec3(.86,.80,.80)*(1.-.5*close)*(.30+.70*open_)+fall*(.13+.91*face)*(1.-.8*under)*(1.-.22*close)*(1.-.84*thrown)*(.55+.45*open_)*mix(vec3(1.55,1.38,1.16),vec3(1.62,.82,.5),within))+c.a*GOLD*shine*fall;lit=knee(lit);' +
-        // Wax. The light goes in a little way and comes out red beside where it fell, and a skin like glass lies over it.
-        'if(wax>.004){float rose=smoothstep(.02,.1,c.g-c.b*.55),rough=mix(.27,.5,rose);' +
-        'vec3 k=c.rgb*c.rgb*1.5;' +
-        // Its own shadows: the lip on the field, the petals on each other.
-        'float up=own_,rise=l.z/max(.05,length(l.xy)),dark=0.;vec2 way=off/max(.001,length(off));' +
-        'for(int i=0;i<9;i++){float s=1.6+float(i)*(1.4+.42*float(i));vec4 o=texture2D(relief,uv+way*s/SIZE);dark=max(dark,((o.a-.3)*45.71*o.b-up-.5-s*rise)/(1.2+.22*s));}' +
-        'float open=1.-.9*clamp(dark,0.,1.);' +
-        'vec3 soft=vec3(max(0.,(side+.55)/1.55),max(0.,(side+.12)/1.12),face);soft*=soft*mix(1.,.6,soft.x);' +
-        'vec3 cold=own*vec3(.5,.66,1.)*(.35+.65*max(0.,dot(n,vec3(-.42,-.6,.68))));' +
-        'float f=(.04+.5*pow(1.-max(0.,n.z),4.))*smoothstep(.2,.75,n.z)*smoothstep(.0,.3,max(c.r,.05));' +
-        // Right under the spark the wax stays red: only its skin may go white.
-        'fall*=(1.-.94*within)*(1.-.75*thrown);vec3 w=k*(cold*1.1+1.2*fall/(1.+.32*fall)*soft*mix(vec3(.55,.2,.18),vec3(1.),open)*vec3(1.95,1.55,1.2));' +
-        'w+=GOLD*fall*face*open*f*(lobe(n,h,rough)*.5+lobe(n,h,rough*2.)*.35*mix(.35,1.,smoothstep(0.,.06,1.-n.z)))+vec3(.45,.6,1.)*own*f*lobe(n,normalize(vec3(-.42,-.6,1.68)),rough)*.35;' +
-        // Light that has gone into the wax comes back through its raised parts.
-        // It is ruby then, not fire: the green and the blue stay in the wax, and only the highest lips turn gold.
-        'float deep=exp(-dot(at,at)*1.25);w+=glow*(1.-within)*deep*(k*vec3(1.5,.6,.42)*.5+vec3(.1,.004,.002)*(.25+.75*n.z*n.z));' +
-        // With the spark inside, the seal is its own lantern. The farther the way through the wax, the darker and redder: the field
-        // is thin, the petals and the lip are thick, and the gilding lets nothing through.
-        'if(within>0.){float far=length(at),thick=.2+1.18*far+up*.05;thick*=.84+.22*mottle(px*.045+3.)+.13*mottle(px*.13+9.);' +
-        'w+=glow*within*(4.8*exp(-vec3(1.85,4.7,7.5)*thick)*(.5+.5*n.z+.9*(1.-n.z)*smoothstep(1.2,.2,far))+vec3(1.,.17,.02)*.5*exp(-far*far*20.))*(1.-.5*rose);}' +
-        'lit=mix(lit,sqrt(1.-exp(-w*1.05)),wax);}' +
-        'gl_FragColor=filmOver(vec4(max(lit,c.a*NIGHT),c.a))*veil;}';
-    // The arm as a body (hand/dress.py body): a net of its own, seen from above by one picture and from the front by another; tag says which, and whether it is part of what lies over the letter. While the eye hangs
-    // straight over it all this is the same as the flat picture; as soon as it tilts, the arm has sides. up_: how high a point is, look: where the eye is.
-    const FRAME = 'uniform vec4 ends;uniform vec2 rows;', BONES = 'attribute vec3 bone_;attribute vec4 face;'+FRAME+'uniform vec2 view,spot;uniform float unit,lift;uniform vec4 box;uniform vec2 turn;uniform mat3 lay;uniform vec3 rise;varying vec2 uv,uv2,at;varying vec3 shape;varying float tag,up_;' +
-        'void main(){vec3 bone=bone_*.025;vec2 d=(bone.xy-vec2(ends.x+ends.y,ends.z+ends.w)*.5)*vec2(1.,-1.)*box.z,q=vec2(d.x*turn.x-d.y*turn.y,d.x*turn.y+d.y*turn.x)+box.xy;float high=(bone.z+2.*box.w)*box.z+lift;up_=high/unit;at=(q-spot)/unit;uv=vec2((bone.x-ends.x)/(ends.y-ends.x),(ends.w-bone.y)/(ends.w-ends.z));' +
-        'uv2=vec2(uv.x,(rows.y-(bone.y*.61566+bone.z*.78801))/(rows.y-rows.x));tag=face.w;vec3 m=face.xyz*vec3(1.,-1.,1.);shape=vec3(m.x*turn.x-m.y*turn.y,m.x*turn.y+m.y*turn.x,m.z);' +
-        'vec3 k=lay*vec3(q,1.)+rise*high;float far=(k.z-1.)/(k.z+1.);if(abs(rise.z)<1e-7)far-=high*2e-4;gl_Position=vec4(k.x/view.x*2.-k.z,k.z-k.y/view.y*2.,far*k.z,k.z);}';
-    const LEATHER = PAPER.slice(0,PAPER.indexOf('uniform sampler2D color,relief')).replace('varying vec2 uv,at;','varying vec2 uv,uv2,at;varying vec3 shape;varying float tag,up_;')+'uniform sampler2D color,form,color2,form2;uniform vec4 zone;uniform float own,glow,hem,reachOf,over,dot_;uniform vec2 lean;uniform vec3 look;' +
-        'float lobe(vec3 n,vec3 h,float r){float a=r*r;a*=a;float d=max(0.,dot(n,h));d=d*d*(a-1.)+1.;return a/(d*d);}void main(){' +
-        'float side_=step(0.,tag);if(over>.5&&abs(tag)<.6)discard;vec4 fa=texture2D(form,uv),fb=texture2D(form2,uv2),c=vec4(mix(texture2D(color,uv).rgb,texture2D(color2,uv2).rgb,side_),1.);float plain=max(1.-step(.2,abs(tag)),step(.62,-tag)*step(-tag,.8));c.rgb=mix(c.rgb,vec3(.135,.128,.125),plain);c.a=clamp((uv.x-.009)/.072,0.,1.);c.a=c.a*c.a*(3.-2.*c.a);c.rgb*=c.a;vec2 px=mix(uv,uv2,side_)*zone.zw;float high=fa.b*400.,open_=mix(fa.a,fb.b,side_);vec3 k=pow(max(c.rgb/max(c.a,.01),vec3(0.)),vec3(2.2)),lw=normalize(vec3(.18,-.62,.76)),cool=own*vec3(.72,.79,.98),tint=mix(vec3(1.),vec3(1.15,.40,.17),smoothstep(.2,1.,glow));' +
-        'float metal=smoothstep(.10,.24,k.r-k.b),pore=mottle(px*.62+7.);vec2 e=mix(fa.rg,fb.rg,side_)*2.-1.;e+=(vec2(mottle(px*.62),mottle(px*.62+31.))-.5)*.085*(1.-metal);e/=max(1.,length(e)*1.02);float r_=sqrt(max(.04,1.-dot(e,e)));vec3 n=normalize(side_>.5?vec3(e.x,r_,e.y):vec3(e,r_));n=normalize(mix(n,normalize(normalize(shape)+vec3(mottle(px*.62)-.5,mottle(px*.62+31.)-.5,0.)*.22),plain));open_=mix(open_,.80,plain);vec3 l=vec3(lamp.xy-at,lamp.z-up_);float d_=dot(l,l)/(reach*reach),fall=lamp.w/((1.+d_)*(1.+d_));l=normalize(l);float side=dot(n,l),face=max(0.,side);vec3 h=normalize(l+look);' +
-        'vec2 off=(lamp.xy-at)/max(.3,lamp.z);off*=min(1.,2.4/length(off));float mesh=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5,thrown=0.;if(side_<.5&&fall>.004)for(int i=0;i<8;i++){float t=2.5+(float(i)+.5+mesh)*(float(i)+1.)*1.7;vec2 q=uv+off*t/zone.zw;if(q.x<0.||q.y<0.||q.x>1.||q.y>1.)break;thrown=max(thrown,smoothstep(0.,14.+.55*t,texture2D(form,q).b*400.-high-t));}' +
-        // The letter lies over the palm and keeps the light off it: where the way to the lamp goes through the sheet. The deeper the hand under it, the softer.
-        'if(up_<0.&&over<.5){vec2 w=(at-(lamp.xy-at)/max(.3,lamp.z-up_)*up_)*dot_;w=vec2(w.x*lean.x+w.y*lean.y,w.y*lean.x-w.x*lean.y);w=abs(w-vec2(0.,-32.))-vec2(369.,244.);float deep_=3.-up_*dot_*.42;thrown=max(thrown,smoothstep(deep_,-deep_,max(w.x,w.y)));open_*=1.-.55*smoothstep(26.,-10.,max(w.x,w.y));}' +
-        'float wrap=max(0.,(side+.20)/1.20),top=.25+.75*max(0.,dot(n,lw)),free=1.-.85*thrown,rough=mix(.42+.06*pore,.30,metal);vec3 f0=mix(vec3(.05),k*1.35,metal);' +
-        'vec3 v=k*(1.-metal)*(cool*2.3*top*open_+fall*tint*(.05+.95*wrap*wrap)*free*(.3+.7*open_)*vec3(7.4,5.9,4.5))+f0*lobe(n,h,rough)*face*free*open_*fall*tint*vec3(1.35,1.08,.78)*mix(1.25,.95,metal)+f0*lobe(n,normalize(lw+look),rough+.06)*open_*open_*cool*mix(.80,.34,metal)+(.014+.24*metal)*pow(1.-max(0.,dot(n,look)),3.)*open_*(cool*.9+fall*tint*wrap*free*vec3(.5,.4,.3))+metal*k*(cool*.30*top+fall*tint*.75*wrap*free)*(.35+.65*open_);' +
-        'vec3 lit=sqrt(1.-exp(-1.15*v))*c.a;float still_=hem*(1.-smoothstep(reachOf,reachOf+.10,uv.x));lit=mix(lit,c.a*NIGHT+max(vec3(0.),lit-c.a*NIGHT)*.17,still_);float edge=smoothstep(.0,.20,dot(normalize(shape),look));gl_FragColor=filmOver(vec4(max(lit,c.a*NIGHT*.8),c.a))*veil*edge;}';
-    // His arm goes on where the painting ends: a sleeve of black velvet, drawn as the tube it is. It begins under the cuff, along its line; behind it the cloth is pushed together, further back it falls in long folds.
-    // behind: dots of the letter from the cuff back; w: round about, -1 to 1. base, ax, ay: where the elbow lies in the window and where one dot to the right and one down go.
-    const WAIST = 'float half_(float b){return 212.+.075*max(0.,b)+4.*sin(b*.0173+1.)+2.5*sin(b*.041);}';
-    const TUBE = 'attribute vec2 corner;uniform vec2 view,spot,base,ax,ay;uniform float unit,lift,scale;uniform vec4 elbow;uniform mat3 lay;uniform vec3 rise;varying vec2 uv,at;'+WAIST+
-        'void main(){float b=-46.+1500.*corner.x*corner.x*.55+1500.*corner.x*.45,w=corner.y*2.-1.,a=w*1.5708,h=half_(b),across=h*sin(a),along=b;vec2 d=elbow.zw,p=d*along+vec2(d.y,-d.x)*across,q=base+ax*p.x+ay*p.y;uv=vec2(b,w);at=(q-spot)/unit;' +
-        'vec3 k=lay*vec3(q,1.)+rise*(h*.42*cos(a)*scale+lift);gl_Position=vec4(k.x/view.x*2.-k.z,k.z-k.y/view.y*2.,0.,k.z);}';
-    const SLEEVE = LAMP + WAIST + 'uniform float own,scale;uniform vec2 ax,ay;uniform vec4 elbow;' +
-        'float soft_(vec2 p){vec2 i=floor(p),f=fract(p);f*=f*(3.-2.*f);return mix(mix(grain(i),grain(i+vec2(1.,0.)),f.x),mix(grain(i+vec2(0.,1.)),grain(i+1.),f.x),f.y);}' +
-        'float ridge(float x){x=.5+.5*sin(x);return x*x*(1.6-.6*x);}' +
-        // Folds: short bows behind the cuff, that die away towards the edges and into each other; long ones further back. In dots of the letter.
-        'float fold(vec2 q){float b=q.x,w=q.y,n=exp(-max(0.,b)*.0030),s=soft_(vec2(b*.0055+3.,w*1.6)),bow=b*.030+1.9*(w+.15)*(w+.15)+2.6*s;return n*(26.*ridge(bow)*(.35+.65*soft_(vec2(b*.012,w*2.3+5.)))+9.*ridge(bow*2.1+w*4.))+(1.-n)*30.*ridge(w*5.4+1.2*sin(b*.0060)+b*.0019+2.2*s)*(.4+.6*soft_(vec2(b*.0035+7.,w*1.3)));}' +
-        'void main(){float b=uv.x,w=uv.y,a=w*1.5708,h=half_(b),fall;vec3 l=aim(fall);vec2 d=elbow.zw,away=normalize(ax*d.x+ay*d.y),over=normalize(ax*d.y-ay*d.x);' +
-        'float fa=(fold(vec2(b+4.,w))-fold(vec2(b-4.,w)))/8.,fw=(fold(vec2(b,w+.02))-fold(vec2(b,w-.02)))/(.04*h*1.5708*max(.25,cos(a)));' +
-        'vec3 n=normalize(vec3(over*(.62*sin(a)-fw*cos(a))-away*fa,max(.02,cos(a)))),lw=vec3(.18,-.62,.76);float side=dot(n,l),wrap=max(0.,(side+.30)/1.30),rim=pow(1.-max(0.,n.z),2.4),top=.22+.78*max(0.,dot(n,lw)),deep=clamp(.58+.024*fold(uv),.35,1.15)*(.62+.38*cos(a));' +
-        'vec3 nap=vec3(.088,.086,.094)*(.80+.24*soft_(vec2(b*.05,w*9.))+.26*soft_(vec2(b*.42,w*66.)));' +
-        'vec3 v=nap*(own*vec3(4.5,4.9,5.7)*top*deep+fall*(.10+.90*wrap)*deep*vec3(2.5,2.0,1.55))+rim*(own*vec3(1.4,1.6,2.0)*top+fall*vec3(.62,.49,.37)*wrap)*deep;' +
-        'float on=smoothstep(-26.,16.,b);gl_FragColor=filmOver(vec4(max(v,NIGHT*(.70+.30*cos(a))),1.))*(on*veil);}';
-    // The table it lies on. Boards of oak, and the shadow of the letter on them.
-    // Every board is its own: the five that the letter lies on are as they were painted, each of the others comes from another place in the picture, turned round or not, darker or paler. The same sum stands in tower.js.
-    const TABLE = LAMP + 'vec2 plank_(vec2 u,float b,float set_,float at_,out float own){float f=fract(u.x*5.);own=1.;if(set_<.5&&b>=0.&&b<5.)return u;float g=set_>.5?floor(b/3.)+177.:b;vec2 h=fract(sin(vec2(g*12.9898+1.,g*78.233+4.))*4375.5453);own=.78+.46*h.y;return vec2((mod(floor(h.x*5.)+at_,5.)+f)/5.,(h.y<.5?-u.y:u.y)+h.x*3.7+g*.37);}uniform sampler2D color,relief;uniform vec3 cam;uniform vec2 slip;uniform vec4 leaf;uniform float own,bare,full;const vec3 L=vec3(.3,.59,.11);vec3 knee(vec3 x){return mix(x,.55+.45*(1.-exp((.55-x)/.45)),step(.55,x));}' +
-        // How high something stands over this place, in dots of the letter: letter, hand and arm in one map.
-        'float heap(vec2 p){return texture2D(relief,(p-leaf.xy)/leaf.zw).r*400.;}' +
-        // Where letter and arm lie in front nothing of the wood is worked out (full: both are drawn whole), and where no light falls no shadow is looked for. Once the tower's own boards are seen (bare) only the shadow is left.
-        'void main(){vec2 p=at-slip;p=vec2(p.x*cam.x+p.y*cam.y,p.y*cam.x-p.x*cam.y)/cam.z;if(full>.5&&p.x>leaf.x+300.&&min(heap(p),min(min(heap(p+vec2(9.,0.)),heap(p-vec2(9.,0.))),min(heap(p+vec2(0.,9.)),heap(p-vec2(0.,9.)))))>62.){gl_FragColor=filmOver(vec4(NIGHT,1.))*veil;return;}' +
-        'float fall;vec3 l=aim(fall);vec2 away=(at-lamp.xy)/max(lamp.z,.3);away=vec2(away.x*cam.x+away.y*cam.y,away.y*cam.x-away.x*cam.y)/cam.z;vec2 to=-away*cam.z;to*=min(1.,3./max(.001,length(to)));float mesh=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5,dim=0.;' +
-        // The letter keeps the light off the wood beside it, more the lower the light.
-        'if(fall>.004||bare>0.)for(int i=0;i<11;i++){float t=1.5+(float(i)+.5+mesh)*(float(i)+1.)*1.45;dim=max(dim,smoothstep(0.,7.+.5*t,heap(p+to*t)-t)*(1.-.0024*t));}' +
-        'float rim=0.;for(int i=0;i<8;i++){float a=float(i)*.7854;vec2 v=vec2(cos(a),sin(a));rim+=min(1.,heap(p+v*(15.+mesh*9.))/70.);}rim/=8.;float lit=(1.-.86*dim)*(1.-.55*rim);if(bare>=1.){gl_FragColor=vec4(0.,0.,0.,veil*(1.-lit*(1.-.30*rim)));return;}' +
-        'vec2 u=vec2(p.y/1180.+.36,p.x/1770.+.2);vec2 s=vec2(.0016,.0011);float one=floor(u.x*5.),in_=fract(u.x*5.),mine,joint=(one<0.||one>=5.||one==4.&&in_>.9||one==0.&&in_<.1)?smoothstep(0.,.016,min(in_,1.-in_)):1.;u=plank_(u,one,0.,0.,mine);mine*=joint;' +
-        'vec3 c=mix(texture2D(color,u,.6).rgb,texture2D(color,u,2.6).rgb,.55);float m=dot(c,L);vec2 e=vec2(dot(texture2D(color,u-vec2(0.,s.y)).rgb-texture2D(color,u+vec2(0.,s.y)).rgb,L),dot(texture2D(color,u-vec2(s.x,0.)).rgb-texture2D(color,u+vec2(s.x,0.)).rgb,L))*vec2(.6,1.);' +
-        'e/=max(1.,length(e)*1.2);vec3 n=normalize(vec3(e,sqrt(max(.05,1.-dot(e,e)))));float face=max(0.,dot(n,l));vec3 h=normalize(l+vec3(0.,0.,1.));' +
-        'vec3 k=c*c*mine;k=mix(k,vec3(dot(k,L)),.3)*vec3(1.04,.94,.82);' +
-        'vec3 sheen=normalize(vec3(e.x*.12,e.y*.4,1.));float glint=pow(max(0.,dot(sheen,normalize(vec3(h.x*.55,h.y,h.z)))),44.);' +
-        // Once the moon lies on the table, the tower's own boards are seen, and only the shadow of the letter is still laid on them from here.
-        'gl_FragColor=filmOver(vec4(knee(NIGHT+k*(own*vec3(.5,.66,1.)*(1.-.75*rim)+fall*(.16+face)*lit*vec3(3.3,2.6,1.9))+GOLD*glint*.11*fall*lit*(.35+1.4*m)),1.))*veil;if(bare>0.)gl_FragColor=vec4(gl_FragColor.rgb*(1.-bare),veil*mix(1.,1.-lit*(1.-.30*rim),bare));}';
     const ROSE = LAMP + 'uniform sampler2D color;uniform float own;void main(){vec4 c=texture2D(color,uv);if(c.a<.004)discard;const vec3 L=vec3(.3,.59,.11);const float s=.0045;' +
         'vec2 e=vec2(dot(texture2D(color,uv-vec2(s,0.)).rgb-texture2D(color,uv+vec2(s,0.)).rgb,L),dot(texture2D(color,uv-vec2(0.,s)).rgb-texture2D(color,uv+vec2(0.,s)).rgb,L))*3.4;' +
         'e/=max(1.,length(e)*1.2);vec3 n=normalize(vec3(e,sqrt(max(.05,1.-dot(e,e)))));float fall;vec3 l=aim(fall);float face=max(0.,dot(n,l));vec3 h=normalize(l+vec3(0.,0.,1.));' +
@@ -165,8 +54,8 @@
         'vec3 k=cold*own+1.-exp(-warm*fall*1.12);k+=vec3(1.,.86,.62)*(pow(max(0.,dot(n,h)),26.)*.05+pow(max(0.,dot(n,h)),90.)*.2)*fall*stone;' +
         'gl_FragColor=filmOver(vec4(max(k,NIGHT)*c.a,c.a))*veil*(1.-smoothstep(1.02,1.40,length((uv-vec2(.79,.25))*vec2(1.5,1.))));}';
 
-    async function studio(canvas, cut, rose, palm, wood) {
-        const options = {alpha:true,antialias:false,depth:true,powerPreference:'low-power'};
+    async function studio(canvas, rose, palm) {
+        const options = {alpha:true,antialias:false,depth:false,powerPreference:'low-power'};
         await lull();
         const gl = window.PolarisGL ? window.PolarisGL.context(canvas,options) : canvas.getContext('webgl',options);
         if (!gl) return null;
@@ -181,7 +70,6 @@
                 gl.attachShader(program,shader);
             }
             gl.bindAttribLocation(program,0,'corner');
-            if (vertex === BONES) { gl.bindAttribLocation(program,1,'bone_'); gl.bindAttribLocation(program,2,'face'); }
             gl.linkProgram(program);
             return program;
         };
@@ -199,9 +87,9 @@
             }
             return {program,at};
         };
-        const flat = !gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS), sent = [send(flat ? BODY.replace(/texture2D\([^)]*\)\.b/,'0.') : BODY,PAPER),send(PLACE,ROSE),palm && send(PLACE,STONE),wood && send(PLACE,TABLE),send(TUBE,SLEEVE),cut.pictures.net && send(BONES,LEATHER)], ready = [];
+        const sent = [send(PLACE,ROSE),palm && send(PLACE,STONE)], ready = [];
         for (const program of sent) ready.push(await build(program));
-        const [paper,flower,stone,table,sleeve,bones] = ready;
+        const [flower,stone] = ready;
         const load = fill => {
             const texture = gl.createTexture();
             gl.bindTexture(gl.TEXTURE_2D,texture);
@@ -210,57 +98,15 @@
             for (const kind of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D,kind,gl.LINEAR);
             return texture;
         };
-        const raw = (data,{w,h}) => load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,data));
-        const plush = raw(new Uint8Array([128,128,0,255]),{w:1,h:1});
         await idle();
-        const sheetOf = picture => { const texture = load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,picture)); picture.close?.(); return texture; }, {letter:sheet_,relief:lines,letterForm,heap:pile,arm,armForm,over} = cut.pictures;
-        const relief = sheetOf(lines);
-        await lull();
-        const heights = sheetOf(letterForm), heaps = sheetOf(pile);
-        await idle();
-        await lull();
-        const limb = {form:sheetOf(armForm)};
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
-        await lull();
-        const color = sheetOf(sheet_);
-        await lull();
-        if (!bones) { limb.color = sheetOf(arm); await lull(); }
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
-        if (!bones) limb.over = sheetOf(over);
-        if (bones) {
-            const {net,front,frontForm} = cut.pictures, [points,faces,over] = new Uint32Array(net,0,3), at = 40, turn = at+6*points+(points%2 ? 2 : 0), ways = turn+4*points, hold = (kind,data) => { const buffer = gl.createBuffer(); gl.bindBuffer(kind,buffer); gl.bufferData(kind,data,gl.STATIC_DRAW); return buffer; };
-            await lull();
-            limb.body = {points:hold(gl.ARRAY_BUFFER,new Int16Array(net,at,3*points)),turns:hold(gl.ARRAY_BUFFER,new Int8Array(net,turn,4*points)),ways:hold(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(net,ways,3*faces)),faces,over,ends:[...new Float32Array(net,16,4)],rows:[...new Float32Array(net,32,2)]};
-            await lull(); limb.whole = sheetOf(arm); await lull(); limb.color2 = sheetOf(front); await lull(); limb.form2 = sheetOf(frontForm);
-        }
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
         const bloom = load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,rose));
         await lull();
         const skin = palm && load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,palm.canvas));
         await lull();
         const form = palm && load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,palm.form));
-        await lull();
-        const boards = wood && load(() => gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,wood));
-        if (boards) {
-            gl.generateMipmap(gl.TEXTURE_2D);
-            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-            for (const side of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,side,gl.REPEAT);
-            const fine = gl.getExtension('EXT_texture_filter_anisotropic');
-            if (fine) gl.texParameterf(gl.TEXTURE_2D,fine.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(fine.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-        }
         const store = data => { const buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buffer); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW); return buffer; };
         const quad = store([0,0,1,0,0,1,1,1]);
-        // A net of n by m meshes, from the far side to the near one, so that what stands in front is drawn last.
-        const net = (n,m) => {
-            const spots = [], ways = [];
-            for (let j = 0; j <= m; j++) for (let i = 0; i <= n; i++) spots.push(i/n,j/m);
-            for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) { const a = j*(n+1)+i; ways.push(a,a+1,a+n+1,a+1,a+n+2,a+n+1); }
-            const buffer = store(spots), index = gl.createBuffer();
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);
-            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(ways),gl.STATIC_DRAW);
-            return () => { gl.bindBuffer(gl.ARRAY_BUFFER,buffer); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index); gl.drawElements(gl.TRIANGLES,ways.length,gl.UNSIGNED_SHORT,0); };
-        };
-        const cloth = net(84,72), pipe = net(44,28);
         gl.enableVertexAttribArray(0);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
@@ -277,7 +123,6 @@
                 gl.uniform1f(at.unit,unit);
                 gl.uniform4f(at.box,...box);
                 gl.uniform2f(at.turn,Math.cos(angle),Math.sin(angle));
-                gl.uniformMatrix3fv(at.lay,false,cue.lay ? cue.lay.m : [1,0,0,0,1,0,0,0,1]);
                 gl.uniform4f(at.lamp,...cue.lamp);
                 gl.uniform1f(at.reach,cue.reach);
                 gl.uniform1f(at.veil,veil);
@@ -285,20 +130,6 @@
             };
             gl.bindBuffer(gl.ARRAY_BUFFER,quad);
             gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
-            if (table && cue.veil > .004 && !cue.lay?.gone) {
-                gl.activeTexture(gl.TEXTURE1);
-                gl.bindTexture(gl.TEXTURE_2D,heaps);
-                gl.activeTexture(gl.TEXTURE0);
-                gl.bindTexture(gl.TEXTURE_2D,boards);
-                sheet(table,cue.lay ? cue.lay.table : [view.width/2,view.height/2,view.width,view.height],0,cue.veil);
-                gl.uniform1i(table.at.relief,1);
-                gl.uniform3f(table.at.cam,Math.cos(cue.roll),Math.sin(cue.roll),cue.scale/unit);
-                gl.uniform2f(table.at.slip,cue.shift[0]/unit,cue.shift[1]/unit);
-                gl.uniform4f(table.at.leaf,...HEAP);
-                gl.uniform1f(table.at.own,cue.own);
-                gl.uniform1f(table.at.bare,cue.lay ? 1-cue.lay.wood : 0); gl.uniform1f(table.at.full,!cue.lay && cue.veil > .999 ? 1 : 0);
-                gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-            }
             if (cue.rose && cue.rose.veil > .004) {
                 const {x,y,size,ratio,angle,veil,own} = cue.rose, turn = angle*Math.PI/180, down = .24*size;
                 gl.activeTexture(gl.TEXTURE0);
@@ -319,87 +150,6 @@
                 gl.uniform1i(stone.at.form,1);
                 gl.uniform1f(stone.at.own,own);
                 gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-            }
-            if (cue.veil > .004 && !cue.lay?.gone) {
-                const k = cue.scale;
-                gl.activeTexture(gl.TEXTURE1);
-                gl.bindTexture(gl.TEXTURE_2D,relief);
-                gl.activeTexture(gl.TEXTURE0);
-                gl.bindTexture(gl.TEXTURE_2D,color);
-                const c = Math.cos(cue.roll+LEAN), s = Math.sin(cue.roll+LEAN);
-                const lift = 0, rise = cue.rise;
-                // From a dot of the letter's picture to its place in the window. Hand and letter lie still: it is the eye that leaves them.
-                const spotOf = (x,y) => { const X = FLIP*(x-SEAL[0]), Y = y-SEAL[1]; return [spot.x+cue.shift[0]+(X*c-Y*s)*k,spot.y+cue.shift[1]+(X*s+Y*c)*k]; };
-                const leaf = ([x,y,w,h]) => [...spotOf(x+w/2,y+h/2),FLIP*w*k,h*k];
-                const base = spotOf(ELBOW[0],ELBOW[1]), right = spotOf(ELBOW[0]+1,ELBOW[1]), down = spotOf(ELBOW[0],ELBOW[1]+1);
-                sheet(sleeve,[0,0,1,1],0,cue.veil);
-                gl.uniform2f(sleeve.at.base,...base);
-                gl.uniform2f(sleeve.at.ax,right[0]-base[0],right[1]-base[1]);
-                gl.uniform2f(sleeve.at.ay,down[0]-base[0],down[1]-base[1]);
-                gl.uniform4f(sleeve.at.elbow,...ELBOW);
-                gl.uniform3f(sleeve.at.rise,...rise);
-                gl.uniform1f(sleeve.at.scale,k);
-                gl.uniform1f(sleeve.at.lift,lift);
-                gl.uniform1f(sleeve.at.own,cue.own);
-                pipe();
-                const bindTo = (place, texture) => { gl.activeTexture(gl.TEXTURE0+place); gl.bindTexture(gl.TEXTURE_2D,texture); };
-                bindTo(3,heights);
-                const lay = (box, color, relief, form) => {
-                    bindTo(2,form);
-                    bindTo(1,relief);
-                    bindTo(0,color);
-                    sheet(paper,leaf(box),cue.roll+LEAN,cue.veil);
-                    gl.uniform1f(paper.at.flip,FLIP);
-                    gl.uniform1i(paper.at.relief,1);
-                    gl.uniform1i(paper.at.form,2);
-                    gl.uniform1i(paper.at.tops,3);
-                    gl.uniform4f(paper.at.part,0,0,1,1);
-                    gl.uniform4f(paper.at.zone,(box[0]-BOX[0])/BOX[2],(box[1]-BOX[1])/BOX[3],box[2]/BOX[2],box[3]/BOX[3]);
-                    gl.uniform3f(paper.at.rise,...rise);
-                    gl.uniform1f(paper.at.hide,0);
-                    gl.uniform1f(paper.at.own,cue.own);
-                    gl.uniform1f(paper.at.glow,cue.glow);
-                    gl.uniform1f(paper.at.lift,lift);
-                    gl.uniform1f(paper.at.shell,1);
-                    gl.uniform1f(paper.at.tall,160*k);
-                };
-                // The arm lies level, whichever way the letter is turned. It is drawn twice: all of it under the letter, and the thumb once more over it.
-                const reach_ = mix(.80,.70,clamp((view.width/view.height-1.35)/.55)), layArm = mask => {
-                    bindTo(2,limb.form); bindTo(1,mask); bindTo(0,limb.color);
-                    const [x,y,w,h] = leaf(LIMB);
-                    sheet(paper,[x,y,FLIP*w,h],cue.roll,cue.veil);
-                    const {at} = paper;
-                    gl.uniform1i(at.relief,1); gl.uniform1i(at.form,2); gl.uniform1i(at.tops,3);
-                    gl.uniform4f(at.part,0,0,1,1); gl.uniform4f(at.zone,0,0,LIMB[2],LIMB[3]); gl.uniform3f(at.rise,...rise);
-                    for (const [name,value] of [['flip',1],['hide',1],['own',cue.own],['glow',cue.glow],['hem',cue.hush],['reachOf',reach_],['lift',lift],['shell',1],['tall',0]]) gl.uniform1f(at[name],value);
-                    cloth();
-                };
-                const drawArm = (over, mask) => {
-                    const it = limb.body;
-                    if (!it) { layArm(mask); return; }
-                    const [x,y] = leaf(LIMB), {at} = bones;
-                    bindTo(3,limb.form2); bindTo(2,limb.form); bindTo(1,limb.color2); bindTo(0,limb.whole);
-                    sheet(bones,[x,y,SCALE_*k,1],cue.roll,cue.veil);
-                    gl.uniform1i(at.color,0); gl.uniform1i(at.color2,1); gl.uniform1i(at.form,2); gl.uniform1i(at.form2,3);
-                    gl.uniform4f(at.ends,...it.ends); gl.uniform2f(at.rows,...it.rows); gl.uniform4f(at.zone,0,0,LIMB[2],LIMB[3]); gl.uniform3f(at.rise,...rise); gl.uniform3f(at.look,...(cue.lay ? cue.lay.look : [0,0,1])); gl.uniform1f(at.dot_,unit/k); gl.uniform2f(at.lean,c,s);
-                    for (const [name,value] of [['own',cue.own],['glow',cue.glow],['hem',cue.hush],['reachOf',reach_],['lift',lift],['over',over ? 1 : 0]]) gl.uniform1f(at[name],value);
-                    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.clear(gl.DEPTH_BUFFER_BIT);
-                    gl.bindBuffer(gl.ARRAY_BUFFER,it.points); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1,3,gl.SHORT,false,6,0);
-                    gl.bindBuffer(gl.ARRAY_BUFFER,it.turns); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2,4,gl.BYTE,true,4,0);
-                    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,it.ways);
-                    if (over) gl.drawElements(gl.TRIANGLES,3*it.over,gl.UNSIGNED_SHORT,6*(it.faces-it.over)); else gl.drawElements(gl.TRIANGLES,3*it.faces,gl.UNSIGNED_SHORT,0);
-                    gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.disable(gl.DEPTH_TEST); bindTo(3,heights);
-                };
-                drawArm(false,plush);
-                // The leaves of the letter, from the lowest to the one that is seen.
-                lay(BOX,color,relief,heights);
-                const leaves = cue.lay ? 5 : 1;
-                for (let n = 1; n <= leaves; n++) {
-                    gl.uniform1f(paper.at.shell,n/leaves);
-                    gl.uniform1f(paper.at.tall,160*k*n/leaves);
-                    cloth();
-                }
-                drawArm(true,limb.over);
             }
         };
     }
@@ -1156,7 +906,7 @@ async function beam(canvas) {
     // Where the vault and the court begin, measured with the rest. They are asked for in every picture.
     let tops = {band:0,court:0}, calmly = [0,0];
     let start = 0, stay = 0, holds = [0,0,0], extra = [0,0], flame = {x:0,y:0,size:1}, card = {x:0,y:0,size:1};
-    let wisp = null, aim = -9, now = -9, scroll = 0, rose = null, him = null, beat = 0, frame = 0, clock = 0, seconds = 0, rush = 0, canvas, guide, sparks = [];
+    let wisp = null, aim = -9, now = -9, scroll = 0, rose = null, him = null, beat = 0, swerved = 0, frame = 0, clock = 0, seconds = 0, rush = 0, canvas, guide, sparks = [];
     let live = false, seat = null, alive = 1, stir = 0, haste = 0, gate = null, panels = [], walls, puff;
     // The doorway: its canvas, its painter, its plan, and the leaves as they swing.
     let doorway = null, paintDoor = null, doorAsked = false, plan = null, doorDrawn = '';
@@ -1546,33 +1296,13 @@ async function beam(canvas) {
         try {
             await window.PolarisGL.arrive(flower);
             await idle();
-            // The envelope (build/envelope.py) and the arm in black leather (hand/sim.py, hand/dress.py), laid together by build/armlay.py.
-            // They are unpacked beside the page: the chip gets them ready made, one in a picture.
-            const fetched = async list => Object.fromEntries(await Promise.all(list.map(async ([name,file,alpha]) => [name,await window.PolarisGL.photograph('cathedral/'+(window.PolarisGL.phone && /^(letter|hand-arm|hand-side)$/.test(file) ? 's/' : '')+file+'.webp?18',undefined,alpha)])));
-            const [pictures,body] = await Promise.all([
-                fetched([['letter','letter','premultiply'],['relief','letter-relief'],['letterForm','letter-form'],['heap','letter-heap'],['armForm','hand-arm-form']]),
-                Promise.all([fetch('cathedral/hand-arm.bin?18').then(answer => answer.ok ? answer.arrayBuffer() : null),fetched([['arm','hand-arm'],['front','hand-side'],['frontForm','hand-side-form']])]).catch(() => [])
-            ]);
-            // Without its body the arm is drawn as the flat picture that it is made from.
-            Object.assign(pictures,body[0] ? {net:body[0],...body[1]} : await fetched([['arm','hand-arm','premultiply'],['over','hand-over']]));
-            const cut = {pictures};
-            await idle();
             const held = $('.suitor img');
             let palm = null;
             try {
                 if (held && window.polarisOffering?.palm) palm = await window.polarisOffering.palm(view.upright ? 3.4 : 4.267);
             } catch (error) { palm = null; }
             await idle();
-            const wood = new Image();
-            const phone = window.PolarisGL.phone, side = phone ? 512 : 1024;
-            wood.src = phone ? 'cathedral/tower/s/boards.webp?23' : 'cathedral/boards.webp';
-            await window.PolarisGL.arrive(wood).catch(() => {});
-            // Repeating boards have to be a power of two for this kind of canvas.
-            const deal = wood.naturalWidth ? document.createElement('canvas') : null;
-            if (deal) { deal.width = side; deal.height = 2*side; deal.getContext('2d').drawImage(wood,0,0,side,2*side); }
-            await idle();
-            draw = await studio(canvas,cut,flower,palm,deal);
-            if (deal) deal.width = 0;
+            draw = await studio(canvas,flower,palm);
             lost = !draw;
             if (palm) palm.canvas.width = 0;
             ready = !!draw;
@@ -2041,19 +1771,29 @@ async function beam(canvas) {
         if (Math.hypot(goal.x-x,goal.y-y) > .25 || stir > .01 || pen && pen.wet > 0 && pen.wet < .9) courier.frame = requestAnimationFrame(fly);
         else courier.time = 0;
     }
-    function pose(at, flower, statue, spark) {
+    function pose(at, flower, statue, spark, swerve = 0) {
         beat = at;
-        // Both are told as if the camera had not gone to the side. paint() takes them along.
+        // Both are told as if the camera had not gone to the side. paint() takes them along, by exactly as much as his photograph has been moved: that follows
+        // the scroll a little more softly than everything else, and with a measure of its own the hand would slide about on the arm.
+        swerved = swerve;
         rose = flower;
         him = statue;
         wisp = spark || null;
         fall.hand = swap;
         fall.rest = wisp && {x:wisp.x,y:wisp.y,size:.66*unit*(1-.5*wisp.into)};
     }
+    // The court with the statues and the one behind the doors are painted while the visitor rests somewhere before them, and not in the frame in which they appear.
+    let warming = 0;
+    function warm() {
+        const {height} = view, near = [[court,-1e9,tops.court+.6*height],[ending,gate_-height,holds[2]+1.5*height]];
+        for (const [room,from,to] of near) room?.classList.toggle('warm',on && scroll >= from && scroll <= to);
+    }
     function show(y) {
         if (!on) return;
         scroll = y;
         const {height} = view;
+        clearTimeout(warming);
+        warming = setTimeout(warm,360);
         // The first letter of a page is written while its title comes up, by the light itself. The candle burns as long as it can be seen.
         ['plain','people'].forEach((name,i) => window.polarisPen?.(name,0,1,inked(i,y)));
         // The first page: while it is on its way it lies beside the window.
@@ -2250,25 +1990,6 @@ async function beam(canvas) {
     const sure = s => s > CUT[0] && s < CUT[1] ? CUT[s < 2.4 ? 0 : 1] : s;
     // The window in the mask's picture: the middle of it, the height where its high arch begins, and its width, in the picture's own points.
     let lie = {}, chartOf = null;
-    // Until when something of the letter's table can be in the picture, in the tower's own time: a tall window sees it longest. bed() says when hand and letter have really left it (gone).
-    const LAID = .86;
-    // From the letter's flat picture into the tower's room: the matrix for a moment, the box of the whole table in the letter's measure, how much of
-    // the wood is still drawn there (the tower's own has the same boards), and where the light is above the paper.
-    function bed(s, lamp, breath) {
-        const {eye,DESK} = {...window.skyMap,...window.globeWay}, cam = eye(s,chartOf), {h,z} = chartOf.desk, k = h/cam.f, c = Math.cos(cam.pitch), n = Math.sin(cam.pitch);
-        const at = (x,y) => { const X = (x-cam.cx0)*k-cam.eye[0], Y = DESK-cam.eye[1], Z = z+(y-cam.cy0)*k-cam.eye[2], far = Y*n-Z*c; return [cam.cx*far+cam.f*X,cam.cy*far-cam.f*(Y*c+Z*n),far]; };
-        const o = at(0,0), a = at(1000,0), b = at(0,1000), scale = 1/h, m = [...a.map((v,i) => (v-o[i])/1000*scale),...b.map((v,i) => (v-o[i])/1000*scale),...o.map(v => v*scale)];
-        const px = X => cam.cx0+X/k, py = Z => cam.cy0+(Z-z)/k, [x0,x1,y0,y1] = [px(-3.95),px(2.65),py(1.85),py(7)];
-        const {x,y,depth} = window.towerCore.light(s,chartOf,null,null), p = window.globeWay.unproject(cam,x,y,depth);
-        lamp.x = (px(p[0])-spot.x)/unit; lamp.y = (py(p[2])-spot.y)/unit; lamp.z = Math.max(.34,(p[1]-DESK)/k/unit); lamp.power = breath;
-        const gone = [[-380,-330],[430,-330],[HEAP[0],-20],[-380,40]].every(([u,v]) => { const X = spot.x+u*scale, Y = spot.y+v*scale, far = m[2]*X+m[5]*Y+m[8]; return far < .02 || (m[1]*X+m[4]*Y+m[7])/far > view.height+.1*view.height; });
-        return {m,gone,rise:[cam.cx*n/cam.f,(cam.cy*n-cam.f*c)/cam.f,n/cam.f],table:[(x0+x1)/2,(y0+y1)/2,x1-x0,y1-y0],wood:1-smooth(.02,.26,s),moon:smooth(.02,.32,s),look:[0,c,-n]};
-    }
-    // The same while the eye still hangs straight over the table.
-    function over() {
-        const cam = chartOf && window.skyMap ? window.skyMap.eye(0,chartOf) : {f:1.3*view.height,cx:view.width/2,cy:view.height/2};
-        return [-cam.cx/cam.f,-cam.cy/cam.f,-1/cam.f];
-    }
     // Where the words, the seal, the candle and that window are, for the tower.
     function berthTower(k, high) {
         if (!aloft) return berthStill();
@@ -2393,12 +2114,14 @@ async function beam(canvas) {
         if (!lanes || standing() >= 0 && unbuilt(works[here])) lane();
     }
     async function fetchAhead() {
+        // Not while the entrance doors turn: they have the moment to themselves.
+        while (document.documentElement.classList.contains('opening')) await rest(160);
         if (thrift || !on) return;
-        for (const section of aboard() ? [court,mask,ending] : [$('#band'),court,mask,ending]) await plates(section);
+        for (const section of aboard() ? [court,ending] : [$('#band'),court,ending]) await plates(section);
         fill();
         // Then what the rooms are built from, one at a time and behind everything else, so that no room waits for the road.
         for (const file of ['cathedral/door-oak.webp?1','cathedral/door-form.webp?1','cathedral/gate-form.webp?1','cathedral/course.webp','cathedral/slabs.webp','cathedral/hewn.webp','cathedral/cloister-court.webp?5','cathedral/floor-court.webp','cathedral/athena-arm.webp',
-            'cathedral/letter.webp?18','cathedral/letter-relief.webp?18','cathedral/hand-arm.webp?18','cathedral/hand-arm-form.webp?18','cathedral/rose-bloom.webp?v=0f3272b1845f','cathedral/hand.webp?v=bf46a51d12ab','cathedral/hand-form.webp?v=dc37b25de731','cathedral/boards.webp']) {
+            'cathedral/rose-bloom.webp?v=0f3272b1845f','cathedral/hand.webp?v=bf46a51d12ab','cathedral/hand-form.webp?v=dc37b25de731','cathedral/boards.webp']) {
             if (!on) return;
             const picture = new Image();
             picture.fetchPriority = 'low';
@@ -3294,30 +3017,15 @@ function descend(u, sun, time) {
             set(puff,'transform','translate('+flame.x.toFixed(1)+'px,'+flame.y.toFixed(1)+'px) scale('+(flame.size/100*(1+.5*burst)).toFixed(3)+')');
             set(puff,'opacity',burst.toFixed(3));
         }
-        const ahead = aloft ? moment(flown-1) : 0, shot = aloft && aerie.shot;
-        if (ready && q > -1.9 && (shot ? ahead < LAID : q < 1.46)) {
-            const [,,height] = along(Math.max(-1.36,q)), dusk = 1;
-            const sink = shot || aloft ? 0 : smooth(.76,1.36,q), front = 1+.45*(1-smooth(-.98,-.44,q));      // the eye has come to rest before the spark lights the boards: a table does not move
-            const gone_ = pan_(scroll), held_ = rose && {...rose,x:rose.x-gone_}, from = held_ && courier.goal ? shone(held_) : {x,y}, lamp = {x:(from.x-spot.x)/unit,y:(from.y-spot.y)/unit,z:q < .8 ? height : .34+1.6*(q-.8),power:(from.left || 1)*(q < .8 ? 1 : 1-(aloft ? smooth(1.02,1.4,q) : smooth(.84,1.08,q)))*breath};
-            const lay = shot && q > .8 ? bed(ahead,lamp,breath) : null;
-            const power = lamp.power*smooth(-1.8,-1.4,q)*mix(1.75,1.5,smooth(-.6,0,q))*(1-.35*smooth(.55,.66,q));
-            const flower = held_ && dusk > .004 ? {...held_,own:1-smooth(-1.12,-.88,q),veil:held_.alpha*dusk} : null;
-            const hand = him && {...him,x:him.x-gone_,own:1-.36*smooth(.74,1,beat),veil:smooth(.6,.655,beat)};
+        // His hand and the rose, until the first page of paper has come.
+        if (ready && q > -1.9 && q < 0) {
+            const [,,height] = along(Math.max(-1.36,q)), held_ = rose && {...rose,x:rose.x-swerved}, from = held_ && courier.goal ? shone(held_) : {x,y};
             if (canvas.width < 2) spread_();
             draw({
-                rose:flower,
-                hand,
-                lamp:[lamp.x,lamp.y,lamp.z,power],
-                reach:mix(mix(2.7,1.9,smooth(-1.2,-.85,q)),4.4,smooth(-.8,-.08,q))*(1-.45*pulse(q,.14,.32,.52,.7))*(lay ? mix(1,2.4,smooth(.20,.46,ahead)) : 1),
-                lay,
-                hush:view.upright ? 0 : .66*(1-smooth(.98,1.16,q)),
-                rise:lay ? lay.rise : over(),
-                own:.075*smooth(-.7,0,q)*(shot ? 1 : 1-(aloft ? smooth(1.1,1.42,q) : smooth(.9,1.1,q)))+(lay ? .12*lay.moon : 0),
-                glow:(.16*pulse(q,.24,.4,.5,.6)+1.05*smooth(.55,.68,q)*mix(1,breath,1.4))*(1-smooth(.82,1.04,q)),
-                veil:smooth(-1.1,-.8,q)*(shot ? 1 : 1-(aloft ? smooth(1.16,1.42,q) : smooth(.98,1.12,q))),
-                scale:scale*front*(1-.08*sink),
-                shift:[-.03*view.width*sink,.95*view.height*sink*sink],
-                roll:5*sink*Math.PI/180*.35
+                rose:held_ && {...held_,own:1-smooth(-1.12,-.88,q),veil:held_.alpha},
+                hand:him && {...him,x:him.x-swerved,own:1-.36*smooth(.74,1,beat),veil:smooth(.6,.655,beat)},
+                lamp:[(from.x-spot.x)/unit,(from.y-spot.y)/unit,height,(from.left || 1)*breath*smooth(-1.8,-1.4,q)*1.75],
+                reach:mix(2.7,1.9,smooth(-1.2,-.85,q))
             },canvas.view,spot,unit,seconds,canvas.dots);
         }
         if (awake()) frame = requestAnimationFrame(tick);
