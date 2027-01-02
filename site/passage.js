@@ -149,7 +149,7 @@
         // With no light near it, only its form is left, in the cool of the hand (see asleep in offering.js), and a breath of its red.
         'float form=pow(dot(c.rgb,vec3(.56,.27,.17))/c.a/.53,1.5);gl_FragColor=filmOver(vec4(max(c.a*own*(NIGHT+form*vec3(.25,.141,.18))+c.rgb*fall*(face*vec3(1.7,1.35,1.1)+vec3(.95,.3,.2))+c.a*GOLD*pow(max(0.,dot(n,h)),16.)*.16*fall,c.a*NIGHT),c.a))*veil;}';
     // The marble hand. The lamp is warm on it, and the stem keeps its green.
-    const STONE = LAMP + 'uniform sampler2D color,form;uniform float own,gone;uniform vec2 turn;void main(){vec4 c=texture2D(color,uv);if(c.a<.004)discard;vec3 f=texture2D(form,uv).rgb;' +
+    const STONE = LAMP + 'uniform sampler2D color,form;uniform float own;uniform vec2 turn;void main(){vec4 c=texture2D(color,uv);if(c.a<.004)discard;vec3 f=texture2D(form,uv).rgb;' +
         // Which way the stone faces. The sheet it is on is turned a little, and that with it.
         'vec2 e=f.rg*2.-1.;e=vec2(e.x*turn.x-e.y*turn.y,e.x*turn.y+e.y*turn.x);e/=max(1.,length(e)*1.02);vec3 n=normalize(vec3(e,sqrt(max(.03,1.-dot(e,e)))));' +
         // The light dies away down his arm, where the picture behind goes on.
@@ -163,7 +163,7 @@
         'float shade=mix(1.,.2+.4*smoothstep(.365,.43,uv.y),smoothstep(.3,.335,uv.y));' +
         'vec3 green=c.rgb/c.a;green=mix(vec3(dot(green,vec3(.3,.59,.11))),green,.8);warm=mix(warm,green*vec3(1.7,1.5,1.1)*(.08+1.1*face)*shade,leaf);cold=mix(cold,green*vec3(.2,.26,.36)*shade,leaf);' +
         'vec3 k=cold*own+1.-exp(-warm*fall*1.12);k+=vec3(1.,.86,.62)*(pow(max(0.,dot(n,h)),26.)*.05+pow(max(0.,dot(n,h)),90.)*.2)*fall*stone;' +
-        'gl_FragColor=filmOver(vec4(max(k,NIGHT)*c.a,c.a))*veil*(1.-smoothstep(1.02-1.1*gone,1.40-1.1*gone,length((uv-vec2(.79,.25))*vec2(1.5,1.))));}';
+        'gl_FragColor=filmOver(vec4(max(k,NIGHT)*c.a,c.a))*veil*(1.-smoothstep(1.02,1.40,length((uv-vec2(.79,.25))*vec2(1.5,1.))));}';
 
     async function studio(canvas, cut, rose, palm, wood) {
         const options = {alpha:true,antialias:false,depth:true,powerPreference:'low-power'};
@@ -309,7 +309,7 @@
             }
             // His fingers close in front of the stem.
             if (stone && cue.hand && cue.hand.veil > .004) {
-                const {x,y,scale,veil,own,gone} = cue.hand, turn = -.24435, c = Math.cos(turn), s = Math.sin(turn);
+                const {x,y,scale,veil,own} = cue.hand, turn = -.24435, c = Math.cos(turn), s = Math.sin(turn);
                 const du = (palm.left+palm.wide/2-321)*scale, dv = (palm.top+palm.high/2-527)*scale;
                 gl.activeTexture(gl.TEXTURE1);
                 gl.bindTexture(gl.TEXTURE_2D,form);
@@ -318,7 +318,6 @@
                 sheet(stone,[x+du*c-dv*s,y+du*s+dv*c,palm.wide*scale,palm.high*scale],turn,veil);
                 gl.uniform1i(stone.at.form,1);
                 gl.uniform1f(stone.at.own,own);
-                gl.uniform1f(stone.at.gone,gone);
                 gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
             }
             if (cue.veil > .004 && !cue.lay?.gone) {
@@ -1119,9 +1118,7 @@ async function beam(canvas) {
     // Between the scenes lie two pages of paper (calm.css). They slide over the film, and under them it goes from one scene to the next.
     // papers: those two; sheets: where each begins and ends on the page; gate_: where the hall with the doors begins.
     const papers = ['#invitation','#people'].map(id => document.querySelector(id)), candle = document.querySelector('.candle');
-    // How long the first page stands still after it has come, in windows: the rose goes out meanwhile (passage.css, .glide).
-    const STAY = .35;
-    let leaves_ = null, inks = [], quill = [[1e9,2e9],[1e9,2e9]], slide = [0,1], berth_ = null, leave_ = [0,1], heads = [1e9,1e9], sheets = [[0,0],[0,0]], ball_ = 0, gate_ = 0;
+    let leaves_ = null, inks = [], quill = [[1e9,2e9],[1e9,2e9]], slide = [1e9,2e9], parted = 1e9, heads = [1e9,1e9], sheets = [[0,0],[0,0]], ball_ = 0, gate_ = 0;
     // The film's time at which the globe is uncovered, and the one at which the next page begins to cover it. BLOOM: how far the rose may go; DARK: the hall before the light is in it.
     const BLOOM = -1.12, DARK = 3.6, uncovers = () => aloft ? 1+far(.45) : 1.5, covers_ = () => aloft ? 1+far(4.5) : 1.9;
     const PASS = {from:3.46,to:4,more:.35}, broad = PASS.to-PASS.from+PASS.more;
@@ -1530,7 +1527,7 @@ async function beam(canvas) {
         for (const name of ['plain','people','north','door']) window.polarisPen?.(name,null);
         for (const node of [ball,...lines,told,atlas,record,shot,list,...rooms,reader,globe,mask]) for (const name of ['will-change','opacity','translate','transform','scale','transform-origin','--tall','--kept'])
             node.style.removeProperty(name);
-        for (const section of [letter,globe,mask,reader]) section.classList.remove('live','coming','away','before');
+        for (const section of [letter,globe,mask,reader]) section.classList.remove('live','coming','away');
         papers[0]?.style.removeProperty('transform');
         leaves_?.forEach(leaf => { leaf.style.visibility = 'hidden'; });
         if (guide) guide.style.opacity = 0;
@@ -1615,25 +1612,18 @@ async function beam(canvas) {
         canvas.dots = dots;
         start = letter.offsetTop;
         // A page that the browser holds does not tell where it lies: the strip it glides in does.
-        sheets = papers.map(leaf => { const strip = leaf.closest('.glide'), one = strip || leaf; return [one.offsetTop+(strip ? (1+STAY)*height : 0),one.offsetTop+one.offsetHeight]; });
+        sheets = papers.map(leaf => { const strip = leaf.closest('.glide'), one = strip || leaf; return [one.offsetTop+(strip ? height : 0),one.offsetTop+one.offsetHeight]; });
         ball_ = globe.offsetTop;
         heads = papers.map((paper,i) => { const title = $('h2',paper); let top = 0; for (let node = title; node && node !== paper; node = node.offsetParent) top += node.offsetTop; return sheets[i][0]+top; });
         // Places on a page are measured from the page itself, wherever it is at the moment.
         const on_ = (i,node) => { const own = papers[i].getBoundingClientRect(), box = node?.getBoundingClientRect(); return box?.width ? {x:box.left-own.left,y:box.top-own.top+sheets[i][0],w:box.width,h:box.height} : null; };
         {
-            const top = sheets[0][0], home = top-STAY*height, write = heads[0]-top < .8*height ? home-.25*height : heads[0]-.80*height;
-            slide = [home-.96*height,home-.27*height];
-            quill = [[write,write+.25*height],[heads[1]-.80*height,heads[1]-.44*height]];
-            leave_ = [write+.27*height,write+.67*height];
-            // Where the rose waits meanwhile: in two columns over the words and beside the title, in one over the dark corner of the picture. No word stands there.
-            const said = name => { const range = document.createRange(), node = $(name,papers[0]); if (!node) return null; range.selectNodeContents(node); return on_(0,range); };
-            const picture = on_(0,$('figure',papers[0])), title = said('h2'), gloss = said('.gloss');
-            berth_ = null;
-            if (picture && title && gloss && picture.x > .3*width) {
-                const left = Math.max(title.x+title.w,gloss.x+gloss.w)+.012*width, right = picture.x+.13*picture.w, low = gloss.y-top-.015*height, high = .105*height;
-                berth_ = {x:.5*(left+right),y:.5*(low+high),size:Math.min((low-high)/.84,(right-left)/.72),out:[-.24*width,-.52*height]};
-            }
-            else if (picture) berth_ = {x:.19*width,y:picture.y-top+.25*picture.h,size:.39*width,out:[-.56*width,-.07*height]};
+            // The light comes along his arm to the rose and does not stop there (parted). A moment later the camera goes after it, to the right, and the letter is begun before the page stands.
+            const home = sheets[0][0], run = start-court.offsetTop;
+            parted = start-run*(1-.943/1.476);
+            slide = [parted+.17*height,home-.08*height];
+            const write = Math.max(mix(...slide,.735),heads[0]-.92*height);
+            quill = [[write,Math.max(slide[1]+.10*height,write+.25*height)],[heads[1]-.80*height,heads[1]-.44*height]];
         }
         inks = papers.map((paper,i) => { const ini = $('h2 .ini',paper), box = on_(i,ini?.querySelector('svg')); paper.classList.toggle('led',!!box && !!aloft && !!chartOf); return box && {ini,...box}; });
         courier.pad = parseFloat(getComputedStyle(papers[0]).paddingRight) || .06*width;
@@ -1940,32 +1930,19 @@ async function beam(canvas) {
     const inked = (i,y) => (y-quill[i][0])/(quill[i][1]-quill[i][0]);
     // The seam in the dark before the doors: where the light is on it, from 0 near the floor to 1, where the hall takes it over.
     const seam_ = at => ({x:.5*view.width,y:mix(.80,.30,at)*view.height,size:1.25*margin(0).size});
-    // How far the first page still has to come from the right, and where a place on a page is in the window: while it glides it stands still in height.
-    const aside_ = y => view.width*1.16*(1-smooth(...slide,y)**1.15), stood = (i,at,y) => ({x:at.x+(i ? 0 : aside_(y)),y:at.y-(i ? y : Math.max(y,sheets[0][0]))});
+    // How far the camera has gone to the right, from the courtyard to the first page, and how far that page still has to come. Courtyard and page lie side by side, and nothing between them moves.
+    const pan_ = y => view.width*1.16*smooth(...slide,y), aside_ = y => view.width*1.16-pan_(y), stood = (i,at,y) => ({x:at.x+(i ? 0 : aside_(y)),y:at.y-(i ? y : Math.max(y,sheets[0][0]))});
     // The tip of the pen in the window.
     const nib = (i,y) => { const box = inks[i], tip = box && window.polarisInk?.tip?.(box.ini); return tip ? {...stood(i,{x:box.x+tip[0]*box.w,y:box.y+tip[1]*box.h},y),size:.5*margin(0).size+8,wet:tip[2]} : null; };
-    // The rose does not go with its scene. When the page comes it rises out of the way of the words and turns, its stem behind it, and waits
-    // until the title is written. Then it goes out over the upper left, faster than the page, as what is in front of a page does.
-    function blown(y) {
-        if (!berth_ || y <= slide[0]) return rose;
-        // After its own scene it is where that left it (offering.js, the last place of its way).
-        const at = y < start && rose || {x:spot.x,y:spot.y,size:1.2*247*scale*1.45,ratio:82/72,angle:36,alpha:1}, [from,to] = slide, up = smooth(from,mix(from,to,.58),y), over = smooth(from,mix(from,to,.86),y), go = clamp((y-leave_[0])/(leave_[1]-leave_[0])), off = go**1.5, size = Math.min(at.size,berth_.size);
-        return {...at,
-            x:mix(at.x,berth_.x,over)+berth_.out[0]*off*(.35+.65*go),
-            y:mix(at.y,berth_.y,up)+berth_.out[1]*off-Math.max(0,y-sheets[0][0]),
-            size:mix(at.size,size,over)*(1+.10*off),
-            angle:mix(at.angle,-62,up)-46*off,
-            alpha:at.alpha*(1-smooth(.72,1,go))};
-    }
-    // The light that has gone over to the page still shines on it, from the side where it is, as if it were no farther than it was beside it.
+    // The light that has flown ahead still shines on the rose and on the hand, from the side where it is, and less the farther it is.
     function shone(at) {
-        const dx = courier.x-at.x, dy = courier.y-at.y, far_ = Math.hypot(dx,dy) || 1, k = Math.min(1,.66*at.size/far_);
-        return {x:at.x+dx*k,y:at.y+dy*k};
+        const dx = courier.x-at.x, dy = courier.y-at.y, far_ = Math.hypot(dx,dy) || 1, k = Math.min(1,.95*at.size/far_);
+        return {x:at.x+dx*k,y:at.y+dy*k,left:mix(1,.7,smooth(1,3.4,far_/at.size))};
     }
     function escort(y) {
         const {width,height} = view;
         for (let i = 0; i < 2; i++) {
-            const [top,bottom] = sheets[i], first = i ? top-height : slide[0]-.02*height, film = i ? gate_-.86*height : ball_+(uncovers()-GLOBE.top)*height, last = film+(i ? 0 : .05*height);
+            const [top,bottom] = sheets[i], first = i ? top-height : parted, film = i ? gate_-.86*height : ball_+(uncovers()-GLOBE.top)*height, last = film+(i ? 0 : .05*height);
             if (y < first || y > last || !aloft || !chartOf) continue;
             const [write,dry] = quill[i], wrote = dry-.1*(dry-write), aside = wrote+.26*height, home = film-(i ? .72 : .62)*height, pen = nib(i,y),
                 // While the first page stands still it goes on from where the letter ends, never back up.
@@ -1974,10 +1951,10 @@ async function beam(canvas) {
             if (y < write || !pen) {
                 const b = pen || edge(aside);
                 if (!i && pen) {
-                    // From the rose in one move into the first stroke: it lifts off, goes over in a bow, and comes to the letter the way the stroke begins, faster and faster, so that it never stops before it writes.
-                    const a = stops_.rose(), u = clamp((y-first)/(write-first)), t = u*u*(1.3-.3*u), x0 = b.x-aside_(y), box = inks[0], run = [.083*box.w,-.072*box.h], k = .1*width/Math.hypot(...run);
+                    // Past the rose and on to the right, ahead of the camera, into the first stroke of the letter: one way, in which it never turns back and never stops. It is told on the wall along which the camera goes.
+                    const a = stops_.rose(), u = clamp((y-first)/(write-first)), t = .3*(u-2*u*u+u**3)+3*u*u-2*u**3+.5*(u**3-u*u), x3 = b.x+pan_(y), box = inks[0], run = [.083*box.w,-.072*box.h], k = (width > 700 ? .13 : .2)*width/Math.hypot(...run);
                     const curve = (p0,p1,p2,p3) => (1-t)**3*p0+3*(1-t)**2*t*p1+3*(1-t)*t*t*p2+t**3*p3;
-                    p = {x:curve(a.x,a.x-.03*width,x0-run[0]*k,x0),y:curve(a.y,Math.max(.06*height,a.y-.30*height),b.y-run[1]*k,b.y),size:mix(a.size,b.size,t)};
+                    p = {x:curve(a.x,a.x+.3*width,x3-run[0]*k,x3)-pan_(y),y:curve(a.y,Math.max(.05*height,a.y-.26*height),b.y-run[1]*k,b.y),size:mix(a.size,b.size,t)};
                     firm = Math.max(1-smooth(0,.12,u),smooth(.8,1,u));
                 }
                 else {
@@ -2043,6 +2020,7 @@ async function beam(canvas) {
     }
     function pose(at, flower, statue, spark) {
         beat = at;
+        // Both are told as if the camera had not gone to the side. paint() takes them along.
         rose = flower;
         him = statue;
         wisp = spark || null;
@@ -2057,8 +2035,6 @@ async function beam(canvas) {
         ['plain','people'].forEach((name,i) => window.polarisPen?.(name,0,1,inked(i,y)));
         // The first page: while it is on its way it lies beside the window.
         set(papers[0],'transform',y < slide[1] ? 'translate3d('+aside_(y).toFixed(1)+'px,0,0)' : '');
-        // And the rose is in front of it until it has gone.
-        letter.classList.toggle('before',y > slide[0]-.1*height && y < leave_[1]);
         candle?.classList.toggle('burning',y > sheets[1][0]-height && y < sheets[1][1]);
         courier.goal = escort(y);
         // In the hall it is there before the page above it has gone up: until then it stays over the paper.
@@ -2077,7 +2053,7 @@ async function beam(canvas) {
             });
         }
         if ((courier.goal || courier.glow) && !courier.frame) fly(document.timeline?.currentTime ?? performance.now());
-        wish = y >= start ? y < leave_[1] && berth_ ? BLOOM : whence(y) : beat && y > start-2.4*height ? Math.min(BLOOM,(beat-1.476)*2.1) : -9;
+        wish = y >= start ? whence(y) : beat && y > start-2.4*height ? Math.min(BLOOM,(beat-1.476)*2.1) : -9;
         aim = brief(wish);
         if (fall.u >= 1 && fall.state.startsWith('take')) court.classList.toggle('falling',gripped());
         letter.classList.toggle('live',aim > -1.9 && aim < 0);
@@ -3292,11 +3268,11 @@ function descend(u, sun, time) {
         if (ready && q > -1.9 && (shot ? ahead < LAID : q < 1.46)) {
             const [,,height] = along(Math.max(-1.36,q)), dusk = 1;
             const sink = shot || aloft ? 0 : smooth(.76,1.36,q), front = 1+.45*(1-smooth(-.98,-.44,q));      // the eye has come to rest before the spark lights the boards: a table does not move
-            const held_ = blown(scroll), from = held_ && courier.goal ? shone(held_) : {x,y}, lamp = {x:(from.x-spot.x)/unit,y:(from.y-spot.y)/unit,z:q < .8 ? height : .34+1.6*(q-.8),power:(q < .8 ? 1 : 1-(aloft ? smooth(1.02,1.4,q) : smooth(.84,1.08,q)))*breath};
+            const gone_ = pan_(scroll), held_ = rose && {...rose,x:rose.x-gone_}, from = held_ && courier.goal ? shone(held_) : {x,y}, lamp = {x:(from.x-spot.x)/unit,y:(from.y-spot.y)/unit,z:q < .8 ? height : .34+1.6*(q-.8),power:(from.left || 1)*(q < .8 ? 1 : 1-(aloft ? smooth(1.02,1.4,q) : smooth(.84,1.08,q)))*breath};
             const lay = shot && q > .8 ? bed(ahead,lamp,breath) : null;
             const power = lamp.power*smooth(-1.8,-1.4,q)*mix(1.75,1.5,smooth(-.6,0,q))*(1-.35*smooth(.55,.66,q));
             const flower = held_ && dusk > .004 ? {...held_,own:1-smooth(-1.12,-.88,q),veil:held_.alpha*dusk} : null;
-            const hand = him && {...him,own:1-smooth(.74,1,beat),gone:smooth(.90,1.08,beat),veil:smooth(.6,.655,beat)*(1-smooth(1,1.1,beat))};
+            const hand = him && {...him,x:him.x-gone_,own:1-.36*smooth(.74,1,beat),veil:smooth(.6,.655,beat)};
             if (canvas.width < 2) spread_();
             draw({
                 rose:flower,
@@ -3330,7 +3306,7 @@ function descend(u, sun, time) {
         });
     }));
     compose(matchMedia('(prefers-reduced-motion: reduce)').matches);
-    window.polarisPassage = {busy:() => lanes > 0,caught,open,compose,prepare:conduct,veil,away,measure,pose,show,place,walk,unwalk,descend,rise,
+    window.polarisPassage = {busy:() => lanes > 0,caught,open,compose,prepare:conduct,veil,away,measure,pose,swerve:y => on && view.width ? pan_(y) : 0,show,place,walk,unwalk,descend,rise,
         // Whether every room that can be seen from here has been drawn.
         ready:() => !on || !Object.values(dims).some(room => room.seen() > .01 && !room.whole()),
         settled:() => holds[0]};

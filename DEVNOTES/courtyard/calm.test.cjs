@@ -92,54 +92,58 @@ test('between the scenes there is always one light: down the margin, and never o
     assert.match(source('passage.css'),/\.courier\.courier, \.guide\.over \{ z-index: 8; \}/);
 });
 
-// The way of the light and of the rose over the first page, from passage.js, in a window of 1,000 by 800 with the words of a wide page.
+// The camera's way from the courtyard to the first page, from passage.js, in a window of 1,000 by 800 with the words of a wide page.
 function glide() {
     const code = source('passage.js'), cut = (from,to) => code.slice(code.indexOf(from),code.indexOf(to,code.indexOf(from)));
     const line = name => code.match(new RegExp('\n    const '+name+' = [^\n]+'))[0];
-    const room = vm.createContext({Math,view:{width:1000,height:800},aloft:3,chartOf:{unit:10},start:4320,sheets:[[4600,6040],[9000,9900]],heads:[4850,9200],
-        slide:[3552,4104],quill:[[4120,4320],[8560,8848]],leave_:[4336,4656],berth_:{x:460,y:190,size:250,out:[-240,-416]},rose:{x:690,y:390,size:260,ratio:1.14,angle:36,alpha:1},
-        spot:{x:690,y:390},scale:.605,courier:{pad:60,x:0,y:0},ball_:6040,gate_:11748,GLOBE:{top:.95},uncovers:() => 1.45,moment:s => s,
+    const room = vm.createContext({Math,view:{width:1000,height:800},aloft:3,chartOf:{unit:10},start:4600,court:{offsetTop:1700},sheets:[[4600,6040],[9000,9900]],heads:[4850,9200],slide:[0,1],parted:0,quill:null,
+        courier:{pad:60,x:0,y:0},ball_:6040,gate_:11748,GLOBE:{top:.95},uncovers:() => 1.45,moment:s => s,
         inks:[{ini:0,x:60,y:4810,w:67,h:100},{ini:1,x:60,y:9180,w:67,h:100}],
         window:{polarisInk:{tip:() => [-.33,.334,0]}},stops_:{rose:() => ({x:500,y:260,size:70}),star:() => ({x:500,y:200,size:30}),axis:() => ({x:600,y:500,size:30})}});
     vm.runInContext('const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v)),mix=(a,b,t)=>a+(b-a)*t,smooth=(a,b,v)=>{const t=clamp((v-a)/(b-a));return t*t*(3-2*t);};'
-        +'const bend=(a,b,c,t)=>a.map((v,i)=>(1-t)**2*v+2*t*(1-t)*b[i]+t*t*c[i]);'
-        +line('margin')+line('seam_')+line('aside_')+line('nib')+'\n'+cut('    function blown(y) {\n','    function fly(time)')+';this.blown=blown;this.escort=escort;this.aside_=aside_;',room);
+        +'const bend=(a,b,c,t)=>a.map((v,i)=>(1-t)**2*v+2*t*(1-t)*b[i]+t*t*c[i]);{const {height}=view;'+cut('            const home = sheets[0][0], run = ','        }\n        inks = papers.map(')+'}'
+        +line('margin')+line('seam_')+line('pan_')+line('nib')+'\n'+cut('    function escort(y) {\n','    function fly(time)')+';this.escort=escort;this.aside_=aside_;this.pan_=pan_;',room);
     return room;
 }
 
-test('the first page comes in from the right, stands, and only then goes on', () => {
-    const {aside_,slide} = glide(), stay = +source('passage.js').match(/const STAY = (\.\d+);/)[1];
-    assert.ok(aside_(slide[0]) >= 1000,'it starts beside the window');
+test('the camera goes over to the first page, and courtyard and page move as one', () => {
+    const {aside_,pan_,slide,sheets} = glide();
+    assert.equal(pan_(slide[0]),0);
+    assert.ok(aside_(slide[0]) >= 1000,'the page starts beside the window');
     assert.equal(aside_(slide[1]),0);
-    let last = Infinity;
-    for (let y = slide[0]; y <= slide[1]; y += 8) { assert.ok(aside_(y) <= last); last = aside_(y); }
-    // The browser holds it for exactly as long as the script believes.
-    assert.ok(source('passage.css').includes(`.glide::after { content: ""; display: block; height: ${Math.round(100*(1+stay))}svh; }`));
+    for (let y = slide[0], last = -1; y <= slide[1]; y += 8) { assert.ok(pan_(y) >= last); last = pan_(y); assert.ok(Math.abs(pan_(y)+aside_(y)-1160) < 1e-6); }
+    // The page is there before the browser lets go of it, and it holds it for exactly one window.
+    assert.ok(slide[1] < sheets[0][0]);
+    assert.match(source('passage.css'),/\.glide::after \{ content: ""; display: block; height: 100svh; \}/);
 });
 
-test('the rose waits beside the title until it is written, and is gone before the film rests', () => {
-    const {blown,slide,quill,leave_,rose,sheets} = glide();
-    assert.equal(blown(slide[0]),rose);
-    const there = blown(slide[1]);
-    for (let y = slide[1]; y <= leave_[0]; y += 8) { const at = blown(y); assert.ok(Math.hypot(at.x-there.x,at.y-there.y) < 1 && at.alpha === 1,`${y}`); }
-    assert.ok(leave_[0] > quill[0][1],'the title is written first');
-    assert.equal(blown(leave_[1]).alpha,0);
-    // It never jumps, also where its own scene ends and only this page knows of it.
-    for (let y = slide[0]+4, last = blown(slide[0]); y <= leave_[1]; y += 4) { const at = blown(y); assert.ok(Math.hypot(at.x-last.x,at.y-last.y) < 24 && Math.abs(at.size-last.size) < 4,`${y}`); last = at; }
-    assert.ok(leave_[1] < sheets[0][1]);
-    assert.match(source('passage.js'),/y < leave_\[1\] && berth_ \? BLOOM : whence\(y\)/);
+test('the rose stays in his hand until both have left the picture', () => {
+    const film = source('passage.js'), court = source('offering.js');
+    // Rose, hand and the photograph of him are moved by the same measure.
+    assert.match(film,/const gone_ = pan_\(scroll\), held_ = rose && \{\.\.\.rose,x:rose\.x-gone_\}/);
+    assert.match(film,/const hand = him && \{\.\.\.him,x:him\.x-gone_,/);
+    assert.match(court,/const swerve = scene\?\.swerve\?\.\(position\) \|\| 0;/);
+    assert.match(court,/'translate3d\('\+\(x-swerve\)/);
+    // Hand and arm have the same share of the moonlight, and keep it. They are put away only when they are outside.
+    const arm = +court.match(/dusk: (\.\d+)\*ease\(\.74,1\)/)[1], hand = +film.match(/own:1-(\.\d+)\*smooth\(\.74,1,beat\)/)[1];
+    assert.equal(arm,hand);
+    assert.ok(arm <= .6,'the hand can be seen');
+    assert.match(court,/const left = swerve >= 1\.159\*width;/);
 });
 
-test('the light leaves the rose and writes the first letter in one move', () => {
-    const {escort,slide,quill} = glide(), first = slide[0]-16, way = [];
-    for (let y = first; y <= quill[0][0]; y += 8) way.push(escort(y));
+test('the light flies ahead to the right and writes the first letter in one move', () => {
+    const {escort,pan_,parted,quill,slide} = glide(), way = [];
+    for (let y = parted; y <= quill[0][0]; y += 8) { const at = escort(y); way.push({...at,wall:at.x+pan_(y),y0:y}); }
     assert.ok(Math.hypot(way[0].x-500,way[0].y-260) < 1,'it sets out beside the rose');
-    const last = way.at(-1), steps = way.slice(1).map((at,i) => Math.hypot(at.x-way[i].x,at.y-way[i].y));
-    assert.ok(Math.hypot(last.x-(60-.33*67),last.y-(210+.334*100)) < 2,'it arrives where the stroke begins');
-    // Once it is on its way it never stops before the letter.
-    steps.slice(8).forEach((step,i) => assert.ok(step > 1.5,`${i}: ${step}`));
+    assert.ok(parted < slide[0],'before the camera does');
+    const last = way.at(-1), steps = way.slice(1).map((at,i) => at.wall-way[i].wall);
+    assert.ok(Math.hypot(last.wall-(1160+60-.33*67),last.y-(210+.334*100)) < 12,'it arrives where the stroke begins');
+    // On the wall it only ever goes to the right, and never stops.
+    steps.slice(1).forEach((step,i) => assert.ok(step > .8,`${i}: ${step}`));
     assert.ok(Math.max(...steps) < 24);
-    assert.ok(way.every(at => at.glow === 1));
+    // In the window it is ahead of the rose, and always to be seen.
+    assert.ok(Math.max(...way.map(at => at.x)) > 680);
+    assert.ok(way.every(at => at.x > 0 && at.x < 1000 && at.y > 0 && at.y < 800 && at.glow === 1));
 });
 
 test('the dark before the doors parts along the seam the light has drawn', () => {

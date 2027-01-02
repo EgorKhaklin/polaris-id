@@ -68,7 +68,7 @@
     .calm .gloss { font-size: clamp(20px,5.5vw,36px); }
     .calm .lead { font-size: 1.08em; max-width: none; }
     .calm figure { margin: 6px calc(-1*var(--edge)) 0; }
-    /* The envelope first. The rose of the scene before waits over its corner until the title is written. */
+    /* The envelope first. */
     #invitation .calm-in > figure { order: -1; margin-top: -3svh; }
     .facts { grid-template-columns: minmax(0,1fr); gap: 30px; margin-top: 26px; }
     .facts dt, .whom dt { font-size: clamp(23px,6.1vw,38px); }

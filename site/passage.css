@@ -75,8 +75,6 @@ html.woken body { animation: waken .8s cubic-bezier(.3,.1,.3,1) both; }
     html.js.night.through #how-it-works:not(.printed) .invitation, html.js.night.through #how-it-works .ball::after { display: none; }
     html.js.night.through #how-it-works .room-view.room-view { z-index: 2; display: grid; grid-template: none; align-content: center; padding: 0 max(var(--gutter),6vw); }
     html.js.night.through #how-it-works.carrying { z-index: 4; }
-    /* While the first page of paper comes the rose is in front of it. */
-    html.js.night.through #how-it-works.before { z-index: 8; }
     .lamp-room { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
     .through .verse { display: grid; width: 41%; }
     .night.through #how-it-works .verse > * { grid-area: 1/1; align-self: center; margin: 0; }
@@ -89,9 +87,9 @@ html.woken body { animation: waken .8s cubic-bezier(.3,.1,.3,1) both; }
     html.js.night.through #who-acts::after { height: calc((var(--reel,265) - 180 - var(--hover,0))*1svh); }
     html.js.night.through :is(#how-it-works,#built-for) { height: 0; margin: 0; visibility: hidden; }
     html.js.night.through #how-it-works.live { visibility: visible; }
-    /* The first page of paper comes from the side. For one window of the page the browser holds it at its place, and passage.js moves it across. It stands still for a third of a window more (passage.js, STAY), and then it goes on like any page. */
+    /* The first page of paper lies to the right of the courtyard, and the camera goes over to it. For one window of the page the browser holds it at its height, and passage.js moves it across. Then it goes on like any page. */
     html.js.night.through .glide { margin-top: -100svh; pointer-events: none; }
-    html.js.night.through .glide::after { content: ""; display: block; height: 135svh; }
+    html.js.night.through .glide::after { content: ""; display: block; height: 100svh; }
     html.js.night.through .glide > .calm { position: sticky; top: 0; pointer-events: auto; }
     html.js.night.through .glide > .calm::before { inset: 0 100% 0 auto; width: 16vw; height: auto; background: linear-gradient(90deg,#07080b00,#07080b8a 54%,#07080b); }
     html.js.night.through #built-for :is(.shot,.room-view) { display: none; }
