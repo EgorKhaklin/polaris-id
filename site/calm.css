@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0
    Copyright 2026 Egor Khaklin and the Polaris contributors */
 
-/* The quiet pages between the scenes. They are paper: they lie over the film and slide like any other page, nothing in them
-   moves, waits or asks to be pressed, and all of their words are there at once. passage.js draws nothing while one covers
+/* The quiet pages between the scenes. They are paper: they lie over the film and slide like any other page, and nothing in
+   them has to be pressed. Two things live: the first letter is written as it comes up, and the candle by the mask burns. passage.js draws nothing while one covers
    the whole window. */
 .calm {
     --edge: max(6vw,var(--gutter),env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
@@ -32,15 +32,22 @@
 
 /* The picture belongs to the page. Its edges go out into the dark of the paper. */
 .calm figure { margin: 0; }
-.calm figure img {
-    display: block;
-    width: 100%;
-    height: auto;
+.calm figure img { display: block; width: 100%; height: auto; }
+.calm figure > div {
+    position: relative;
+    isolation: isolate;
     -webkit-mask: linear-gradient(90deg,#0000,#000 16% 88%,#0000),linear-gradient(#0000,#000 12% 84%,#0000);
     mask: linear-gradient(90deg,#0000,#000 16% 88%,#0000),linear-gradient(#0000,#000 12% 84%,#0000);
     -webkit-mask-composite: source-in;
     mask-composite: intersect;
 }
+/* The light that comes along writes the letter: the pen needs none of its own. */
+.calm.led .ini-nib { visibility: hidden; }
+/* The flame is a picture of its own over a candle that is out, and the light it throws is another. Only how large they are,
+   how they lean and how bright they are changes, each in a time of its own, so that it never seems to repeat. */
+.candle :is(.flame-tip,.warmth) { position: absolute; mix-blend-mode: screen; pointer-events: none; }
+.candle .flame-tip { left: 86.857%; top: 2.92%; width: 7.286%; aspect-ratio: 102/154; background: url("cathedral/calm-flame.webp") center/100% 100% no-repeat; transform-origin: 50% 97%; }
+.candle .warmth { left: 42%; top: -34%; width: 97%; aspect-ratio: 1; background: radial-gradient(closest-side,#ffb45a40,#ff9a3c1f 30%,#ff8a2a0d 58%,#ff8a2a00); opacity: .7; }
 
 /* Three things, side by side. */
 .facts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: clamp(28px,3.4vw,76px); max-width: 1680px; margin: clamp(52px,9svh,120px) auto 0; }
@@ -72,6 +79,15 @@
     .calm .gloss { font-size: 18px; }
     .facts { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 24px; margin-top: 30px; }
     .facts dt, .whom dt { font-size: 21px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .candle.burning .flame-tip { animation: flame-tall 2.3s ease-in-out infinite, flame-lean 3.7s ease-in-out infinite, flame-light 1.7s ease-in-out infinite; }
+    .candle.burning .warmth { animation: flame-warm 2.9s ease-in-out infinite; }
+    @keyframes flame-tall { 0%, 100% { scale: 1 1; } 18% { scale: .97 1.06; } 36% { scale: 1.02 .955; } 52% { scale: .98 1.035; } 70% { scale: 1.025 .93; } 86% { scale: .985 1.02; } }
+    @keyframes flame-lean { 0%, 100% { rotate: 0deg; } 21% { rotate: 1.9deg; } 39% { rotate: -1.2deg; } 58% { rotate: .7deg; } 77% { rotate: -2.3deg; } }
+    @keyframes flame-light { 0%, 100% { opacity: 1; } 30% { opacity: .93; } 47% { opacity: .99; } 66% { opacity: .88; } 84% { opacity: .97; } }
+    @keyframes flame-warm { 0%, 100% { opacity: .72; } 17% { opacity: .9; } 34% { opacity: .58; } 52% { opacity: .82; } 71% { opacity: .5; } 88% { opacity: .78; } }
 }
 
 /* Without the film the two places that only it needs are not there. */

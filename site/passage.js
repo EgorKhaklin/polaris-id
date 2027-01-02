@@ -1118,8 +1118,8 @@ async function beam(canvas) {
     // Between from and to the film runs slower: it takes more windows of the page (--pass in passage.css says the same).
     // Between the scenes lie two pages of paper (calm.css). They slide over the film, and under them it goes from one scene to the next.
     // papers: those two; sheets: where each begins and ends on the page; gate_: where the hall with the doors begins.
-    const papers = ['#invitation','#people'].map(id => document.querySelector(id));
-    let sheets = [[0,0],[0,0]], ball_ = 0, gate_ = 0;
+    const papers = ['#invitation','#people'].map(id => document.querySelector(id)), candle = document.querySelector('.candle');
+    let inks = [], heads = [1e9,1e9], sheets = [[0,0],[0,0]], ball_ = 0, gate_ = 0;
     // The film's time at which the globe is uncovered, and the one at which the next page begins to cover it. BLOOM: how far the rose may go; DARK: the hall before the light is in it.
     const BLOOM = -1.12, DARK = 3.6, uncovers = () => aloft ? 1+far(.45) : 1.5, covers_ = () => aloft ? 1+far(4.5) : 1.9;
     const PASS = {from:3.46,to:4,more:.35}, broad = PASS.to-PASS.from+PASS.more;
@@ -1525,7 +1525,7 @@ async function beam(canvas) {
         frame = 0;
         delete stage.landed;
         window.polarisReader?.kindle(false);
-        for (const name of ['invited','proof','north','mask','door']) window.polarisPen?.(name,null);
+        for (const name of ['plain','people','north','door']) window.polarisPen?.(name,null);
         for (const node of [ball,...lines,told,atlas,record,shot,list,...rooms,reader,globe,mask]) for (const name of ['will-change','opacity','translate','transform','scale','transform-origin','--tall','--kept'])
             node.style.removeProperty(name);
         for (const section of [letter,globe,mask,reader]) section.classList.remove('live','coming','away');
@@ -1612,6 +1612,8 @@ async function beam(canvas) {
         start = letter.offsetTop;
         sheets = papers.map(leaf => [leaf.offsetTop,leaf.offsetTop+leaf.offsetHeight]);
         ball_ = globe.offsetTop;
+        heads = papers.map((paper,i) => { const title = $('h2',paper); let top = 0; for (let node = title; node && node !== paper; node = node.offsetParent) top += node.offsetTop; return sheets[i][0]+top; });
+        inks = papers.map(paper => { const ini = $('h2 .ini',paper), box = ini?.querySelector('svg')?.getBoundingClientRect(); paper.classList.toggle('led',!!box && !!aloft && !!chartOf); return box?.width ? {ini,x:box.left,y:box.top+window.scrollY,w:box.width,h:box.height} : null; });
         courier.pad = parseFloat(getComputedStyle(papers[0]).paddingRight) || .06*width;
         gate_ = reader.offsetTop;
         tops = {band:pin ? pin.parentElement.offsetTop : 0,court:court.offsetTop};
@@ -1901,42 +1903,49 @@ async function beam(canvas) {
         // At the doors the time stands still for a while.
         return long(Math.max(DARK,slowed(READER+PASS.more+(y-gate_-clamp(y-gate_,0,stay))/height)));
     }
-    // On the pages of paper the light goes along with the reader: out of the scene before, down the margin, where no word
-    // stands, and into the next scene. Where it changes hands both are at the same place, and there is never a second one.
+    // On the pages of paper the light goes along with the reader: out of the scene before, to the first letter of the title,
+    // which it writes, down the margin, where no word stands, and into the next scene. Where it changes hands both are at
+    // the same place, and there is never a second one.
     const courier = {node:null,goal:null,x:0,y:0,size:0,glow:0,wake:[],time:0,frame:0,pad:0};
-    // Where the two scenes have it: beside the rose, at the foot of the globe's axis, on the pole, and in the dark before the doors.
+    // Where the scenes have it: beside the rose, on the pole, and at the foot of the globe's axis. The hall takes it over at the margin.
     const stops_ = {
-        rose:() => trail(BLOOM),
-        axis:s => { const p = window.towerCore.light(s,chartOf); return {x:p.x,y:p.y,size:1.1*chartOf.unit}; },
+        rose:() => trail(Math.min(BLOOM,(beat-1.476)*2.1)),
         star:() => { const p = window.towerCore.light(4.5,chartOf); return {x:p.x,y:p.y,size:1.1*chartOf.unit}; },
-        hall() {
-            const t = smooth(PASS.from,3.96,DARK), from = trail(DARK), [gx,gy,wide] = berth.at || [card.x,card.y,.17*card.size];
-            const [x,y] = bend([from.x,from.y],[mix(from.x,gx,.42),Math.min(from.y,gy)-.05*view.height],[gx,gy],t);
-            return {x,y,size:mix(from.size,wide,t)};
-        }
+        axis:s => { const p = window.towerCore.light(s,chartOf); return {x:p.x,y:p.y,size:1.1*chartOf.unit}; }
     };
+    const margin = at => ({x:.46*courier.pad,y:mix(.44,LOW_,at)*view.height,size:view.width < 700 ? 30 : .05*Math.min(view.width,view.height)+14}), LOW_ = .62;
+    // From where to where on the page a title is written: while it comes up from the lower edge to the middle of the window.
+    const INK = [.80,.44], inked = (i,y) => (y+INK[0]*view.height-heads[i])/((INK[0]-INK[1])*view.height);
+    // The tip of the pen in the window.
+    const nib = (i,y) => { const box = inks[i], tip = box && window.polarisInk?.tip?.(box.ini); return tip ? {x:box.x+tip[0]*box.w,y:box.y-y+tip[1]*box.h,size:.5*margin(0).size+8,wet:tip[2]} : null; };
     function escort(y) {
-        const {width,height} = view, side = {x:width-.46*courier.pad,size:width < 700 ? 30 : .05*Math.min(width,height)+14};
+        const {height} = view;
         for (let i = 0; i < 2; i++) {
-            const [top,bottom] = sheets[i], first = top-.88*height, film = i ? bottom-.5*height : ball_+(uncovers()-GLOBE.top)*height, last = film+(i ? 0 : .05*height);
+            const [top,bottom] = sheets[i], first = top-(i ? 1 : 1.1)*height, film = i ? bottom-.5*height : ball_+(uncovers()-GLOBE.top)*height, last = film+(i ? 0 : .05*height);
             if (y < first || y > last || !aloft || !chartOf) continue;
-            const out = first+.62*height, home = film-.6*height;
-            const edge = at => ({...side,y:mix(.34,.60,smooth(out,home,at))*height});
+            const write = heads[i]-INK[0]*height, wrote = heads[i]-(INK[1]+.04)*height, aside = wrote+.26*height, home = film-.62*height, pen = nib(i,y), edge = at => margin(smooth(aside,i ? film : home,at));
             let p, firm = 0;
-            if (y < out) {
-                // It lets go slowly and comes round to the margin in one bow.
-                const a = i ? stops_.star() : stops_.rose(), b = edge(out), t = smooth(first,out,y), [x,z] = bend([a.x,a.y],[mix(a.x,b.x,.72),Math.min(a.y,b.y)-.03*height],[b.x,b.y],t);
-                p = {x,y:z,size:mix(a.size,b.size,smooth(0,.7,t))};
-                firm = 1-smooth(0,.12,t);
+            if (y < write || !pen) {
+                // It lets go slowly and comes down to the title in one bow, below the words of the scene.
+                const a = i ? stops_.star() : stops_.rose(), b = pen || edge(aside), t = smooth(first,write,y), [x,z] = bend([a.x,a.y],[mix(a.x,b.x,i ? .12 : .5),mix(a.y,b.y,i ? .98 : .7)],[b.x,b.y],t);
+                p = {x,y:z,size:mix(a.size,b.size,smooth(0,.8,t))};
+                firm = Math.max(1-smooth(0,.12,t),smooth(.9,1,t));
             }
-            else if (y <= home) p = edge(y);
+            else if (y < wrote) { p = pen; firm = 1; }
+            else if (y < aside) {
+                const b = edge(aside), t = smooth(wrote,aside,y), [x,z] = bend([pen.x,pen.y],[b.x,pen.y+.06*height],[b.x,b.y],t);
+                p = {x,y:z,size:mix(pen.size,b.size,t)};
+                firm = 1-smooth(0,.2,t);
+            }
+            else if (i || y <= home) { p = edge(y); firm = i ? smooth(film-.1*height,film,y) : 0; }
             else {
-                const a = edge(home), b = i ? stops_.hall() : stops_.axis(moment(Math.max(uncovers(),GLOBE.top+(y-ball_)/height)-1)), t = smooth(home,film,y), [x,z] = bend([a.x,a.y],[mix(a.x,b.x,.3),mix(a.y,b.y,.9)],[b.x,b.y],t);
+                // Under the last line of the page it goes over to the globe.
+                const a = edge(home), b = stops_.axis(moment(Math.max(uncovers(),GLOBE.top+(y-ball_)/height)-1)), t = smooth(home,film,y), [x,z] = bend([a.x,a.y],[mix(a.x,b.x,.6),.84*height],[b.x,b.y],t);
                 p = {x,y:z,size:mix(a.size,b.size,smooth(.3,1,t))};
                 firm = smooth(.86,1,t);
             }
             // The star itself sets out, and goes out up there as it does: there is one light. At the globe it is taken over while it moves.
-            return {...p,firm,glow:(i ? smooth(first,first+.1*height,y) : 1)*(i ? 1 : 1-smooth(film,last,y))};
+            return {...p,firm,pen:y >= write && y < wrote ? i+1 : 0,glow:(i ? smooth(first,first+.1*height,y) : 1)*(i ? 1 : 1-smooth(film,last,y))};
         }
         return null;
     }
@@ -1947,6 +1956,9 @@ async function beam(canvas) {
         if (!courier.node) { courier.node = guide.cloneNode(true); courier.node.className = 'guide courier'; $('main').append(courier.node); }
         const step = courier.time ? clamp((time-courier.time)/1000,.001,.05) : 0, k = step && courier.glow > .01 ? mix(1-Math.exp(-step*13),1,goal.firm) : 1;
         courier.time = time;
+        // Where the page rests in the middle of a letter the pen goes on alone to its end, and the light with it.
+        const pen = goal.pen && nib(goal.pen-1,scroll);
+        if (pen) Object.assign(goal,pen);
         for (const n of ['x','y','size']) courier[n] += (goal[n]-courier[n])*k;
         courier.glow = goal.glow;
         const {x,y,size,node,wake} = courier, parts = node.children, put = (part,a,b,s) => { part.style.transform = 'translate('+a.toFixed(2)+'px,'+b.toFixed(2)+'px) scale('+s.toFixed(4)+')'; };
@@ -1964,7 +1976,7 @@ async function beam(canvas) {
             parts[i].style.opacity = (stir*(.56-.065*i)).toFixed(3);
         }
         // Where the reader rests it rests, too.
-        if (Math.hypot(goal.x-x,goal.y-y) > .25 || stir > .01) courier.frame = requestAnimationFrame(fly);
+        if (Math.hypot(goal.x-x,goal.y-y) > .25 || stir > .01 || pen && pen.wet > 0 && pen.wet < .9) courier.frame = requestAnimationFrame(fly);
         else courier.time = 0;
     }
     function pose(at, flower, statue, spark) {
@@ -1979,6 +1991,9 @@ async function beam(canvas) {
         if (!on) return;
         scroll = y;
         const {height} = view;
+        // The first letter of a page is written while its title comes up, by the light itself. The candle burns as long as it can be seen.
+        ['plain','people'].forEach((name,i) => window.polarisPen?.(name,0,1,inked(i,y)));
+        candle?.classList.toggle('burning',y > sheets[1][0]-height && y < sheets[1][1]);
         courier.goal = escort(y);
         // In the hall it is there before the page above it has gone up: until then it stays over the paper.
         guide?.classList.toggle('over',y > sheets[1][1]-.55*height && y < sheets[1][1]+.1*height);
@@ -2385,7 +2400,7 @@ async function beam(canvas) {
         // A light already on its way goes on and waits in the dark where the card will be. It never goes back to the candle for it.
         if (dimmed('reader') && from < .02) berth.own = 0;
         else berth.own = !step || Math.abs(q-before) > .9 ? 1 : Math.min(1,berth.own+step/.7);
-        berth.t = q < 1 ? 0 : smooth(3.46,3.96,q)*smooth(0,1,berth.own);
+        berth.t = q < 1 ? 0 : smooth(DARK,3.98,q)*smooth(0,1,berth.own);
         // The candle catches as the light comes down on the wick, or as soon as the candle can be seen.
         if (from > .05 && berth.t <= .05 && q < before) berth.due = true;
         if (berth.t > .05 || q < 3.3) berth.due = false;
@@ -2430,6 +2445,8 @@ async function beam(canvas) {
             const [x,y] = bend(pole,[mix(pole[0],wick[0],.6),Math.min(pole[1],wick[1])-.1*height],wick,t);
             return {x,y,size:mix(1.9*girth,2.3*flame.size,t),glow:1-smooth(2.72,2.9,q)};
         }
+        // The page before the doors leaves it at the end of its margin.
+        if (q >= DARK) return {...margin(1),glow:1};
         // It gathers over the wick before it leaves, and comes to rest there on the way back. The dark is never empty.
         return {x:wick[0],y:wick[1],size:2.3*flame.size,glow:smooth(3.28,3.46,q)};
     }

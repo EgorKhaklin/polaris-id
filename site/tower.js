@@ -600,7 +600,8 @@ out vec3 P,N,T; out vec4 M; flat out int S,G;
 void main(){ int g=int(mark.w+.5); mat3 R=turn[g]; P=R*vertex; N=R*normal; T=R*along; M=mark; S=int(stuff+.5); G=g; gl_Position=seen(P); }`;
 const metalF = HEAD+LENS+NIGHT+RINGS+SNOW+TONE+`
 centroid in vec3 P,N,T; centroid in vec4 M; flat in int S,G; out vec4 ink;
-uniform sampler2D cuts,worn,world; uniform vec3 spark,moon; uniform float still;
+uniform sampler2D cuts,worn,world; uniform vec3 spark,moon; uniform float still,shy; // shy: 1 once the light is the star: far away it glints softly
+
 const vec3 WARM=vec3(1.,.60,.27),COLD=vec3(.60,.76,1.);
 // the rows of the engraving: first line and height, of 768
 const vec2 ROW[10]=vec2[10](vec2(736,32),vec2(0,128),vec2(128,128),vec2(512,80),vec2(256,160),vec2(592,64),vec2(656,48),vec2(736,32),vec2(704,32),vec2(416,96));
@@ -669,7 +670,7 @@ void main(){
   if(gloss>0.) light+=sky(R,.1)*(.04+.96*pow(1.-nv,5.))*gloss;
   vec3 l=spark-P; float r=length(l); l/=r; float ls=min(.35,.022/r*.5),axs=min(1.,ax+ls),ays=min(1.,ay+ls);
   // (light that wouldn't show is not asked for its shadow)
-  if(dot(n,l)>0.&&power.z>0.){ vec3 k=WARM*power.z/(r*r+.005)*lamp(n,t,b,V,l,f0,flat_,axs,ays)*(ax*ay)/(axs*ays); k/=1.+max(k.r,k.g)*.34; if(k.r+k.g>.0006) light+=k*clearway(o,l,.0012,.022/r,r-.03,.03); }
+  if(dot(n,l)>0.&&power.z>0.){ vec3 k=WARM*power.z/(r*r+.005)*lamp(n,t,b,V,l,f0,flat_,axs,ays)*(ax*ay)/(axs*ays); k/=1.+max(k.r,k.g)*mix(.34,1.5,shy); if(k.r+k.g>.0006) light+=k*clearway(o,l,.0012,.022/r,r-.03,.03); }
   if(dot(n,moon)>0.&&power.y>0.){ vec3 k=COLD*power.y*lamp(n,t,b,V,moon,f0,flat_,min(1.,ax+.01),min(1.,ay+.01)); if(k.r+k.g>.0006) light+=k*clearway(o,moon,.0012,.012,9.,.03); }
   // light that runs from the tip along the axle and the scales
   ink=vec4(print(light),1.);
@@ -1023,14 +1024,16 @@ async function create(gl, art, tools) {
         const [jx,jy] = s.nudge || [0,0], lens = [2*cam.f/width,2*cam.f/height,2*(cam.cx+jx/dots)/width-1,1-2*(cam.cy+jy/dots)/height], tilt = [cos(cam.pitch),sin(cam.pitch)];
         const tip = LAMP, tipAt = project(cam,tip), pose = root.globePose(m.spin,m.lean), out = {cam,tip:tipAt,moves:m,sheet:cam.back > 0 ? easel(cam,EDGE) : null};
         const sp = s.spark || {power:0}, beyond = [tip[0]*1.7,tip[1]*1.7,.06], at = sp.star > .999 || !('x' in sp) ? beyond : (() => { const f = unproject(lit,sp.x,sp.y,sp.depth), t = beyond, k = sp.star || 0; return f.map((v,i) => mix(v,t[i],k)); })();
-        const power = [m.dawn*(s.day ?? 1),1.25*m.dawn*(s.day ?? 1),3.98*(sp.power ?? 1)*(1+1.9*(sp.star || 0)),s.gain ?? 1], moon = [.50,.62,-.72].map(v => v/hypot(.50,.62,-.72));
+        const power = [m.dawn*(s.day ?? 1),1.25*m.dawn*(s.day ?? 1),3.98*(sp.power ?? 1)*(1+1.1*(sp.star || 0)),s.gain ?? 1], moon = [.50,.62,-.72].map(v => v/hypot(.50,.62,-.72));
         // The chart is laid again for the eye that the hand has moved a little.
         const chart = map(s.s,layout,s.time,cam);
+        // When the star leaves, everything that pointed to it goes with it: the Bear, the line, the net, and the turning of the night.
+        if (s.pole < 1 && s.s > 3) { chart.lines *= s.pole; chart.lead *= s.pole; chart.net[1] *= s.pole; chart.arc *= s.pole; }
         // The hand moves the eye, and the globe stands nearer than the stars: they stay with the hills. The axis runs parallel to the look at the pole star, wherever the eye is.
         const back = turnBack(chart.m); chart.height_ = height;
         out.chart = chart; const ball = project(cam,[0,0,0]), horizon = cam.cy-cam.f*tan(-cam.pitch), words = quiet_(s.s)*(1-smooth(4.34,4.84,s.s));      // how far it has grown quiet behind the words
         const shake = [2*jx/s.wide,-2*jy/s.high], common = ({p,u}) => { gl.useProgram(p); if (u.shake) gl.uniform2fv(u.shake,shake); if (u.eye) gl.uniform3fv(u.eye,cam.eye); if (u.tilt) gl.uniform2fv(u.tilt,tilt); if (u.lens) gl.uniform4fv(u.lens,lens); if (u.power) gl.uniform4fv(u.power,power); if (u.dawn) gl.uniform1f(u.dawn,m.dawn*(s.day ?? 1)); if (u.calm) gl.uniform4fv(u.calm,calm); if (u.dots) gl.uniform1f(u.dots,dots); if (u.high) gl.uniform1f(u.high,s.high); if (u.view) gl.uniform2f(u.view,width,height);
-            if (u.spark) gl.uniform3fv(u.spark,at); if (u.moon) gl.uniform3fv(u.moon,moon); if (u.chart) gl.uniform4f(u.chart,chart.x,chart.y,chart.k,chart.turn); if (u.dome) gl.uniformMatrix3fv(u.dome,false,chart.m); if (u.back) gl.uniformMatrix3fv(u.back,false,back); if (u.hush) gl.uniform1f(u.hush,words); if (u.disc) gl.uniform1f(u.disc,chart.rim[1]*smooth(.2,.9,chart.rim[0])); if (u.ball) gl.uniform4f(u.ball,ball[0],ball[1],cam.f/max(.1,ball[2]),mix(1,.30,smooth(3.5,3.95,s.s))); if (u.ground) gl.uniform2f(u.ground,horizon-.055*cam.f,horizon-.012*cam.f); if (u.bandA) { gl.uniform4fv(u.bandA,pose.bandA); gl.uniform4fv(u.bandB,pose.bandB); } return u; };
+            if (u.shy) gl.uniform1f(u.shy,sp.star || 0); if (u.spark) gl.uniform3fv(u.spark,at); if (u.moon) gl.uniform3fv(u.moon,moon); if (u.chart) gl.uniform4f(u.chart,chart.x,chart.y,chart.k,chart.turn); if (u.dome) gl.uniformMatrix3fv(u.dome,false,chart.m); if (u.back) gl.uniformMatrix3fv(u.back,false,back); if (u.hush) gl.uniform1f(u.hush,words); if (u.disc) gl.uniform1f(u.disc,chart.rim[1]*smooth(.2,.9,chart.rim[0])); if (u.ball) gl.uniform4f(u.ball,ball[0],ball[1],cam.f/max(.1,ball[2]),mix(1,.30,smooth(3.5,3.95,s.s))); if (u.ground) gl.uniform2f(u.ground,horizon-.055*cam.f,horizon-.012*cam.f); if (u.bandA) { gl.uniform4fv(u.bandA,pose.bandA); gl.uniform4fv(u.bandB,pose.bandB); } return u; };
         gl.viewport(0,0,s.wide,s.high); gl.depthMask(true); gl.clearColor(7/255,8/255,11/255,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT); s.cull === false ? gl.disable(gl.CULL_FACE) : gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
         // What stands outside of the picture costs nothing, not even a program. While the picture moves the nets are thinner; lighter: also hand by hand, and the globe too.
         const [la,lb,lc,ld] = lens, [cs,sn] = tilt, e = cam.eye, slope = [hypot(la,lc-1),hypot(la,lc+1),hypot(lb,ld-1),hypot(lb,ld+1)];
@@ -1304,7 +1307,7 @@ function tower(canvas, {path = '',boards = 'cathedral/boards.webp',mask = 'cathe
         // lighter: for a computer that has run warm. While it moves in front of the window, half the points, and only the pieces that are in the picture; at rest all of them.
         const light = root.polarisLighter ?? lighter, away = light && kind === 'move' && !quiet ? root.globeWay.smooth(.62,.80,root.towerCore.eye(s,lay).away) : 1;
         const gait = kind === 'move' && view_.away > .8 ? 'far' : kind, part = size || (quiet ? 1 : away < 1 ? min(pace.move,root.globeWay.mix(.5,pace.move,away)) : kind === 'move' ? max(min(.45,pace[gait]),pace[gait]*(root.PolarisGL?.crisp?.() ?? 1)) : pace[gait]), w = max(2,round(wide*part)), h = max(2,round(high*part)), shift = HALTON[frame++%HALTON.length];
-        const {a:raw,b:flat} = shelf(quiet && size ? 'tiny' : part > FIRST+.001 ? 'rest' : 'move',w,h); gl.bindFramebuffer(gl.FRAMEBUFFER,raw.f); const o = core.draw({s,time:clock,spring:quiet ? [0,0,0,0] : spring,layout:lay,spark:lamp,wide:w,high:h,dots:dots*part,day,words,swift,nudge:shift,thin:kind !== 'rest',lighter:light,only,candle}), far = moved(o,lamp); calmed = far < 1.1 ? calmed+1 : 0;
+        const {a:raw,b:flat} = shelf(quiet && size ? 'tiny' : part > FIRST+.001 ? 'rest' : 'move',w,h); gl.bindFramebuffer(gl.FRAMEBUFFER,raw.f); const o = core.draw({s,pole,time:clock,spring:quiet ? [0,0,0,0] : spring,layout:lay,spark:lamp,wide:w,high:h,dots:dots*part,day,words,swift,nudge:shift,thin:kind !== 'rest',lighter:light,only,candle}), far = moved(o,lamp); calmed = far < 1.1 ? calmed+1 : 0;
         gl.invalidateFramebuffer(gl.FRAMEBUFFER,[gl.DEPTH_ATTACHMENT]); gl.bindFramebuffer(gl.READ_FRAMEBUFFER,raw.f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,flat.f); gl.disable(gl.SCISSOR_TEST); gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST); gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER,[gl.COLOR_ATTACHMENT0,gl.DEPTH_ATTACHMENT]);
         // On the way back over the table everything goes through the lens once more: what is out of focus, and the mask.
         let seen = flat; if (o.cam.back > 0 && core.lens) { const own = shelf(quiet && size ? 'tiny' : part > FIRST+.001 ? 'rest' : 'move',w,h); seen = own.d ||= plain(gl.RGBA8,true,own.w,own.h); gl.bindFramebuffer(gl.FRAMEBUFFER,seen.f); gl.disable(gl.SCISSOR_TEST); gl.viewport(0,0,w,h); core.lens(o,{layout:lay,spark:lamp,phase:kind === 'rest' ? still*.618034%1 : 0},flat.t[0],w,h,dots*part,own.w,own.h); }

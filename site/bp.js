@@ -99,8 +99,6 @@
         if (end < words.length) { group.after(rest(words.slice(end))); }
         home.classList.add('has-ini');
         pens[one[0]] = { ini: parts[0], home: home, said: '', at: -1, now: -1, moved: 0, last: 0, turn: null };
-        /* on the quiet pages the letter is written already */
-        if (one[0] === 'plain' || one[0] === 'people') { inkTo(pens[one[0]], 1); }
         if (one[0] === 'issued') {
             line.children[0].classList.add('inked');
             /* the other words of its line come after it */

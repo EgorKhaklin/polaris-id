@@ -12,14 +12,19 @@ const site = path.join(__dirname,'../../site');
 const source = name => fs.readFileSync(path.join(site,name),'utf8');
 const page = id => source('index.html').split(`id="${id}"`)[1].split('</section>')[0];
 
-test('everything on a quiet page can be read at once, with nothing to open and nothing that moves', () => {
+test('everything on a quiet page can be read at once, and only its candle moves', () => {
     for (const id of ['invitation','people']) {
         const html = page(id);
         assert.doesNotMatch(html,/<(details|button|input|canvas)\b|data-split|data-r\b|\shidden\b/);
         assert.ok(html.replace(/<[^>]+>/g,' ').trim().split(/\s+/).length > 80,id+' says something');
     }
     const css = source('calm.css');
-    assert.doesNotMatch(css,/animation(-name)?:\s*(?!none)|transition:|position: (sticky|fixed)|will-change/);
+    assert.doesNotMatch(css,/transition:|position: (sticky|fixed)|will-change/);
+    // The flame and its light, while they can be seen, and only what the chip moves by itself.
+    const moving = [...css.matchAll(/([^{}]+)\{[^{}]*animation:/g)].map(found => found[1].trim());
+    assert.deepEqual(moving,['.candle.burning .flame-tip','.candle.burning .warmth']);
+    for (const [,frames] of css.matchAll(/@keyframes [\w-]+ \{((?:[^{}]+\{[^{}]+\})+)/g)) assert.doesNotMatch(frames.replace(/(scale|rotate|opacity): [^;]+;/g,''),/:/);
+    assert.match(css,/@media \(prefers-reduced-motion: no-preference\) \{\s*\.candle\.burning/);
     assert.deepEqual([...page('people').matchAll(/<dt>([^<]+)<\/dt>/g)].map(found => found[1]),['You','Organizations','Wallet makers','Verifier developers','Issuers']);
 });
 

@@ -137,7 +137,9 @@
         one.done();
         return null;
     }
-    window.polarisInk = {capital,write,sign,signed,hand,title};
+    // Where the pen is on the letter's own square, and how far it has come. For a light that writes it from outside (passage.js).
+    const tip = ini => { const pen = penOf(ini); return pen && [pen.spot[0]/1000,1+pen.spot[1]/1000,pen.at]; };
+    window.polarisInk = {capital,write,sign,signed,hand,title,tip};
     if (document.documentElement.classList.contains('pen-comes')) {
         const ini = document.querySelector('main h1 .ini');
         if (ini) sign(ini,1100,140);
