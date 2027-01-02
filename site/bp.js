@@ -86,7 +86,7 @@
     function sign(ini, time, wait) { if (ink) { ink.sign(ini, time, wait); } }
     function signed(ini) { if (ink) { ink.signed(ini); } }
     /* by the scroll. passage.js calls it for its scenes: where the pen begins, where the letter is dry, where the page is */
-    [['invited', '#how-title', '#how-title'], ['proof', '#how-it-works .verse p', '#how-it-works .verse p'], ['north', '.what-intro .statement', '.what-intro > div'], ['mask', '.built-l h2', '.built-l'], ['peace', '.close-line', '.close-line'], ['token', '.film-title p > span', '.film-title p > span'], ['door', '#reader-question', '#reader-question'], ['real', '#band .band-label .asks', '#band .band-label .asks'], ['issued', '.why .statement > span', '.why .statement > span']].forEach(function (one) {
+    [['plain', '#plain-title', '#plain-title'], ['people', '#people-title', '#people-title'], ['north', '.what-intro .statement', '.what-intro > div'], ['peace', '.close-line', '.close-line'], ['token', '.film-title p > span', '.film-title p > span'], ['door', '#reader-question', '#reader-question'], ['real', '#band .band-label .asks', '#band .band-label .asks'], ['issued', '.why .statement > span', '.why .statement > span']].forEach(function (one) {
         var line = $(one[1]), home = $(one[2]), first = line && ($('.w > span', line) || line), text = first && first.firstChild;
         if (!text || text.nodeType !== 3) { return; }
         var words = text.data.trim(), end = words.search(/\s|$/), group = document.createElement('span'), parts = ink && ink.capital(words.charAt(0));
@@ -99,6 +99,8 @@
         if (end < words.length) { group.after(rest(words.slice(end))); }
         home.classList.add('has-ini');
         pens[one[0]] = { ini: parts[0], home: home, said: '', at: -1, now: -1, moved: 0, last: 0, turn: null };
+        /* on the quiet pages the letter is written already */
+        if (one[0] === 'plain' || one[0] === 'people') { inkTo(pens[one[0]], 1); }
         if (one[0] === 'issued') {
             line.children[0].classList.add('inked');
             /* the other words of its line come after it */
@@ -309,7 +311,7 @@
     showRecord();
     window.addEventListener('hashchange', showRecord);
     /* where a scene is seen best: whole, in the middle of the window under the header, or from its top if it is taller */
-    var framed = ['#who-acts', '#built-for', '#how-it-works', '#reader', '.proof'].map(function (at) {
+    var framed = ['#who-acts', '#reader', '.proof'].map(function (at) {
         var parts = $$(at + ' > :not(.shot,.ball,.room-view), ' + at + ' > .room-view > *');
         /* the first of these opens with the globe, by itself: the five windows are a scene of their own */
         return { section: $(at), parts: at === '#who-acts' ? parts.slice(0, 1) : parts };

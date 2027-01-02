@@ -8,7 +8,7 @@ img, svg, canvas, .shot, .stage, .band-tile, .atlas, .iris, .assembly {
     user-select: none;
     -webkit-user-drag: none;
 }
-html { -webkit-tap-highlight-color: #ffd68917; scrollbar-color: #78552f #0d0a08; }
+html { -webkit-tap-highlight-color: transparent; scrollbar-color: #78552f #0d0a08; }
 /* Every row that opens has a mark of its own. Safari would put its triangle beside it. */
 summary::-webkit-details-marker { display: none; }
 /* What a phone covers at its lower edge, at the most. Where its bars slide away the present figure changes
@@ -37,7 +37,7 @@ summary::-webkit-details-marker { display: none; }
     --spark-y: 50%;
     --spark: 0;
     --press: 0;
-    -webkit-tap-highlight-color: #ffd68927;
+    -webkit-tap-highlight-color: transparent;
 }
 .btn {
     --cut: .61em;

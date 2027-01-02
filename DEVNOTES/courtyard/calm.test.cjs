@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Egor Khaklin and the Polaris contributors
+// The two quiet pages between the scenes: plain reading, and a film that waits under them.
+//   node --test DEVNOTES/courtyard/calm.test.cjs
+'use strict';
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const site = path.join(__dirname,'../../site');
+const source = name => fs.readFileSync(path.join(site,name),'utf8');
+const page = id => source('index.html').split(`id="${id}"`)[1].split('</section>')[0];
+
+test('everything on a quiet page can be read at once, with nothing to open and nothing that moves', () => {
+    for (const id of ['invitation','people']) {
+        const html = page(id);
+        assert.doesNotMatch(html,/<(details|button|input|canvas)\b|data-split|data-r\b|\shidden\b/);
+        assert.ok(html.replace(/<[^>]+>/g,' ').trim().split(/\s+/).length > 80,id+' says something');
+    }
+    const css = source('calm.css');
+    assert.doesNotMatch(css,/animation(-name)?:\s*(?!none)|transition:|position: (sticky|fixed)|will-change/);
+    assert.deepEqual([...page('people').matchAll(/<dt>([^<]+)<\/dt>/g)].map(found => found[1]),['You','Organizations','Wallet makers','Verifier developers','Issuers']);
+});
+
+test('the quiet pages say only what the project says elsewhere, word for word', () => {
+    const told = source('llms.txt').replace(/\s+/g,' '), plain = page('invitation').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+    for (const sentence of ['An authority signs an ID, a person holds it, and anyone can check the signature offline.',
+        'If the ID is lost, the authority ends it and the person goes through recovery to receive a new one.',
+        'A copy in a phone wallet can prove that a person is over 18 without showing the name or the birth date.']) {
+        assert.ok(told.includes(sentence),'llms.txt: '+sentence);
+        assert.ok(plain.includes(sentence),'the page: '+sentence);
+    }
+    assert.match(plain,/an emulator today/);
+    assert.match(plain,/runs on test data today/);
+});
+
+test('their pictures wait until they are near, and a phone gets the small one', () => {
+    for (const id of ['invitation','people']) {
+        const [img] = page(id).match(/<img[^>]+>/);
+        assert.match(img,/loading="lazy"/);
+        assert.match(img,/width="\d+" height="\d+"/);
+        for (const [,file] of img.matchAll(/(cathedral\/[\w/-]+\.webp) \d+w/g)) assert.ok(fs.statSync(path.join(site,file)).size < 120000,file);
+        assert.match(img,/cathedral\/s\/[\w-]+\.webp 800w/);
+    }
+});
+
+// The film's clock from passage.js, with a page of its own: a window of 800, the pages of paper 1,000 and 1,300 high.
+function clock() {
+    const code = source('passage.js'), cut = (from,to) => code.slice(code.indexOf(from),code.indexOf(to,code.indexOf(from)));
+    const room = vm.createContext({clamp:(v,a = 0,b = 1) => Math.min(b,Math.max(a,v)),far:s => s,view:{height:800},GLOBE:{top:.95,hold:1.75},MASK:{hold:3.1},READER:4.2,DARK:3.6,
+        PASS:{from:3.46,to:4,more:.35},aloft:3,held:() => 5.22,extra:[0,0],stay:208,long:q => q <= 1.8 ? q : q+3,
+        uncovers:() => 1.45,covers_:() => 5.5,sheets:[[4600,6040],[10120,11460]],ball_:6040,gate_:11748,holds:[9456,0,11956]});
+    vm.runInContext('const broad=PASS.to-PASS.from+PASS.more;const slowed='+code.match(/const slowed = (r => [^\n]+);/)[1]+';'+cut('    function whence(y) {\n','    function pose(at,')+';this.whence=whence;',room);
+    return room;
+}
+
+test('under a page that covers the window the film rests, and a third of a window before it ends the next scene is there', () => {
+    const {whence,sheets} = clock(), high = 800;
+    for (const [top,bottom] of sheets) {
+        assert.equal(whence(top+1),-9);
+        assert.equal(whence(bottom-1.36*high),-9);
+        assert.ok(whence(bottom-1.34*high) > 0,'the next scene is drawn before the lower edge comes up');
+    }
+});
+
+test('on either side of the quiet pages the film only goes forward, and it never shows the way back into the room', () => {
+    const {whence,sheets,covers_,uncovers} = clock();
+    let last = 0;
+    for (let y = sheets[0][1]-1070; y < sheets[1][0]; y += 4) {
+        const t = whence(y);
+        assert.ok(t >= last && t >= uncovers() && t <= covers_(),`${y}: ${t}`);
+        last = t;
+    }
+    last = 0;
+    for (let y = sheets[1][1]-1070; y < sheets[1][1]+2400; y += 4) { const t = whence(y); assert.ok(t >= last,`${y}: ${t}`); last = t; }
+});

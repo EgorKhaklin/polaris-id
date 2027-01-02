@@ -51,15 +51,16 @@
 <link rel="stylesheet" href="bp.css?v=cf2f2d17ce95">
 <link rel="stylesheet" href="page-dust.css?v=1672d9c5a029">
 <link rel="stylesheet" href="cathedral.css?v=327fb4502494">
-<link rel="stylesheet" href="concert.css?v=bab96181b70b">
+<link rel="stylesheet" href="concert.css?v=ea452d14b2f1">
 <link rel="stylesheet" href="iris.css?v=93637066fc82">
-<link rel="stylesheet" href="reader.css?v=2c7d6c55933a">
+<link rel="stylesheet" href="reader.css?v=b7f09b8ec2d0">
 <link rel="stylesheet" href="dust.css?v=c8391fae5e97">
-<link rel="stylesheet" href="controls.css?v=21e0ec1c4a82">
+<link rel="stylesheet" href="controls.css?v=0027dabc50ae">
 <link rel="stylesheet" href="pen.css?v=0df08fddc8ea">
 <link rel="stylesheet" href="type.css?v=1676ceb39240">
 <link rel="stylesheet" href="offering.css?v=1a3f18cff1e9">
-<link rel="stylesheet" href="passage.css?v=bfed3ce1e262">
+<link rel="stylesheet" href="passage.css?v=7c4b639a521f">
+<link rel="stylesheet" href="calm.css?v=6e1a9df70662">
 <link rel="stylesheet" href="take.css?v=5b07abca8f9b">
 <script src="page-dust.js?v=ed666b5ac0e2"></script>
 <script src="pre.js?v=4b9f7cf812c2"></script>
@@ -78,17 +79,17 @@
 <script src="laminate.js?v=e310b7837291" defer></script>
 <script src="presentation.js?v=435fd7416e8c" defer></script>
 <script src="armillary.js?v=294feb76db56" defer></script>
-<script src="lancets.js?v=2d872565d13b" defer></script>
+<script src="lancets.js?v=28b978799ad6" defer></script>
 <script src="seal.js?v=ccdba58635e7" defer></script>
 <script src="reader.js?v=cad285eaee0c" defer></script>
 <script src="engravings.js?v=d599f73291ba" defer></script>
 <script src="firmament.js?v=379fd457eb17" defer></script>
 <script src="pen.js?v=fbb64f47e34a" defer></script>
-<script src="room.js?v=e5eacc9047ba" defer></script>
-<script src="tower.js?v=92eaa543e20b" defer></script>
-<script src="passage.js?v=f6569cf38866" defer></script>
+<script src="room.js?v=5081f389b0e4" defer></script>
+<script src="tower.js?v=1fb4e195d3fe" defer></script>
+<script src="passage.js?v=ba59c2ef5324" defer></script>
 <script src="offering.js?v=0f691c6ed11f" defer></script>
-<script src="bp.js?v=f575950a9a4c" defer></script>
+<script src="bp.js?v=88c9a233e758" defer></script>
 <script src="incense.js?v=e0fea89fc22a" defer></script>
 <script src="dust.js?v=baba9aac749c" defer></script>
 <script src="controls.js?v=1244fe4ffaad" defer></script>
@@ -114,9 +115,9 @@
 </svg></a>
     <nav class="nav" aria-label="Sections">
         <a href="#what-we-do">The promise</a>
-        <a href="#how-it-works">The invitation</a>
+        <a href="#invitation">The invitation</a>
         <a href="#testing">Certifications</a>
-        <a href="#built-for">Who it’s for</a>
+        <a href="#people">Who it’s for</a>
         <a href="#reader">The door</a>
     </nav>
     <div class="top-r">
@@ -129,9 +130,9 @@
     <div class="shot" data-plate="ribs" aria-hidden="true"></div>
     <nav aria-label="Menu">
         <a href="#what-we-do">The promise</a>
-        <a href="#how-it-works">The invitation</a>
+        <a href="#invitation">The invitation</a>
         <a href="#testing">Certifications</a>
-        <a href="#built-for">Who it’s for</a>
+        <a href="#people">Who it’s for</a>
         <a href="#reader">The door</a>
         <a href="contact.html">Contact</a>
         <a href="privacy.html">Privacy</a>
@@ -224,18 +225,29 @@
 </div>
 
 <!-- Between the lilies, a single answer. -->
-<section class="how paper" id="how-it-works" aria-labelledby="how-title">
-        <div class="ball" aria-hidden="true">
+<!-- The rose passes from hand to hand here. The page after it is paper. -->
+    <section class="how paper" id="how-it-works" aria-hidden="true">
+        <div class="ball">
             <div class="invitation"></div>
         </div>
-        <div class="room-view">
-            <div class="verse">
-                <h2 id="how-title">You’re invited.</h2>
-                <p>The seal proves it’s real.</p>
-                <p>Your name stays inside.</p>
-            </div>
-        </div>
+        <div class="room-view"></div>
     </section>
+<section class="calm" id="invitation" aria-labelledby="plain-title">
+    <div class="calm-in">
+        <div>
+            <h2 id="plain-title">You’re invited.</h2>
+            <p class="gloss">The seal proves it’s real. Your name stays inside.</p>
+            <p class="lead">Polaris ID is an open-core identity token system. An authority signs an ID, a person holds it, and anyone can check the signature offline.</p>
+        </div>
+        <figure aria-hidden="true"><img src="cathedral/calm-letter.webp" srcset="cathedral/s/calm-letter.webp 800w, cathedral/calm-letter.webp 1400w" sizes="(max-width: 860px) 100vw, 46vw" width="1400" height="1075" alt="" loading="lazy" decoding="async"></figure>
+    </div>
+    <dl class="facts">
+        <div><dt>Signed</dt><dd>An ID is signed with ML-DSA-65, from a post-quantum standard published by NIST, and it can move to a new algorithm.</dd></div>
+        <div><dt>Held by you</dt><dd>The card, an emulator today, opens with a PIN and locks after three wrong tries. If the ID is lost, the authority ends it and the person goes through recovery to receive a new one.</dd></div>
+        <div><dt>Shared by choice</dt><dd>A copy in a phone wallet can prove that a person is over 18 without showing the name or the birth date.</dd></div>
+    </dl>
+    <p class="state">It runs on test data today.</p>
+</section>
 
 <section class="what paper" id="who-acts">
     <div class="room-view">
@@ -330,41 +342,30 @@
                     <p>Your Polaris credential is signed with <span class="whole">ML-DSA-65,</span> post-quantum cryptography from a standard published by NIST. If that ever has to change, the credential can migrate to another signature. <a href="https://github.com/EgorKhaklin/polaris-id/blob/main/docs/PRODUCTION-READINESS.md#algorithm-migration">See how a change works</a> <a href="https://github.com/EgorKhaklin/polaris-id/blob/main/docs/paper/polaris_project_report_v3.pdf#page=6">Read the project report</a></p>
                 </li>
             </ul>
-            <p class="onward"><a class="wick" href="#built-for" aria-label="Light the candle: who it’s for">Light the candle</a></p>
+            <p class="onward"><a class="wick" href="#people" aria-label="Light the candle: who it’s for">Light the candle</a></p>
             </div>
         </details>
     </div>
 </section>
 
 <!-- One star in the morning, the same at dusk. -->
-<section class="built" id="built-for" aria-label="Who it’s for">
-    <div class="shot" data-plate="masque" aria-hidden="true"></div>
-    <div class="room-view">
-        <div class="built-l">
-            <h2>No mask needed.</h2>
-            <div class="acc">
-                <details name="built">
-                    <summary><span class="ti">You</span><span class="vw kindle" aria-hidden="true"></span></summary>
-                    <p>You decide what to reveal. Lose the card, and three wrong PINs lock it. Your issuer can cancel it and issue another.</p>
-                </details>
-                <details name="built">
-                    <summary><span class="ti">Organizations</span><span class="vw kindle" aria-hidden="true"></span></summary>
-                    <p>A name, a date, or simply a yes. Ask only for what you need, and each person decides what to share. <a href="over-18-without-name.html">When a yes is enough</a></p>
-                </details>
-                <details name="built">
-                    <summary><span class="ti">Wallet makers</span><span class="vw kindle" aria-hidden="true"></span></summary>
-                    <p>Come as you are. In testing, Polaris accepted credentials from eight independently built wallets, and not one of them had to change. <a href="eu-wallet-python.html#tested">See what we tested with</a></p>
-                </details>
-                <details name="built">
-                    <summary><span class="ti">Verifier developers</span><span class="vw kindle" aria-hidden="true"></span></summary>
-                    <p>We publish forgeries on purpose: tampered credentials that a good check should catch. The OpenWallet Foundation’s Multipaz runs 15 tests based on them. <a href="eu-wallet-python.html">Check an ID from an EU wallet</a> <a href="post-quantum-signature.html">Verify an ID offline</a></p>
-                </details>
-                <details name="built">
-                    <summary><span class="ti">Issuers</span><span class="vw kindle" aria-hidden="true"></span></summary>
-                    <p>Your records and signing keys never leave your hands, and there’s no central list of people. <a href="https://github.com/EgorKhaklin/polaris-id/blob/main/docs/design/card-profile.md">Read the card design</a></p>
-                </details>
-            </div>
+<section class="built" id="built-for" aria-hidden="true">
+    <div class="shot" data-plate="masque"></div>
+    <div class="room-view"><div class="built-l"></div></div>
+</section>
+<section class="calm people" id="people" aria-labelledby="people-title">
+    <div class="calm-in">
+        <div>
+            <h2 id="people-title">No mask needed.</h2>
+            <figure aria-hidden="true"><img src="cathedral/calm-mask.webp" srcset="cathedral/s/calm-mask.webp 800w, cathedral/calm-mask.webp 1400w" sizes="(max-width: 860px) 100vw, 44vw" width="1400" height="1233" alt="" loading="lazy" decoding="async"></figure>
         </div>
+        <dl class="whom">
+            <div><dt>You</dt><dd>You decide what to reveal. Lose the card, and three wrong PINs lock it. Your issuer can cancel it and issue another.</dd></div>
+            <div><dt>Organizations</dt><dd>A name, a date, or simply a yes. Ask only for what you need, and each person decides what to share. <a href="over-18-without-name.html">When a yes is enough</a></dd></div>
+            <div><dt>Wallet makers</dt><dd>Come as you are. In testing, Polaris accepted credentials from eight independently built wallets, and not one of them had to change. <a href="eu-wallet-python.html#tested">See what we tested with</a></dd></div>
+            <div><dt>Verifier developers</dt><dd>We publish forgeries on purpose: tampered credentials that a good check should catch. The OpenWallet Foundation’s Multipaz runs 15 tests based on them. <a href="eu-wallet-python.html">Check an ID from an EU wallet</a> <a href="post-quantum-signature.html">Verify an ID offline</a></dd></div>
+            <div><dt>Issuers</dt><dd>Your records and signing keys never leave your hands, and there’s no central list of people. <a href="https://github.com/EgorKhaklin/polaris-id/blob/main/docs/design/card-profile.md">Read the card design</a></dd></div>
+        </dl>
     </div>
 </section>
 

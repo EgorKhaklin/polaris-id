@@ -49,7 +49,7 @@
 
 /* The place of the card. Only where nothing is drawn live a photograph of it hangs there. */
 .berth { grid-area: card; align-self: stretch; position: relative; margin: 0; width: calc(var(--card)/.96); pointer-events: none; }
-.berth > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.berth > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; scale: 1.62; }
 
 /* The four signs, two at either side of the card, like lights on a wall. */
 .proofs {
@@ -148,7 +148,7 @@
     .proofs i, .proofs span { transition: color .5s ease; }
     /* A place to stay at: for --stay of the page it stands still, and only then does the card leave with the visitor.
        The window itself holds the room, from the first look at it until its words are gone. No script carries it. */
-    html.js.night.through #reader.reader { --stay: 26svh; --pass: 35svh; margin-top: calc(var(--pass) - 90svh); border-top: var(--stay) solid transparent; min-height: calc(100svh + .66*var(--fall) + var(--stay)); overflow: clip visible; }
+    html.js.night.through #reader.reader { --stay: 26svh; margin-top: 36svh; border-top: var(--stay) solid transparent; min-height: calc(100svh + .66*var(--fall) + var(--stay)); overflow: clip visible; }
     html.js.night.through #reader > .room-view.room-view { position: absolute; inset: 0 0 auto; }
     html.js.night.through #reader.coming > .room-view.room-view { position: fixed; }
     html.js.night.through #reader.away > .room-view { pointer-events: none; }

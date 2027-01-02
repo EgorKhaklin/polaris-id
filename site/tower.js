@@ -669,7 +669,7 @@ void main(){
   if(gloss>0.) light+=sky(R,.1)*(.04+.96*pow(1.-nv,5.))*gloss;
   vec3 l=spark-P; float r=length(l); l/=r; float ls=min(.35,.022/r*.5),axs=min(1.,ax+ls),ays=min(1.,ay+ls);
   // (light that wouldn't show is not asked for its shadow)
-  if(dot(n,l)>0.&&power.z>0.){ vec3 k=WARM*power.z/(r*r+.005)*lamp(n,t,b,V,l,f0,flat_,axs,ays)*(ax*ay)/(axs*ays); if(k.r+k.g>.0006) light+=k*clearway(o,l,.0012,.022/r,r-.03,.03); }
+  if(dot(n,l)>0.&&power.z>0.){ vec3 k=WARM*power.z/(r*r+.005)*lamp(n,t,b,V,l,f0,flat_,axs,ays)*(ax*ay)/(axs*ays); k/=1.+max(k.r,k.g)*.16; if(k.r+k.g>.0006) light+=k*clearway(o,l,.0012,.022/r,r-.03,.03); }
   if(dot(n,moon)>0.&&power.y>0.){ vec3 k=COLD*power.y*lamp(n,t,b,V,moon,f0,flat_,min(1.,ax+.01),min(1.,ay+.01)); if(k.r+k.g>.0006) light+=k*clearway(o,moon,.0012,.012,9.,.03); }
   // light that runs from the tip along the axle and the scales
   ink=vec4(print(light),1.);
@@ -1048,7 +1048,7 @@ async function create(gl, art, tools) {
             const {win,parts} = build(layout.window), deg = PI/180, set = u => { if (u.range) gl.uniform1f(u.range,art.sillRange); if (u.open) gl.uniform4f(u.open,win.left,win.right,win.low,win.r2); if (u.vault) gl.uniform3f(u.vault,win.r1,cos(win.a1*deg),sin(win.a1*deg)); if (u.plank) { const {h,z,grain} = layout.desk, k = lit.f/h/grain; gl.uniform4f(u.plank,(lit.cx0-layout.seal[0])/grain,(lit.cy0-layout.seal[1])/grain-z*k,k,k); } if (u.head) gl.uniform4f(u.head,win.mid,win.H+.40,win.tall,win.rise); };
             const up = .62*smooth(.0,.34,s.s)*(1-.95*smooth(.60,.95,cam.back)), // An upright window is half full of bare planks. The spark's light is off them before the eye goes on, or they would be seen to slide.
                 hush = s.layout.height > s.layout.width ? smooth(.63,.735,cam.gone)*(1-smooth(.88,.99,cam.back)) : 0,
-                low = u => gl.uniform4f(u.power,power[0]*max(up,.34*smooth(.5,.9,cam.back)),power[1]*up,power[2]*mix(1,11,s.candle || 0)*(1-.985*hush)*(1-.74*(sp.star || 0)),power[3]);
+                low = u => gl.uniform4f(u.power,power[0]*max(up,.34*smooth(.5,.9,cam.back)),power[1]*up,power[2]*mix(1,11,s.candle || 0)*(1-.985*hush)*(1-(sp.star || 0)),power[3]);
             if (things && (s.only ? s.only === 'study' : !out_(things.ball,0,0,9e9))) { const u = common(things.prog); set(u); low(u); gl.bindVertexArray(things.vao); gl.drawElements(gl.TRIANGLES,things.solid,gl.UNSIGNED_SHORT,0); }
             piece(L,set,win.mid,win.H+1.26); for (const k of ['column','table','wall','head']) piece(parts[k],k !== 'table' ? set : u => { set(u); if (u.card) { const [X,Y,Z] = inRoom(EDGE[0],EDGE[1]), [X1,Y1] = inRoom(EDGE[2],EDGE[3]); gl.uniform4f(u.card,X,Y,1/(X1-X),1/(Y-Y1)); gl.uniform1f(u.easel,cam.back > 0 ? Z : 0); } low(u); });
             if (things && things.glass && (s.only ? s.only === 'study' : !out_(things.ball,0,0,9e9))) { const u = common(things.prog); set(u); low(u); gl.bindVertexArray(things.vao); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA); gl.drawElements(gl.TRIANGLES,things.glass,gl.UNSIGNED_SHORT,2*things.solid); gl.disable(gl.BLEND); gl.depthMask(true); }

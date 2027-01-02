@@ -49,7 +49,7 @@ test('the scene at the doors builds no drawing during the closing flight', () =>
     const at = name => fs.readFileSync(path.join(__dirname, '../../site/'+name), 'utf8');
     assert.doesNotMatch(at('reader.js'),/PolarisGL|getContext|quietly/);
     // The card is the one of the vault, asked for while the page is still on its way there, and prepared in a quiet moment.
-    assert.match(at('passage.js'),/reach\(3\.75\),run:async \(\) => \{\s*window\.polarisCard\?\.summon\(\);/);
+    assert.match(at('passage.js'),/from:\(\) => sheets\[1\]\[0\]-\.5\*view\.height,run:async \(\) => \{\s*window\.polarisCard\?\.summon\(\);/);
     assert.match(at('presentation.js'),/function summon\(\) \{\s*if\(called\) return;\s*called=true;\s*window\.PolarisGL\.quietly\(prime,true\);/);
 });
 

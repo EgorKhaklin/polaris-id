@@ -1116,6 +1116,12 @@ async function beam(canvas) {
     const pulse = (q,a,b,c,d) => smooth(a,b,q)*(1-smooth(c,d,q));
     // From the mask to the reader it is one cut: the room goes dark, the light goes over alone, and the reader wakes where it comes to rest.
     // Between from and to the film runs slower: it takes more windows of the page (--pass in passage.css says the same).
+    // Between the scenes lie two pages of paper (calm.css). They slide over the film, and under them it goes from one scene to the next.
+    // papers: those two; sheets: where each begins and ends on the page; gate_: where the hall with the doors begins.
+    const papers = ['#invitation','#people'].map(id => document.querySelector(id));
+    let sheets = [[0,0],[0,0]], ball_ = 0, gate_ = 0;
+    // The film's time at which the globe is uncovered, and the one at which the next page begins to cover it. BLOOM: how far the rose may go; DARK: the hall before the light is in it.
+    const BLOOM = -1.12, DARK = 3.6, uncovers = () => aloft ? 1+far(.45) : 1.5, covers_ = () => aloft ? 1+far(4.5) : 1.9;
     const PASS = {from:3.46,to:4,more:.35}, broad = PASS.to-PASS.from+PASS.more;
     const slowed = r => r <= PASS.from ? r : r <= PASS.from+broad ? PASS.from+(r-PASS.from)*(PASS.to-PASS.from)/broad : r-PASS.more;
     const spread = q => q <= PASS.from ? q : q <= PASS.to ? PASS.from+(q-PASS.from)*broad/(PASS.to-PASS.from) : q+PASS.more;
@@ -1291,7 +1297,6 @@ async function beam(canvas) {
         put(parts[8],lamp.x,lamp.y,lamp.size/320*flicker,Math.sin(beat*.6)*3);
         put(parts[7],lamp.x,lamp.y,lamp.size*2.1/320);
         parts[8].style.opacity = parts[7].style.opacity = 1;
-        parts[9].style.opacity = parts[10].style.opacity = 0;
         for (let i = 0; i < 7; i++) {
             let rest = (i+1)*(.07+.004*i)*lamp.size, x = lamp.x, y = lamp.y;
             for (let n = 1; n < lamp.wake.length && rest > 0; n++) {
@@ -1393,7 +1398,9 @@ async function beam(canvas) {
             root.classList.add('record-open');
             document.dispatchEvent(new Event('plr-menu'));
         }
-        requestAnimationFrame(() => requestAnimationFrame(() => { if (reading) hall.classList.add('risen'); }));
+        // The words come up with the wall, not before it. A slow chip gets a second for that.
+        const asked = performance.now(), rise = () => { if (!reading) return; if (window.polarisRoom?.there !== false || performance.now()-asked > 1000) hall.classList.add('risen'); else requestAnimationFrame(rise); };
+        requestAnimationFrame(() => requestAnimationFrame(rise));
         const goal = part && document.getElementById(part);
         if (goal && hall.contains(goal) && goal !== leaves[0]) hall.scrollTop = goal.offsetTop-90;
         return true;
@@ -1409,7 +1416,7 @@ async function beam(canvas) {
         for (const node of [told,list,...lines]) node.style.willChange = 'translate';
         if (record.parentElement !== told) told.append(record);
         if (!hall) {
-            hall = make('record-hall',globe,'dialog');
+            hall = make('record-hall carving',globe,'dialog');
             hall.setAttribute('aria-label',label.textContent.trim());
             hall.setAttribute('data-lenis-prevent','');
             // The page itself is what is opened, not its first button.
@@ -1425,11 +1432,10 @@ async function beam(canvas) {
             hall.addEventListener('click',event => {
                 const link = event.target.closest?.('a[href^="#"]');
                 if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                if (link.hash !== '#built-for') { shut(); return; }
-                event.preventDefault();
-                event.stopPropagation();
-                pass();
+                shut();
             },true);
+            // The wall is begun with the touch, before the tap is over.
+            for (const sign of ['pointerenter','pointerdown','focusin']) label.addEventListener(sign,() => { if (on) window.polarisRoom?.open(hall); },{passive:true});
             record.addEventListener('click',event => {
                 if (!on || !event.target.closest('summary')) return;
                 event.preventDefault();
@@ -1604,6 +1610,9 @@ async function beam(canvas) {
         resize(canvas,Math.round(width*dots),Math.round(canvas.view.height*dots));
         canvas.dots = dots;
         start = letter.offsetTop;
+        sheets = papers.map(leaf => [leaf.offsetTop,leaf.offsetTop+leaf.offsetHeight]);
+        ball_ = globe.offsetTop;
+        gate_ = reader.offsetTop;
         tops = {band:pin ? pin.parentElement.offsetTop : 0,court:court.offsetTop};
         extra = rooms.slice(0,2).map(room => Math.max(0,Math.round(room.offsetHeight-height)));
         [globe,mask].forEach((section,i) => section.style.setProperty('--tall',extra[i]+'px'));
@@ -1876,17 +1885,20 @@ async function beam(canvas) {
     // Where a link to a scene should stop.
     function place(section) {
         if (!on) return;
-        return section === globe ? holds[0] : section === mask ? holds[1] : section === reader ? holds[2]-Math.round(.6*stay) : undefined;
+        return section === globe ? holds[0] : section === reader ? holds[2]-Math.round(.6*stay) : undefined;
     }
     const when = y => brief(whence(y));
     function whence(y) {
-        const {height} = view;
-        if (y <= holds[0]) return (y-start)/height;
-        if (y <= holds[0]+extra[0]) return held();
-        if (y <= holds[1]) return held()+(y-holds[0]-extra[0])/height;
-        if (y <= holds[1]+extra[1]) return long(MASK.hold);
-        // At the reader the time stands still for a while.
-        return long(slowed(MASK.hold+(y-holds[1]-extra[1]-Math.max(0,Math.min(stay,y-holds[2]+stay)))/height));
+        const {height} = view, [a,b] = sheets, early = 1.35*height;
+        if (y < b[0]) {
+            // Covered by the first page. A third of a window before its lower edge comes up the globe is drawn again.
+            if (y < a[1]-early) return -9;
+            const t = GLOBE.top+(y-ball_)/height;
+            return Math.max(uncovers(),y <= holds[0] ? t : y <= holds[0]+extra[0] ? held() : Math.min(covers_(),t-extra[0]/height));
+        }
+        if (y < b[1]-early) return -9;
+        // At the doors the time stands still for a while.
+        return long(Math.max(DARK,slowed(READER+PASS.more+(y-gate_-clamp(y-gate_,0,stay))/height)));
     }
     function pose(at, flower, statue, spark) {
         beat = at;
@@ -1900,16 +1912,12 @@ async function beam(canvas) {
         if (!on) return;
         scroll = y;
         const {height} = view;
-        wish = y >= start ? whence(y) : beat && y > start-2.4*height ? (beat-1.476)*2.1 : -9;
+        wish = y >= start ? whence(y) : beat && y > start-2.4*height ? Math.min(BLOOM,(beat-1.476)*2.1) : -9;
         aim = brief(wish);
         if (fall.u >= 1 && fall.state.startsWith('take')) court.classList.toggle('falling',gripped());
-        letter.classList.toggle('live',aim > -1.9 && aim < 1.42 || aloft && aim > 0 && wish < 1+far(LAID));
-        // Where the rooms begin has been measured already. To ask for it here would have the whole page laid out anew in the middle of every picture.
-        const dawn = holds[0]-(GLOBE.hold-GLOBE.top)*height, dusk = holds[1]-(MASK.hold-MASK.top)*height;
-        globe.classList.toggle('live',y > dawn-2 && aim < 2.6);
-        globe.classList.toggle('coming',y > dawn-2 && y < holds[0]+calmly[0]);
-        mask.classList.toggle('live',y > dusk-2 && aim < 4.1);
-        mask.classList.toggle('coming',y > dusk-2 && y < holds[1]+calmly[1]);
+        letter.classList.toggle('live',aim > -1.9 && aim < 0);
+        globe.classList.toggle('live',wish > 0 && y < sheets[1][0]);
+        globe.classList.toggle('coming',y > sheets[0][0] && y < holds[0]+calmly[0]);
         reader.classList.toggle('coming',y > holds[2]-(.98+PASS.more)*height && y < holds[2]+.6*height);
         // On the way out the step is made first, and then what it leads past is drawn.
         if (path) due = true;
@@ -1956,9 +1964,8 @@ async function beam(canvas) {
             return !!stone;
         }},
         {from:() => start-1.15*view.height,run:() => prepare()},
-        {from:() => reach(1.05),run:async () => aloft && await tower.prime() || ground()},
-        {from:() => reach(2.35),run:() => plates(mask)},
-        {from:() => reach(3.75),run:async () => {
+        {from:() => sheets[0][0]-.5*view.height,run:async () => aloft && await tower.prime() || ground()},
+        {from:() => sheets[1][0]-.5*view.height,run:async () => {
             window.polarisCard?.summon();
             await Promise.all([hang(),plates(ending)]);
             await foresee();
@@ -1982,8 +1989,7 @@ async function beam(canvas) {
     // How many windows of scroll the flight has. The styles make the section as much longer.
     function soar(far) {
         aloft = far;
-        if (far) { globe.style.setProperty('--aloft',(100*far).toFixed(2)); globe.style.setProperty('--hover',(100*(held()-GLOBE.hold)).toFixed(2)); }
-        else for (const name of ['--aloft','--hover']) globe.style.removeProperty(name);
+        for (const [name,value] of [['--enter',.77-uncovers()],['--hover',held()-GLOBE.hold],['--reel',covers_()+.05]]) globe.style.setProperty(name,(100*value).toFixed(2));
     }
     // The still picture. Whoever has already come past the flight stays where he is.
     async function ground() {
@@ -2134,7 +2140,6 @@ async function beam(canvas) {
     function watch(q, step) {
         const {place,glass} = aerie, live = aloft && tower.ready, s = moment(flown-1);
         // One shot with the letter when both canvases are ready before the look lifts. It is settled while the eye still hangs over the letter, or has left the room.
-        if (aloft && (q < .985 || q > 2)) aerie.shot = !!live && ready;
         if (aloft && !live && q > .2) fill();
         // The mask stands in the tower's own room when the tower is there before the eye turns back to it. Whoever came too early for that sees its
         // photograph, and the room comes in behind it as soon as it can.
@@ -2168,16 +2173,14 @@ async function beam(canvas) {
         if (live && aerie.stand && aerie.clear === 1) strike();
         if (!gone) tower.draw(Math.min(sure(s+drift()),SKY.end),step,{pole:lamp.pole,finish:window.polarisFinish || 0,candle:Math.round(64*clamp(shot.glimmer ?? 0)*stands(sure(s+drift())))/64});
     }
-    // The place on the page for a time in the film.
-    const reach = q => long(q) <= held() ? start+long(q)*view.height : q <= MASK.hold ? holds[0]+extra[0]+(long(q)-held())*view.height : holds[1]+extra[1]+(spread(q)-MASK.hold)*view.height;
     // How far the visitor is from the room that a canvas belongs to, in windows. scene.js asks when the browser has none left.
     function away(node) {
         if (!on || view.height < 2) return;
         const gap = (from,to) => Math.max(0,from-scroll,scroll-to)/view.height;
         if (node === fall.canvas) return gap(tops.band,tops.court+.5*view.height);
-        if (letter.contains(node)) return gap(start-1.6*view.height,start+1.95*view.height);
-        if (globe.contains(node)) return gap(reach(1.05),reach(aloft ? 3.62 : 2.45));
-        if (node === doorway || reader.contains(node)) return gap(reach(3.75),holds[2]+view.height);
+        if (letter.contains(node)) return gap(start-1.6*view.height,start);
+        if (globe.contains(node)) return gap(sheets[0][1]-view.height,sheets[1][0]);
+        if (node === doorway || reader.contains(node)) return gap(sheets[1][1]-view.height,holds[2]+view.height);
     }
     let lanes = 0, begin = false, here = -1, pausing = 0;
     // Where the visitor is, or is on the way to.
@@ -2851,10 +2854,12 @@ function descend(u, sun, time) {
         fade(record,smooth(w0+.1,w0+.26,t));
         set(told,'translate','0 '+((north ? 0 : (1-smooth(w0,w1,t))*26)-smooth(w2,w3,t)*26).toFixed(3)+'px');
         globe.classList.toggle('away',said < .5);
-        const hall = chapel(q);
+        // Whoever rests at these words may go into the record next: its wall is built in that quiet moment.
+        if (said > .99 && !hall?.begun && hall && window.PolarisGL?.resting?.()) { hall.begun = true; window.PolarisGL.quietly(() => { if (on) window.polarisRoom?.open(hall); }); }
+        const den = chapel(q);
         if (aloft && aerie.eased) unveil(q);
         else {
-            fade(shot,hall);
+            fade(shot,den);
             if (aloft) { mask.classList.remove('staged'); shot.waits = false; set(shot,'transformOrigin',flame.x.toFixed(1)+'px '+flame.y.toFixed(1)+'px'); }
         }
         // Once the light is home the candle burns, wherever the page has stopped.
@@ -2878,10 +2883,9 @@ function descend(u, sun, time) {
         window.polarisPen?.('door',3.86,4.07,dimmed('reader') ? -9 : q);
         reader.classList.toggle('away',door < .5);
         // They stand in the dark behind the card, and it goes out through them.
-        const w = step1, m = path ? path.m : 0, gone = !!path && m > path.lens+path.half, close = q > 3.5 && !(path && (path.real ? w >= 1 : path.s > .985));
+        const w = step1, m = path ? path.m : 0, gone = !!path && m > path.lens+path.half, close = q > DARK && !(path && (path.real ? w >= 1 : path.s > .985));
         // The card is drawn a little before anything can be seen of the room. The court behind the doors stays away until they open.
-        stage.hung = q > 3.5;
-        stage.shut = q > 3.6;
+        stage.hung = stage.shut = q > DARK;
         if (q > 1.4 && !gate.classList.contains('hung')) { gate.classList.add('hung'); conduct(); }
         gate.classList.toggle('near',close);
         if (paintDoor) {

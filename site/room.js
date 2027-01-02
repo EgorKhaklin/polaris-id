@@ -384,7 +384,7 @@ l*=.35+.65*h(i*8.8);float w=(eye.z-q.z)/eye.z;gl_Position=vec4(2.*(eye.x*w+q.x-e
     const SPECK = HEAD+'in float l;out vec4 c;void main(){vec2 p=gl_PointCoord*2.-1.;float r=max(0.,1.-dot(p,p));c=vec4(vec3(1.,.70,.38)*l*r*r*.62,1.);}';
 
     /* ---- the room ---- */
-    let hall, oath, picture, five, list, bays, casts, nails = [], canvas, gl = null, R = null, asked = false, size = '', plan = null, stale = true, scale = 0, slow = 0, last = 0, alive = false, pinned = false;
+    let hall, oath, picture, five, list, bays, casts, nails = [], canvas, gl = null, R = null, asked = false, size = '', plan = null, stale = true, scale = 0, slow = 0, last = 0, alive = false, pinned = false, failed = false;
     const fires = Array.from({length:5},(_,i) => ({at:-1,level:0,i})), rings = Array.from({length:16},() => ({at:-1,level:0}));
     let kept = 0, high = 0, before = null, pace = 0, calmed = 0, steps = 0;
     const FILES = {course:'cathedral/course.webp',hewn:'cathedral/hewn.webp'};
@@ -665,6 +665,7 @@ l*=.35+.65*h(i*8.8);float w=(eye.z-q.z)/eye.z;gl_Position=vec4(2.*(eye.x*w+q.x-e
     }
 
     function open(dialog) {
+        // Asked for ahead of time, while the page rests before the way in, and again when somebody goes in. It is built once.
         if (asked) return;
         asked = true;
         hall = dialog;
@@ -674,8 +675,8 @@ l*=.35+.65*h(i*8.8);float w=(eye.z-q.z)/eye.z;gl_Position=vec4(2.*(eye.x*w+q.x-e
         canvas = document.createElement('canvas');
         canvas.className = 'room'; canvas.setAttribute('aria-hidden','true');
         hall.prepend(canvas);
-        hall.classList.add('carving');
-        const end = error => { if (error) console.warn(error.message || error); alive = false; R = null; hall.classList.remove('carving','carved'); canvas.classList.remove('drawn'); };
+        // When the phone takes its memory away the wall goes dark until it is built again. Nothing older ever stands in for it.
+        const end = error => { if (error) { console.warn(error.message || error); failed = true; } alive = false; R = null; hall.classList.remove('carved'); canvas.classList.remove('drawn'); };
         canvas.addEventListener('webglcontextlost',event => { event.preventDefault(); end(); });
         canvas.addEventListener('webglcontextrestored',() => { high = 0; size = ''; canvas.width = 1; build().catch(end); });
         new ResizeObserver(() => { stale = true; }).observe(oath);
@@ -688,5 +689,7 @@ l*=.35+.65*h(i*8.8);float w=(eye.z-q.z)/eye.z;gl_Position=vec4(2.*(eye.x*w+q.x-e
         build().catch(end);
         polarisRoom.end = end;
     }
-    window.polarisRoom = {open,draw(time,lamp) { try { draw(time,lamp); } catch (error) { polarisRoom.end(error); } },get alive() { return alive; }};
+    window.polarisRoom = {open,draw(time,lamp) { try { draw(time,lamp); } catch (error) { polarisRoom.end(error); } },get alive() { return alive; },
+        // Whether the wall can be seen, or will not come: then its words need not wait for it.
+        get there() { return failed || !canvas || canvas.classList.contains('drawn'); }};
 })();

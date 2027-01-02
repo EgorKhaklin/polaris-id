@@ -1398,18 +1398,12 @@ html.js .admitted { height: calc(100svh + var(--run)); }
     background: 0 0/calc(5*var(--pitch)) 100% no-repeat;
     background-position-x: calc(var(--west) + .5*var(--bay) - (var(--at) + .5)*var(--pitch));
 }
-.what.develop .admitted li::before, html:not(.js) .admitted li::before {
-    background-image: url("cathedral/lancets-dark.webp");
-    background-image: image-set(url("cathedral/lancets-dark.avif") type("image/avif"), url("cathedral/lancets-dark.webp") type("image/webp"));
-}
-.what.develop .admitted li::after, html:not(.js) .admitted li::after {
-    background-image: url("cathedral/lancets-lit.webp");
-    background-image: image-set(url("cathedral/lancets-lit.avif") type("image/avif"), url("cathedral/lancets-lit.webp") type("image/webp"));
-}
+
+
 /* The light of the candle behind each window, leaning left and leaning right. */
 .flame { z-index: -2; opacity: 0; pointer-events: none; }
-.what.develop .flame { background-image: url("cathedral/lancets-left.webp"); background-image: image-set(url("cathedral/lancets-left.avif") type("image/avif"), url("cathedral/lancets-left.webp") type("image/webp")); }
-.what.develop .flame.bent { background-image: url("cathedral/lancets-right.webp"); background-image: image-set(url("cathedral/lancets-right.avif") type("image/avif"), url("cathedral/lancets-right.webp") type("image/webp")); }
+
+
 .admitted li > span {
     display: block;
     font: 500 min(2.05vw,2.3cqw,4.6svh)/1.15 var(--font-display);
@@ -1455,10 +1449,7 @@ html.js .admitted { height: calc(100svh + var(--run)); }
     mask-image: linear-gradient(#0000 70.5%,#000 73%),
         linear-gradient(90deg,#000 calc(var(--mid) - .194*var(--pitch)),#0000 calc(var(--mid) - .15*var(--pitch)) calc(var(--mid) + .15*var(--pitch)),#000 calc(var(--mid) + .194*var(--pitch)));
 }
-.what.develop .admitted li > span::before, html:not(.js) .admitted li > span::before {
-    background-image: url("cathedral/lancets-glow.webp");
-    background-image: image-set(url("cathedral/lancets-glow.avif") type("image/avif"), url("cathedral/lancets-glow.webp") type("image/webp"));
-}
+
 .lamps { display: none; }
 .admitted > i { position: absolute; top: calc((var(--cue) + .5)*100svh); width: 1px; height: 1px; }
 /* Before its lamp is lit a window is dark and its name is stone. */
@@ -1593,11 +1584,11 @@ html.js .admitted { height: calc(100svh + var(--run)); }
     html.js .admitted .cast { --wide: calc(.37*var(--plate)); top: calc(1.16*var(--plate) - 2*var(--wide)); left: calc(50% - .5*var(--wide)); }
     html.js .admitted li::after { mask-image: none; }
     html.js .admitted li:nth-child(even)::before, html.js .admitted li:nth-child(even)::after, html.js .admitted li:nth-child(even) .flame { scale: -1 1; }
-    html.js .what.develop .admitted ul::before { background-image: url("cathedral/lancet-wall.webp"); background-image: image-set(url("cathedral/lancet-wall.avif") type("image/avif"), url("cathedral/lancet-wall.webp") type("image/webp")); }
-    html.js .what.develop .admitted li::before { background-image: url("cathedral/lancet-dark.webp"); background-image: image-set(url("cathedral/lancet-dark.avif") type("image/avif"), url("cathedral/lancet-dark.webp") type("image/webp")); }
-    html.js .what.develop .admitted li::after { background-image: url("cathedral/lancet-lit.webp"); background-image: image-set(url("cathedral/lancet-lit.avif") type("image/avif"), url("cathedral/lancet-lit.webp") type("image/webp")); }
-    html.js .what.develop .flame { background-image: url("cathedral/lancet-left.webp"); background-image: image-set(url("cathedral/lancet-left.avif") type("image/avif"), url("cathedral/lancet-left.webp") type("image/webp")); }
-    html.js .what.develop .flame.bent { background-image: url("cathedral/lancet-right.webp"); background-image: image-set(url("cathedral/lancet-right.avif") type("image/avif"), url("cathedral/lancet-right.webp") type("image/webp")); }
+
+
+
+
+
     html.js .admitted li > span { font-size: min(9.4vw,5.1svh); line-height: 1.1; }
     /* The names do not travel with the wall. They stand in the middle, and halfway
        from one window to the next one goes and the other comes, quickly. */
@@ -1660,12 +1651,7 @@ html.js .admitted { height: calc(100svh + var(--run)); }
     background: linear-gradient(90deg,#07080b1f,#07080b8c 46%,#07080be0);
     mask-image: linear-gradient(#0000,#000 34svh,#000 calc(100% - var(--rest)*1.5),#0000);
 }
-.paper.develop .wall::before, html:not(.js) .wall::before {
-    background-image: linear-gradient(90deg,#07080b1f,#07080b8c 46%,#07080be0), url("cathedral/masonry.webp");
-    background-image: linear-gradient(90deg,#07080b1f,#07080b8c 46%,#07080be0),
-        image-set(url("cathedral/masonry.avif") type("image/avif"),url("cathedral/masonry.webp") type("image/webp"));
-    background-size: auto,max(128vw,1500px) auto;
-}
+
 .night .proof { display: block; border: 0; padding-top: max(3.4vw,44px); }
 /* The certification mark keeps its own colors. */
 .night .proof .certification {
@@ -1968,10 +1954,7 @@ html.js .admitted { height: calc(100svh + var(--run)); }
         mask-image: linear-gradient(#0000 20px,#000 190px calc(100% - 52svh),#0000);
     }
     /* Bricks of one wall, none of them the mirror of another. */
-    .paper.develop .wall::before, html:not(.js) .wall::before {
-        background: linear-gradient(#07080b38,#07080b38), url("cathedral/masonry.webp") 38% 0/1300px auto;
-        background: linear-gradient(#07080b38,#07080b38), image-set(url("cathedral/masonry.avif") type("image/avif"),url("cathedral/masonry.webp") type("image/webp")) 38% 0/1300px auto;
-    }
+
     /* The stone of the windows goes on under their names and gives way to it. */
     .wall::after {
         content: "";
@@ -1981,10 +1964,7 @@ html.js .admitted { height: calc(100svh + var(--run)); }
         height: 210px;
         mask-image: linear-gradient(#000 20px,#0000 190px);
     }
-    .paper.develop .wall::after, html:not(.js) .wall::after {
-        background: url("cathedral/lancet-wall.webp") calc(50vw - .5*var(--bay)) calc(-1*var(--under,0px))/calc(2*var(--bay)) calc(3*var(--plate));
-        background-image: image-set(url("cathedral/lancet-wall.avif") type("image/avif"),url("cathedral/lancet-wall.webp") type("image/webp"));
-    }
+
     .night .proof { padding-top: clamp(22px,4.5svh,44px); }
     .night .proof .certification { justify-items: center; text-align: center; }
     .night .record { padding-top: 0; text-align: center; }
@@ -2239,7 +2219,7 @@ main [tabindex="-1"]:focus { outline: none; }
     html.js .band, html.js.night .prologue { height: auto; }
     html.js .admitted { --run: 0svh; height: auto; }
     .five { position: static; min-height: 0; }
-    .night .admitted li::after { opacity: 1; animation: none; background-image: url("cathedral/lancets-lit.webp"); }
+    .night .admitted li::after { opacity: 1; animation: none; }
     html.js.night :is(#hero,#hero .h1,#hero > .shot,#hero .callout,#band .band-label,.close-ask) { opacity: 1 !important; transform: none !important; translate: none !important; visibility: visible !important; }
     html.js.night:not(.flat) #close .close-frame { margin-top: 0; }
     html.js.night #band + .why { margin-top: 0 !important; }
