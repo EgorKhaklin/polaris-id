@@ -46,7 +46,7 @@ coordinates the pinned section.
   invitation under one moving lamp. Without WebGL the invitation is a still
   picture. With reduced motion every section stands by itself.
   The scene at the closed doors tells when they would open: the light visits
-  the signs for a PIN, a fingerprint, a face and an iris, and the four cases
+  the signs for a PIN, a fingerprint, a face and an iris, and the three cases
   stand below. It has no controls. These scenes use no NFC, sensors, biometric
   data or real credentials.
   Keep evidence statements in sync with

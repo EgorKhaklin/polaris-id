@@ -30,13 +30,16 @@ function hall({reduce = false} = {}) {
     return {reader:window.polarisReader,signs,listen,at:ms => time = ms,lit:() => signs.map(sign => +sign.lit.has('lit')).join('')};
 }
 
-test('the scene at the doors has nothing to press, and all four cases can be read at once', () => {
+test('the scene at the doors has nothing to press, and all three cases can be read at once', () => {
     const html = scene();
     assert.doesNotMatch(html,/<(input|button|select|form|canvas|a)\b/);
     assert.doesNotMatch(source('reader.js'),/getUserMedia|mediaDevices|fetch\(|PolarisGL|getContext/,'no sensor, no request and no drawing of its own');
     const cases = [...html.matchAll(/<div class="([^"]+)"><dt>([^<]+)<\/dt><dd><strong>([^<]+)<\/strong> <span>([^<]+)<\/span>/g)].map(found => found.slice(1));
     assert.deepEqual(cases.map(([kind,name,word]) => [kind.split(' ')[0],name,word]),[
-        ['yes','Active','It opens.'],['no','Revoked','It stays shut.'],['no','Stolen','It stays shut.'],['yes','Under duress','It opens.']]);
+        ['yes','Active','It opens.'],['no','Revoked','It stays shut.'],['no','Stolen','It stays shut.']]);
+    // What happens to somebody who is forced is told once, in the certificates room.
+    assert.equal(source('index.html').match(/Under duress/g).length,1);
+    assert.match(source('index.html'),/Under duress<\/small>[\s\S]{0,200}Enter a second PIN\. The card accepts it like the first\./);
     assert.ok(cases.every(([,,,why]) => why.length > 20));
     assert.deepEqual([...html.matchAll(/<\/i><span>([^<]+)<\/span><\/li>/g)].map(found => found[1]),['PIN','Fingerprint','Face','Iris']);
     // No rule hides one of the cases until something has been done.

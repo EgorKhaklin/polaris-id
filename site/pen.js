@@ -41,6 +41,8 @@
         return [ini,plain];
     }
     const kept = new WeakMap();
+    // Where the pen lifts off when the letter is done.
+    const last = ({strokes}) => { const {rule,long} = strokes[strokes.length-1], {x,y} = rule.getPointAtLength(long); return [x,y]; };
     function penOf(ini) {
         if (kept.has(ini)) return kept.get(ini);
         const letter = /ini-([A-Z])/.exec(ini.className)[1], svg = ini.querySelector('svg'), way = WAYS[letter];
@@ -57,6 +59,7 @@
         pen.nib = shape('g',svg,{class:'ini-nib'});
         shape('circle',pen.nib,{r:170,fill:'url(#ini-glow)'});
         shape('circle',pen.nib,{r:13,fill:'#fffaf0'});
+        pen.spot = last(pen);
         kept.set(ini,pen);
         return pen;
     }
@@ -68,7 +71,7 @@
         if (!pen || pen.at === at) return;
         pen.at = at;
         ini.classList.toggle('ini-wet',at < 1);
-        if (at === 1) return;
+        if (at === 1) { pen.spot = last(pen); return; }
         const run = Math.min(1,at/WET), head = pen.length*(run+run*(1-run)*(run-.5)), tail = pen.length*TAIL;
         const cold = Math.max(0,head-tail)+(at > WET ? Math.min(tail,head)*(at-WET)/(1-WET) : 0), mid = head-.38*(head-cold);
         let on = pen.strokes[0];

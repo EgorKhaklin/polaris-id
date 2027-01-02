@@ -78,7 +78,7 @@ To check the preview catalog and page aliases, run
   blue first and red last, so no flame ends as a gray spot on stone. That
   gallery stood behind an earlier scene until the table took its place.
 - `ledge.py` models the oak table and candles of an earlier scene.
-- `door.test.cjs` holds the scene at the doors: nothing to press, four signs lit in their order, four
+- `door.test.cjs` holds the scene at the doors: nothing to press, four signs lit in their order, three
   cases to read at once. The card in it is the live one of `site/presentation.js`.
 - `keys.py` models the sixteen keys beside the list of tested projects, each
   with the shadow it throws on the wall. `keys` is its sheet: eight to a row.

@@ -2,7 +2,7 @@
    Copyright 2026 Egor Khaklin and the Polaris contributors */
 
 /* The card before the closed doors. One room, exactly as high as the window: the question, the card in the middle of
-   the hall, the four signs the light goes to, and the four cases on the dark floor. Nothing in it is pressed, and
+   the hall, the four signs the light goes to, and the three cases on the dark floor. Nothing in it is pressed, and
    nothing in it changes its place. The doors themselves are .gate in passage.css, the card is #laminate. */
 .reader {
     /* --u: a hundredth of the window. passage.js gives it to a phone whose bars come and go. */
@@ -86,12 +86,11 @@
 .proofs span { font: 500 max(12px,min(.95vw,calc(1.9*var(--u))))/1.2 var(--font-display); letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; color: #c9bda9; text-shadow: 0 1px 9px #050407; }
 .proofs .lit span { color: #ffe9c6; }
 
-/* What can have happened to a card, and whether the door opens: four stars on one thread. */
-.cases { grid-area: cases; position: relative; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); column-gap: 2.6vw; width: min(100%,calc(170*var(--u))); margin: 0; }
+/* What can have happened to a card, and whether the door opens: three stars on one thread. */
+.cases { grid-area: cases; position: relative; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); column-gap: 2.6vw; width: min(100%,calc(138*var(--u))); margin: 0; }
 .cases::before { content: ""; position: absolute; top: .72em; left: 6%; right: 6%; height: 1px; background: linear-gradient(90deg,#c0976200,#c0976270 14% 86%,#c0976200); }
 .cases > div { --flame: var(--yes); position: relative; padding-top: 2em; }
 .cases > .no { --flame: var(--no); }
-.cases > .secret { --flame: #a9c9ff; }
 .cases > div::before { content: ""; position: absolute; left: 50%; top: 0; width: 1.44em; height: 1.44em; translate: -50%; background: var(--flame); -webkit-mask: var(--spike); mask: var(--spike); scale: 1.5; }
 .cases dt { font: 500 max(12.5px,min(1.02vw,calc(2*var(--u))))/1.25 var(--font-display); letter-spacing: .07em; text-transform: uppercase; color: #d9ccb8; }
 .cases dd { margin: 0; font: 400 max(13px,min(1.06vw,calc(2.05*var(--u))))/1.45 var(--font-sans); color: var(--nave-ink-2); }
@@ -112,7 +111,7 @@
     .proofs li { width: auto; gap: max(5px,calc(.9*var(--u))); }
     .proofs li:nth-child(3) { grid-column: auto; }
     .proofs span { font-size: clamp(10px,min(2.9vw,calc(1.7*var(--u))),17px); letter-spacing: .035em; }
-    .cases { --lead: clamp(104px,31vw,250px); grid-template-columns: minmax(0,1fr); width: min(100%,calc(70*var(--u))); margin-top: calc(2.3*var(--u)); row-gap: calc(1.5*var(--u)); text-align: left; }
+    .cases { --lead: clamp(104px,31vw,250px); grid-template-columns: minmax(0,1fr); width: min(100%,calc(70*var(--u))); margin-top: calc(3*var(--u)); row-gap: calc(2.5*var(--u)); text-align: left; }
     .cases::before { top: 1.2em; bottom: 2.4em; left: calc(.68em - .5px); right: auto; width: 1px; height: auto; background: linear-gradient(#c0976200,#c0976270 8% 92%,#c0976200); }
     .cases > div { display: grid; grid-template: auto minmax(min-content,1fr) / var(--lead) minmax(0,1fr); align-items: start; column-gap: 3.4vw; padding: 0 0 0 1.9em; font-size: clamp(12px,min(3.68vw,calc(1.95*var(--u))),20px); }
     .cases > div::before { left: 0; top: -.05em; width: 1.36em; height: 1.36em; translate: none; }
@@ -132,7 +131,7 @@
     .proofs { column-gap: 2.2vw; }
     .proofs li { gap: 4px; }
     .proofs span { font-size: clamp(9.5px,1.28vw,12px); letter-spacing: .03em; }
-    .cases { column-gap: 2vw; width: 100%; }
+    .cases { column-gap: 2vw; width: min(100%,82vw); }
     .cases::before { top: .5em; }
     .cases > div { padding-top: 1.05em; font-size: 12px; }
     .cases > div::before { width: 1em; height: 1em; }
@@ -148,7 +147,7 @@
     .proofs i, .proofs span { transition: color .5s ease; }
     /* A place to stay at: for --stay of the page it stands still, and only then does the card leave with the visitor.
        The window itself holds the room, from the first look at it until its words are gone. No script carries it. */
-    html.js.night.through #reader.reader { --stay: 26svh; margin-top: 36svh; border-top: var(--stay) solid transparent; min-height: calc(100svh + .66*var(--fall) + var(--stay)); overflow: clip visible; }
+    html.js.night.through #reader.reader { --stay: 26svh; margin-top: 78svh; border-top: var(--stay) solid transparent; min-height: calc(100svh + .66*var(--fall) + var(--stay)); overflow: clip visible; }
     html.js.night.through #reader > .room-view.room-view { position: absolute; inset: 0 0 auto; }
     html.js.night.through #reader.coming > .room-view.room-view { position: fixed; }
     html.js.night.through #reader.away > .room-view { pointer-events: none; }

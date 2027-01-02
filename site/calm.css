@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0
    Copyright 2026 Egor Khaklin and the Polaris contributors */
 
-/* The quiet pages between the scenes. They are paper: they lie over the film and slide like any other page, and nothing in
-   them has to be pressed. Two things live: the first letter is written as it comes up, and the candle by the mask burns. passage.js draws nothing while one covers
+/* The quiet pages between the scenes. They are paper: they lie over the film and slide like any other page, only the
+   first one comes in from the side (passage.css, .glide), and nothing in them has to be pressed. Two things live: the first letter is written as it comes up, and the candle by the mask burns. passage.js draws nothing while one covers
    the whole window. */
 .calm {
     --edge: max(6vw,var(--gutter),env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
@@ -68,6 +68,8 @@
     .calm .gloss { font-size: clamp(20px,5.5vw,36px); }
     .calm .lead { font-size: 1.08em; max-width: none; }
     .calm figure { margin: 6px calc(-1*var(--edge)) 0; }
+    /* The envelope first. The rose of the scene before waits over its corner until the title is written. */
+    #invitation .calm-in > figure { order: -1; margin-top: -3svh; }
     .facts { grid-template-columns: minmax(0,1fr); gap: 30px; margin-top: 26px; }
     .facts dt, .whom dt { font-size: clamp(23px,6.1vw,38px); }
     .calm.people figure { margin-top: 6px; order: 0; }
@@ -75,6 +77,9 @@
 }
 @media (min-width: 540px) and (max-height: 540px) and (orientation: landscape) {
     .calm { padding-block: 62px 56px; font-size: 15px; }
+    /* A phone on its side has room for two columns, and the title is in the window with its picture. */
+    .calm-in, .calm.people .calm-in { grid-template-columns: minmax(0,1fr) minmax(0,.84fr); column-gap: 30px; align-items: start; }
+    #invitation .calm-in > figure, .calm.people figure { order: 0; margin: 0; }
     .calm h2 { font-size: 34px; }
     .calm .gloss { font-size: 18px; }
     .facts { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 24px; margin-top: 30px; }
