@@ -930,13 +930,13 @@
             gl.enable(gl.DEPTH_TEST);
             gl.depthFunc(gl.LEQUAL);
             gl.enable(gl.CULL_FACE);
-            let width,height,owner,share=1,worth=0,nudge=[0,0],resting=false;
+            let width,height,owner,share=1,worth=0,nudge=[0,0],resting=false,drawnAt=1;
             const smooth=device?still(gl):null;
             const max=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
             new ResizeObserver(()=>{dirty=true;}).observe(canvas);
             const paint=(time,pose,aperture,light,settings)=>{
                 // A canvas of another size is a new canvas, and that takes a moment. In the one long shot it waits for a moment of rest.
-                const wanted=window.PolarisGL.share(worth),portion=resting?1:window.polarisTake?.keeps&&!window.polarisTake.calm()&&canvas.width>2&&share-wanted<.25?share:wanted;
+                const kit=window.PolarisGL,wanted=kit.phone?1:kit.share(worth),portion=resting?1:window.polarisTake?.keeps&&!window.polarisTake.calm()&&canvas.width>2&&share-wanted<.25?share:wanted;
                 if(dirty||share!==portion||owner!==canvas.parentNode) {
                     width=canvas.clientWidth;
                     height=canvas.clientHeight;
@@ -944,7 +944,7 @@
                     // A full-height 3x phone and a large Retina display
                     // otherwise allocate several multisampled 4K surfaces.
                     worth=worthOf(width,height,max);
-                    share=resting?1:window.PolarisGL.share(worth);
+                    share=resting||kit.phone?1:kit.share(worth);
                     const dpi=share*worth;
                     const across=Math.round(width*dpi),tall=Math.round(height*dpi);
                     if(canvas.width!==across) canvas.width=across;
@@ -953,7 +953,12 @@
                     gl.useProgram(object);
                     gl.uniform2f(u.resolution,canvas.width,canvas.height);
                     dirty=false;
+                    drawnAt=1;
                     owner=canvas.parentNode;
+                }
+                if(kit.phone) {
+                    const part=resting?1:kit.crisp(),[w,h]=kit.soften(gl,part);
+                    if(part!==drawnAt) { drawnAt=part;gl.useProgram(object);gl.uniform2f(u.resolution,w,h); }
                 }
                 const view=pose(width,height);
                 if(!view) return false;                     // only the sheet itself was asked for
@@ -1028,10 +1033,13 @@
             };
             // While it moves it is drawn once for every frame. As soon as it lies still it is drawn eight times more, each time
             // moved by a part of a pixel, and what is shown is the mean: edges and fine lines without a step in them.
-            let last=0,turn=0;
+            let last=0,turn=0,sharper=0;
             async function settle(args,mine) {
                 await new Promise(requestAnimationFrame);
                 if(mine!==turn||gl.isContextLost()||canvas.width<2||document.hidden) return;
+                // On a phone not while the page goes by, and not for a scene the visitor has left.
+                const kit=window.PolarisGL;
+                if(kit?.phone) { if(kit.distant(canvas)>.2) return; if(!kit.resting()) { last=setTimeout(settle,700,args,mine);return; } }
                 resting=true;
                 const again=()=>{ gl.useProgram(object);solid.bind();return paint(...args); };
                 try {
@@ -1057,7 +1065,11 @@
                 resting=false;
                 clearTimeout(last);
                 const drawn=paint(...args);
-                if(drawn&&smooth) last=setTimeout(settle,140,args,turn);
+                // Drawn with fewer points while the page went by: once more with all of them as soon as it slows down.
+                clearTimeout(sharper);
+                if(drawn&&drawnAt<1) { const mine=turn,again=()=>{ if(mine!==turn||gl.isContextLost()||canvas.width<2) return; if(window.PolarisGL.crisp()<1) { sharper=setTimeout(again,90);return; } gl.useProgram(object);solid.bind();paint(...args); }; sharper=setTimeout(again,200); }
+                // Eight pictures take a sheet as large as the card's own room. A phone makes it once the page has really come to rest, not at every pause of the thumb.
+                if(drawn&&smooth) last=setTimeout(settle,window.PolarisGL?.phone?1400:140,args,turn);
                 return drawn;
             };
         }
@@ -1073,7 +1085,8 @@
             canvas.width=dpi?Math.round(width*dpi):1;
             canvas.height=dpi?Math.round(height*dpi):1;
             dirty=true;
-            const options={alpha:true,antialias:true,depth:true},kit=window.PolarisGL;
+            // Its layers are drawn from the back to the front, so the card needs nobody to remember what is nearer. On a phone that memory is a third of all it takes.
+            const options={alpha:true,antialias:true,depth:!(window.PolarisGL?.phone&&!device)},kit=window.PolarisGL;
             const gl=kit.context(canvas,options,null,'webgl2')||kit.context(canvas,options);
             if(!gl) return loading=Promise.resolve(false);
             loading=Promise.resolve().then(()=>Promise.all([window.polarisArtwork(),window.PolarisGL.vault()]))

@@ -490,7 +490,7 @@
             if(held||pickup) release();
             return null;
         }
-        const wide=innerWidth,high=tall||innerHeight,end=goal?aloft(goal,wide,high):square(wide,high);
+        const told=window.polarisView,wide=told?told.w:innerWidth,high=tall||(told?told.h:innerHeight),end=goal?aloft(goal,wide,high):square(wide,high);
         // The stars go with the card, also while it is still held off its own middle.
         const cast=(pose,w,h,[dx,dy,dz,turn]=[0,0,0,0])=>{
             const eye=camera(pose,w,h),c=cos(turn),s=sin(turn);

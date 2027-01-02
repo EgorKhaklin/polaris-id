@@ -114,6 +114,10 @@ To check the preview catalog and page aliases, run
   on the name.
 - After a change to a photograph in `cathedral/`, `prints.sh` makes its AVIF
   copy.
+- `halves.cjs` makes the pictures in `cathedral/s`, `cathedral/tower/s` and two in
+  `cathedral/night/s`: half as wide and as high, for phones. All of them lie in a phone's memory at
+  once, so nothing is made again while the page moves. `s/cloister-court` is the court at 1,672
+  pixels (`cwebp -resize 1672 0 -q 90`).
 - `stills.cjs` prints the first pose of the reader, the age dial, the sphere
   and the card from the live scenes, with real transparency. Run it with a
   preview open whenever one of them changes, and copy the card's geometry that

@@ -21,6 +21,7 @@
     const give = why => { if (T.failed) return; T.failed = true; try { scene?.dispose?.(); } catch {} scene = null; if (!/lost|twice/.test(why)) aloft(false); T.keeps = false; T.live = T.on = false; T.why = String(why); root.classList.remove('take','take-front'); cv.remove(); star?.remove(); low?.remove(); document.dispatchEvent(new Event('plr-take')); };
     if (!gl) { give(window.cathedral ? 'no webgl2' : 'no building'); return; }
     T.wanted = true; main.prepend(cv);
+    const win = window.polarisView || {get y() { return scrollY; },get w() { return innerWidth; },get h() { return innerHeight; }};      // see pre.js
     let stirred = -1e4; addEventListener('scroll',() => { stirred = performance.now(); },{passive:true}); T.calm = () => performance.now()-stirred > 350;      // whether the page lies still
     const guide = (name,parent) => { const n = document.createElement('div'); n.className = 'guide '+name; n.setAttribute('aria-hidden','true'); for (let i = 0; i < 6; i++) { const s = document.createElement('i'); s.className = 'spark'; s.style.opacity = 0; n.append(s); } for (const c of ['halo','north']) { const s = document.createElement('i'); s.className = c; n.append(s); } parent.append(n); return n; };
     star = guide('take-star',main); low = guide('low-star',pin);
@@ -34,7 +35,7 @@
     const start = () => { if (begun || T.failed) return; if (falls > 1) { give('it went down twice'); return; } begun = true; if (!document.hidden) aloft(true); begin().catch(e => { if (e !== OVER) give(e); }); };
     async function begin() {
         const mine = ++turn, over = () => { if (mine !== turn) { made?.dispose?.(); throw OVER; } }; let made = null;
-        made = await window.cathedral.open(cv,{files:NIGHT,lean}); over(); scene = made; T.sharp = () => made.window.scale; T.held = () => made.pace?.held ?? 1; T.ms.first = performance.now()-t0; size(true);
+        made = await window.cathedral.open(cv,{files:NIGHT,lean,phone:!!window.PolarisGL?.phone}); over(); scene = made; T.sharp = () => made.window.scale; T.held = () => made.pace?.held ?? 1; T.ms.first = performance.now()-t0; size(true);
         if (scene.light) window.polarisCard && (window.polarisCard.room = scene.light);
         // The first picture is drawn, unseen, before anything is taken away for it.
         if (T.t < .004) { paint(performance.now(),true); if (blank()) throw new Error('it draws nothing'); await breath(); over(); T.live = true; call(); }
@@ -63,11 +64,11 @@
     // The height of the picture is told by the browser when it changes. To ask for it in every picture would have the whole page laid out anew each time.
     let tall = cv.clientHeight || 0; if (window.ResizeObserver) new ResizeObserver(() => { const now = cv.clientHeight || 0; if (now && now !== tall) { tall = now; wakeUp(); } }).observe(cv);
     // The bars of a phone slide away with the first swipe and the window grows, but the page stays laid out as it was: so does the picture, or the arch would part from the court behind it.
-    let held = [0,0]; const bars = d => d === 0 || touch.matches && (small || abs(d) < 130), high_ = () => { const w = innerWidth, h = innerHeight; if (framed && framed.w === w && bars(framed.h-h)) held = [w,framed.h]; else if (held[0] !== w || !bars(h-held[1])) held = [w,h]; return held[1]; };
-    const size = force => { if (asleep && !force) return [innerWidth,high_(),max(innerHeight,tall)]; const D = min(lean && !small ? 1.5 : 2,devicePixelRatio || 1), w = innerWidth, h = max(innerHeight,tall), key = [w,h,D].join(); if (key !== sized || force === true) { sized = key; scene?.size(w,high_(),h,D); dirty = true; } return [w,high_(),h]; };
+    let held = [0,0]; const bars = d => d === 0 || touch.matches && (small || abs(d) < 130), high_ = () => { const w = win.w, h = win.h; if (framed && framed.w === w && bars(framed.h-h)) held = [w,framed.h]; else if (held[0] !== w || !bars(h-held[1])) held = [w,h]; return held[1]; };
+    const size = force => { if (asleep && !force) return [win.w,high_(),max(win.h,tall)]; const D = min(lean && !small ? 1.5 : 2,devicePixelRatio || 1), w = win.w, h = max(win.h,tall), key = [w,h,D].join(); if (key !== sized || force === true) { sized = key; scene?.size(w,high_(),h,D); dirty = true; } return [w,high_(),h]; };
     // A room or two further down its large pictures are given back, and fetched again when the visitor turns round.
     // To give them back takes the chip a moment: it waits until the page lies still. To fetch them it does not wait.
-    let napping = 0; const nap = () => { if (!scene || !T.whole) return; const past = T.u > 1 && marks ? (scrollY-marks[2])/innerHeight : 0, far = past > (T.keeps ? 3 : 1.2); clearTimeout(napping); if (far === asleep) return; if (far ? !T.calm() && !(small && past > 2) : window.PolarisGL?.hasty?.()) { napping = setTimeout(nap,far ? 300 : 90); return; } asleep = far; if (far) { scene.rest?.(); cv.width = cv.height = 1; sized = ''; } else Promise.resolve(size(true) && scene.wake?.()).then(() => { dirty = true; wakeUp(); },give); };
+    let napping = 0; const nap = () => { if (window.PolarisGL?.phone || !scene || !T.whole) return; const past = T.u > 1 && marks ? (win.y-marks[2])/win.h : 0, far = past > (T.keeps ? 3 : 1.2); clearTimeout(napping); if (far === asleep) return; if (far ? !T.calm() && !(small && past > 2) : window.PolarisGL?.hasty?.()) { napping = setTimeout(nap,far ? 300 : 90); return; } asleep = far; if (far) { scene.rest?.(); cv.width = cv.height = 1; sized = ''; } else Promise.resolve(size(true) && scene.wake?.()).then(() => { dirty = true; wakeUp(); },give); };
     // How the page frames the court behind the arch: where the arch stands in the window, how long the lens is, where her face is. The page knows (fall.plan); until it does, a good guess.
     let framed = null, guess = null;
     const frame = () => { const [w,h,high] = size(), key = w+'x'+h+'x'+high; if (guess?.key !== key) guess = Object.assign(way_.frame(w,h,high),{key}); return framed && framed.w === w && framed.h === h ? framed : guess; };
@@ -100,7 +101,7 @@
             for (let i = 0; i < 6; i++) { let left = (i+1)*(.07+.004*i)*size, [a,b] = spot; for (let n = 1; n < wake.length && left > 0; n++) { const run = hypot(wake[n][0]-a,wake[n][1]-b), part = min(1,left/(run || 1)); a = mix(a,wake[n][0],part); b = mix(b,wake[n][1],part); left -= run; } place(parts[i],a,b,size*(.165-.016*i)/320*8); parts[i].style.opacity = (stir*(.56-.065*i)).toFixed(3); } }
     }
     const beatOf = time => { const step = flight.time ? min(.06,max(.001,(time-flight.time)/1000)) : .016; flight.time = time; flight.seconds += step; return step; };
-    const reach = s => { const L = s.lamp, small_ = min(innerWidth,innerHeight); return {p:L.p,at:L.at,z:L.z,size:clamp(.42*s.f/max(1.2,L.z),.052*small_,.23*small_)}; };
+    const reach = s => { const L = s.lamp, small_ = min(win.w,win.h); return {p:L.p,at:L.at,z:L.z,size:clamp(.42*s.f/max(1.2,L.z),.052*small_,.23*small_)}; };
     T.rise = (way, ends, time) => {
         if (T.failed || !T.wanted) return false;
         if (!T.on) { if (T.live && (way <= .012 || T.whole)) comeOn(); }
@@ -108,7 +109,7 @@
         if (!T.on) return true;
         if (T.u > -.12) return true;                                                                    // from here on the way down has it
         if (!(way > .012 && ends) || way > 1.12) { bright = null; dark(); return true; }
-        flight.shown = true; const step = beatOf(time), b = flight.seconds, flicker = 1+.035*sin(b*7.1)+.025*sin(b*12.7+1), s = pose(T.t), go = reach(s), h = high_(), w = innerWidth, little = min(w,h);
+        flight.shown = true; const step = beatOf(time), b = flight.seconds, flicker = 1+.035*sin(b*7.1)+.025*sin(b*12.7+1), s = pose(T.t), go = reach(s), h = high_(), w = win.w, little = min(w,h);
         // Home over the edge of the card, or out from its mark.
         const live = ends.start || ends.sun, [,,facing = 1,great = 1] = live, nearly = (now,to_,rate) => abs(to_-now) < .002 || way >= .3 ? to_ : now+(to_-now)*(1-exp(-step*rate));
         flight.warm = nearly(flight.warm,smooth(.012,.045,way),26); flight.lift = nearly(flight.lift,even(.06,.37,.3,way)*smooth(.35,.8,flight.warm),30); const out = flight.lift;
@@ -127,8 +128,8 @@
         if (plan && !(framed && framed.of === plan)) framed = Object.assign(way_.frame(plan.width,plan.height,plan.high),{lens:plan.lens,z:plan.z,y:plan.y,axis:plan.axis,face:plan.face,of:plan});
         const s = pose(T.t), there = u >= 1, v = s.v, tilt = T.t > .72 ? 1.43 : max(0,(90-s.tilt)*PI/180), L = s.lamp;
         if (u > -.12 && !there) {
-            flight.shown = true; const step = beatOf(time), b = flight.seconds, flicker = 1+.035*sin(b*7.1)+.025*sin(b*12.7+1), off = smooth(.0,.16,u), from = off < 1 && (typeof sun === 'function' ? sun({tilt,lens:s.f/high_()}) : sun) || [.76*innerWidth,.5*high_()], little = min(innerWidth,innerHeight);
-            const sway = smooth(.1,.2,u)*(1-smooth(.7,.9,v)), home = rest ? smooth(.62,.985,v) : 0, goal = rest ? [rest.x,rest.y] : L.at, at = [0,1].map(i => mix(mix(from[i],L.at[i],off),goal[i],home)), spot = [at[0]+sway*.004*innerWidth*sin(b*.9),at[1]+sway*.006*high_()*sin(b*1.3+1)], glow = smooth(-.12,.02,u)*(rest ? 1 : 1-smooth(.92,1,v)), size_ = mix(mix(.16*little*mix(.7,1,smooth(-.05,.1,u)),clamp(.42*s.f/max(1.2,L.z),.052*little,.23*little),off),rest?.size || 0,home);
+            flight.shown = true; const step = beatOf(time), b = flight.seconds, flicker = 1+.035*sin(b*7.1)+.025*sin(b*12.7+1), off = smooth(.0,.16,u), from = off < 1 && (typeof sun === 'function' ? sun({tilt,lens:s.f/high_()}) : sun) || [.76*win.w,.5*high_()], little = min(win.w,win.h);
+            const sway = smooth(.1,.2,u)*(1-smooth(.7,.9,v)), home = rest ? smooth(.62,.985,v) : 0, goal = rest ? [rest.x,rest.y] : L.at, at = [0,1].map(i => mix(mix(from[i],L.at[i],off),goal[i],home)), spot = [at[0]+sway*.004*win.w*sin(b*.9),at[1]+sway*.006*high_()*sin(b*1.3+1)], glow = smooth(-.12,.02,u)*(rest ? 1 : 1-smooth(.92,1,v)), size_ = mix(mix(.16*little*mix(.7,1,smooth(-.05,.1,u)),clamp(.42*s.f/max(1.2,L.z),.052*little,.23*little),off),rest?.size || 0,home);
             const z = off < 1 ? mix(1.85,max(.4,L.z),off**2) : max(.4,L.z); bright = {p:back(s,spot,z),at:spot,z,k:max(glow,.001)}; light(spot,size_,glow,0,flicker,step);
         } else if (there) { bright = null; dark(); }
         return {tilt,lens:s.f/high_(),hidden:!s.open,there,look:s.tilt*PI/180,zoom:.93+.07*smooth(.2,.8,v),risen:smooth(.842,.872,T.t),kindle:smooth(.54,.88,v)};
@@ -145,7 +146,7 @@
         // The card hangs in this room: a board of its size, so far from the eye. It takes the light of candles and moon from what is behind and below it.
         const hung = window.polarisCard?.hung; let board = null;
         if (hung && !T.plain && hung.there > .01 && now-hung.at < 400 && t < .2) { const Z = 5.6, [m,r,u] = [hung.middle,hung.right,hung.up].map(([x,y,near]) => back(s,[x,y],Z/near)); board = {c:m,u:r.map((v,i) => v-m[i]),v:u.map((v,i) => v-m[i]),k:hung.there*(1-smooth(.08,.2,t))}; if (board.k < .02) board = null; }
-        T.shown = scene.draw(t,now/1000,{board,moving:still < .1 && !unseen,camera:{eye:s.eye,tilt:s.tilt,f:s.f,x:s.x,y:s.y},spark,veil:veiled,unseen:!!unseen}); T.frames?.push(gap);
+        T.shown = scene.draw(t,now/1000,{board,moving:still < .1 && !unseen,swift:window.PolarisGL?.crisp?.() ?? 1,camera:{eye:s.eye,tilt:s.tilt,f:s.f,x:s.x,y:s.y},spark,veil:veiled,unseen:!!unseen}); T.frames?.push(gap);
     }
     // A few points of the first picture, read back once: where a driver draws nothing, or one color only, the photograph is better.
     const blank = () => { if (scene.blank) return scene.blank(); if (gl.isContextLost()) return false; const W = cv.width, H = cv.height, p = new Uint8Array(4*W), seen = new Set(); gl.bindFramebuffer(gl.FRAMEBUFFER,null); for (const y of [.12,.3,.55]) { gl.readPixels(0,round(H*y),W,1,gl.RGBA,gl.UNSIGNED_BYTE,p); for (let x = 0; x < W; x += 7) seen.add(p[4*x]>>3); } T.tones = seen.size; return seen.size < 4 || gl.getError() === gl.OUT_OF_MEMORY; };
@@ -163,5 +164,5 @@
     cv.addEventListener('webglcontextlost',e => { e.preventDefault(); lean = true; turn++; T.live = T.whole = T.on = asleep = false; try { scene?.dispose?.(); } catch {} scene = null; dark(); root.classList.remove('take','take-front'); T.front = false; dim(); clearTimeout(lost); lost = setTimeout(() => give('context lost'),document.hidden ? 60000 : 9000); });
     cv.addEventListener('webglcontextrestored',() => { clearTimeout(lost); if (T.failed) return; T.again = (T.again || 0)+1; if (T.again > 3) { give('context lost again'); return; } sized = ''; dirty = true; begun = false; start(); });
     quiet.addEventListener('change',() => { if (quiet.matches) { give('no motion wanted'); root.classList.remove('take-long'); } });
-    T.pose = pose; T.scene = () => scene; T.cv = cv; setTimeout(() => { if (scrollY < 2*innerHeight) start(); },0);
+    T.pose = pose; T.scene = () => scene; T.cv = cv; setTimeout(() => { if (win.y < 2*win.h) start(); },0);
 })();
