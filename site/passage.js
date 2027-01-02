@@ -1120,7 +1120,8 @@ async function beam(canvas) {
     const papers = ['#invitation','#people'].map(id => document.querySelector(id)), candle = document.querySelector('.candle');
     let leaves_ = null, inks = [], quill = [[1e9,2e9],[1e9,2e9]], slide = [1e9,2e9], parted = 1e9, heads = [1e9,1e9], sheets = [[0,0],[0,0]], ball_ = 0, gate_ = 0;
     // The film's time at which the globe is uncovered, and the one at which the next page begins to cover it. BLOOM: how far the rose may go; DARK: the hall before the light is in it.
-    const BLOOM = -1.12, DARK = 3.6, uncovers = () => aloft ? 1+far(.45) : 1.5, covers_ = () => aloft ? 1+far(4.5) : 1.9;
+    // WRITE: how many windows longer the globe's film waits for the light, which first writes the letter of its title.
+    const WRITE = .62, BLOOM = -1.12, DARK = 3.6, uncovers = () => aloft ? 1+far(.45) : 1.5, covers_ = () => aloft ? 1+far(4.5) : 1.9;
     const PASS = {from:3.46,to:4,more:.35}, broad = PASS.to-PASS.from+PASS.more;
     const slowed = r => r <= PASS.from ? r : r <= PASS.from+broad ? PASS.from+(r-PASS.from)*(PASS.to-PASS.from)/broad : r-PASS.more;
     const spread = q => q <= PASS.from ? q : q <= PASS.to ? PASS.from+(q-PASS.from)*broad/(PASS.to-PASS.from) : q+PASS.more;
@@ -1625,7 +1626,15 @@ async function beam(canvas) {
             const write = Math.max(mix(...slide,.735),heads[0]-.92*height);
             quill = [[write,Math.max(slide[1]+.10*height,write+.25*height)],[heads[1]-.80*height,heads[1]-.44*height]];
         }
+        const film = globe.offsetTop+(uncovers()-GLOBE.top)*height;
         inks = papers.map((paper,i) => { const ini = $('h2 .ini',paper), box = on_(i,ini?.querySelector('svg')); paper.classList.toggle('led',!!box && !!aloft && !!chartOf); return box && {ini,...box}; });
+        {
+            // The title by the globe stands still in the window. Its letter is begun as soon as the paper has left the place, and is done before the light goes on.
+            const ini = $('.statement .ini',told), box = ini?.querySelector('svg')?.getBoundingClientRect(), own = rooms[0].getBoundingClientRect(), last = $('.record-book > summary',told)?.getBoundingClientRect();
+            inks[2] = aloft && box?.width ? {ini,x:box.left-own.left,y:box.top-own.top,w:box.width,h:box.height,right:(last?.right || box.right)-own.left} : null;
+            const from = inks[2] && Math.max(film-.60*height,sheets[0][1]-inks[2].y+.10*height);
+            quill[2] = inks[2] ? [from,from+.26*height,film] : null;
+        }
         courier.pad = parseFloat(getComputedStyle(papers[0]).paddingRight) || .06*width;
         gate_ = reader.offsetTop;
         tops = {band:pin ? pin.parentElement.offsetTop : 0,court:court.offsetTop};
@@ -1932,8 +1941,9 @@ async function beam(canvas) {
     const seam_ = at => ({x:.5*view.width,y:mix(.80,.30,at)*view.height,size:1.25*margin(0).size});
     // How far the camera has gone to the right, from the courtyard to the first page, and how far that page still has to come. Courtyard and page lie side by side, and nothing between them moves.
     const pan_ = y => view.width*1.16*smooth(...slide,y), aside_ = y => view.width*1.16-pan_(y), stood = (i,at,y) => ({x:at.x+(i ? 0 : aside_(y)),y:at.y-(i ? y : Math.max(y,sheets[0][0]))});
+    const cubic = (t,a,b,c,d) => (1-t)**3*a+3*(1-t)**2*t*b+3*(1-t)*t*t*c+t**3*d;
     // The tip of the pen in the window.
-    const nib = (i,y) => { const box = inks[i], tip = box && window.polarisInk?.tip?.(box.ini); return tip ? {...stood(i,{x:box.x+tip[0]*box.w,y:box.y+tip[1]*box.h},y),size:.5*margin(0).size+8,wet:tip[2]} : null; };
+    const nib = (i,y) => { const box = inks[i], tip = box && window.polarisInk?.tip?.(box.ini); return tip ? {...(i > 1 ? {x:box.x+tip[0]*box.w,y:box.y+tip[1]*box.h} : stood(i,{x:box.x+tip[0]*box.w,y:box.y+tip[1]*box.h},y)),size:.5*margin(0).size+8,wet:tip[2]} : null; };
     // The light that has flown ahead still shines on the rose and on the hand, from the side where it is, and less the farther it is.
     function shone(at) {
         const dx = courier.x-at.x, dy = courier.y-at.y, far_ = Math.hypot(dx,dy) || 1, k = Math.min(1,.95*at.size/far_);
@@ -1944,7 +1954,7 @@ async function beam(canvas) {
         for (let i = 0; i < 2; i++) {
             const [top,bottom] = sheets[i], first = i ? top-height : parted, film = i ? gate_-.86*height : ball_+(uncovers()-GLOBE.top)*height, last = film+(i ? 0 : .05*height);
             if (y < first || y > last || !aloft || !chartOf) continue;
-            const [write,dry] = quill[i], wrote = dry-.1*(dry-write), aside = wrote+.26*height, home = film-(i ? .72 : .62)*height, pen = nib(i,y),
+            const [write,dry] = quill[i], wrote = dry-.1*(dry-write), aside = wrote+.26*height, tee = i ? null : quill[2], home = tee ? tee[0]-.40*height : film-(i ? .72 : .62)*height, pen = nib(i,y),
                 // While the first page stands still it goes on from where the letter ends, never back up.
                 foot = i || !inks[0] ? .44 : clamp((inks[0].y+1.06*inks[0].h-top)/height,.44,.8), edge = at => margin(smooth(aside,home,at),foot);
             let p, firm = 0;
@@ -1953,8 +1963,7 @@ async function beam(canvas) {
                 if (!i && pen) {
                     // Past the rose and on to the right, ahead of the camera, into the first stroke of the letter: one way, in which it never turns back and never stops. It is told on the wall along which the camera goes.
                     const a = stops_.rose(), u = clamp((y-first)/(write-first)), t = .3*(u-2*u*u+u**3)+3*u*u-2*u**3+.5*(u**3-u*u), x3 = b.x+pan_(y), box = inks[0], run = [.083*box.w,-.072*box.h], k = (width > 700 ? .13 : .2)*width/Math.hypot(...run);
-                    const curve = (p0,p1,p2,p3) => (1-t)**3*p0+3*(1-t)**2*t*p1+3*(1-t)*t*t*p2+t**3*p3;
-                    p = {x:curve(a.x,a.x+.3*width,x3-run[0]*k,x3)-pan_(y),y:curve(a.y,Math.max(.05*height,a.y-.26*height),b.y-run[1]*k,b.y),size:mix(a.size,b.size,t)};
+                    p = {x:cubic(t,a.x,a.x+.3*width,x3-run[0]*k,x3)-pan_(y),y:cubic(t,a.y,Math.max(.05*height,a.y-.26*height),b.y-run[1]*k,b.y),size:mix(a.size,b.size,t)};
                     firm = Math.max(1-smooth(0,.12,u),smooth(.8,1,u));
                 }
                 else {
@@ -1977,6 +1986,20 @@ async function beam(canvas) {
                 p = y < turn ? {x,y:z,size:mix(a.size,b.size,t)} : seam_(smooth(turn,film,y));
                 firm = smooth(.8,1,t);
             }
+            else if (tee && y < tee[0]) {
+                // Up the margin behind the last lines of the page, and round to where the letter by the globe begins.
+                const a = edge(home), b = nib(2,y), box = inks[2], k = .10*width/Math.hypot(.14*box.w,.07*box.h), u = clamp((y-home)/(tee[0]-home)), t = u*u*(1.6-.6*u);
+                p = {x:cubic(t,a.x,a.x,b.x+.14*box.w*k,b.x),y:cubic(t,a.y,b.y+.06*height,b.y-.07*box.h*k,b.y),size:mix(a.size,b.size,t)};
+                firm = smooth(.8,1,u);
+            }
+            else if (tee && y < tee[0]+.82*(tee[1]-tee[0])) { p = nib(2,y); firm = 1; }
+            else if (tee) {
+                // And from its end to the globe: over the title where the globe stands beside it, and round its left side where it stands below.
+                const from = tee[0]+.82*(tee[1]-tee[0]), a = nib(2,y), b = stops_.axis(moment(Math.max(uncovers(),GLOBE.top+(y-ball_)/height)-1)), u = clamp((y-from)/(film-from)), t = .6*(u-2*u*u+u**3)+3*u*u-2*u**3+u**3-u*u;
+                const [c,d] = inks[2].right < b.x-.1*width ? [[mix(a.x,b.x,.24),.09*height],[mix(a.x,b.x,.80),.09*height]] : [[-.16*width,a.y-.15*height],[0,b.y+.075*height]];
+                p = {x:cubic(t,a.x,c[0],d[0],b.x),y:cubic(t,a.y,c[1],d[1],b.y),size:mix(a.size,b.size,smooth(.3,1,t))};
+                firm = Math.max(1-smooth(0,.12,u),smooth(.86,1,u));
+            }
             else {
                 // Under the last line of the page it goes over to the globe.
                 const a = edge(home), b = stops_.axis(moment(Math.max(uncovers(),GLOBE.top+(y-ball_)/height)-1)), t = smooth(home,film,y), [x,z] = bend([a.x,a.y],[mix(a.x,b.x,.6),.84*height],[b.x,b.y],t);
@@ -1984,7 +2007,7 @@ async function beam(canvas) {
                 firm = smooth(.86,1,t);
             }
             // The star itself sets out, and goes out up there as it does: there is one light. At the globe it is taken over while it moves.
-            return {...p,firm,pen:y >= write && y < wrote ? i+1 : 0,glow:(i ? smooth(first,first+.1*height,y) : 1)*(i ? 1 : 1-smooth(film,last,y))};
+            return {...p,firm,pen:y >= write && y < wrote ? i+1 : tee && y >= tee[0] && y < tee[0]+.82*(tee[1]-tee[0]) ? 3 : 0,glow:(i ? smooth(first,first+.1*height,y) : 1)*(i ? 1 : 1-smooth(film,last,y))};
         }
         return null;
     }
@@ -2115,7 +2138,7 @@ async function beam(canvas) {
     ];
     // The tower stands behind the globe's words and in front of the letter's room, and the mask's picture comes up over it.
     // Where it cannot run (no WebGL 2, saved data, files that do not come) a still picture of the same window takes its place.
-    const aerie = {shot:false,eased:false,room:0,place:null,glass:null,still:null,stand:null,held:false,clear:0,drift:0,glide:1,face:-1,up:1,ready:false,wide:null,rest:0};
+    const aerie = {shot:false,eased:false,room:0,place:null,glass:null,still:null,stand:null,held:false,clear:0,drift:0,glide:1,face:-1,up:1,ready:false,wide:null,rest:0,at:-1,went:0};
     function mount() {
         if (aerie.place) return;
         aerie.place = make('aerie',globe);
@@ -2130,7 +2153,7 @@ async function beam(canvas) {
     // How many windows of scroll the flight has. The styles make the section as much longer.
     function soar(far) {
         aloft = far;
-        for (const [name,value] of [['--enter',.77-uncovers()],['--hover',held()-GLOBE.hold],['--reel',covers_()+.05]]) globe.style.setProperty(name,(100*value).toFixed(2));
+        for (const [name,value] of [['--enter',.77+(aloft ? WRITE : 0)-uncovers()],['--hover',held()-GLOBE.hold],['--reel',covers_()+.05]]) globe.style.setProperty(name,(100*value).toFixed(2));
     }
     // The still picture. Whoever has already come past the flight stays where he is.
     async function ground() {
@@ -2314,7 +2337,10 @@ async function beam(canvas) {
         if (aerie.drift && !aerie.until && !aerie.stand && (aerie.glide += step/Math.min(1.8,.6+1.4*Math.abs(aerie.drift))) >= 1) aerie.drift = 0;
         set(glass,'opacity',aerie.clear === 1 ? '' : smooth(0,1,aerie.clear).toFixed(3));
         if (live && aerie.stand && aerie.clear === 1) strike();
-        if (!gone) tower.draw(Math.min(sure(s+drift()),SKY.end),step,{pole:lamp.pole*(courier.goal ? 1-courier.goal.glow : 1),finish:window.polarisFinish || 0,candle:Math.round(64*clamp(shot.glimmer ?? 0)*stands(sure(s+drift())))/64});
+        // What the two pages of paper leave to be seen, and a good piece more: the browser scrolls them ahead of this picture.
+        const high = view.height, spare = .28, bare = [clamp((sheets[0][1]-scroll)/high-spare),clamp((sheets[1][0]-scroll)/high+spare)];
+        if (scroll !== aerie.at) { aerie.at = scroll; aerie.went = clock; }
+        if (!gone && bare[1] > bare[0]) tower.draw(Math.min(sure(s+drift()),SKY.end),step,{going:clock-aerie.went < 260,bare,words:aloft && quill[2] ? Math.round(32*smooth(.1,1,inked(2,scroll)))/32 : 0,pole:lamp.pole*(courier.goal ? 1-courier.goal.glow : 1),finish:window.polarisFinish || 0,candle:Math.round(64*clamp(shot.glimmer ?? 0)*stands(sure(s+drift())))/64});
     }
     // How far the visitor is from the room that a canvas belongs to, in windows. scene.js asks when the browser has none left.
     function away(node) {
@@ -2993,10 +3019,14 @@ function descend(u, sun, time) {
         stage.star = pulse(q,1.6,1.74,1.96,2.04)*lamp.pole;
         // Over the tower the words come when the star is home, and go before the eye steps back into the room.
         const [w0,w1,w2,w3] = aloft ? [far(SKY.words)+.86,far(SKY.words)+1.12,far(SKY.back)+.8,far(SKY.back)+1.04] : [1.4,1.62,1.98,2.18], t = aloft ? flown : q;
-        const said = pulse(t,w0,w1,w2,w3);
-        const north = !!window.polarisPen?.('north',w0-.04,w1+.04,dimmed('sphere') ? -9 : t);
-        fade(told,(north ? (t > w0-.04 ? 1-smooth(w2,w3,t) : 0) : said)*(1-read));
-        fade(record,smooth(w0+.1,w0+.26,t));
+        // The light has written their first letter before it went into the globe. Without that they come when the star is home.
+        const tee = aloft && quill[2] ? inked(2,scroll) : null, said = tee === null ? pulse(t,w0,w1,w2,w3) : smooth(.5,1,tee)*(1-smooth(w2,w3,t));
+        const north = tee === null ? !!window.polarisPen?.('north',w0-.04,w1+.04,dimmed('sphere') ? -9 : t) : !!window.polarisPen?.('north',0,1,dimmed('sphere') ? -9 : tee);
+        fade(told,(north ? ((tee === null ? t > w0-.04 : tee > 0) ? 1-smooth(w2,w3,t) : 0) : said)*(1-read));
+        // Upright the globe stands right behind the lines under the title until the eye goes back from it. They wait for that.
+        const back = tee === null || !view.upright ? 1 : smooth(quill[2][2]+.05*view.height,quill[2][2]+.20*view.height,scroll), gloss = $('.gloss',told);
+        fade(record,tee === null ? smooth(w0+.1,w0+.26,t) : view.upright ? back : smooth(.9,1.5,tee));
+        if (gloss) fade(gloss,back);
         set(told,'translate','0 '+((north ? 0 : (1-smooth(w0,w1,t))*26)-smooth(w2,w3,t)*26).toFixed(3)+'px');
         globe.classList.toggle('away',said < .5);
         // Whoever rests at these words may go into the record next: its wall is built in that quiet moment.

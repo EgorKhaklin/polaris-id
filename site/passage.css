@@ -82,7 +82,7 @@ html.woken body { animation: waken .8s cubic-bezier(.3,.1,.3,1) both; }
     html.js.night.through #who-acts { --pad: max(6svh,2.6rem); --label: calc(48px + 2rem); display: block; margin-top: calc(var(--enter,-129)*1svh); padding: 0; overflow: visible; }
     /* A pinned box cannot move into padding, so the film is two empty blocks. */
     html.js.night.through :is(#who-acts,#built-for)::before, html.js.night.through :is(#who-acts,#built-for)::after { content: ""; display: block; position: static; height: 80svh; opacity: 0; background: none; mask-image: none; animation: none; pointer-events: none; }
-    /* passage.js, soar, in hundredths of the window: --enter how far the section begins under the page of paper before it, --hover the way until the words stand, --reel all of it. */
+    /* passage.js, soar, in hundredths of the window: --enter how far the section begins under the page of paper before it (and how long it waits for the letter), --hover the way until the words stand, --reel all of it. */
     html.js.night.through #who-acts::before { height: calc((80 + var(--hover,0))*1svh); }
     html.js.night.through #who-acts::after { height: calc((var(--reel,265) - 180 - var(--hover,0))*1svh); }
     html.js.night.through :is(#how-it-works,#built-for) { height: 0; margin: 0; visibility: hidden; }

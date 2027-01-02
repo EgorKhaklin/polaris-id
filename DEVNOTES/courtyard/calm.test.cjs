@@ -99,10 +99,10 @@ function glide() {
     const room = vm.createContext({Math,view:{width:1000,height:800},aloft:3,chartOf:{unit:10},start:4600,court:{offsetTop:1700},sheets:[[4600,6040],[9000,9900]],heads:[4850,9200],slide:[0,1],parted:0,quill:null,
         courier:{pad:60,x:0,y:0},ball_:6040,gate_:11748,GLOBE:{top:.95},uncovers:() => 1.45,moment:s => s,
         inks:[{ini:0,x:60,y:4810,w:67,h:100},{ini:1,x:60,y:9180,w:67,h:100}],
-        window:{polarisInk:{tip:() => [-.33,.334,0]}},stops_:{rose:() => ({x:500,y:260,size:70}),star:() => ({x:500,y:200,size:30}),axis:() => ({x:600,y:500,size:30})}});
+        window:{polarisInk:{tip:ini => ini < 2 ? [-.33,.334,0] : ini}},stops_:{rose:() => ({x:500,y:260,size:70}),star:() => ({x:500,y:200,size:30}),axis:() => ({x:600,y:500,size:30})}});
     vm.runInContext('const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v)),mix=(a,b,t)=>a+(b-a)*t,smooth=(a,b,v)=>{const t=clamp((v-a)/(b-a));return t*t*(3-2*t);};'
-        +'const bend=(a,b,c,t)=>a.map((v,i)=>(1-t)**2*v+2*t*(1-t)*b[i]+t*t*c[i]);{const {height}=view;'+cut('            const home = sheets[0][0], run = ','        }\n        inks = papers.map(')+'}'
-        +line('margin')+line('seam_')+line('pan_')+line('nib')+'\n'+cut('    function escort(y) {\n','    function fly(time)')+';this.escort=escort;this.aside_=aside_;this.pan_=pan_;',room);
+        +'const bend=(a,b,c,t)=>a.map((v,i)=>(1-t)**2*v+2*t*(1-t)*b[i]+t*t*c[i]);{const {height}=view;'+cut('            const home = sheets[0][0], run = ','        const film = globe.offsetTop+')
+        +line('margin')+line('seam_')+line('pan_')+line('cubic')+line('nib')+'\n'+cut('    function escort(y) {\n','    function fly(time)')+';this.escort=escort;this.aside_=aside_;this.pan_=pan_;',room);
     return room;
 }
 
@@ -152,4 +152,40 @@ test('the dark before the doors parts along the seam the light has drawn', () =>
     assert.match(code,/if \(q >= DARK\) return \{\.\.\.seam_\(1\),glow:1\};/);
     assert.match(css,/\.parting \{[^}]*pointer-events: none;/);
     assert.match(code,/leaf\.setAttribute\('aria-hidden','true'\)/);
+});
+
+test('by the globe it writes the first letter of the title before it goes in', () => {
+    // The title beside the globe, as on a computer, and over it, as on a phone.
+    for (const [say,right,axis,words] of [['beside',350,[740,230],[60,470,230,300]],['over',870,[430,420],[150,850,190,310]]]) {
+        const room = glide(), film = 6040+(1.45-.95)*800, [from,dry] = [film-.60*800,film-.34*800], way = [];
+        room.inks[2] = {ini:3,x:60,y:200,w:64,h:95,right};
+        room.quill[2] = [from,dry,film];
+        room.stops_.axis = () => ({x:axis[0],y:axis[1],size:30});
+        for (let y = from-.40*800; y <= film; y += 8) {
+            room.window.polarisInk.tip = ini => ini < 2 ? [-.33,.334,1] : y < from+.82*(dry-from) ? [1.46,.25,0] : [1.59,.09,.9];
+            way.push({...room.escort(y),y0:y});
+        }
+        const at = y => way.reduce((a,b) => Math.abs(b.y0-y) < Math.abs(a.y0-y) ? b : a);
+        assert.ok(Math.hypot(at(from).x-(60+1.46*64),at(from).y-(200+.25*95)) < 9,say+': it comes to where the stroke begins');
+        assert.equal(at((from+dry)/2).pen,3);
+        assert.ok(Math.hypot(way.at(-1).x-axis[0],way.at(-1).y-axis[1]) < 14,say+': and is at the globe when its film begins');
+        // All the way there is one light, and it crosses none of the words.
+        const [x0,x1,y0,y1] = words;
+        for (const p of way) { assert.equal(p.glow,1); if (p.y0 > dry) assert.ok(!(p.x > x0+80 && p.x < x1 && p.y > y0 && p.y < y1),`${say}: ${p.x.toFixed(0)},${p.y.toFixed(0)}`); }
+        for (let i = 1; i < way.length; i++) assert.ok(Math.hypot(way[i].x-way[i-1].x,way[i].y-way[i-1].y) < 40,`${say} ${i}`);
+    }
+    const code = source('passage.js');
+    assert.match(code,/window\.polarisPen\?\.\('north',0,1,dimmed\('sphere'\) \? -9 : tee\)/);
+    assert.match(code,/\['--enter',\.77\+\(aloft \? WRITE : 0\)-uncovers\(\)\]/);
+});
+
+test('the envelope lies there by itself', () => {
+    assert.match(page('invitation'),/calm-letter\.webp\?3/);
+    assert.doesNotMatch(source('calm.css'),/wax|glove/);
+});
+
+test('the soft edge of a sheet lies outside of it, where the room under it is still drawn', () => {
+    // globe.test.cjs holds how many rows more than the sheets leave are drawn. The edge has to fit into them.
+    assert.match(source('calm.css'),/\.calm::before, \.calm::after \{[^}]*height: 15svh;/);
+    assert.ok(+source('passage.js').match(/spare = (\.\d+), bare/)[1] >= .15+.05);
 });

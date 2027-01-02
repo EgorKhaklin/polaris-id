@@ -58,3 +58,13 @@ test('there is one light: the star is lit by the spark that arrives there', () =
     }
     assert.match(source,/\(sp\.star \|\| 0\)\*\(1-\(sp\.inside \|\| 0\)\)/);
 });
+
+test('the room is drawn no farther and no finer than it can be seen', () => {
+    const page = fs.readFileSync(path.join(__dirname,'../../site/passage.js'),'utf8');
+    // Full sharpness only when the page rests, too, and only the rows that the paper leaves, with a good piece to spare.
+    assert.match(source,/const kind = asleep && !going \? 'rest' : 'move';/);
+    assert.match(source,/gl\.enable\(gl\.SCISSOR_TEST\); rows\(top_,low_,w,h\); const o = core\.draw\(/);
+    assert.match(source,/const \[top_,low_\] = quiet \|\| dry \? \[0,1\] : clear_/);
+    const spare = +page.match(/spare = (\.\d+), bare = \[clamp\(\(sheets\[0\]\[1\]-scroll\)\/high-spare\),clamp\(\(sheets\[1\]\[0\]-scroll\)\/high\+spare\)\]/)[1];
+    assert.ok(spare >= .2);
+});
