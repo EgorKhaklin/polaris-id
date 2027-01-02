@@ -13,6 +13,7 @@ was used for those elements and the three Masquerade scenes (the sealed
 letter, the masked guest and the private chamber). The guide illustrations
 (hourglass and matching empty glass, canal and brass seal) also use OpenAI
 image generation. The site draws the moving sand, water and light in code.
+The letter, the mask and its flame on the quiet pages are stills of these scenes.
 
 The stars in the map of the sky stand where [d3-celestial](https://github.com/ofrohn/d3-celestial)
 places them, after the Hipparcos catalog, under the
