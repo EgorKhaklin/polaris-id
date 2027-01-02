@@ -45,24 +45,12 @@ function stage(idle) {
     };
 }
 
-test('scrolling past the reader does not build a GPU scene during the closing flight', () => {
-    const page = stage(true);
-    const source = fs.readFileSync(path.join(__dirname, '../../site/reader.js'), 'utf8');
-    const desk = {soon:page.quietly, quiet:{matches:false}, visible:true, inFrame:true,
-        asked:false, ready:false, lent:0, document:{hidden:false}, schedule(){},
-        prime(){page.built.push(['reader']);return Promise.resolve(true);}};
-    vm.runInNewContext(source.match(/function wake\(\) \{[\s\S]*?\n    \}/)[0],desk);
-    desk.wake();
-    page.pass(1200,true);
-    assert.equal(page.names(),'');
-    desk.inFrame=false;
-    page.pass(500);
-    assert.equal(page.names(),'');
-    desk.inFrame=true;
-    desk.wake();
-    page.pass(500);
-    assert.equal(page.names(),'reader');
-    assert.doesNotMatch(source,/observe\(home,.*prime\(/);
+test('the scene at the doors builds no drawing during the closing flight', () => {
+    const at = name => fs.readFileSync(path.join(__dirname, '../../site/'+name), 'utf8');
+    assert.doesNotMatch(at('reader.js'),/PolarisGL|getContext|quietly/);
+    // The card is the one of the vault, asked for while the page is still on its way there, and prepared in a quiet moment.
+    assert.match(at('passage.js'),/reach\(3\.75\),run:async \(\) => \{\s*window\.polarisCard\?\.summon\(\);/);
+    assert.match(at('presentation.js'),/function summon\(\) \{\s*if\(called\) return;\s*called=true;\s*window\.PolarisGL\.quietly\(prime,true\);/);
 });
 
 test('a scroll that starts at the last moment still comes first', () => {

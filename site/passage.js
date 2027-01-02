@@ -418,7 +418,7 @@ uniform vec2 view;uniform float dots,time,shade;
 // the end of the walk, and the three walls of the walk that are painted in it.
 uniform vec3 stand;uniform vec4 frame,laid;uniform vec3 wall1,wall2,wall3;
 uniform sampler2D plate,flags,bays,air;
-uniform vec4 eye,door,spark,post,night,dawn;uniform vec3 hue;
+uniform vec4 eye,door,spark,night,dawn;uniform vec3 hue;
 uniform sampler2D oak,course,slabs,hewn,cloud,leafy,gatey;uniform float crest; // crest: how high the hall is
 out vec4 ink;
 const float HS=1.5,Z1=.52,PI=3.14159265;
@@ -699,10 +699,10 @@ void main(){
     // Light presses through the seam and under the leaves while they are shut.
     float gap=mix(1.,smoothstep(.34,.66,fbm(vec2(p.y*1.9+3.,.7)))*(.45+.75*noise(vec2(p.y*21.,4.))),1.-smoothstep(0.,.5,night.x)),slit=(exp(-(1.-k.x)*230.)+.10*exp(-(1.-k.x)*40.))*gap+.34*exp(-p.y*90.)*smoothstep(1.02,.5,1.-k.x)*mix(1.,.35+.9*fbm(vec2(k.x*3.*side,9.)),1.-smoothstep(0.,.5,night.x));
     float up=mix(1.,smoothstep(night.w,night.w-.25,p.y/3.2),step(.001,night.w));
-    // x: what the check adds, y: what is always there, z: the ember of a no, w: how high the check has climbed.
-    vec3 seam=mix(COLD,vec3(1.,.93,.8),.55)*(night.y+night.x*up)+vec3(1.,.25,.1)*night.z;
+    // x: what the signs add, y: what is always there, w: how high it has climbed.
+    vec3 seam=mix(COLD,vec3(1.,.93,.8),.55)*(night.y+night.x*up);
     // It ends below the masthead.
-    c+=seam*(slit*1.5+(.022+.078*smoothstep(0.,.5,night.x+night.z))*exp(-(1.-k.x)*7.))*(1.-smoothstep(.0,.2,S))*smoothstep(3.3,1.6,p.y)*smoothstep(.1,.3,at.y/view.y);
+    c+=seam*(slit*1.5+(.022+.078*smoothstep(0.,.5,night.x))*exp(-(1.-k.x)*7.))*(1.-smoothstep(.0,.2,S))*smoothstep(3.3,1.6,p.y)*smoothstep(.1,.3,at.y/view.y);
   }else if(zone==6.){
     // The wall of the walk, with its arch open to the court.
     vec3 f=seen(p),W=k1.x>=hit?wall1:k1.z>=hit?wall3:wall2,d2=d+vec3(fine,0.,0.),d3=d-vec3(0.,fine,0.);
@@ -717,29 +717,6 @@ void main(){
     float begin=min(.3,end);
     for(int i=0;i<9;i++){float t=mix(begin,end,(float(i)+jit)/9.);vec3 v=o+d*t;sum+=gate(v)*(.55+.9*noise(v.xy*1.7+vec2(time*.05,v.z+time*.03)));}
     c+=COLD*sum/9.*(end-begin)*.017*mix(1.,.0,smoothstep(Z1-.6,Z1,o.z));
-  }
-  // The pillar that carries the reader, close in front of the eye.
-  if(post.w>0.){
-    vec2 g=(at-post.xy)/post.z;float y=g.y;
-    float R=y<.0?0.:y<.2?1.9:y<.3?1.72:y<.46?1.8:y<1.5?1.02+.66*pow(clamp((1.5-y)/1.04,0.,1.),1.8):y<1.72?1.16:.92;
-    float w=1.2/post.z;
-    float cover=smoothstep(R+w,R-w,abs(g.x))*step(0.,y);
-    if(cover>0.){
-      float x=clamp(g.x/R,-1.,1.),an=asin(x);vec3 n;
-      float dent=1.;if(y>1.72||(y>.46&&y<1.5)){float f=fract(an*6./PI+.5)*2.-1.;float turn=an*.55+asin(clamp(f*.96,-1.,1.))*.72;n=vec3(sin(turn),0.,-cos(turn));dent=smoothstep(1.,.72,abs(f));}
-      else{float band=y<.2?(y/.2)*2.-1.:y<.3?.0:y<.46?((y-.3)/.16)*2.-1.:((y-1.5)/.22)*2.-1.;n=normalize(vec3(sin(an),-band*.8,-cos(an)));}
-      vec2 t3;vec3 tone=skin(hewn,vec2(an*.16,y*.13),vec2(.13/post.z/dots,0.),vec2(0.,.13/post.z/dots),4.,t3)*mix(.22,1.,dent)*(y>.2&&y<.3?.35:1.);
-      n=normalize(n+vec3(t3.x,t3.y,0.)*.5);
-      float D=L-post.w;vec3 p2=vec3((at.x-eye.x)/lens*D+o.x,o.y-(at.y-eye.y)/lens*D,-post.w);
-      vec3 k=light(p2,n,dn,tone,.03);
-      // The reader stands on it and keeps the light off its head.
-      // The lamp lies on the reader: down here there is only what the floor gives back, and the cold from the door along one side.
-      k=k*mix(.05,.42,smoothstep(.1,4.2,y-.3*g.x/R))+tone*vec3(.085,.09,.12)*mix(.35,1.,smoothstep(0.,1.4,y));
-      k+=tone*COLD*(night.y+night.x)*1.5*pow(max(0.,-n.x),2.5)*smoothstep(-.1,.7,y);
-      k+=COLD*(1.-C)*pow(abs(x),7.)*.30;
-      float dim=smoothstep(9.,2.,y);
-      c=mix(c,k*mix(.25,1.,dim),cover);a=mix(a,1.,cover);raw*=1.-cover;
-    }
   }
   // Words stand on this side.
   float veil=1.-shade*(1.-smoothstep(.12,.52,at.x/view.x));
@@ -825,7 +802,7 @@ function damp(gl, slot, field) {
         const hall = gl.getParameter(gl.CURRENT_PROGRAM);
         const feed = program => { const corner = gl.getAttribLocation(program,'corner'); gl.enableVertexAttribArray(corner); gl.vertexAttribPointer(corner,2,gl.FLOAT,false,0,0); };
         feed(hall);
-        const paint = ({view,dots,seconds,shade,place,laid,eye,door,spark,post,night,dawn,hue,crest,soft = 1}) => {
+        const paint = ({view,dots,seconds,shade,place,laid,eye,door,spark,night,dawn,hue,crest,soft = 1}) => {
             // Softer: only a part of the canvas is drawn, from its lower left corner, and the page shows that part over the whole window. The canvas itself keeps its size, so nothing waits.
             const wide_ = Math.round(canvas.width*soft), high_ = Math.round(canvas.height*soft), over = soft < 1 ? 'scale('+canvas.width/wide_+','+canvas.height/high_+')' : '';
             if (canvas.style.transform !== over) { canvas.style.transformOrigin = '0 100%'; canvas.style.transform = over; }
@@ -884,7 +861,6 @@ function damp(gl, slot, field) {
             gl.uniform4f(u.eye,...eye);
             gl.uniform4f(u.door,...door);
             gl.uniform4f(u.spark,...spark);
-            gl.uniform4f(u.post,...post);
             gl.uniform4f(u.night,...night);
             gl.uniform4f(u.dawn,...dawn);
             gl.uniform3f(u.hue,...hue);
@@ -1159,7 +1135,7 @@ async function beam(canvas) {
     const ball = letter && $('.ball',letter), lines = letter ? [...letter.querySelectorAll('.verse > *')] : [];
     if (!ball || !globe || !mask || !reader || !ball.append) return;
     const atlas = $('.atlas',globe), told = $('.what-intro > div',globe), record = $('#testing');
-    const shot = $('.shot',mask), list = $('.built-l',mask), tray = $('#receiver')?.parentElement, dish = tray;
+    const shot = $('.shot',mask), list = $('.built-l',mask), dish = $('.berth',reader);
     const rooms = [globe,mask,reader].map(section => $('.room-view',section));
     const make = (name,parent,tag = 'div') => { const node = document.createElement(tag); node.className = name; parent.append(node); return node; };
 
@@ -1170,10 +1146,10 @@ async function beam(canvas) {
     let wisp = null, aim = -9, now = -9, scroll = 0, rose = null, him = null, beat = 0, frame = 0, clock = 0, seconds = 0, rush = 0, canvas, guide, sparks = [];
     let live = false, seat = null, alive = 1, stir = 0, haste = 0, gate = null, panels = [], walls, puff;
     // The doorway: its canvas, its painter, its plan, and the leaves as they swing.
-    let slot = null, doorway = null, paintDoor = null, doorAsked = false, plan = null, doorDrawn = '';
-    // Where the reader stands low at the hand, with the words above it. passage.css has the same.
+    let doorway = null, paintDoor = null, doorAsked = false, plan = null, doorDrawn = '';
+    // Upright, the signs stand under the card and the cases one under the other. reader.css has the same.
     const low = matchMedia('(max-width:539px), (max-width:860px) and (min-height:541px), (max-aspect-ratio:27/25) and (min-height:541px)');
-    const wings = {turn:0,speed:0,climb:0,no:0,glow:0,ember:0,red:0,free:0};
+    const wings = {climb:0,glow:0};
     let lapse = 0, beamed = {x:0,y:0,glow:0};
     const wake = [];
     const trip = {leg:0,star:null,fold:null,age:0,span:1,from:[0,0],at:[0,0],glow:0,nest:70,lent:0,since:0,puff:9};
@@ -1484,7 +1460,7 @@ async function beam(canvas) {
             clearTimeout(waits.get(target));
             if (isIntersecting) waits.set(target,setTimeout(() => target.classList.add('printed'),7200));
         }));
-        for (const node of [$('#what-we-do'),atlas,tray]) if (node) watch.observe(node);
+        for (const node of [$('#what-we-do'),atlas]) if (node) watch.observe(node);
     }
 
     function compose(reduce) {
@@ -1503,8 +1479,6 @@ async function beam(canvas) {
             for (let i = 0; i < 7; i++) sparks.push(make('spark',guide,'i'));
             make('halo',guide,'i');
             make('north',guide,'i');
-            make('coal',guide,'i');
-            make('whisper',guide,'i');
             if (hall && !lamp.group) equip();
             gloom.sheet = make('gloom',$('main'));
             gloom.sheet.setAttribute('aria-hidden','true');
@@ -1537,7 +1511,7 @@ async function beam(canvas) {
         cancelAnimationFrame(frame);
         frame = 0;
         delete stage.landed;
-        window.polarisReader?.kindle();
+        window.polarisReader?.kindle(false);
         for (const name of ['invited','proof','north','mask','door']) window.polarisPen?.(name,null);
         for (const node of [ball,...lines,told,atlas,record,shot,list,...rooms,reader,globe,mask]) for (const name of ['will-change','opacity','translate','transform','scale','transform-origin','--tall','--kept'])
             node.style.removeProperty(name);
@@ -1547,8 +1521,6 @@ async function beam(canvas) {
         if (gloom.sheet) { gloom.sheet.style.visibility = 'hidden'; gloom.star.style.opacity = gloom.amount = gloom.glow = 0; }
         unwalk();
         step1 = 0;
-        for (const name of ['translate','scale','opacity','visibility']) tray.style.removeProperty(name);
-        reader.classList.remove('dawning');
     }
 
     const spread_ = () => { if (canvas.view) resize(canvas,Math.round(view.width*canvas.dots),Math.round(canvas.view.height*canvas.dots)); };
@@ -1626,7 +1598,6 @@ async function beam(canvas) {
         canvas.dots = dots;
         start = letter.offsetTop;
         tops = {band:pin ? pin.parentElement.offsetTop : 0,court:court.offsetTop};
-        if (!reader.classList.contains('coming')) reader.style.setProperty('--kept',reader.offsetHeight+'px');
         extra = rooms.slice(0,2).map(room => Math.max(0,Math.round(room.offsetHeight-height)));
         [globe,mask].forEach((section,i) => section.style.setProperty('--tall',extra[i]+'px'));
         holds = [globe.offsetTop+(held()-GLOBE.top)*height,mask.offsetTop+(MASK.hold-MASK.top)*height,reader.offsetTop+reader.clientTop];
@@ -1648,20 +1619,13 @@ async function beam(canvas) {
     // the doors, the width of a leaf, the foot of the wall, and the pillar.
     const inside = (node,room) => { let x = 0, y = 0; while (node && node !== room && node !== room.parentElement) { x += node.offsetLeft; y += node.offsetTop; node = node.offsetParent; } return [x,y]; };
     function survey() {
-        const held = reader.classList.contains('leaving');
-        if (held) reader.classList.remove('leaving');
-        const [cx,cy] = inside(dish,reader);
-        card = {left:cx,top:cy,x:cx+CARD[0]*dish.offsetWidth,y:cy+CARD[1]*dish.offsetHeight,size:dish.offsetWidth};
-        // On a phone the reader is as high as half the window. What the doors open on shows over its upper edge.
-        const seated = window.polarisReader?.seat;
-        if (seated) { card.x = cx+seated.sun[0]; card.y = cy+seated.sun[1]; }
+        const [cx,cy] = inside(dish,reader), sun = window.polarisReader?.sun || [.72*dish.offsetWidth,.45*dish.offsetHeight];
+        card = {left:cx,top:cy,x:cx+sun[0],y:cy+sun[1],size:dish.offsetWidth};
+        // The doors stand in the middle of the window, straight ahead. Upright they are as wide as it allows, and the words lie on the dark floor before them.
         const {width,height} = view, upright = low.matches, side = !upright && height <= 540;
-        const lens = .78*Math.max(width,1.2*height), half = upright ? Math.min(seated ? .46*width : .365*width,(seated ? .24 : .19)*height) : Math.min(.2*width,.46*height);
-        const ox = .5*width, mid = (upright ? .5 : .47)*width, oy = seated ? cy+.8*seated.rim : (upright ? .47 : .5)*height, foot = seated ? oy+.26*height : (upright ? .73 : side ? .86 : .82)*height;
-        if (held) reader.classList.add('leaving');
-        const wide = dish.offsetWidth, high = dish.offsetHeight, span = Math.min(.386*wide,.66*high);
-        const post = seated ? {x:card.left+seated.foot[0],y:card.top+seated.foot[1],r:seated.r} : {x:card.left+.345*wide+.22*span,y:card.top+.44*high+.45*span,r:.145*span};
-        plan = {wide:!!seated,lens,half,ox,oy,mid,foot,wall:lens/half,near:.45*lens/half,post,tray:[card.left+wide/2,card.top+high/2]};
+        const lens = .78*Math.max(width,1.2*height), half = upright ? Math.min(.46*width,.24*height) : Math.min(.2*width,.46*height);
+        const ox = .5*width, mid = ox, oy = (upright ? .3 : .5)*height, foot = (upright ? .56 : side ? .86 : .82)*height;
+        plan = {lens,half,ox,oy,mid,foot,wall:lens/half,near:.45*lens/half};
         const dots = Math.min(1.5,window.devicePixelRatio || 1);
         plan.dots = dots*(window.PolarisGL?.share(dots) || 1);
         // A phone's window grows when its bars slide away. The painting is as high as it can get, and hangs from the top.
@@ -1674,7 +1638,7 @@ async function beam(canvas) {
     let roomy = 0, settling = 0;
     function stretch() {
         const high = low.matches ? window.polarisView?.h ?? innerHeight : 0;
-        if (high === roomy || reader.classList.contains('leaving')) return;
+        if (high === roomy) return;
         roomy = high;
         if (high) reader.style.setProperty('--u',(high/100).toFixed(3)+'px');
         else reader.style.removeProperty('--u');
@@ -1699,33 +1663,14 @@ async function beam(canvas) {
             rouse();
         }).catch(error => { console.warn('Using the still doors.',error); gate.plain = true; });
     }
-    // The leaves are heavy: they start slowly and come to rest slowly, and fall shut.
+    // The leaves are heavy. They open with the steps of the visitor. Until then there is only the light in the seam between
+    // them, and it climbs with every sign that is lit.
     function heave(step, w) {
-        const open = reader.classList.contains('read') && !reader.classList.contains('refused');
-        // Upright the reader stands before them, so there they swing further.
-        const goal = open ? plan?.wide ? 1.3 : 1.02 : 0, pull = goal > wings.turn ? 1.9 : 7.5;
-        if (!step) wings.turn = goal;
-        else {
-            wings.speed += (pull*pull*(goal-wings.turn)-2*pull*wings.speed)*step;
-            wings.turn = Math.max(0,wings.turn+wings.speed*step);
-            if (!wings.turn && wings.speed < 0) wings.speed = 0;
-        }
-        const checking = reader.classList.contains('checking'), refused = reader.classList.contains('refused');
-        // The light in the seam climbs with the check, and the red of a no comes at once. Both go slowly.
-        const to = (name,value,time) => { wings[name] = step ? value+(wings[name]-value)*Math.exp(-step/time) : value; };
-        if (wings.glow < .02) wings.climb = 0;
-        if (checking) wings.climb = Math.min(1,wings.climb+step/1.7);
-        to('glow',checking ? .2+.5*wings.climb : 0,checking ? .07 : .2);
-        wings.no = refused ? wings.no+step : 0;
-        if (refused) wings.ember = .9*Math.exp(-2.4*wings.no)+.12;
-        else to('ember',0,.24);
-        to('red',refused ? 1 : 0,refused ? .03 : .3);
-        // A card that has passed opens them. For whoever walks on without a yes they stay shut until the words have gone.
-        to('free',open ? 1 : 0,.2);
-        return Math.max(wings.turn,1.52*smooth(mix(.12,.03,wings.free),.35,w));
+        const told = window.polarisReader?.told || 0, to = (name,value,time) => { wings[name] = step ? value+(wings[name]-value)*Math.exp(-step/time) : value; };
+        to('climb',told,.3);
+        to('glow',told ? .24+.3*told : 0,.26);
+        return 1.52*smooth(.03,.35,w);
     }
-    // Upright, the pillar stands in the middle of the way. The visitor goes round it, and a wide window passes it on its left.
-    const aside = w => low.matches ? smooth(0,.3,w)*.7*view.width : smooth(.05,.34,w)*.2*view.width;
     // How high the ceiling of the hall is over the eye: higher than the tip of the arch over its doors.
     const roof_ = () => Math.max(plan.oy/plan.lens*plan.wall*1.04,4.72-(plan.foot-plan.oy)/plan.half);
     function whenStill(then) {
@@ -1738,18 +1683,15 @@ async function beam(canvas) {
         look();
     }
     function dress(w, turn) {
-        const {lens,half,ox,oy,mid,foot,wall,near,post,dots} = plan, m = path ? path.m/half : 0;
-        const left = near-0, gap = wall-left-m, s = gap > .1 ? (wall-left)/gap : 0;
-        // The light in the room, in towards the wall first and then to the reader, and out through the door with the card.
+        const {lens,half,ox,oy,mid,foot,wall,near:left,dots} = plan, m = path ? path.m/half : 0;
+        // The light in the room, in towards the wall first and then to the card, and out through the door with the card.
         // The stone gets brighter and darker only as it comes and goes.
         const out = smooth(.08,.44,w)*(left+3.4), berthed = mix(1.4-wall,-left-.14,smooth(.1,.9,berth.t))+Math.sin(Math.PI*Math.min(1,berth.t/.94))**2+out, deep = berthed, far = Math.max(.2,wall+deep-m);
-        const {x:side,ox:axis,dy} = path?.real ? path.eye : {x:(ox-mid)/half,ox,dy:0}, high = (foot-oy)/half, tall = high, slip = (side-(ox-mid)/half)*half*wall/(wall-left)*s;
+        const {x:side,ox:axis,dy} = path?.real ? path.eye : {x:(ox-mid)/half,ox,dy:0}, high = (foot-oy)/half, tall = high;
         const lamp = [((beamed.x-axis)/lens)*far+side,tall-((beamed.y-oy-dy)/lens)*far,deep,1.3*beamed.glow*(1-smooth(.4,.7,w))];
-        const red = wings.red*(1-smooth(.02,.11,w)), warm = 1-red;
-        const risen = Math.max(0,scroll - holds[2]-(path ? Math.max(0,rests.y) : 0));
-        const cue = {soft:Math.min(window.PolarisGL.strain(),window.PolarisGL.crisp()),view:{width:view.width,height:plan.high},dots,place:path?.real ? path.place : null,seconds:turn > .02 ? Math.round(seconds*30)/30 : 0,shade:(low.matches ? 0 : .5)*(1-smooth(.02,.24,w)),
+        const cue = {soft:Math.min(window.PolarisGL.strain(),window.PolarisGL.crisp()),view:{width:view.width,height:plan.high},dots,place:path?.real ? path.place : null,seconds:turn > .02 ? Math.round(seconds*30)/30 : 0,shade:0,
             eye:[axis,oy+dy,lens,m],door:[half,side,tall,turn],laid:[.714/high,.714/high*1304.3*(path?.real ? path.place.stand[2] : Math.max(view.width,1.7768*view.height))/(WIDE*lens),0,2.4],spark:lamp,
-            post:[axis+(post.x-ox+aside(w))*s-slip,oy+dy+(post.y-risen-oy)*s,post.r*s,s ? left : 0],night:[wings.glow*warm,(plan.wide ? .3+.45*wings.free*(1-smooth(.05,.3,w)) : .3)*warm*stage.dawn,wings.ember*red,wings.climb],dawn:[beamed.x,beamed.y,.26*Math.max(view.width,view.height),stage.dawn],hue:[1,mix(.7,.36,red),mix(.4,.2,red)],crest:roof_()+high};
+            night:[wings.glow,(.3+.35*wings.climb*(1-smooth(.05,.3,w)))*stage.dawn*stage.dawn,0,wings.climb],dawn:[beamed.x,beamed.y,.26*Math.max(view.width,view.height),stage.dawn],hue:[1,.7,.4],crest:roof_()+high};
         const key = JSON.stringify(cue,(name,value) => name === 'air' ? 0 : typeof value === 'number' ? Math.round(value*2000)/2000 : value);
         if (key === doorDrawn) return;
         if (doorway.width < 2) spreadDoor();
@@ -1852,42 +1794,15 @@ async function beam(canvas) {
     }
     let path = null, step1 = 0;
     // How far the page has gone on since the walk began. Counted from there, it is never a picture late.
-    const rests = {from:1e9,get y() { return scroll-this.from; }};
-    // On the way out the page goes on and the reader stays, and upright its words too, until they have faded. The window itself holds it. A script that gives back
-    // what the finger has moved is always one picture late, and the reader would tremble on its pillar.
-    // What can move the reader in its section: the window and the words above it.
-    const lines_ = () => view.width+'x'+view.height+' '+roomy+' '+reader.textContent.length;
-    let surveyed = '', moored = '';
-    // Upright the walk begins the moment the reader has its place, so nobody would hold it in between.
-    const early = () => low.matches && stay > 0;
-    function moor(held) {
-        if (held === reader.classList.contains('leaving')) return;
-        // On a phone that swipes to and fro over the door the places are the same ones every time: they stay written where they are.
-        const said = held && window.PolarisGL?.phone ? lines_() : '';
-        if (held && (!said || said !== moored)) {
-            moored = said;
-            const look = tray.style, was = [look.translate,look.scale];
-            look.translate = look.scale = '';
-            // The window can already have gone on since the page last told where it is. Upright the reader moves with the page from its own place on, unless it is still held there.
-            const down = reader.classList.contains('coming') ? 0 : Math.max(0,window.scrollY-(early() ? holds[2] : rests.from));
-            const box = tray.getBoundingClientRect(), {width,height} = getComputedStyle(tray);
-            [look.translate,look.scale] = was;
-            for (const [name,value] of [['--px',box.left+'px'],['--py',box.top+down+'px'],['--pw',width],['--ph',height],...[['--title','.reader-title'],['--device','.reader-device'],['--panel','.reader-panel']].map(([name,part]) => [name,$(part,reader).getBoundingClientRect().top+down+'px'])]) reader.style.setProperty(name,value);
-        }
-        reader.classList.toggle('leaving',held);
-        if (!held) stretch();
-    }
     function unwalk() {
         path = null;
-        moor(false);
         yard[0]?.parentElement.classList.remove('beyond');
         for (const node of yard) if (node) node.style.transform = node.style.opacity = '';
     }
     // w: how much of the step is made. door: the lit door over there and the top of
     // that picture, in the window, when it has come to its place.
-    function walk(w, door, down) {
+    function walk(w, door) {
         if (!on || !gate || !yard[0]) return null;
-        rests.from = (window.polarisView ? window.polarisView.y : window.scrollY)-down;
         if (path && path.real !== !!paintDoor) unwalk();
         if (!path) {
             const {left,wide,high,foot} = door, top = foot-high;
@@ -1974,11 +1889,7 @@ async function beam(canvas) {
         globe.classList.toggle('coming',y > dawn-2 && y < holds[0]+calmly[0]);
         mask.classList.toggle('live',y > dusk-2 && aim < 4.1);
         mask.classList.toggle('coming',y > dusk-2 && y < holds[1]+calmly[1]);
-        reader.classList.toggle('coming',y > holds[2]-(.98+PASS.more)*height && y < holds[2]);
-        // Words that go up under the masthead dissolve before they reach it.
-        const past = low.matches && y > holds[2]+3 ? Math.round(y-holds[2]) : 0;
-        reader.classList.toggle('leant',past > 0);
-        if (past) reader.style.setProperty('--past',past+'px');
+        reader.classList.toggle('coming',y > holds[2]-(.98+PASS.more)*height && y < holds[2]+.6*height);
         // On the way out the step is made first, and then what it leads past is drawn.
         if (path) due = true;
         else draft();
@@ -2027,8 +1938,8 @@ async function beam(canvas) {
         {from:() => reach(1.05),run:async () => aloft && await tower.prime() || ground()},
         {from:() => reach(2.35),run:() => plates(mask)},
         {from:() => reach(3.75),run:async () => {
-            for (const image of tray.querySelectorAll('img')) image.loading = 'eager';
-            await Promise.all([hang(),window.polarisReader?.prime?.(),plates(ending)]);
+            window.polarisCard?.summon();
+            await Promise.all([hang(),plates(ending)]);
         }},
         {from:() => holds[2]+.3*view.height,run:() => window.polarisWord?.prime()}
     ];
@@ -2294,7 +2205,7 @@ async function beam(canvas) {
         fill();
         // Then what the rooms are built from, one at a time and behind everything else, so that no room waits for the road.
         for (const file of ['cathedral/door-oak.webp?1','cathedral/door-form.webp?1','cathedral/gate-form.webp?1','cathedral/course.webp','cathedral/slabs.webp','cathedral/hewn.webp','cathedral/cloister-court.webp?5','cathedral/floor-court.webp','cathedral/athena-arm.webp',
-            'cathedral/letter.webp?18','cathedral/letter-relief.webp?18','cathedral/hand-arm.webp?18','cathedral/hand-arm-form.webp?18','cathedral/rose-bloom.webp?v=0f3272b1845f','cathedral/hand.webp?v=bf46a51d12ab','cathedral/hand-form.webp?v=dc37b25de731','cathedral/boards.webp','cathedral/studies.webp']) {
+            'cathedral/letter.webp?18','cathedral/letter-relief.webp?18','cathedral/hand-arm.webp?18','cathedral/hand-arm-form.webp?18','cathedral/rose-bloom.webp?v=0f3272b1845f','cathedral/hand.webp?v=bf46a51d12ab','cathedral/hand-form.webp?v=dc37b25de731','cathedral/boards.webp']) {
             if (!on) return;
             const picture = new Image();
             picture.fetchPriority = 'low';
@@ -2322,7 +2233,7 @@ async function beam(canvas) {
         sphere:{seen:() => pulse(now,1.12,1.3,2.2,2.42),whole:() => aloft ? tower.ready || aerie.held : aerie.ready},
         mask:{seen:() => pulse(now,2.4,2.66,3.44,3.6),whole:() => printed(mask)},
         reader:{seen:() => smooth(3.83,4,now)*(1-smooth(.3,.5,step1)),
-            whole:() => tray.matches('.lit,.printed,.lent') && (!!paintDoor || !!gate.plain) && printed(ending)},
+            whole:() => (!window.polarisCard || ending.classList.contains('ready')) && (!!paintDoor || !!gate.plain) && printed(ending)},
         yard:{seen:() => smooth(.3,.5,step1),whole:() => printed(ending)}
     };
     const dimmed = name => !!dims[name].dark;
@@ -2367,7 +2278,6 @@ async function beam(canvas) {
 
     // How far the light has come from the candle to the card: a matter of the scroll alone, so that going back shows the
     // same pictures as going on, each with the light where it was. Only a reader that was not ready yet is reached on a clock.
-    let given = 0;
     const berth = {t:0,at:null,own:1,due:false};
     const arrival = () => berth.t;
     // How much of the room with the candle and the mask is there.
@@ -2429,7 +2339,7 @@ async function beam(canvas) {
     function light(q) {
         const base = trail(q), {t} = berth, {width,height} = view;
         if (!t || q < .8) return base;
-        const rest = Math.max(0,scroll - holds[2]-Math.max(0,rests.y)), guest = seat;
+        const guest = seat;
         if (guest) berth.at = [card.left+guest.x,card.top+guest.y,.44*guest.span];
         const [gx,gy,wide] = berth.at || [card.x,card.y,.17*card.size];
         const [x,y] = bend([base.x,base.y],[mix(base.x,gx,.42),Math.min(base.y,gy)-.05*height],[gx,gy],t);
@@ -2438,10 +2348,10 @@ async function beam(canvas) {
         // There it becomes the star over the door.
         if (stage.cast && stage.lift > 0) {
             const up = smooth(0,.12,stage.lift);
-            return {x:mix(x,stage.cast[0],up),y:mix(y-rest,stage.cast[1],up),size:mix(mix(land,.2*Math.min(width,height),smooth(.1,.9,stage.lift)),.1*Math.min(width,height),smooth(0,1,stage.came)),
+            return {x:mix(x,stage.cast[0],up),y:mix(y,stage.cast[1],up),size:mix(mix(land,.2*Math.min(width,height),smooth(.1,.9,stage.lift)),.1*Math.min(width,height),smooth(0,1,stage.came)),
                 glow:1-smooth(.9,1,stage.came),guest:null};
         }
-        return {x,y:y-rest,size:land,glow:shine*(stage.cast ? 1 : 1-smooth(4.5,4.8,q)),guest:t > .98 ? guest : null};
+        return {x,y,size:land,glow:shine*(stage.cast ? 1 : 1-smooth(4.5,4.8,q)),guest:t > .98 ? guest : null};
     }
 
     // The camera between the card and the court. It hangs under the ceiling, tilts down and sinks along a wall,
@@ -2936,55 +2846,24 @@ function descend(u, sun, time) {
         set(list,'translate','0 '+((bare ? 0 : (1-smooth(2.8,3.02,q))*26)-smooth(3.36,3.52,q)*26+26*lamp.hush).toFixed(3)+'px');
         mask.classList.toggle('away',choice < .5);
         const door = smooth(3.83,4.08,q);
-        if (!reader.classList.contains('read') && !reader.classList.contains('checking')) given = 0;
-        else if (q < Math.min(3.97,(given = Math.max(given,Math.min(q,4.17)))-.05) && q > 3) { window.polarisReader?.leave(); stage.slam = performance.now(); }
         // The room with the mask is gone before anything of this one shows. The spark crosses the dark between them alone,
         // then it comes along the wall and shows the stone it goes by.
-        // The room follows out of the dark. The reader stands there from the start, a dark shape until the light is on it, and the words come last.
+        // The room follows out of the dark. The card hangs there from the start, a dark shape until the light is on it, and the words come last.
         const ahead = !!paintDoor && !!plan, wall = ahead ? smooth(3.61,3.85,q) : door;
         stage.dawn = ahead ? smooth(3.84,4.12,q) : 1;
         reader.style.opacity = wall > .999 ? '' : wall.toFixed(3);
-        const dawning = ahead && door < .999;
-        reader.classList.toggle('dawning',dawning);
-        for (const [name,value] of [['--dawn',door],['--near',Math.max(door,.8*smooth(.6,1,berth.t))]]) {
-            if (dawning) reader.style.setProperty(name,value.toFixed(3));
-            else reader.style.removeProperty(name);
-        }
+        // How much of the words is there. bp.js fades them, in one layer, and takes them away again with the first steps.
+        stage.words = ahead && door < .999 ? door : 1;
         window.polarisPen?.('door',3.86,4.07,dimmed('reader') ? -9 : q);
-        // While the scene comes or goes the court is seen in the doorway only, never through the walls.
-        const whole = door > .999 || !plan;
-        if (whole) slot = null;
-        else if (!slot && door > .1) slot = yard.map(node => {
-            if (!node) return '';
-            const box = node.getBoundingClientRect(), k = box.width/node.offsetWidth || 1;
-            return [box.right,box.left,k,box.height];
-        });
-        const angle = Math.min(1.5,wings.turn), leaf = whole ? 0 : .86*plan.half*(1-Math.cos(angle)), deep = whole ? 1 : plan.wall/(plan.wall+Math.sin(angle));
-        const edge = side => plan.ox+(plan.mid+side*leaf-plan.ox)*deep;
-        yard.forEach((node,i) => {
-            if (!node) return;
-            set(node,'opacity',whole ? '' : smooth(.08,.7,door).toFixed(3));
-            set(node,'clipPath',slot && slot[i] ? 'inset(0 '+((slot[i][0]-edge(1))/slot[i][2]).toFixed(1)+'px 2.1% '+((edge(-1)-slot[i][1])/slot[i][2]).toFixed(1)+'px)' : '');
-        });
         reader.classList.toggle('away',door < .5);
-        // They stand in the dark behind the reader, and the card goes out through them.
+        // They stand in the dark behind the card, and it goes out through them.
         const w = step1, m = path ? path.m : 0, gone = !!path && m > path.lens+path.half, close = q > 3.5 && !(path && (path.real ? w >= 1 : path.s > .985));
-        stage.shut = door > .999 || q > 3.8 && wings.turn > .02 || q > 3.8 && performance.now()-(stage.slam || -1e4) < 700;
+        // The card is drawn a little before anything can be seen of the room. The court behind the doors stays away until they open.
+        stage.hung = q > 3.5;
+        stage.shut = q > 3.6;
         if (q > 1.4 && !gate.classList.contains('hung')) { gate.classList.add('hung'); conduct(); }
-        // The words above it can have changed since the page was measured.
-        if (close && !gate.classList.contains('near')) { const said = lines_(); if (said !== surveyed) { surveyed = said; survey(); } }
         gate.classList.toggle('near',close);
-        // The reader is left behind on the way to the door. It is taken over while the page itself still holds it, and given back there:
-        // once the page has gone on, a script is a picture or two behind a quick hand, and the whole reader would jump.
-        moor(w > 0 || early() && scroll > holds[2]-(window.PolarisGL?.pace() > .8 ? .96 : .58)*stay && scroll < holds[2]+view.height);
         if (paintDoor) {
-            // It stands on its pillar, and the pillar goes by.
-            const room = plan.wall-plan.near, s = w ? Math.min(6,room/Math.max(.05,room-m/plan.half)) : 1;
-            set(tray,'translate',w ? ((path?.real ? path.eye.ox-plan.ox : 0)+(plan.tray[0]-plan.ox)*(s-1)+aside(w)*s-(path?.real ? (path.eye.x-path.eye.from)*plan.half*plan.wall/room*s : 0)).toFixed(1)+'px '+((path?.real ? path.eye.dy : 0)+(plan.tray[1]-Math.max(0,scroll - holds[2]-Math.max(0,rests.y))-plan.oy)*(s-1)).toFixed(1)+'px' : '');
-            // What stands in the hall shows only under its ceiling.
-            set(tray,'scale',w ? s.toFixed(4) : '');
-            set(tray,'opacity',w ? (1-(low.matches ? smooth(2.4,3.6,s) : smooth(4.2,5,s))).toFixed(3) : '');
-            set(tray,'visibility',s > (low.matches ? 3.6 : 5) ? 'hidden' : '');
             gate.style.setProperty('--light',(1-smooth(.02,.22,w)).toFixed(3));
             const turn = heave(lapse,w), over = !!path && w >= 1;
             set(doorway,'visibility',over ? 'hidden' : '');
@@ -2992,11 +2871,8 @@ function descend(u, sun, time) {
             set(walls,'visibility','hidden');
             return;
         }
-        const pass = smooth(0,.34,w);
-        for (const node of [tray,walls]) { set(node,'clipPath',''); set(node,'visibility',''); }
-        set(tray,'translate',w ? (.16*pass*view.width).toFixed(1)+'px '+(.3*pass*view.height).toFixed(1)+'px' : '');
-        set(tray,'scale',w ? (1+.62*pass).toFixed(4) : '');
-        set(tray,'opacity',w ? (1-smooth(.08,.3,w)).toFixed(3) : '');
+        set(walls,'clipPath','');
+        set(walls,'visibility','');
         if (!close) return;
         const swing = smooth(.02,.46,w);
         panels.forEach(panel => set(panel,'visibility',gone ? 'hidden' : ''));
@@ -3155,16 +3031,16 @@ function descend(u, sun, time) {
         settle(q);
         watch(q,step);
         // Nothing answers before the light is on the card.
-        const landed = q > 3.96 && arrival(q) > .985 && !dimmed('reader');
+        const landed = q > 4.04 && arrival(q) > .985 && !dimmed('reader');
         if (landed !== stage.landed) { stage.landed = landed; window.polarisReader?.kindle(landed); }
         if (trip.leg === 2) stage.wick = 1;
         stage.wick *= 1-.52*trip.lent;
         // It stays dark until the light from the record is there, and the words come with the flame.
         if (lamp.due) stage.wick = 0;
         else if (lamp.hush) lamp.hush = lamp.hush < .004 ? 0 : lamp.hush*Math.exp(-step*3.4);
-        // On the card the light answers to the reader, on a clock of its own.
+        // Once it has landed the light goes from sign to sign, on a clock of its own.
         // It moves as one with what carries it. Only where it changes hands it glides across.
-        const told = q > 3.4 && aim < 5.4 ? window.polarisReader?.spark : null, keep = Math.exp(-step*(seat?.far ? 9 : 20));
+        const told = q > 3.4 && aim < 5.4 ? window.polarisReader?.spark(time) : null, keep = Math.exp(-step*(seat?.far ? 9 : 20));
         if (told) {
             const leap = seat && Math.hypot(...told.on.map((v,i) => v-seat.on[i])) > 12;
             const [dx,dy] = !seat ? [0,0] : leap ? [seat.x-told.x,seat.y-told.y] : [seat.off[0]*keep,seat.off[1]*keep];
@@ -3174,7 +3050,7 @@ function descend(u, sun, time) {
         const beam = beamed = errand || light(q), {x,y,guest} = beam, led = guest || errand || beside(q) || berth.t > .002 && berth.t < .985;
         const life = guest ? guest.glow : 1;
         alive = guest ? alive+(life-alive)*(1-Math.exp(-step*(life < alive ? 16 : 4.5))) : 1;
-        const run = guest && guest.ran > 0 && !guest.flare && !guest.ember ? 1 : 0;
+        const run = guest && guest.ran > 0 && !guest.flare ? 1 : 0;
         haste += (run-haste)*(1-Math.exp(-step*9));
         const size = beam.size*(1-.42*haste)*(1+1.35*(guest?.flare || 0)), glow = beam.glow*alive;
         wake.unshift([x,y]);
@@ -3186,18 +3062,10 @@ function descend(u, sun, time) {
         set(guide,'opacity',lit && !hall?.open ? glow.toFixed(3) : '0');
         breathe(q,x,y,step,glow);
         if (lit) {
-            const [halo,north,coal,whisper] = [7,8,9,10].map(i => guide.children[i]);
+            const halo = guide.children[7], north = guide.children[8];
             const put = (node,px,py,s,turn) => { node.style.transform = 'translate('+px.toFixed(2)+'px,'+py.toFixed(2)+'px) scale('+s.toFixed(4)+')'+(turn ? ' rotate('+turn.toFixed(2)+'deg)' : ''); };
             put(north,x,y,size/320*flicker,Math.sin(seconds*.6)*3);
             put(halo,x,y,size*2.1/320*(1+.05*Math.sin(seconds*2.3)));
-            const cool = guest?.ember || 0, secret = guest?.secret || 0;
-            set(north,'opacity',(1-.86*cool).toFixed(3));
-            set(coal,'opacity',cool.toFixed(3));
-            if (cool) put(coal,x,y,size*1.5/320);
-            // Seen by the holder, not at the door: it leaves for the issuer.
-            const far = clamp(secret/2.3);
-            set(whisper,'opacity',(smooth(0,.1,far)*(1-smooth(.72,1,far))*.85).toFixed(3));
-            if (secret) put(whisper,x+view.width*(.05*Math.sin(far*5)+.09*far),y-(y+90)*far**1.5,size*(.5-.12*far)/320);
             sparks.forEach((spark,i) => {
                 const swing = Math.sin(seconds*3+i*2.1)*size*.02*(i+1);
                 if (stir > .02) {
@@ -3255,11 +3123,6 @@ function descend(u, sun, time) {
         if (awake()) frame = requestAnimationFrame(tick);
         else { set(guide,'opacity','0'); calm(); }
     }
-    // Where the reader moves its card or phone later in the same frame, the light goes along.
-    function ride() {
-        const told = seat && stage.landed ? window.polarisReader?.spark : null;
-        if (told && told.on[2] === seat.on[2]) set(guide,'translate',(told.x+seat.off[0]-seat.x).toFixed(2)+'px '+(told.y+seat.off[1]-seat.y).toFixed(2)+'px');
-    }
     // What has come back while the page lies still is drawn once.
     function rouse() { if (!document.hidden && on && !frame) { clock = 0; frame = requestAnimationFrame(tick); } }
     document.addEventListener('visibilitychange',rouse);
@@ -3273,7 +3136,7 @@ function descend(u, sun, time) {
         });
     }));
     compose(matchMedia('(prefers-reduced-motion: reduce)').matches);
-    window.polarisPassage = {busy:() => lanes > 0,caught,ride,open,compose,prepare:conduct,veil,away,measure,pose,show,place,walk,unwalk,descend,rise,
+    window.polarisPassage = {busy:() => lanes > 0,caught,open,compose,prepare:conduct,veil,away,measure,pose,show,place,walk,unwalk,descend,rise,
         // Whether every room that can be seen from here has been drawn.
         ready:() => !on || !Object.values(dims).some(room => room.seen() > .01 && !room.whole()),
         settled:() => holds[0]};

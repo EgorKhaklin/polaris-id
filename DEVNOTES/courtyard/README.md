@@ -76,12 +76,10 @@ To check the preview catalog and page aliases, run
   church changes, so that no older one is ever seen.
 - `embers.py` lets the light of a candle gallery fall off towards its floor,
   blue first and red last, so no flame ends as a gray spot on stone. That
-  gallery stood behind the reader until the table took its place.
-- `ledge.py` models the oak table and candles from the previous reader scene.
-  The current reader, attached keypad and wallet share the model in
-  `site/reader.js`. Regenerate `reader`, `reader-bare`, `reader-rest`,
-  `reader-refused` and `wallet` together with `stills.cjs`. The phone layers
-  over the bare reader for visitors who prefer reduced motion.
+  gallery stood behind an earlier scene until the table took its place.
+- `ledge.py` models the oak table and candles of an earlier scene.
+- `door.test.cjs` holds the scene at the doors: nothing to press, four signs lit in their order, four
+  cases to read at once. The card in it is the live one of `site/presentation.js`.
 - `keys.py` models the sixteen keys beside the list of tested projects, each
   with the shadow it throws on the wall. `keys` is its sheet: eight to a row.
 - `polestar.py` works out the star of the not-found page as a lens would take it.
@@ -118,7 +116,7 @@ To check the preview catalog and page aliases, run
   `cathedral/night/s`: half as wide and as high, for phones. All of them lie in a phone's memory at
   once, so nothing is made again while the page moves. `s/cloister-court` is the court at 1,672
   pixels (`cwebp -resize 1672 0 -q 90`).
-- `stills.cjs` prints the first pose of the reader, the age dial, the sphere
+- `stills.cjs` prints the first pose of the age dial, the sphere
   and the card from the live scenes, with real transparency. Run it with a
   preview open whenever one of them changes, and copy the card's geometry that
   it reports into `VIEWS` in `site/bp.js`. A print holds the place until its

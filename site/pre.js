@@ -140,12 +140,10 @@
         const o=f?.from;
         return o && f.height===innerHeight && list(f.pose,6) && f.pose[5]>0 && list(f.offset,4) &&
             list(o.angles,3) && list(o.offset,4) && number(o.x) && number(o.y) && number(o.span) && o.span>0 &&
-            unit(f.amount) && f.amount>0 && unit(f.opacity) && unit(f.part) && typeof f.wallet==='boolean' &&
+            unit(f.amount) && f.amount>0 && unit(f.opacity) && unit(f.part) &&
             [f.time,f.dx,f.dy].every(Number.isFinite);
     }
     const resume=returning && !motion.matches && validFlight(saved.flight) ? saved.flight : null;
-    const wallet=resume?resume.wallet:!!(returning && saved.wallet===true &&
-        Array.isArray(saved.rooms) && saved.rooms.includes('reader'));
     // Start decoding in the head. A preload alone can leave the very first
     // frame empty even when these files have already reached the cache.
     function warm(file) {
@@ -162,8 +160,6 @@
         return image;
     }
     let firstCard=resume?warm('hero-still-1600.webp?2'):null;
-    let firstReader=resume||wallet?warm('reader-bare.webp?5'):null;
-    if (wallet) warm('wallet.webp');
     const sky=returning && !motion.matches && saved.sky?.height===innerHeight &&
         Array.isArray(saved.sky.points) && saved.sky.points.length===7 &&
         saved.sky.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)) &&
@@ -379,17 +375,17 @@
         const m=matrix(pose,offset,w,h);
         if (m.every(Number.isFinite)) print.style.transform='matrix3d('+m.join(',')+')';
     }
-    window.polarisLift={resume,wallet,matrix,show,hide,sky,clearSky,land,starPainter,paintSky,
+    window.polarisLift={resume,matrix,show,hide,sky,clearSky,land,starPainter,paintSky,
         record(pose,offset,from,amount,opacity,time,dx,dy) {
-            latest={pose,offset,from,amount,opacity,time,dx,dy};
+            latest=pose&&{pose,offset,from,amount,opacity,time,dx,dy};
         },
-        save(part,wallet) {
+        save(part) {
             if (!latest || motion.matches) return null;
             const {pose,offset,from,amount,opacity,time,dx,dy}=latest;
             const {angles,x,y,span}=from;
             // No signed answer, simulated input, transaction or image data.
             return {pose:pose.slice(0,6),offset,from:{angles,x,y,span,offset:from.offset},
-                amount,opacity,time,dx,dy,part,wallet:!!wallet,height:innerHeight};
+                amount,opacity,time,dx,dy,part,height:innerHeight};
         },
         clear() { latest=null; hide(); }
     };
@@ -412,34 +408,16 @@
         const close=document.getElementById('close');
         if (close && !motion.matches) land(close,sky?null:saved.orbit);
         if (sky) {
-            document.querySelector('#reader .reader-panel')?.style.setProperty('--part','1');
+            document.querySelector('#reader > .room-view')?.style.setProperty('opacity','0');
             restoreSky();
-        }
-        if (wallet) {
-            const unit=document.querySelector('#reader .terminal');
-            if (unit) {
-                unit.classList.add('wallet');
-                const device=unit.querySelector('img');
-                device.loading='eager';
-                device.src='card/reader-bare.webp?5';
-                document.querySelector('#reader .reader-note span').textContent='Wallet simulation';
-            }
         }
         if (resume) {
             const holder=document.querySelector('#close .assembly');
-            const unit=document.querySelector('#reader .terminal');
-            const panel=document.querySelector('#reader .reader-panel');
-            if (holder && unit && panel) {
-                panel.style.setProperty('--part',resume.part);
+            const room=document.querySelector('#reader > .room-view');
+            if (holder && room) {
+                room.style.opacity=1-resume.part;
                 holder.style.opacity=resume.opacity;
                 show(holder,resume.pose,resume.offset,innerWidth,holder.clientHeight||innerHeight);
-                unit.classList.add('lent','returned');
-                unit.classList.toggle('wallet',resume.wallet);
-                const bare=firstReader;
-                firstReader=null;
-                bare.className='bare';
-                bare.alt='';
-                unit.querySelector('img').after(bare);
             }
         }
         if (!motion.matches) {

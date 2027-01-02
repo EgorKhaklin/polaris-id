@@ -3,7 +3,7 @@
 
 /* Scenery is not text. A double click never washes it with the color of a
    selection, and a drag across it does not pick up a ghost of the picture. */
-img, svg, canvas, .shot, .stage, .band-tile, .atlas, .iris, .terminal, .assembly {
+img, svg, canvas, .shot, .stage, .band-tile, .atlas, .iris, .assembly {
     -webkit-user-select: none;
     user-select: none;
     -webkit-user-drag: none;
@@ -473,7 +473,7 @@ html #menu .menu-close:hover { color: #fff3dc; }
 
 /* Inline links keep their underline through line breaks. Moving it does
    not change line height or shift neighboring text. */
-html body main :is(.guide-links nav a,.reader-source a,.acc details a,.record a,.gets a),
+html body main :is(.guide-links nav a,.acc details a,.record a,.gets a),
 html:not(.night) body main :is(a,button):not(.btn) {
     text-decoration-line: underline;
     text-decoration-color: #e6b86e99;
@@ -482,7 +482,7 @@ html:not(.night) body main :is(a,button):not(.btn) {
     transition: color .25s ease, text-decoration-color .25s ease,
         text-underline-offset .32s var(--house-ease), text-shadow .25s ease;
 }
-html body main :is(.guide-links nav a,.reader-source a,.acc details a,.record a,.gets a):is(:hover,:focus-visible,:active),
+html body main :is(.guide-links nav a,.acc details a,.record a,.gets a):is(:hover,:focus-visible,:active),
 html:not(.night) body main :is(a,button):not(.btn):is(:hover,:focus-visible,:active) {
     color: #fff4de;
     text-underline-offset: .17em;
@@ -490,7 +490,7 @@ html:not(.night) body main :is(a,button):not(.btn):is(:hover,:focus-visible,:act
     text-shadow: 0 0 .85em #ffb54e99;
 }
 @media (prefers-reduced-motion:reduce) {
-    html body main :is(.guide-links nav a,.reader-source a,.acc details a,.record a,.gets a),
+    html body main :is(.guide-links nav a,.acc details a,.record a,.gets a),
     html:not(.night) body main :is(a,button):not(.btn) { transition: none; text-underline-offset: .3em; }
 }
 
@@ -643,10 +643,6 @@ html.menu-open body:is(.correspondence,.lost,.notice) > #top[data-masthead] { tr
   html:not(._) #hero :is(.explore,.pager button,.pager button span) { font-size: calc(.92*var(--small)); }
   html:not(._) #who-acts .record-book > summary, html:not(._) #close .close-ask { font-size: var(--small); }
   html:not(._) #built-for .acc p { font-size: max(24px,calc(1.1*var(--small))); }
-  html:not(._):not(._):not(._) #reader#reader :is(.scenarios label,.scenarios label span) { font-size: var(--small); }
-  html:not(._):not(._):not(._) #reader#reader .approve { font-size: calc(1.1*var(--small)); }
-  html:not(._):not(._):not(._) #reader#reader :is(.reader-note,.reader-note span,.reader-note button) { font-size: calc(.92*var(--small)); }
-  html:not(._):not(._):not(._) #reader#reader .findings dt { font-size: calc(1.1*var(--small)); }
   html body .record-hall > .record-back.wick { font-size: calc(.9*var(--small)); }
   html:not(._) .foot .foot-cols.foot-cols, html:not(._) .foot .foot-cols.foot-cols :is(a,.tag):not(.foot-score) { font-size: var(--small); }
     html:not(._) :is(#credits,.foot) .foot-legal.foot-legal p:nth-child(n) { font-size: calc(.76*var(--small)); }

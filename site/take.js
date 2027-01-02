@@ -87,7 +87,7 @@
         return min(z,max(.35,2.25*far-.45));
     };
     // How much of the light the stone gets. While it is with the card it lights the card alone: the vault hangs some twenty meters above and knows only the moon.
-    const reach_ = t => mix(1,.10,smooth(.185,.245,t))*(1-smooth(.262,.312,t))+.10*smooth(.556,.600,t)*(1-smooth(.600,.665,t))+smooth(.600,.665,t), strength = t => (.55+.45*smooth(.05,.12,t))*smooth(.030,.085,t)*(1-.6*smooth(.93,1,t))*reach_(t);
+    const reach_ = t => mix(1,.10,smooth(.185,.245,t))*(1-smooth(.262,.312,t))+.75*smooth(.545,.580,t)*(1-smooth(.600,.665,t))+smooth(.600,.665,t), strength = t => (.55+.45*smooth(.05,.12,t))*smooth(.030,.085,t)*(1-.6*smooth(.93,1,t))*reach_(t);
     /* ---- the light ---- */
     // It belongs to the page: it warms on the mark of the card, flies up through the building, and comes home over the card's edge.
     const flight = {time:0,seconds:0,warm:0,lift:0,from:null,spot:null,shown:false}; let bright = null;

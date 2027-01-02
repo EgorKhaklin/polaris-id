@@ -1,507 +1,159 @@
 /* SPDX-License-Identifier: Apache-2.0
    Copyright 2026 Egor Khaklin and the Polaris contributors */
 
+/* The card before the closed doors. One room, exactly as high as the window: the question, the card in the middle of
+   the hall, the four signs the light goes to, and the four cases on the dark floor. Nothing in it is pressed, and
+   nothing in it changes its place. The doors themselves are .gate in passage.css, the card is #laminate. */
 .reader {
+    /* --u: a hundredth of the window. passage.js gives it to a phone whose bars come and go. */
+    --u: 1svh;
+    --head: max(calc(var(--bar,calc(60px + env(safe-area-inset-top,0px))) + 4px),calc(8.4*var(--u)));
+    --side: max(var(--gutter),5vw,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
+    --card: min(31vw,calc(52*var(--u)));
+    --icon: max(38px,calc(6.8*var(--u)));
+    --yes: #ffd98a;
+    --no: #ff8a5e;
     position: relative;
     isolation: isolate;
     overflow: clip;
     min-height: 100svh;
-    display: grid;
-    grid-template-columns: 41fr 56fr;
-    grid-template-areas: "question instrument" "verdict instrument";
-    align-content: center;
-    align-items: center;
-    column-gap: 2vw;
-    --seal: min(5.2vw,11svh);
-    padding: max(4.8rem,9svh) max(6vw,var(--gutter)) max(2.9rem,6svh);
     color: var(--nave-ink);
-}
-.reader-title, .reader-panel { position: relative; z-index: 1; }
-.reader-title { grid-area: question; align-self: end; }
-.reader-title .tag { color: var(--gold); }
-.reader-title h2 {
-    margin: min(3svh,1.6rem) 0 0;
-    font: 500 min(3.1vw,6.8svh)/1.12 var(--font-display);
-    letter-spacing: -.035em;
-}
-.reader-panel {
-    font: 400 clamp(15px,1.16vw,24px)/1.56 var(--font-sans);
-    text-wrap: pretty;
-    letter-spacing: .012em;
-    text-transform: none;
-    color: var(--nave-ink-2);
-}
-.terminal {
-    position: relative;
-    grid-area: 1 / 1;
-    margin: 0;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    justify-self: center;
     pointer-events: none;
-    isolation: isolate;
 }
-.terminal::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    inset: -24% -27%;
-    background: radial-gradient(ellipse closest-side at 50% 47%,#24446585,#14273d40 56%,transparent),
-        radial-gradient(ellipse 28% 5% at 50% 73%,#000b,transparent);
-}
-.terminal::after {
-    content: "";
-    position: absolute;
-    inset: 78% 10% -4% 26%;
-    z-index: -1;
-    rotate: 6deg;
-    background: radial-gradient(ellipse closest-side at 58% 50%,#ff7a422e,#ff6a3512 50%,#ff6a3500);
-    opacity: 0;
-    transition: opacity .6s ease;
-}
-.reader.refused .terminal::after { opacity: 1; transition: none; }
-#receiver, .terminal > img {
-    position: absolute;
-    inset: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-}
-/* Without scripts the card has been read, and the verdict stands. */
-html:not(.js) .terminal > img { content: url("card/reader-rest.webp?5"); }
-/* It reaches down to the foot of the window: that is where the phone comes from. On the
-   left and above there is room for the phone to turn in: wing and crown in reader.js. */
-.terminal #receiver { opacity: 0; left: -16%; top: -30%; width: 116%; height: calc(130% + var(--below,0px)); }
-.terminal.lit #receiver { opacity: 1; }
-.terminal.lit > img { opacity: 0; }
-.terminal > img.bare, .terminal.lent:not(.lit) > img { opacity: 0; }
-.terminal.lent:not(.lit) > img.bare { opacity: 1; }
-@media (prefers-reduced-motion: no-preference) {
-    .terminal.lit > :is(#receiver,img) { transition: opacity .21s ease-in-out; }
-    .terminal.returned > :is(#receiver,img) { transition: none; }
-}
-.reader-panel {
-    grid-area: verdict;
-    align-self: start;
-    width: 100%;
-}
-/* The answer is the largest thing in the room. Its place is kept from the
-   start, and so is that of every line under it. */
-.decision { margin: 0; }
-.decision strong {
-    display: block;
-    width: max-content;
-    margin: .04em 0 0 .002em;
-    font: 500 var(--seal)/1.04 var(--font-display);
-    letter-spacing: -.045em;
-    text-transform: uppercase;
-    white-space: nowrap;
-    color: #ffd98a;
-    transform-origin: 0 60%;
-}
-.reader.refused .decision strong { margin-left: -.045em; color: #ff7f50; }
-html.js .reader:not(.read) .decision strong { display: none; }
-html.js .reader:not(.read) .reason { visibility: hidden; }
-/* Each engraving is the size of its real label. The edge of the moving
-   plate uncovers the dark letters, even if a second tap reverses it. */
-@media (forced-colors: none) and (prefers-reduced-motion: no-preference) {    .findings div::before { transition: background-color .16s,box-shadow .23s; }
-    .findings dd { transition: color .19s; }
-}
-.reason { margin: min(2.6svh,1.3rem) 0 0; min-height: 2.8em; min-height: 2lh; font-size: 1.16em; line-height: 1.4; text-wrap: balance; color: var(--nave-ink); }
-/* The three answers stand in the order of the three lamps, each under its own. */
-.findings {
-    margin: min(2.6svh,1.3rem) 0 0;
-    display: grid;
-    grid-template-columns: repeat(3,1fr);
-    gap: .9em;
-}
-.findings div { position: relative; padding-top: 1.05em; }
-.findings dt { color: var(--nave-ink-2); font-size: .93em; letter-spacing: 0; white-space: nowrap; }
-.findings dd {
-    margin: 0;
-    white-space: nowrap;
-    font: 500 1em/1.49 var(--font-sans);
-    letter-spacing: .005em;
-    color: #a6a5a8;
-}
-.findings .confirmed dd { color: var(--nave-ink); }
-.findings .no-match dd { color: #ff7f50; }
-.findings div::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto;
-    height: 4px;
-    border-radius: 2px;
-    background: #fff1d21f;
-}
-.findings .confirmed::before { background: #fff1d2; box-shadow: 0 0 .7em #ffdf9e80; }
-.findings .no-match::before { background: #ff7f50; box-shadow: 0 0 .9em #ff7f5099; }
-/* Said to the visitor, a breath after the verdict. The reader has no part in it. */
-.aside { margin: .9em 0 0; min-height: 3em; line-height: 1.5; text-wrap: balance; letter-spacing: 0; color: var(--nave-ink); opacity: 0; }
-html:not(.js) .aside, .premise, .sign { display: none; }
-.reader-panel noscript p { margin-top: 1.4em; }
-.aside.told { opacity: 1; transition: opacity .32s ease .18s; }
-.reader-source { display: flex; gap: 1.64em; margin-top: .2em; }
-.reader-source a {
-    min-height: 44px;
-    display: inline-flex;
-    align-items: center;
-    color: var(--nave-ink-2);
-    text-decoration-color: #cfa15fa6;
-    text-underline-offset: .34em;
-    font: 400 1em/1.6 var(--font-sans);
-    padding-block: .64em;
-}
-.reader-source a:hover, .acc details a { color: var(--gold); }
-
-/* What the machine is stands under it, not over the question. */
-.reader-note {
+.night .reader { --rest: var(--fall); --melt: var(--come-in); min-height: calc(100svh + .66*var(--fall)); padding: 0; }
+.reader > .room-view.room-view {
     position: relative;
     z-index: 1;
-    grid-area: 1 / 1;
-    align-self: end;
-    justify-self: center;
-    margin: 0;
-    font: 400 clamp(14px,1vw,19px)/1.4 var(--font-sans);
-    letter-spacing: 0;
-    text-transform: none;
-    color: var(--nave-ink-2);
-}
-@media (max-width: 860px), (max-aspect-ratio: 27/25) {
-    .reader {
-        --seal: min(14.6vw,8svh);
-        padding-block: clamp(56px,10svh,110px) clamp(24px,4svh,54px);
-        grid-template-columns: minmax(0,1fr);
-        grid-template-areas: "question" "instrument" "verdict";
-    }
-    .reader-title h2 { font-size: min(8.7vw,4.6svh); margin: .3em 0 0; }
-    .reader-panel { font-size: clamp(14px,3.74vw,19px); line-height: 1.48; }
-    .reason { margin-top: 1em; font-size: 1.08em; }
-    .findings { margin-top: 1em; gap: .8em; }
-    .findings div { padding-top: .8em; }
-    .aside { margin-top: .7em; }
-    .reader-source { justify-content: space-between; margin-top: 0; gap: .5em; }
-    .reader-source a { font-size: clamp(13px,3.6vw,17px); }
-}
-@media (max-width: 371px) {
-    .reader-source a { font-size: 12px; }
-}
-/* A folded screen can be narrower than all three unbroken labels. */
-@media (max-width: 315px) {
-    .findings { grid-template-columns: repeat(3,minmax(0,1fr)); gap: .4em; }
-    .findings dt { white-space: normal; min-height: 2.8em; min-height: 2lh; }
-    .night .reader .findings dd { font-size: 14px; }
-    .aside { min-height: 4.2em; min-height: 3lh; }
-}
-@media (max-width:600px) and (max-height:779px) and (orientation:portrait) {
-    .reader {
-        padding-block: clamp(48px,9svh,72px) 1.2rem;
-        align-content: center;
-    }
-    .reader-panel { font-size: clamp(13px,3.81vw,15px); line-height: 1.43; }
-}
-@media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
-    .reader {
-        --seal: min(6.1vw,13svh);
-        grid-template-columns: minmax(min(56%,280px),50fr) minmax(0,47fr);
-        grid-template-areas: "question instrument" "verdict instrument";
-        padding-block: max(56px,15svh) max(8px,2svh);
-        padding-inline: max(5vw,var(--gutter));
-        align-content: center;
-        column-gap: 3vw;
-    }
-    .reader-title .tag { font-size: clamp(10px,1.36vw,14px); }
-    .reader-title h2 { margin: 1.4svh 0 0; font-size: min(3.7vw,7.6svh); }
-    .reader-panel { container-type: inline-size; font-size: clamp(12.5px,1.6vw,17px); line-height: 1.42; }
-    .reason { margin-top: .5em; min-height: 1.4em; font-size: .97em; letter-spacing: -.005em; }
-    .findings { margin-top: .5em; gap: clamp(.4em, 100cqi - 21em, .9em); }
-    .findings div { padding-top: .6em; }
-    .aside { margin-top: .5em; min-height: 2.8em; font-size: .92em; line-height: 1.4; }
-    .reader-source { justify-content: flex-start; margin-block: -.6em -1em; gap: 1.64em; }
-    .reader-source a { font-size: clamp(12px,1.5vw,15px); }
-    /* Allow for the longer declined message before the choice changes. */
-    @container (width < 28em) { .reason { min-height: 2.8em; } }
-}
-/* It comes up under the last rows of the list, and leaves them to the hand. */
-.reader { pointer-events: none; }
-.reader :is(.reader-title,.reader-panel) { pointer-events: auto; }
-@media print {
-    html.js .reader :is(.decision strong,.reason) { visibility: visible; }
-}
-
-/* Three plates from one engraving. The light follows the ink on each plate. */
-.studies {
-    margin-block: .3rem 1.2rem;
     display: grid;
-    grid-template-columns: repeat(3,minmax(0,1fr));
-    align-content: center;
+    box-sizing: border-box;
+    width: 100%;
+    height: calc(100*var(--u));
+    min-height: 0;
+    padding: var(--head) var(--side) max(calc(3.4*var(--u)),env(safe-area-inset-bottom,0px));
+    grid-template: "title" auto "card" minmax(0,1fr) "cases" auto "note" auto / minmax(0,1fr);
+    justify-items: center;
     text-align: center;
-    width: min(100%,62svh,38rem);
-    color: #efd1a0;
-}
-.studies > p {
-    grid-column: 1 / -1;
-    margin: .45em 0;
-    color: var(--nave-ink);
-    text-align: left;
-    text-wrap: pretty;
-}
-#study-glass > p:first-child {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 1.5em;
-    margin: 0;
-    font: 500 clamp(10px,.77vw,14px)/1.5 var(--font-sans);
-    letter-spacing: .21em;
-    text-transform: uppercase;
-    color: #dabe91;
-}
-.studies button {
-    display: block;
-    border: 0;
-    padding: 0;
-    background: none;
-    min-height: 44px;
-    text-align: center;
-    font: 400 clamp(15px,1.26vw,24px)/1.3 var(--book);
-    letter-spacing: 0;
     text-transform: none;
-    color: #f7e6c7;
+    letter-spacing: 0;
 }
-.studies button:enabled { cursor: pointer; }
-.studies button:focus-visible { outline: 1.5px solid #ffdc9d; outline-offset: 3px; border-radius: 4px; }
-[data-study="face"] { --place: 50%; --delay: 1.5s; }
-[data-study="iris"] { --place: 100%; --delay: 3s; }
-.study-art {
+/* The words lie on dark ground, and take it along when they go. It reaches under the bars of a phone. */
+.reader > .room-view::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 -24svh;
+    background: linear-gradient(#07080b73,#07080b33 14%,#07080b00 26%,#07080b00 46%,#07080ba8 60%,#07080bd1 72%,#07080be0);
+}
+.reader-title { grid-area: title; }
+.night .reader .reader-title h2 { margin: 0; font-size: min(4.2vw,calc(7.4*var(--u))); line-height: 1.1; text-shadow: 0 2px 26px #050407; }
+
+/* The place of the card. Only where nothing is drawn live a photograph of it hangs there. */
+.berth { grid-area: card; align-self: stretch; position: relative; margin: 0; width: calc(var(--card)/.96); pointer-events: none; }
+.berth > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+
+/* The four signs, two at either side of the card, like lights on a wall. */
+.proofs {
+    grid-area: card;
+    align-self: center;
+    display: grid;
+    grid-template-columns: auto auto calc(1.16*var(--card)) auto auto;
+    justify-content: center;
+    align-items: center;
+    column-gap: min(3.6vw,calc(5*var(--u)));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.proofs li { display: grid; justify-items: center; gap: calc(1.5*var(--u)); width: calc(1.9*var(--icon)); margin: 0; }
+.proofs li:nth-child(3) { grid-column: 4; }
+.proofs i {
     display: block;
     position: relative;
-    aspect-ratio: 1;
-    width: min(96%,14svh,10rem);
-    margin-inline: auto;
-    background: var(--place,0%) center / 300% 100% no-repeat;
-    mask-image: radial-gradient(closest-side,#000 81%,transparent);
-    mix-blend-mode: screen;
-}
-.studies.prepared .study-art,
-.guide-links[open] .study-art { background-image: url("cathedral/studies.webp"); }
-#study-glass {
-    background: transparent;
-    border: none;
-    margin: auto;
-    padding: 1.2rem;
-    width: min(100%,40rem);
-    max-height: 100svh;
-    color: #faead1;
-    text-align: center;
-    pointer-events: auto;
-}
-#study-glass::backdrop { background: radial-gradient(ellipse at center,#151923f7,#040507fc 70%); }
-html:has(#study-glass[open]) { overflow: hidden; }
-#study-glass .study-art { width: min(100%,40svh,29rem); margin-block: .6svh; }
-#study-title { font: 400 clamp(32px,5.5svh,64px)/1.08 var(--book); letter-spacing: -.03em; margin: 0; }
-.presenters { display: flex; justify-content: center; gap: 1.6em; margin: 1.5svh 0 2.5svh; }
-#study-glass button { font: 500 14px/1.5 var(--font-sans); color: #d8c7ac; }
-#study-glass .presenters button { border-bottom: 1px solid #ebc48a30; }
-#study-glass .presenters [aria-pressed=true] { color: #ffe4b4; border-color: currentColor; }
-.study-result { margin: 0; font: 400 clamp(23px,3.3svh,36px)/1.15 var(--book); color: #ffe2a4; }
-#study-glass[data-person=other] .study-result { color: #ffae89; }
-.study-caption, #study-privacy { margin: .75em auto 0; max-width: 29em; text-wrap: balance; font: 400 clamp(14px,1.07vw,19px)/1.45 var(--font-sans); }
-.study-caption { min-height: 2.8em; min-height: 2lh; }
-#study-privacy { color: #c3baa9; font-size: clamp(12px,1vw,16px); }
-#study-glass form button { margin: 1.6svh auto 0; color: #ebc48a; }
-@media (max-width:510px) {
-    .study-caption { min-height: 4.2em; min-height: 3lh; }
-    #study-glass .study-art { width: min(90%,35svh); }
-}
-@media (prefers-reduced-motion: no-preference) {
-    .studies button .study-art { transition: scale .65s var(--ease-out); }
-    .studies button:is(:hover,:focus-visible) .study-art { scale: 1.09; }
-    .studies.lit:not(:has(dialog[open])) button .study-art::after,
-    #study-glass[open] .study-art::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        background: inherit;
-        mix-blend-mode: screen;
-        mask-image: linear-gradient(transparent 38%,#000 49%,#000 50%,transparent 60%);
-        mask-size: 100% 300%;
-        animation: study-light 5.4s var(--delay,0s) infinite both;
-    }
-    #study-glass[open] .study-art { animation: examine-plate .68s var(--ease-out) both; }
-    #study-glass[open] .study-art::after { animation: study-light 2s both; }
-    #study-glass[open][data-person=other] .study-art::after { animation-name: recheck; }
-    #study-glass[open] .study-verdict { animation: show-match .48s .64s both; }
-    #study-glass[open][data-person=other] .study-verdict { animation-name: show-miss; }
-    @keyframes recheck { from { mask-position: 0 0; } 50%,to { mask-position: 0 100%; } }
-    @keyframes show-match { from { opacity: 0; translate: 0 .4em; } }
-    @keyframes show-miss { from { opacity: 0; translate: 0 .4em; } }
-    @keyframes study-light {
-        from { mask-position: 0 100%; }
-        50%,to { mask-position: 0 0; }
-    }
-    @keyframes examine-plate {
-        from { opacity: 0; scale: .78; }
-        to { opacity: 1; scale: 1; }
-    }
-}
-
-
-/* The two instruments are one model. Only the approval is interactive. */
-.reader-device {
-    grid-area: instrument;
-    display: grid;
-    width: min(100%,108svh);
-    justify-self: center;
-    isolation: isolate;
-}
-.reader-device .reader-note { grid-area: 2 / 1; font-size: clamp(12px,1vw,17px); margin: -.15rem 0 0; }
-.reader .decision {
-    display: flex;
-    align-items: center;
-    gap: 1.4rem;
-    margin-top: min(2.5svh,1.6rem);
-    min-height: max(48px,1.1*var(--seal));
-}
-@media (max-width:860px), (max-aspect-ratio:27/25) {
-    .reader-device { width: min(100%,56svh); margin-block: .6svh 2.8svh; }
-    .reader .decision { margin-top: 1.2svh; }
-    .reader-panel .reason { margin-top: .3em; }
-    .studies button { font-size: clamp(14px,4.1vw,21px); }
-    .studies button .study-art { width: min(96%,11.8svh); }
-}
-@media (max-height:700px) and (orientation:portrait) {
-    .reader .guide-links { margin-top: 0; }
-}
-@media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
-    .reader-device { width: 100%; margin: 0; }
-}
-/* The keypad is part of the same render even on the first paint.
-   These four lights follow its display when there is no live canvas. */
-.pin-lights, .pin-lights i { position: absolute; }
-.pin-lights { inset: 0; }
-.terminal.lit .pin-lights, .terminal.lent .pin-lights { display: none; }
-.pin-lights i {
-    left: 68.4%;
-    top: 37%;
-    translate: -50% -50%;
-    width: 1.64%;
-    height: 1.88%;
+    width: var(--icon);
+    height: var(--icon);
     border-radius: 50%;
-    rotate: 5deg;
+    color: #c9a878;
+    background: radial-gradient(#101118,#090a0f 74%);
+    box-shadow: inset 0 0 0 1px #c0976252;
 }
-.pin-lights i:nth-child(2) { left: 72%; top: 37.56%; }
-.pin-lights i:nth-child(3) { left: 75.64%; top: 38.15%; }
-.pin-lights i:nth-child(4) { left: 79.29%; top: 38.73%; }
-.terminal[data-marks="1"] i:first-child,.terminal[data-marks="2"] i:nth-child(-n+2),
-.terminal[data-marks="3"] i:nth-child(-n+3),.terminal[data-marks="4"] i { background: #ffedc4; box-shadow: 0 0 6px #ffd188; }
+/* Lit, it keeps some of the light that touched it. Only this layer changes, and only how much of it is seen. */
+.proofs i::before { content: ""; position: absolute; inset: -46%; border-radius: 50%; background: radial-gradient(closest-side,#ffcf8038 42%,#ffb95a1f 60%,#ffb95a00); opacity: 0; }
+.proofs i::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #ffd58c,inset 0 0 14px #ffbf5c52; opacity: 0; }
+.proofs .lit i { color: #ffe3b0; }
+.proofs .lit i::before, .proofs .lit i::after { opacity: 1; }
+.proofs svg { position: absolute; inset: 21%; width: 58%; height: 58%; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.proofs svg.dots { fill: currentColor; stroke: none; }
+.proofs span { font: 500 max(12px,min(.95vw,calc(1.9*var(--u))))/1.2 var(--font-display); letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; color: #c9bda9; text-shadow: 0 1px 9px #050407; }
+.proofs .lit span { color: #ffe9c6; }
 
-/* Switch the instrument in the same pool of light. */
-.reader-note {
-    display: flex;
-    flex-wrap: wrap;
-    max-width: 100%;
-    justify-content: center;
-    align-items: center;
-    column-gap: 1.4em;
-    text-align: center;
-    color: #c9c1b4;
-}
-.reader-note span { text-wrap: balance; }
-.wallet-view {
-    pointer-events: auto;
-    position: relative;
-    cursor: pointer;
-    min-height: 44px;
-    padding: 0;
-    font: inherit;
-    color: #f3d3a2;
-}
-.wallet-view:not([hidden]) { display: inline-flex; align-items: center; gap: .7em; }
-.wallet-view::before {
-    content: "";
-    width: .67em;
-    height: 1.16em;
-    border: 1px solid;
-    border-radius: .19em;
-    background: linear-gradient(currentColor,currentColor) center 91%/.26em 1px no-repeat;
-}
-.wallet-view[aria-pressed="true"]::before { width: 1.24em; height: .84em; }
-.wallet-view:is(:hover,:focus-visible) { color: #fff7e7; }
-.wallet-still { display: none; }
-.terminal.wallet:not(.lit) .wallet-still {
-    display: block;
-    translate: -6.5% -8%;
-    position: absolute;
-    inset: 0;
-    transform-origin: 23.6% 40.7%;
-    background: url("card/wallet.webp") center / contain no-repeat;
-}
-/* Cover the card painted on the static handset while the real one flies. */
-.terminal.wallet.lent:not(.lit) .wallet-still::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(132deg,#19283e,#111927 38%,#161d27);
-    clip-path: polygon(16.4% 12%,36.3% 22.2%,34.1% 47.6%,12.5% 35.5%);
-}
-@media (prefers-reduced-motion:no-preference) {
-    .reader.checking .terminal.wallet:not(.lit) .wallet-still {
-        animation: tap-reader 1.85s ease-in-out;
-    }
-    @keyframes tap-reader {
-        46%,61% { translate: 14.9% 11.8%; transform: perspective(640px) rotateX(43deg) scale(.88); }
-    }
-}
-@media (max-width:600px) {
-    .reader-note { column-gap: 1em; }
-    .reader-device { margin-block: 0 1svh; }
-    .reader .reader-note { font-size: clamp(12px,3.4vw,15px); }
-}
+/* What can have happened to a card, and whether the door opens: four stars on one thread. */
+.cases { grid-area: cases; position: relative; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); column-gap: 2.6vw; width: min(100%,calc(170*var(--u))); margin: 0; }
+.cases::before { content: ""; position: absolute; top: .72em; left: 6%; right: 6%; height: 1px; background: linear-gradient(90deg,#c0976200,#c0976270 14% 86%,#c0976200); }
+.cases > div { --flame: var(--yes); position: relative; padding-top: 2em; }
+.cases > .no { --flame: var(--no); }
+.cases > .secret { --flame: #a9c9ff; }
+.cases > div::before { content: ""; position: absolute; left: 50%; top: 0; width: 1.44em; height: 1.44em; translate: -50%; background: var(--flame); -webkit-mask: var(--spike); mask: var(--spike); scale: 1.5; }
+.cases dt { font: 500 max(12.5px,min(1.02vw,calc(2*var(--u))))/1.25 var(--font-display); letter-spacing: .07em; text-transform: uppercase; color: #d9ccb8; }
+.cases dd { margin: 0; font: 400 max(13px,min(1.06vw,calc(2.05*var(--u))))/1.45 var(--font-sans); color: var(--nave-ink-2); }
+.cases strong { display: block; margin: .1em 0 .18em; font: 400 1.85em/1.16 var(--book); letter-spacing: -.02em; color: var(--yes); }
+.cases .no strong { color: var(--no); }
+.cases dd > span { display: block; max-width: 21em; margin-inline: auto; text-wrap: balance; }
+.reader-note { grid-area: note; display: inline-flex; align-items: center; gap: .7em; margin: calc(2.6*var(--u)) 0 0; font: 400 max(12.5px,min(.98vw,calc(1.9*var(--u))))/1.4 var(--font-sans); color: #b9ad9a; }
+/* A small phone, drawn with two lines. */
+.reader-note::before { content: ""; flex: none; width: .67em; height: 1.16em; border: 1px solid #d9bf94; border-radius: .19em; background: linear-gradient(#d9bf94,#d9bf94) center 91%/.26em 1px no-repeat; }
 
-/* Three cases on one thread. The star goes to the one that is asked about,
-   gold for a good card, an ember for a cancelled one, blue under duress. */
-.scenarios { --flame: #ffd58c; position: relative; isolation: isolate; display: flex; justify-content: space-between; gap: 1.2em; margin: min(2.4svh,1.3rem) 2.4vw 0 0; padding-bottom: .1em; font: 500 clamp(12.5px,.98vw,19px)/1.25 var(--font-display); letter-spacing: .1em; text-transform: uppercase; }
-html:not(.js) .scenarios { display: none; }
-.scenarios[data-case="revoked"] { --flame: #ff6a3c; }
-.scenarios[data-case="duress"] { --flame: #a9c9ff; }
-.scenarios::before { content: ""; position: absolute; inset: auto 0 .55em; height: 1px; background: linear-gradient(90deg,#c0976280,#c0976266 70%,#c0976222); }
-.scenarios::after { content: ""; position: absolute; z-index: 1; left: -1.4em; bottom: calc(.55em + .5px - 1.4em); width: 2.8em; height: 2.8em; background: var(--flame); -webkit-mask: var(--spike); mask: var(--spike); transform: translateX(var(--at,2.4em)) scaleX(calc(1 + 1.6*var(--rush,0))); pointer-events: none; transition: background-color .45s ease; }
-.scenarios label { position: relative; display: grid; }
-.scenarios input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.scenarios span { display: grid; align-items: center; min-height: 52px; padding-bottom: .9em; color: #d9ccb8; text-shadow: 0 1px 10px #050407; white-space: nowrap; pointer-events: none; transition: color .35s ease,text-shadow .35s ease; }
-.scenarios input:hover:not(:checked) + span { color: #fff1d9; }
-.scenarios input:checked + span { color: var(--flame); text-shadow: 0 0 1.1em color-mix(in srgb,var(--flame) 46%,transparent),0 1px 10px #050407; }
-.scenarios input:focus-visible + span { outline: 1.5px solid #ffdc9d; outline-offset: 5px; border-radius: 4px; }
-@media (forced-colors:active) {
-    .scenarios::after { content: none; }
-    .scenarios input:checked + span { outline: 3px solid Highlight; outline-offset: -3px; }
+/* Upright: the signs in a row under the card, and the cases one under the other, the answer left and the reason right. */
+@media (max-width:539px), (max-width:860px) and (min-height:541px), (max-aspect-ratio:27/25) and (min-height:541px) {
+    .reader { --card: min(66vw,calc(38*var(--u))); --icon: clamp(34px,min(10.6vw,calc(6*var(--u))),62px); --side: max(var(--gutter),6vw); }
+    .reader > .room-view.room-view { grid-template: "title" auto "card" minmax(0,1fr) "signs" auto "cases" auto "note" auto / minmax(0,1fr); padding-bottom: max(calc(2.4*var(--u)),env(safe-area-inset-bottom,0px),var(--sab,0px)); }
+    .reader > .room-view::before { background: linear-gradient(#07080bb3,#07080b80 11%,#07080b00 19%,#07080b00 32%,#07080b9e 42%,#07080bd6 52%,#07080be6); }
+    .night .reader .reader-title h2 { font-size: min(8.8vw,calc(5*var(--u))); }
+    .proofs { grid-area: signs; grid-template-columns: repeat(4,minmax(0,1fr)); width: min(100%,calc(62*var(--u))); column-gap: 0; }
+    .proofs li { width: auto; gap: max(5px,calc(.9*var(--u))); }
+    .proofs li:nth-child(3) { grid-column: auto; }
+    .proofs span { font-size: clamp(10px,min(2.9vw,calc(1.7*var(--u))),17px); letter-spacing: .035em; }
+    .cases { --lead: clamp(104px,31vw,250px); grid-template-columns: minmax(0,1fr); width: min(100%,calc(70*var(--u))); margin-top: calc(2.3*var(--u)); row-gap: calc(1.5*var(--u)); text-align: left; }
+    .cases::before { top: 1.2em; bottom: 2.4em; left: calc(.68em - .5px); right: auto; width: 1px; height: auto; background: linear-gradient(#c0976200,#c0976270 8% 92%,#c0976200); }
+    .cases > div { display: grid; grid-template: auto minmax(min-content,1fr) / var(--lead) minmax(0,1fr); align-items: start; column-gap: 3.4vw; padding: 0 0 0 1.9em; font-size: clamp(12px,min(3.68vw,calc(1.95*var(--u))),20px); }
+    .cases > div::before { left: 0; top: -.05em; width: 1.36em; height: 1.36em; translate: none; }
+    /* The word and the answer under it stand left. The reason has the other column to itself. */
+    .cases dt { grid-area: 1/1; font-size: .94em; line-height: 1.3; }
+    .cases dd { display: contents; font-size: 1em; }
+    .cases strong { grid-area: 2/1; margin: 0; font-size: 1.36em; line-height: 1.2; white-space: nowrap; }
+    .cases dd > span { grid-area: 1/2/3/3; max-width: none; margin: 0; font: 400 1em/1.38 var(--font-sans); text-wrap: pretty; }
+    .reader-note { margin-top: calc(1.9*var(--u)); font-size: clamp(11.5px,min(3.2vw,calc(1.75*var(--u))),17px); }
 }
-.reader .decision strong { margin: 0; font-size: calc(.78*var(--seal)); }
-.reader .approve.wick { font-size: clamp(14px,1.12vw,21px); }
-.reader .approve:disabled { cursor: default; color: #d8bd92; }
-.reader.checking .approve::before { background-size: 38% 100%,100% 100%,100% 100%; background-position: -62% 0,0 0,0 0; transition: background-size 1.7s cubic-bezier(.4,.1,.5,1); }
-.reader.read .approve.wick { --star: 2em; font-size: clamp(12.5px,.93vw,17px); }
-@media (max-width:860px), (max-aspect-ratio:27/25) {
-    .scenarios { margin: 0; font-size: clamp(11.5px,3.15vw,17px); letter-spacing: .06em; }
-    .reader .decision strong { font-size: min(10.4vw,6svh); }
-    .reader .approve.wick { font-size: clamp(14px,3.7vw,20px); }
-    .reader.read .approve.wick { font-size: clamp(12px,3vw,16px); }
-}
+/* A phone on its side is low: everything a little closer together. */
 @media (min-width:540px) and (max-height:540px) and (orientation:landscape) {
-    .scenarios { margin: 0 1.6vw 0 0; font-size: clamp(11px,1.3vw,14px); letter-spacing: .05em; }
-    .reader .decision { gap: 1rem; }
-    .reader .decision strong { font-size: calc(.78*var(--seal)); }
-    .reader .approve.wick { font-size: clamp(12px,1.5vw,15px); }
-    .reader.read .approve.wick { font-size: clamp(11px,1.25vw,13px); }
-    .scenarios span { min-height: 44px; }
+    .reader { --head: calc(max(var(--bar,56px),50px) - 2px); --card: min(28vw,calc(49*var(--u))); --icon: clamp(30px,calc(9.6*var(--u)),46px); --side: max(3vw,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px)); }
+    .reader > .room-view.room-view { padding-bottom: max(calc(2.4*var(--u)),calc(.6*env(safe-area-inset-bottom,0px))); }
+    .reader > .room-view::before { background: linear-gradient(#07080bb3,#07080b66 18%,#07080b00 30%,#07080b00 44%,#07080bb8 58%,#07080be0 72%,#07080be8); }
+    .night .reader .reader-title h2 { font-size: clamp(19px,calc(7.2*var(--u)),30px); }
+    .proofs { column-gap: 2.2vw; }
+    .proofs li { gap: 4px; }
+    .proofs span { font-size: clamp(9.5px,1.28vw,12px); letter-spacing: .03em; }
+    .cases { column-gap: 2vw; width: 100%; }
+    .cases::before { top: .5em; }
+    .cases > div { padding-top: 1.05em; font-size: 12px; }
+    .cases > div::before { width: 1em; height: 1em; }
+    .cases dt { font-size: clamp(10px,1.3vw,12.5px); }
+    .cases dd { font-size: clamp(11px,1.42vw,13.5px); line-height: 1.32; }
+    .cases strong { margin: 0; font-size: 1.36em; }
+    .reader-note { margin-top: calc(1.6*var(--u)); font-size: clamp(10.5px,1.3vw,12.5px); }
 }
 
-/* The star on the button is lit by the light that lands on the card. */
-html body .reader.dim .approve.wick { --ink: #a08e70; transition: color .6s ease; }
-html body .reader.dim .approve.wick::before { opacity: .45; }
-html body .reader.dim .approve.wick::after { opacity: .2; transform: scale(.3); animation: none; transition: transform .5s ease,opacity .5s ease; }
-@media (prefers-reduced-motion:no-preference) {
-    html body .reader.kindled:not(.read,.checking) .approve.wick:not(:hover,:focus-visible)::after { animation: alight 1s cubic-bezier(.2,.7,.2,1),ember 4.6s ease-in-out 1s infinite; }
-    @keyframes alight { 0% { opacity: .2; transform: scale(.3); } 28% { opacity: 1; transform: scale(1.35) rotate(45deg); } 100% { opacity: .82; transform: scale(.46) rotate(90deg); } }
+@media screen and (prefers-reduced-motion:no-preference) {
+    .proofs i::before, .proofs i::after { transition: opacity .5s ease; }
+    .proofs .lit i::before, .proofs .lit i::after { transition-duration: .16s; }
+    .proofs i, .proofs span { transition: color .5s ease; }
+    /* A place to stay at: for --stay of the page it stands still, and only then does the card leave with the visitor.
+       The window itself holds the room, from the first look at it until its words are gone. No script carries it. */
+    html.js.night.through #reader.reader { --stay: 26svh; --pass: 35svh; margin-top: calc(var(--pass) - 90svh); border-top: var(--stay) solid transparent; min-height: calc(100svh + .66*var(--fall) + var(--stay)); overflow: clip visible; }
+    html.js.night.through #reader > .room-view.room-view { position: absolute; inset: 0 0 auto; }
+    html.js.night.through #reader.coming > .room-view.room-view { position: fixed; }
+    html.js.night.through #reader.away > .room-view { pointer-events: none; }
+    html.js.night.through #reader:not(.away) > .room-view :is(.reader-title,.cases,.reader-note) { pointer-events: auto; }
+    html.js.night.through .berth > img { display: none; }
 }
+@media print { .reader > .room-view.room-view { height: auto; opacity: 1 !important; visibility: visible !important; } .berth { min-height: 40mm; } }
+@media (forced-colors:active) { .proofs i { border: 1px solid; } .cases > div::before { background: CanvasText; } }

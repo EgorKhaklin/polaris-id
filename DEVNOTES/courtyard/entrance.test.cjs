@@ -139,14 +139,14 @@ test('a flat vault reload starts its visible poster before the lazy image can de
     assert.ok(source('pre.js').includes("hero.classList.add('away')"));
 });
 
-test('an interrupted lift preserves one camera and the wallet, never the approval',()=>{
+test('an interrupted lift preserves one camera',()=>{
     const view=page({seen:true});
     const pose=[.45,-.4,.19,.41,.33,240], offset=[0,15,1,0];
     const from={angles:[.38,-.22,-.27],x:95,y:93,span:98,offset:[0,27,1.18,0],spent:1};
     const lift=view.window.polarisLift;
     lift.record(pose,offset,from,.43,.99,8,.2,-.1);
-    const flight=lift.save(.75,true);
-    assert.ok(flight.wallet);
+    const flight=lift.save(.75);
+    assert.ok(!('wallet' in flight));
     assert.ok(!('spent' in flight.from));
     const state={wide:390,place:5800,flight};
     const resume=(data,extra={})=>page({seen:true,visit:'reload',state:{...state,flight:data},...extra}).window.polarisLift.resume;
@@ -157,20 +157,18 @@ test('an interrupted lift preserves one camera and the wallet, never the approva
     }
     for(const extra of [{reduce:true},{visit:'navigate'},{state:{...state,wide:620}}])assert.equal(resume(flight,extra),null);
     const back=page({seen:true,visit:'reload',state:{...state,tucked:false}});
-    assert.ok(back.requests.includes('card/reader-bare.webp?5'));
-    assert.ok(back.requests.includes('card/wallet.webp'));
+    assert.equal(back.requests.some(name=>/reader|wallet/.test(name)),false);
     assert.ok(back.layers.has('restoring-head'));
     const scenes=new Map([...back.held].map(([image,file])=>[file,image]));
     const front=scenes.get('card/hero-still-1600.webp?2');
     assert.equal(front?.fetchPriority,'high');
     assert.equal(front.sizes,source('index.html').match(/id="still"[^>]* sizes="([^"]+)"/)[1]);
     assert.equal(front.srcset,source('index.html').match(/id="still"[^>]* srcset="([^"]+)"/)[1]);
-    assert.equal(scenes.get('card/reader-bare.webp?5').decoding,'sync');
-    assert.equal(scenes.get('card/wallet.webp').decoding,'sync');
+    assert.equal(front.decoding,'sync');
     assert.ok(source('index.html').indexOf('src="pre.js?')<source('index.html').indexOf('rel="stylesheet"'));
     assert.equal(view.requests.length,0);
     lift.clear();
-    assert.equal(lift.save(.75,true),null);
+    assert.equal(lift.save(.75),null);
 });
 
 test('a printed lift uses exactly the same plane as the live camera',()=>{
@@ -197,14 +195,13 @@ test('refresh during the lift saves the last rendered frame even between scroll 
     assert.match(code,/flight: window\.polarisLift\?\.save\(M\.part/);
     assert.match(code,/window\.addEventListener\('pagehide', pauseView\)/);
     const pause=code.match(/function pauseView\(\)[\s\S]*?\n        }/)[0];
-    for(const [resting,lift,count,wallet] of [[0,.01,1],[0,.55,1],[0,1,1],[24,0,1],[0,0,0],[0,0,1,true]]){
+    for(const [resting,lift,count] of [[0,.01,1],[0,.55,1],[0,1,1],[24,0,1],[0,0,0]]){
         let n=0;
-        vm.runInNewContext(pause+';pauseView()',{window:{clearTimeout(){},polarisReader:{wallet}},state:null,resting,M:{lift},rememberView(){n++}});
+        vm.runInNewContext(pause+';pauseView()',{window:{clearTimeout(){}},state:null,resting,M:{lift},rememberView(){n++}});
         assert.equal(n,count);
     }
     assert.match(source('concert.css'),/\.assembly \.lift-print\s*\{[^}]*transform-origin: 0 0/);
     assert.match(source('concert.css'),/#close \.assembly \{[^}]*overflow: clip/);
-    assert.match(source('reader.css'),/\.terminal\.wallet\.lent:not\(\.lit\) \.wallet-still::after/);
 });
 
 test('a refresh between a scroll and its animation frame never saves the previous sky at the new position',()=>{
@@ -228,14 +225,13 @@ test('a refresh between a scroll and its animation frame never saves the previou
     }
 });
 
-test('the device at the start of the lift is restored without showing a stale verdict',()=>{
+test('a refresh at the doors brings back the card and its words, and keeps nothing else',()=>{
     const state={place:5440,wide:390,rooms:['reader'],wallet:true};
-    assert.equal(page({seen:true,visit:'reload',state}).window.polarisLift.wallet,true);
-    for (const change of [{rooms:['hero']},{wide:800},{wallet:'true'}]){
-        assert.equal(page({seen:true,visit:'reload',state:{...state,...change}}).window.polarisLift.wallet,false);
-    }
-    assert.match(source('reader.css'),/html\.js \.reader:not\(\.read\) \.reason\s*\{[^}]*visibility: hidden/);
-    assert.match(source('bp.js'),/wallet: .*polarisReader/);
+    const back=page({seen:true,visit:'reload',state});
+    assert.equal('wallet' in back.window.polarisLift,false);
+    assert.equal(back.requests.some(name=>/reader|wallet/.test(name)),false);
+    assert.doesNotMatch(source('bp.js'),/wallet/);
+    assert.match(source('presentation.js'),/if\(hung\) flight\?\.record\(null\)/);
 });
 
 test('the dark and seven points survive a reload after the card has become the sky',()=>{

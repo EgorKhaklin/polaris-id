@@ -347,7 +347,7 @@ html.night:not(.js) footer.foot .shot {
     /* Large words go out under the header, not through it. */
     @media (prefers-reduced-motion: no-preference) and (min-width: 960px) and (min-height: 500px) {
         @keyframes depart { from { opacity: 1; } to { opacity: 0; } }
-        .night :is(.why .statement > span,.what-intro .tag,.what-intro .statement > span,.how-head,.reader-title) {
+        .night :is(.why .statement > span,.what-intro .tag,.what-intro .statement > span,.how-head) {
             animation: depart linear forwards;
             animation-timeline: view(block 5svh 0px);
             animation-range: exit 0% exit 90%;
@@ -962,15 +962,8 @@ html.js:not(.flat) .band-poster { visibility: hidden; }
     --drop: max(0px,.47823*var(--wide) - var(--high));
     --pole: calc(100svh - .47823*var(--wide) + var(--drop));
 }
-.night .reader {
-    --rest: var(--fall);
-    --melt: var(--come-in);
-    min-height: calc(100svh + .66*var(--fall));
-    padding-bottom: calc(max(2.9rem,6svh) + .66*var(--fall));
-}
 @media (max-aspect-ratio: 1/1), (max-width: 760px) {
     .night { --fall: 30svh; }
-    .night .reader { padding-bottom: calc(.7*var(--fall) + 1.2rem); }
 }
 .night #close {
     --melt: var(--fall);
@@ -1125,9 +1118,6 @@ html.js:not(.flat) .band-poster { visibility: hidden; }
 /* The far lip of a print catches the light. */
 .walk .prints .lip { fill: #b9cdea; opacity: .4; }
 #band.ready:not(.waiting,.met) #laminate { animation: come-up .6s ease-out backwards; }
-@media (prefers-reduced-motion: no-preference) {
-    html.js.night .reader-panel { opacity: calc(1 - var(--part,0)); }
-}
 @media screen and (prefers-reduced-motion: no-preference) {
     /* The scene stands in the window from the last look at the reader on. The
        card is lifted off it there, and the words are said in place while the night
@@ -2044,7 +2034,6 @@ html.js .admitted { height: calc(100svh + var(--run)); }
     .night .built .shot {
         --shade: linear-gradient(#0000 calc(var(--melt) + var(--wide)*.36),#07080b8c calc(var(--melt) + var(--wide)*.52),#07080bb3 calc(var(--melt) + var(--wide)*.78),var(--join));
     }
-    .night .reader { min-height: 0; padding-top: max(6.4svh,2.2rem); }
 
     /* A horizontal sweep between the working drawings. The three brass
        strokes are also large independent targets for hands and keys. */
@@ -2251,8 +2240,7 @@ main [tabindex="-1"]:focus { outline: none; }
     html.js .admitted { --run: 0svh; height: auto; }
     .five { position: static; min-height: 0; }
     .night .admitted li::after { opacity: 1; animation: none; background-image: url("cathedral/lancets-lit.webp"); }
-    html.js.night :is(#hero,#hero .h1,#hero > .shot,#hero .callout,#band .band-label,.reader-panel,.close-ask) { opacity: 1 !important; transform: none !important; translate: none !important; visibility: visible !important; }
-    html.js :is(.decision,.findings dd) { visibility: visible !important; }
+    html.js.night :is(#hero,#hero .h1,#hero > .shot,#hero .callout,#band .band-label,.close-ask) { opacity: 1 !important; transform: none !important; translate: none !important; visibility: visible !important; }
     html.js.night:not(.flat) #close .close-frame { margin-top: 0; }
     html.js.night #band + .why { margin-top: 0 !important; }
     html.js.night #band { margin-top: 0; break-before: page; }

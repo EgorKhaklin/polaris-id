@@ -394,23 +394,15 @@
             lamp.classList.add('lamp-waits');
             made = {strike() { lamp.classList.remove('lamp-waits'); lamp.classList.add('lamp-comes'); setTimeout(() => lamp.classList.remove('lamp-comes'),1500); }, end() { lamp.classList.remove('lamp-waits'); }};
         } else if (target?.id === 'reader') {
-            // The reader waits on its pillar in the dark, still without a card. The star
-            // of the card is the spark itself, so it stays there.
-            const desk = target.querySelector('.terminal'), gate = target.querySelector('.gate.built');
-            if (!desk?.offsetWidth) return null;
-            const sun = middle(desk,.4287,.4088);
+            // The card hangs in the dark before the doors. Its star is the spark itself, so it stays there.
+            const berth = target.querySelector('.berth'), gate = target.querySelector('.gate.built');
+            if (!berth?.offsetWidth) return null;
+            const star = () => { const sun = window.polarisReader?.sun; return sun ? middle(berth,sun[0]/berth.clientWidth,sun[1]/berth.clientHeight) : middle(berth,.71,.45); }, sun = star();
             if (!inside(sun)) return null;
             job.home = true;
-            job.spot = () => place() || middle(desk,.4287,.4088);
+            job.spot = () => place() || star();
             const veil = gate && dusk(gate,() => sun,{high:innerHeight*1.1,lasts:1350,night:[74,98,142]});
-            desk.classList.add('stands','desk-waits');
-            const watch = setInterval(() => {
-                if (!desk.matches('.lit,.printed') && performance.now()-began < 6000) return;
-                clearInterval(watch);
-                setTimeout(() => desk.classList.remove('stands'),320);
-            },60);
-            const wake = () => { if (desk.classList.contains('desk-waits')) { desk.classList.replace('desk-waits','desk-comes'); setTimeout(() => desk.classList.remove('desk-comes'),1200); } };
-            made = {strike() { wake(); veil?.strike(); }, end() { desk.classList.remove('desk-waits'); veil?.end(); }};
+            made = {strike() { veil?.strike(); }, end() { veil?.end(); }};
         } else if (target?.id === 'built-for') {
             // The candle beside the mask, which has been taken off.
             const shot = target.querySelector(':scope > .shot'), print = shot?.querySelector('picture img');
@@ -433,13 +425,13 @@
         return task = job;
     }
 
-    // The doors and the reader are built when a visitor comes to them. The dark waits
-    // for these two, though not for long, so that nothing is missing once it lifts.
+    // The doors are built when a visitor comes to them. The dark waits
+    // for them, though not for long, so that nothing is missing once it lifts.
     function built(goal) {
         if (!root.classList.contains('night')) return true;
         if (window.polarisPassage?.ready?.() === false) return false;
-        const desk = goal?.id === 'reader' && goal.querySelector('.terminal');
-        return !desk || desk.classList.contains('printed') || !!goal.querySelector('.gate.built') && !!desk.querySelector('img.bare') || !goal.offsetHeight;
+        const doors = goal?.id === 'reader' && goal.querySelector('.gate');
+        return !doors || !!doors.plain || doors.classList.contains('built') || !goal.offsetHeight;
     }
 
     // The certifications open as a room of their own, above everything else on the

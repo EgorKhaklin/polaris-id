@@ -38,17 +38,17 @@ coordinates the pinned section.
 
 - [index.html](index.html) introduces the project and the PC-0001 reference
   design. One light carries the story from the statues to
-  the reader. It leaves the crack in the marble, lights the wax seal of the
+  the doors. It leaves the crack in the marble, lights the wax seal of the
   invitation, stands over the armillary sphere as the Pole Star, lights the
   candle beside the mask and settles on the star of the card.
   [offering.js](offering.js) prepares the statues, the rose and the crack.
   [passage.js](passage.js) times the scenes by the scroll and draws the
   invitation under one moving lamp. Without WebGL the invitation is a still
   picture. With reduced motion every section stands by itself.
-  The reader illustrates three card verification outcomes. Its wallet tap
-  and optional holder check are simulations. The latter compares two presenters
-  with the same PIN and illustrates a signed answer after a local match.
-  These scenes use no NFC, sensors, biometric data or real credentials.
+  The scene at the closed doors tells when they would open: the light visits
+  the signs for a PIN, a fingerprint, a face and an iris, and the four cases
+  stand below. It has no controls. These scenes use no NFC, sensors, biometric
+  data or real credentials.
   Keep evidence statements in sync with
   [claims.json](../docs/reference/claims.json) and the linked primary documents.
 - [contact.html](contact.html) opens a mail draft without scripts. With scripts
