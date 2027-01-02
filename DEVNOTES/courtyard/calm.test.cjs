@@ -25,12 +25,12 @@ test('everything on a quiet page can be read at once, with nothing to open and n
 
 test('the quiet pages say only what the project says elsewhere, word for word', () => {
     const told = source('llms.txt').replace(/\s+/g,' '), plain = page('invitation').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
-    for (const sentence of ['An authority signs an ID, a person holds it, and anyone can check the signature offline.',
+    for (const sentence of ['An authority issues an ID, a person holds it, and anyone can check the signature offline.',
         'If the ID is lost, the authority ends it and the person goes through recovery to receive a new one.']) {
         assert.ok(told.includes(sentence),'llms.txt: '+sentence);
         assert.ok(plain.includes(sentence),'the page: '+sentence);
     }
-    assert.match(plain,/an emulator today/);
+    assert.match(plain,/The card opens with a PIN and locks after three wrong tries\./);
     assert.match(plain,/Prove only what’s asked, such as your age, your name or simply a yes\. Everything else stays private\./);
 });
 
@@ -39,8 +39,8 @@ test('their pictures wait until they are near, and a phone gets the small one', 
         const [img] = page(id).match(/<img[^>]+>/);
         assert.match(img,/loading="lazy"/);
         assert.match(img,/width="\d+" height="\d+"/);
-        for (const [,file] of img.matchAll(/(cathedral\/[\w/-]+\.webp) \d+w/g)) assert.ok(fs.statSync(path.join(site,file)).size < 120000,file);
-        assert.match(img,/cathedral\/s\/[\w-]+\.webp 800w/);
+        for (const [,file] of img.matchAll(/(cathedral\/[\w/-]+\.webp)(?:\?\d+)? \d+w/g)) assert.ok(fs.statSync(path.join(site,file)).size < 120000,file);
+        assert.match(img,/cathedral\/s\/[\w-]+\.webp(\?\d+)? 800w/);
     }
 });
 
@@ -73,4 +73,14 @@ test('on either side of the quiet pages the film only goes forward, and it never
     }
     last = 0;
     for (let y = sheets[1][1]-1070; y < sheets[1][1]+2400; y += 4) { const t = whence(y); assert.ok(t >= last,`${y}: ${t}`); last = t; }
+});
+
+test('between the scenes there is always one light: down the margin, and never over a word', () => {
+    const code = source('passage.js');
+    // While it goes along with the reader the one of the film is out, and so is the star it came from.
+    assert.match(code,/glow = beam\.glow\*alive\*\(courier\.goal \? 0 : 1\);/);
+    assert.match(code,/pole:lamp\.pole\*\(courier\.goal \? 1-courier\.goal\.glow : 1\),/);
+    // The margin: less than half of the page's own padding from the edge of the window.
+    assert.match(code,/x:width-\.46\*courier\.pad/);
+    assert.match(source('passage.css'),/\.courier\.courier, \.guide\.over \{ z-index: 8; \}/);
 });

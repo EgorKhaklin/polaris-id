@@ -1,6 +1,6 @@
 # Polaris ID
 
-> Polaris ID is a next-generation, open-core identity token system, built to be the all-in-one ID. An authority signs an ID, a person holds it, and anyone can check the signature offline. The digital wallet test sandboxes of Germany, Norway, Taiwan, Denmark and Romania have admitted Polaris. Version 1.1.1 is out and runs on test data today.
+> Polaris ID is a next-generation, open-core identity token system, built to be the all-in-one ID. An authority issues an ID, a person holds it, and anyone can check the signature offline. The digital wallet test sandboxes of Germany, Norway, Taiwan, Denmark and Romania have admitted Polaris. Version 1.1.1 is out and runs on test data today.
 
 ## In plain words
 

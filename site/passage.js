@@ -1612,6 +1612,7 @@ async function beam(canvas) {
         start = letter.offsetTop;
         sheets = papers.map(leaf => [leaf.offsetTop,leaf.offsetTop+leaf.offsetHeight]);
         ball_ = globe.offsetTop;
+        courier.pad = parseFloat(getComputedStyle(papers[0]).paddingRight) || .06*width;
         gate_ = reader.offsetTop;
         tops = {band:pin ? pin.parentElement.offsetTop : 0,court:court.offsetTop};
         extra = rooms.slice(0,2).map(room => Math.max(0,Math.round(room.offsetHeight-height)));
@@ -1900,6 +1901,72 @@ async function beam(canvas) {
         // At the doors the time stands still for a while.
         return long(Math.max(DARK,slowed(READER+PASS.more+(y-gate_-clamp(y-gate_,0,stay))/height)));
     }
+    // On the pages of paper the light goes along with the reader: out of the scene before, down the margin, where no word
+    // stands, and into the next scene. Where it changes hands both are at the same place, and there is never a second one.
+    const courier = {node:null,goal:null,x:0,y:0,size:0,glow:0,wake:[],time:0,frame:0,pad:0};
+    // Where the two scenes have it: beside the rose, at the foot of the globe's axis, on the pole, and in the dark before the doors.
+    const stops_ = {
+        rose:() => trail(BLOOM),
+        axis:s => { const p = window.towerCore.light(s,chartOf); return {x:p.x,y:p.y,size:1.1*chartOf.unit}; },
+        star:() => { const p = window.towerCore.light(4.5,chartOf); return {x:p.x,y:p.y,size:1.1*chartOf.unit}; },
+        hall() {
+            const t = smooth(PASS.from,3.96,DARK), from = trail(DARK), [gx,gy,wide] = berth.at || [card.x,card.y,.17*card.size];
+            const [x,y] = bend([from.x,from.y],[mix(from.x,gx,.42),Math.min(from.y,gy)-.05*view.height],[gx,gy],t);
+            return {x,y,size:mix(from.size,wide,t)};
+        }
+    };
+    function escort(y) {
+        const {width,height} = view, side = {x:width-.46*courier.pad,size:width < 700 ? 30 : .05*Math.min(width,height)+14};
+        for (let i = 0; i < 2; i++) {
+            const [top,bottom] = sheets[i], first = top-.88*height, film = i ? bottom-.5*height : ball_+(uncovers()-GLOBE.top)*height, last = film+(i ? 0 : .05*height);
+            if (y < first || y > last || !aloft || !chartOf) continue;
+            const out = first+.62*height, home = film-.6*height;
+            const edge = at => ({...side,y:mix(.34,.60,smooth(out,home,at))*height});
+            let p, firm = 0;
+            if (y < out) {
+                // It lets go slowly and comes round to the margin in one bow.
+                const a = i ? stops_.star() : stops_.rose(), b = edge(out), t = smooth(first,out,y), [x,z] = bend([a.x,a.y],[mix(a.x,b.x,.72),Math.min(a.y,b.y)-.03*height],[b.x,b.y],t);
+                p = {x,y:z,size:mix(a.size,b.size,smooth(0,.7,t))};
+                firm = 1-smooth(0,.12,t);
+            }
+            else if (y <= home) p = edge(y);
+            else {
+                const a = edge(home), b = i ? stops_.hall() : stops_.axis(moment(Math.max(uncovers(),GLOBE.top+(y-ball_)/height)-1)), t = smooth(home,film,y), [x,z] = bend([a.x,a.y],[mix(a.x,b.x,.3),mix(a.y,b.y,.9)],[b.x,b.y],t);
+                p = {x,y:z,size:mix(a.size,b.size,smooth(.3,1,t))};
+                firm = smooth(.86,1,t);
+            }
+            // The star itself sets out, and goes out up there as it does: there is one light. At the globe it is taken over while it moves.
+            return {...p,firm,glow:(i ? smooth(first,first+.1*height,y) : 1)*(i ? 1 : 1-smooth(film,last,y))};
+        }
+        return null;
+    }
+    function fly(time) {
+        courier.frame = 0;
+        const {goal} = courier;
+        if (!goal || !on) { if (courier.node && courier.glow) { courier.glow = courier.time = 0; courier.wake.length = 0; courier.node.style.opacity = 0; } return; }
+        if (!courier.node) { courier.node = guide.cloneNode(true); courier.node.className = 'guide courier'; $('main').append(courier.node); }
+        const step = courier.time ? clamp((time-courier.time)/1000,.001,.05) : 0, k = step && courier.glow > .01 ? mix(1-Math.exp(-step*13),1,goal.firm) : 1;
+        courier.time = time;
+        for (const n of ['x','y','size']) courier[n] += (goal[n]-courier[n])*k;
+        courier.glow = goal.glow;
+        const {x,y,size,node,wake} = courier, parts = node.children, put = (part,a,b,s) => { part.style.transform = 'translate('+a.toFixed(2)+'px,'+b.toFixed(2)+'px) scale('+s.toFixed(4)+')'; };
+        wake.unshift([x,y]);
+        wake.length = Math.min(wake.length,9);
+        const [ox,oy] = wake[1] || wake[0], stir = step ? clamp(Math.hypot(x-ox,y-oy)/step/(6*size)) : 0;
+        node.style.opacity = courier.glow.toFixed(3);
+        put(parts[8],x,y,size/320);
+        put(parts[7],x,y,size*2.1/320);
+        parts[7].style.opacity = parts[8].style.opacity = 1;
+        for (let i = 0; i < 7; i++) {
+            let left = (i+1)*(.07+.004*i)*size, a = x, b = y;
+            for (let n = 1; n < wake.length && left > 0; n++) { const run = Math.hypot(wake[n][0]-a,wake[n][1]-b), part = Math.min(1,left/(run || 1)); a = mix(a,wake[n][0],part); b = mix(b,wake[n][1],part); left -= run; }
+            put(parts[i],a,b,size*(.165-.016*i)/320*8);
+            parts[i].style.opacity = (stir*(.56-.065*i)).toFixed(3);
+        }
+        // Where the reader rests it rests, too.
+        if (Math.hypot(goal.x-x,goal.y-y) > .25 || stir > .01) courier.frame = requestAnimationFrame(fly);
+        else courier.time = 0;
+    }
     function pose(at, flower, statue, spark) {
         beat = at;
         rose = flower;
@@ -1912,6 +1979,10 @@ async function beam(canvas) {
         if (!on) return;
         scroll = y;
         const {height} = view;
+        courier.goal = escort(y);
+        // In the hall it is there before the page above it has gone up: until then it stays over the paper.
+        guide?.classList.toggle('over',y > sheets[1][1]-.55*height && y < sheets[1][1]+.1*height);
+        if ((courier.goal || courier.glow) && !courier.frame) fly(document.timeline?.currentTime ?? performance.now());
         wish = y >= start ? whence(y) : beat && y > start-2.4*height ? Math.min(BLOOM,(beat-1.476)*2.1) : -9;
         aim = brief(wish);
         if (fall.u >= 1 && fall.state.startsWith('take')) court.classList.toggle('falling',gripped());
@@ -2166,12 +2237,14 @@ async function beam(canvas) {
         aerie.held = posed;
         if (!aloft) return;
         // The tower comes up over the picture that stood there.
-        if (live && aerie.stand && !aerie.clear) { aerie.drift = aerie.room ? 0 : (aerie.stand[aerie.face]?.s ?? s)-s; aerie.glide = 0; }
+        if (live && aerie.stand && !aerie.clear) { aerie.drift = aerie.room ? 0 : (aerie.stand[aerie.face]?.s ?? s)-s; aerie.glide = 0; aerie.until = aerie.drift > 0 ? s+aerie.drift : 0; }
+        // A picture that was ahead of the page waits there until the page has come as far. The camera never goes back for it.
+        if (aerie.until) { aerie.drift = Math.max(0,aerie.until-s); aerie.glide = 0; if (!aerie.drift) aerie.until = 0; }
         aerie.clear = !live ? 0 : aerie.stand ? Math.min(1,aerie.clear+step/.7) : 1;
-        if (aerie.drift && !aerie.stand && (aerie.glide += step/Math.min(1.8,.6+1.4*Math.abs(aerie.drift))) >= 1) aerie.drift = 0;
+        if (aerie.drift && !aerie.until && !aerie.stand && (aerie.glide += step/Math.min(1.8,.6+1.4*Math.abs(aerie.drift))) >= 1) aerie.drift = 0;
         set(glass,'opacity',aerie.clear === 1 ? '' : smooth(0,1,aerie.clear).toFixed(3));
         if (live && aerie.stand && aerie.clear === 1) strike();
-        if (!gone) tower.draw(Math.min(sure(s+drift()),SKY.end),step,{pole:lamp.pole,finish:window.polarisFinish || 0,candle:Math.round(64*clamp(shot.glimmer ?? 0)*stands(sure(s+drift())))/64});
+        if (!gone) tower.draw(Math.min(sure(s+drift()),SKY.end),step,{pole:lamp.pole*(courier.goal ? 1-courier.goal.glow : 1),finish:window.polarisFinish || 0,candle:Math.round(64*clamp(shot.glimmer ?? 0)*stands(sure(s+drift())))/64});
     }
     // How far the visitor is from the room that a canvas belongs to, in windows. scene.js asks when the browser has none left.
     function away(node) {
@@ -3077,7 +3150,7 @@ function descend(u, sun, time) {
         alive = guest ? alive+(life-alive)*(1-Math.exp(-step*(life < alive ? 16 : 4.5))) : 1;
         const run = guest && guest.ran > 0 && !guest.flare ? 1 : 0;
         haste += (run-haste)*(1-Math.exp(-step*9));
-        const size = beam.size*(1-.42*haste)*(1+1.35*(guest?.flare || 0)), glow = beam.glow*alive;
+        const size = beam.size*(1-.42*haste)*(1+1.35*(guest?.flare || 0)), glow = beam.glow*alive*(courier.goal ? 0 : 1);
         wake.unshift([x,y]);
         wake.length = Math.min(wake.length,8);
         const [ox,oy] = wake[1] || wake[0];
@@ -3121,7 +3194,7 @@ function descend(u, sun, time) {
         }
         const ahead = aloft ? moment(flown-1) : 0, shot = aloft && aerie.shot;
         if (ready && q > -1.9 && (shot ? ahead < LAID : q < 1.46)) {
-            const [,,height] = along(Math.max(-1.36,q)), dusk = 1-smooth(1,1.12,beat);
+            const [,,height] = along(Math.max(-1.36,q)), dusk = 1;
             const sink = shot || aloft ? 0 : smooth(.76,1.36,q), front = 1+.45*(1-smooth(-.98,-.44,q));      // the eye has come to rest before the spark lights the boards: a table does not move
             const lamp = {x:(x-spot.x)/unit,y:(y-spot.y)/unit,z:q < .8 ? height : .34+1.6*(q-.8),power:(q < .8 ? 1 : 1-(aloft ? smooth(1.02,1.4,q) : smooth(.84,1.08,q)))*breath};
             const lay = shot && q > .8 ? bed(ahead,lamp,breath) : null;
