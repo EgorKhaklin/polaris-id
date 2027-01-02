@@ -1675,9 +1675,12 @@ async function beam(canvas) {
     // The tip of the pen in the window.
     const nib = (i,y) => { const box = inks[i], tip = box && window.polarisInk?.tip?.(box.ini); return tip ? {...(i > 1 ? {x:box.x+tip[0]*box.w,y:box.y+tip[1]*box.h} : stood(i,{x:box.x+tip[0]*box.w,y:box.y+tip[1]*box.h},y)),size:.5*margin(0).size+8,wet:tip[2]} : null; };
     // The light that has flown ahead still shines on the rose and on the hand, from the side where it is, and less the farther it is.
+    // While it comes up to the rose it lights it from where it really is, and brighter from step to step. Only when it flies off does the rose keep some of it,
+    // and lets go of that slowly.
     function shone(at) {
-        const dx = courier.x-at.x, dy = courier.y-at.y, far_ = Math.hypot(dx,dy) || 1, k = Math.min(1,.95*at.size/far_);
-        return {x:at.x+dx*k,y:at.y+dy*k,left:mix(1,.7,smooth(1,3.4,far_/at.size))};
+        const {height} = view, dx = courier.x-at.x, dy = courier.y-at.y, far_ = Math.hypot(dx,dy) || 1, kept = smooth(parted+.12*height,parted+.46*height,scroll);
+        const near = mix(.58,.95,smooth(slide[0]+.05*height,slide[0]+.72*height,scroll)), k = mix(1,Math.min(1,near*at.size/far_),kept);
+        return {x:at.x+dx*k,y:at.y+dy*k,left:mix(1,mix(1,.7,smooth(1,3.4,far_/at.size)),kept)};
     }
     function escort(y) {
         const {width,height} = view;

@@ -211,3 +211,19 @@ test('the two courts are painted while the page rests before them, and the entra
 test('upright the first words stand below the candles', () => {
     assert.match(source('passage.css'),/@media \(max-aspect-ratio: 1\/1\) \{ \.night #hero \.callout \{ top: 71svh; \} \}/);
 });
+
+test('the light on the rose comes and goes evenly, without a jump where another part of the page takes it over', () => {
+    const code = source('passage.js'), cut = (from,to) => code.slice(code.indexOf(from),code.indexOf(to,code.indexOf(from)));
+    const room = vm.createContext({Math,view:{height:800},parted:3550,slide:[3686,4536],scroll:0,courier:{x:0,y:0}});
+    vm.runInContext('const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v)),mix=(a,b,t)=>a+(b-a)*t,smooth=(a,b,v)=>{const t=clamp((v-a)/(b-a));return t*t*(3-2*t);};'+cut('    function shone(at) {\n','    function escort(y) {\n')+';this.shone=shone;',room);
+    const rose = {x:600,y:400,size:200}, told = (y,x) => { room.scroll = y; room.courier = {x,y:250}; return room.shone(rose); };
+    // Where it takes over, the light is exactly where it was.
+    assert.deepEqual({...told(3550,300)},{x:300,y:250,left:1});
+    // And on its whole way it moves on from step to step.
+    let last = told(3550,300);
+    for (let k = 1; k <= 120; k++) {
+        const now = told(3550+8*k,300+6*k);
+        assert.ok(Math.hypot(now.x-last.x,now.y-last.y) < 12 && Math.abs(now.left-last.left) < .02,`${k}`);
+        last = now;
+    }
+});
